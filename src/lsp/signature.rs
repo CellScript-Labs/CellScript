@@ -104,7 +104,7 @@ impl LspServer {
                         .map(|p| ParameterInformation { label: ParameterLabel::Simple(param_to_string(p)), documentation: None })
                         .collect();
                     let label = format!(
-                        "lock {}({}) -> {}",
+                        "lock {}({})",
                         l.name,
                         params
                             .iter()
@@ -113,8 +113,7 @@ impl LspServer {
                                 ParameterLabel::Labelled { left, right } => format!("{}:{}", left, right),
                             })
                             .collect::<Vec<_>>()
-                            .join(", "),
-                        type_to_string(&l.return_type)
+                            .join(", ")
                     );
                     return Some(SignatureInformation { label, documentation: None, parameters: params });
                 }

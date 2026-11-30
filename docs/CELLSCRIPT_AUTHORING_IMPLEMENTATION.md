@@ -11,9 +11,10 @@ The issue #23 acceptance boundary passed `dev`, `ci`, and `backend` on
 2026-09-08 at `69488316`. The backend evidence includes the clean-source CKB
 production/stateful acceptance harness.
 
-Those receipts describe that revision. The current authoring-v9 candidate and
-its complete consumer/gate status are tracked in the
-[convergence record](reports/0.36/SYNTAX_CONVERGENCE_IMPLEMENTATION.md).
+The [convergence record](reports/0.36/SYNTAX_CONVERGENCE_IMPLEMENTATION.md)
+tracks the authoring-v9 implementation and its validation scope. The
+[authoring grammar](CELLSCRIPT_AUTHORING_GRAMMAR.md) defines the current
+contract.
 
 The first implementation step restored familiar authoring over the shared
 declaration, type, value, and statement grammar. Ordinary action/lock bodies

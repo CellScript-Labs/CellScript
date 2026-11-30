@@ -97,7 +97,7 @@ CellScript 是编译成 CKB RISC-V ELF 的语言。它尝试让合约作者把�
 观察 Lock 的实际源码片段如下。完整文件还包含导入和 `Document` 数据布局：
 
 ```cell
-public lock verify(witness handle: InstanceScriptHandle<foreign>) -> bool {
+public lock verify(witness handle: InstanceScriptHandle<foreign>) {
     verification
     ckb::require_instance_script_participant_from_args(
         ckb::cell_dep(0), handle, ckb::input<Document>(1),

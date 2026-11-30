@@ -250,7 +250,7 @@ impl Parser<'_> {
             }
         };
 
-        self.skip_newlines();
+        self.expect_list_separator(TokenKind::RParen)?;
         let end_span = self.current().span;
         self.expect(TokenKind::RParen)?;
         Ok(AggregateInvariant {
@@ -306,7 +306,7 @@ impl Parser<'_> {
         self.expect(TokenKind::LParen)?;
         self.skip_newlines();
         let target = self.parse_invariant_target()?;
-        self.skip_newlines();
+        self.expect_list_separator(TokenKind::RParen)?;
         self.expect(TokenKind::RParen)?;
         Ok(target)
     }

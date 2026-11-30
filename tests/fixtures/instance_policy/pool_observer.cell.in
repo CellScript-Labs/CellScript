@@ -12,7 +12,7 @@ resource State has store {
 
 // The index only locates a candidate. The immutable consumer args bind its
 // complete concrete Lock identity, independently of this locator.
-public lock verify(witness handle: InstanceScriptHandle<foreign>) -> bool {
+public lock verify(witness handle: InstanceScriptHandle<foreign>) {
 
     let index = ckb::cell_data_u64_le(source::group_input(0), 0);
     require index < 16;

@@ -85,7 +85,7 @@ const LOCK_BOUNDARY: &str = r#"
 module authoring_parity::lock_boundary;
 resource Token { owner: Address, }
 
-lock owner_guard(protected token: Token, lock_args owner: Address, witness claimed: Address) -> bool {
+lock owner_guard(protected token: Token, lock_args owner: Address, witness claimed: Address) {
 
         require owner == token.owner;
         require claimed == token.owner;
@@ -411,7 +411,7 @@ fn markerless_lock_bool_tail_runs_as_a_lock_and_survives_formatting() {
     // A controlled predicate fixture, not an ownership-authentication policy.
     let marked_source = r#"
 module authoring_parity::markerless_lock;
-lock permit(witness value: u64) -> bool {
+lock permit(witness value: u64) {
 
     value == 7
 }

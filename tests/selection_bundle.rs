@@ -92,7 +92,7 @@ fn nested_role_catalog_binds_native_builder_and_materialized_transaction() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let peer = compile_source("module peer;\naction verify() -> u64 { return 0; }");
-    let auth = compile_source("module auth;\nlock authorize() -> bool { return true; }");
+    let auth = compile_source("module auth;\nlock authorize() { return true; }");
     let selected = compile_source(&source(&script_hash(&script(&peer)), &script_hash(&script(&auth))));
     let network = json!({"chain_id": "ckb-testnet", "genesis_hash": format!("0x{}", "00".repeat(32))});
     let mut artifacts = vec![];

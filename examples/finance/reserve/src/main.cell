@@ -3,7 +3,7 @@ module finance_reserve;
 use finance_layouts::ReserveData;
 // Args commit the 96-byte tail. The pool additionally requires that each
 // recognised reserve is the +1/+2 sibling of its authentic state OutPoint.
-public lock verify() -> bool {
+public lock verify() {
     check_reserve()
 }
 

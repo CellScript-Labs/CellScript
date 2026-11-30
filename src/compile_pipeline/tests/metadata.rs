@@ -726,7 +726,7 @@ resource Config {
     digest: Hash,
 }
 
-lock config_guard() -> bool {
+lock config_guard() {
 
         let config = read_ref::<Config>();
         require config.digest == Hash::zero();
@@ -1876,7 +1876,7 @@ action lock_asset(witness asset_type: AssetType, witness amount: u64) -> LockedA
         locked
 
 }
-lock asset_matches(protected locked_asset: LockedAsset, witness expected: Hash) -> bool {
+lock asset_matches(protected locked_asset: LockedAsset, witness expected: Hash) {
 
         locked_asset.lock_hash == expected
 }

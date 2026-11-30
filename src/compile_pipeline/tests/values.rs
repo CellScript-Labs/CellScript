@@ -2294,7 +2294,7 @@ receipt Proposal {
     expires_at: u64,
 }
 
-lock not_expired(protected proposal: Proposal, witness now: u64) -> bool {
+lock not_expired(protected proposal: Proposal, witness now: u64) {
 
         now < proposal.expires_at
 }
@@ -2329,7 +2329,7 @@ receipt Emergency {
     approvers: Vec<Address>,
 }
 
-lock enough(protected emergency: Emergency, witness required: u8) -> bool {
+lock enough(protected emergency: Emergency, witness required: u8) {
 
         emergency.approvers.len() >= required as usize
 }
@@ -2379,7 +2379,7 @@ fn is_signer(wallet: &Wallet, addr: Address) -> bool {
     false
 }
 
-lock signer(protected wallet: Wallet, witness addr: Address) -> bool {
+lock signer(protected wallet: Wallet, witness addr: Address) {
 
         is_signer(wallet, addr)
 }
@@ -2937,7 +2937,7 @@ enum Maybe<T: copy + drop + store + fixed + serializable + non_linear>
 
 fn unwrap_or<T: copy + drop + store + fixed + serializable + non_linear>(value: Maybe<T>, fallback: T) -> T {
     return match value {
-        Maybe::Some(inner) => { inner }
+        Maybe::Some(inner) => { inner },
         Maybe::None => { fallback }
     };
 }
@@ -3005,12 +3005,12 @@ action verify() -> u64 {
         let inner: Inner = Inner::Some((20, 22));
         let outer: Outer = Outer::Wrapped(inner);
         let payload_sum = match outer {
-            Outer::Wrapped(Inner::Some((left, right))) => { left + right }
+            Outer::Wrapped(Inner::Some((left, right))) => { left + right },
             _ => { 0 }
         };
         let switch: Switch = Switch::Unknown;
         let switched = match switch {
-            Switch::On | Switch::Unknown => { 1 }
+            Switch::On | Switch::Unknown => { 1 },
             Switch::Off => { 0 }
         };
         return point_sum + payload_sum + switched;
@@ -3034,8 +3034,8 @@ action verify() -> u64 {
 
         let outer: Outer = Outer::Wrapped(Inner::Some((20, 22)));
         return match outer {
-            Outer::Empty => { 0 }
-            Outer::Wrapped(Inner::None) => { 1 }
+            Outer::Empty => { 0 },
+            Outer::Wrapped(Inner::None) => { 1 },
             Outer::Wrapped(Inner::Some((left, right))) => { left + right }
         };
 }
@@ -3050,7 +3050,7 @@ action verify() -> u64 {
 
         let outer: Outer = Outer::Wrapped(Inner::None);
         return match outer {
-            Outer::Empty => { 0 }
+            Outer::Empty => { 0 },
             Outer::Wrapped(Inner::None | Inner::Some(_)) => { 1 }
         };
 }
@@ -3077,7 +3077,7 @@ action verify() -> u64 {
         let values: [u64; 2] = duplicate::<u64>(21);
         let optional: Option<u64> = Option::Some::<u64>(values[1]);
         return match optional {
-            Option::Some(value) => { value }
+            Option::Some(value) => { value },
             Option::None => { 0 }
         };
 }

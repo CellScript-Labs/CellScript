@@ -90,7 +90,7 @@ lock permit(
     lock_args owner: Address,
     lock_args small: (u8, u16),
     lock_args bytes: [u8; 3],
-) -> bool {
+) {
 
         require amount == 7;
         true
@@ -100,7 +100,7 @@ lock permit(
 const UNSUPPORTED_SCRIPT_ARGS: &str = r#"
 module provenance_aliases::unsupported_script_args;
 struct Snapshot { value: u64, }
-lock permit(lock_args config: (Address, Snapshot)) -> bool {
+lock permit(lock_args config: (Address, Snapshot)) {
 
         require true;
 }

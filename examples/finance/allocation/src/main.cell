@@ -43,7 +43,7 @@ public resource AllocationData has store {
 }
 // operation 0 executes the committed plan; operation 1 returns every controlled
 // Cell unchanged to the real authorizer after a stale or abandoned plan.
-public lock verify(witness operation: u64, witness auth_index: u64) -> bool {
+public lock verify(witness operation: u64, witness auth_index: u64) {
     check_allocation_lock(operation, auth_index)
 }
 

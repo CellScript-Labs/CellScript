@@ -11,7 +11,7 @@ resource Document has store {
 
 // This Lock is a one-shot observation condition, not an issuer signature or a
 // substitute for executing the selected Document Type group.
-public lock verify(witness handle: InstanceScriptHandle<foreign>) -> bool {
+public lock verify(witness handle: InstanceScriptHandle<foreign>) {
 
     ckb::require_instance_script_participant_from_args(
         ckb::cell_dep(0), handle, ckb::input::<Document>(1),

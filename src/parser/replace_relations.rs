@@ -3,7 +3,7 @@ use crate::ast::{
     Expr, ReplaceCapacityTreatment, ReplaceDataTreatment, ReplaceFieldTreatment, ReplaceLockTreatment, ReplaceRelation,
     ReplaceTypeScriptTreatment,
 };
-use crate::error::{CompileError, Result};
+use crate::error::{CompileError, Result, Span};
 use crate::lexer::token::TokenKind;
 use crate::syntax::SyntaxKind;
 
@@ -12,7 +12,7 @@ impl Parser<'_> {
     /// It is recognised contextually so `replace` stays an ordinary identifier
     /// everywhere else, including capability lists.
     pub(super) fn is_replace_relation_ahead(&self) -> bool {
-        let mut following = self.tokens[self.position + 1..].iter().filter(|token| !matches!(token.kind, TokenKind::Newline));
+        let mut following = self.following_non_newline();
         matches!(&self.current().kind, TokenKind::Identifier(name) if name == "replace")
             && following.next().is_some_and(|token| matches!(token.kind, TokenKind::Identifier(_)))
             && following.next().is_some_and(|token| matches!(token.kind, TokenKind::Arrow))
@@ -58,6 +58,7 @@ impl Parser<'_> {
             if self.check(&TokenKind::RBrace) || self.check(&TokenKind::Eof) {
                 break;
             }
+            let treatment_span = self.current().span;
             let keyword = match &self.current().kind {
                 TokenKind::Identifier(name) => name.clone(),
                 // `lock` is a lexer keyword, not an identifier.
@@ -73,19 +74,19 @@ impl Parser<'_> {
             match keyword.as_str() {
                 "data" => {
                     if data.is_some() {
-                        return Err(CompileError::new("duplicate `data` treatment", self.current().span));
+                        return Err(CompileError::new("duplicate `data` treatment", treatment_span));
                     }
                     data = Some(self.parse_replace_data_treatment()?);
                 }
                 "lock" => {
                     if lock.is_some() {
-                        return Err(CompileError::new("duplicate `lock` treatment", self.current().span));
+                        return Err(CompileError::new("duplicate `lock` treatment", treatment_span));
                     }
                     lock = Some(self.parse_replace_lock_treatment()?);
                 }
                 "capacity" => {
                     if capacity.is_some() {
-                        return Err(CompileError::new("duplicate `capacity` treatment", self.current().span));
+                        return Err(CompileError::new("duplicate `capacity` treatment", treatment_span));
                     }
                     self.expect(TokenKind::Eq)?;
                     self.expect_identifier_keyword("same", "`capacity = same`")?;
@@ -93,7 +94,7 @@ impl Parser<'_> {
                 }
                 "type_script" => {
                     if type_script.is_some() {
-                        return Err(CompileError::new("duplicate `type_script` treatment", self.current().span));
+                        return Err(CompileError::new("duplicate `type_script` treatment", treatment_span));
                     }
                     self.expect(TokenKind::Eq)?;
                     self.expect_identifier_keyword("same", "`type_script = same`")?;
@@ -102,7 +103,7 @@ impl Parser<'_> {
                 _ => {
                     return Err(CompileError::new(
                         format!("unknown relation treatment `{keyword}`; expected `data`, `lock`, `capacity` or `type_script`"),
-                        self.current().span,
+                        treatment_span,
                     ));
                 }
             }
@@ -110,10 +111,14 @@ impl Parser<'_> {
             self.expect_statement_end()?;
         }
         self.skip_newlines();
-        self.expect(TokenKind::RBrace)?;
+        let close = self.current().span;
+        if !self.check(&TokenKind::RBrace) {
+            return Err(CompileError::new("expected `}` to end the replace relation", close));
+        }
 
         match (data, lock, capacity, type_script) {
             (Some(data), Some(lock), Some(capacity), Some(type_script)) => {
+                self.advance();
                 Ok(Expr::ReplaceRelation(ReplaceRelation { before, after, data, lock, capacity, type_script, span: start_span }))
             }
             (data, lock, capacity, type_script) => {
@@ -128,10 +133,41 @@ impl Parser<'_> {
                 .collect::<Vec<_>>();
                 Err(CompileError::new(
                     format!("replace relation must state every treatment explicitly; missing {}", missing.join(", ")),
-                    start_span,
+                    Span::new(close.start, close.start, close.line, close.column),
                 ))
             }
         }
+    }
+
+    pub(super) fn synchronize_replace_body(&mut self, start_position: usize) -> bool {
+        let mut depth = 0usize;
+        for token in &self.tokens[start_position..self.position] {
+            match token.kind {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if depth == 0 {
+            return false;
+        }
+        while !self.check(&TokenKind::Eof) {
+            match self.advance().kind {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        self.skip_newlines();
+                        if self.check(&TokenKind::Semi) {
+                            self.advance();
+                        }
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
     }
 
     fn parse_replace_data_treatment(&mut self) -> Result<ReplaceDataTreatment> {

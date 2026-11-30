@@ -239,7 +239,7 @@ fn run_outcome_uses_the_resolved_entry_contract() {
     let metadata = crate::compile_metadata(
         r#"
 module selected_entry;
-lock decoy() -> bool {
+lock decoy() {
 
         false
 }

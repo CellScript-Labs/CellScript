@@ -128,6 +128,7 @@ impl Parser<'_> {
 
         let (module_path, imports) = if self.check(&TokenKind::ColonColon) {
             self.advance();
+            self.skip_newlines();
             if self.check(&TokenKind::LBrace) {
                 self.advance();
                 self.skip_newlines();
@@ -505,46 +506,30 @@ impl Parser<'_> {
 
     fn parse_identity_decl(&mut self) -> Result<IdentityPolicy> {
         self.advance(); // consume "identity"
-        if self.check(&TokenKind::LParen) {
-            self.advance();
-            let kind = self.parse_name()?;
-            let policy = match kind.as_str() {
-                "ckb_type_id" => IdentityPolicy::CkbTypeId,
-                "field" => {
-                    self.expect(TokenKind::LParen)?;
-                    let path = self.parse_name()?;
-                    self.expect(TokenKind::RParen)?;
-                    IdentityPolicy::Field(path)
-                }
-                "script_args" => IdentityPolicy::ScriptArgs,
-                "singleton_type" => IdentityPolicy::SingletonType,
-                "none" => IdentityPolicy::None,
-                other => {
-                    return Err(crate::error::CompileError::new(
-                        format!(
-                            "unsupported identity policy '{}'; expected none, ckb_type_id, field(...), script_args, or singleton_type",
-                            other
-                        ),
-                        self.current().span,
-                    ));
-                }
-            };
-            self.expect(TokenKind::RParen)?;
-            Ok(policy)
-        } else {
-            // `identity ckb_type_id` without parens
-            let kind = self.parse_name()?;
-            match kind.as_str() {
-                "ckb_type_id" => Ok(IdentityPolicy::CkbTypeId),
-                "script_args" => Ok(IdentityPolicy::ScriptArgs),
-                "singleton_type" => Ok(IdentityPolicy::SingletonType),
-                "none" => Ok(IdentityPolicy::None),
-                other => Err(crate::error::CompileError::new(
-                    format!("unsupported identity policy '{}'; expected none, ckb_type_id, script_args, or singleton_type", other),
-                    self.current().span,
-                )),
+        self.expect(TokenKind::LParen)?;
+        self.skip_newlines();
+        let kind_span = self.current().span;
+        let kind = self.parse_name()?;
+        let policy = match kind.as_str() {
+            "ckb_type_id" => IdentityPolicy::CkbTypeId,
+            "field" => {
+                self.expect(TokenKind::LParen)?;
+                let path = self.parse_name()?;
+                self.expect(TokenKind::RParen)?;
+                IdentityPolicy::Field(path)
             }
-        }
+            "script_args" => IdentityPolicy::ScriptArgs,
+            "singleton_type" => IdentityPolicy::SingletonType,
+            "none" => IdentityPolicy::None,
+            other => {
+                return Err(crate::error::CompileError::new(
+                    format!("unsupported identity policy '{other}'; expected none, ckb_type_id, field(...), script_args, or singleton_type"),
+                    kind_span,
+                ));
+            }
+        };
+        self.expect(TokenKind::RParen)?;
+        Ok(policy)
     }
 
     pub(super) fn parse_const(&mut self) -> Result<ConstDef> {

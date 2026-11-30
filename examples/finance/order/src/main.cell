@@ -35,7 +35,7 @@ private const DIRECT_FINAL_FILL: u64 = 5;
 private const SHARED_PARTIAL_FILL: u64 = 6;
 // Overpayment is a donation; cumulative entitlement follows filled volume.
 public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness sold: u128,
-witness paid: u128, witness taker: Hash, witness requested_issuer: Hash,) -> bool {
+witness paid: u128, witness taker: Hash, witness requested_issuer: Hash,) {
     check_order(mode, input_base, output_base, sold, paid, taker, requested_issuer)
 }
 

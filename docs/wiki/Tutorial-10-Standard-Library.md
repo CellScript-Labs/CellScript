@@ -46,9 +46,7 @@ fields.
 | Helper | Canonical meaning |
 |---|---|
 | `std::cell::same_type(output, input)` | Require the output and input Cell type hash to match. |
-| `std::cell::preserve_type(output, input)` | Same as `same_type`; use when the action is phrased as preservation. |
 | `std::cell::same_lock(output, input)` | Require the output and input lock metadata to match. |
-| `std::cell::preserve_lock(output, input)` | Same as `same_lock`; use when the action is phrased as preservation. |
 | `std::cell::preserve_capacity(output, input)` | Require the output and input capacity metadata to match. |
 
 Example:
@@ -58,15 +56,13 @@ action preserve_coin_boundary(input coin_before: Coin,  output coin_after: Coin)
     transition coin_before -> coin_after;
 
 
-        std::cell::preserve_type(coin_after, coin_before);
-        std::cell::preserve_lock(coin_after, coin_before);
-        std::cell::preserve_capacity(coin_after, coin_before)
+    std::cell::same_type(coin_after, coin_before);
+    std::cell::same_lock(coin_after, coin_before);
+    std::cell::preserve_capacity(coin_after, coin_before);
 }
 ```
 
-`same_lock`, `preserve_lock`, and `preserve_capacity` lower to canonical Cell
-metadata verifier checks. They are not data-field comparisons and should not be
-replaced with ad hoc field names.
+`same_type`, `same_lock` and `preserve_capacity` verify Cell envelope metadata.
 
 ## Accounting Helpers
 
@@ -137,7 +133,7 @@ create next_coin = Coin {
     nonce: coin.nonce
 } with_lock(to)
 
-std::cell::preserve_type(next_coin, coin)
+std::cell::same_type(next_coin, coin)
 ```
 
 Example receipt claim:
@@ -314,9 +310,8 @@ examples/language/core/stdlib.cell
 It demonstrates the stable stdlib patterns:
 
 ```text
-std::cell::preserve_type(coin_after, coin_before)
+std::cell::same_type(coin_after, coin_before)
 std::cell::same_lock(coin_after, coin_before)
-std::cell::preserve_lock(coin_after, coin_before)
 std::cell::preserve_capacity(coin_after, coin_before)
 std::accounting::conserved(coin_after, coin_before)
 std::lifecycle::transfer(coin, next_coin, to) { amount nonce }

@@ -35,7 +35,7 @@ fn single_entry_fixture(lock: bool, witness: bool, diagnostics: cellscript::Comp
     let param = if witness { "witness value: u64" } else { "" };
     let predicate = if witness { "value > 7" } else { "true" };
     let body = if lock {
-        format!("public lock verify({param}) -> bool {{  {predicate} }}")
+        format!("public lock verify({param}) {{  {predicate} }}")
     } else {
         format!("public action verify({param}) {{  require {predicate}; }}")
     };

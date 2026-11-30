@@ -191,7 +191,7 @@ fn is_vesting_admin(config: & VestingConfig, claimed_admin: Address) -> bool {
     (claimed_admin == config.admin)
 }
 
-lock vesting_admin(protected config: VestingConfig, witness claimed_admin: Address) -> bool {
+lock vesting_admin(protected config: VestingConfig, witness claimed_admin: Address) {
     require is_vesting_admin(config, claimed_admin);
     true
 }

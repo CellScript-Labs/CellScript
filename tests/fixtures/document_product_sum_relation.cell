@@ -15,7 +15,7 @@ private fn check_document(index: u64, a: u128, b: u128, denominator: u128, quoti
     return (revision == 7) && exact_relation(a, b, denominator, quotient, remainder);
 }
 
-public lock verify(witness index: u64, witness a: u128, witness b: u128, witness denominator: u128, witness quotient: u128, witness remainder: u128) -> bool {
+public lock verify(witness index: u64, witness a: u128, witness b: u128, witness denominator: u128, witness quotient: u128, witness remainder: u128) {
 
         check_document(index, a, b, denominator, quotient, remainder)
 }

@@ -674,7 +674,7 @@
         "validity_type": null
       },
       "origin": "generated",
-      "source": "module cellscript::audit::cell_metadata_helpers;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction preserve_boundary(input coin_before: Coin,  output coin_after: Coin) {\n    std::cell::preserve_type(coin_after, coin_before);\n    std::cell::preserve_lock(coin_after, coin_before);\n    std::cell::preserve_capacity(coin_after, coin_before);\n    std::accounting::conserved(coin_after, coin_before);\n}\n"
+      "source": "module cellscript::audit::cell_metadata_helpers;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction preserve_boundary(input coin_before: Coin,  output coin_after: Coin) {\n    std::cell::same_type(coin_after, coin_before);\n    std::cell::same_lock(coin_after, coin_before);\n    std::cell::preserve_capacity(coin_after, coin_before);\n    std::accounting::conserved(coin_after, coin_before);\n}\n"
     },
     {
       "expected": {
@@ -702,7 +702,7 @@
         "validity_type": null
       },
       "origin": "generated",
-      "source": "module cellscript::audit::lock_source_qualifiers;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\nlock owner_only(\n    protected wallet: Wallet,\n    lock_args owner: Address,\n    witness claimed_owner: Address\n) -> bool {\n    require wallet.owner == owner;\n    require claimed_owner == owner;\n    true\n}\n"
+      "source": "module cellscript::audit::lock_source_qualifiers;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\nlock owner_only(\n    protected wallet: Wallet,\n    lock_args owner: Address,\n    witness claimed_owner: Address\n) {\n    require wallet.owner == owner;\n    require claimed_owner == owner;\n    true\n}\n"
     },
     {
       "expected": {
@@ -1181,9 +1181,9 @@
         "contains": [],
         "phase": "accept"
       },
-      "name": "matrix-cell-helper-preserve_type",
+      "name": "matrix-cell-helper-same_type",
       "oracle": {
-        "action": "matrix_preserve_type",
+        "action": "matrix_same_type",
         "borrow_scope": null,
         "borrow_view_type": null,
         "capability_operation": null,
@@ -1202,7 +1202,7 @@
         "validity_type": null
       },
       "origin": "matrix:continuity/std-cell",
-      "source": "module cellscript::audit::matrix_cell_helper_preserve_type;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction matrix_preserve_type(input coin_before: Coin,  output coin_after: Coin) {\n    std::cell::preserve_type(coin_after, coin_before);\n}\n"
+      "source": "module cellscript::audit::matrix_cell_helper_same_type;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction matrix_same_type(input coin_before: Coin,  output coin_after: Coin) {\n    std::cell::same_type(coin_after, coin_before);\n}\n"
     },
     {
       "expected": {
@@ -1233,36 +1233,6 @@
       },
       "origin": "matrix:continuity/std-cell",
       "source": "module cellscript::audit::matrix_cell_helper_same_lock;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction matrix_same_lock(input coin_before: Coin,  output coin_after: Coin) {\n    std::cell::same_lock(coin_after, coin_before);\n}\n"
-    },
-    {
-      "expected": {
-        "contains": [],
-        "phase": "accept"
-      },
-      "name": "matrix-cell-helper-preserve_lock",
-      "oracle": {
-        "action": "matrix_preserve_lock",
-        "borrow_scope": null,
-        "borrow_view_type": null,
-        "capability_operation": null,
-        "capability_type": null,
-        "consume_bindings": [],
-        "create_bindings": [],
-        "create_fields": {},
-        "locked_outputs": [],
-        "obligation_contains": [
-          "cell-metadata-equality:lock_hash"
-        ],
-        "payload_enum": null,
-        "protocol_role": null,
-        "protocol_role_action": null,
-        "protocol_role_conflict": null,
-        "protocol_role_source": null,
-        "validity_tiers": [],
-        "validity_type": null
-      },
-      "origin": "matrix:continuity/std-cell",
-      "source": "module cellscript::audit::matrix_cell_helper_preserve_lock;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction matrix_preserve_lock(input coin_before: Coin,  output coin_after: Coin) {\n    std::cell::preserve_lock(coin_after, coin_before);\n}\n"
     },
     {
       "expected": {
@@ -1482,7 +1452,7 @@
         "validity_type": null
       },
       "origin": "matrix:stdlib-lifecycle/metadata",
-      "source": "module cellscript::audit::matrix_stdlib_transfer_lock_capacity;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction transfer_with_metadata(input coin: Coin, witness to: Address,  output next_coin: Coin) {\n    std::lifecycle::transfer(coin, next_coin, to) {\n        amount,\n        nonce,\n    };\n    std::cell::preserve_lock(next_coin, coin);\n    std::cell::preserve_capacity(next_coin, coin);\n}\n"
+      "source": "module cellscript::audit::matrix_stdlib_transfer_lock_capacity;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction transfer_with_metadata(input coin: Coin, witness to: Address,  output next_coin: Coin) {\n    std::lifecycle::transfer(coin, next_coin, to) {\n        amount,\n        nonce,\n    };\n    std::cell::same_lock(next_coin, coin);\n    std::cell::preserve_capacity(next_coin, coin);\n}\n"
     },
     {
       "expected": {
@@ -1590,7 +1560,7 @@
         "validity_type": null
       },
       "origin": "matrix:lock/source-qualifier",
-      "source": "module cellscript::audit::matrix_lock_protected_only;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\nlock protected_wallet(protected wallet: Wallet) -> bool {\n    require wallet.owner == wallet.owner;\n    true\n}\n"
+      "source": "module cellscript::audit::matrix_lock_protected_only;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\nlock protected_wallet(protected wallet: Wallet) {\n    require wallet.owner == wallet.owner;\n    true\n}\n"
     },
     {
       "expected": {
@@ -1618,7 +1588,7 @@
         "validity_type": null
       },
       "origin": "matrix:lock/source-qualifier",
-      "source": "module cellscript::audit::matrix_lock_witness_only;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\nlock witness_owner(witness owner: Address) -> bool {\n    require owner == owner;\n    true\n}\n"
+      "source": "module cellscript::audit::matrix_lock_witness_only;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\nlock witness_owner(witness owner: Address) {\n    require owner == owner;\n    true\n}\n"
     },
     {
       "expected": {
@@ -1646,7 +1616,7 @@
         "validity_type": null
       },
       "origin": "matrix:lock/source-qualifier",
-      "source": "module cellscript::audit::matrix_lock_args_only;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\nlock args_owner(lock_args owner: Address) -> bool {\n    require owner == owner;\n    true\n}\n"
+      "source": "module cellscript::audit::matrix_lock_args_only;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\nlock args_owner(lock_args owner: Address) {\n    require owner == owner;\n    true\n}\n"
     },
     {
       "expected": {

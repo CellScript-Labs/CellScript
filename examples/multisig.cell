@@ -309,29 +309,29 @@ fn has_approved(proposal: & Proposal, addr: Address) -> bool {
     false
 }
 
-lock is_signer_lock(protected wallet: MultisigWallet, witness addr: Address) -> bool {
+lock is_signer_lock(protected wallet: MultisigWallet, witness addr: Address) {
     require is_signer(wallet, addr);
     true
 }
 
-lock can_execute(protected proposal: Proposal, witness reported_time: u64) -> bool {
+lock can_execute(protected proposal: Proposal, witness reported_time: u64) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
     require (proposal.approvals.len() >= proposal.required_approvals as usize) && (reported_time < proposal.expires_at);
     true
 }
 
-lock can_cancel(protected proposal: Proposal, witness caller: Address) -> bool {
+lock can_cancel(protected proposal: Proposal, witness caller: Address) {
     require (proposal.proposer == caller);
     true
 }
 
-lock has_enough_approvals(protected proposal: Proposal) -> bool {
+lock has_enough_approvals(protected proposal: Proposal) {
     require (proposal.approvals.len() >= proposal.required_approvals as usize);
     true
 }
 
-lock not_expired(protected proposal: Proposal, witness reported_time: u64) -> bool {
+lock not_expired(protected proposal: Proposal, witness reported_time: u64) {
     require (reported_time == current_epoch_raw()),
     "Reported time does not match HeaderDep epoch";
     require (reported_time < proposal.expires_at);

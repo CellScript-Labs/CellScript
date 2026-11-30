@@ -36,10 +36,10 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v9
+## Explicit source syntax: authoring-v10
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v9`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v10`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
 
@@ -93,6 +93,9 @@ borrow scopes retain their separate admitted contracts.
 - A braced `if`/`else`, loop or borrow scope needs no extra statement
   semicolon. An `else` may begin on the following line. Existing final `if`
   branch-value rules remain checked in the enclosing value context.
+- Separate all `match` arms with commas, including braced arms. The final
+  comma is optional. Write each action `transition before -> after;` as its
+  own statement.
 - `(value)` and `(Type)` group; `(value,)` and `(Type,)` are singleton tuples;
   `()` is unit. Source type printing uses explicit singleton commas. Existing
   packed/commitment V0 type-spelling domains retain their established spelling;
@@ -123,7 +126,7 @@ the final value and an explicitly discarded value remain different AST forms.
 | `let`, `return`, `break`, `continue`, assignment | Statement ending in `;`; a newline does not terminate it. |
 | `consume cell;`, `destroy cell;` | Explicit Unit disposal statement, with its own ownership and policy checks. |
 | `require condition;`, `require condition, "message";`, `require { first, second, };` | A body statement requires `;`, including grouped require. The grouped list remains pure conjunction. |
-| `Pattern => require condition, "message",` | A direct match-arm check is a Unit expression; its message and arm separator have separate commas. Comments/newlines do not detach the message. A braced arm uses ordinary statement termination. |
+| `Pattern => require condition, "message",` | A direct check yields `true` when it passes. The message and arm separator have separate commas. A braced arm `{ require condition, "message"; }` yields Unit. |
 | An admitted call, arithmetic expression, tuple, array or `new Type { ... }` | `;` discards the result. A final unterminated expression supplies the block's tail value, subject to return and ownership checks. |
 | `create ... { ... }`, `create_unique::<T>(...) { ... }`, `replace_unique::<T>(...) cell { ... }` | These are structured expressions. Before another statement their result is discarded; a final unterminated occurrence can supply a tail value. An explicit `;` discards that value while retaining the operation's checks. |
 | `replace before -> after { ... }`, `preserve after from before { ... }` | Unit checks with an implicit statement boundary at `}`. Neither supplies a returned Cell. Replacement requires all four envelope treatments; preservation only compares its selected fields. |
@@ -746,7 +749,7 @@ Expressions, types and ordinary statements use the shared parser.
 group-action = "action", identifier, "(", list<type-port>, ")",
                "{", type-statement*, "}" ;
 type-port    = ("input" | "output"), identifier, ":", cell-type | witness-port ;
-lock-entry   = "lock", identifier, "(", list<lock-port>, ")", ("->", "bool")?,
+lock-entry   = "lock", identifier, "(", list<lock-port>, ")",
                "{", lock-statement*, tail-expression?, "}" ;
 lock-port    = "protected", identifier, ":", cell-type
              | "lock_args", identifier, ":", type
@@ -756,8 +759,8 @@ witness-port = "witness", identifier, ":", type ;
 
 An artifact can select actions anywhere in its entry module. A fixed Type
 group action needs at least one Cell role and uses the unit status convention.
-A selected Lock returns a boolean and may be placed anywhere in its source
-module. Its explicit artifact admits at most one protected Cell view.
+A selected Lock returns a boolean by definition and may be placed anywhere
+in its source module. Its explicit artifact admits at most one protected Cell view.
 
 | Role | Resolved source |
 | --- | --- |

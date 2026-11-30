@@ -2,7 +2,7 @@ module finance_escrow;
 
 use finance_layouts::EscrowData;
 
-public lock verify() -> bool {
+public lock verify() {
     check_escrow()
 }
 

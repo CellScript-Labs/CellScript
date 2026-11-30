@@ -16,7 +16,7 @@ action verify() -> u64 {
         let pair: Pair<u64> = new Pair<u64> { left: 42, right: 7, };
         let optional: Option<u64> = Option::Some::<u64>(first(pair));
         match optional {
-            Option::Some(value) => { value }
+            Option::Some(value) => { value },
             Option::None => { 0 }
         }
 }

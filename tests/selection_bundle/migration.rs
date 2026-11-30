@@ -85,7 +85,7 @@ fn artifacts(
     let compiled = vec![
         main,
         compile(include_str!("../fixtures/nested_migration_registry.cell")),
-        compile("module auth;\nlock authorize() -> bool { return true; }"),
+        compile("module auth;\nlock authorize() { return true; }"),
     ];
     let artifacts = participants(
         root,

@@ -88,7 +88,7 @@ fn policy(failing_common: bool) -> &'static CompileResult {
 fn foreign() -> &'static CompileResult {
     static FOREIGN: OnceLock<CompileResult> = OnceLock::new();
     FOREIGN.get_or_init(|| {
-        crate::compile("module policy_vm_foreign;\nlock allow() -> bool { true }", options()).expect("test-only always-success Lock")
+        crate::compile("module policy_vm_foreign;\nlock allow() { true }", options()).expect("test-only always-success Lock")
     })
 }
 

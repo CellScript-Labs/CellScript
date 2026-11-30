@@ -142,16 +142,11 @@ impl Parser<'_> {
             } else {
                 self.parse_expr()?
             };
-            let arm_end = self.current().span;
+            let arm_end = self.previous_non_newline().span;
             let arm_span = Span::new(arm_start.start, arm_end.end, arm_start.line, arm_start.column);
             arms.push(MatchArm { pattern, value, span: arm_span });
+            self.expect_list_separator(TokenKind::RBrace)?;
             self.skip_newlines();
-            if self.check(&TokenKind::Comma) {
-                self.advance();
-                self.skip_newlines();
-            } else if self.check(&TokenKind::RBrace) {
-                break;
-            }
         }
 
         self.expect(TokenKind::RBrace)?;
@@ -266,25 +261,18 @@ impl Parser<'_> {
         let start_span = self.current().span;
         self.expect(TokenKind::Require)?;
         let condition = self.parse_expr()?;
-        let next = self.tokens[self.position + 1..].iter().find(|token| !matches!(token.kind, TokenKind::Newline));
+        let next = self.following_non_newline().next();
         let message = if self.check(&TokenKind::Comma) && next.is_some_and(|token| matches!(token.kind, TokenKind::String(_))) {
             self.advance();
             self.skip_newlines();
             Some(Box::new(self.parse_expr()?))
         } else if self.check(&TokenKind::Else) {
-            self.advance();
-            self.skip_newlines();
-            let message_span = self.current().span;
-            if let Some(name) = self.ident_like_name() {
-                self.advance();
-                Some(Box::new(Expr::String(name)))
-            } else {
-                return Err(CompileError::new("require else must name an error identifier", message_span));
-            }
+            return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                .error("write a `require` message as a string after a comma", self.current().span));
         } else {
             None
         };
-        let end_span = self.current().span;
+        let end_span = self.previous_non_newline().span;
         Ok(Expr::Require(RequireExpr {
             condition: Box::new(condition),
             message,

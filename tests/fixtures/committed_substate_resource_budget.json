@@ -10,11 +10,11 @@
   },
   "identities": {
     "artifact_hash": "0xa97ca1151421b566d34d6aa255348e064de9aae0b220d6a343625d46b505d6e7",
-    "lowering_record_hash": "0xef0d0ab65b3801eebfe521e3ab0c1aa024d5b900c1418ba9d1b2f4655d0bb766",
+    "lowering_record_hash": "0x666fa5a0e6c8712a6f7684075c39ab20a0440185f2e5e1ec7b856ca518936531",
     "raw_transaction_hash": "0x03c1b518069f2a308d26cb08480dbee099ebd5d29958c2d720b82043e31d53c4",
     "serialized_transaction_hash": "0x67e2565f4132571b221db072c6b50c0da497326081d79786946f1ac980794163",
-    "source_map_hash": "0x3f6f329292f930d321edb5407a9ef50a7ae8372969e4acc03eae52f5c4bf7cc4",
-    "verified_bundle_id": "0xf1a1e07fb236ff4b3ac0829b29e91395bdfc1fb9d2a1ad2c1a42bbfe5a2b33a1"
+    "source_map_hash": "0x092e0866232f61e465fd8b2d160655974b7d7a520424f52875a4e518db5be7fb",
+    "verified_bundle_id": "0x4badd4e2274ccb3cd7bd32dd350fce83de14c7d31cef8d3a37cd1ed8f4f6f0d8"
   },
   "measured": {
     "cycles": 77588,

@@ -318,7 +318,7 @@ lock permit(
     witness claimed: u64,
     read config: Config,
     lock_args maximum: u64,
-) -> bool {
+) {
 
         require token.amount >= minimum;
         require token.amount <= maximum;

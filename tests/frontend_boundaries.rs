@@ -121,7 +121,7 @@ fn ownership_diagnostics_are_stable_across_fresh_compiler_instances() {
 fn implicit_entry_sources_fail_after_resolving_their_actual_role() {
     for (declaration, spelling) in [
         ("action verify(value: u64) -> u64 { value }", "witness value: u64"),
-        ("lock verify(value: u64) -> bool { value == 7 }", "witness value: u64"),
+        ("lock verify(value: u64) { value == 7 }", "witness value: u64"),
         ("action verify(mut value: u64) -> u64 { value = value + 1; value }", "mut witness value: u64"),
         ("action verify(value: [u8; 4]) { require value[0] == 7; }", "witness value: [u8; 4]"),
         ("action verify(value: Option<u64>) -> u64 { 0 }", "witness value: Option<u64>"),
@@ -198,8 +198,8 @@ fn mutable_witness_value_bindings_keep_cell_and_reference_restrictions() {
         ("action bad(mut witness value: &Vault) {}", "not a Cell reference"),
         ("action bad(mut witness value: BoundedList<Payout,16>) {}", "immutable bounded-plan"),
         ("action bad(mut witness value: Opening<Payout>) {}", "immutable bounded-plan"),
-        ("lock bad(mut protected value: Vault) -> bool { true }", "without mut/ref/read_ref"),
-        ("lock bad(mut lock_args value: u64) -> bool { true }", "plain typed script args"),
+        ("lock bad(mut protected value: Vault) { true }", "without mut/ref/read_ref"),
+        ("lock bad(mut lock_args value: u64) { true }", "plain typed script args"),
     ] {
         let source = format!(
             "module invalid_witness; struct Payout {{ value:u64, }} resource Vault has store, consume {{ value:u64, }} {declaration}"
@@ -257,7 +257,7 @@ fn source_words_remain_nominal_types_and_qualified_type_paths() {
 
 #[test]
 fn canonical_prefix_sources_preserve_comments_and_bindings() {
-    let source = "module prefix_sources; resource Vault has store { value: u64, }\nlock unlock(\n protected /* bound Cell */ vault: Vault,\n lock_args limit: /* args */ u64,\n witness claimed: /* witness */ u64,\n) -> bool { vault.value == limit && claimed == limit }";
+    let source = "module prefix_sources; resource Vault has store { value: u64, }\nlock unlock(\n protected /* bound Cell */ vault: Vault,\n lock_args limit: /* args */ u64,\n witness claimed: /* witness */ u64,\n) { vault.value == limit && claimed == limit }";
     let formatted = cellscript::fmt::format_source(source, CellScriptEdition::Edition2027, Default::default()).unwrap();
     for comment in ["/* bound Cell */", "/* args */", "/* witness */"] {
         assert_eq!(formatted.matches(comment).count(), 1);

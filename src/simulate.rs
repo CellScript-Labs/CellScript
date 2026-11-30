@@ -504,13 +504,8 @@ impl SimulateInterpreter {
             }
             Expr::Require(require) => {
                 let cond = self.eval_expr(&require.condition)?;
-                self.trace.push(TraceEvent::Assert { condition: cond.clone(), message: "require failed".to_string() });
-                if !self.is_truthy(&cond) {
-                    let error = crate::runtime_errors::CellScriptRuntimeError::AssertionFailed;
-                    Err(SimulateError::RuntimeError { code: error.code(), name: error.name().to_string() })
-                } else {
-                    Ok(SimValue::Unit)
-                }
+                self.check_requirement(cond)?;
+                Ok(SimValue::Bool(true))
             }
             Expr::Block(stmts) => {
                 let result = self.exec_stmts(stmts, true)?;
@@ -569,14 +564,11 @@ impl SimulateInterpreter {
                 Ok(value)
             }
             Expr::RequireBlock(require_block) => {
-                let mut result = Ok(SimValue::Unit);
                 for expr in &require_block.expressions {
-                    result = self.eval_expr(expr);
-                    if result.is_err() {
-                        break;
-                    }
+                    let cond = self.eval_expr(expr)?;
+                    self.check_requirement(cond)?;
                 }
-                result
+                Ok(SimValue::Unit)
             }
             Expr::Preserve(preserve) => {
                 self.trace.push(TraceEvent::Assert {
@@ -858,6 +850,16 @@ impl SimulateInterpreter {
         }
     }
 
+    fn check_requirement(&mut self, condition: SimValue) -> Result<(), SimulateError> {
+        let passed = self.is_truthy(&condition);
+        self.trace.push(TraceEvent::Assert { condition, message: "require failed".to_string() });
+        if !passed {
+            let error = crate::runtime_errors::CellScriptRuntimeError::AssertionFailed;
+            return Err(SimulateError::RuntimeError { code: error.code(), name: error.name().to_string() });
+        }
+        Ok(())
+    }
+
     fn is_truthy(&self, value: &SimValue) -> bool {
         match value {
             SimValue::Bool(b) => *b,
@@ -886,6 +888,18 @@ mod tests {
     fn parse_module(source: &str) -> Module {
         let tokens = lexer::lex(source).expect("lex");
         parser::parse(&tokens).expect("parse")
+    }
+
+    #[test]
+    fn grouped_require_checks_each_predicate_and_stops_at_the_first_failure() {
+        let module = parse_module("module checks; action run(witness flag: bool) { require { true, flag, true, }; }");
+        let mut passing = SimulateInterpreter::new(&module, 1_000);
+        let result = passing.simulate_action("run", &[SimValue::Bool(true)]).unwrap();
+        assert_eq!(result.trace.iter().filter(|event| matches!(event, TraceEvent::Assert { .. })).count(), 3);
+
+        let mut failing = SimulateInterpreter::new(&module, 1_000);
+        assert!(matches!(failing.simulate_action("run", &[SimValue::Bool(false)]), Err(SimulateError::RuntimeError { code: 5, .. })));
+        assert_eq!(failing.trace.iter().filter(|event| matches!(event, TraceEvent::Assert { .. })).count(), 2);
     }
 
     #[test]

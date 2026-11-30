@@ -405,7 +405,7 @@ This is the observer's existing source fragment; the full linked fixture also
 contains the module import and the fixed `Document` layout:
 
 ```cell
-public lock verify(witness handle: InstanceScriptHandle<foreign>) -> bool {
+public lock verify(witness handle: InstanceScriptHandle<foreign>) {
 
     ckb::require_instance_script_participant_from_args(
         ckb::cell_dep(0), handle, ckb::input::<Document>(1),

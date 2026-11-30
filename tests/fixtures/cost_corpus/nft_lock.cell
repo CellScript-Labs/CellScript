@@ -4,7 +4,7 @@ resource Nft has store {
     owner: Address,
 }
 
-lock owner_guard(protected cell: Nft, witness claimed: Address) -> bool {
+lock owner_guard(protected cell: Nft, witness claimed: Address) {
 
         require claimed == cell.owner;
         true

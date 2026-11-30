@@ -163,7 +163,7 @@
       "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
       "source_encoding": "ckb-source-group-high-bit",
       "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
-      "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v9-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+      "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v10-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
       "temporal": {
         "schema": "cellscript-ckb-temporal-interface-v1",
         "wire_representation": "fixed-u64-register-and-little-endian-wire",
@@ -196,6 +196,6 @@
       }
     },
     "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860",
-    "deployment_contract_hash": "7d042556b86ca404d7b6984eb82744fe329705ef48fef9c9dca13d916ad929be"
+    "deployment_contract_hash": "11ea808f6345a1ce8040e529d89b43fe4dd8a89eacc456decd086e5f9b35bab7"
   }
 }

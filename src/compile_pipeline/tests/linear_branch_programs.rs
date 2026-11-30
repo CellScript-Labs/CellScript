@@ -414,7 +414,7 @@ fn yes() -> bool {
     return true;
 }
 
-lock guard() -> bool {
+lock guard() {
 
         return yes();
 }
@@ -423,7 +423,7 @@ lock guard() -> bool {
 const FN_CALLS_LOCK_PROGRAM: &str = r#"
 module test;
 
-lock guard() -> bool {
+lock guard() {
 
         return true;
 }

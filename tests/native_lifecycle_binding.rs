@@ -134,7 +134,7 @@ fn execute_lifecycle_branch(
 ) -> Result<u64, String> {
     let mut context = Context::new_with_deterministic_rng();
     let foreign = compile(
-        "module foreign_lock;\nlock allow() -> bool {  true }\n",
+        "module foreign_lock;\nlock allow() {  true }\n",
         CompileOptions { target: Some("riscv64-elf".to_string()), ..Default::default() },
     )
     .unwrap();

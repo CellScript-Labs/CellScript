@@ -87,14 +87,9 @@ impl Parser<'_> {
     fn parse_action_clauses(&mut self) -> Result<Vec<ActionStateEdge>> {
         let mut state_edges = Vec::new();
 
-        loop {
+        while self.check(&TokenKind::Transition) {
+            state_edges.push(self.parse_action_state_edge_statement()?);
             self.skip_newlines();
-            match &self.current().kind {
-                TokenKind::Transition => {
-                    state_edges.extend(self.parse_action_state_edges()?);
-                }
-                _ => break,
-            }
         }
 
         Ok(state_edges)
@@ -130,37 +125,20 @@ impl Parser<'_> {
         Ok((state_edges, body))
     }
 
-    fn parse_action_state_edges(&mut self) -> Result<Vec<ActionStateEdge>> {
-        if !self.check(&TokenKind::Transition) {
-            return Ok(Vec::new());
+    fn parse_action_state_edge_statement(&mut self) -> Result<ActionStateEdge> {
+        self.expect(TokenKind::Transition)?;
+        self.skip_newlines();
+        if self.check(&TokenKind::LBrace) {
+            return Err(CompileError::new("transition block syntax is not part of the canonical action surface", self.current().span));
         }
-
-        let mut edges = Vec::new();
-        while self.check(&TokenKind::Transition) {
-            self.advance();
-            self.skip_newlines();
-            if self.check(&TokenKind::LBrace) {
-                return Err(CompileError::new(
-                    "transition block syntax is not part of the canonical action surface",
-                    self.current().span,
-                ));
-            }
-            loop {
-                edges.push(self.parse_action_state_edge()?);
-
-                if self.check(&TokenKind::Comma) {
-                    self.advance();
-                    self.skip_newlines();
-                    continue;
-                }
-                break;
-            }
-            self.record_end(SyntaxKind::ClauseEnd);
-            self.expect_statement_end()?;
-            self.skip_newlines();
+        let edge = self.parse_action_state_edge()?;
+        if self.check(&TokenKind::Comma) {
+            return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                .error("write one `transition` edge per statement", self.current().span));
         }
-
-        Ok(edges)
+        self.record_end(SyntaxKind::ClauseEnd);
+        self.expect_statement_end()?;
+        Ok(edge)
     }
 
     fn parse_action_state_edge(&mut self) -> Result<ActionStateEdge> {
@@ -269,13 +247,11 @@ impl Parser<'_> {
                 param.span,
             ));
         }
-        let return_type = if self.check(&TokenKind::Arrow) {
-            self.advance();
-            self.parse_type()?
-        } else {
-            Type::Bool
-        };
         self.skip_newlines();
+        if self.check(&TokenKind::Arrow) {
+            return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                .error("a lock returns bool by definition; omit its return type", self.current().span));
+        }
         self.expect(TokenKind::LBrace)?;
         self.skip_newlines();
         self.parse_verification_marker()?;
@@ -295,7 +271,7 @@ impl Parser<'_> {
         Ok(LockDef {
             name,
             params,
-            return_type,
+            return_type: Type::Bool,
             body,
             next_surface: Some(surface),
             span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),

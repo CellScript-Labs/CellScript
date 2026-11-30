@@ -534,8 +534,8 @@ operand resource:
 
 - `destroy token` requires `consume + burn`; the legacy `destroy` word is only
   a compatibility alternative and is exposed as such in metadata;
-- `replace_unique::<T>(...)` requires `replace` and an identity argument that
-  exactly matches `T`'s declared non-`none` identity policy;
+- `replace_unique::<T>()` requires `replace` and derives the non-`none` identity
+  from `T`. An explicit identity asserts an exact match with that declaration;
 - a container's capability set never grants authority over a different inner
   or adjacent Cell resource.
 
@@ -570,7 +570,7 @@ shared Config has store, replace
 ```
 
 Supported policies are `ckb_type_id`, `field(name)`, `script_args`, and
-`singleton_type`. Omitting the declaration is the default `identity none`.
+`singleton_type`. Omitting the declaration defaults to `identity(none)`.
 Fields used for `identity(field(...))` must be fixed-width schema fields.
 
 ## Shared State
@@ -697,7 +697,7 @@ shared Wallet has store {
     nonce: u64,
 }
 
-lock owner_only(protected wallet: Wallet, witness claimed_owner: Address) -> bool {
+lock owner_only(protected wallet: Wallet, witness claimed_owner: Address) {
     require wallet.owner == claimed_owner;
     true
 }
@@ -727,7 +727,7 @@ top-level `invariant` declarations.
 This lock checks equality between protected Cell state and witness data:
 
 ```cellscript
-lock owner_only(protected wallet: Wallet, witness claimed_owner: Address) -> bool {
+lock owner_only(protected wallet: Wallet, witness claimed_owner: Address) {
 
         require wallet.owner == claimed_owner;
 }
@@ -738,7 +738,7 @@ the transaction. A misleading parameter name does not make it safer:
 
 ```cellscript
 // Unsafe as an authorization claim: `signer` is only a witness value here.
-lock misleading(protected wallet: Wallet, witness signer: Address) -> bool {
+lock misleading(protected wallet: Wallet, witness signer: Address) {
     require wallet.owner == signer;
     true
 }
@@ -753,7 +753,7 @@ lock owner_boundary(
     protected wallet:  Wallet,
     lock_args owner:  Address,
     witness claimed_owner:  Address
-) -> bool {
+) {
 
         let input = source::group_input(0);
         let witness_lock = witness::lock_exact32(input);

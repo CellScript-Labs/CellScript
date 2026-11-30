@@ -14,12 +14,10 @@ impl StdlibSignature {
     }
 }
 
-pub const SIGNATURES: [StdlibSignature; 9] = [
+pub const SIGNATURES: [StdlibSignature; 7] = [
     StdlibSignature { namespace: "cell", name: "same_lock", arity: 2, allows_preserve_fields: false },
-    StdlibSignature { namespace: "cell", name: "preserve_lock", arity: 2, allows_preserve_fields: false },
     StdlibSignature { namespace: "cell", name: "preserve_capacity", arity: 2, allows_preserve_fields: false },
     StdlibSignature { namespace: "cell", name: "same_type", arity: 2, allows_preserve_fields: false },
-    StdlibSignature { namespace: "cell", name: "preserve_type", arity: 2, allows_preserve_fields: false },
     StdlibSignature { namespace: "accounting", name: "conserved", arity: 2, allows_preserve_fields: false },
     StdlibSignature { namespace: "lifecycle", name: "transfer", arity: 3, allows_preserve_fields: true },
     StdlibSignature { namespace: "receipt", name: "claim", arity: 3, allows_preserve_fields: true },

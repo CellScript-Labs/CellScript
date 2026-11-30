@@ -70,7 +70,7 @@ resource SharedRecord has store, create {
     amount: u64,
 }
 
-lock authorize(witness approved: bool) -> bool {
+lock authorize(witness approved: bool) {
 
         approved
 }

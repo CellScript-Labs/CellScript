@@ -4,7 +4,7 @@ module reserve;
 // and asset Type Script hash. Amount (first eight data bytes) may change only
 // alongside that authentic pool transition. Extra deposits cannot impersonate
 // a different pool or asset and do not create shares.
-public lock verify() -> bool {
+public lock verify() {
 
     check_reserve()
 }

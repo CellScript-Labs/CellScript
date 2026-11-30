@@ -3,7 +3,7 @@
 // This is a constraint/ABI syntax fixture, not an ownership authorization lock.
 module cellscript::audit::authoring_lock;
 
-lock bounded_value(witness value: u64) -> bool {
+lock bounded_value(witness value: u64) {
     require value > 0;
     value < 8
 }

@@ -163,7 +163,7 @@ fn is_swap_pending(lock: & SwapLock) -> bool {
     (lock.state == SwapState::Pending)
 }
 
-lock swap_admin(protected lock: SwapLock, witness claimed_admin: Address) -> bool {
+lock swap_admin(protected lock: SwapLock, witness claimed_admin: Address) {
     require (claimed_admin == lock.initiator);
     true
 }

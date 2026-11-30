@@ -65,7 +65,7 @@ struct Claim {
     owner: Address,
 }
 
-lock guarded(protected token: Token, lock_args owner: Address, witness proof: Claim, witness nonce: u64) -> bool {
+lock guarded(protected token: Token, lock_args owner: Address, witness proof: Claim, witness nonce: u64) {
 
     require owner == token.owner;
     require proof.owner == token.owner;
@@ -687,7 +687,7 @@ resource DynamicCell {
     name: String,
 }
 
-lock owner_lock(witness owner: Address) -> bool {
+lock owner_lock(witness owner: Address) {
 
         true
 }
@@ -726,7 +726,7 @@ action unsupported(witness name: String) -> DynamicCell {
         let source = r#"
 module scoped_lock;
 
-lock owner_lock(witness owner: Address, witness claimed: Address) -> bool {
+lock owner_lock(witness owner: Address, witness claimed: Address) {
 
         owner == claimed
 }

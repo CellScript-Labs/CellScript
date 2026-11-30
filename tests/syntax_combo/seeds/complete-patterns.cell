@@ -14,12 +14,12 @@ action verify() -> u64 {
         let inner: Inner = Inner::Some((20, 22));
         let outer: Outer = Outer::Wrapped(inner);
         let payload_sum = match outer {
-            Outer::Wrapped(Inner::Some((left, right))) => { left + right }
+            Outer::Wrapped(Inner::Some((left, right))) => { left + right },
             _ => { 0 }
         };
         let switch: Switch = Switch::Unknown;
         let switched = match switch {
-            Switch::On | Switch::Unknown => { 1 }
+            Switch::On | Switch::Unknown => { 1 },
             Switch::Off => { 0 }
         };
         return point_sum + payload_sum + switched;

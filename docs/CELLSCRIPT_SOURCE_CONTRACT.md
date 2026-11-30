@@ -5,7 +5,7 @@ sets `edition = "2027"`; unknown or missing values are errors. Standalone native
 and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
-Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v9`.
+Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v10`.
 Ordinary statements end with `;`; a final admitted expression without `;`
 provides a tail value. Lists require commas. Construct ordinary values with
 `new Type { ... }`; generic calls use `function::<Type>(...)`. The optional
@@ -38,7 +38,7 @@ depth and the original domain-specific limits remain checked. See the
 
 The native convergence candidate uses metadata 79, typed semantics and lowering
 records v16, semantic foundation v8 and package interface v7. The native,
-editor and canonical distributed WASM consumers use the same authoring-v9
+editor and canonical distributed WASM consumers use the same authoring-v10
 identity; observed pairing checks and final delivery status are recorded in the
 [implementation record](reports/0.36/SYNTAX_CONVERGENCE_IMPLEMENTATION.md).
 Verified Type group entry

@@ -10,7 +10,7 @@ private fn check(index: u64, expected: u64, offset: u64) -> bool {
     return (revision(index) == expected) && (ckb::cell_data_u64_le(source::input(index), offset) == expected);
 }
 
-public lock verify(witness index: u64, witness expected: u64, witness offset: u64) -> bool {
+public lock verify(witness index: u64, witness expected: u64, witness offset: u64) {
 
         check(index, expected, offset)
 }

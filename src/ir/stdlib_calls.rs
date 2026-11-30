@@ -36,10 +36,10 @@ impl IrGenerator<'_> {
 
         match qualified.as_str() {
             // Constraint patterns — expand to canonical verifier constraints
-            "std::cell::same_lock" | "std::cell::preserve_lock" => {
+            "std::cell::same_lock" => {
                 self.lower_cell_metadata_equality_call(&qualified, call, CellMetadataField::LockHash, active, blocks, vars)
             }
-            "std::cell::same_type" | "std::cell::preserve_type" => {
+            "std::cell::same_type" => {
                 if call.args.len() != 2 {
                     self.record_error(
                         format!("{} expects 2 arguments (output, input), got {}", qualified, call.args.len()),

@@ -83,7 +83,7 @@ fn lock_artifact_binding_is_independent_of_schema_imports_and_helper_placement()
 
 #[test]
 fn lock_artifact_retains_explicit_read_only_cell_dependencies() {
-    let source = "module lock_dependency;\nresource Config has store { value: u64, }\nlock configured(read config: Config) -> bool { config.value == 7 }";
+    let source = "module lock_dependency;\nresource Config has store { value: u64, }\nlock configured(read config: Config) { config.value == 7 }";
     let result = compile_artifact(
         source,
         options(),
@@ -150,7 +150,7 @@ fn execute_source(source: &str, value: u64, claimed: u64, limit: u64, payload: b
     )
     .unwrap();
     native.validate().unwrap();
-    let foreign = cellscript::compile("module foreign; lock allow() -> bool { true }", options()).unwrap();
+    let foreign = cellscript::compile("module foreign; lock allow() { true }", options()).unwrap();
     let mut context = Context::new_with_deterministic_rng();
     let foreign_code = context.deploy_cell(Bytes::copy_from_slice(strip_vm_abi_trailer(&foreign.artifact_bytes)));
     let foreign_lock = context.build_script(&foreign_code, Bytes::new()).unwrap();

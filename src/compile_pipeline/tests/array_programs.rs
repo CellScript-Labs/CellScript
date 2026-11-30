@@ -249,7 +249,7 @@ enum Flag {
 action select(witness flag: Flag) -> u64 {
 
         return match flag {
-            Flag::On => { 1 }
+            Flag::On => { 1 },
             _ => { 2 }
         };
 }
@@ -266,7 +266,7 @@ enum Flag {
 action select(witness flag: Flag) -> u64 {
 
         return match flag {
-            Flag::On => { 1 }
+            Flag::On => { 1 },
             Flag::Off => { 2 }
         };
 }
@@ -287,7 +287,7 @@ resource Token {
 action choose(input token: Token, witness flag: Flag) -> Token {
 
         let moved = match flag {
-            Flag::On => { token }
+            Flag::On => { token },
             Flag::Off => { token }
         };
         return moved;
@@ -309,7 +309,7 @@ resource Token {
 action bad(input left: Token, input right: Token, witness flag: Flag) -> Token {
 
         let moved = match flag {
-            Flag::On => { left }
+            Flag::On => { left },
             Flag::Off => { right }
         };
         return moved;
@@ -331,7 +331,7 @@ resource Token has destroy {
 action burn(input token: Token, witness flag: Flag) {
 
         match flag {
-            Flag::On => { destroy token; }
+            Flag::On => { destroy token; },
             Flag::Off => { destroy token; }
         }
 }
@@ -352,7 +352,7 @@ resource Token has destroy {
 action bad(input token: Token, witness flag: Flag) {
 
         match flag {
-            Flag::On => { destroy token; }
+            Flag::On => { destroy token; },
             Flag::Off => { (); }
         }
 }
@@ -369,7 +369,7 @@ enum Flag {
 action select(witness flag: Flag) -> u64 {
 
         return match flag {
-            Flag::Maybe => { 1 }
+            Flag::Maybe => { 1 },
             _ => { 2 }
         };
 }
@@ -386,8 +386,8 @@ enum Flag {
 action select(witness flag: Flag) -> u64 {
 
         return match flag {
-            Flag::On => { 1 }
-            On => { 2 }
+            Flag::On => { 1 },
+            On => { 2 },
             _ => { 3 }
         };
 }
@@ -420,7 +420,7 @@ enum MaybeAmount {
 action select(witness value: MaybeAmount) -> u64 {
 
         return match value {
-            MaybeAmount::Some => { 1 }
+            MaybeAmount::Some => { 1 },
             _ => { 0 }
         };
 }

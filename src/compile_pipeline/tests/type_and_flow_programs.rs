@@ -121,7 +121,7 @@ action update(witness amount: u64) -> u64 {
 const BAD_LOCK_PROGRAM: &str = r#"
 module test;
 
-lock invalid(witness owner: Address) -> u64 {
+lock invalid(witness owner: Address) {
 
         return 1;
 }
@@ -134,7 +134,7 @@ resource Token {
     amount: u64,
 }
 
-lock bad() -> bool {
+lock bad() {
 
         let token = create Token { amount: 1, };
         return true;
@@ -144,7 +144,7 @@ lock bad() -> bool {
 const LOCK_DESTROY_PROGRAM: &str = r#"
 module test;
 
-lock bad() -> bool {
+lock bad() {
 
         destroy token;
         return true;
@@ -158,7 +158,7 @@ shared Config {
     threshold: u64,
 }
 
-lock guard() -> bool {
+lock guard() {
 
         let cfg = read_ref::<Config>();
         return cfg.threshold > 0;

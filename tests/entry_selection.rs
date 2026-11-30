@@ -156,7 +156,7 @@ fn an_action_precedes_a_lock_even_when_the_lock_is_declared_first() {
     assert_default_selection(
         r#"
 module entry_selection;
-lock decoy() -> bool {
+lock decoy() {
 
         false
 }
@@ -176,11 +176,11 @@ fn first_lock_is_selected_when_no_actions_exist() {
     assert_default_selection(
         r#"
 module entry_selection;
-lock selected(witness expected: u64) -> bool {
+lock selected(witness expected: u64) {
 
         expected == 42
 }
-lock later() -> bool {
+lock later() {
 
         false
 }
@@ -205,11 +205,11 @@ action selected(witness expected: u64) -> u64 {
         require expected == 42;
         return 0;
 }
-lock first() -> bool {
+lock first() {
 
         false
 }
-lock selected_lock(witness expected: u64) -> bool {
+lock selected_lock(witness expected: u64) {
 
         expected == 42
 }

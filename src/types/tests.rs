@@ -1290,7 +1290,7 @@ struct State {
     owner: Address,
 }
 
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> bool {
+lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         let state = commitment::open(expected, opening);
         return state.counter > 0;
@@ -1303,7 +1303,7 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>
         r#"
 module committed;
 struct State { counter: u64, }
-lock reveal(witness expected: Commitment<State>, opening: Opening<State>) -> bool {
+lock reveal(witness expected: Commitment<State>, opening: Opening<State>) {
 
         let state = commitment::open(expected, opening);
         return state.counter > 0;
@@ -1317,7 +1317,7 @@ lock reveal(witness expected: Commitment<State>, opening: Opening<State>) -> boo
         r#"
 module committed;
 struct State { counter: u64, }
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> bool {
+lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         let alias = opening;
         let state = commitment::open(expected, alias);
@@ -1333,7 +1333,7 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>
 module committed;
 struct State { counter: u64, }
 struct Other { counter: u64, }
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<Other>) -> bool {
+lock reveal(witness expected: Commitment<State>, witness opening: Opening<Other>) {
 
         let state = commitment::open(expected, opening);
         return state.counter > 0;
@@ -1347,7 +1347,7 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<Other>
         r#"
 module committed;
 struct State { counter: u64, }
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> bool {
+lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         return true;
 }
@@ -1360,7 +1360,7 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>
         r#"
 module committed;
 struct State { counter: u64, }
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> bool {
+lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         let first = commitment::open(expected, opening);
         let second = commitment::open(expected, opening);
@@ -1376,7 +1376,7 @@ lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>
 module committed;
 struct Inner { counter: u64, }
 struct Outer { inner: Commitment<Inner>, }
-lock reject(witness outer: Outer) -> bool {
+lock reject(witness outer: Outer) {
 
         let nested = commitment::commit(outer);
         return nested == nested;
@@ -1391,7 +1391,7 @@ lock reject(witness outer: Outer) -> bool {
 module committed;
 struct State { counter: u64, }
 resource Vault has store { opening: Opening<State>, }
-lock reject() -> bool {
+lock reject() {
 
         return true;
 }

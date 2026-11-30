@@ -508,6 +508,7 @@ impl Parser<'_> {
             self.skip_newlines();
             if self.check(&TokenKind::Dot) && !matches!(&self.peek(1).kind, TokenKind::Dot) {
                 self.advance();
+                self.skip_newlines();
                 let field = match &self.current().kind {
                     _ if self.ident_like_name().is_some() => self.parse_name()?,
                     TokenKind::Integer(n) => {
@@ -538,8 +539,11 @@ impl Parser<'_> {
                     "generic calls require `function::<Type>(...)`; comparisons take values",
                     self.current().span,
                 ));
-            } else if self.check(&TokenKind::ColonColon) && self.peek(1).kind == TokenKind::Lt {
+            } else if self.check(&TokenKind::ColonColon)
+                && self.following_non_newline().next().is_some_and(|token| token.kind == TokenKind::Lt)
+            {
                 self.advance();
+                self.skip_newlines();
                 let arguments_start = self.current().span;
                 self.advance();
                 self.skip_newlines();
@@ -628,7 +632,9 @@ impl Parser<'_> {
             TokenKind::Match => self.parse_match_expr(),
             TokenKind::Require => self.parse_require(),
             TokenKind::Std => self.parse_stdlib_call(),
-            _ if self.current().text == "new" && Self::token_ident_like_name(&self.peek(1).kind).is_some() => {
+            _ if self.current().text == "new"
+                && self.following_non_newline().next().is_some_and(|token| Self::token_ident_like_name(&token.kind).is_some()) =>
+            {
                 let start = self.current().span;
                 self.advance();
                 let ty = self.parse_type()?;

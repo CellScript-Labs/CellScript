@@ -37,7 +37,7 @@ fn mixed_settlement_cross_package_helpers_preserve_transaction_and_authority() {
             main,
             super::support::compile_at(asset, opt),
             super::support::compile_at(asset, opt),
-            super::support::compile_at("module auth;\nlock authorize() -> bool { return true; }", opt),
+            super::support::compile_at("module auth;\nlock authorize() { return true; }", opt),
         ];
         let artifacts = participants(
             root,
@@ -121,7 +121,7 @@ fn artifacts_at(root: &Path, named: bool, diagnostics: cellscript::CompilerDiagn
         compile_at(&source, diagnostics),
         compile_at(asset, diagnostics),
         compile_at(asset, diagnostics),
-        compile_at("module auth;\nlock authorize() -> bool { return true; }", diagnostics),
+        compile_at("module auth;\nlock authorize() { return true; }", diagnostics),
     ];
     let artifacts = participants(
         root,

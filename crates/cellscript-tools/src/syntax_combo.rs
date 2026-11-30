@@ -346,7 +346,7 @@ fn seeded_deep_cases(seed: u64) -> Vec<AuditCase> {
     let mut fields = vec!["amount", "nonce"];
     rng.shuffle(&mut fields);
     let transfer_fields = fields.iter().map(|field| format!("                        {field},")).collect::<Vec<_>>().join("\n");
-    let helpers = ["std::cell::preserve_type", "std::cell::same_lock", "std::cell::preserve_lock", "std::cell::preserve_capacity"];
+    let helpers = ["std::cell::same_type", "std::cell::same_lock", "std::cell::preserve_capacity"];
     let helper = helpers[rng.choice(helpers.len())];
     let rejects = [
         (

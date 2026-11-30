@@ -12,7 +12,7 @@ private struct Custody has copy, drop, store, fixed, serializable, non_linear { 
 public lock verify(
     witness before_a: u64, witness before_b: u64, witness after_a: u64, witness after_b: u64,
     witness revision: u64, witness input_base: u64, witness output_base: u64, witness fee: u64,
-) -> bool {
+) {
 
     check_pool(before_a, before_b, after_a, after_b, revision, input_base, output_base, fee)
 }

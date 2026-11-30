@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Authoring-v10 requires commas between match arms, one edge per `transition`
+statement, parenthesized identity declarations and an implicit Bool return
+type on Lock declarations. Cell envelope equality uses `same_lock` and
+`same_type`. These spellings apply to native, editor and browser authoring.
+Comments and line breaks preserve token boundaries in constructors, qualified
+names, generic calls and field access. Aggregate arguments accept trailing
+commas. The simulator checks every predicate in a grouped `require` and stops
+at the first failure.
+
 The authoring-v9 convergence candidate requires prefix entry sources, inline
 named Cell output ports and braced type validity. Ordinary `lock` declarations
 are selected by explicit Lock-group artifacts; removed duplicate spellings

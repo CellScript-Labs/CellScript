@@ -59,7 +59,7 @@ private struct WitnessAmounts {
 // Bases locate the complete input and output role blocks.
 public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
 witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash,
-) -> bool {
+) {
     let amounts = new WitnessAmounts {
         a_max,
         b_max,

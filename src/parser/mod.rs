@@ -126,6 +126,10 @@ impl<'a> Parser<'a> {
         &self.tokens[(self.position + offset).min(self.tokens.len() - 1)]
     }
 
+    fn following_non_newline(&self) -> impl Iterator<Item = &Token> + '_ {
+        self.tokens[self.position + 1..].iter().filter(|token| !matches!(token.kind, TokenKind::Newline))
+    }
+
     fn advance(&mut self) -> &Token {
         let token = &self.tokens[self.position];
         if self.position < self.tokens.len() - 1 {
@@ -173,7 +177,7 @@ impl<'a> Parser<'a> {
         self.skip_newlines();
         if !self.check(&TokenKind::Semi) {
             return Err(CompileError::new(
-                "expected `;` to end this statement or policy clause; newlines do not terminate statements; construct values with `new Type { ... }`",
+                "expected `;` to end this statement or policy clause",
                 Span::new(end.end, end.end, end.line, end_column),
             ));
         }
@@ -300,11 +304,14 @@ impl<'a> Parser<'a> {
 
     fn parse_stmt_recovering(&mut self) -> Result<Option<Stmt>> {
         let start_position = self.position;
+        let replace = self.is_replace_relation_ahead();
         match self.parse_stmt() {
             Ok(stmt) => Ok(Some(stmt)),
             Err(error) if self.recover => {
                 self.record_diagnostic(error);
-                self.synchronize_stmt(start_position);
+                if !replace || !self.synchronize_replace_body(start_position) {
+                    self.synchronize_stmt(start_position);
+                }
                 Ok(None)
             }
             Err(error) => Err(error),
@@ -357,12 +364,13 @@ impl<'a> Parser<'a> {
     fn parse_name_path(&mut self) -> Result<String> {
         let mut name = self.parse_name()?;
 
-        while self.check(&TokenKind::ColonColon) && Self::token_ident_like_name(&self.peek(1).kind).is_some() {
+        while self.check(&TokenKind::ColonColon)
+            && self.following_non_newline().next().is_some_and(|token| Self::token_ident_like_name(&token.kind).is_some())
+        {
             self.advance();
-            let segment = self.ident_like_name().ok_or_else(|| CompileError::new("expected path segment", self.current().span))?;
+            let segment = self.parse_name()?;
             name.push_str("::");
             name.push_str(&segment);
-            self.advance();
         }
 
         Ok(name)

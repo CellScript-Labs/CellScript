@@ -392,7 +392,7 @@ action merge(
 const ORDINARY_LOCK_SOURCE: &str = r#"
 module artifact_checker_lock_2027;
 resource Vault has store { owner: Address, }
-lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) -> bool {
+lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) {
 
         require vault.owner == owner;
         require claimed_owner == owner;

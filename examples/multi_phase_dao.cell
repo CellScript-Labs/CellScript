@@ -267,7 +267,7 @@ fn proposal_is_active(proposal: & Proposal) -> bool {
     (proposal.state == ProposalState::Active)
 }
 
-lock dao_admin(protected config: DaoConfig, witness claimed_admin: Address) -> bool {
+lock dao_admin(protected config: DaoConfig, witness claimed_admin: Address) {
     require (claimed_admin == config.admin);
     true
 }

@@ -289,27 +289,27 @@ output nft0: NFT, output nft1: NFT, output nft2: NFT, output nft3: NFT) {
     }
 }
 
-lock nft_ownership(protected nft: NFT, witness claimed_owner: Address) -> bool {
+lock nft_ownership(protected nft: NFT, witness claimed_owner: Address) {
     require (nft.owner == claimed_owner);
     true
 }
 
-lock listing_seller(protected listing: Listing, witness claimed_seller: Address) -> bool {
+lock listing_seller(protected listing: Listing, witness claimed_seller: Address) {
     require (listing.seller == claimed_seller);
     true
 }
 
-lock offer_buyer(protected offer: Offer, witness claimed_buyer: Address) -> bool {
+lock offer_buyer(protected offer: Offer, witness claimed_buyer: Address) {
     require (offer.buyer == claimed_buyer);
     true
 }
 
-lock valid_royalty(protected nft: NFT) -> bool {
+lock valid_royalty(protected nft: NFT) {
     require (nft.royalty_bps <= 1000);
     true
 }
 
-lock collection_creator(protected collection: Collection, witness claimed_creator: Address) -> bool {
+lock collection_creator(protected collection: Collection, witness claimed_creator: Address) {
     require (collection.creator == claimed_creator);
     true
 }

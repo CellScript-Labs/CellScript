@@ -2,7 +2,7 @@ module lock_artifacts;
 
 resource Vault has store { value: u64, }
 
-lock unlock(protected vault: Vault, lock_args limit: u64, witness claimed: u64) -> bool {
+lock unlock(protected vault: Vault, lock_args limit: u64, witness claimed: u64) {
     claimed == limit && permitted(vault.value, limit)
 }
 
@@ -10,6 +10,6 @@ fn permitted(value: u64, expected: u64) -> bool {
     value == expected
 }
 
-lock deny() -> bool { false }
+lock deny() { false }
 
 action unrelated() { return; }

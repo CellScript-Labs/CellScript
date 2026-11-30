@@ -471,7 +471,7 @@ lock inspect(lock_args domain: u64, witness a: u64, witness b: u64,
     witness c: u64, witness d: u64, witness e: u64, witness f: u64,
     witness values: NestedValues<Vec<u8>, 2, 3, 32>, lock_args owner: Hash,
     lock_args nonce: u16, lock_args delta: i32, witness expected_delta: i32,
-    witness nonnegative: i32) -> bool {
+    witness nonnegative: i32) {
 
         require ((domain == 42));
         require ((a == 1)) && ((b == 2)) && ((c == 3)) && ((d == 4)) && ((e == 5)) && ((f == 6));

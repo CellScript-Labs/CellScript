@@ -38,6 +38,13 @@ the current parser, formatter, editor and browser source identity. The
 [complete convergence record](docs/reports/0.36/SYNTAX_CONVERGENCE_IMPLEMENTATION.md)
 tracks F01–F14, the v8 audit findings and current validation/delivery status.
 
+Authoring-v10 follows the v9 design review. It uses one spelling for Lock
+declarations, identity headers, transition statements and Cell envelope
+equality helpers. The current grammar gives match separators and diagnostic
+messages a single form. Formatter round trips and simulator checks cover
+the revised source boundaries. The native compiler, checker, editor and
+playground match on the source-semantics identity.
+
 [Issue #96](https://github.com/CellScript-Labs/CellScript/issues/96) completes
 resolved owner/argument transport for admitted nested generic records and
 mandatory default alias evidence. Its

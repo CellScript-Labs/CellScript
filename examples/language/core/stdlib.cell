@@ -11,16 +11,12 @@ receipt Voucher -> Coin has create, consume, burn {
     holder: Address,
 }
 // Constraint patterns — expand to require constraints
-action coin_preserve_type(input coin_before: Coin,  output coin_after: Coin) {
-    std::cell::preserve_type(coin_after, coin_before)
+action coin_same_type(input coin_before: Coin,  output coin_after: Coin) {
+    std::cell::same_type(coin_after, coin_before)
 }
 
 action coin_same_lock(input coin_before: Coin,  output coin_after: Coin) {
     std::cell::same_lock(coin_after, coin_before)
-}
-
-action coin_preserve_lock(input coin_before: Coin,  output coin_after: Coin) {
-    std::cell::preserve_lock(coin_after, coin_before)
 }
 
 action coin_preserve_capacity(input coin_before: Coin,  output coin_after: Coin) {

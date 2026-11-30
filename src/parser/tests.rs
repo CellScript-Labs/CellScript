@@ -53,7 +53,7 @@ fn fixed_value_profile_expands_to_the_canonical_closed_ability_set() {
     for source in [
         "module cells;\nresource Vault<T: fixed_value> { value: u64 }",
         "module actions;\naction verify<T: fixed_value>() { verification }",
-        "module locks;\nlock verify<T: fixed_value>() -> bool { true }",
+        "module locks;\nlock verify<T: fixed_value>() { true }",
     ] {
         assert!(parse(&lex(source).unwrap()).is_err(), "generic Cell-backed declarations and entries must remain rejected: {source}");
     }
@@ -591,7 +591,7 @@ fn test_parse_prefix_source_before_keyword_like_name() {
     let input = r#"
 module test;
 
-lock receipt_owner(protected receipt: ReceiptCell, witness claimed_owner: Address) -> bool {
+lock receipt_owner(protected receipt: ReceiptCell, witness claimed_owner: Address) {
 
             require receipt.owner == claimed_owner;
 }

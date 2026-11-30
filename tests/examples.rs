@@ -1265,16 +1265,12 @@ fn stdlib_language_example_compiles_with_all_patterns() {
     let asm = String::from_utf8(result.artifact_bytes.clone()).expect("stdlib asm should be utf8");
 
     assert!(
-        result.metadata.actions.iter().any(|action| action.name == "coin_preserve_type"),
-        "stdlib example should expose coin_preserve_type action"
+        result.metadata.actions.iter().any(|action| action.name == "coin_same_type"),
+        "stdlib example should expose coin_same_type action"
     );
     assert!(
         result.metadata.actions.iter().any(|action| action.name == "coin_same_lock"),
         "stdlib example should expose coin_same_lock action"
-    );
-    assert!(
-        result.metadata.actions.iter().any(|action| action.name == "coin_preserve_lock"),
-        "stdlib example should expose coin_preserve_lock action"
     );
     assert!(
         result.metadata.actions.iter().any(|action| action.name == "coin_preserve_capacity"),
@@ -1346,18 +1342,6 @@ fn stdlib_language_example_compiles_with_all_patterns() {
         }),
         "coin_same_lock should expose checked lock-hash metadata requirements: {:?}",
         same_lock.transaction_runtime_input_requirements
-    );
-    let preserve_lock =
-        result.metadata.actions.iter().find(|action| action.name == "coin_preserve_lock").expect("coin_preserve_lock action");
-    assert!(
-        preserve_lock.transaction_runtime_input_requirements.iter().any(|requirement| {
-            requirement.feature == "cell-metadata-equality:lock_hash:coin_after:coin_before"
-                && requirement.component == "cell-metadata-lock_hash"
-                && requirement.status == "checked-runtime"
-                && requirement.byte_len == Some(32)
-        }),
-        "coin_preserve_lock should share the checked lock-hash metadata lowering: {:?}",
-        preserve_lock.transaction_runtime_input_requirements
     );
 
     let preserve_capacity =

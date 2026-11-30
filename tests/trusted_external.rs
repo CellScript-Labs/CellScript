@@ -86,7 +86,7 @@ fn lock_source(hash: &[u8; 32]) -> String {
     format!(
         r#"module trusted_external_lock;
 
-lock delegate() -> bool {{
+lock delegate() {{
 
     ckb::trusted_exec_cell_dep_u8_args(
         0,

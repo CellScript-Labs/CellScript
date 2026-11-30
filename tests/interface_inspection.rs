@@ -267,7 +267,7 @@ module inspected_lock;
 resource Token { amount: u64, }
 shared Config { value: u64, }
 lock permit(lock_args minimum: u64, protected token: Token, witness claimed: u64,
-            read config: Config, lock_args maximum: u64) -> bool {
+            read config: Config, lock_args maximum: u64) {
 
     require token.amount >= minimum;
     require token.amount <= maximum;

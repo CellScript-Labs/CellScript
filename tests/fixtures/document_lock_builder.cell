@@ -19,7 +19,7 @@ public lock authorize(
     witness digest: Hash,
     witness tail: [u8; 3],
     witness unit: (),
-) -> bool {
+) {
 
         approved
 }

@@ -25,7 +25,7 @@ struct State {
     owner: Address,
 }
 
-lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) -> bool {
+lock reveal(witness expected: Commitment<State>, witness opening: Opening<State>) {
 
         let state = commitment::open(expected, opening);
         return state.counter > 0;
@@ -97,7 +97,7 @@ module committed;
 
 struct State { counter: u64, }
 
-lock same(witness value: State) -> bool {
+lock same(witness value: State) {
 
         let left = commitment::commit(value);
         let right = commitment::commit(value);
@@ -116,7 +116,7 @@ lock same(witness value: State) -> bool {
 fn exact_opening_executes_and_tampering_returns_stable_error_in_ckb_vm() {
     let source = FIXED_WIDTH_OPENING
         .replace("lock reveal", "action reveal")
-        .replace(" -> bool", " -> u64")
+        .replacen(") {", ") -> u64 {", 1)
         .replace("return state.counter > 0", "return 0");
     let elf = compile_cellscript_source_to_elf(&source, "reveal", None);
 

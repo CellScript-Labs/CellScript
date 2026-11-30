@@ -167,7 +167,7 @@ absence policy; quantity destruction remains a separate contract.
 Use `protected`, `witness`, and `require` to make the CKB boundary readable.
 
 ```cellscript
-lock owner_only(protected wallet: Wallet, witness claimed_owner: Address) -> bool {
+lock owner_only(protected wallet: Wallet, witness claimed_owner: Address) {
     require wallet.owner == claimed_owner;
     true
 }
@@ -187,7 +187,7 @@ signature verification.
 
 ```cellscript
 // Misleading: this is still only witness data.
-lock bad_owner_check(protected wallet: Wallet, witness signer: Address) -> bool {
+lock bad_owner_check(protected wallet: Wallet, witness signer: Address) {
     require wallet.owner == signer
 }
 ```
@@ -204,7 +204,7 @@ lock owner_boundary(
     protected wallet:  Wallet,
     lock_args owner:  Address,
     witness claimed_owner:  Address
-) -> bool {
+) {
     let input = source::group_input(0);
     let witness_lock = witness::lock_exact32(input);
     let digest = env::sighash_all(input);
@@ -256,7 +256,7 @@ lock verify_authority(
     witness message_hash: Hash,
     witness xonly_pubkey: [u8; 32],
     witness signature: [u8; 64],
-) -> bool {
+) {
 
         ckb::require_cell_data_hash(source::cell_dep(3), pinned_verifier_hash);
         verifier::btc::bip340::require_signature_from_cell_dep(

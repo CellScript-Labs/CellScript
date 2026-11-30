@@ -890,7 +890,7 @@ action verify() -> u64 {
         let fixtures = [
             (
                 "lock:unlock",
-                "module deferred_digest;\nlock unlock() -> bool {  let value = env::sighash_all(source::group_input(0)); return value == value; }\n",
+                "module deferred_digest;\nlock unlock() {  let value = env::sighash_all(source::group_input(0)); return value == value; }\n",
             ),
             (
                 "fn:digest",
@@ -898,7 +898,7 @@ action verify() -> u64 {
             ),
             (
                 "fn:digest",
-                "module deferred_digest;\nfn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\nlock unlock() -> bool {  let value = digest(); return value == value; }\n",
+                "module deferred_digest;\nfn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\nlock unlock() {  let value = digest(); return value == value; }\n",
             ),
         ];
         {

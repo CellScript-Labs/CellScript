@@ -7,8 +7,8 @@ the existing uncommitted working-tree changes. Source semantics:
 `cellscript-source-semantics-2027-0.33-authoring-v8`.
 
 Status: baseline proposal for the broader redesign, with the initial bounded v8
-contract fixes recorded below. The implementation now proceeds in the unpublished
-authoring-v9 candidate tracked in the implementation record. Owners:
+contract fixes recorded below. The authoring-v9 candidate is tracked in the
+implementation record. Owners:
 language/frontend maintainers, with the ABI, typed semantics, checker, tooling
 and builder owners identified below.
 The current [authoring grammar](CELLSCRIPT_AUTHORING_GRAMMAR.md) remains the
@@ -55,8 +55,8 @@ currently documented signature forms or adopting a new source epoch:
 - Cache generation v214 prevents a pre-fix cached artifact from bypassing the
   corrected parser policy.
 
-This section records the initial bounded v8 repairs. The ongoing v9 candidate
-now includes shared branch-local lifecycle statements, explicit Lock artifacts
+This section records the initial bounded v8 repairs. The v9 candidate
+adds shared branch-local lifecycle statements, explicit Lock artifacts
 and delimited validity; the complete
 [implementation record](reports/0.36/SYNTAX_CONVERGENCE_IMPLEMENTATION.md)
 distinguishes native evidence from pending source migration and consumers.

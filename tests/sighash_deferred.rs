@@ -77,7 +77,7 @@ action verify() -> u64 {
 
 const LOCK: &str = r#"
 module deferred_digest;
-lock verify() -> bool {
+lock verify() {
 
     let _ = env::sighash_all(source::group_input(0));
     true

@@ -11,7 +11,7 @@ use ckb_testtool::{
 const ORDINARY_LOCK: &str = r#"
 module protected_group::ordinary;
 resource Wallet { value: u64, }
-lock permit(protected wallet: Wallet) -> bool {
+lock permit(protected wallet: Wallet) {
 
         wallet.value == 7
 }
@@ -28,7 +28,7 @@ lock permit(protected wallet: Wallet) {
 
 const FOREIGN_LOCK: &str = r#"
 module protected_group::foreign;
-lock permit() -> bool {  true }
+lock permit() {  true }
 "#;
 
 fn compile_lock(source: &str, edition: CellScriptEdition) -> CompileResult {

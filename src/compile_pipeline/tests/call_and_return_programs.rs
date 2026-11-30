@@ -202,7 +202,7 @@ action run() -> u64 {
 const WILDCARD_LOCK_PARAM_PROGRAM: &str = r#"
 module test;
 
-lock owned(witness _: Address) -> bool {
+lock owned(witness _: Address) {
 
         return true;
 }

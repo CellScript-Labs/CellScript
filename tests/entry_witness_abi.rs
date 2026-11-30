@@ -292,7 +292,7 @@ action verify(witness expected: u64) -> u64 {
         let pair: Pair<u64> = new Pair<u64> { left: expected, right: 0, };
         let optional: Option<u64> = Option::Some::<u64>(first::<u64>(pair));
         let actual: u64 = match optional {
-            Option::Some(value) => { value }
+            Option::Some(value) => { value },
             Option::None => { 0 }
         };
         require actual == expected;
@@ -315,12 +315,12 @@ action verify() -> u64 {
         let inner: Inner = Inner::Some((20, 22));
         let outer: Outer = Outer::Wrapped(inner);
         let payload_sum = match outer {
-            Outer::Wrapped(Inner::Some((left, right))) => { left + right }
+            Outer::Wrapped(Inner::Some((left, right))) => { left + right },
             _ => { 0 }
         };
         let switch: Switch = Switch::Unknown;
         let switched = match switch {
-            Switch::On | Switch::Unknown => { 1 }
+            Switch::On | Switch::Unknown => { 1 },
             Switch::Off => { 0 }
         };
         require (point_sum + payload_sum + switched == 46);

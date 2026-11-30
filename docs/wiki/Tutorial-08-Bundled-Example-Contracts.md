@@ -264,7 +264,7 @@ markers do not make an `Address` a signer proof.
 When you see a lock like this:
 
 ```cellscript
-lock owner_only(protected asset: NFT, witness claimed_owner: Address) -> bool {
+lock owner_only(protected asset: NFT, witness claimed_owner: Address) {
 
         require asset.owner == claimed_owner;
 }

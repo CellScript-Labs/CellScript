@@ -150,7 +150,7 @@ resource Wallet has store {
     owner: Address,
 }
 
-lock owner(protected wallet:  Wallet, lock_args owner:  Address, witness claimed_owner:  Address) -> bool {
+lock owner(protected wallet:  Wallet, lock_args owner:  Address, witness claimed_owner:  Address) {
 
         let input = source::group_input(0);
         let digest = env::sighash_all(input);
@@ -244,7 +244,7 @@ action spend(witness owner: Address, witness amount: u64, witness active: bool, 
         return amount;
 
 }
-lock owner_lock(protected token:  Token, lock_args owner:  Address, witness claimed_owner:  Address) -> bool {
+lock owner_lock(protected token:  Token, lock_args owner:  Address, witness claimed_owner:  Address) {
 
         require owner == token.owner;
         require claimed_owner == owner;

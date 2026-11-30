@@ -319,35 +319,35 @@ fn lock_progress(time_lock: & TimeLock, current_height: u64) -> u8 {
     }
 }
 
-lock can_unlock_lock(protected time_lock: TimeLock) -> bool {
+lock can_unlock_lock(protected time_lock: TimeLock) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require can_unlock(time_lock, current_height);
     require input_since_satisfies(time_lock);
     true
 }
 
-lock is_owner(protected time_lock: TimeLock, witness addr: Address) -> bool {
+lock is_owner(protected time_lock: TimeLock, witness addr: Address) {
     require (time_lock.owner == addr);
     true
 }
 
-lock lock_id_commitment(protected time_lock: TimeLock, witness lock_seed: Hash) -> bool {
+lock lock_id_commitment(protected time_lock: TimeLock, witness lock_seed: Hash) {
     let expected_lock_id = hash_blake2b(lock_seed);
     require (time_lock.lock_id == expected_lock_id);
     true
 }
 
-lock asset_matches(protected locked_asset: LockedAsset, read time_lock: TimeLock) -> bool {
+lock asset_matches(protected locked_asset: LockedAsset, read time_lock: TimeLock) {
     require (locked_asset.lock_id == time_lock.lock_id);
     true
 }
 
-lock emergency_approved(protected emergency: EmergencyRelease) -> bool {
+lock emergency_approved(protected emergency: EmergencyRelease) {
     require (emergency.approvers.len() >= EMERGENCY_APPROVALS as usize);
     true
 }
 
-lock not_expired(protected time_lock: TimeLock) -> bool {
+lock not_expired(protected time_lock: TimeLock) {
     let current_height = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
     require (current_height < time_lock.unlock_height);
     true

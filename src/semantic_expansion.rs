@@ -535,7 +535,7 @@ action transfer(
         let legacy = r#"
 module demo;
 resource Vault has store { owner: Address, }
-lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) -> bool {
+lock unlock(protected vault: Vault, lock_args owner: Address, witness claimed_owner: Address) {
 
         require vault.owner == owner;
         require claimed_owner == owner;

@@ -249,7 +249,7 @@ fn allocated_multi_asset_transfer_matches_independent_model_and_all_group_execut
             assert_eq!(cellscript::fmt::format_default(&formatted_ast).unwrap(), formatted);
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path();
-            let compiled = vec![compile_at(source, opt), compile_at("module auth;\nlock authorize() -> bool { return true; }", opt)];
+            let compiled = vec![compile_at(source, opt), compile_at("module auth;\nlock authorize() { return true; }", opt)];
             assert!(!compiled[0].metadata.runtime.fail_closed_runtime_features.iter().any(|s| s == "allocated-values-artifact-proof"));
             assert!(!compiled[0].metadata.runtime.fail_closed_runtime_features.iter().any(|s| s == "cell-data-view-artifact-proof"));
             let artifacts = participants(root, &[("transfer", "action", "transfer"), ("auth", "lock", "authorize")], &compiled);
@@ -304,7 +304,7 @@ fn allocated_transfer_preallocation_policy_preserves_business_outcomes_and_measu
         for (policy, source) in [("actual-counts", actual_counts), ("declared-maxima", declared_maxima.as_str())] {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path();
-            let compiled = vec![compile_at(source, opt), compile_at("module auth;\nlock authorize() -> bool { return true; }", opt)];
+            let compiled = vec![compile_at(source, opt), compile_at("module auth;\nlock authorize() { return true; }", opt)];
             let artifacts = participants(root, &[("transfer", "action", "transfer"), ("auth", "lock", "authorize")], &compiled);
             for case in &cases {
                 let key = format!("{policy}-{}", case.name);

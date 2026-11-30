@@ -37,7 +37,7 @@ public resource RouteIntent has store {
 }
 // 0 exact input; 1 exact output; 2 authorizer unwrap. The pool Scripts
 // independently check pricing; this Lock binds actual final flows and limits.
-public lock verify(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) -> bool {
+public lock verify(witness mode: u64, witness intent_index: u64, witness authorizer_index: u64) {
     check_route(mode, intent_index, authorizer_index)
 }
 

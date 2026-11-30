@@ -102,13 +102,13 @@ impl TypeChecker<'_> {
             return Err(CompileError::new(format!("{} does not accept a preserve-field block", qualified), call.span));
         }
         match qualified.as_str() {
-            "std::cell::same_lock" | "std::cell::preserve_lock" | "std::cell::preserve_capacity" => {
+            "std::cell::same_lock" | "std::cell::preserve_capacity" => {
                 self.validate_stdlib_arity(&qualified, call, 2)?;
                 self.require_named_cell_identifier(env, &call.args[0], &qualified, "output")?;
                 self.require_named_cell_identifier(env, &call.args[1], &qualified, "input")?;
                 Ok(Type::Bool)
             }
-            "std::cell::same_type" | "std::cell::preserve_type" | "std::accounting::conserved" => {
+            "std::cell::same_type" | "std::accounting::conserved" => {
                 self.validate_stdlib_arity(&qualified, call, 2)?;
                 let left_ty = self.infer_expr(env, &call.args[0])?;
                 let right_ty = self.infer_expr(env, &call.args[1])?;
@@ -182,8 +182,7 @@ impl TypeChecker<'_> {
     fn validate_stdlib_borrow_call(&self, qualified: &str, call: &StdlibCallExpr) -> Result<()> {
         let read_only = matches!(
             (call.namespace.as_str(), call.name.as_str()),
-            ("cell", "same_lock" | "preserve_lock" | "preserve_capacity" | "same_type" | "preserve_type")
-                | ("accounting", "conserved")
+            ("cell", "same_lock" | "preserve_capacity" | "same_type") | ("accounting", "conserved")
         );
         for arg in &call.args {
             let Some(borrow) = self.active_borrow_used_by_expr(arg) else {

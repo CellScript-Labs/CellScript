@@ -1439,7 +1439,7 @@ fn test_lowering_diagnostics_explain_deferred_runtime_in_locks_and_helpers() {
                 "lock 'unlock'",
                 "lock:unlock",
                 "lock unlock",
-                "module deferred_digest;\nlock unlock() -> bool {  let value = env::sighash_all(source::group_input(0)); return value == value; }\n",
+                "module deferred_digest;\nlock unlock() {  let value = env::sighash_all(source::group_input(0)); return value == value; }\n",
             ),
             (
                 "fn 'digest'",
@@ -1451,7 +1451,7 @@ fn test_lowering_diagnostics_explain_deferred_runtime_in_locks_and_helpers() {
                 "fn 'digest'",
                 "fn:digest",
                 "fn digest",
-                "module deferred_digest;\nfn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\nlock unlock() -> bool {  let value = digest(); return value == value; }\n",
+                "module deferred_digest;\nfn digest() -> Hash { return env::sighash_all(source::group_input(0)); }\nlock unlock() {  let value = digest(); return value == value; }\n",
             ),
         ];
     {

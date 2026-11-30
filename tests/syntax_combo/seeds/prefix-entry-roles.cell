@@ -7,6 +7,6 @@ lock unlock(
     protected /* protected Cell */ vault: Vault,
     lock_args limit: u64,
     witness claimed: u64,
-) -> bool {
+) {
     vault.value == limit && claimed == limit
 }

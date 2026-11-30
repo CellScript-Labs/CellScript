@@ -57,7 +57,7 @@ shared Pool {
     reserve: u64,
 }
 
-lock bad(pool: &mut Pool) -> bool {
+lock bad(pool: &mut Pool) {
 
         pool.reserve = pool.reserve + 1;
         return true;
@@ -318,7 +318,7 @@ resource Token {
     amount: u64,
 }
 
-    lock bad(token: Token) -> bool {
+    lock bad(token: Token) {
 
             return true;
     }
@@ -331,7 +331,7 @@ resource Token {
     amount: u64,
 }
 
-lock bad(token: &Token) -> bool {
+lock bad(token: &Token) {
 
         return (token.amount > 0);
 }
@@ -465,7 +465,7 @@ fn bad(ref point: Point) -> u64 {
 const LOCK_REF_PARAM_MODIFIER_PROGRAM: &str = r#"
 module test;
 
-lock bad(ref owner: Address) -> bool {
+lock bad(ref owner: Address) {
     verification
         return true
 }
@@ -625,7 +625,7 @@ resource Token {
     owner: Address,
 }
 
-lock owner_guard(protected token:  Token, lock_args script_owner:  Address, witness claimed_owner:  Address) -> bool {
+lock owner_guard(protected token:  Token, lock_args script_owner:  Address, witness claimed_owner:  Address) {
 
         require script_owner == token.owner;
         require claimed_owner == token.owner;
@@ -653,7 +653,7 @@ resource Token {
     owner: Address,
 }
 
-lock bad(protected token: Token, lock_args owner: Address) -> bool {
+lock bad(protected token: Token, lock_args owner: Address) {
 
         require owner == token.owner;
     true
@@ -671,7 +671,7 @@ struct Owner {
     address: Address,
 }
 
-lock bad(protected token:  Token, lock_args owner:  Owner) -> bool {
+lock bad(protected token:  Token, lock_args owner:  Owner) {
 
         require owner.address == token.owner;
     true

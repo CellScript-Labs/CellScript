@@ -1083,12 +1083,7 @@ fn item_doc(item: &Item) -> Option<ItemDoc> {
         Item::Lock(lock) => Some(ItemDoc {
             kind: "lock".to_string(),
             name: lock.name.clone(),
-            signature: format!(
-                "lock {}({}) -> {}",
-                lock.name,
-                lock.params.iter().map(format_param).collect::<Vec<_>>().join(", "),
-                format_type(&lock.return_type)
-            ),
+            signature: format!("lock {}({})", lock.name, lock.params.iter().map(format_param).collect::<Vec<_>>().join(", ")),
             summary: "Lock predicate; current compiler treats lock bodies as explicit validation logic.".to_string(),
         }),
     }

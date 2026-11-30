@@ -579,7 +579,7 @@ impl Formatter {
 
     fn format_lock(&mut self, lock: &LockDef) -> Result<()> {
         let params = lock.params.iter().map(format_param).collect::<Vec<_>>().join(", ");
-        self.push_line(&format!("lock {}({}) -> {} {{", lock.name, params, format_type(&lock.return_type)));
+        self.push_line(&format!("lock {}({}) {{", lock.name, params));
         self.indent_level += 1;
         for stmt in &lock.body {
             self.format_stmt(stmt);

@@ -1685,7 +1685,7 @@ action accept(input input: Offer,  output output: Offer) {
     #[test]
     fn compile_rejects_non_bool_lock_definitions() {
         let err = compile(BAD_LOCK_PROGRAM, CompileOptions::default()).unwrap_err();
-        assert!(err.message.contains("lock definitions must return bool"));
+        assert!(err.message.contains("return type mismatch: expected Bool"), "{err}");
     }
 
     #[test]
@@ -1698,7 +1698,7 @@ resource Collection {
     creator: Address,
 }
 
-lock collection_creator(protected collection: Collection, witness claimed_creator: Address) -> bool {
+lock collection_creator(protected collection: Collection, witness claimed_creator: Address) {
 
         collection.creator == claimed_creator
 }

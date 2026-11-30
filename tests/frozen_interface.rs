@@ -1684,7 +1684,7 @@ fn open_lock_and_verifier_profiles_materialize_and_execute_identical_transaction
                 let provider_body = if verifier {
                     "public action verify() {  require ckb::cell_count(ckb::cell_dep(0)) == 3; }"
                 } else {
-                    "public lock verify(witness value: u64) -> bool {  value == 7 }"
+                    "public lock verify(witness value: u64) {  value == 7 }"
                 };
                 package(&library, "library", &format!("module foreign;\n{provider_body}\n"), "");
                 lock(&library);
@@ -1700,9 +1700,8 @@ fn open_lock_and_verifier_profiles_materialize_and_execute_identical_transaction
                     ""
                 };
                 let declaration = if consumer_lock { "lock" } else { "action" };
-                let result = if consumer_lock { "-> bool" } else { "" };
                 let tail = if consumer_lock { "true" } else { "" };
-                package(&app, "client", &format!("module client;\nuse foreign::verify;\npublic {declaration} accept(witness handle: {class}<foreign>) {result} {{  let dep = ckb::cell_dep(0); ckb::{helper}(dep, handle); {spawn} {tail} }}\n"), "[dependencies]\nlibrary = { path = \"../library\" }\n");
+                package(&app, "client", &format!("module client;\nuse foreign::verify;\npublic {declaration} accept(witness handle: {class}<foreign>) {{  let dep = ckb::cell_dep(0); ckb::{helper}(dep, handle); {spawn} {tail} }}\n"), "[dependencies]\nlibrary = { path = \"../library\" }\n");
                 lock(&app);
                 let build = |root: &Path, is_lock: bool, name: &str| {
                     compile_module(
@@ -1737,7 +1736,7 @@ fn open_lock_and_verifier_profiles_materialize_and_execute_identical_transaction
                     .args(Bytes::copy_from_slice(&policy.policy().root()).pack())
                     .build();
                 let always = cellscript::compile(
-                    "module always;\nlock permit() -> bool {  true }",
+                    "module always;\nlock permit() {  true }",
                     CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
                 )
                 .unwrap();

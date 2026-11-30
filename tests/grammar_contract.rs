@@ -18,6 +18,73 @@ fn formatted(source: &str) -> String {
 }
 
 #[test]
+fn token_boundaries_preserve_whitespace_comments_and_formatting() {
+    let marked = r#"module project::@nested@::example;
+use project::library::@{fact,};
+struct Pair { value: u64, }
+fn id<T: fixed_value>(value: T) -> T { value }
+action main() -> u64 {
+    let pair = new@Pair { value: 7, };
+    let tuple = (pair.@value,);
+    return id::@<u64>(tuple.@0);
+}
+"#;
+    let display = |source: &str| fmt::format_default(&cellscript::frontend::parse(source, CURRENT_EDITION).unwrap()).unwrap();
+    let baseline = display(&marked.replace('@', " "));
+    for (spacing, comment) in
+        [("\n", ""), (" // continuation\n", "// continuation"), (" /* retained\ncomment */ ", "/* retained\ncomment */")]
+    {
+        let source = marked.replace('@', spacing);
+        let output = formatted(&source);
+        assert_eq!(baseline, display(&output));
+        if !comment.is_empty() {
+            assert_eq!(output.matches(comment).count(), marked.matches('@').count());
+        }
+    }
+    for source in ["module project: :example;", "module example; action inspect() { let values = 1 . . 2; }"] {
+        assert!(cellscript::frontend::parse(source, CURRENT_EDITION).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn named_aggregates_accept_one_trailing_comma() {
+    let source = r#"module checks;
+invariant supply {
+    trigger: type_group;
+    scope: group;
+    reads: group_inputs<Token>.amount, group_outputs<Token>.amount;
+    assert_conserved(Token.amount,);
+    assert_distinct(group_outputs<Token>.amount,);
+    assert_singleton(type_id,);
+    assert_delta(Token.amount, 1,);
+    assert_sum(group_outputs<Token>.amount,) <= assert_sum(group_inputs<Token>.amount,);
+}
+"#;
+    let actual = cellscript::frontend::parse(&formatted(source), CURRENT_EDITION).unwrap();
+    let baseline = cellscript::frontend::parse(&source.replace(",)", ")"), CURRENT_EDITION).unwrap();
+    assert_eq!(fmt::format_default(&actual).unwrap(), fmt::format_default(&baseline).unwrap());
+    assert!(cellscript::frontend::parse(&source.replace("amount,)", "amount,,)"), CURRENT_EDITION).is_err());
+}
+
+#[test]
+fn replace_diagnostics_point_to_the_edit_without_cascading() {
+    for (clauses, expected_message, marker, highlighted) in [
+        ("data = same; lock = same; capcity = same; type_script = same;", "unknown relation treatment", "capcity", "capcity"),
+        ("data = same; lock = same; lock = same; type_script = same;", "duplicate `lock`", "lock = same;", "lock"),
+        ("data = same; lock = same; type_script = same;", "missing capacity", "} require", ""),
+        ("data = same; lock = same\n capacity = same; type_script = same;", "expected `;`", "\n capacity", ""),
+    ] {
+        let source = format!("module edits; action inspect() {{ replace a -> b {{ {clauses} }} require true; }}");
+        let diagnostics = cellscript::frontend::parse_diagnostics(&source, CURRENT_EDITION).unwrap_err();
+        assert_eq!(diagnostics.len(), 1, "{source}: {diagnostics:?}");
+        let error = &diagnostics[0];
+        assert!(error.message.contains(expected_message), "{error:?}");
+        assert_eq!(error.span.start, source.rfind(marker).unwrap(), "{error:?}");
+        assert_eq!(&source[error.span.start..error.span.end], highlighted);
+    }
+}
+
+#[test]
 fn declaration_derived_identity_keeps_omission_through_formatting_and_lsp() {
     let source = include_str!("syntax_combo/authoring/declared-identity.cell");
     let canonical = formatted(source);
@@ -444,8 +511,23 @@ fn retired_and_ambiguous_syntax_is_rejected_at_the_source_boundary() {
         "module old; #[scheduler_hint(parallel)] struct Pair { value: u64, }",
         "module old; private #[type_id(\"pair\")] struct Pair { value: u64, }",
         "module old; #[scheduler_hint(parallel, sequential)] action main() { return; }",
+        "module old; lock owner() -> bool { true }",
+        "module old; resource Note identity none { tag: u64, }",
+        "module old; action main() { transition a -> b, c -> d; }",
+        "module old; action main() { match true { _ => require true else No }; }",
     ] {
         assert!(cellscript::frontend::parse(source, CURRENT_EDITION).is_err(), "accepted {source}");
+    }
+    for arms in ["Choice::One => 1 _ => 0", "Choice::One => { 1 } _ => { 0 }"] {
+        let source =
+            format!("module old; enum Choice {{ One, Two, }} action main(witness value: Choice) {{ match value {{ {arms} }}; }}");
+        let error = cellscript::frontend::parse(&source, CURRENT_EDITION).unwrap_err();
+        assert!(error.message.contains("expected `,` between list entries"), "{error:?}");
+    }
+    for helper in ["preserve_lock", "preserve_type"] {
+        let source = format!("module old; resource Coin has store {{ value: u64 }} action main(input before: Coin, output after: Coin) {{ std::cell::{helper}(after, before); }}");
+        let error = compile_metadata(&source, CURRENT_EDITION, None).unwrap_err();
+        assert!(error.message.contains("unknown stdlib pattern"), "{error:?}");
     }
     compile_metadata("module grouped; action main() -> u64 { require (1 < 2) == true; return 0; }", CURRENT_EDITION, None).unwrap();
 }
