@@ -1,6 +1,5 @@
 module private_counter;
 
-action increment(witness proof: ZkProof<CounterIncrement>) -> u64 {
+action increment(witness proof: ZkProof<CounterIncrement>) {
     zk::require_valid(proof);
-    return 0;
 }

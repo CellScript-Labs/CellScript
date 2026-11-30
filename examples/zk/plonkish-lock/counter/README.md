@@ -11,9 +11,8 @@ statement maps to 15 BN254 public inputs.
 ## One action for both verifiers
 
 ```cellscript
-action increment(witness proof: ZkProof<CounterIncrement>) -> u64 {
+action increment(witness proof: ZkProof<CounterIncrement>) {
     zk::require_valid(proof);
-    return 0;
 }
 ```
 

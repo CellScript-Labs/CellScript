@@ -89,6 +89,26 @@ fn zk_rejects_erased_proofs_witness_authority_and_ignored_booleans() {
 
 #[test]
 #[cfg(not(feature = "wasm"))]
+fn exact_zk_rejects_loop_and_lock_entry_placement() {
+    let original = source();
+    let call = original.lines().find(|line| line.contains("zk::require_valid")).unwrap();
+    let cases = [
+        original.replace(call, &format!("    for i in 0..1 {{\n{call}\n    }}")),
+        original.replace("action update(", "lock update(").replace(" -> u64 {", " {").replace("return 0;", "false"),
+    ];
+    for source in cases {
+        cellscript::frontend::parse(&source, cellscript::CURRENT_EDITION).unwrap();
+        let error = compile(
+            &source,
+            CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..Default::default() },
+        )
+        .unwrap_err();
+        assert!(error.message.contains("one unconditional call in the action entry block"), "{error:?}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "wasm"))]
 fn exact_zk_owner_actions_are_entry_only_in_both_compilation_strategies() {
     let source = format!(
         "{}\naction wrapper(witness proof: ZkTransitionProof, witness verifier: ExactScriptHandle) -> u64 {{ return update(proof, verifier); }}\n",
@@ -264,10 +284,12 @@ fn counter_policy_rejects_unbound_conditional_and_nested_witnesses() {
         source.replace("require_valid(proof)", "require_valid(other)"),
         source.replace("zk::require_valid(proof);", "if true { zk::require_valid(proof); }"),
         source.replace("ZkProof<CounterIncrement>", "[u8; 128]"),
-        format!("{source}\naction relay(witness data: [u8; 128]) -> u64 {{ return increment(data); }}"),
     ] {
         assert!(cellscript::compile_with_zk_deploy(&invalid, options.clone(), &deploy).is_err(), "{invalid}");
     }
+    let nested = format!("{source}\naction relay(witness data: [u8; 128]) {{ increment(data); }}");
+    let error = cellscript::compile_with_zk_deploy(&nested, options.clone(), &deploy).unwrap_err();
+    assert!(error.message.contains("enter the ZkProof action directly"), "{error:?}");
     assert!(cellscript::compile_with_zk_deploy(source, options.clone(), &Default::default()).is_err());
     let mut duplicate = deploy.clone();
     duplicate.trusted_external_verifiers.push(deploy.trusted_external_verifiers[0].clone());
