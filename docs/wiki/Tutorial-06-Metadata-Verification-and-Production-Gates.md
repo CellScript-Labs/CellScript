@@ -76,7 +76,7 @@ module projection rejects missing evidence. The option does not establish
 compatibility, source equivalence, deployment identity or runtime admission. See
 the [interface receipt boundary](../CELLSCRIPT_OPEN_INTERFACE_RECEIPT.md).
 
-The experimental 0.32 exact ZK interface adds `runtime.zk_verifiers` to metadata.
+The experimental exact ZK interface adds `runtime.zk_verifiers` to metadata.
 It records the profile, exact handle/VK commitments, transaction statement
 origins, witness placement and resource bounds. The independent checker
 reconstructs the contract and checks the generated parent transport. Browser
@@ -680,7 +680,7 @@ Both release modes first require a clean checkout and an accepted bounded
 business corpus through `check-business-corpus --release`. A development corpus
 check cannot authorize publication; publication constraints remain separate.
 
-The 0.32 paths also rebuild the pinned 52-byte context child twice. Its
+The gate also rebuilds the pinned 52-byte context child twice. Its
 source/lock/ELF fixture is checked alongside byte-oracle and real parent/child
 CKB-VM tests. Replay must agree with the ordinary verifier, and parent and child
 stack observations remain separate. The fixture resource ceilings do not
@@ -863,7 +863,7 @@ bundled CKB production matrix.
 `--compile-only` and bounded diagnostic runs can help development, but they are
 not external production release evidence.
 
-## Bounded open-participant admission on 0.32
+## Bounded open-participant admission
 
 `cellc protocol bundle check bundle.json --open-admission open.json --output report.json --json`
 reconstructs private source-policy proofs from frozen package inputs, then binds
@@ -877,7 +877,7 @@ The offline command does not establish signatures, live Cells, network inclusion
 or successful participant execution. A verifier must have an independently
 checked membership-to-SPAWN/WAIT path; the child inherits its consumer's Script
 group, and a nonzero child exit rejects the parent. See the
-[input and evidence contract](https://github.com/CellScript-Labs/CellScript/blob/0.32/docs/CELLSCRIPT_OPEN_HANDLE_DESIGN.md#cli-and-generated-witness-transport).
+[input and evidence contract](../CELLSCRIPT_OPEN_HANDLE_DESIGN.md#cli-and-generated-witness-transport).
 The maintainer waived external human review for #28 and #29; independent artifact
 checking and their remaining technical acceptance requirements still apply.
 
@@ -891,14 +891,14 @@ functions; the SDK rechecks the concrete instance and configuration before
 signing. Its bounded technical acceptance passed on 2026-10-18; release,
 public deployment and independent human audit remain separate. See its own
 acceptance and review record:
-[constrained Script instances](https://github.com/CellScript-Labs/CellScript/blob/0.32/docs/CELLSCRIPT_INSTANCE_POLICY.md).
+[constrained Script instances](../CELLSCRIPT_INSTANCE_POLICY.md).
 
 ## Next
 
 Once the verification boundary is clear, continue with
 [LSP and Tooling](https://github.com/CellScript-Labs/CellScript/wiki/Tutorial-07-LSP-and-Tooling).
 
-## Exact ZK transition profile on the 0.32 development branch
+## Exact ZK transition profile
 
 The first ZK profile connects a CellScript parent to a pinned Groth16/BN254
 verifier through Spawn/IPC/Wait. Proof generation stays off chain. The parent
@@ -911,14 +911,14 @@ this contract to source code. Packages additionally bind a named policy to an
 exact deployment receipt in `deploy.ckb.zk_verifiers`. Compiler metadata and the
 independent artifact checker retain identities, source origins, fixed codecs
 and runtime bounds. Generated TypeScript and native Rust builders share public
-input/request vectors. This development capability is not part of the published
-0.31 browser bundle; use a matching 0.32 compiler for its source and metadata.
+input/request vectors. Use the native compiler and its matching artifact checker
+to build and verify the parent ELF. The Playground compiles metadata only.
 
 The private counter application proves knowledge of an owner secret and permits
 one increment while preserving its public owner commitment. Its admission is
 limited to explicit local single-party setup trust and local execution evidence.
 It does not establish an MPC ceremony, independent review or public deployment.
-See the [profile specification](https://github.com/CellScript-Labs/CellScript/blob/0.32/docs/CELLSCRIPT_ZK_PROFILE.md).
+See the [profile specification](../CELLSCRIPT_ZK_PROFILE.md).
 
 
 ### Match the source grammar before compiling

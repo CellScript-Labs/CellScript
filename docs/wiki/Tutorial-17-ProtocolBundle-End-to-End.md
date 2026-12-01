@@ -4,10 +4,9 @@ ProtocolBundle v1 composes two or more independently compiled CKB Script
 artifacts into one transaction while keeping every Script's artifact identity,
 transaction claims, and evidence separate. Sections 1–7 explain the existing
 closed-role flow from checked ELF files through an externally signed, bounded
-confirmation receipt. Sections 8–11 cover the accepted bounded profiles on the
-**0.32 development branch**, their executable examples, and unfinished work.
-The published 0.31 tool/browser bundle must not be assumed to implement those
-new profiles. Use a matching native compiler and checker.
+confirmation receipt. Sections 8–11 cover the accepted bounded profiles, their
+executable examples, and open work. Use the native compiler and its matching
+artifact checker for the ELF and transaction evidence in this tutorial.
 
 For a Chinese narrative with a raw Rust comparison, read
 [Organizing multiple CKB contracts](../tutorials/CELLSCRIPT_CROSS_CONTRACT_NERVOS_TALK.md).
@@ -317,7 +316,7 @@ For the complete field and conflict contract, read
 and node adapter details, read the
 [CKB adapter contract](../CELLSCRIPT_CKB_ADAPTER.md).
 
-## 8. Select an open participant on the 0.32 development branch
+## 8. Select an open participant
 
 Use `cellc protocol bundle check bundle.json --open-admission open.json --output report.json --json`
 to reconstruct private source receipts and bind a selected participant before
