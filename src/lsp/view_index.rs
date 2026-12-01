@@ -27,6 +27,7 @@ struct BindingSite {
 pub(super) struct ViewIndex {
     bindings: HashMap<String, Vec<Binding>>,
     definitions: HashMap<String, Vec<(Span, Span)>>,
+    named_parameters: HashMap<String, Vec<(String, Span)>>,
     blocks: Vec<Span>,
     #[cfg(feature = "collection-explanation")]
     pub(super) complete_syntax: bool,
@@ -68,6 +69,16 @@ impl ViewIndex {
         let mut index = Self {
             bindings: HashMap::new(),
             definitions: HashMap::new(),
+            named_parameters: module
+                .items
+                .iter()
+                .filter_map(|item| {
+                    let Item::Function(function) = item else { return None };
+                    function.named_arguments.then(|| {
+                        (function.name.clone(), function.params.iter().map(|param| (param.name.clone(), param.span)).collect())
+                    })
+                })
+                .collect(),
             blocks,
             #[cfg(feature = "collection-explanation")]
             complete_syntax,
@@ -137,6 +148,10 @@ impl ViewIndex {
         self.local_types.get(name).cloned().or_else(|| self.resolver.as_ref()?.resolve_type(&self.owner, name))
     }
 
+    pub(super) fn resolve_function(&self, name: &str) -> Option<crate::resolve::FunctionDef> {
+        self.resolver.as_ref()?.resolve_function(&self.owner, name)
+    }
+
     fn bind(&mut self, name: &str, site: BindingSite, ty: Option<String>) {
         self.bindings.entry(name.into()).or_default().push(Binding {
             start: site.start,
@@ -165,6 +180,11 @@ impl ViewIndex {
             .rev()
             .find(|binding| binding.start <= offset && offset <= binding.end)
             .map(|binding| binding.declaration)
+    }
+
+    pub(super) fn named_parameter_declaration(&self, name: &str, offset: usize) -> Option<Span> {
+        let declaration = self.binding_declaration(name, offset)?;
+        self.named_parameters.values().flatten().any(|(_, span)| *span == declaration).then_some(declaration)
     }
 
     fn head_boundary(&self, span: Span, kind: TokenKind, after: bool) -> usize {
@@ -220,6 +240,7 @@ impl ViewIndex {
                 }
             }
             BindingPattern::Wildcard => {}
+            BindingPattern::Record(pattern) | BindingPattern::Required(pattern) => self.match_bindings(pattern, site, scope),
         }
     }
 
@@ -368,6 +389,17 @@ impl ViewIndex {
             }
             Expr::Unary(value) => self.expression_bindings(&value.expr, scope, module),
             Expr::Call(value) => {
+                if !value.arg_labels.is_empty()
+                    && let Expr::Identifier(name) = value.func.as_ref()
+                    && let Some(params) = self.named_parameters.get(name)
+                    && params.len() == value.arg_labels.len()
+                {
+                    for ((label, label_span), (name, param_span)) in value.arg_labels.iter().zip(params) {
+                        if label == name {
+                            self.definitions.entry(label.clone()).or_default().push((*label_span, *param_span));
+                        }
+                    }
+                }
                 self.expression_bindings(&value.func, scope, module);
                 for value in &value.args {
                     self.expression_bindings(value, scope, module);
@@ -435,7 +467,7 @@ impl ViewIndex {
                 self.expression_bindings(&value.end, scope, module);
             }
             Expr::StructInit(value) => {
-                for (_, value) in &value.fields {
+                for value in value.value_exprs() {
                     self.expression_bindings(value, scope, module);
                 }
             }

@@ -1,6 +1,7 @@
 use super::{expr_span, stmt_span, TypeChecker, TypeEnv};
-use crate::ast::{BindingPattern, Expr, ReturnStmt, Stmt, Type};
+use crate::ast::{BindingPattern, Expr, MatchPattern, ReturnStmt, Stmt, Type};
 use crate::error::{CompileError, Result, Span};
+use std::collections::HashSet;
 
 impl TypeChecker<'_> {
     pub(super) fn bind_pattern(&self, env: &mut TypeEnv, pattern: &BindingPattern, ty: &Type, is_mut: bool, span: Span) -> Result<()> {
@@ -37,6 +38,48 @@ impl TypeChecker<'_> {
                 }
                 for (item, item_ty) in items.iter().zip(types.iter()) {
                     self.bind_pattern(env, item, item_ty, is_mut, span)?;
+                }
+                Ok(())
+            }
+            BindingPattern::Record(match_pattern) | BindingPattern::Required(match_pattern) => {
+                if is_mut
+                    || self.is_linear_type(ty)
+                    || self.type_contains_reference(ty)
+                    || self.collection_owner(ty).is_some()
+                    || Self::base_type_name(ty).is_some_and(|name| self.resolve_cell_type_kind(name).is_some())
+                {
+                    return Err(CompileError::new(
+                        "pattern bindings require an immutable binding of an owned, non-linear value",
+                        span,
+                    ));
+                }
+                match (pattern, match_pattern) {
+                    (BindingPattern::Record(_), MatchPattern::Struct { rest, .. }) => {
+                        if *rest && self.payload_type_runtime_width(ty, &mut HashSet::new()).is_none() {
+                            return Err(CompileError::new("record binding `..` requires a fixed-layout value", span));
+                        }
+                    }
+                    (BindingPattern::Required(_), MatchPattern::Variant { fields, .. })
+                        if fields.iter().all(|field| matches!(field, MatchPattern::Binding(_) | MatchPattern::Wildcard)) => {}
+                    _ => {
+                        return Err(CompileError::new(
+                            "expected a record binding or a single enum variant with named or wildcard payload slots",
+                            span,
+                        ))
+                    }
+                }
+                let analysis = self.analyze_match_pattern(ty, match_pattern, span)?;
+                if matches!(pattern, BindingPattern::Record(_)) && !analysis.irrefutable {
+                    return Err(CompileError::new("record binding must cover every value of the declared type", span));
+                }
+                for (name, field_ty) in analysis.bindings {
+                    if self.is_linear_type(&field_ty)
+                        || self.type_contains_reference(&field_ty)
+                        || self.collection_owner(&field_ty).is_some()
+                    {
+                        return Err(CompileError::new("pattern bindings require owned, non-linear fields", span));
+                    }
+                    self.bind_pattern(env, &BindingPattern::Name(name), &field_ty, false, span)?;
                 }
                 Ok(())
             }

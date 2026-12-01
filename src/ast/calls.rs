@@ -25,148 +25,160 @@ pub(crate) fn replace_relation_inner_exprs(relation: &ReplaceRelation) -> Vec<&E
 }
 
 pub(crate) fn collect_call_names_from_stmts(stmts: &[Stmt], names: &mut HashSet<String>) {
-    for stmt in stmts {
-        collect_call_names_from_stmt(stmt, names);
+    visit_calls_in_stmts(stmts, &mut |call| record_call_name(call, names));
+}
+
+pub(crate) fn collect_call_names_from_expr(expr: &Expr, names: &mut HashSet<String>) {
+    visit_calls_in_expr(expr, &mut |call| record_call_name(call, names));
+}
+
+fn record_call_name(call: &CallExpr, names: &mut HashSet<String>) {
+    if let Expr::Identifier(name) = call.func.as_ref() {
+        names.insert(name.clone());
     }
 }
 
-pub(crate) fn collect_call_names_from_stmt(stmt: &Stmt, names: &mut HashSet<String>) {
+pub(crate) fn visit_calls_in_stmts(stmts: &[Stmt], visit: &mut impl FnMut(&CallExpr)) {
+    for stmt in stmts {
+        visit_calls_in_stmt(stmt, visit);
+    }
+}
+
+pub(crate) fn visit_calls_in_stmt(stmt: &Stmt, visit: &mut impl FnMut(&CallExpr)) {
     match stmt {
         Stmt::Lifecycle(value) => {
             for expression in value.value_exprs() {
-                collect_call_names_from_expr(expression, names);
+                visit_calls_in_expr(expression, visit);
             }
         }
         Stmt::Expr(expr)
         | Stmt::Discard(expr)
         | Stmt::Let(LetStmt { value: expr, .. })
         | Stmt::Return(ReturnStmt { value: Some(expr), .. }) => {
-            collect_call_names_from_expr(expr, names);
+            visit_calls_in_expr(expr, visit);
         }
         Stmt::If(if_stmt) => {
-            collect_call_names_from_expr(&if_stmt.condition, names);
-            collect_call_names_from_stmts(&if_stmt.then_branch, names);
+            visit_calls_in_expr(&if_stmt.condition, visit);
+            visit_calls_in_stmts(&if_stmt.then_branch, visit);
             if let Some(else_branch) = &if_stmt.else_branch {
-                collect_call_names_from_stmts(else_branch, names);
+                visit_calls_in_stmts(else_branch, visit);
             }
         }
         Stmt::For(for_stmt) => {
-            collect_call_names_from_expr(&for_stmt.iterable, names);
-            collect_call_names_from_stmts(&for_stmt.body, names);
+            visit_calls_in_expr(&for_stmt.iterable, visit);
+            visit_calls_in_stmts(&for_stmt.body, visit);
         }
         Stmt::While(while_stmt) => {
-            collect_call_names_from_expr(&while_stmt.condition, names);
-            collect_call_names_from_stmts(&while_stmt.body, names);
+            visit_calls_in_expr(&while_stmt.condition, visit);
+            visit_calls_in_stmts(&while_stmt.body, visit);
         }
-        Stmt::Borrow(borrow_stmt) => collect_call_names_from_stmts(&borrow_stmt.body, names),
+        Stmt::Borrow(borrow_stmt) => visit_calls_in_stmts(&borrow_stmt.body, visit),
         Stmt::Return(ReturnStmt { value: None, .. }) => {}
         Stmt::Break(_) | Stmt::Continue(_) => {}
     }
 }
 
-pub(crate) fn collect_call_names_from_expr(expr: &Expr, names: &mut HashSet<String>) {
+pub(crate) fn visit_calls_in_expr(expr: &Expr, visit: &mut impl FnMut(&CallExpr)) {
     match expr {
         Expr::ReplaceRelation(relation) => {
             for value in replace_relation_inner_exprs(relation) {
-                collect_call_names_from_expr(value, names);
+                visit_calls_in_expr(value, visit);
             }
         }
         Expr::Call(call) => {
-            if let Expr::Identifier(name) = call.func.as_ref() {
-                names.insert(name.clone());
-            }
-            collect_call_names_from_expr(&call.func, names);
+            visit(call);
+            visit_calls_in_expr(&call.func, visit);
             for arg in &call.args {
-                collect_call_names_from_expr(arg, names);
+                visit_calls_in_expr(arg, visit);
             }
         }
         Expr::Assign(assign) => {
-            collect_call_names_from_expr(&assign.target, names);
-            collect_call_names_from_expr(&assign.value, names);
+            visit_calls_in_expr(&assign.target, visit);
+            visit_calls_in_expr(&assign.value, visit);
         }
         Expr::Binary(binary) => {
-            collect_call_names_from_expr(&binary.left, names);
-            collect_call_names_from_expr(&binary.right, names);
+            visit_calls_in_expr(&binary.left, visit);
+            visit_calls_in_expr(&binary.right, visit);
         }
-        Expr::Unary(unary) => collect_call_names_from_expr(&unary.expr, names),
-        Expr::FieldAccess(field) => collect_call_names_from_expr(&field.expr, names),
+        Expr::Unary(unary) => visit_calls_in_expr(&unary.expr, visit),
+        Expr::FieldAccess(field) => visit_calls_in_expr(&field.expr, visit),
         Expr::Index(index) => {
-            collect_call_names_from_expr(&index.expr, names);
-            collect_call_names_from_expr(&index.index, names);
+            visit_calls_in_expr(&index.expr, visit);
+            visit_calls_in_expr(&index.index, visit);
         }
         Expr::Create(create) => {
             for (_, value) in &create.fields {
-                collect_call_names_from_expr(value, names);
+                visit_calls_in_expr(value, visit);
             }
             if let Some(lock) = &create.lock {
-                collect_call_names_from_expr(lock, names);
+                visit_calls_in_expr(lock, visit);
             }
         }
-        Expr::Consume(consume) => collect_call_names_from_expr(&consume.expr, names),
-        Expr::Destroy(destroy) => collect_call_names_from_expr(&destroy.expr, names),
-        Expr::Claim(claim) => collect_call_names_from_expr(&claim.receipt, names),
-        Expr::Settle(settle) => collect_call_names_from_expr(&settle.expr, names),
+        Expr::Consume(consume) => visit_calls_in_expr(&consume.expr, visit),
+        Expr::Destroy(destroy) => visit_calls_in_expr(&destroy.expr, visit),
+        Expr::Claim(claim) => visit_calls_in_expr(&claim.receipt, visit),
+        Expr::Settle(settle) => visit_calls_in_expr(&settle.expr, visit),
         Expr::CreateUnique(cu) => {
             for (_, value) in &cu.fields {
-                collect_call_names_from_expr(value, names);
+                visit_calls_in_expr(value, visit);
             }
             if let Some(lock) = &cu.lock {
-                collect_call_names_from_expr(lock, names);
+                visit_calls_in_expr(lock, visit);
             }
         }
         Expr::ReplaceUnique(ru) => {
-            collect_call_names_from_expr(&ru.expr, names);
+            visit_calls_in_expr(&ru.expr, visit);
             for (_, value) in &ru.fields {
-                collect_call_names_from_expr(value, names);
+                visit_calls_in_expr(value, visit);
             }
         }
         Expr::Assert(assert_expr) => {
-            collect_call_names_from_expr(&assert_expr.condition, names);
-            collect_call_names_from_expr(&assert_expr.message, names);
+            visit_calls_in_expr(&assert_expr.condition, visit);
+            visit_calls_in_expr(&assert_expr.message, visit);
         }
         Expr::Require(require_expr) => {
-            collect_call_names_from_expr(&require_expr.condition, names);
+            visit_calls_in_expr(&require_expr.condition, visit);
             if let Some(message) = &require_expr.message {
-                collect_call_names_from_expr(message, names);
+                visit_calls_in_expr(message, visit);
             }
         }
         Expr::RequireBlock(require_block) => {
             for expr in &require_block.expressions {
-                collect_call_names_from_expr(expr, names);
+                visit_calls_in_expr(expr, visit);
             }
         }
         Expr::Preserve(_) => {}
-        Expr::Block(stmts) => collect_call_names_from_stmts(stmts, names),
+        Expr::Block(stmts) => visit_calls_in_stmts(stmts, visit),
         Expr::Tuple(items) | Expr::Array(items) => {
             for item in items {
-                collect_call_names_from_expr(item, names);
+                visit_calls_in_expr(item, visit);
             }
         }
         Expr::If(if_expr) => {
-            collect_call_names_from_expr(&if_expr.condition, names);
-            collect_call_names_from_expr(&if_expr.then_branch, names);
-            collect_call_names_from_expr(&if_expr.else_branch, names);
+            visit_calls_in_expr(&if_expr.condition, visit);
+            visit_calls_in_expr(&if_expr.then_branch, visit);
+            visit_calls_in_expr(&if_expr.else_branch, visit);
         }
-        Expr::Cast(cast) => collect_call_names_from_expr(&cast.expr, names),
+        Expr::Cast(cast) => visit_calls_in_expr(&cast.expr, visit),
         Expr::Range(range) => {
-            collect_call_names_from_expr(&range.start, names);
-            collect_call_names_from_expr(&range.end, names);
+            visit_calls_in_expr(&range.start, visit);
+            visit_calls_in_expr(&range.end, visit);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
-                collect_call_names_from_expr(value, names);
+            for value in init.value_exprs() {
+                visit_calls_in_expr(value, visit);
             }
         }
         Expr::Match(match_expr) => {
-            collect_call_names_from_expr(&match_expr.expr, names);
+            visit_calls_in_expr(&match_expr.expr, visit);
             for arm in &match_expr.arms {
-                collect_call_names_from_expr(&arm.value, names);
+                visit_calls_in_expr(&arm.value, visit);
             }
         }
         Expr::Integer(_) | Expr::Bool(_) | Expr::String(_) | Expr::ByteString(_) | Expr::Identifier(_) | Expr::ReadRef(_) => {}
         Expr::StdlibCall(call) => {
             for arg in &call.args {
-                collect_call_names_from_expr(arg, names);
+                visit_calls_in_expr(arg, visit);
             }
         }
     }

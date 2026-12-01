@@ -364,7 +364,7 @@ impl TypeChecker<'_> {
                 self.validate_branch_obligations_in_expr(&range.end, outputs, guaranteed)
             }
             Expr::StructInit(init) => {
-                for (_, value) in &init.fields {
+                for value in init.value_exprs() {
                     guaranteed = self.validate_branch_obligations_in_expr(value, outputs, guaranteed)?;
                 }
                 Ok(guaranteed)
@@ -670,7 +670,7 @@ impl TypeChecker<'_> {
                 self.validate_create_targets_in_expr(&range.end, outputs)?;
             }
             Expr::StructInit(init) => {
-                for (_, value) in &init.fields {
+                for value in init.value_exprs() {
                     self.validate_create_targets_in_expr(value, outputs)?;
                 }
             }

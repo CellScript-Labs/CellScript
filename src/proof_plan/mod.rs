@@ -185,6 +185,39 @@ pub fn build_for_body(
     plans.extend(zk::plans(scope_kind, name, body));
     plans.extend(deployment_line_handle_plans(scope_kind, name, body));
     plans.extend(committed_state_plans(scope_kind, name, body));
+    for (index, claim) in body.enforced_claims.iter().enumerate() {
+        let Some(field) = &claim.preserved_record_field else { continue };
+        plans.push(ProofPlanMetadata {
+            name: format!("{name}#record-preservation-{index}"),
+            origin: format!("{origin}#require-{index}"),
+            category: "record-field-preservation".to_string(),
+            feature: field.clone(),
+            evidence_tier: EvidenceTier::CheckedRuntime,
+            source_span: Some(ProofPlanSourceSpanMetadata {
+                start: claim.span.start,
+                end: claim.span.end,
+                line: claim.span.line,
+                column: claim.span.column,
+            }),
+            trigger: trigger_for_scope_kind(scope_kind).to_string(),
+            scope: "record-value".to_string(),
+            reads: Vec::new(),
+            coverage: vec![format!("branch-condition:{}", claim.condition_block.0)],
+            input_output_relation_checks: vec![claim.statement.clone()],
+            group_cardinality: "two-record-values".to_string(),
+            identity_lifecycle_policy: "record-data-only".to_string(),
+            preserved_fields: vec![field.clone()],
+            witness_fields: Vec::new(),
+            lock_args_fields: Vec::new(),
+            on_chain_checked: true,
+            on_chain_checked_obligations: vec![format!("record-field-preservation:{field}=checked"), claim.statement.clone()],
+            builder_assumptions: Vec::new(),
+            codegen_coverage_status: "covered".to_string(),
+            status: "checked".to_string(),
+            detail: "The equality checks a field copied from the record update base at evaluation time.".to_string(),
+            diagnostics: Vec::new(),
+        });
+    }
 
     plans
 }

@@ -1675,6 +1675,9 @@ impl<'bounds> Monomorphizer<'bounds> {
             Stmt::Let(mut stmt) => {
                 stmt.ty = stmt.ty.as_ref().map(|ty| self.rewrite_type(ty, substitution, stmt.span, context)).transpose()?;
                 stmt.value = self.rewrite_expr(stmt.value, substitution, context)?;
+                if let BindingPattern::Record(pattern) | BindingPattern::Required(pattern) = &mut stmt.pattern {
+                    self.rewrite_match_pattern(pattern, context, stmt.span)?;
+                }
                 if let Some(ty) = stmt.ty.clone().or_else(|| self.infer_rewrite_expr_type(&stmt.value, context)) {
                     context.bind_pattern(&stmt.pattern, &ty);
                 }
@@ -1897,6 +1900,7 @@ impl<'bounds> Monomorphizer<'bounds> {
             Expr::StructInit(mut value) => {
                 value.ty = self.rewrite_type_designation(&value.ty, &value.type_args, substitution, value.span, context)?;
                 value.type_args.clear();
+                value.base = value.base.map(|base| self.rewrite_expr(*base, substitution, context).map(Box::new)).transpose()?;
                 value.fields = self.rewrite_field_values(value.fields, substitution, context)?;
                 Ok(Expr::StructInit(value))
             }
@@ -1925,7 +1929,7 @@ impl<'bounds> Monomorphizer<'bounds> {
                 }
                 Ok(())
             }
-            MatchPattern::Struct { path, fields } => {
+            MatchPattern::Struct { path, fields, .. } => {
                 if self.structs.contains_key(path.as_str()) {
                     *path = context
                         .concrete_type(path)

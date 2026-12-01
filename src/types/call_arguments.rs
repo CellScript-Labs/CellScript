@@ -61,6 +61,10 @@ impl TypeChecker<'_> {
         if let Some(function) = self.resolve_function(name) {
             return Ok(Some(FunctionSignature {
                 params: function_def_param_types(&function),
+                param_labels: match &function {
+                    FunctionDef::Function(function) => function.call_labels(),
+                    _ => Vec::new(),
+                },
                 return_type: self.function_return_type(&function),
                 kind: function_def_kind(&function),
             }));
@@ -71,6 +75,25 @@ impl TypeChecker<'_> {
             return Ok(self.functions.get(suffix).cloned());
         }
         Ok(None)
+    }
+
+    pub(super) fn validate_call_labels(&self, call: &CallExpr, signature: Option<&FunctionSignature>) -> Result<()> {
+        let expected = signature.map_or(&[][..], |signature| signature.param_labels.as_slice());
+        if expected.is_empty() {
+            if let Some((_, span)) = call.arg_labels.first() {
+                return Err(CompileError::new("argument labels require a private fn with #[named_args]", *span));
+            }
+        } else {
+            if call.arg_labels.len() != expected.len() {
+                return Err(CompileError::new(format!("expected these argument labels in order: {}", expected.join(", ")), call.span));
+            }
+            for ((actual, span), expected) in call.arg_labels.iter().zip(expected) {
+                if actual != expected {
+                    return Err(CompileError::new(format!("expected argument label `{expected}`, found `{actual}`"), *span));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn validate_namespaced_type_constructor(&self, type_name: &str, constructor: &str, span: Span) -> Result<()> {

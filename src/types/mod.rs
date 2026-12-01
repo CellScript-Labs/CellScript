@@ -56,6 +56,7 @@ struct EffectRequirement {
 #[derive(Debug, Clone)]
 struct FunctionSignature {
     params: Vec<Type>,
+    param_labels: Vec<String>,
     return_type: Option<Type>,
     kind: CallableKind,
 }
@@ -747,6 +748,7 @@ impl<'a> TypeChecker<'a> {
                         action.name.clone(),
                         FunctionSignature {
                             params: action.params.iter().map(|param| param.ty.clone()).collect(),
+                            param_labels: Vec::new(),
                             return_type: action.return_type.clone(),
                             kind: CallableKind::Action,
                         },
@@ -757,6 +759,7 @@ impl<'a> TypeChecker<'a> {
                         function.name.clone(),
                         FunctionSignature {
                             params: function.params.iter().map(|param| param.ty.clone()).collect(),
+                            param_labels: function.call_labels(),
                             return_type: function.return_type.clone(),
                             kind: CallableKind::Function,
                         },
@@ -767,6 +770,7 @@ impl<'a> TypeChecker<'a> {
                         lock.name.clone(),
                         FunctionSignature {
                             params: lock.params.iter().map(|param| param.ty.clone()).collect(),
+                            param_labels: Vec::new(),
                             return_type: Some(Type::Bool),
                             kind: CallableKind::Lock,
                         },
@@ -1094,7 +1098,7 @@ fn expr_uses_identifier(expr: &Expr, expected: &str) -> bool {
         }
         Expr::Cast(cast) => expr_uses_identifier(&cast.expr, expected),
         Expr::Range(range) => expr_uses_identifier(&range.start, expected) || expr_uses_identifier(&range.end, expected),
-        Expr::StructInit(init) => init.fields.iter().any(|(_, value)| expr_uses_identifier(value, expected)),
+        Expr::StructInit(init) => init.value_exprs().any(|value| expr_uses_identifier(value, expected)),
         Expr::Match(match_expr) => {
             expr_uses_identifier(&match_expr.expr, expected)
                 || match_expr.arms.iter().any(|arm| expr_uses_identifier(&arm.value, expected))
@@ -1128,7 +1132,7 @@ fn expr_contains_borrow_marker(expr: &Expr, binding: &str) -> bool {
         Expr::Identifier(name) => name == binding,
         Expr::ReplaceRelation(relation) => relation.value_exprs().iter().any(|value| expr_contains_borrow_marker(value, binding)),
         Expr::Tuple(items) | Expr::Array(items) => items.iter().any(|item| expr_contains_borrow_marker(item, binding)),
-        Expr::StructInit(init) => init.fields.iter().any(|(_, value)| expr_contains_borrow_marker(value, binding)),
+        Expr::StructInit(init) => init.value_exprs().any(|value| expr_contains_borrow_marker(value, binding)),
         Expr::Cast(cast) => expr_contains_borrow_marker(&cast.expr, binding),
         Expr::If(if_expr) => {
             expr_contains_borrow_marker(&if_expr.then_branch, binding) || expr_contains_borrow_marker(&if_expr.else_branch, binding)
@@ -1283,7 +1287,7 @@ fn collect_required_output_fields(
             collect_required_output_fields(&range.end, outputs, fields);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 collect_required_output_fields(value, outputs, fields);
             }
         }
@@ -1700,7 +1704,7 @@ fn collect_consumed_bindings_from_expr(expr: &Expr, bindings: &mut HashSet<Strin
             collect_consumed_bindings_from_expr(&range.end, bindings);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 collect_consumed_bindings_from_expr(value, bindings);
             }
         }
@@ -1750,7 +1754,7 @@ fn is_direct_call(expr: &Expr, expected: &str) -> bool {
 fn binding_pattern_name(pattern: &BindingPattern) -> Option<&str> {
     match pattern {
         BindingPattern::Name(name) => Some(name.as_str()),
-        BindingPattern::Tuple(_) | BindingPattern::Wildcard => None,
+        BindingPattern::Tuple(_) | BindingPattern::Wildcard | BindingPattern::Record(_) | BindingPattern::Required(_) => None,
     }
 }
 

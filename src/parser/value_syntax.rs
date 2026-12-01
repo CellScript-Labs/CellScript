@@ -1,4 +1,4 @@
-use super::{Parser, MAX_PARSE_RECURSION_DEPTH};
+use super::{Parser, MAX_BINARY_CHAIN_LINKS, MAX_PARSE_RECURSION_DEPTH};
 use crate::ast::{Expr, IfExpr, MatchArm, MatchExpr, MatchPattern, RequireExpr, StdlibCallExpr, StructInitExpr, Type, TypeArgument};
 use crate::error::{CompileError, Result, Span};
 use crate::lexer::token::TokenKind;
@@ -23,7 +23,7 @@ impl Parser<'_> {
         let name = self.parse_name()?;
 
         // Parse argument list
-        let args = self.parse_args()?;
+        let args = self.parse_args(false)?.values;
 
         // Optional preserve-style field block for lifecycle patterns
         let preserve_fields = if self.check(&TokenKind::LBrace) {
@@ -63,6 +63,44 @@ impl Parser<'_> {
         Ok(Expr::If(IfExpr { condition: Box::new(condition), then_branch, else_branch, span: start_span }))
     }
 
+    pub(super) fn parse_short_circuit_block(&mut self) -> Result<Expr> {
+        let conjunction = self.check(&TokenKind::AndBlock);
+        let start = self.current().span;
+        self.advance();
+        self.expect(TokenKind::LBrace)?;
+        self.skip_newlines();
+        let mut terms = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            self.binary_chain_links += 1;
+            if self.binary_chain_links > MAX_BINARY_CHAIN_LINKS {
+                return Err(CompileError::new("short-circuit block exceeds the expression operator budget", self.current().span));
+            }
+            let span = self.current().span;
+            terms.push((self.parse_expr()?, span));
+            self.record_end(SyntaxKind::ListElement);
+            self.expect_list_separator(TokenKind::RBrace)?;
+            self.skip_newlines();
+        }
+        if terms.len() < 2 {
+            return Err(CompileError::new("short-circuit blocks require at least two boolean terms", start));
+        }
+        self.expect(TokenKind::RBrace)?;
+
+        // Reuse ordinary condition checking and CFG edges. Every evaluated
+        // term is a condition, including the last one, which must also be Bool.
+        let mut result = Expr::Bool(conjunction);
+        for (condition, span) in terms.into_iter().rev() {
+            let (then_branch, else_branch) = if conjunction { (result, Expr::Bool(false)) } else { (Expr::Bool(true), result) };
+            result = Expr::If(IfExpr {
+                condition: Box::new(condition),
+                then_branch: Box::new(then_branch),
+                else_branch: Box::new(else_branch),
+                span,
+            });
+        }
+        Ok(result)
+    }
+
     fn parse_branch_expr(&mut self) -> Result<Expr> {
         self.skip_newlines();
         if self.check(&TokenKind::LBrace) {
@@ -79,6 +117,26 @@ impl Parser<'_> {
         self.expect(TokenKind::LBrace)?;
         self.skip_newlines();
 
+        let base = if self.check(&TokenKind::Dot)
+            && self.peek(1).kind == TokenKind::Dot
+            && self.current().span.end == self.peek(1).span.start
+        {
+            self.advance();
+            self.advance();
+            let base = self.parse_expr()?;
+            self.skip_newlines();
+            if self.check(&TokenKind::RBrace) {
+                return Err(CompileError::new("record update requires at least one explicit field override", self.current().span));
+            }
+            self.expect(TokenKind::Comma)?;
+            self.skip_newlines();
+            if self.check(&TokenKind::RBrace) {
+                return Err(CompileError::new("record update requires at least one explicit field override", self.current().span));
+            }
+            Some(Box::new(base))
+        } else {
+            None
+        };
         let mut fields = Vec::new();
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             let field_name = self.parse_name()?;
@@ -95,7 +153,7 @@ impl Parser<'_> {
         }
 
         self.expect(TokenKind::RBrace)?;
-        Ok(Expr::StructInit(StructInitExpr { ty, type_args, fields, span: start_span }))
+        Ok(Expr::StructInit(StructInitExpr { ty, type_args, base, fields, span: start_span }))
     }
 
     pub(super) fn nominal_designation(ty: Type, span: Span) -> Result<(String, Vec<Type>)> {
@@ -153,7 +211,7 @@ impl Parser<'_> {
         Ok(Expr::Match(MatchExpr { expr: Box::new(expr), arms, span: start_span }))
     }
 
-    fn parse_match_pattern(&mut self) -> Result<MatchPattern> {
+    pub(super) fn parse_match_pattern(&mut self) -> Result<MatchPattern> {
         let mut patterns = vec![self.parse_match_pattern_primary()?];
         while self.check(&TokenKind::Pipe) {
             self.advance();
@@ -167,7 +225,15 @@ impl Parser<'_> {
         }
     }
 
-    fn parse_match_pattern_primary(&mut self) -> Result<MatchPattern> {
+    pub(super) fn parse_match_pattern_primary(&mut self) -> Result<MatchPattern> {
+        self.parse_pattern_primary(false)
+    }
+
+    pub(super) fn parse_record_binding_pattern(&mut self) -> Result<MatchPattern> {
+        self.parse_pattern_primary(true)
+    }
+
+    fn parse_pattern_primary(&mut self, allow_record_rest: bool) -> Result<MatchPattern> {
         if self.pattern_depth >= MAX_PARSE_RECURSION_DEPTH {
             return Err(CompileError::new(
                 format!("pattern nesting exceeds the parser limit of {}", MAX_PARSE_RECURSION_DEPTH),
@@ -175,12 +241,12 @@ impl Parser<'_> {
             ));
         }
         self.pattern_depth += 1;
-        let result = self.parse_match_pattern_primary_inner();
+        let result = self.parse_match_pattern_primary_inner(allow_record_rest);
         self.pattern_depth -= 1;
         result
     }
 
-    fn parse_match_pattern_primary_inner(&mut self) -> Result<MatchPattern> {
+    fn parse_match_pattern_primary_inner(&mut self, allow_record_rest: bool) -> Result<MatchPattern> {
         if self.check(&TokenKind::Underscore) || matches!(&self.current().kind, TokenKind::Identifier(name) if name == "_") {
             self.advance();
             return Ok(MatchPattern::Wildcard);
@@ -212,7 +278,28 @@ impl Parser<'_> {
             self.advance();
             self.skip_newlines();
             let mut fields = Vec::new();
+            let mut rest = false;
             while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+                if self.check(&TokenKind::Dot)
+                    && self.peek(1).kind == TokenKind::Dot
+                    && self.current().span.end == self.peek(1).span.start
+                {
+                    if !allow_record_rest || fields.is_empty() {
+                        return Err(CompileError::new("write `..` after named fields in a record `let` binding", self.current().span));
+                    }
+                    rest = true;
+                    self.advance();
+                    self.advance();
+                    self.skip_newlines();
+                    if self.check(&TokenKind::Comma) {
+                        self.advance();
+                        self.skip_newlines();
+                    }
+                    if !self.check(&TokenKind::RBrace) {
+                        return Err(CompileError::new("`..` must be the last item in a record binding", self.current().span));
+                    }
+                    break;
+                }
                 let name = self.parse_name()?;
                 let pattern = if self.check(&TokenKind::Colon) {
                     self.advance();
@@ -231,7 +318,7 @@ impl Parser<'_> {
                 }
             }
             self.expect(TokenKind::RBrace)?;
-            return Ok(MatchPattern::Struct { path, fields });
+            return Ok(MatchPattern::Struct { path, fields, rest });
         }
         let mut fields = Vec::new();
         if self.check(&TokenKind::LParen) {

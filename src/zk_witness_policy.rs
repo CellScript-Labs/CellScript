@@ -6,7 +6,14 @@ use crate::error::{CompileError, Result, Span};
 use crate::package::CkbDeployConfig;
 
 fn call(name: &str, args: Vec<Expr>, span: Span) -> Expr {
-    Expr::Call(CallExpr { func: Box::new(Expr::Identifier(name.into())), type_args: vec![], args, span })
+    Expr::Call(CallExpr {
+        func: Box::new(Expr::Identifier(name.into())),
+        type_args: vec![],
+        args,
+        arg_spans: Vec::new(),
+        arg_labels: Vec::new(),
+        span,
+    })
 }
 
 fn hash_bytes(value: &str, span: Span) -> Result<Vec<u8>> {
@@ -106,6 +113,8 @@ fn verification_body(
         span,
     });
     let append = Expr::Call(CallExpr {
+        arg_spans: Vec::new(),
+        arg_labels: Vec::new(),
         func: Box::new(Expr::FieldAccess(FieldAccessExpr {
             expr: Box::new(Expr::Identifier(buffer.into())),
             field: "extend_from_slice".into(),

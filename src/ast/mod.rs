@@ -9,6 +9,7 @@ mod specialization;
 mod type_application;
 mod unsigned_bound;
 mod witness_view;
+pub(crate) use calls::visit_calls_in_stmts;
 pub(crate) use calls::{collect_call_names_from_expr, collect_call_names_from_stmts, replace_relation_inner_exprs};
 pub use context_view::ContextView;
 pub use identity::DeclarationIdentity;
@@ -989,7 +990,7 @@ pub(crate) fn statement_dispositions(statement: &Stmt) -> Vec<ResolvedDispositio
                 expression(&value.end, found);
             }
             Expr::StructInit(value) => {
-                for (_, value) in &value.fields {
+                for value in value.value_exprs() {
                     expression(value, found);
                 }
             }
@@ -1134,10 +1135,21 @@ pub struct FnDef {
     pub name: String,
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
+    pub named_arguments: bool,
     pub return_type: Option<Type>,
     pub body: Vec<Stmt>,
     pub doc_comment: Option<String>,
     pub span: Span,
+}
+
+impl FnDef {
+    pub(crate) fn call_labels(&self) -> Vec<String> {
+        if self.named_arguments {
+            self.params.iter().map(|param| param.name.clone()).collect()
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1319,6 +1331,8 @@ pub enum BindingPattern {
     Name(String),
     Tuple(Vec<BindingPattern>),
     Wildcard,
+    Record(MatchPattern),
+    Required(MatchPattern),
 }
 
 #[derive(Debug, Clone)]
@@ -1522,6 +1536,9 @@ pub struct CallExpr {
     pub func: Box<Expr>,
     pub type_args: Vec<Type>,
     pub args: Vec<Expr>,
+    pub arg_spans: Vec<Span>,
+    /// Source labels in declaration order. Positional and generated calls have none.
+    pub arg_labels: Vec<(String, Span)>,
     pub span: Span,
 }
 
@@ -1784,8 +1801,15 @@ pub struct RangeExpr {
 pub struct StructInitExpr {
     pub ty: String,
     pub type_args: Vec<Type>,
+    pub base: Option<Box<Expr>>,
     pub fields: Vec<(String, Expr)>,
     pub span: Span,
+}
+
+impl StructInitExpr {
+    pub(crate) fn value_exprs(&self) -> impl Iterator<Item = &Expr> {
+        self.base.iter().map(Box::as_ref).chain(self.fields.iter().map(|(_, value)| value))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1807,7 +1831,7 @@ pub enum MatchPattern {
     Wildcard,
     Binding(String),
     Tuple(Vec<MatchPattern>),
-    Struct { path: String, fields: Vec<(String, MatchPattern)> },
+    Struct { path: String, fields: Vec<(String, MatchPattern)>, rest: bool },
     Variant { path: String, fields: Vec<MatchPattern> },
     Or(Vec<MatchPattern>),
 }
@@ -1818,8 +1842,8 @@ impl fmt::Display for MatchPattern {
             Self::Wildcard => formatter.write_str("_"),
             Self::Binding(name) => formatter.write_str(name),
             Self::Tuple(items) => write!(formatter, "({})", items.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")),
-            Self::Struct { path, fields } => {
-                let fields = fields
+            Self::Struct { path, fields, rest } => {
+                let mut fields = fields
                     .iter()
                     .map(|(name, pattern)| {
                         if matches!(pattern, MatchPattern::Binding(binding) if binding == name) {
@@ -1828,9 +1852,11 @@ impl fmt::Display for MatchPattern {
                             format!("{}: {}", name, pattern)
                         }
                     })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                write!(formatter, "{} {{ {} }}", path, fields)
+                    .collect::<Vec<_>>();
+                if *rest {
+                    fields.push("..".into());
+                }
+                write!(formatter, "{} {{ {} }}", path, fields.join(", "))
             }
             Self::Variant { path, fields } if fields.is_empty() => formatter.write_str(path),
             Self::Variant { path, fields } => {

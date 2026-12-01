@@ -494,6 +494,213 @@ action main() -> u64 {
 }
 
 #[test]
+fn named_helper_arguments_preserve_order_and_machine_code() {
+    let source = r#"module labelled;
+#[named_args]
+private fn difference(left: u64, right: u64) -> u64 { left - right }
+action verify() {
+    let mut evaluation: u64 = 0;
+    let difference_value = difference(
+        left: { evaluation += 1; evaluation + 10 },
+        right: { evaluation += 1; evaluation },
+    );
+    require difference_value == 9;
+    require evaluation == 2;
+}
+"#;
+    let positional = source.replace("#[named_args]\n", "").replace("left: {", "{").replace("right: {", "{");
+    let canonical = formatted(source);
+    assert!(canonical.contains("#[named_args]"));
+    assert!(canonical.contains("left: {"));
+    let options = CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() };
+    let labeled = compile(&canonical, options.clone()).unwrap();
+    let positional = compile(&positional, options).unwrap();
+    assert!(labeled.artifact_bytes == positional.artifact_bytes, "source labels changed the generated ELF");
+    assert_eq!(execute_result(&labeled), 0);
+    #[cfg(feature = "lsp")]
+    {
+        use cellscript::lsp::{LspServer, Position, Range};
+        let uri = "file:///labelled.cell";
+        let mut server = LspServer::new();
+        server.open_document(uri.into(), source.into());
+        let position = |needle: &str| {
+            let before = &source[..source.find(needle).unwrap()];
+            Position { line: before.matches('\n').count() as u32, character: before.rsplit('\n').next().unwrap().len() as u32 }
+        };
+        assert_eq!(server.goto_definition(uri, position("left: {")).unwrap().range.start, position("left: u64"));
+        assert_eq!(server.rename(uri, position("left: {"), "received".into())[uri].len(), 3);
+        assert!(server
+            .parameter_inlay_hints(uri, Range { start: Position { line: 0, character: 0 }, end: Position { line: 11, character: 0 } })
+            .is_empty());
+    }
+    let no_labels = source.replace("left: {", "{").replace("right: {", "{");
+    assert!(compile_metadata(&no_labels, CURRENT_EDITION, None).is_err());
+
+    for (from, to) in [
+        ("left: {", "right: {"),
+        ("right: {", "unknown: {"),
+        ("right: {", "{"),
+        ("#[named_args]\n", ""),
+        ("private fn", "public fn"),
+        ("fn difference(", "fn difference<T: fixed_value>("),
+        ("difference(\n", "labelled::difference(\n"),
+    ] {
+        let invalid = source.replace(from, to);
+        assert_ne!(source, invalid);
+        assert!(compile_metadata(&invalid, CURRENT_EDITION, None).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn record_rest_omits_fields_and_evaluates_the_value_once() {
+    let source = r#"module record_rest;
+struct Pair { left: u64, right: u64, }
+action verify() {
+    let mut evaluations: u64 = 0;
+    let Pair { left: kept, /* omitted tail */ .., } = {
+        evaluations += 1;
+        new Pair { left: 7, right: 9, }
+    };
+    require evaluations == 1;
+    require kept == 7;
+}
+"#;
+    let canonical = formatted(source);
+    assert!(canonical.contains("/* omitted tail */"));
+    assert!(canonical.contains("..,"));
+    assert_eq!(execute(&canonical), 0);
+    let ast = cellscript::frontend::parse(source, CURRENT_EDITION).unwrap();
+    cellscript::simulate::SimulateInterpreter::new(&ast, 1000).simulate_action("verify", &[]).unwrap();
+    for pattern in
+        ["Pair { left, left, .. }", "Pair { missing, .. }", "Pair { left, right, .. }", "Pair { left, .., right }", "Pair { .. }"]
+    {
+        let invalid = source.replace("Pair { left: kept, /* omitted tail */ .., }", pattern).replace("require kept == 7;", "");
+        assert!(compile_metadata(&invalid, CURRENT_EDITION, None).is_err(), "{pattern}");
+    }
+}
+
+#[test]
+fn bool_blocks_check_each_term_and_short_circuit_in_both_backends() {
+    let source = r#"module short_circuit;
+private fn over_limit(total_out: u128, total_in: u128, maximum_fee: u128) -> bool {
+    or { total_out > total_in, total_in - total_out > maximum_fee, }
+}
+action verify() {
+    let mut evaluations: u64 = 0;
+    let valid = and {
+        { evaluations += 1; true },
+        { evaluations += 1; false },
+        { evaluations += 100; true },
+    };
+    require !valid;
+    require evaluations == 2;
+    let excess = over_limit(2 as u128, 1 as u128, 1 as u128);
+    require excess;
+    if or { false, true, } { require true; } else { require false; }
+}
+"#;
+    let canonical = formatted(source);
+    assert!(canonical.contains("or {"));
+    assert!(canonical.contains("and {"));
+    assert_eq!(execute(&canonical), 0);
+    let ast = cellscript::frontend::parse(source, CURRENT_EDITION).unwrap();
+    cellscript::simulate::SimulateInterpreter::new(&ast, 1000).simulate_action("verify", &[]).unwrap();
+    for invalid in ["or {}", "or { true }", "or { true false }", "or { true, 7 }", "and { 7, true }"] {
+        let source = source.replace("or { false, true, }", invalid);
+        assert!(compile_metadata(&source, CURRENT_EDITION, None).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn record_bindings_and_updates_execute_once_and_check_each_field() {
+    let source = r#"module records;
+struct Pair { left: u64, right: u64, }
+enum Decision { Accepted(u64), Rejected, }
+fn classify(enabled: bool, value: u64) -> Decision {
+    if enabled { Decision::Accepted(value) } else { Decision::Rejected }
+}
+action verify(witness enabled: bool, witness carried: u64, witness changed: u64) {
+    let mut calls: u64 = 0;
+    let Pair { right, left } = {
+        calls += 1;
+        new Pair { left: 7, right: 9, }
+    };
+    require calls == 1;
+    require let Decision::Accepted(value) = classify(enabled, left + right);
+    let expected = new Pair { ..{ calls += 1; new Pair { left, right } }, right: value, };
+    require calls == 2;
+    let after = new Pair { right: changed, left: carried, };
+    require after == expected;
+}
+"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for source in [source.to_owned(), formatted(source)] {
+            let result =
+                compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
+            result.validate().unwrap();
+            let action = &result.metadata.actions[0];
+            assert!(action.proof_plan.iter().any(|plan| plan.category == "record-field-preservation"
+                && plan.preserved_fields == ["left"]
+                && plan.on_chain_checked));
+            for (enabled, carried, changed, exit) in [(true, 7, 16, 0), (false, 7, 16, 5), (true, 8, 16, 5), (true, 7, 15, 5)] {
+                use cellscript::EntryWitnessArg::{Bool, U64};
+                let payload = action.entry_witness_args(&[Bool(enabled), U64(carried), U64(changed)]).unwrap();
+                let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+                fixture.current_type_script_input_indices = vec![0];
+                fixture.witnesses =
+                    vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+                let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+                assert_eq!(execution.exit_code, exit, "{enabled}/{carried}/{changed}: {execution:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn record_update_reads_only_the_validated_cell_data_layout() {
+    let source = r#"module records;
+struct Pair { left: u64, right: u64, }
+resource CellPair has store { left: u64, right: u64, }
+action verify() {
+    let before = ckb::input::<CellPair>(0).data;
+    let after = ckb::output::<CellPair>(0).data;
+    let expected = new Pair { ..before, right: 9, };
+    require after == expected;
+}
+"#;
+    let result = compile(source, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
+    result.validate().unwrap();
+    let pack = |left: u64, right: u64| Bytes::from([left.to_le_bytes(), right.to_le_bytes()].concat());
+    for (left, right, width, accepts) in [(7, 9, 16, true), (8, 9, 16, false), (7, 8, 16, false), (7, 9, 15, false)] {
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.inputs[0].data = pack(7, 4);
+        fixture.outputs[0].data = pack(left, right).slice(..width);
+        let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+        assert_eq!(execution.exit_code == 0, accepts, "{left}/{right}/{width}: {execution:?}");
+    }
+}
+
+#[test]
+fn record_patterns_and_updates_reject_invalid_fields_and_ownership() {
+    for (statement, message) in [
+        ("let Pair { left, left: other } = before;", "duplicate struct pattern field"),
+        ("let Pair { left, missing } = before;", "unknown field"),
+        ("let Pair { left, right: left } = before;", "duplicate match binding"),
+        ("let wrong::Pair { left, right } = before;", "does not match type"),
+        ("let mut Pair { left, right } = before;", "immutable binding"),
+        ("let next = new Pair { ..before, left: 2, left: 3 };", "duplicate field"),
+        ("let next = new Pair { ..before, missing: 2 };", "unknown field"),
+        ("let next = new Pair { ..4, left: 2 };", "non-linear fixed-layout value"),
+        ("let next = new Pair { ..before };", "explicit field override"),
+        ("require let Result::Accepted((value,)) = Result::Accepted(1);", "named or wildcard payload slots"),
+    ] {
+        let source = format!("module records; struct Pair {{ left: u64, right: u64 }} enum Result {{ Accepted(u64), Rejected }} action verify() {{ let before = new Pair {{ left: 1, right: 2 }}; {statement} }}");
+        let error = compile_metadata(&source, CURRENT_EDITION, None).unwrap_err();
+        assert!(error.message.contains(message), "{statement}: {error}");
+    }
+}
+
+#[test]
 fn retired_and_ambiguous_syntax_is_rejected_at_the_source_boundary() {
     for source in [
         "module old\naction main() { return; }",

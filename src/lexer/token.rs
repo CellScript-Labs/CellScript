@@ -44,6 +44,8 @@ pub enum TokenKind {
     Assert,       // assert_invariant
     Require,      // require
     Preserve,     // preserve
+    AndBlock,     // and
+    OrBlock,      // or
     True,         // true
     False,        // false
     Self_,        // self
@@ -152,6 +154,8 @@ impl fmt::Display for TokenKind {
             TokenKind::Assert => write!(f, "'assert_invariant'"),
             TokenKind::Require => write!(f, "'require'"),
             TokenKind::Preserve => write!(f, "'preserve'"),
+            TokenKind::AndBlock => write!(f, "'and'"),
+            TokenKind::OrBlock => write!(f, "'or'"),
             TokenKind::True => write!(f, "'true'"),
             TokenKind::False => write!(f, "'false'"),
             TokenKind::Self_ => write!(f, "'self'"),
@@ -273,6 +277,8 @@ pub fn keyword_or_identifier(text: &str) -> TokenKind {
         "assert_invariant" => TokenKind::Assert,
         "require" => TokenKind::Require,
         "preserve" => TokenKind::Preserve,
+        "and" => TokenKind::AndBlock,
+        "or" => TokenKind::OrBlock,
         "true" => TokenKind::True,
         "false" => TokenKind::False,
         "self" => TokenKind::Self_,

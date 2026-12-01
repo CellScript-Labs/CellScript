@@ -282,7 +282,7 @@ private fn check_route(mode: u64, intent_index: u64, authorizer_index: u64) -> b
         }
         i = i + 1;
     }
-    if (descriptors != 1) || (after_capacity > before_capacity) || (before_capacity - after_capacity > maximum_fee) {
+    if or { descriptors != 1, after_capacity > before_capacity, before_capacity - after_capacity > maximum_fee } {
         return false;
     }
     let before_x = input_assets(controller, x);

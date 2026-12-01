@@ -420,7 +420,14 @@ impl Optimizer {
                 {
                     return Ok(inlined);
                 }
-                Ok(Expr::Call(CallExpr { func: Box::new(func), type_args: call.type_args.clone(), args, span: call.span }))
+                Ok(Expr::Call(CallExpr {
+                    func: Box::new(func),
+                    type_args: call.type_args.clone(),
+                    args,
+                    arg_spans: call.arg_spans.clone(),
+                    arg_labels: call.arg_labels.clone(),
+                    span: call.span,
+                }))
             }
             Expr::FieldAccess(field) => Ok(Expr::FieldAccess(FieldAccessExpr {
                 expr: Box::new(self.optimize_expr(&field.expr)?),
@@ -539,6 +546,7 @@ impl Optimizer {
                 span: range.span,
             })),
             Expr::StructInit(init) => {
+                let base = init.base.as_deref().map(|base| self.optimize_expr(base).map(Box::new)).transpose()?;
                 let mut fields = Vec::with_capacity(init.fields.len());
                 for (name, value) in &init.fields {
                     fields.push((name.clone(), self.optimize_expr(value)?));
@@ -546,6 +554,7 @@ impl Optimizer {
                 Ok(Expr::StructInit(StructInitExpr {
                     ty: init.ty.clone(),
                     type_args: init.type_args.clone(),
+                    base,
                     fields,
                     span: init.span,
                 }))
@@ -735,6 +744,7 @@ impl Optimizer {
             BindingPattern::Name(name) => self.shadow_const(name),
             BindingPattern::Tuple(items) => items.iter().for_each(|item| self.shadow_binding_pattern(item)),
             BindingPattern::Wildcard => {}
+            BindingPattern::Record(pattern) | BindingPattern::Required(pattern) => self.shadow_match_pattern(pattern),
         }
     }
 
@@ -951,7 +961,7 @@ fn keep_used_statement(stmt: &Stmt, used: &HashSet<String>, pure_functions: &Has
             match &let_stmt.pattern {
                 BindingPattern::Name(name) => used.contains(name),
                 BindingPattern::Wildcard => false,
-                BindingPattern::Tuple(_) => true,
+                BindingPattern::Tuple(_) | BindingPattern::Record(_) | BindingPattern::Required(_) => true,
             }
         }
         _ => true,
@@ -1092,7 +1102,7 @@ fn walk_expr_children_for_calls(expr: &Expr, names: &mut Vec<String>) {
             collect_call_names_from_expr(&range.end, names);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 collect_call_names_from_expr(value, names);
             }
         }
@@ -1256,7 +1266,7 @@ fn collect_names_by_walking_expr(expr: &Expr, names: &mut HashSet<String>) {
             collect_names_by_walking_expr(&range.end, names);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 collect_names_by_walking_expr(value, names);
             }
         }
@@ -1374,6 +1384,8 @@ fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Expr>) -> Expr {
             func: Box::new(substitute_expr(&call.func, substitutions)),
             type_args: call.type_args.clone(),
             args: call.args.iter().map(|arg| substitute_expr(arg, substitutions)).collect(),
+            arg_spans: call.arg_spans.clone(),
+            arg_labels: call.arg_labels.clone(),
             span: call.span,
         }),
         Expr::FieldAccess(field) => Expr::FieldAccess(FieldAccessExpr {
@@ -1405,6 +1417,7 @@ fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Expr>) -> Expr {
         Expr::StructInit(init) => Expr::StructInit(StructInitExpr {
             ty: init.ty.clone(),
             type_args: init.type_args.clone(),
+            base: init.base.as_deref().map(|base| Box::new(substitute_expr(base, substitutions))),
             fields: init.fields.iter().map(|(name, value)| (name.clone(), substitute_expr(value, substitutions))).collect(),
             span: init.span,
         }),
@@ -1606,6 +1619,7 @@ mod tests {
                 Item::Const(ConstDef { name: "STEP".to_string(), ty: Type::U64, value: Expr::Integer(2), span: Span::default() }),
                 Item::Function(FnDef {
                     origin: DefinitionOrigin::Source,
+                    named_arguments: false,
                     name: "add_step".to_string(),
                     type_params: Vec::new(),
                     params: vec![Param {
@@ -1632,6 +1646,7 @@ mod tests {
                 }),
                 Item::Function(FnDef {
                     origin: DefinitionOrigin::Source,
+                    named_arguments: false,
                     name: "unused".to_string(),
                     type_params: Vec::new(),
                     params: Vec::new(),
@@ -1659,6 +1674,8 @@ mod tests {
                                 func: Box::new(Expr::Identifier("add_step".to_string())),
                                 type_args: Vec::new(),
                                 args: vec![Expr::Integer(40)],
+                                arg_labels: Vec::new(),
+                                arg_spans: Vec::new(),
                                 span: Span::default(),
                             })),
                             span: Span::default(),

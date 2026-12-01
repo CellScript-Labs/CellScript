@@ -136,7 +136,7 @@ impl TypeChecker<'_> {
                 Self::validate_validity_surface(&range.end)?;
             }
             Expr::StructInit(init) => {
-                for (_, value) in &init.fields {
+                for value in init.value_exprs() {
                     Self::validate_validity_surface(value)?;
                 }
             }

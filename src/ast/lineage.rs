@@ -219,7 +219,7 @@ fn collect_consumed_bindings_from_expr(expr: &Expr, bindings: &mut HashSet<Strin
             collect_consumed_bindings_from_expr(&range.end, bindings);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 collect_consumed_bindings_from_expr(value, bindings);
             }
         }

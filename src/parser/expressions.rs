@@ -6,6 +6,12 @@ use crate::error::{CompileError, Result, Span};
 use crate::lexer::token::TokenKind;
 use crate::syntax::SyntaxKind;
 
+pub(super) struct ParsedArguments {
+    pub(super) values: Vec<Expr>,
+    spans: Vec<Span>,
+    labels: Vec<(String, Span)>,
+}
+
 impl Parser<'_> {
     pub(super) fn parse_expr(&mut self) -> Result<Expr> {
         let syntax_start = self.current().span;
@@ -563,12 +569,14 @@ impl Parser<'_> {
                 if !self.check(&TokenKind::LParen) {
                     return Err(CompileError::new("generic callable type arguments must be followed by '(...)'", self.current().span));
                 }
-                let args = self.parse_args()?;
-                expr = Expr::Call(CallExpr { func: Box::new(expr), type_args, args, span: self.current().span });
+                let ParsedArguments { values: args, spans: arg_spans, labels: arg_labels } = self.parse_args(false)?;
+                expr =
+                    Expr::Call(CallExpr { func: Box::new(expr), type_args, args, arg_spans, arg_labels, span: self.current().span });
             } else if self.check(&TokenKind::LParen) {
                 let exact_call_origin =
                     matches!(&expr, Expr::Identifier(name) if matches!(name.as_str(), "zk::require_valid" | "spawn"));
-                let args = self.parse_args()?;
+                let allow_labels = matches!(&expr, Expr::Identifier(name) if !name.contains("::"));
+                let ParsedArguments { values: args, spans: arg_spans, labels: arg_labels } = self.parse_args(allow_labels)?;
                 // Exact ZK provenance and bare-spawn source rejection belong
                 // to the call, not the following token. Preserve other
                 // already-versioned callable span identities.
@@ -577,7 +585,7 @@ impl Parser<'_> {
                 } else {
                     self.current().span
                 };
-                expr = Expr::Call(CallExpr { func: Box::new(expr), type_args: Vec::new(), args, span });
+                expr = Expr::Call(CallExpr { func: Box::new(expr), type_args: Vec::new(), args, arg_spans, arg_labels, span });
             } else if self.check(&TokenKind::LBracket) {
                 self.advance();
                 let index = self.parse_expr()?;
@@ -629,6 +637,7 @@ impl Parser<'_> {
             )),
             TokenKind::ReadRef => self.parse_read_ref_expr(),
             TokenKind::If => self.parse_if_expr(),
+            TokenKind::AndBlock | TokenKind::OrBlock => self.parse_short_circuit_block(),
             TokenKind::Match => self.parse_match_expr(),
             TokenKind::Require => self.parse_require(),
             TokenKind::Std => self.parse_stdlib_call(),
@@ -715,6 +724,8 @@ impl Parser<'_> {
             func: Box::new(Expr::Identifier(format!("__cellscript_{}", operation))),
             type_args: Vec::new(),
             args: vec![Expr::Identifier(binding), collection, Expr::Block(body)],
+            arg_spans: Vec::new(),
+            arg_labels: Vec::new(),
             span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),
         }))
     }
@@ -744,16 +755,36 @@ impl Parser<'_> {
         Ok(Expr::Array(elems))
     }
 
-    pub(super) fn parse_args(&mut self) -> Result<Vec<Expr>> {
+    pub(super) fn parse_args(&mut self, allow_labels: bool) -> Result<ParsedArguments> {
         self.expect(TokenKind::LParen)?;
 
         let mut args = Vec::new();
+        let mut spans = Vec::new();
+        let mut labels = Vec::new();
         loop {
             self.skip_newlines();
             if self.check(&TokenKind::RParen) || self.check(&TokenKind::Eof) {
                 break;
             }
+            let labeled = self.ident_like_name().is_some()
+                && self.following_non_newline().next().is_some_and(|token| token.kind == TokenKind::Colon);
+            let has_labels = !labels.is_empty();
+            if !args.is_empty() && labeled != has_labels {
+                return Err(CompileError::new("use either a label for every argument or no labels", self.current().span));
+            }
+            if labeled {
+                let span = self.current().span;
+                if !allow_labels {
+                    return Err(CompileError::new("argument labels require a direct call to a private fn with #[named_args]", span));
+                }
+                labels.push((self.parse_name()?, span));
+                self.expect(TokenKind::Colon)?;
+                self.skip_newlines();
+            }
+            let start = self.current().span;
             args.push(self.parse_expr()?);
+            let end = self.previous_non_newline().span.end;
+            spans.push(Span::new(start.start, end, start.line, start.column));
             if self.check(&TokenKind::Comma) {
                 self.advance();
                 self.skip_newlines();
@@ -764,6 +795,6 @@ impl Parser<'_> {
 
         self.skip_newlines();
         self.expect(TokenKind::RParen)?;
-        Ok(args)
+        Ok(ParsedArguments { values: args, spans, labels })
     }
 }

@@ -7,11 +7,20 @@ enum Inner { None, Some((u64, u64)), }
 enum Outer { Empty, Wrapped(Inner), }
 enum Switch { Off, On, Unknown, }
 
+#[named_args]
+private fn pair_sum(left: u64, right: u64) -> u64 { left + right }
+
 action verify() -> u64 {
 
         let point: Point = new Point { x: 1, y: 2, };
         let point_sum = match point { Point { x, y } => { x + y } };
+        let Point { x: start, y } = new Point { ..point, x: 2, };
+        let Point { x: original, .. } = point;
+        let good = and { pair_sum(left: start, right: y) == 4, original == 1 };
+        require good;
         let inner: Inner = Inner::Some((20, 22));
+        require let Inner::Some(pair) = inner;
+        require pair.0 == 20;
         let outer: Outer = Outer::Wrapped(inner);
         let payload_sum = match outer {
             Outer::Wrapped(Inner::Some((left, right))) => { left + right },

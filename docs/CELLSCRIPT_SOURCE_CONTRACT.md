@@ -5,7 +5,7 @@ sets `edition = "2027"`; unknown or missing values are errors. Standalone native
 and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
-Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v10`.
+Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v12`.
 Ordinary statements end with `;`; a final admitted expression without `;`
 provides a tail value. Lists require commas. Construct ordinary values with
 `new Type { ... }`; generic calls use `function::<Type>(...)`. The optional
@@ -25,6 +25,12 @@ use inline `output name: Type` ports. Removed postfix source markers and named
 arrow outputs receive E1032. Ordinary value and anonymous Cell returns remain
 separate contracts. Type validity predicates use `validity { ... }`.
 
+Private non-generic helpers can require explicit argument labels in declaration
+order with `#[named_args]`. Owned, non-linear fixed-layout record `let` bindings
+may omit fields with a final `..`. An `and { ... }` or `or { ... }` expression
+uses conditional evaluation of its Boolean terms. Infix `&&` and `||` remain
+eager. These forms retain the existing entry and deployment ABIs.
+
 Named unsigned bounds retain a source reference until lexical constant
 resolution, then normalize to the existing literal types and policy limits.
 Supported arrays, named `data_shape`/`collections`/`cell_roles` bounds and closed
@@ -38,9 +44,9 @@ depth and the original domain-specific limits remain checked. See the
 
 The native convergence candidate uses metadata 79, typed semantics and lowering
 records v16, semantic foundation v8 and package interface v7. The native,
-editor and canonical distributed WASM consumers use the same authoring-v10
-identity; observed pairing checks and final delivery status are recorded in the
-[implementation record](reports/0.36/SYNTAX_CONVERGENCE_IMPLEMENTATION.md).
+editor and canonical distributed WASM consumers use the same authoring-v12
+identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v12)
+checks the current consumers.
 Verified Type group entry
 contracts record the selected binding and coverage policies. For fixed
 coverage the independent checker matches the exact group bounds in the ELF

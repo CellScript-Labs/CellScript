@@ -343,7 +343,7 @@ fn collect_state_context_from_expr(specs: &HashMap<String, FlowSpec>, context: &
             collect_state_context_from_expr(specs, context, &range.end);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 collect_state_context_from_expr(specs, context, value);
             }
         }
@@ -507,7 +507,7 @@ fn validate_state_transition_expr(specs: &HashMap<String, FlowSpec>, context: &A
             validate_state_transition_expr(specs, context, &range.end)
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 validate_state_transition_expr(specs, context, value)?;
             }
             Ok(())

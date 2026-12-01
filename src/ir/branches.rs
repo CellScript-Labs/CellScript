@@ -186,7 +186,7 @@ impl IrGenerator<'_> {
         LoweredExpr { operand: IrOperand::Var(dest), current: Some(join) }
     }
 
-    fn lower_match_pattern_condition(
+    pub(super) fn lower_match_pattern_condition(
         &mut self,
         pattern: &MatchPattern,
         operand: IrOperand,
@@ -311,7 +311,7 @@ impl IrGenerator<'_> {
         Some(combined)
     }
 
-    fn lower_match_field(
+    pub(super) fn lower_match_field(
         &mut self,
         operand: &IrOperand,
         field: &str,
@@ -348,7 +348,7 @@ impl IrGenerator<'_> {
         Some(IrOperand::Var(dest))
     }
 
-    fn bind_match_pattern(
+    pub(super) fn bind_match_pattern(
         &mut self,
         pattern: &MatchPattern,
         operand: IrOperand,

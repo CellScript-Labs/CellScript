@@ -157,7 +157,7 @@ impl TypeChecker<'_> {
                 self.validate_spawn_ipc_fd_usage_expr(&range.end, state)?;
             }
             Expr::StructInit(init) => {
-                for (_, value) in &init.fields {
+                for value in init.value_exprs() {
                     self.validate_spawn_ipc_fd_usage_expr(value, state)?;
                 }
             }

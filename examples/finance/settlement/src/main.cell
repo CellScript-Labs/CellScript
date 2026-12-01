@@ -271,7 +271,7 @@ private fn check_intent(mode: u64, intent_index: u64, authorizer_index: u64) -> 
         }
         i = i + 1;
     }
-    if (total_out > total_in) || (total_in - total_out > maximum_fee) {
+    if or { total_out > total_in, total_in - total_out > maximum_fee } {
         return false;
     }
     let before_a = input_asset_total(controller, asset_a);

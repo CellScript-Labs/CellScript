@@ -546,7 +546,8 @@ fn run_simulator(result: &CompileResult, scenario: &Scenario, args: &[SimValue])
             trace: observed.trace.iter().map(ToString::to_string).collect(),
         }),
         Err(SimulateError::RuntimeError { code, name }) => {
-            Ok(Observation::RuntimeError { code, name, steps: None, cycles: None, trace: Vec::new() })
+            let (steps, trace) = interpreter.failure_observation();
+            Ok(Observation::RuntimeError { code, name, steps: Some(steps), cycles: None, trace })
         }
         Err(error) => Err(CompileError::without_span(format!("scenario simulator failed: {error}"))),
     }
@@ -600,14 +601,18 @@ fn validate_expectation(expectation: &ScenarioExpectation, observed: &Observatio
             }
             Ok(())
         }
-        ("runtime-error", Observation::RuntimeError { code, name, .. }) => {
+        ("runtime-error", Observation::RuntimeError { code, name, trace, .. }) => {
             let expected = expectation.runtime_error.as_ref().expect("validated runtime error");
             if expected.code == *code && expected.name == *name {
                 Ok(())
             } else {
                 Err(CompileError::without_span(format!(
-                    "scenario step '{step}' runtime error mismatch: expected {} ({}), observed {} ({})",
-                    expected.code, expected.name, code, name
+                    "scenario step '{step}' runtime error mismatch: expected {} ({}), observed {} ({}){}",
+                    expected.code,
+                    expected.name,
+                    code,
+                    name,
+                    assertion_details(trace)
                 )))
             }
         }
@@ -654,11 +659,17 @@ fn transaction_shape_report(step: &ScenarioStep) -> Value {
     })
 }
 
-fn observation_status(observation: &Observation) -> &'static str {
+fn observation_status(observation: &Observation) -> String {
     match observation {
-        Observation::Passed { .. } => "pass",
-        Observation::RuntimeError { .. } => "runtime-error",
+        Observation::Passed { result, .. } => format!("pass with result '{result}'"),
+        Observation::RuntimeError { code, name, trace, .. } => {
+            format!("runtime error {code} ({name}){}", assertion_details(trace))
+        }
     }
+}
+
+fn assertion_details(trace: &[String]) -> String {
+    trace.last().map(|event| format!("\n{event}")).unwrap_or_default()
 }
 
 fn checker_report(result: &CompileResult) -> Result<cellscript_artifact_checker::CheckerReport> {

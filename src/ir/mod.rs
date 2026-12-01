@@ -885,6 +885,7 @@ pub struct IrEnforcedClaim {
     pub success_block: BlockId,
     pub failure_block: BlockId,
     pub span: Span,
+    pub preserved_record_field: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1415,6 +1416,7 @@ pub struct IrGenerator<'a> {
     borrow_regions: Vec<IrBorrowRegion>,
     trusted_external_calls: Vec<IrTrustedExternalCall>,
     enforced_claims: Vec<IrEnforcedClaim>,
+    record_update_copied_fields: HashMap<usize, HashSet<String>>,
     successor_relations: Vec<IrSuccessorRelation>,
     source_dispositions: Vec<IrSourceDisposition>,
     lifecycle_occurrence: usize,
@@ -1687,6 +1689,7 @@ impl<'scope> IrGenerator<'scope> {
             borrow_regions: Vec::new(),
             trusted_external_calls: Vec::new(),
             enforced_claims: Vec::new(),
+            record_update_copied_fields: HashMap::new(),
             successor_relations: Vec::new(),
             source_dispositions: Vec::new(),
             lifecycle_occurrence: 0,
@@ -1997,6 +2000,7 @@ impl<'scope> IrGenerator<'scope> {
         self.source_bindings.clear();
         self.borrow_regions.clear();
         self.enforced_claims.clear();
+        self.record_update_copied_fields.clear();
         self.zk_origins.clear();
         self.loop_targets.clear();
         let mut vars = HashMap::new();
@@ -2409,7 +2413,7 @@ fn collect_validity_constant_dependencies(expr: &Expr, constants: &HashSet<&str>
             collect_validity_constant_dependencies(&range.end, constants, dependencies);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 collect_validity_constant_dependencies(value, constants, dependencies);
             }
         }
@@ -2454,7 +2458,7 @@ fn validity_expr_uses_block_number(expr: &Expr) -> bool {
         Expr::Tuple(items) | Expr::Array(items) => items.iter().any(validity_expr_uses_block_number),
         Expr::Cast(cast) => validity_expr_uses_block_number(&cast.expr),
         Expr::Range(range) => validity_expr_uses_block_number(&range.start) || validity_expr_uses_block_number(&range.end),
-        Expr::StructInit(init) => init.fields.iter().any(|(_, value)| validity_expr_uses_block_number(value)),
+        Expr::StructInit(init) => init.value_exprs().any(validity_expr_uses_block_number),
         Expr::Integer(_)
         | Expr::Bool(_)
         | Expr::String(_)
@@ -2526,7 +2530,7 @@ fn collect_validity_dependencies(expr: &Expr, fields: &HashSet<&str>, dependenci
             collect_validity_dependencies(&range.end, fields, dependencies);
         }
         Expr::StructInit(init) => {
-            for (_, value) in &init.fields {
+            for value in init.value_exprs() {
                 collect_validity_dependencies(value, fields, dependencies);
             }
         }
@@ -2621,6 +2625,9 @@ fn qualify_validity_dependencies(
             qualify_validity_dependencies(&mut range.end, owner_module, resolver, fields, constant_dependencies);
         }
         Expr::StructInit(init) => {
+            if let Some(base) = &mut init.base {
+                qualify_validity_dependencies(base, owner_module, resolver, fields, constant_dependencies);
+            }
             for (_, value) in &mut init.fields {
                 qualify_validity_dependencies(value, owner_module, resolver, fields, constant_dependencies);
             }
@@ -3690,6 +3697,7 @@ fn binding_pattern_label(pattern: &BindingPattern) -> &str {
         BindingPattern::Name(name) => name.as_str(),
         BindingPattern::Wildcard => "_",
         BindingPattern::Tuple(_) => "tuple_item",
+        BindingPattern::Record(_) | BindingPattern::Required(_) => "pattern_item",
     }
 }
 

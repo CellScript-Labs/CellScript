@@ -118,6 +118,7 @@ pub struct SimulateInterpreter {
     bounded_collection_limits: HashMap<String, usize>,
     trace: Vec<TraceEvent>,
     functions: HashMap<String, (Vec<Param>, Vec<Stmt>, bool)>,
+    enum_variants: HashMap<String, usize>,
     cell_identities: HashMap<String, IdentityPolicy>,
     has_cell_ops: bool,
     steps: u64,
@@ -166,11 +167,20 @@ impl SimulateInterpreter {
             }
         }
 
+        let mut enum_variants = HashMap::from([("Option::None".to_string(), 0), ("Option::Some".to_string(), 1)]);
+        for item in &module.items {
+            if let Item::Enum(definition) = item {
+                for variant in &definition.variants {
+                    enum_variants.insert(format!("{}::{}", definition.name, variant.name), variant.fields.len());
+                }
+            }
+        }
         Self {
             env: HashMap::new(),
             bounded_collection_limits: HashMap::new(),
             trace: Vec::new(),
             functions,
+            enum_variants,
             cell_identities: module
                 .items
                 .iter()
@@ -193,6 +203,10 @@ impl SimulateInterpreter {
 
     pub fn simulate_lock(&mut self, name: &str, args: &[SimValue]) -> Result<SimulateResult, SimulateError> {
         self.simulate_entry("lock", name, args)
+    }
+
+    pub(crate) fn failure_observation(&self) -> (u64, Vec<String>) {
+        (self.steps, self.trace.last().iter().map(ToString::to_string).collect())
     }
 
     fn simulate_entry(&mut self, kind: &str, name: &str, args: &[SimValue]) -> Result<SimulateResult, SimulateError> {
@@ -278,7 +292,28 @@ impl SimulateInterpreter {
             }
             Stmt::Let(let_stmt) => {
                 let value = self.eval_expr(&let_stmt.value)?;
-                self.bind_pattern(&let_stmt.pattern, value.clone());
+                match &let_stmt.pattern {
+                    BindingPattern::Record(pattern) => {
+                        let bindings = Self::match_value(pattern, &value)
+                            .ok_or_else(|| SimulateError::TypeError { expected: pattern.to_string(), got: value.to_string() })?;
+                        self.bind_values(bindings);
+                    }
+                    BindingPattern::Required(pattern) => {
+                        if matches!(value, SimValue::Simulated { .. }) {
+                            return Err(SimulateError::Unsupported {
+                                description: "require let needs a concrete enum value".to_string(),
+                            });
+                        }
+                        let bindings = Self::match_value(pattern, &value);
+                        self.check_assertion(
+                            SimValue::Bool(bindings.is_some()),
+                            "require let failed".to_string(),
+                            &[format!("expected {pattern}, observed {value}")],
+                        )?;
+                        self.bind_values(bindings.unwrap_or_default());
+                    }
+                    pattern => self.bind_pattern(pattern, value),
+                }
                 Ok(None)
             }
             Stmt::Return(ReturnStmt { value: expr, .. }) => {
@@ -410,9 +445,14 @@ impl SimulateInterpreter {
             Expr::Bool(b) => Ok(SimValue::Bool(*b)),
             Expr::String(s) => Ok(SimValue::String(s.clone())),
             Expr::ByteString(bytes) => Ok(SimValue::String(format!("0x{}", crate::hex_encode(bytes)))),
-            Expr::Identifier(name) => {
-                self.env.get(name).cloned().ok_or_else(|| SimulateError::UndefinedVariable { name: name.clone() })
-            }
+            Expr::Identifier(name) => self
+                .env
+                .get(name)
+                .cloned()
+                .or_else(|| {
+                    (self.enum_variants.get(name) == Some(&0)).then(|| SimValue::Struct { name: name.clone(), fields: Vec::new() })
+                })
+                .ok_or_else(|| SimulateError::UndefinedVariable { name: name.clone() }),
             Expr::Binary(bin) => {
                 let left = self.eval_expr(&bin.left)?;
                 let right = self.eval_expr(&bin.right)?;
@@ -492,19 +532,14 @@ impl SimulateInterpreter {
                 Ok(SimValue::Simulated { ty: "unique".to_string(), description: "identity-aware".to_string() })
             }
             Expr::Assert(assert) => {
-                let cond = self.eval_expr(&assert.condition)?;
+                let mut comparisons = Vec::new();
+                let cond = self.eval_assert_condition(&assert.condition, &mut comparisons)?;
                 let msg = self.eval_expr(&assert.message)?;
-                self.trace.push(TraceEvent::Assert { condition: cond.clone(), message: msg.to_string() });
-                if !self.is_truthy(&cond) {
-                    let error = crate::runtime_errors::CellScriptRuntimeError::AssertionFailed;
-                    Err(SimulateError::RuntimeError { code: error.code(), name: error.name().to_string() })
-                } else {
-                    Ok(SimValue::Unit)
-                }
+                self.check_assertion(cond, msg.to_string(), &comparisons)?;
+                Ok(SimValue::Unit)
             }
             Expr::Require(require) => {
-                let cond = self.eval_expr(&require.condition)?;
-                self.check_requirement(cond)?;
+                self.eval_requirement(&require.condition)?;
                 Ok(SimValue::Bool(true))
             }
             Expr::Block(stmts) => {
@@ -537,17 +572,42 @@ impl SimulateInterpreter {
             }
             Expr::Range(_range) => Ok(SimValue::Simulated { ty: "range".to_string(), description: "range".to_string() }),
             Expr::StructInit(init) => {
-                let fields: Vec<(String, SimValue)> = init
-                    .fields
-                    .iter()
-                    .map(|(name, expr)| {
-                        let value = self.eval_expr(expr)?;
-                        Ok((name.clone(), value))
-                    })
-                    .collect::<Result<_, SimulateError>>()?;
+                let mut fields = if let Some(base) = &init.base {
+                    match self.eval_expr(base)? {
+                        SimValue::Struct { name, fields } if name == init.ty => fields,
+                        value => return Err(SimulateError::TypeError { expected: init.ty.clone(), got: value.to_string() }),
+                    }
+                } else {
+                    Vec::new()
+                };
+                for (name, expr) in &init.fields {
+                    let value = self.eval_expr(expr)?;
+                    if let Some((_, old)) = fields.iter_mut().find(|(field, _)| field == name) {
+                        *old = value;
+                    } else {
+                        fields.push((name.clone(), value));
+                    }
+                }
                 Ok(SimValue::Struct { name: init.ty.clone(), fields })
             }
-            Expr::Match(_match) => Ok(SimValue::Simulated { ty: "match".to_string(), description: "match expression".to_string() }),
+            Expr::Match(value) => {
+                let scrutinee = self.eval_expr(&value.expr)?;
+                if matches!(scrutinee, SimValue::Simulated { .. }) {
+                    return Err(SimulateError::Unsupported { description: "match needs a concrete value".to_string() });
+                }
+                for arm in &value.arms {
+                    if let Some(bindings) = Self::match_value(&arm.pattern, &scrutinee) {
+                        let saved = bindings.iter().map(|(name, _)| (name.clone(), self.env.get(name).cloned())).collect::<Vec<_>>();
+                        self.bind_values(bindings);
+                        let result = self.eval_expr(&arm.value);
+                        for (name, prior) in saved {
+                            self.restore_binding(&name, prior);
+                        }
+                        return result;
+                    }
+                }
+                Err(SimulateError::TypeError { expected: "a matching arm".to_string(), got: scrutinee.to_string() })
+            }
             Expr::Assign(assign) => {
                 let rhs = self.eval_expr(&assign.value)?;
                 let value = match (&assign.op, assign.target.as_ref()) {
@@ -565,8 +625,7 @@ impl SimulateInterpreter {
             }
             Expr::RequireBlock(require_block) => {
                 for expr in &require_block.expressions {
-                    let cond = self.eval_expr(expr)?;
-                    self.check_requirement(cond)?;
+                    self.eval_requirement(expr)?;
                 }
                 Ok(SimValue::Unit)
             }
@@ -593,6 +652,11 @@ impl SimulateInterpreter {
     }
 
     fn eval_binary(&self, op: &BinaryOp, left: &SimValue, right: &SimValue) -> Result<SimValue, SimulateError> {
+        if matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+            && let Some(equal) = Self::concrete_equal(left, right)
+        {
+            return Ok(SimValue::Bool(equal == (*op == BinaryOp::Eq)));
+        }
         match (left, right) {
             (SimValue::Integer(l), SimValue::Integer(r)) => Ok(match op {
                 BinaryOp::Add => SimValue::Integer(l.wrapping_add(*r)),
@@ -612,8 +676,7 @@ impl SimulateInterpreter {
                         SimValue::Integer(l % r)
                     }
                 }
-                BinaryOp::Eq => SimValue::Bool(l == r),
-                BinaryOp::Ne => SimValue::Bool(l != r),
+                BinaryOp::Eq | BinaryOp::Ne => unreachable!("concrete equality is handled above"),
                 BinaryOp::Lt => SimValue::Bool(l < r),
                 BinaryOp::Le => SimValue::Bool(l <= r),
                 BinaryOp::Gt => SimValue::Bool(l > r),
@@ -630,8 +693,7 @@ impl SimulateInterpreter {
                 }
             }),
             (SimValue::Bool(l), SimValue::Bool(r)) => Ok(match op {
-                BinaryOp::Eq => SimValue::Bool(l == r),
-                BinaryOp::Ne => SimValue::Bool(l != r),
+                BinaryOp::Eq | BinaryOp::Ne => unreachable!("concrete equality is handled above"),
                 BinaryOp::And => SimValue::Bool(*l && *r),
                 BinaryOp::Or => SimValue::Bool(*l || *r),
                 BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::Shl | BinaryOp::Shr => {
@@ -641,6 +703,40 @@ impl SimulateInterpreter {
             }),
             _ => Ok(SimValue::Simulated { ty: "binary".to_string(), description: format!("{:?} {:?} {:?}", left, op, right) }),
         }
+    }
+
+    fn concrete_equal(left: &SimValue, right: &SimValue) -> Option<bool> {
+        let equal = match (left, right) {
+            (SimValue::Integer(left), SimValue::Integer(right)) => left == right,
+            (SimValue::Bool(left), SimValue::Bool(right)) => left == right,
+            (SimValue::String(left), SimValue::String(right)) => left == right,
+            (SimValue::Unit, SimValue::Unit) => true,
+            (SimValue::Struct { name: left_name, fields: left }, SimValue::Struct { name: right_name, fields: right }) => {
+                if left_name != right_name || left.len() != right.len() {
+                    return Some(false);
+                }
+                for (field, left) in left {
+                    let (_, right) = right.iter().find(|(name, _)| name == field)?;
+                    if !Self::concrete_equal(left, right)? {
+                        return Some(false);
+                    }
+                }
+                true
+            }
+            (SimValue::Array(left), SimValue::Array(right)) | (SimValue::Tuple(left), SimValue::Tuple(right)) => {
+                if left.len() != right.len() {
+                    return Some(false);
+                }
+                for (left, right) in left.iter().zip(right) {
+                    if !Self::concrete_equal(left, right)? {
+                        return Some(false);
+                    }
+                }
+                true
+            }
+            _ => return None,
+        };
+        Some(equal)
     }
 
     fn eval_unary(&self, op: &UnaryOp, value: &SimValue) -> Result<SimValue, SimulateError> {
@@ -719,6 +815,12 @@ impl SimulateInterpreter {
 
         if self.functions.contains_key(&func_name) {
             return self.simulate_function(&func_name, &args);
+        }
+        if self.enum_variants.get(&func_name) == Some(&args.len()) {
+            return Ok(SimValue::Struct {
+                name: func_name,
+                fields: args.into_iter().enumerate().map(|(index, value)| (index.to_string(), value)).collect(),
+            });
         }
 
         Ok(SimValue::Simulated { ty: "call_result".to_string(), description: format!("{}()", func_name) })
@@ -846,13 +948,89 @@ impl SimulateInterpreter {
                     }
                 }
             }
-            BindingPattern::Wildcard => {}
+            BindingPattern::Wildcard | BindingPattern::Record(_) | BindingPattern::Required(_) => {}
         }
     }
 
-    fn check_requirement(&mut self, condition: SimValue) -> Result<(), SimulateError> {
+    fn bind_values(&mut self, bindings: Vec<(String, SimValue)>) {
+        for (name, value) in bindings {
+            self.trace.push(TraceEvent::Bind { name: name.clone(), value: value.clone() });
+            self.env.insert(name, value);
+        }
+    }
+
+    fn match_value(pattern: &MatchPattern, value: &SimValue) -> Option<Vec<(String, SimValue)>> {
+        let mut bindings = Vec::new();
+        match (pattern, value) {
+            (MatchPattern::Wildcard, _) => {}
+            (MatchPattern::Binding(name), value) => bindings.push((name.clone(), value.clone())),
+            (MatchPattern::Tuple(patterns), SimValue::Tuple(values)) if patterns.len() == values.len() => {
+                for (pattern, value) in patterns.iter().zip(values) {
+                    bindings.extend(Self::match_value(pattern, value)?);
+                }
+            }
+            (MatchPattern::Struct { path, fields, .. }, SimValue::Struct { name, fields: values }) if path == name => {
+                for (field, pattern) in fields {
+                    let value = values.iter().find(|(name, _)| name == field)?.1.clone();
+                    bindings.extend(Self::match_value(pattern, &value)?);
+                }
+            }
+            (MatchPattern::Variant { path, fields }, SimValue::Struct { name, fields: values })
+                if fields.len() == values.len()
+                    && (path == name || name.rsplit_once("::").is_some_and(|(_, variant)| variant == path)) =>
+            {
+                for (pattern, (_, value)) in fields.iter().zip(values) {
+                    bindings.extend(Self::match_value(pattern, value)?);
+                }
+            }
+            (MatchPattern::Or(patterns), value) => return patterns.iter().find_map(|pattern| Self::match_value(pattern, value)),
+            _ => return None,
+        }
+        Some(bindings)
+    }
+
+    fn eval_assert_condition(&mut self, expr: &Expr, comparisons: &mut Vec<String>) -> Result<SimValue, SimulateError> {
+        match expr {
+            Expr::Binary(binary) if matches!(binary.op, BinaryOp::And | BinaryOp::Or) => {
+                self.bump_steps()?;
+                let left = self.eval_assert_condition(&binary.left, comparisons)?;
+                let right = self.eval_assert_condition(&binary.right, comparisons)?;
+                self.eval_binary(&binary.op, &left, &right)
+            }
+            Expr::Binary(binary)
+                if matches!(binary.op, BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge) =>
+            {
+                self.bump_steps()?;
+                let left = self.eval_expr(&binary.left)?;
+                let right = self.eval_expr(&binary.right)?;
+                let operator = crate::fmt::format_binary_op(binary.op);
+                let left_source = crate::fmt::format_expression(&binary.left);
+                let right_source = crate::fmt::format_expression(&binary.right);
+                comparisons.push(format!("{left_source} ({left}) {operator} {right_source} ({right})"));
+                self.eval_binary(&binary.op, &left, &right)
+            }
+            Expr::Unary(unary) if unary.op == UnaryOp::Not => {
+                self.bump_steps()?;
+                let value = self.eval_assert_condition(&unary.expr, comparisons)?;
+                self.eval_unary(&unary.op, &value)
+            }
+            _ => self.eval_expr(expr),
+        }
+    }
+
+    fn eval_requirement(&mut self, expression: &Expr) -> Result<(), SimulateError> {
+        let mut comparisons = Vec::new();
+        let condition = self.eval_assert_condition(expression, &mut comparisons)?;
+        self.check_assertion(condition, "require failed".to_string(), &comparisons)
+    }
+
+    fn check_assertion(&mut self, condition: SimValue, mut message: String, comparisons: &[String]) -> Result<(), SimulateError> {
         let passed = self.is_truthy(&condition);
-        self.trace.push(TraceEvent::Assert { condition, message: "require failed".to_string() });
+        if !passed && !comparisons.is_empty() {
+            message.push_str(". Evaluated ");
+            message.push_str(&comparisons.join(", "));
+        }
+        self.trace.push(TraceEvent::Assert { condition, message });
         if !passed {
             let error = crate::runtime_errors::CellScriptRuntimeError::AssertionFailed;
             return Err(SimulateError::RuntimeError { code: error.code(), name: error.name().to_string() });
@@ -881,6 +1059,22 @@ impl SimulateInterpreter {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn failed_require_reports_the_observed_operands() {
+        let ast = crate::frontend::parse(
+            "module failure; action check(witness value: u64) { require value > 9 && value < 20; }",
+            crate::CURRENT_EDITION,
+        )
+        .unwrap();
+        let mut simulator = super::SimulateInterpreter::new(&ast, 100);
+        assert!(matches!(
+            simulator.simulate_action("check", &[super::SimValue::Integer(7)]),
+            Err(super::SimulateError::RuntimeError { .. })
+        ));
+        let (_, trace) = simulator.failure_observation();
+        assert!(trace[0].contains("value (7) > 9 (9)"), "{trace:?}");
+        assert!(trace[0].contains("value (7) < 20 (20)"), "{trace:?}");
+    }
     use super::*;
     use crate::lexer;
     use crate::parser;

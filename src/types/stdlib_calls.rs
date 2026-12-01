@@ -79,7 +79,7 @@ impl TypeChecker<'_> {
                 Self::validate_require_condition_is_pure(&range.end, context)?;
             }
             Expr::StructInit(init) => {
-                for (_, value) in &init.fields {
+                for value in init.value_exprs() {
                     Self::validate_require_condition_is_pure(value, context)?;
                 }
             }

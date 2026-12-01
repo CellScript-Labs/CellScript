@@ -2,7 +2,19 @@
 
 ## Unreleased
 
-Authoring-v10 requires commas between match arms, one edge per `transition`
+Authoring-v12 adds checked argument labels for opted-in private helpers,
+record `let` bindings with a final `..`, and short-circuit `and { ... }` and
+`or { ... }` expressions. The finance examples show reserve direction,
+record field selection and capacity guards using the new forms.
+
+Authoring-v11 adds record destructuring, guarded enum payload bindings and
+immutable fixed-layout record updates. Direct record equality guards check
+each field and record preservation obligations for copied fields. The AMM
+uses a payload-bearing swap result and compares its expected balance record
+with the output balance record. The language server supplies parameter inlay
+hints, and simulator test failures display evaluated comparison operands.
+
+The authoring grammar requires commas between match arms, one edge per `transition`
 statement, parenthesized identity declarations and an implicit Bool return
 type on Lock declarations. Cell envelope equality uses `same_lock` and
 `same_type`. These spellings apply to native, editor and browser authoring.

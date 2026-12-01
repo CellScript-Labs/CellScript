@@ -82,6 +82,7 @@ impl Parser<'_> {
 
         let stmt = match &self.current().kind {
             TokenKind::Let => Stmt::Let(self.parse_let()?),
+            TokenKind::Require if next.is_some_and(|token| matches!(token.kind, TokenKind::Let)) => Stmt::Let(self.parse_let()?),
             TokenKind::Consume => return self.parse_consume_statement(),
             TokenKind::Return => Stmt::Return(self.parse_return()?),
             TokenKind::If => Stmt::If(self.parse_if()?),

@@ -68,6 +68,9 @@ impl Formatter {
                 _ => None,
             };
             self.format_type_id_attr(type_id);
+            if matches!(item, Item::Function(function) if function.named_arguments) {
+                self.push_line("#[named_args]");
+            }
             if let Item::Action(action) = item
                 && let Some(hint) = &action.scheduler_hint
             {
@@ -612,7 +615,8 @@ impl Formatter {
             Stmt::Discard(Expr::Call(call)) if bounded_each_call_parts(call).is_some() => self.format_bounded_each(call),
             Stmt::Discard(expr) => self.push_line(&format!("{};", self.format_expr(expr))),
             Stmt::Let(let_stmt) => {
-                let mut line = String::from("let ");
+                let mut line =
+                    String::from(if matches!(let_stmt.pattern, BindingPattern::Required(_)) { "require let " } else { "let " });
                 if let_stmt.is_mut {
                     line.push_str("mut ");
                 }
@@ -791,7 +795,19 @@ impl Formatter {
                 } else {
                     format!("::<{}>", call.type_args.iter().map(format_type).collect::<Vec<_>>().join(", "))
                 };
-                let args = call.args.iter().map(|arg| self.format_expr(arg)).collect::<Vec<_>>().join(", ");
+                let args = call
+                    .args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arg)| {
+                        let value = self.format_expr(arg);
+                        match call.arg_labels.get(index) {
+                            Some((label, _)) => format!("{label}: {value}"),
+                            None => value,
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!("{}{}({})", func, type_args, args)
             }
             Expr::FieldAccess(field) => format!("{}.{}", self.format_operand(&field.expr, 16, false), field.field),
@@ -909,8 +925,11 @@ impl Formatter {
                 format!("{}..{}", self.format_operand(&range.start, 1, true), self.format_operand(&range.end, 1, true))
             }
             Expr::StructInit(init) => {
-                let fields =
-                    init.fields.iter().map(|(name, value)| self.format_field_initializer(name, value)).collect::<Vec<_>>().join(", ");
+                let base = init.base.iter().map(|base| format!("..{}", self.format_expr(base)));
+                let fields = base
+                    .chain(init.fields.iter().map(|(name, value)| self.format_field_initializer(name, value)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 format!("new {} {{ {} }}", render_source_designation(&init.ty, &init.type_args), fields)
             }
             Expr::Match(match_expr) => {
@@ -1128,6 +1147,7 @@ fn format_binding_pattern(pattern: &BindingPattern) -> String {
         BindingPattern::Name(name) => name.clone(),
         BindingPattern::Tuple(items) => format!("({})", items.iter().map(format_binding_pattern).collect::<Vec<_>>().join(", ")),
         BindingPattern::Wildcard => "_".to_string(),
+        BindingPattern::Record(pattern) | BindingPattern::Required(pattern) => pattern.to_string(),
     }
 }
 
@@ -1174,7 +1194,7 @@ fn render_source_designation(name: &str, arguments: &[Type]) -> String {
     }
 }
 
-fn format_binary_op(op: BinaryOp) -> &'static str {
+pub(crate) fn format_binary_op(op: BinaryOp) -> &'static str {
     match op {
         BinaryOp::Add => "+",
         BinaryOp::Sub => "-",

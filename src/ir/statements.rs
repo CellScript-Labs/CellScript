@@ -55,7 +55,7 @@ impl IrGenerator<'_> {
                     self.record_source_pattern(item, declaration, vars);
                 }
             }
-            BindingPattern::Wildcard => {}
+            BindingPattern::Wildcard | BindingPattern::Record(_) | BindingPattern::Required(_) => {}
         }
     }
 
@@ -95,7 +95,23 @@ impl IrGenerator<'_> {
                     }
                     None => self.lower_expr(&let_stmt.value, current, blocks, vars),
                 };
-                let active = lowered.current?;
+                let mut active = lowered.current?;
+                if let BindingPattern::Record(pattern) | BindingPattern::Required(pattern) = &let_stmt.pattern {
+                    if let BindingPattern::Required(crate::ast::MatchPattern::Variant { path, .. }) = &let_stmt.pattern {
+                        // Check the tag before loading any variant-specific payload.
+                        let tag = crate::ast::MatchPattern::Variant { path: path.clone(), fields: Vec::new() };
+                        let condition =
+                            self.lower_match_pattern_condition(&tag, lowered.operand.clone(), active, blocks, let_stmt.span)?;
+                        active = self.lower_requirement(
+                            condition,
+                            active,
+                            blocks,
+                            format!("let {pattern} = {}", crate::fmt::format_expression(&let_stmt.value)),
+                            let_stmt.span,
+                        );
+                    }
+                    return self.bind_match_pattern(pattern, lowered.operand, active, blocks, vars, let_stmt.span).then_some(active);
+                }
                 if let BindingPattern::Name(name) = &let_stmt.pattern
                     && matches!(&lowered.operand, IrOperand::Var(var) if matches!(&var.ty, IrType::Named(owner) if self.collection_pools.contains_key(owner)))
                 {
@@ -293,6 +309,10 @@ impl IrGenerator<'_> {
                 base_var
             }
             BindingPattern::Wildcard => None,
+            BindingPattern::Record(_) | BindingPattern::Required(_) => {
+                self.record_error("record and required patterns are only admitted in let statements", Span::default());
+                None
+            }
         }
     }
 

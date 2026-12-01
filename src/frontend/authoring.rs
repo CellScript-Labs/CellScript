@@ -426,7 +426,7 @@ impl<'a> PathAnalyzer<'a> {
                 self.expr(&range.end, must, exits);
             }
             Expr::StructInit(value) => {
-                for (_, value) in &value.fields {
+                for value in value.value_exprs() {
                     self.expr(value, must, exits);
                 }
             }

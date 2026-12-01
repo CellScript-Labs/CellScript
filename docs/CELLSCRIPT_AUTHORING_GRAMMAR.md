@@ -36,10 +36,10 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v10
+## Explicit source syntax: authoring-v12
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v10`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v12`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
 
@@ -54,9 +54,10 @@ module        = module-header, item*, EOF ;
 item          = attribute*, visibility?, declaration ;
 visibility    = "public" | "public(package)" | "private" ;
 attribute     = "#[type_id(", string, ")]"
-              | "#[scheduler_hint(", hint-list, ")]" ;
+              | "#[scheduler_hint(", hint-list, ")]" | "#[named_args]" ;
 body          = "{", statement*, tail-expression?, "}" ;
 statement     = "let", "mut"?, binding-pattern, (":", type)?, "=", expression, ";"
+              | "require", "let", variant-pattern, (":", type)?, "=", expression, ";"
               | "return", expression?, ";"
               | ("break" | "continue"), identifier?, ";"
               | "require", (expression, (",", message)? | "{", boolean-list, "}"), ";"
@@ -64,7 +65,11 @@ statement     = "let", "mut"?, binding-pattern, (":", type)?, "=", expression, "
 block-statement = if-statement | for-statement | while-statement
                 | labelled-loop | borrow-scope | lifecycle-block ;
 constructor   = "new", type-path, "{", field-initializers?, "}" ;
+record-update = "new", type-path, "{", "..", expression, ",", field-initializers, "}" ;
 generic-call  = callable, "::", "<", type-list, ">", "(", arguments?, ")" ;
+labelled-call = identifier, "(", labelled-argument, (",", labelled-argument)*, ","?, ")" ;
+labelled-argument = identifier, ":", expression ;
+bool-block    = ("and" | "or"), "{", expression, ",", expression, (",", expression)*, ","?, "}" ;
 type          = scalar-type | path | type-application | "()"
               | "(", type, ")" | "(", type, ",", type-list?, ")"
               | "[", type, ";", unsigned-bound, "]"
@@ -147,7 +152,7 @@ A formatter never inserts that discard to normalize the appearance of braces.
 | Imports and constants | `use path::{name, ...};`, optional aliases; `const NAME: Type = expression;` |
 | Value records and enums | `struct`/`enum`, optional bounded type parameters and value abilities; comma-separated fields/variants; existing public fixed-layout admission |
 | Cell-backed types | `resource`, `shared`, `receipt`; one `has ...` capability declaration; concrete schemas and existing identity/hash/capacity modifiers |
-| Ordinary callables | `fn`, `action`, `lock`; comma-separated ports/parameters; retained source qualifiers, return/output signatures and action transition clauses |
+| Ordinary callables | `fn`, `action`, `lock`; comma-separated ports/parameters; `#[named_args]` for a private helper's labelled calls; retained source qualifiers, return/output signatures and action transition clauses |
 | State transitions | Existing state-path/state-name forms; transition clauses and flow edges end in `;`; initial/terminal state lists retain their explicit terminators |
 | Invariants and validity | An aggregate requires an enclosing `scope`. Bare targets inherit it and explicit views must agree with it. Predicate/count/assertion clauses end in `;`. `forall binding in view<T>` derives its role from the finite view |
 | Collections | `collections`, named allocation limits and typed Vec/OrderedMap/OrderedSet members; comma-separated entries and unchanged finite bounds |
@@ -158,7 +163,59 @@ A formatter never inserts that discard to normalize the appearance of braces.
 | Successors and preservation | `replace` has all four mandatory treatments; `preserve after from before { fields, }` is an explicit field whitelist, without implicit disposition |
 | Group-bound policies | Type group artifacts select `action` declarations; Lock group artifacts select `lock` declarations. Fixed roles and `pool`, `retire`, `fresh` use the selected context. Policy clauses end in `;` and lists use commas |
 | Audit | `audit name { expected_evidence = external_policy(value); }`; metadata-only evidence, never an executable accepting condition |
-| Patterns and control | Name/tuple/wildcard bindings, existing match patterns and expression/block arms, labelled break/continue, if/for/while and statement-scoped borrow/reborrow |
+| Patterns and control | Name/tuple/wildcard and immutable record bindings, `require let` variant checks, match patterns and expression/block arms, short-circuit Boolean lists, labelled break/continue, if/for/while and statement-scoped borrow/reborrow |
+
+### Labelled helper calls
+
+```cell
+#[named_args]
+private fn difference(received: u128, spent: u128) -> u128 {
+    received - spent
+}
+```
+
+Call this helper with `difference(received: total_in, spent: total_out)`.
+The attribute applies to a non-generic `private fn` with at least one
+parameter. Use an unqualified call in the same module and write every
+parameter name in declaration order. Each expression is evaluated once from
+left to right in the usual call slots. Lambdas, entry declarations, builtins,
+and ordinary positional helpers do not expose checked argument labels.
+
+### Record bindings, variant checks and updates
+
+`let PoolBalances { reserve_a, reserve_b: quote, total_lp: _ } = balances;`
+evaluates `balances` once and projects the named fields. Name every declared
+field once. Use `_` to discard a field, or `field: local` to rename it. The
+pattern must match every value of the resolved record type and bind owned,
+non-linear values. For an owned, non-linear fixed-layout record, a final
+`..` explicitly omits the remaining fields. It follows at least one named
+field and must omit at least one declared field. For example,
+`let PoolBalances { reserve_a, reserve_b: quote, .. } = balances;` still
+evaluates `balances` once. Ordinary match patterns and `require let` use
+their explicit pattern rules.
+
+`require let SwapResult::Accepted(amounts) = quote(...);` evaluates the
+right-hand side once. It rejects with `assertion-failed` on a different enum
+tag and binds the payload in the enclosing scope on success. Each payload
+slot uses a name or `_`. Use `match` when cases need distinct control flow.
+
+```cell
+let expected = new PoolBalances {
+    ..before,
+    reserve_a: before.reserve_a + amount_in,
+    reserve_b: before.reserve_b - amount_out,
+};
+require after == expected;
+```
+
+The update evaluates the base once, copies the unspecified fields, then
+evaluates the overrides in source order. Admit an owned non-linear fixed-layout
+record. A validated fixed `cell.data` view can supply the base when the
+explicit value record declares the same field names and types as its schema.
+The spread comes first and names at least one override. Record equality checks
+each admitted field value. In a direct `require` equality, each copied field
+has a checked ProofPlan obligation tied to its guard. Cell Lock, Type Script,
+capacity and lifecycle remain explicit.
 
 Each `flow` edge is a clause ending in `;`, including the final edge before
 `}`. Commas separate names in initial/terminal state lists; a comma cannot
@@ -323,8 +380,15 @@ From weakest to strongest: assignment (`=`, `+=`, right-associated), range
 (`<`, `<=`, `>`, `>=`), bitwise `|`, `^`, `&`, shifts, addition/subtraction,
 multiplication/division/remainder, casts, prefix operators, and postfix
 call/index/field access. Casts associate left and prefix operators associate
-right. Arithmetic, overflow behavior, evaluation order and short circuiting
-retain their existing contracts.
+right. `&&` and `||` evaluate both operands from left to right.
+
+In ordinary Boolean expressions, `and { a, b, }` and `or { a, b, }` evaluate
+two or more comma-separated Boolean terms from left to right, once per term.
+`and` stops at the first false term and `or` stops at the first true term.
+These keywords lower to the same checked branches as ordinary `if`
+expressions. Write `let eligible = and { ... }; require eligible;` to use a
+short-circuit result in a check. Direct `require` predicates, grouped
+`require` and type validity predicates retain their pure predicate grammar.
 
 Bitwise operators bind more tightly than comparisons: `mask & 1 != 0` means
 `(mask & 1) != 0`. Unparenthesized comparison chains, including mixed equality

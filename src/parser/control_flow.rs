@@ -1,5 +1,5 @@
 use super::{Parser, MAX_PARSE_RECURSION_DEPTH};
-use crate::ast::{BorrowStmt, ForStmt, IfStmt, LetStmt, LoopControlStmt, ReturnStmt, Stmt, WhileStmt};
+use crate::ast::{BindingPattern, BorrowStmt, ForStmt, IfStmt, LetStmt, LoopControlStmt, MatchPattern, ReturnStmt, Stmt, WhileStmt};
 use crate::error::{CompileError, Result, Span};
 use crate::lexer::token::TokenKind;
 use crate::syntax::SyntaxKind;
@@ -7,16 +7,37 @@ use crate::syntax::SyntaxKind;
 impl Parser<'_> {
     pub(super) fn parse_let(&mut self) -> Result<LetStmt> {
         let start_span = self.current().span;
+        let required = self.check(&TokenKind::Require);
+        if required {
+            self.advance();
+        }
         self.expect(TokenKind::Let)?;
 
+        self.skip_newlines();
         let is_mut = if self.check(&TokenKind::Mut) {
             self.advance();
+            self.skip_newlines();
             true
         } else {
             false
         };
 
-        let pattern = self.parse_binding_pattern()?;
+        let pattern = if required {
+            let pattern = self.parse_match_pattern()?;
+            if !matches!(&pattern, MatchPattern::Variant { fields, .. }
+                if fields.iter().all(|field| matches!(field, MatchPattern::Binding(_) | MatchPattern::Wildcard)))
+            {
+                return Err(CompileError::new(
+                    "require let expects one enum variant with named or wildcard payload slots",
+                    start_span,
+                ));
+            }
+            BindingPattern::Required(pattern)
+        } else if self.record_let_ahead() {
+            BindingPattern::Record(self.parse_record_binding_pattern()?)
+        } else {
+            self.parse_binding_pattern()?
+        };
 
         let ty = if self.check(&TokenKind::Colon) {
             self.advance();
@@ -30,6 +51,21 @@ impl Parser<'_> {
 
         let end_span = self.current().span;
         Ok(LetStmt { pattern, ty, value, is_mut, span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column) })
+    }
+
+    fn record_let_ahead(&self) -> bool {
+        if self.ident_like_name().is_none() {
+            return false;
+        }
+        let mut tokens = self.following_non_newline();
+        while let Some(token) = tokens.next() {
+            match token.kind {
+                TokenKind::LBrace => return true,
+                TokenKind::ColonColon if tokens.next().is_some_and(|part| Self::token_ident_like_name(&part.kind).is_some()) => {}
+                _ => return false,
+            }
+        }
+        false
     }
 
     pub(super) fn parse_return(&mut self) -> Result<ReturnStmt> {

@@ -55,6 +55,7 @@ fn joined_punctuation(previous: Option<&TokenKind>, current: &TokenKind, contigu
     use TokenKind::*;
     matches!(current, Comma | Semi | RParen | RBracket | Dot | ColonColon | Colon)
         || matches!(previous, Some(LParen | LBracket | Dot | ColonColon))
+        || matches!((previous, current), (Some(Pound), LBracket))
         || contiguous && matches!((previous, current), (Some(Lt), Lt) | (Some(Gt), Gt) | (Some(Plus), Eq) | (Some(Dot), Eq))
 }
 

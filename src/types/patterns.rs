@@ -62,7 +62,7 @@ impl TypeChecker<'_> {
         Ok(payloads)
     }
 
-    fn analyze_match_pattern(&self, expected: &Type, pattern: &MatchPattern, span: Span) -> Result<MatchPatternAnalysis> {
+    pub(super) fn analyze_match_pattern(&self, expected: &Type, pattern: &MatchPattern, span: Span) -> Result<MatchPatternAnalysis> {
         let mut analysis = match pattern {
             MatchPattern::Wildcard => {
                 if self.is_linear_type(expected) {
@@ -93,14 +93,19 @@ impl TypeChecker<'_> {
                 }
                 self.combine_pattern_children(items.iter().zip(types).map(|(item, ty)| self.analyze_match_pattern(ty, item, span)))?
             }
-            MatchPattern::Struct { path, fields } => {
+            MatchPattern::Struct { path, fields, rest } => {
                 let Type::Named(type_name) = expected else {
                     return Err(CompileError::new(
                         format!("struct pattern '{}' requires a named value, got {}", pattern, type_repr(expected)),
                         span,
                     ));
                 };
-                if path != type_name && path.rsplit_once("::").map(|(_, name)| name) != Some(type_name.as_str()) {
+                let same_declaration = self.resolver.zip(self.current_module.as_deref()).is_some_and(|(resolver, module)| {
+                    resolver
+                        .resolve_type_identity(module, path)
+                        .is_some_and(|identity| resolver.resolve_type_identity(module, type_name).as_ref() == Some(&identity))
+                });
+                if path != type_name && !same_declaration {
                     return Err(CompileError::new(format!("struct pattern '{}' does not match type '{}'", path, type_name), span));
                 }
                 let declared = self
@@ -118,11 +123,14 @@ impl TypeChecker<'_> {
                     children.push(self.analyze_match_pattern(field_ty, child, span));
                 }
                 let missing = declared.keys().filter(|field| !seen_fields.contains(*field)).cloned().collect::<Vec<_>>();
-                if !missing.is_empty() {
+                if !rest && !missing.is_empty() {
                     return Err(CompileError::new(
                         format!("struct pattern for '{}' must name every field; missing {}", type_name, missing.join(", ")),
                         span,
                     ));
+                }
+                if *rest && missing.is_empty() {
+                    return Err(CompileError::new("record binding `..` must omit at least one field", span));
                 }
                 self.combine_pattern_children(children.into_iter())?
             }
@@ -328,7 +336,7 @@ impl TypeChecker<'_> {
             {
                 Some(fields.clone())
             }
-            (Type::Named(type_name), MatchPattern::Struct { path, fields })
+            (Type::Named(type_name), MatchPattern::Struct { path, fields, rest: false })
                 if path == type_name || path.rsplit_once("::").map(|(_, name)| name) == Some(type_name.as_str()) =>
             {
                 let fields = fields.iter().cloned().collect::<HashMap<_, _>>();

@@ -1,12 +1,11 @@
 use super::{
-    BlockId, CellMetadataField, IrBlock, IrConst, IrEnforcedClaim, IrGenerator, IrInstruction, IrOperand, IrSourceLockTreatment,
-    IrSuccessorRelation, IrTerminator, IrVar, LoweredExpr,
+    BlockId, CellMetadataField, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrSourceLockTreatment, IrSuccessorRelation,
+    IrVar, LoweredExpr,
 };
 use crate::ast::{
     BinaryExpr, BinaryOp, CreateExpr, Expr, FieldAccessExpr, PreserveExpr, ReplaceDataTreatment, ReplaceFieldTreatment,
     ReplaceLockTreatment, ReplaceRelation, RequireBlockExpr, RequireExpr, StdlibCallExpr,
 };
-use crate::runtime_errors::CellScriptRuntimeError;
 use std::collections::HashMap;
 
 impl IrGenerator<'_> {
@@ -20,28 +19,13 @@ impl IrGenerator<'_> {
     ) -> LoweredExpr {
         let mut active = current;
         for expr in &require_block.expressions {
-            // Each expression in a require block is treated as a require condition:
-            // require_block { expr1, expr2 } desugars to require expr1; require expr2;
-            let lowered = self.lower_expr(expr, active, blocks, vars);
+            let span = expr.span();
+            let claim_span = if span.end > span.start { span } else { require_block.span };
+            let lowered = self.lower_require_condition(expr, active, blocks, vars, claim_span);
             let Some(next) = lowered.current else {
                 return lowered;
             };
-            let cond = lowered.operand;
-
-            let ok_block = self.push_block(blocks);
-            let fail_block = self.push_block(blocks);
-            self.block_mut(blocks, next).terminator =
-                IrTerminator::Branch { cond: cond.clone(), then_block: ok_block, else_block: fail_block };
-            self.block_mut(blocks, fail_block).terminator = IrTerminator::Return(Some(self.fail_closed_return_operand()));
-            self.block_mut(blocks, fail_block).runtime_error = Some(CellScriptRuntimeError::AssertionFailed);
-            self.enforced_claims.push(IrEnforcedClaim {
-                statement: crate::fmt::format_expression(expr),
-                condition_block: next,
-                success_block: ok_block,
-                failure_block: fail_block,
-                span: if expr.span().end > expr.span().start { expr.span() } else { require_block.span },
-            });
-            active = ok_block;
+            active = next;
         }
         LoweredExpr { operand: IrOperand::Const(IrConst::Bool(true)), current: Some(active) }
     }

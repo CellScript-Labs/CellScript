@@ -10,6 +10,24 @@ The [C1 settlement intent](settlement/README.md) and
 [two-pool route](route/README.md) packages describe their own executing
 compositors and admitted net-flow contracts.
 
+The pool's private `SwapResult` gives accepted quotes two `u128` amounts
+and gives rejected quotes no payload. The fixed-record return ABI carries
+that result between helpers. The output balance check compares both reserves
+and the LP supply carried from the prior record.
+
+The pool's exact-input and exact-output quote calls label both reserves in
+declaration order. The order example uses `..` when binding only the fields
+needed to check a successor. The settlement and route examples use
+short-circuit `or` blocks to check capacity bounds before subtracting.
+
+The example audit also identified the pool's `read_wallet_asset` and
+`read_shares` Boolean-plus-amount results as candidates for the same variant
+shape. Pool and order mode numbers encode the published witness contract.
+NFT `Listing` and `Offer` states and timelock `ReleaseRequest` and
+`EmergencyRelease` states occupy declared receipt fields. A migration of
+those state fields would need to specify the accepted tag values and wire
+layout for each receipt.
+
 ## Freeze and deployment dependencies
 
 Compile `asset`, `reserve`, `lp`, `minimum` and `escrow` first. Materialise a separate copy

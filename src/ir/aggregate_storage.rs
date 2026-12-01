@@ -56,6 +56,9 @@ impl IrGenerator<'_> {
         if let Some(fields) = self.aggregate_fields.get(&source_var.id).cloned() {
             self.aggregate_fields.insert(dest_id, fields);
         }
+        if let Some(fields) = self.record_update_copied_fields.get(&source_var.id).cloned() {
+            self.record_update_copied_fields.insert(dest_id, fields);
+        }
         if let Some(root) = self.schema_field_roots.get(&source_var.id).cloned() {
             self.schema_field_roots.insert(dest_id, root);
         }

@@ -878,11 +878,22 @@ impl SemanticEq for ActionStateEdge {
 
 impl SemanticEq for FnDef {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { origin: _, name: _, type_params: _, params: _, return_type: _, body: _, doc_comment: _, span: _ } = self;
+        let Self {
+            origin: _,
+            name: _,
+            type_params: _,
+            params: _,
+            named_arguments: _,
+            return_type: _,
+            body: _,
+            doc_comment: _,
+            span: _,
+        } = self;
         self.origin.same_semantics(&other.origin)
             && self.name.same_semantics(&other.name)
             && self.type_params.same_semantics(&other.type_params)
             && self.params.same_semantics(&other.params)
+            && self.named_arguments.same_semantics(&other.named_arguments)
             && self.return_type.same_semantics(&other.return_type)
             && self.body.same_semantics(&other.body)
             && self.span.same_semantics(&other.span)
@@ -1137,6 +1148,8 @@ impl SemanticEq for BindingPattern {
                 }
             }
             Self::Wildcard => matches!(other, Self::Wildcard),
+            Self::Record(pattern) => matches!(other, Self::Record(other) if pattern.same_semantics(other)),
+            Self::Required(pattern) => matches!(other, Self::Required(other) if pattern.same_semantics(other)),
         }
     }
 }
@@ -1520,10 +1533,11 @@ impl SemanticEq for UnaryOp {
 
 impl SemanticEq for CallExpr {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { func: _, type_args: _, args: _, span: _ } = self;
+        let Self { func: _, type_args: _, args: _, arg_spans: _, arg_labels: _, span: _ } = self;
         self.func.same_semantics(&other.func)
             && self.type_args.same_semantics(&other.type_args)
             && self.args.same_semantics(&other.args)
+            && self.arg_labels.same_semantics(&other.arg_labels)
             && self.span.same_semantics(&other.span)
     }
 }
@@ -1790,9 +1804,10 @@ impl SemanticEq for RangeExpr {
 
 impl SemanticEq for StructInitExpr {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { ty: _, type_args: _, fields: _, span: _ } = self;
+        let Self { ty: _, type_args: _, base: _, fields: _, span: _ } = self;
         self.ty.same_semantics(&other.ty)
             && self.type_args.same_semantics(&other.type_args)
+            && self.base.same_semantics(&other.base)
             && self.fields.same_semantics(&other.fields)
             && self.span.same_semantics(&other.span)
     }
@@ -1830,9 +1845,9 @@ impl SemanticEq for MatchPattern {
                     false
                 }
             }
-            Self::Struct { path: a0, fields: a1 } => {
-                if let Self::Struct { path: b0, fields: b1 } = other {
-                    a0.same_semantics(b0) && a1.same_semantics(b1)
+            Self::Struct { path, fields, rest } => {
+                if let Self::Struct { path: other_path, fields: other_fields, rest: other_rest } = other {
+                    path.same_semantics(other_path) && fields.same_semantics(other_fields) && rest.same_semantics(other_rest)
                 } else {
                     false
                 }

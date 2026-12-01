@@ -1,11 +1,69 @@
-use super::positions::{position_to_offset, word_at_offset};
+use super::positions::{offset_to_position, position_to_offset, word_at_offset};
 use super::{
-    action_outputs_to_string, param_to_string, type_to_string, LspServer, ParameterInformation, ParameterLabel, Position,
+    action_outputs_to_string, param_to_string, type_to_string, LspServer, ParameterInformation, ParameterLabel, Position, Range,
     SignatureHelp, SignatureInformation,
 };
-use crate::ast::Item;
+use crate::ast::{visit_calls_in_stmts, Expr, Item};
+use std::collections::HashMap;
 
 impl LspServer {
+    pub fn parameter_inlay_hints(&self, uri: &str, range: Range) -> Vec<(Position, String)> {
+        let Some(source) = self.documents.get(uri) else { return Vec::new() };
+        let Some(ast) = self.ast_cache.get(uri) else { return Vec::new() };
+        let (Some(start), Some(end)) = (position_to_offset(source, range.start), position_to_offset(source, range.end)) else {
+            return Vec::new();
+        };
+        let local = ast
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Function(function) => Some((function.name.as_str(), function.params.as_slice())),
+                Item::Action(action) => Some((action.name.as_str(), action.params.as_slice())),
+                Item::Lock(lock) => Some((lock.name.as_str(), lock.params.as_slice())),
+                _ => None,
+            })
+            .collect::<HashMap<_, _>>();
+        let mut index = None;
+        let mut hints = Vec::new();
+        for item in &ast.items {
+            let body = match item {
+                Item::Function(function) => &function.body,
+                Item::Action(action) => &action.body,
+                Item::Lock(lock) => &lock.body,
+                _ => continue,
+            };
+            visit_calls_in_stmts(body, &mut |call| {
+                let Expr::Identifier(name) = call.func.as_ref() else { return };
+                if !call.arg_labels.is_empty() || !call.arg_spans.iter().any(|span| (start..end).contains(&span.start)) {
+                    return;
+                }
+                let imported;
+                let params = if let Some(params) = local.get(name.as_str()) {
+                    *params
+                } else {
+                    imported =
+                        index.get_or_insert_with(|| self.view_index(uri)).as_ref().and_then(|index| index.resolve_function(name));
+                    match &imported {
+                        Some(crate::resolve::FunctionDef::Function(function)) => &function.params,
+                        Some(crate::resolve::FunctionDef::Action(action)) => &action.params,
+                        Some(crate::resolve::FunctionDef::Lock(lock)) => &lock.params,
+                        None => return,
+                    }
+                };
+                if call.args.len() != params.len() {
+                    return;
+                }
+                for ((arg, span), param) in call.args.iter().zip(&call.arg_spans).zip(params) {
+                    if (start..end).contains(&span.start) && !matches!(arg, Expr::Identifier(name) if name == &param.name) {
+                        hints.push((span.start, format!("{}:", param.name)));
+                    }
+                }
+            });
+        }
+        hints.sort_by_key(|(offset, _)| *offset);
+        hints.into_iter().map(|(offset, label)| (offset_to_position(source, offset), label)).collect()
+    }
+
     pub fn signature_help(&self, uri: &str, position: Position) -> Option<SignatureHelp> {
         let content = self.documents.get(uri)?;
         let offset = position_to_offset(content, position)?;
@@ -121,5 +179,38 @@ impl LspServer {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameter_hints_follow_nested_generic_arguments_and_utf16_positions() {
+        let source = r#"module hints;
+fn identity<T: fixed_value>(value: T) -> T { value }
+fn sum(left: u64, right: u64) -> u64 { left + right }
+action run(witness right: u64) -> u64 {
+    return sum(/* 🦀 */ identity::<u64>(7), right);
+}
+"#;
+        let uri = "file:///parameter-hints.cell";
+        let mut server = LspServer::new();
+        server.open_document(uri.to_string(), source.to_string());
+        let call = source.find("identity::<u64>(7)").unwrap();
+        let literal = call + "identity::<u64>(".len();
+        let hints = server.parameter_inlay_hints(
+            uri,
+            Range { start: offset_to_position(source, call), end: offset_to_position(source, source.len()) },
+        );
+        assert_eq!(
+            hints,
+            vec![(offset_to_position(source, call), "left:".to_string()), (offset_to_position(source, literal), "value:".to_string()),]
+        );
+        assert_eq!(hints[0].0.character, 24);
+        assert!(server
+            .parameter_inlay_hints(uri, Range { start: offset_to_position(source, 0), end: offset_to_position(source, call) })
+            .is_empty());
     }
 }

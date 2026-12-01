@@ -73,8 +73,8 @@ fn relation_variant(programs: &Programs) -> (Program, Value) {
             "verify_swap_leg(side_b, side_a, exact_input, fee, quotient, remainder)",
         ),
         (
-            "quote_exact_input(sold.reserve_before, bought.reserve_before, amount_in, fee)",
-            "quote_exact_input(sold.reserve_before, bought.reserve_before, amount_in, fee, quotient, remainder)",
+            "quote_exact_input(reserve_in: sold.reserve_before, reserve_out: bought.reserve_before, amount_in: amount_in, fee: fee,)",
+            "quote_exact_input(reserve_in: sold.reserve_before, reserve_out: bought.reserve_before, amount_in: amount_in, fee: fee, quotient: quotient, remainder: remainder,)",
         ),
         (
             "private fn quote_exact_input(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64)",

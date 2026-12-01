@@ -389,6 +389,31 @@ impl IrGenerator<'_> {
         let mut field_operands = HashMap::new();
         let mut active = current;
 
+        if let Some(base) = &init.base {
+            let lowered = self.lower_expr(base, active, blocks, vars);
+            let Some(next) = lowered.current else {
+                return lowered;
+            };
+            active = next;
+            let Some(order) = self.type_field_order.get(&init.ty).cloned() else {
+                self.record_error("record update requires a resolved field layout", init.span);
+                return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: None };
+            };
+            for field in order {
+                if init.fields.iter().any(|(name, _)| name == &field) {
+                    continue;
+                }
+                let Some(value) = self.lower_match_field(&lowered.operand, &field, active, blocks, init.span) else {
+                    return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: None };
+                };
+                let snapshot = self.new_var(&field, self.operand_type(&value));
+                self.block_mut(blocks, active).instructions.push(IrInstruction::Move { dest: snapshot.clone(), src: value });
+                field_operands.insert(field.clone(), IrOperand::Var(snapshot.clone()));
+                field_map.insert(field, snapshot);
+            }
+            self.record_update_copied_fields.insert(aggregate.id, field_map.keys().cloned().collect());
+        }
+
         for (field_name, field_expr) in &init.fields {
             let expected_ty = self.type_fields.get(&init.ty).and_then(|fields| fields.get(field_name)).cloned();
             let lowered = if let Some(expected_ty) = expected_ty {

@@ -261,9 +261,23 @@ private struct PoolBalances {
 
 private struct SwapSide {
     reserve_before: u128,
-    reserve_after: u128,
     witness_amount: u128,
     witness_minimum: u128,
+}
+
+private struct SwapAmounts {
+    amount_in: u128,
+    amount_out: u128,
+}
+
+private enum SwapResult {
+    Accepted(SwapAmounts),
+    Rejected,
+}
+
+// Carry the 33-byte result across the private fixed-record return ABI.
+private struct SwapQuote {
+    result: SwapResult,
 }
 
 private struct WalletAssets {
@@ -419,12 +433,14 @@ prior: PoolBalances, next: PoolBalances, maximum_a: u128, maximum_b: u128, minim
     return output_change(change, owner);
 }
 
+#[named_args]
 private fn quote_exact_input(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64) -> u128 {
     let scaled = amount_in * (FEE_DENOMINATOR - fee) as u128;
     let denominator = reserve_in * FEE_DENOMINATOR as u128 + scaled;
     return mul_div_floor(reserve_out, scaled, denominator);
 }
 
+#[named_args]
 private fn quote_exact_output(reserve_in: u128, reserve_out: u128, amount_out: u128, fee: u64) -> u128 {
     let denominator = (reserve_out - amount_out) * (FEE_DENOMINATOR - fee) as u128;
     // Rounding surplus remains in the pool.
@@ -460,35 +476,43 @@ amount_out: u128, owner: Hash, change_index: u64) -> bool {
     return output_change(change_index, owner);
 }
 
-private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64) -> (bool, u128,
-u128) {
+private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64) -> SwapQuote {
     let mut amount_in = sold.witness_amount;
     let mut amount_out = bought.witness_amount;
     if (amount_in == 0) || (sold.witness_minimum != 0) {
-        return (false, 0, 0);
+        return new SwapQuote { result: SwapResult::Rejected };
     }
     if exact_input {
         if amount_out != 0 {
-            return (false, 0, 0);
+            return new SwapQuote { result: SwapResult::Rejected };
         }
-        amount_out = quote_exact_input(sold.reserve_before, bought.reserve_before, amount_in, fee);
+        amount_out = quote_exact_input(
+            reserve_in: sold.reserve_before,
+            reserve_out: bought.reserve_before,
+            amount_in: amount_in,
+            fee: fee,
+        );
         if amount_out < bought.witness_minimum {
-            return (false, 0, 0);
+            return new SwapQuote { result: SwapResult::Rejected };
         }
     } else {
         if (bought.witness_minimum != 0) || (amount_out == 0) || (amount_out >= bought.reserve_before) {
-            return (false, 0, 0);
+            return new SwapQuote { result: SwapResult::Rejected };
         }
-        amount_in = quote_exact_output(sold.reserve_before, bought.reserve_before, amount_out, fee);
+        amount_in = quote_exact_output(
+            reserve_in: sold.reserve_before,
+            reserve_out: bought.reserve_before,
+            amount_out: amount_out,
+            fee: fee,
+        );
         if amount_in > sold.witness_amount {
-            return (false, 0, 0);
+            return new SwapQuote { result: SwapResult::Rejected };
         }
     }
     if (amount_in == 0) || (amount_out == 0) || (amount_out >= bought.reserve_before) {
-        return (false, 0, 0);
+        return new SwapQuote { result: SwapResult::Rejected };
     }
-    let reserves_match = (sold.reserve_after == sold.reserve_before + amount_in) && (bought.reserve_after == bought.reserve_before - amount_out);
-    return (reserves_match, amount_in, amount_out);
+    return new SwapQuote { result: SwapResult::Accepted(new SwapAmounts { amount_in, amount_out }) };
 }
 
 private fn check_swap(mode: u64, input_base: u64, output_base: u64, assets: PoolAssets, prior: PoolBalances,
@@ -503,35 +527,45 @@ next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash) -> bool {
     }
     let side_a = new SwapSide {
         reserve_before: prior.reserve_a,
-        reserve_after: next.reserve_a,
         witness_amount: amounts.a_max,
         witness_minimum: amounts.min_a,
     };
     let side_b = new SwapSide {
         reserve_before: prior.reserve_b,
-        reserve_after: next.reserve_b,
         witness_amount: amounts.b_max,
         witness_minimum: amounts.min_b,
     };
     let a_to_b = (mode == SWAP_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_OUTPUT_A_FOR_B);
     let exact_input = wallet_swap || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_B_FOR_A);
-    let (reserves_match, amount_in, amount_out) = if a_to_b {
-        verify_swap_leg(side_a, side_b, exact_input, fee)
+    let swap = if a_to_b {
+        verify_swap_leg(side_a, side_b, exact_input, fee).result
     } else {
-        verify_swap_leg(side_b, side_a, exact_input, fee)
+        verify_swap_leg(side_b, side_a, exact_input, fee).result
     };
-    if !reserves_match {
-        return false;
-    }
-    if !wallet_swap {
-        return true;
-    }
-    let wallet = read_wallet_assets(input_base, output_base, assets, owner);
-    return settle_wallet_swap(wallet, assets, a_to_b, amount_in, amount_out, owner, output_base + 5);
+    return match swap {
+        SwapResult::Rejected => false,
+        SwapResult::Accepted(quote) => {
+            let SwapAmounts { amount_in, amount_out } = quote;
+            let expected = new PoolBalances {
+                ..prior,
+                reserve_a: if a_to_b { prior.reserve_a + amount_in } else { prior.reserve_a - amount_out },
+                reserve_b: if a_to_b { prior.reserve_b - amount_out } else { prior.reserve_b + amount_in },
+            };
+            if next != expected {
+                false
+            } else if wallet_swap {
+                let wallet = read_wallet_assets(input_base, output_base, assets, owner);
+                settle_wallet_swap(wallet, assets, a_to_b, amount_in, amount_out, owner, output_base + 5)
+            } else {
+                true
+            }
+        },
+    };
 }
 
 private fn valid_balances(balances: PoolBalances) -> bool {
-    return (balances.reserve_a > 0) && (balances.reserve_a <= MAX_AMOUNT) && (balances.reserve_b > 0) && (balances.reserve_b <= MAX_AMOUNT) && (balances.total_lp >= MINIMUM_LP) && (balances.total_lp <= MAX_AMOUNT);
+    let PoolBalances { reserve_a, reserve_b, total_lp } = balances;
+    return (reserve_a > 0) && (reserve_a <= MAX_AMOUNT) && (reserve_b > 0) && (reserve_b <= MAX_AMOUNT) && (total_lp >= MINIMUM_LP) && (total_lp <= MAX_AMOUNT);
 }
 
 private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {

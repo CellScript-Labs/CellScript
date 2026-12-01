@@ -6,6 +6,9 @@ use crate::ast::{BindingPattern, Item, Stmt};
 impl LspServer {
     pub fn goto_definition(&self, uri: &str, position: Position) -> Option<Location> {
         let symbol = self.symbol_at_position(uri, position)?;
+        if let Some((source, _, declaration)) = self.named_parameter_at(uri, position, &symbol) {
+            return Some(Location { uri: uri.into(), range: span_to_range(source, declaration) });
+        }
         if let Some(location) = self.named_role_definition(uri, position, &symbol) {
             return Some(location);
         }
@@ -119,6 +122,16 @@ impl LspServer {
         if let Some(references) = self.named_role_references(uri, position, &symbol) {
             return references;
         }
+        if let Some((source, index, declaration)) = self.named_parameter_at(uri, position, &symbol) {
+            return word_occurrences(source, &symbol)
+                .into_iter()
+                .filter(|(start, _)| index.binding_declaration(&symbol, *start) == Some(declaration))
+                .map(|(start, end)| Location {
+                    uri: uri.into(),
+                    range: Range { start: offset_to_position(source, start), end: offset_to_position(source, end) },
+                })
+                .collect();
+        }
         let mut refs = Vec::new();
 
         let workspace_modules = self.workspace_modules(uri);
@@ -147,5 +160,18 @@ impl LspServer {
             }
         }
         refs
+    }
+
+    fn named_parameter_at(
+        &self,
+        uri: &str,
+        position: Position,
+        name: &str,
+    ) -> Option<(&str, std::sync::Arc<super::view_index::ViewIndex>, crate::error::Span)> {
+        let source = self.documents.get(uri)?;
+        let offset = position_to_offset(source, position)?;
+        let index = self.view_index(uri)?;
+        let declaration = index.named_parameter_declaration(name, offset)?;
+        Some((source, index, declaration))
     }
 }

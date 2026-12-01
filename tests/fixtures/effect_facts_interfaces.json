@@ -1,29 +1,29 @@
 {
-  "schema": "cellscript-effect-interface-conformance-v1",
-  "evidence": "source interfaces emitted by the current native compiler; no executable proof or deployment claim",
   "cases": [
     {
-      "name": "local",
-      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nreturn 7;\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n",
       "interface": {
-        "schema": "cellscript-package-interface-v7",
-        "version": 7,
-        "module": "cellscript::effect_wire_fixture",
-        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
-        "edition": "2027",
-        "visibility_default": "public",
-        "types": [],
-        "constants": [],
+        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
         "callables": [
           {
+            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a",
+            "effects": null,
+            "entry_witness_abi": null,
             "identity": "cellscript::effect_wire_fixture::identity",
-            "name": "identity",
             "kind": "function",
-            "visibility": "public",
+            "name": "identity",
+            "outputs": [],
+            "params": [
+              {
+                "mutable": false,
+                "name": "value",
+                "reference": false,
+                "source": "default",
+                "type": "T"
+              }
+            ],
+            "return_type": "T",
             "type_parameters": [
               {
-                "name": "T",
-                "phantom": false,
                 "constraints": [
                   "copy",
                   "drop",
@@ -31,54 +31,43 @@
                   "fixed",
                   "serializable",
                   "non_linear"
-                ]
+                ],
+                "name": "T",
+                "phantom": false
               }
             ],
-            "params": [
-              {
-                "name": "value",
-                "type": "T",
-                "source": "default",
-                "mutable": false,
-                "reference": false
-              }
-            ],
-            "return_type": "T",
-            "outputs": [],
-            "effects": null,
-            "entry_witness_abi": null,
-            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a"
+            "visibility": "public"
           },
           {
-            "identity": "cellscript::effect_wire_fixture::value",
-            "name": "value",
-            "kind": "function",
-            "visibility": "public",
-            "type_parameters": [],
-            "params": [],
-            "return_type": "u64",
-            "outputs": [],
+            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860",
             "effects": {
               "context_reads": [],
               "lifecycle_ops": [],
               "process_ops": []
             },
             "entry_witness_abi": null,
-            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860"
+            "identity": "cellscript::effect_wire_fixture::value",
+            "kind": "function",
+            "name": "value",
+            "outputs": [],
+            "params": [],
+            "return_type": "u64",
+            "type_parameters": [],
+            "visibility": "public"
           }
         ],
+        "constants": [],
+        "deployment_contract_hash": "fa725e597be3a2e5c771edabd22c3917e5602753f6d6b3511289677c04a4e002",
+        "edition": "2027",
+        "module": "cellscript::effect_wire_fixture",
+        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "target_profile": "ckb",
-          "vm_abi": "ckb-molecule",
-          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v12-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v10-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "target_profile": "ckb",
           "temporal": {
-            "schema": "cellscript-ckb-temporal-interface-v1",
-            "wire_representation": "fixed-u64-register-and-little-endian-wire",
-            "since_abi": "ckb-since-rfc0017-typed-v1",
             "constructors": [
               "ckb::since_absolute_block(u64)->AbsoluteBlockSince",
               "ckb::since_absolute_epoch(u64,u64,u64)->AbsoluteEpochSince",
@@ -103,35 +92,46 @@
               "RelativeEpochSince",
               "RelativeTimestampSince"
             ],
-            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1"
-          }
+            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1",
+            "schema": "cellscript-ckb-temporal-interface-v1",
+            "since_abi": "ckb-since-rfc0017-typed-v1",
+            "wire_representation": "fixed-u64-register-and-little-endian-wire"
+          },
+          "vm_abi": "ckb-molecule",
+          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1"
         },
-        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
-        "deployment_contract_hash": "11ea808f6345a1ce8040e529d89b43fe4dd8a89eacc456decd086e5f9b35bab7"
-      }
+        "schema": "cellscript-package-interface-v7",
+        "types": [],
+        "version": 7,
+        "visibility_default": "public"
+      },
+      "name": "local",
+      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nreturn 7;\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
     },
     {
-      "name": "input",
-      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nreturn ckb::cell_capacity(source::input(0));\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n",
       "interface": {
-        "schema": "cellscript-package-interface-v7",
-        "version": 7,
-        "module": "cellscript::effect_wire_fixture",
-        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
-        "edition": "2027",
-        "visibility_default": "public",
-        "types": [],
-        "constants": [],
+        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
         "callables": [
           {
+            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a",
+            "effects": null,
+            "entry_witness_abi": null,
             "identity": "cellscript::effect_wire_fixture::identity",
-            "name": "identity",
             "kind": "function",
-            "visibility": "public",
+            "name": "identity",
+            "outputs": [],
+            "params": [
+              {
+                "mutable": false,
+                "name": "value",
+                "reference": false,
+                "source": "default",
+                "type": "T"
+              }
+            ],
+            "return_type": "T",
             "type_parameters": [
               {
-                "name": "T",
-                "phantom": false,
                 "constraints": [
                   "copy",
                   "drop",
@@ -139,61 +139,50 @@
                   "fixed",
                   "serializable",
                   "non_linear"
-                ]
+                ],
+                "name": "T",
+                "phantom": false
               }
             ],
-            "params": [
-              {
-                "name": "value",
-                "type": "T",
-                "source": "default",
-                "mutable": false,
-                "reference": false
-              }
-            ],
-            "return_type": "T",
-            "outputs": [],
-            "effects": null,
-            "entry_witness_abi": null,
-            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a"
+            "visibility": "public"
           },
           {
-            "identity": "cellscript::effect_wire_fixture::value",
-            "name": "value",
-            "kind": "function",
-            "visibility": "public",
-            "type_parameters": [],
-            "params": [],
-            "return_type": "u64",
-            "outputs": [],
+            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860",
             "effects": {
               "context_reads": [
                 {
+                  "access": "capacity",
                   "source": {
                     "kind": "input"
-                  },
-                  "access": "capacity"
+                  }
                 }
               ],
               "lifecycle_ops": [],
               "process_ops": []
             },
             "entry_witness_abi": null,
-            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860"
+            "identity": "cellscript::effect_wire_fixture::value",
+            "kind": "function",
+            "name": "value",
+            "outputs": [],
+            "params": [],
+            "return_type": "u64",
+            "type_parameters": [],
+            "visibility": "public"
           }
         ],
+        "constants": [],
+        "deployment_contract_hash": "fa725e597be3a2e5c771edabd22c3917e5602753f6d6b3511289677c04a4e002",
+        "edition": "2027",
+        "module": "cellscript::effect_wire_fixture",
+        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "target_profile": "ckb",
-          "vm_abi": "ckb-molecule",
-          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v12-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v10-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "target_profile": "ckb",
           "temporal": {
-            "schema": "cellscript-ckb-temporal-interface-v1",
-            "wire_representation": "fixed-u64-register-and-little-endian-wire",
-            "since_abi": "ckb-since-rfc0017-typed-v1",
             "constructors": [
               "ckb::since_absolute_block(u64)->AbsoluteBlockSince",
               "ckb::since_absolute_epoch(u64,u64,u64)->AbsoluteEpochSince",
@@ -218,35 +207,46 @@
               "RelativeEpochSince",
               "RelativeTimestampSince"
             ],
-            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1"
-          }
+            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1",
+            "schema": "cellscript-ckb-temporal-interface-v1",
+            "since_abi": "ckb-since-rfc0017-typed-v1",
+            "wire_representation": "fixed-u64-register-and-little-endian-wire"
+          },
+          "vm_abi": "ckb-molecule",
+          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1"
         },
-        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
-        "deployment_contract_hash": "11ea808f6345a1ce8040e529d89b43fe4dd8a89eacc456decd086e5f9b35bab7"
-      }
+        "schema": "cellscript-package-interface-v7",
+        "types": [],
+        "version": 7,
+        "visibility_default": "public"
+      },
+      "name": "input",
+      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nreturn ckb::cell_capacity(source::input(0));\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
     },
     {
-      "name": "output",
-      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nreturn ckb::cell_capacity(source::output(0));\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n",
       "interface": {
-        "schema": "cellscript-package-interface-v7",
-        "version": 7,
-        "module": "cellscript::effect_wire_fixture",
-        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
-        "edition": "2027",
-        "visibility_default": "public",
-        "types": [],
-        "constants": [],
+        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
         "callables": [
           {
+            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a",
+            "effects": null,
+            "entry_witness_abi": null,
             "identity": "cellscript::effect_wire_fixture::identity",
-            "name": "identity",
             "kind": "function",
-            "visibility": "public",
+            "name": "identity",
+            "outputs": [],
+            "params": [
+              {
+                "mutable": false,
+                "name": "value",
+                "reference": false,
+                "source": "default",
+                "type": "T"
+              }
+            ],
+            "return_type": "T",
             "type_parameters": [
               {
-                "name": "T",
-                "phantom": false,
                 "constraints": [
                   "copy",
                   "drop",
@@ -254,61 +254,50 @@
                   "fixed",
                   "serializable",
                   "non_linear"
-                ]
+                ],
+                "name": "T",
+                "phantom": false
               }
             ],
-            "params": [
-              {
-                "name": "value",
-                "type": "T",
-                "source": "default",
-                "mutable": false,
-                "reference": false
-              }
-            ],
-            "return_type": "T",
-            "outputs": [],
-            "effects": null,
-            "entry_witness_abi": null,
-            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a"
+            "visibility": "public"
           },
           {
-            "identity": "cellscript::effect_wire_fixture::value",
-            "name": "value",
-            "kind": "function",
-            "visibility": "public",
-            "type_parameters": [],
-            "params": [],
-            "return_type": "u64",
-            "outputs": [],
+            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860",
             "effects": {
               "context_reads": [
                 {
+                  "access": "capacity",
                   "source": {
                     "kind": "output"
-                  },
-                  "access": "capacity"
+                  }
                 }
               ],
               "lifecycle_ops": [],
               "process_ops": []
             },
             "entry_witness_abi": null,
-            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860"
+            "identity": "cellscript::effect_wire_fixture::value",
+            "kind": "function",
+            "name": "value",
+            "outputs": [],
+            "params": [],
+            "return_type": "u64",
+            "type_parameters": [],
+            "visibility": "public"
           }
         ],
+        "constants": [],
+        "deployment_contract_hash": "fa725e597be3a2e5c771edabd22c3917e5602753f6d6b3511289677c04a4e002",
+        "edition": "2027",
+        "module": "cellscript::effect_wire_fixture",
+        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "target_profile": "ckb",
-          "vm_abi": "ckb-molecule",
-          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v12-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v10-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "target_profile": "ckb",
           "temporal": {
-            "schema": "cellscript-ckb-temporal-interface-v1",
-            "wire_representation": "fixed-u64-register-and-little-endian-wire",
-            "since_abi": "ckb-since-rfc0017-typed-v1",
             "constructors": [
               "ckb::since_absolute_block(u64)->AbsoluteBlockSince",
               "ckb::since_absolute_epoch(u64,u64,u64)->AbsoluteEpochSince",
@@ -333,35 +322,46 @@
               "RelativeEpochSince",
               "RelativeTimestampSince"
             ],
-            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1"
-          }
+            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1",
+            "schema": "cellscript-ckb-temporal-interface-v1",
+            "since_abi": "ckb-since-rfc0017-typed-v1",
+            "wire_representation": "fixed-u64-register-and-little-endian-wire"
+          },
+          "vm_abi": "ckb-molecule",
+          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1"
         },
-        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
-        "deployment_contract_hash": "11ea808f6345a1ce8040e529d89b43fe4dd8a89eacc456decd086e5f9b35bab7"
-      }
+        "schema": "cellscript-package-interface-v7",
+        "types": [],
+        "version": 7,
+        "visibility_default": "public"
+      },
+      "name": "output",
+      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nreturn ckb::cell_capacity(source::output(0));\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
     },
     {
-      "name": "process",
-      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nreturn pipe_write(0, 7);\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n",
       "interface": {
-        "schema": "cellscript-package-interface-v7",
-        "version": 7,
-        "module": "cellscript::effect_wire_fixture",
-        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
-        "edition": "2027",
-        "visibility_default": "public",
-        "types": [],
-        "constants": [],
+        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
         "callables": [
           {
+            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a",
+            "effects": null,
+            "entry_witness_abi": null,
             "identity": "cellscript::effect_wire_fixture::identity",
-            "name": "identity",
             "kind": "function",
-            "visibility": "public",
+            "name": "identity",
+            "outputs": [],
+            "params": [
+              {
+                "mutable": false,
+                "name": "value",
+                "reference": false,
+                "source": "default",
+                "type": "T"
+              }
+            ],
+            "return_type": "T",
             "type_parameters": [
               {
-                "name": "T",
-                "phantom": false,
                 "constraints": [
                   "copy",
                   "drop",
@@ -369,33 +369,15 @@
                   "fixed",
                   "serializable",
                   "non_linear"
-                ]
+                ],
+                "name": "T",
+                "phantom": false
               }
             ],
-            "params": [
-              {
-                "name": "value",
-                "type": "T",
-                "source": "default",
-                "mutable": false,
-                "reference": false
-              }
-            ],
-            "return_type": "T",
-            "outputs": [],
-            "effects": null,
-            "entry_witness_abi": null,
-            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a"
+            "visibility": "public"
           },
           {
-            "identity": "cellscript::effect_wire_fixture::value",
-            "name": "value",
-            "kind": "function",
-            "visibility": "public",
-            "type_parameters": [],
-            "params": [],
-            "return_type": "u64",
-            "outputs": [],
+            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860",
             "effects": {
               "context_reads": [],
               "lifecycle_ops": [],
@@ -404,21 +386,28 @@
               ]
             },
             "entry_witness_abi": null,
-            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860"
+            "identity": "cellscript::effect_wire_fixture::value",
+            "kind": "function",
+            "name": "value",
+            "outputs": [],
+            "params": [],
+            "return_type": "u64",
+            "type_parameters": [],
+            "visibility": "public"
           }
         ],
+        "constants": [],
+        "deployment_contract_hash": "fa725e597be3a2e5c771edabd22c3917e5602753f6d6b3511289677c04a4e002",
+        "edition": "2027",
+        "module": "cellscript::effect_wire_fixture",
+        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "target_profile": "ckb",
-          "vm_abi": "ckb-molecule",
-          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v12-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v10-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "target_profile": "ckb",
           "temporal": {
-            "schema": "cellscript-ckb-temporal-interface-v1",
-            "wire_representation": "fixed-u64-register-and-little-endian-wire",
-            "since_abi": "ckb-since-rfc0017-typed-v1",
             "constructors": [
               "ckb::since_absolute_block(u64)->AbsoluteBlockSince",
               "ckb::since_absolute_epoch(u64,u64,u64)->AbsoluteEpochSince",
@@ -443,35 +432,46 @@
               "RelativeEpochSince",
               "RelativeTimestampSince"
             ],
-            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1"
-          }
+            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1",
+            "schema": "cellscript-ckb-temporal-interface-v1",
+            "since_abi": "ckb-since-rfc0017-typed-v1",
+            "wire_representation": "fixed-u64-register-and-little-endian-wire"
+          },
+          "vm_abi": "ckb-molecule",
+          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1"
         },
-        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
-        "deployment_contract_hash": "11ea808f6345a1ce8040e529d89b43fe4dd8a89eacc456decd086e5f9b35bab7"
-      }
+        "schema": "cellscript-package-interface-v7",
+        "types": [],
+        "version": 7,
+        "visibility_default": "public"
+      },
+      "name": "process",
+      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nreturn pipe_write(0, 7);\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
     },
     {
-      "name": "mixed",
-      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nlet amount = ckb::cell_capacity(source::input(0));\nreturn pipe_write(0, amount);\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n",
       "interface": {
-        "schema": "cellscript-package-interface-v7",
-        "version": 7,
-        "module": "cellscript::effect_wire_fixture",
-        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
-        "edition": "2027",
-        "visibility_default": "public",
-        "types": [],
-        "constants": [],
+        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
         "callables": [
           {
+            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a",
+            "effects": null,
+            "entry_witness_abi": null,
             "identity": "cellscript::effect_wire_fixture::identity",
-            "name": "identity",
             "kind": "function",
-            "visibility": "public",
+            "name": "identity",
+            "outputs": [],
+            "params": [
+              {
+                "mutable": false,
+                "name": "value",
+                "reference": false,
+                "source": "default",
+                "type": "T"
+              }
+            ],
+            "return_type": "T",
             "type_parameters": [
               {
-                "name": "T",
-                "phantom": false,
                 "constraints": [
                   "copy",
                   "drop",
@@ -479,40 +479,22 @@
                   "fixed",
                   "serializable",
                   "non_linear"
-                ]
+                ],
+                "name": "T",
+                "phantom": false
               }
             ],
-            "params": [
-              {
-                "name": "value",
-                "type": "T",
-                "source": "default",
-                "mutable": false,
-                "reference": false
-              }
-            ],
-            "return_type": "T",
-            "outputs": [],
-            "effects": null,
-            "entry_witness_abi": null,
-            "builder_contract_hash": "ac07ef4f5e752b4387e93702ce80b2c8306b5858cfb2c4f6efbfaa4f1c781b8a"
+            "visibility": "public"
           },
           {
-            "identity": "cellscript::effect_wire_fixture::value",
-            "name": "value",
-            "kind": "function",
-            "visibility": "public",
-            "type_parameters": [],
-            "params": [],
-            "return_type": "u64",
-            "outputs": [],
+            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860",
             "effects": {
               "context_reads": [
                 {
+                  "access": "capacity",
                   "source": {
                     "kind": "input"
-                  },
-                  "access": "capacity"
+                  }
                 }
               ],
               "lifecycle_ops": [],
@@ -521,21 +503,28 @@
               ]
             },
             "entry_witness_abi": null,
-            "builder_contract_hash": "dab075520b263a7b824235aab18ea9c71c3e01a86ac44c1d32f84eb4a8ce0860"
+            "identity": "cellscript::effect_wire_fixture::value",
+            "kind": "function",
+            "name": "value",
+            "outputs": [],
+            "params": [],
+            "return_type": "u64",
+            "type_parameters": [],
+            "visibility": "public"
           }
         ],
+        "constants": [],
+        "deployment_contract_hash": "fa725e597be3a2e5c771edabd22c3917e5602753f6d6b3511289677c04a4e002",
+        "edition": "2027",
+        "module": "cellscript::effect_wire_fixture",
+        "module_identity": "blake2b:7e6f1fae2befb64dc454e60f8a7d6cddb07aa0baae8dd2646159442163f8b08a",
         "runtime_contract": {
-          "target_profile": "ckb",
-          "vm_abi": "ckb-molecule",
-          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1",
+          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v12-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
           "lock_args_abi": "ckb-script-args-typed-fixed-bytes",
           "source_encoding": "ckb-source-group-high-bit",
           "spawn_ipc_abi": "ckb-vm-v2-spawn-ipc-syscalls-2601-2608",
-          "compatibility_profile_id": "cellscript-resolved-compatibility-profile-v1-cellscript-source-semantics-2027-0.33-authoring-v10-target-ckb-primitive-default-entry-cellscript-entry-witness-v1-placement-cellscript-witnessargs-input-type-v2-metadata-79-2-1-4",
+          "target_profile": "ckb",
           "temporal": {
-            "schema": "cellscript-ckb-temporal-interface-v1",
-            "wire_representation": "fixed-u64-register-and-little-endian-wire",
-            "since_abi": "ckb-since-rfc0017-typed-v1",
             "constructors": [
               "ckb::since_absolute_block(u64)->AbsoluteBlockSince",
               "ckb::since_absolute_epoch(u64,u64,u64)->AbsoluteEpochSince",
@@ -560,54 +549,65 @@
               "RelativeEpochSince",
               "RelativeTimestampSince"
             ],
-            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1"
-          }
+            "migration": "legacy-raw-ckb-temporal-to-explicit-typed-v1",
+            "schema": "cellscript-ckb-temporal-interface-v1",
+            "since_abi": "ckb-since-rfc0017-typed-v1",
+            "wire_representation": "fixed-u64-register-and-little-endian-wire"
+          },
+          "vm_abi": "ckb-molecule",
+          "witness_abi": "ckb-molecule-witness-args-input-type-v2+cellscript-entry-witness-v1"
         },
-        "builder_contract_hash": "80fc63e21c80adebf48c3447f089e8043fb1deb5915566a8fe232a764a83e8ba",
-        "deployment_contract_hash": "11ea808f6345a1ce8040e529d89b43fe4dd8a89eacc456decd086e5f9b35bab7"
-      }
+        "schema": "cellscript-package-interface-v7",
+        "types": [],
+        "version": 7,
+        "visibility_default": "public"
+      },
+      "name": "mixed",
+      "source": "module cellscript::effect_wire_fixture;\npublic fn value() -> u64 {\nlet amount = ckb::cell_capacity(source::input(0));\nreturn pipe_write(0, amount);\n}\npublic fn identity<T: fixed_value>(value: T) -> T { return value; }\n"
     }
   ],
   "comparisons": [
     {
-      "required": "local",
+      "accepts": false,
       "candidate": "input",
-      "accepts": false
+      "required": "local"
     },
     {
-      "required": "input",
+      "accepts": true,
       "candidate": "local",
-      "accepts": true
+      "required": "input"
     },
     {
-      "required": "input",
+      "accepts": false,
       "candidate": "output",
-      "accepts": false
+      "required": "input"
     },
     {
-      "required": "process",
+      "accepts": true,
       "candidate": "local",
-      "accepts": true
+      "required": "process"
     },
     {
-      "required": "local",
+      "accepts": false,
       "candidate": "process",
-      "accepts": false
+      "required": "local"
     },
     {
-      "required": "mixed",
+      "accepts": true,
       "candidate": "input",
-      "accepts": true
+      "required": "mixed"
     },
     {
-      "required": "input",
+      "accepts": false,
       "candidate": "mixed",
-      "accepts": false
+      "required": "input"
     },
     {
-      "required": "mixed",
+      "accepts": true,
       "candidate": "process",
-      "accepts": true
+      "required": "mixed"
     }
-  ]
+  ],
+  "evidence": "source interfaces emitted by the current native compiler; no executable proof or deployment claim",
+  "schema": "cellscript-effect-interface-conformance-v1"
 }

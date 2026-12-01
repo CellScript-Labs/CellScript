@@ -180,7 +180,7 @@ impl TypeChecker<'_> {
         })
     }
 
-    fn infer_value_expr(&mut self, env: &mut TypeEnv, expr: &Expr) -> Result<Type> {
+    pub(super) fn infer_value_expr(&mut self, env: &mut TypeEnv, expr: &Expr) -> Result<Type> {
         let ty = self.infer_expr(env, expr)?;
         self.ensure_expr_has_value(expr, &ty, expr_span(expr))?;
         Ok(ty)
@@ -367,6 +367,9 @@ impl TypeChecker<'_> {
                         bin.span,
                     ));
                 }
+                if matches!(bin.op, BinaryOp::Eq | BinaryOp::Ne) && self.check_record_equality(&left_ty, &right_ty, bin.span)? {
+                    return Ok(Type::Bool);
+                }
                 if crate::cell_data_view::invocation_local(&left_ty) || crate::cell_data_view::invocation_local(&right_ty) {
                     return Err(CompileError::new(
                         "ExactCellSelection and CellDataView have no scalar, pointer-identity or arithmetic operations",
@@ -478,6 +481,7 @@ impl TypeChecker<'_> {
                     Expr::Identifier(name) => self.resolve_source_signature(name, call.span)?,
                     _ => None,
                 };
+                self.validate_call_labels(call, source_signature.as_ref())?;
                 if let Some(ty) = self.infer_collection_helper_call(env, call, source_signature.as_ref())? {
                     return Ok(ty);
                 }
@@ -780,7 +784,11 @@ impl TypeChecker<'_> {
             }
             Expr::StructInit(init) => {
                 self.reject_direct_borrow_escape(expr, init.span)?;
-                self.check_field_initializer(env, &init.ty, &init.fields, init.span, "struct literal")?;
+                if let Some(base) = &init.base {
+                    self.check_record_update(env, init, base)?;
+                } else {
+                    self.check_field_initializer(env, &init.ty, &init.fields, init.span, "struct literal")?;
+                }
                 Ok(Type::Named(init.ty.clone()))
             }
             Expr::Match(match_expr) => {

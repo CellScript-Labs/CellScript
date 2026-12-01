@@ -179,6 +179,7 @@ private struct Fill {
 }
 
 private fn check_partial_successor(input_index: u64, output_index: u64, order: ActiveOrder, fill: Fill) -> bool {
+    let Fill { filled, entitlement, remaining, .. } = fill;
     let before = source::input(input_index);
     let after = source::output(output_index);
     if (ckb::cell_data_size(after) != 320) || (ckb::cell_data_blake2b_span(after, 0, 280) != order.configuration) {
@@ -194,12 +195,12 @@ private fn check_partial_successor(input_index: u64, output_index: u64, order: A
     if (revision == 18446744073709551615) || (next.revision != revision + 1) {
         return false;
     }
-    if (next.filled != fill.filled) || (next.entitlement != fill.entitlement) {
+    if (next.filled != filled) || (next.entitlement != entitlement) {
         return false;
     }
     let escrow_in = input_index + 1;
     let escrow_out = output_index + 1;
-    if !output_escrow(escrow_out, fill.remaining, order.identity, order.controller, order.sold_asset) {
+    if !output_escrow(escrow_out, remaining, order.identity, order.controller, order.sold_asset) {
         return false;
     }
     return ckb::cell_capacity(source::input(escrow_in)) == ckb::cell_capacity(source::output(escrow_out));

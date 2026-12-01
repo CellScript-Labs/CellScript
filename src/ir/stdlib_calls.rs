@@ -50,6 +50,8 @@ impl IrGenerator<'_> {
                 let output = &call.args[0];
                 let input = &call.args[1];
                 let output_type_hash = Expr::Call(CallExpr {
+                    arg_spans: Vec::new(),
+                    arg_labels: Vec::new(),
                     func: Box::new(Expr::FieldAccess(FieldAccessExpr {
                         expr: Box::new(output.clone()),
                         field: "type_hash".to_string(),
@@ -60,6 +62,8 @@ impl IrGenerator<'_> {
                     span: call.span,
                 });
                 let input_type_hash = Expr::Call(CallExpr {
+                    arg_spans: Vec::new(),
+                    arg_labels: Vec::new(),
                     func: Box::new(Expr::FieldAccess(FieldAccessExpr {
                         expr: Box::new(input.clone()),
                         field: "type_hash".to_string(),
@@ -169,6 +173,8 @@ impl IrGenerator<'_> {
 
                 // 3. require output.type_hash == input.type_hash
                 let output_type_hash = Expr::Call(CallExpr {
+                    arg_spans: Vec::new(),
+                    arg_labels: Vec::new(),
                     func: Box::new(Expr::FieldAccess(FieldAccessExpr {
                         expr: Box::new(output.clone()),
                         field: "type_hash".to_string(),
@@ -179,6 +185,8 @@ impl IrGenerator<'_> {
                     span: call.span,
                 });
                 let input_type_hash = Expr::Call(CallExpr {
+                    arg_spans: Vec::new(),
+                    arg_labels: Vec::new(),
                     func: Box::new(Expr::FieldAccess(FieldAccessExpr {
                         expr: Box::new(input.clone()),
                         field: "type_hash".to_string(),

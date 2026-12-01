@@ -330,7 +330,9 @@ impl SourceRoles<'_, '_> {
             }
             Expr::StructInit(value) => {
                 self.types(&value.type_args, value.span)?;
-                self.values(&value.fields)?;
+                for expression in value.value_exprs() {
+                    self.expression(expression)?;
+                }
             }
             Expr::Match(value) => {
                 self.expression(&value.expr)?;

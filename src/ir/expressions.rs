@@ -1,6 +1,6 @@
 use super::call_target::IrCallTarget;
-use super::{BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrType, IrVar, LoweredExpr};
-use crate::ast::{BinaryOp, CallExpr, Expr};
+use super::{BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrType, IrTypeKind, IrVar, LoweredExpr};
+use crate::ast::{BinaryExpr, BinaryOp, CallExpr, Expr};
 use crate::error::Span;
 use std::collections::HashMap;
 
@@ -49,59 +49,7 @@ impl IrGenerator<'_> {
                 }
             }
             Expr::Assign(assign) => self.lower_assign_expr(assign, current, blocks, vars),
-            Expr::Binary(binary) => {
-                let (left, right, active) = if let Expr::Integer(left_value) = binary.left.as_ref() {
-                    let right = self.lower_expr(&binary.right, current, blocks, vars);
-                    let Some(active) = right.current else {
-                        return right;
-                    };
-                    let right_ty = self.operand_type(&right.operand);
-                    let left = if matches!(binary.op, BinaryOp::Shl | BinaryOp::Shr) {
-                        LoweredExpr { operand: IrOperand::Const(Self::default_integer_const(*left_value)), current: Some(active) }
-                    } else {
-                        self.integer_operand_for_expected_type(*left_value, &right_ty, self.block_mut(blocks, active))
-                            .map(|operand| LoweredExpr { operand, current: Some(active) })
-                            .unwrap_or_else(|| LoweredExpr {
-                                operand: IrOperand::Const(Self::default_integer_const(*left_value)),
-                                current: Some(active),
-                            })
-                    };
-                    (left, right, active)
-                } else {
-                    let left = self.lower_expr(&binary.left, current, blocks, vars);
-                    let Some(active) = left.current else {
-                        return left;
-                    };
-                    let right = if let Expr::Integer(right_value) = binary.right.as_ref() {
-                        let left_ty = self.operand_type(&left.operand);
-                        if matches!(binary.op, BinaryOp::Shl | BinaryOp::Shr) {
-                            LoweredExpr { operand: IrOperand::Const(Self::default_integer_const(*right_value)), current: Some(active) }
-                        } else {
-                            self.integer_operand_for_expected_type(*right_value, &left_ty, self.block_mut(blocks, active))
-                                .map(|operand| LoweredExpr { operand, current: Some(active) })
-                                .unwrap_or_else(|| LoweredExpr {
-                                    operand: IrOperand::Const(Self::default_integer_const(*right_value)),
-                                    current: Some(active),
-                                })
-                        }
-                    } else {
-                        self.lower_expr(&binary.right, active, blocks, vars)
-                    };
-                    let Some(active) = right.current else {
-                        return right;
-                    };
-                    (left, right, active)
-                };
-                let dest = self.new_var("tmp", self.binary_result_type_for_operands(binary.op, &left.operand, &right.operand));
-                let block = self.block_mut(blocks, active);
-                block.instructions.push(IrInstruction::Binary {
-                    dest: dest.clone(),
-                    op: binary.op,
-                    left: left.operand,
-                    right: right.operand,
-                });
-                LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) }
-            }
+            Expr::Binary(binary) => self.lower_binary_expr(binary, current, blocks, vars, None),
             Expr::Unary(unary) => {
                 let operand = self.lower_expr(&unary.expr, current, blocks, vars);
                 let Some(active) = operand.current else {
@@ -253,5 +201,167 @@ impl IrGenerator<'_> {
             capacity,
         });
         LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) }
+    }
+
+    pub(super) fn lower_binary_expr(
+        &mut self,
+        binary: &BinaryExpr,
+        current: BlockId,
+        blocks: &mut Vec<IrBlock>,
+        vars: &mut HashMap<String, IrVar>,
+        requirement: Option<Span>,
+    ) -> LoweredExpr {
+        let (left, right, mut active) = match self.lower_binary_operands(binary, current, blocks, vars) {
+            Ok(values) => values,
+            Err(terminated) => return terminated,
+        };
+        let left_record = self.comparison_record_name(&self.operand_type(&left));
+        let right_record = self.comparison_record_name(&self.operand_type(&right));
+        let equality = matches!(binary.op, BinaryOp::Eq | BinaryOp::Ne);
+        let mut combined = IrOperand::Const(IrConst::Bool(true));
+
+        if equality && let (Some(name), Some(_)) = (left_record, right_record) {
+            let Some(fields) = self.lower_record_equalities(&name, &left, &right, active, blocks, binary.span) else {
+                return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: None };
+            };
+            if let Some(span) = requirement.filter(|_| !fields.is_empty()) {
+                let left_text = crate::fmt::format_expression(&binary.left);
+                let right_text = crate::fmt::format_expression(&binary.right);
+                for (field, condition) in fields {
+                    let statement = format!("{left_text}.{field} == {right_text}.{field}");
+                    active = self.lower_requirement(condition, active, blocks, statement, span);
+                    let root = field.split('.').next().expect("field path has a root");
+                    if [&left, &right].into_iter().any(|operand| {
+                        matches!(operand, IrOperand::Var(var) if !self.is_mutable_value_aggregate(var)
+                            && self.record_update_copied_fields.get(&var.id).is_some_and(|fields| fields.contains(root)))
+                    }) {
+                        self.enforced_claims.last_mut().expect("require records a claim").preserved_record_field = Some(field);
+                    }
+                }
+                return LoweredExpr { operand: IrOperand::Const(IrConst::Bool(true)), current: Some(active) };
+            }
+            for (_, condition) in fields {
+                combined = if matches!(combined, IrOperand::Const(IrConst::Bool(true))) {
+                    condition
+                } else {
+                    self.emit_binary_value(BinaryOp::And, combined, condition, active, blocks)
+                };
+            }
+            if binary.op == BinaryOp::Ne {
+                combined = self.emit_binary_value(BinaryOp::Eq, combined, IrOperand::Const(IrConst::Bool(false)), active, blocks);
+            }
+        } else {
+            combined = self.emit_binary_value(binary.op, left, right, active, blocks);
+        }
+
+        if let Some(span) = requirement {
+            let statement = crate::fmt::format_expression(&Expr::Binary(binary.clone()));
+            active = self.lower_requirement(combined, active, blocks, statement, span);
+            combined = IrOperand::Const(IrConst::Bool(true));
+        }
+        LoweredExpr { operand: combined, current: Some(active) }
+    }
+
+    fn comparison_record_name(&self, ty: &IrType) -> Option<String> {
+        if let Some(schema) = crate::cell_data_view::ir_schema(ty) {
+            return Some(schema.to_owned());
+        }
+        let IrType::Named(name) = ty else { return None };
+        (self.type_kinds.get(name) == Some(&IrTypeKind::Struct)).then(|| name.clone())
+    }
+
+    fn lower_record_equalities(
+        &mut self,
+        name: &str,
+        left: &IrOperand,
+        right: &IrOperand,
+        active: BlockId,
+        blocks: &mut [IrBlock],
+        span: Span,
+    ) -> Option<Vec<(String, IrOperand)>> {
+        let mut equalities = Vec::new();
+        let Some(fields) = self.type_field_order.get(name).cloned() else {
+            self.record_error("record equality requires a resolved field layout", span);
+            return None;
+        };
+        for field in fields {
+            if self.type_fields.get(name).and_then(|fields| fields.get(&field)) == Some(&IrType::Unit) {
+                continue;
+            }
+            let left = self.lower_match_field(left, &field, active, blocks, span)?;
+            let right = self.lower_match_field(right, &field, active, blocks, span)?;
+            if let Some(record) = self.comparison_record_name(&self.operand_type(&left)) {
+                let nested = self.lower_record_equalities(&record, &left, &right, active, blocks, span)?;
+                equalities.extend(nested.into_iter().map(|(path, condition)| (format!("{field}.{path}"), condition)));
+            } else {
+                equalities.push((field, self.emit_binary_value(BinaryOp::Eq, left, right, active, blocks)));
+            }
+        }
+        Some(equalities)
+    }
+
+    fn emit_binary_value(
+        &mut self,
+        op: BinaryOp,
+        left: IrOperand,
+        right: IrOperand,
+        active: BlockId,
+        blocks: &mut [IrBlock],
+    ) -> IrOperand {
+        let dest = self.new_var("tmp", self.binary_result_type_for_operands(op, &left, &right));
+        self.block_mut(blocks, active).instructions.push(IrInstruction::Binary { dest: dest.clone(), op, left, right });
+        IrOperand::Var(dest)
+    }
+
+    fn lower_binary_operands(
+        &mut self,
+        binary: &BinaryExpr,
+        current: BlockId,
+        blocks: &mut Vec<IrBlock>,
+        vars: &mut HashMap<String, IrVar>,
+    ) -> Result<(IrOperand, IrOperand, BlockId), LoweredExpr> {
+        let (left, right, active) = if let Expr::Integer(left_value) = binary.left.as_ref() {
+            let right = self.lower_expr(&binary.right, current, blocks, vars);
+            let Some(active) = right.current else {
+                return Err(right);
+            };
+            let right_ty = self.operand_type(&right.operand);
+            let left = if matches!(binary.op, BinaryOp::Shl | BinaryOp::Shr) {
+                LoweredExpr { operand: IrOperand::Const(Self::default_integer_const(*left_value)), current: Some(active) }
+            } else {
+                self.integer_operand_for_expected_type(*left_value, &right_ty, self.block_mut(blocks, active))
+                    .map(|operand| LoweredExpr { operand, current: Some(active) })
+                    .unwrap_or_else(|| LoweredExpr {
+                        operand: IrOperand::Const(Self::default_integer_const(*left_value)),
+                        current: Some(active),
+                    })
+            };
+            (left, right, active)
+        } else {
+            let left = self.lower_expr(&binary.left, current, blocks, vars);
+            let Some(active) = left.current else {
+                return Err(left);
+            };
+            let right = if let Expr::Integer(right_value) = binary.right.as_ref() {
+                let left_ty = self.operand_type(&left.operand);
+                if matches!(binary.op, BinaryOp::Shl | BinaryOp::Shr) {
+                    LoweredExpr { operand: IrOperand::Const(Self::default_integer_const(*right_value)), current: Some(active) }
+                } else {
+                    self.integer_operand_for_expected_type(*right_value, &left_ty, self.block_mut(blocks, active))
+                        .map(|operand| LoweredExpr { operand, current: Some(active) })
+                        .unwrap_or_else(|| LoweredExpr {
+                            operand: IrOperand::Const(Self::default_integer_const(*right_value)),
+                            current: Some(active),
+                        })
+                }
+            } else {
+                self.lower_expr(&binary.right, active, blocks, vars)
+            };
+            let Some(active) = right.current else {
+                return Err(right);
+            };
+            (left, right, active)
+        };
+        Ok((left.operand, right.operand, active))
     }
 }
