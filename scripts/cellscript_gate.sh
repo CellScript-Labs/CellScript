@@ -195,6 +195,28 @@ check_cellscript_doc_status_freshness() {
         --root "$ROOT_DIR" check-doc-status
 }
 
+prepare_novaseal_checkout() {
+    if [[ -n "${CELLSCRIPT_NOVASEAL_ROOT:-}" || -e "$ROOT_DIR/../NovaSeal/.git" || -e "$ROOT_DIR/proposals/novaseal/.git" ]]; then
+        return
+    fi
+    local checkout
+    checkout="$(mktemp -d "$ROOT_DIR/target/novaseal-evidence.XXXXXX")"
+    run ./scripts/checkout_novaseal.sh "$checkout"
+    export CELLSCRIPT_NOVASEAL_ROOT="$checkout"
+}
+
+prepare_novaseal_release_checkout() {
+    if [[ -e "$ROOT_DIR/proposals/novaseal/.git" ]]; then
+        return
+    fi
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        run ./scripts/checkout_novaseal.sh "$ROOT_DIR/proposals/novaseal"
+    else
+        printf 'NovaSeal release evidence needs a standalone checkout in the release workspace. Run ./scripts/checkout_novaseal.sh proposals/novaseal there.\n' >&2
+        return 1
+    fi
+}
+
 check_business_corpus() {
     run cargo run --quiet --locked -p cellscript-tools --bin cellscript-tools -- \
         --root "$ROOT_DIR" check-business-corpus
@@ -696,6 +718,7 @@ run_dev_gate() {
     require_cmd cargo
     require_cmd rg
 
+    prepare_novaseal_checkout
     run cargo test --locked -p cellscript-tools --test commit_gate
     cargo_fmt_workspace
     run cargo check --locked --workspace --all-targets
@@ -780,6 +803,7 @@ run_ci_gate() {
     require_cmd npm
     require_node_22
 
+    prepare_novaseal_checkout
     run_byte_context_child_build
     prepare_cost_evidence
 
@@ -857,6 +881,7 @@ run_backend_gate() {
     require_cmd cargo
     require_cmd rg
 
+    prepare_novaseal_checkout
     check_source_policy
     check_business_corpus
 
@@ -908,6 +933,7 @@ run_release_quick_gate() {
     local ckb_repo
     ckb_repo="$(release_ckb_repo_from_args "$@")"
     check_release_source_identity
+    prepare_novaseal_release_checkout
     check_release_business_corpus
     run_ci_gate
     run_release_auxiliary_checks "$ckb_repo"
@@ -920,6 +946,7 @@ run_release_gate() {
     local ckb_repo
     ckb_repo="$(release_ckb_repo_from_args "$@")"
     check_release_source_identity
+    prepare_novaseal_release_checkout
     check_release_business_corpus
     run_ci_gate
     run_release_auxiliary_checks "$ckb_repo"

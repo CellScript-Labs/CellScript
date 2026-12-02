@@ -26,6 +26,7 @@ mod external_attestation;
 mod external_handoff;
 mod fiber_experiments;
 mod novaseal_agreement_live;
+mod novaseal_checkout;
 mod novaseal_core_live;
 mod novaseal_planned_btc_tx;
 mod novaseal_planned_btc_utxo;

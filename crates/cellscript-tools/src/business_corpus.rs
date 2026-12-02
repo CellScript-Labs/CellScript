@@ -682,8 +682,13 @@ fn validate_crypto_matrix(
 
 fn inventory_digest(root: &Path, paths: &BTreeSet<String>) -> Result<String> {
     let mut digest = Sha256::new();
+    let novaseal_root = crate::novaseal_checkout::root(root);
     for relative in paths {
-        let bytes = fs::read(root.join(relative)).with_context(|| format!("failed to read corpus evidence {relative}"))?;
+        let path = match relative.strip_prefix(crate::novaseal_checkout::EVIDENCE_PREFIX) {
+            Some(path) => novaseal_root.join(path),
+            None => root.join(relative),
+        };
+        let bytes = fs::read(&path).with_context(|| format!("failed to read corpus evidence {relative} at {}", path.display()))?;
         digest.update((relative.len() as u64).to_le_bytes());
         digest.update(relative.as_bytes());
         digest.update((bytes.len() as u64).to_le_bytes());
@@ -850,8 +855,14 @@ fn validate(
         bail!("business corpus evidence_files is stale; run check-business-corpus --write");
     }
     let tracked = tracked_files(root)?;
+    let novaseal_root = crate::novaseal_checkout::root(root);
+    let novaseal_tracked = tracked_files(&novaseal_root)
+        .with_context(|| format!("standalone NovaSeal checkout is unavailable at {}", novaseal_root.display()))?;
     for relative in &evidence {
-        validate_path(root, &tracked, relative)?;
+        match relative.strip_prefix(crate::novaseal_checkout::EVIDENCE_PREFIX) {
+            Some(path) => validate_path(&novaseal_root, &novaseal_tracked, path)?,
+            None => validate_path(root, &tracked, relative)?,
+        }
     }
     let digest = inventory_digest(root, &evidence)?;
     if corpus.inventory_sha256 != digest {

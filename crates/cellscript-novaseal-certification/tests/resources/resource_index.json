@@ -68,18 +68,18 @@
     },
     {
       "path": "proposals/novaseal/fiber-candidate-profile-v0/src/nova_fiber_candidate_type.cell",
-      "bytes": 22484,
-      "sha256": "bc8aa81d73289d25f999e9f10f6469c534a9defb0551bc41694286b23208a4f2"
+      "bytes": 22744,
+      "sha256": "d81fe9820311f04529d13fd37cc0dff784f76a55794fe42a807cc0ecff620c1c"
     },
     {
       "path": "proposals/novaseal/rwa-receipt-profile-v0/src/nova_rwa_receipt_lifecycle_type.cell",
-      "bytes": 22279,
-      "sha256": "549c43df1e94bd1b5bbc16302fc12aa16c51d19f121f792367798ff929580924"
+      "bytes": 22490,
+      "sha256": "e19b4c8b07933aca0cce04762087ba264514bb0a39ac504a750e3bc73a449d98"
     },
     {
       "path": "proposals/novaseal/rwa-receipt-profile-v0/src/nova_rwa_receipt_type.cell",
-      "bytes": 19466,
-      "sha256": "dc2a5c24d30ce4753b043d07f83ef899a41ccd9758a13b9a615008b234e3a0fb"
+      "bytes": 19753,
+      "sha256": "2f3cb79565e5641aa5646227dbc7f146160911c0d704321e4409724c94673c81"
     },
     {
       "path": "proposals/novaseal/v0-mvp-skeleton/schemas/nova_seal_canonical_envelope_v0.schema",

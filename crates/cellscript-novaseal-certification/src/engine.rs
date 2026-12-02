@@ -1327,15 +1327,20 @@ impl ActionSurface {
 
 fn find_actions(source: &str) -> Vec<ActionSurface> {
     source
-        .lines()
-        .filter_map(|line| {
-            let line = line.trim_start();
-            let rest = line.strip_prefix("action ")?;
-            let name_end = rest.find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))?;
-            let name = rest[..name_end].to_string();
-            let params_start = rest[name_end..].find('(')? + name_end + 1;
-            let params_end = rest[params_start..].find(')')? + params_start;
-            Some(ActionSurface { name, params: rest[params_start..params_end].to_string() })
+        .match_indices("action ")
+        .filter_map(|(start, keyword)| {
+            let line_start = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
+            if !source[line_start..start].trim().is_empty() {
+                return None;
+            }
+            let (signature, _) = source[start + keyword.len()..].split_once('{')?;
+            let (name, params) = signature.split_once('(')?;
+            let name = name.trim();
+            if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_') {
+                return None;
+            }
+            let (params, _) = params.split_once(')')?;
+            Some(ActionSurface { name: name.to_owned(), params: params.to_owned() })
         })
         .collect()
 }

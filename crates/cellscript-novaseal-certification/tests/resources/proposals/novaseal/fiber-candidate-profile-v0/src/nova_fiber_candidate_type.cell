@@ -8,13 +8,13 @@ module novaseal::fiber_candidate_profile::v0;
 // and materialised receipt. It is not a Fiber node, channel engine, HTLC
 // verifier, or payment-network proof.
 
-const FIBER_CANDIDATE_VERSION: u16 = 0
-const U64_MAX: u64 = 18446744073709551615
+const FIBER_CANDIDATE_VERSION: u16 = 0;
+const U64_MAX: u64 = 18446744073709551615;
 
-const OP_SETTLE_FIBER_CANDIDATE: u8 = 0
-const OP_INITIALIZE_ACTIVE_CANDIDATE: u8 = 255
-const STATUS_ACTIVE: u8 = 1
-const STATUS_SETTLED: u8 = 2
+const OP_SETTLE_FIBER_CANDIDATE: u8 = 0;
+const OP_INITIALIZE_ACTIVE_CANDIDATE: u8 = 255;
+const STATUS_ACTIVE: u8 = 1;
+const STATUS_SETTLED: u8 = 2;
 
 struct SignaturePayload {
     pubkey: [u8; 32],
@@ -175,11 +175,16 @@ receipt NovaFiberCandidateReceiptV0 has store, create, consume {
     expiry: u64,
 }
 
-action settle_fiber_candidate(old_cell: NovaFiberCandidateCellV0, witness intent: NovaFiberCandidateSignedIntentV0, witness operator_sig: SignaturePayload) -> (new_cell: NovaFiberCandidateCellV0, receipt: NovaFiberCandidateReceiptV0) {
-    verification
-    let now = env::current_timepoint()
-    require old_cell.nonce < U64_MAX
-    let settlement_commitment_hash = ckb::hash_data_packed(FiberCandidateSettlementCommitmentV0 {
+action settle_fiber_candidate(
+    input old_cell: NovaFiberCandidateCellV0,
+    witness intent: NovaFiberCandidateSignedIntentV0,
+    witness operator_sig: SignaturePayload,
+    output new_cell: NovaFiberCandidateCellV0,
+    output receipt: NovaFiberCandidateReceiptV0,
+) {
+    let now = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
+    require old_cell.nonce < U64_MAX;
+    let settlement_commitment_hash = ckb::hash_data_packed(new FiberCandidateSettlementCommitmentV0 {
         channel_id: old_cell.channel_id,
         route_commitment_hash: intent.core.route_commitment_hash,
         payment_hash: intent.core.payment_hash,
@@ -187,8 +192,8 @@ action settle_fiber_candidate(old_cell: NovaFiberCandidateCellV0, witness intent
         new_balance_commitment_hash: intent.core.new_balance_commitment_hash,
         settlement_amount: intent.core.settlement_amount,
         payout_commitment_hash: intent.core.payout_commitment_hash
-    })
-    let old_state_commitment = ckb::hash_data_packed(NovaFiberCandidateStateV0 {
+    });
+    let old_state_commitment = ckb::hash_data_packed(new NovaFiberCandidateStateV0 {
         version: old_cell.version,
         candidate_id: old_cell.candidate_id,
         policy_hash: old_cell.policy_hash,
@@ -198,8 +203,8 @@ action settle_fiber_candidate(old_cell: NovaFiberCandidateCellV0, witness intent
         status: old_cell.status,
         nonce: old_cell.nonce,
         expiry: old_cell.expiry
-    })
-    let new_state_commitment = ckb::hash_data_packed(NovaFiberCandidateStateV0 {
+    });
+    let new_state_commitment = ckb::hash_data_packed(new NovaFiberCandidateStateV0 {
         version: old_cell.version,
         candidate_id: old_cell.candidate_id,
         policy_hash: old_cell.policy_hash,
@@ -209,10 +214,10 @@ action settle_fiber_candidate(old_cell: NovaFiberCandidateCellV0, witness intent
         status: STATUS_SETTLED,
         nonce: old_cell.nonce + 1,
         expiry: old_cell.expiry
-    })
-    let intent_core_hash = ckb::hash_data_packed(intent.core)
-    let signed_intent_hash = ckb::hash_data_packed(intent)
-    let receipt_commitment = NovaFiberCandidateReceiptCommitmentV0 {
+    });
+    let intent_core_hash = ckb::hash_data_packed(intent.core);
+    let signed_intent_hash = ckb::hash_data_packed(intent);
+    let receipt_commitment = new NovaFiberCandidateReceiptCommitmentV0 {
         action: OP_SETTLE_FIBER_CANDIDATE,
         candidate_id: old_cell.candidate_id,
         policy_hash: old_cell.policy_hash,
@@ -229,9 +234,9 @@ action settle_fiber_candidate(old_cell: NovaFiberCandidateCellV0, witness intent
         new_nonce: old_cell.nonce + 1,
         intent_core_hash: intent_core_hash,
         payout_commitment_hash: intent.core.payout_commitment_hash
-    }
-    let materialized_receipt_hash = ckb::hash_data_packed(receipt_commitment)
-    let canonical_envelope_hash = ckb::hash_data_packed(NovaSealCanonicalEnvelopeV0 {
+    };
+    let materialized_receipt_hash = ckb::hash_data_packed(receipt_commitment);
+    let canonical_envelope_hash = ckb::hash_data_packed(new NovaSealCanonicalEnvelopeV0 {
         profile_id: old_cell.candidate_id,
         policy_hash: old_cell.policy_hash,
         action: OP_SETTLE_FIBER_CANDIDATE,
@@ -245,35 +250,35 @@ action settle_fiber_candidate(old_cell: NovaFiberCandidateCellV0, witness intent
         authority_hash: old_cell.operator_authority_hash,
         profile_body_hash: intent_core_hash,
         payout_commitment_hash: intent.core.payout_commitment_hash
-    })
+    });
 
-    require old_cell.version == FIBER_CANDIDATE_VERSION
-    require old_cell.status == STATUS_ACTIVE
-    require old_cell.candidate_id != Hash::zero()
-    require old_cell.policy_hash != Hash::zero()
-    require old_cell.operator_authority_hash != Hash::zero()
-    require old_cell.channel_id != Hash::zero()
-    require intent.core.action == OP_SETTLE_FIBER_CANDIDATE
-    require intent.core.candidate_id == old_cell.candidate_id
-    require intent.core.policy_hash == old_cell.policy_hash
-    require intent.core.operator_authority_hash == old_cell.operator_authority_hash
-    require intent.core.channel_id == old_cell.channel_id
-    require intent.core.route_commitment_hash != Hash::zero()
-    require intent.core.payment_hash != Hash::zero()
-    require intent.core.old_balance_commitment_hash == old_cell.balance_commitment_hash
-    require intent.core.new_balance_commitment_hash != old_cell.balance_commitment_hash
-    require intent.core.settlement_amount > 0
-    require intent.core.old_status == STATUS_ACTIVE
-    require intent.core.new_status == STATUS_SETTLED
-    require intent.core.old_nonce == old_cell.nonce
-    require intent.core.new_nonce == old_cell.nonce + 1
-    require intent.core.expiry == old_cell.expiry
-    require now <= old_cell.expiry
-    require intent.canonical_envelope_hash == canonical_envelope_hash
-    require intent.expected_receipt_hash == materialized_receipt_hash
-    require operator_sig.pubkey == old_cell.operator_authority_hash.0
+    require old_cell.version == FIBER_CANDIDATE_VERSION;
+    require old_cell.status == STATUS_ACTIVE;
+    require old_cell.candidate_id != Hash::zero();
+    require old_cell.policy_hash != Hash::zero();
+    require old_cell.operator_authority_hash != Hash::zero();
+    require old_cell.channel_id != Hash::zero();
+    require intent.core.action == OP_SETTLE_FIBER_CANDIDATE;
+    require intent.core.candidate_id == old_cell.candidate_id;
+    require intent.core.policy_hash == old_cell.policy_hash;
+    require intent.core.operator_authority_hash == old_cell.operator_authority_hash;
+    require intent.core.channel_id == old_cell.channel_id;
+    require intent.core.route_commitment_hash != Hash::zero();
+    require intent.core.payment_hash != Hash::zero();
+    require intent.core.old_balance_commitment_hash == old_cell.balance_commitment_hash;
+    require intent.core.new_balance_commitment_hash != old_cell.balance_commitment_hash;
+    require intent.core.settlement_amount > 0;
+    require intent.core.old_status == STATUS_ACTIVE;
+    require intent.core.new_status == STATUS_SETTLED;
+    require intent.core.old_nonce == old_cell.nonce;
+    require intent.core.new_nonce == old_cell.nonce + 1;
+    require intent.core.expiry == old_cell.expiry;
+    require now <= old_cell.expiry;
+    require intent.canonical_envelope_hash == canonical_envelope_hash;
+    require intent.expected_receipt_hash == materialized_receipt_hash;
+    require operator_sig.pubkey == old_cell.operator_authority_hash.0;
 
-    verifier::btc::bip340::require_signature(signed_intent_hash, operator_sig.pubkey, operator_sig.signature)
+    verifier::btc::bip340::require_signature(signed_intent_hash, operator_sig.pubkey, operator_sig.signature);
 
     create new_cell = NovaFiberCandidateCellV0 {
         version: old_cell.version,
@@ -311,14 +316,18 @@ action settle_fiber_candidate(old_cell: NovaFiberCandidateCellV0, witness intent
     }
 
 }
-action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFiberCandidateCellDataV0, witness intent: NovaFiberCandidateSignedIntentV0, witness operator_sig: SignaturePayload) -> u64 {
-    verification
-    let now = env::current_timepoint()
-    let intent_core_hash = ckb::hash_data_packed(intent.core)
-    let signed_intent_hash = ckb::hash_data_packed(intent)
+action nova_fiber_candidate_lifecycle(
+    witness op: u8,
+    witness old_cell: NovaFiberCandidateCellDataV0,
+    witness intent: NovaFiberCandidateSignedIntentV0,
+    witness operator_sig: SignaturePayload,
+) -> u64 {
+    let now = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
+    let intent_core_hash = ckb::hash_data_packed(intent.core);
+    let signed_intent_hash = ckb::hash_data_packed(intent);
 
     if (op == OP_INITIALIZE_ACTIVE_CANDIDATE) {
-        let new_state_commitment = ckb::hash_data_packed(NovaFiberCandidateStateV0 {
+        let new_state_commitment = ckb::hash_data_packed(new NovaFiberCandidateStateV0 {
             version: FIBER_CANDIDATE_VERSION,
             candidate_id: intent.core.candidate_id,
             policy_hash: intent.core.policy_hash,
@@ -328,8 +337,8 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             status: STATUS_ACTIVE,
             nonce: 0,
             expiry: intent.core.expiry
-        })
-        let canonical_envelope_hash = ckb::hash_data_packed(NovaSealCanonicalEnvelopeV0 {
+        });
+        let canonical_envelope_hash = ckb::hash_data_packed(new NovaSealCanonicalEnvelopeV0 {
             profile_id: intent.core.candidate_id,
             policy_hash: intent.core.policy_hash,
             action: OP_INITIALIZE_ACTIVE_CANDIDATE,
@@ -343,8 +352,8 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             authority_hash: intent.core.operator_authority_hash,
             profile_body_hash: intent_core_hash,
             payout_commitment_hash: intent.core.payout_commitment_hash
-        })
-        let new_cell = NovaFiberCandidateCellDataV0 {
+        });
+        let new_cell = new NovaFiberCandidateCellDataV0 {
             version: FIBER_CANDIDATE_VERSION,
             candidate_id: intent.core.candidate_id,
             policy_hash: intent.core.policy_hash,
@@ -355,34 +364,34 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             latest_receipt_hash: Hash::zero(),
             nonce: 0,
             expiry: intent.core.expiry
-        }
+        };
 
-        require intent.core.action == OP_INITIALIZE_ACTIVE_CANDIDATE
-        require intent.core.candidate_id != Hash::zero()
-        require intent.core.policy_hash != Hash::zero()
-        require intent.core.operator_authority_hash != Hash::zero()
-        require intent.core.channel_id != Hash::zero()
-        require intent.core.route_commitment_hash == Hash::zero()
-        require intent.core.payment_hash == Hash::zero()
-        require intent.core.old_balance_commitment_hash == Hash::zero()
-        require intent.core.new_balance_commitment_hash != Hash::zero()
-        require intent.core.settlement_amount == 0
-        require intent.core.old_status == 0
-        require intent.core.new_status == STATUS_ACTIVE
-        require intent.core.old_nonce == 0
-        require intent.core.new_nonce == 0
-        require now <= intent.core.expiry
-        require intent.canonical_envelope_hash == canonical_envelope_hash
-        require intent.expected_receipt_hash == Hash::zero()
-        require operator_sig.pubkey == intent.core.operator_authority_hash.0
-        require ckb::cell_data_size(source::group_output(0)) <= 512
-        require ckb::cell_data_blake2b_span(source::group_output(0), 0, ckb::cell_data_size(source::group_output(0))) == ckb::hash_data_packed(new_cell)
+        require intent.core.action == OP_INITIALIZE_ACTIVE_CANDIDATE;
+        require intent.core.candidate_id != Hash::zero();
+        require intent.core.policy_hash != Hash::zero();
+        require intent.core.operator_authority_hash != Hash::zero();
+        require intent.core.channel_id != Hash::zero();
+        require intent.core.route_commitment_hash == Hash::zero();
+        require intent.core.payment_hash == Hash::zero();
+        require intent.core.old_balance_commitment_hash == Hash::zero();
+        require intent.core.new_balance_commitment_hash != Hash::zero();
+        require intent.core.settlement_amount == 0;
+        require intent.core.old_status == 0;
+        require intent.core.new_status == STATUS_ACTIVE;
+        require intent.core.old_nonce == 0;
+        require intent.core.new_nonce == 0;
+        require now <= intent.core.expiry;
+        require intent.canonical_envelope_hash == canonical_envelope_hash;
+        require intent.expected_receipt_hash == Hash::zero();
+        require operator_sig.pubkey == intent.core.operator_authority_hash.0;
+        require ckb::cell_data_size(source::group_output(0)) <= 512;
+        require ckb::cell_data_blake2b_span(source::group_output(0), 0, ckb::cell_data_size(source::group_output(0))) == ckb::hash_data_packed(new_cell);
 
         verifier::btc::bip340::require_signature(signed_intent_hash, operator_sig.pubkey, operator_sig.signature)
     } else {
-        require op == OP_SETTLE_FIBER_CANDIDATE
-        require old_cell.nonce < U64_MAX
-        let settlement_commitment_hash = ckb::hash_data_packed(FiberCandidateSettlementCommitmentV0 {
+        require op == OP_SETTLE_FIBER_CANDIDATE;
+        require old_cell.nonce < U64_MAX;
+        let settlement_commitment_hash = ckb::hash_data_packed(new FiberCandidateSettlementCommitmentV0 {
             channel_id: old_cell.channel_id,
             route_commitment_hash: intent.core.route_commitment_hash,
             payment_hash: intent.core.payment_hash,
@@ -390,8 +399,8 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             new_balance_commitment_hash: intent.core.new_balance_commitment_hash,
             settlement_amount: intent.core.settlement_amount,
             payout_commitment_hash: intent.core.payout_commitment_hash
-        })
-        let old_state_commitment = ckb::hash_data_packed(NovaFiberCandidateStateV0 {
+        });
+        let old_state_commitment = ckb::hash_data_packed(new NovaFiberCandidateStateV0 {
             version: old_cell.version,
             candidate_id: old_cell.candidate_id,
             policy_hash: old_cell.policy_hash,
@@ -401,8 +410,8 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             status: old_cell.status,
             nonce: old_cell.nonce,
             expiry: old_cell.expiry
-        })
-        let new_state_commitment = ckb::hash_data_packed(NovaFiberCandidateStateV0 {
+        });
+        let new_state_commitment = ckb::hash_data_packed(new NovaFiberCandidateStateV0 {
             version: old_cell.version,
             candidate_id: old_cell.candidate_id,
             policy_hash: old_cell.policy_hash,
@@ -412,8 +421,8 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             status: STATUS_SETTLED,
             nonce: old_cell.nonce + 1,
             expiry: old_cell.expiry
-        })
-        let receipt_commitment = NovaFiberCandidateReceiptCommitmentV0 {
+        });
+        let receipt_commitment = new NovaFiberCandidateReceiptCommitmentV0 {
             action: OP_SETTLE_FIBER_CANDIDATE,
             candidate_id: old_cell.candidate_id,
             policy_hash: old_cell.policy_hash,
@@ -430,9 +439,9 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             new_nonce: old_cell.nonce + 1,
             intent_core_hash: intent_core_hash,
             payout_commitment_hash: intent.core.payout_commitment_hash
-        }
-        let materialized_receipt_hash = ckb::hash_data_packed(receipt_commitment)
-        let canonical_envelope_hash = ckb::hash_data_packed(NovaSealCanonicalEnvelopeV0 {
+        };
+        let materialized_receipt_hash = ckb::hash_data_packed(receipt_commitment);
+        let canonical_envelope_hash = ckb::hash_data_packed(new NovaSealCanonicalEnvelopeV0 {
             profile_id: old_cell.candidate_id,
             policy_hash: old_cell.policy_hash,
             action: OP_SETTLE_FIBER_CANDIDATE,
@@ -446,8 +455,8 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             authority_hash: old_cell.operator_authority_hash,
             profile_body_hash: intent_core_hash,
             payout_commitment_hash: intent.core.payout_commitment_hash
-        })
-        let new_cell = NovaFiberCandidateCellDataV0 {
+        });
+        let new_cell = new NovaFiberCandidateCellDataV0 {
             version: old_cell.version,
             candidate_id: old_cell.candidate_id,
             policy_hash: old_cell.policy_hash,
@@ -458,8 +467,8 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             latest_receipt_hash: materialized_receipt_hash,
             nonce: old_cell.nonce + 1,
             expiry: old_cell.expiry
-        }
-        let receipt = NovaFiberCandidateReceiptDataV0 {
+        };
+        let receipt = new NovaFiberCandidateReceiptDataV0 {
             action: OP_SETTLE_FIBER_CANDIDATE,
             candidate_id: old_cell.candidate_id,
             policy_hash: old_cell.policy_hash,
@@ -480,40 +489,40 @@ action nova_fiber_candidate_lifecycle(witness op: u8, witness old_cell: NovaFibe
             latest_receipt_hash: materialized_receipt_hash,
             signer_authority_hash: old_cell.operator_authority_hash,
             expiry: old_cell.expiry
-        }
+        };
 
-        require settlement_commitment_hash != Hash::zero()
-        require old_cell.version == FIBER_CANDIDATE_VERSION
-        require old_cell.status == STATUS_ACTIVE
-        require old_cell.candidate_id != Hash::zero()
-        require old_cell.policy_hash != Hash::zero()
-        require old_cell.operator_authority_hash != Hash::zero()
-        require old_cell.channel_id != Hash::zero()
-        require intent.core.action == OP_SETTLE_FIBER_CANDIDATE
-        require intent.core.candidate_id == old_cell.candidate_id
-        require intent.core.policy_hash == old_cell.policy_hash
-        require intent.core.operator_authority_hash == old_cell.operator_authority_hash
-        require intent.core.channel_id == old_cell.channel_id
-        require intent.core.route_commitment_hash != Hash::zero()
-        require intent.core.payment_hash != Hash::zero()
-        require intent.core.old_balance_commitment_hash == old_cell.balance_commitment_hash
-        require intent.core.new_balance_commitment_hash != old_cell.balance_commitment_hash
-        require intent.core.settlement_amount > 0
-        require intent.core.old_status == STATUS_ACTIVE
-        require intent.core.new_status == STATUS_SETTLED
-        require intent.core.old_nonce == old_cell.nonce
-        require intent.core.new_nonce == old_cell.nonce + 1
-        require intent.core.expiry == old_cell.expiry
-        require now <= old_cell.expiry
-        require intent.canonical_envelope_hash == canonical_envelope_hash
-        require intent.expected_receipt_hash == materialized_receipt_hash
-        require operator_sig.pubkey == old_cell.operator_authority_hash.0
-        require ckb::cell_data_size(source::group_input(0)) <= 512
-        require ckb::cell_data_blake2b_span(source::group_input(0), 0, ckb::cell_data_size(source::group_input(0))) == ckb::hash_data_packed(old_cell)
-        require ckb::cell_data_size(source::group_output(0)) <= 512
-        require ckb::cell_data_blake2b_span(source::group_output(0), 0, ckb::cell_data_size(source::group_output(0))) == ckb::hash_data_packed(new_cell)
-        require ckb::cell_data_size(source::output(1)) <= 512
-        require ckb::cell_data_blake2b_span(source::output(1), 0, ckb::cell_data_size(source::output(1))) == ckb::hash_data_packed(receipt)
+        require settlement_commitment_hash != Hash::zero();
+        require old_cell.version == FIBER_CANDIDATE_VERSION;
+        require old_cell.status == STATUS_ACTIVE;
+        require old_cell.candidate_id != Hash::zero();
+        require old_cell.policy_hash != Hash::zero();
+        require old_cell.operator_authority_hash != Hash::zero();
+        require old_cell.channel_id != Hash::zero();
+        require intent.core.action == OP_SETTLE_FIBER_CANDIDATE;
+        require intent.core.candidate_id == old_cell.candidate_id;
+        require intent.core.policy_hash == old_cell.policy_hash;
+        require intent.core.operator_authority_hash == old_cell.operator_authority_hash;
+        require intent.core.channel_id == old_cell.channel_id;
+        require intent.core.route_commitment_hash != Hash::zero();
+        require intent.core.payment_hash != Hash::zero();
+        require intent.core.old_balance_commitment_hash == old_cell.balance_commitment_hash;
+        require intent.core.new_balance_commitment_hash != old_cell.balance_commitment_hash;
+        require intent.core.settlement_amount > 0;
+        require intent.core.old_status == STATUS_ACTIVE;
+        require intent.core.new_status == STATUS_SETTLED;
+        require intent.core.old_nonce == old_cell.nonce;
+        require intent.core.new_nonce == old_cell.nonce + 1;
+        require intent.core.expiry == old_cell.expiry;
+        require now <= old_cell.expiry;
+        require intent.canonical_envelope_hash == canonical_envelope_hash;
+        require intent.expected_receipt_hash == materialized_receipt_hash;
+        require operator_sig.pubkey == old_cell.operator_authority_hash.0;
+        require ckb::cell_data_size(source::group_input(0)) <= 512;
+        require ckb::cell_data_blake2b_span(source::group_input(0), 0, ckb::cell_data_size(source::group_input(0))) == ckb::hash_data_packed(old_cell);
+        require ckb::cell_data_size(source::group_output(0)) <= 512;
+        require ckb::cell_data_blake2b_span(source::group_output(0), 0, ckb::cell_data_size(source::group_output(0))) == ckb::hash_data_packed(new_cell);
+        require ckb::cell_data_size(source::output(1)) <= 512;
+        require ckb::cell_data_blake2b_span(source::output(1), 0, ckb::cell_data_size(source::output(1))) == ckb::hash_data_packed(receipt);
 
         verifier::btc::bip340::require_signature(signed_intent_hash, operator_sig.pubkey, operator_sig.signature)
     }

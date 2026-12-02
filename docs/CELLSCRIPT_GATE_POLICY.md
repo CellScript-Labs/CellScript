@@ -426,6 +426,19 @@ still require `release`; `release-quick` remains a heavy compile-only preflight.
 
 ### Integration and release evidence
 
+NovaSeal is maintained in its own Git repository. The `dev`, `ci` and
+`backend` business corpus uses a sibling `../NovaSeal` checkout by default.
+Set `CELLSCRIPT_NOVASEAL_ROOT` to use a different location. With neither
+checkout available, these gates fetch the pinned sources into CellScript's
+ignored `target/` directory. `./scripts/checkout_novaseal.sh ../NovaSeal`
+creates a persistent sibling checkout at the same revision.
+
+The NovaSeal-specific certification and release evidence tools retain their
+recorded relative paths. In a disposable CellScript integration workspace, run
+`./scripts/checkout_novaseal.sh proposals/novaseal` before running `release`
+or `release-quick`. The release gate prepares that independent clone on
+GitHub Actions.
+
 The 0.32 dev, backend and CI paths also rebuild the pinned fixed byte-context
 child twice with Rust 1.97.1 and `riscv64imac-unknown-none-elf`. Runtime tests
 compare the fresh ELF with its source/lock-bound fixture and require scheduler

@@ -3,9 +3,13 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
+#[path = "../crates/cellscript-tools/src/novaseal_checkout.rs"]
+mod novaseal_checkout;
+
 #[test]
 fn certification_unit_resources_match_current_proposal_inputs() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let novaseal = novaseal_checkout::root(repository);
     let resources = repository.join("crates/cellscript-novaseal-certification/tests/resources");
     let index: serde_json::Value = serde_json::from_slice(&std::fs::read(resources.join("resource_index.json")).unwrap()).unwrap();
     assert_eq!(index["schema"], "cellscript-novaseal-unit-resources-v1");
@@ -15,12 +19,12 @@ fn certification_unit_resources_match_current_proposal_inputs() {
         let relative = row["path"].as_str().unwrap();
         let path = Path::new(relative);
         assert!(path.components().all(|part| matches!(part, Component::Normal(_))));
-        assert!(path.starts_with("proposals/novaseal"));
+        let proposal_relative = relative.strip_prefix(novaseal_checkout::EVIDENCE_PREFIX).unwrap();
         assert!(previous.is_none_or(|before| before < relative), "resource paths must be sorted and unique");
         previous = Some(relative);
         expected.insert(path.to_path_buf());
         let packaged = std::fs::read(resources.join(path)).unwrap();
-        let checkout = std::fs::read(repository.join(path)).unwrap();
+        let checkout = std::fs::read(novaseal.join(proposal_relative)).unwrap();
         assert_eq!(packaged, checkout, "unit resource differs from current proposal input: {relative}");
         assert_eq!(row["bytes"].as_u64(), Some(packaged.len() as u64), "{relative}");
         assert_eq!(row["sha256"].as_str(), Some(hex::encode(Sha256::digest(&packaged)).as_str()), "{relative}");

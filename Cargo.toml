@@ -13,6 +13,7 @@ members = [
 exclude = [
     "contracts/registry-type-script",
     "services/registry-verifier",
+    # A disposable release workspace can place an independent NovaSeal checkout here.
     "proposals/novaseal/agreement-profile-v0/harness/ckb_vm",
     "proposals/novaseal/v0-mvp-skeleton/harness/ckb_vm",
     "proposals/novaseal/v0-mvp-skeleton/verifier/novaseal_btc_verifier",

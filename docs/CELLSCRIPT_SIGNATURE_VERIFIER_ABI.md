@@ -53,7 +53,7 @@ Exit code `0` accepts. Any non-zero child exit, pipe/spawn/write/close/wait
 failure, malformed fixed-width value, or dependency mismatch rejects the
 parent script with a stable runtime error.
 
-The compatible verifier package in `proposals/novaseal/v0-mvp-skeleton` pins
+The [NovaSeal verifier package](https://github.com/CellScript-Labs/NovaSeal/tree/codex/0.36-authoring-v12/v0-mvp-skeleton) pins
 `verifier_id = "btc.bip340.v0"` and
 `ipc_abi = "cellscript-btc-bip340-ipc-v0"`. That package is deployment evidence,
 not an ambient standard-library implementation.

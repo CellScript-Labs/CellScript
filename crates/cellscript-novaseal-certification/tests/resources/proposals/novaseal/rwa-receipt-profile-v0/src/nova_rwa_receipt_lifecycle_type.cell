@@ -7,16 +7,16 @@ module novaseal::rwa_receipt_lifecycle_type::v0;
 // nova_rwa_receipt_type.cell; this file is the live stateful acceptance surface
 // that checks actual transaction output data hashes for receipt cells/events.
 
-const RWA_RECEIPT_VERSION: u16 = 0
-const U64_MAX: u64 = 18446744073709551615
+const RWA_RECEIPT_VERSION: u16 = 0;
+const U64_MAX: u64 = 18446744073709551615;
 
-const OP_MATERIALIZE: u8 = 0
-const OP_CLAIM: u8 = 1
-const OP_SETTLE: u8 = 2
+const OP_MATERIALIZE: u8 = 0;
+const OP_CLAIM: u8 = 1;
+const OP_SETTLE: u8 = 2;
 
-const STATUS_MATERIALIZED: u8 = 1
-const STATUS_CLAIMED: u8 = 2
-const STATUS_SETTLED: u8 = 3
+const STATUS_MATERIALIZED: u8 = 1;
+const STATUS_CLAIMED: u8 = 2;
+const STATUS_SETTLED: u8 = 3;
 
 struct SignaturePayload {
     pubkey: [u8; 32],
@@ -133,14 +133,19 @@ struct NovaRwaReceiptEventV0 {
     expiry: u64,
 }
 
-action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaReceiptCellV0, witness intent: NovaRwaReceiptSignedIntentV0, witness signer_sig: SignaturePayload, witness cosigner_sig: SignaturePayload) -> u64 {
-    verification
-    let now = env::current_timepoint()
-    let intent_core_hash = ckb::hash_data_packed(intent.core)
-    let signed_intent_hash = ckb::hash_data_packed(intent)
+action nova_rwa_receipt_lifecycle(
+    witness op: u8,
+    witness old_cell: NovaRwaReceiptCellV0,
+    witness intent: NovaRwaReceiptSignedIntentV0,
+    witness signer_sig: SignaturePayload,
+    witness cosigner_sig: SignaturePayload,
+) -> u64 {
+    let now = ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number);
+    let intent_core_hash = ckb::hash_data_packed(intent.core);
+    let signed_intent_hash = ckb::hash_data_packed(intent);
 
     if (op == OP_MATERIALIZE) {
-        let new_state_commitment = ckb::hash_data_packed(NovaRwaReceiptStateCommitmentV0 {
+        let new_state_commitment = ckb::hash_data_packed(new NovaRwaReceiptStateCommitmentV0 {
             version: RWA_RECEIPT_VERSION,
             receipt_id: intent.core.receipt_id,
             registry_hash: intent.core.registry_hash,
@@ -152,8 +157,8 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
             status: STATUS_MATERIALIZED,
             nonce: 0,
             expiry: intent.core.expiry
-        })
-        let event_commitment = NovaRwaReceiptEventCommitmentV0 {
+        });
+        let event_commitment = new NovaRwaReceiptEventCommitmentV0 {
             action: OP_MATERIALIZE,
             receipt_id: intent.core.receipt_id,
             registry_hash: intent.core.registry_hash,
@@ -169,9 +174,9 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
             new_nonce: 0,
             intent_core_hash: intent_core_hash,
             payout_commitment_hash: intent.core.payout_commitment_hash
-        }
-        let materialized_receipt_hash = ckb::hash_data_packed(event_commitment)
-        let new_cell = NovaRwaReceiptCellV0 {
+        };
+        let materialized_receipt_hash = ckb::hash_data_packed(event_commitment);
+        let new_cell = new NovaRwaReceiptCellV0 {
             version: RWA_RECEIPT_VERSION,
             receipt_id: intent.core.receipt_id,
             registry_hash: intent.core.registry_hash,
@@ -184,8 +189,8 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
             latest_receipt_hash: materialized_receipt_hash,
             nonce: 0,
             expiry: intent.core.expiry
-        }
-        let canonical_envelope_hash = ckb::hash_data_packed(NovaSealCanonicalEnvelopeV0 {
+        };
+        let canonical_envelope_hash = ckb::hash_data_packed(new NovaSealCanonicalEnvelopeV0 {
             profile_id: intent.core.receipt_id,
             policy_hash: intent.core.registry_hash,
             action: OP_MATERIALIZE,
@@ -199,8 +204,8 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
             authority_hash: intent.core.issuer_authority_hash,
             profile_body_hash: intent_core_hash,
             payout_commitment_hash: intent.core.payout_commitment_hash
-        })
-        let event = NovaRwaReceiptEventV0 {
+        });
+        let event = new NovaRwaReceiptEventV0 {
             action: OP_MATERIALIZE,
             receipt_id: intent.core.receipt_id,
             registry_hash: intent.core.registry_hash,
@@ -219,39 +224,39 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
             latest_receipt_hash: materialized_receipt_hash,
             signer_authority_hash: intent.core.issuer_authority_hash,
             expiry: intent.core.expiry
-        }
+        };
 
-        require intent.core.action == OP_MATERIALIZE
-        require intent.core.receipt_id != Hash::zero()
-        require intent.core.registry_hash != Hash::zero()
-        require intent.core.asset_commitment_hash != Hash::zero()
-        require intent.core.document_hash != Hash::zero()
-        require intent.core.issuer_authority_hash != Hash::zero()
-        require intent.core.holder_authority_hash != Hash::zero()
-        require intent.core.old_status == 0
-        require intent.core.new_status == STATUS_MATERIALIZED
-        require intent.core.old_amount == 0
-        require intent.core.settlement_amount > 0
-        require intent.core.old_nonce == 0
-        require intent.core.new_nonce == 0
-        require now <= intent.core.expiry
-        require intent.canonical_envelope_hash == canonical_envelope_hash
-        require intent.expected_receipt_hash == materialized_receipt_hash
+        require intent.core.action == OP_MATERIALIZE;
+        require intent.core.receipt_id != Hash::zero();
+        require intent.core.registry_hash != Hash::zero();
+        require intent.core.asset_commitment_hash != Hash::zero();
+        require intent.core.document_hash != Hash::zero();
+        require intent.core.issuer_authority_hash != Hash::zero();
+        require intent.core.holder_authority_hash != Hash::zero();
+        require intent.core.old_status == 0;
+        require intent.core.new_status == STATUS_MATERIALIZED;
+        require intent.core.old_amount == 0;
+        require intent.core.settlement_amount > 0;
+        require intent.core.old_nonce == 0;
+        require intent.core.new_nonce == 0;
+        require now <= intent.core.expiry;
+        require intent.canonical_envelope_hash == canonical_envelope_hash;
+        require intent.expected_receipt_hash == materialized_receipt_hash;
         // new_cell is locally derived from the checked intent core; output binding below checks the actual cell bytes.
-        require signer_sig.pubkey == intent.core.issuer_authority_hash.0
-        require intent.expected_cell_data_hash != Hash::zero()
-        require intent.expected_event_data_hash != Hash::zero()
-        require intent.expected_cell_data_hash == ckb::hash_data_packed(new_cell)
-        require intent.expected_event_data_hash == ckb::hash_data_packed(event)
-        require ckb::cell_data_size(source::group_output(0)) <= 512
-        require ckb::cell_data_blake2b_span(source::group_output(0), 0, ckb::cell_data_size(source::group_output(0))) == intent.expected_cell_data_hash
-        require ckb::cell_data_size(source::output(1)) <= 512
-        require ckb::cell_data_blake2b_span(source::output(1), 0, ckb::cell_data_size(source::output(1))) == intent.expected_event_data_hash
+        require signer_sig.pubkey == intent.core.issuer_authority_hash.0;
+        require intent.expected_cell_data_hash != Hash::zero();
+        require intent.expected_event_data_hash != Hash::zero();
+        require intent.expected_cell_data_hash == ckb::hash_data_packed(new_cell);
+        require intent.expected_event_data_hash == ckb::hash_data_packed(event);
+        require ckb::cell_data_size(source::group_output(0)) <= 512;
+        require ckb::cell_data_blake2b_span(source::group_output(0), 0, ckb::cell_data_size(source::group_output(0))) == intent.expected_cell_data_hash;
+        require ckb::cell_data_size(source::output(1)) <= 512;
+        require ckb::cell_data_blake2b_span(source::output(1), 0, ckb::cell_data_size(source::output(1))) == intent.expected_event_data_hash;
 
         verifier::btc::bip340::require_signature(signed_intent_hash, signer_sig.pubkey, signer_sig.signature)
     } else {
-        require old_cell.nonce < U64_MAX
-        let old_state_commitment = ckb::hash_data_packed(NovaRwaReceiptStateCommitmentV0 {
+        require old_cell.nonce < U64_MAX;
+        let old_state_commitment = ckb::hash_data_packed(new NovaRwaReceiptStateCommitmentV0 {
             version: old_cell.version,
             receipt_id: old_cell.receipt_id,
             registry_hash: old_cell.registry_hash,
@@ -263,10 +268,10 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
             status: old_cell.status,
             nonce: old_cell.nonce,
             expiry: old_cell.expiry
-        })
+        });
 
         if (op == OP_CLAIM) {
-            let new_state_commitment = ckb::hash_data_packed(NovaRwaReceiptStateCommitmentV0 {
+            let new_state_commitment = ckb::hash_data_packed(new NovaRwaReceiptStateCommitmentV0 {
                 version: old_cell.version,
                 receipt_id: old_cell.receipt_id,
                 registry_hash: old_cell.registry_hash,
@@ -278,8 +283,8 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
                 status: STATUS_CLAIMED,
                 nonce: old_cell.nonce + 1,
                 expiry: old_cell.expiry
-            })
-            let event_commitment = NovaRwaReceiptEventCommitmentV0 {
+            });
+            let event_commitment = new NovaRwaReceiptEventCommitmentV0 {
                 action: OP_CLAIM,
                 receipt_id: old_cell.receipt_id,
                 registry_hash: old_cell.registry_hash,
@@ -295,9 +300,9 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
                 new_nonce: old_cell.nonce + 1,
                 intent_core_hash: intent_core_hash,
                 payout_commitment_hash: intent.core.payout_commitment_hash
-            }
-            let materialized_receipt_hash = ckb::hash_data_packed(event_commitment)
-            let new_cell = NovaRwaReceiptCellV0 {
+            };
+            let materialized_receipt_hash = ckb::hash_data_packed(event_commitment);
+            let new_cell = new NovaRwaReceiptCellV0 {
                 version: old_cell.version,
                 receipt_id: old_cell.receipt_id,
                 registry_hash: old_cell.registry_hash,
@@ -310,8 +315,8 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
                 latest_receipt_hash: materialized_receipt_hash,
                 nonce: old_cell.nonce + 1,
                 expiry: old_cell.expiry
-            }
-            let canonical_envelope_hash = ckb::hash_data_packed(NovaSealCanonicalEnvelopeV0 {
+            };
+            let canonical_envelope_hash = ckb::hash_data_packed(new NovaSealCanonicalEnvelopeV0 {
                 profile_id: old_cell.receipt_id,
                 policy_hash: old_cell.registry_hash,
                 action: OP_CLAIM,
@@ -325,8 +330,8 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
                 authority_hash: old_cell.holder_authority_hash,
                 profile_body_hash: intent_core_hash,
                 payout_commitment_hash: intent.core.payout_commitment_hash
-            })
-            let event = NovaRwaReceiptEventV0 {
+            });
+            let event = new NovaRwaReceiptEventV0 {
                 action: OP_CLAIM,
                 receipt_id: old_cell.receipt_id,
                 registry_hash: old_cell.registry_hash,
@@ -345,45 +350,45 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
                 latest_receipt_hash: materialized_receipt_hash,
                 signer_authority_hash: old_cell.holder_authority_hash,
                 expiry: old_cell.expiry
-            }
+            };
 
-            require old_cell.version == RWA_RECEIPT_VERSION
-            require old_cell.status == STATUS_MATERIALIZED
-            require old_cell.amount > 0
-            require now <= old_cell.expiry
-            require intent.core.action == OP_CLAIM
-            require intent.core.receipt_id == old_cell.receipt_id
-            require intent.core.registry_hash == old_cell.registry_hash
-            require intent.core.asset_commitment_hash == old_cell.asset_commitment_hash
-            require intent.core.document_hash == old_cell.document_hash
-            require intent.core.issuer_authority_hash == old_cell.issuer_authority_hash
-            require intent.core.holder_authority_hash == old_cell.holder_authority_hash
-            require intent.core.old_status == STATUS_MATERIALIZED
-            require intent.core.new_status == STATUS_CLAIMED
-            require intent.core.old_amount == old_cell.amount
-            require intent.core.settlement_amount == old_cell.amount
-            require intent.core.old_nonce == old_cell.nonce
-            require intent.core.new_nonce == old_cell.nonce + 1
-            require intent.core.expiry == old_cell.expiry
-            require intent.canonical_envelope_hash == canonical_envelope_hash
-            require intent.expected_receipt_hash == materialized_receipt_hash
+            require old_cell.version == RWA_RECEIPT_VERSION;
+            require old_cell.status == STATUS_MATERIALIZED;
+            require old_cell.amount > 0;
+            require now <= old_cell.expiry;
+            require intent.core.action == OP_CLAIM;
+            require intent.core.receipt_id == old_cell.receipt_id;
+            require intent.core.registry_hash == old_cell.registry_hash;
+            require intent.core.asset_commitment_hash == old_cell.asset_commitment_hash;
+            require intent.core.document_hash == old_cell.document_hash;
+            require intent.core.issuer_authority_hash == old_cell.issuer_authority_hash;
+            require intent.core.holder_authority_hash == old_cell.holder_authority_hash;
+            require intent.core.old_status == STATUS_MATERIALIZED;
+            require intent.core.new_status == STATUS_CLAIMED;
+            require intent.core.old_amount == old_cell.amount;
+            require intent.core.settlement_amount == old_cell.amount;
+            require intent.core.old_nonce == old_cell.nonce;
+            require intent.core.new_nonce == old_cell.nonce + 1;
+            require intent.core.expiry == old_cell.expiry;
+            require intent.canonical_envelope_hash == canonical_envelope_hash;
+            require intent.expected_receipt_hash == materialized_receipt_hash;
             // new_cell is locally derived from the checked old cell and intent core; output binding below checks the actual cell bytes.
-            require signer_sig.pubkey == old_cell.holder_authority_hash.0
-            require ckb::cell_data_size(source::group_input(0)) <= 512
-            require ckb::cell_data_blake2b_span(source::group_input(0), 0, ckb::cell_data_size(source::group_input(0))) == ckb::hash_data_packed(old_cell)
-            require intent.expected_cell_data_hash != Hash::zero()
-            require intent.expected_event_data_hash != Hash::zero()
-            require intent.expected_cell_data_hash == ckb::hash_data_packed(new_cell)
-            require intent.expected_event_data_hash == ckb::hash_data_packed(event)
-            require ckb::cell_data_size(source::group_output(0)) <= 512
-            require ckb::cell_data_blake2b_span(source::group_output(0), 0, ckb::cell_data_size(source::group_output(0))) == intent.expected_cell_data_hash
-            require ckb::cell_data_size(source::output(1)) <= 512
-            require ckb::cell_data_blake2b_span(source::output(1), 0, ckb::cell_data_size(source::output(1))) == intent.expected_event_data_hash
+            require signer_sig.pubkey == old_cell.holder_authority_hash.0;
+            require ckb::cell_data_size(source::group_input(0)) <= 512;
+            require ckb::cell_data_blake2b_span(source::group_input(0), 0, ckb::cell_data_size(source::group_input(0))) == ckb::hash_data_packed(old_cell);
+            require intent.expected_cell_data_hash != Hash::zero();
+            require intent.expected_event_data_hash != Hash::zero();
+            require intent.expected_cell_data_hash == ckb::hash_data_packed(new_cell);
+            require intent.expected_event_data_hash == ckb::hash_data_packed(event);
+            require ckb::cell_data_size(source::group_output(0)) <= 512;
+            require ckb::cell_data_blake2b_span(source::group_output(0), 0, ckb::cell_data_size(source::group_output(0))) == intent.expected_cell_data_hash;
+            require ckb::cell_data_size(source::output(1)) <= 512;
+            require ckb::cell_data_blake2b_span(source::output(1), 0, ckb::cell_data_size(source::output(1))) == intent.expected_event_data_hash;
 
             verifier::btc::bip340::require_signature(signed_intent_hash, signer_sig.pubkey, signer_sig.signature)
         } else {
-            require op == OP_SETTLE
-            let event_commitment = NovaRwaReceiptEventCommitmentV0 {
+            require op == OP_SETTLE;
+            let event_commitment = new NovaRwaReceiptEventCommitmentV0 {
                 action: OP_SETTLE,
                 receipt_id: old_cell.receipt_id,
                 registry_hash: old_cell.registry_hash,
@@ -399,9 +404,9 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
                 new_nonce: old_cell.nonce + 1,
                 intent_core_hash: intent_core_hash,
                 payout_commitment_hash: intent.core.payout_commitment_hash
-            }
-            let materialized_receipt_hash = ckb::hash_data_packed(event_commitment)
-            let canonical_envelope_hash = ckb::hash_data_packed(NovaSealCanonicalEnvelopeV0 {
+            };
+            let materialized_receipt_hash = ckb::hash_data_packed(event_commitment);
+            let canonical_envelope_hash = ckb::hash_data_packed(new NovaSealCanonicalEnvelopeV0 {
                 profile_id: old_cell.receipt_id,
                 policy_hash: old_cell.registry_hash,
                 action: OP_SETTLE,
@@ -415,8 +420,8 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
                 authority_hash: old_cell.issuer_authority_hash,
                 profile_body_hash: intent_core_hash,
                 payout_commitment_hash: intent.core.payout_commitment_hash
-            })
-            let event = NovaRwaReceiptEventV0 {
+            });
+            let event = new NovaRwaReceiptEventV0 {
                 action: OP_SETTLE,
                 receipt_id: old_cell.receipt_id,
                 registry_hash: old_cell.registry_hash,
@@ -435,39 +440,39 @@ action nova_rwa_receipt_lifecycle(witness op: u8, witness old_cell: NovaRwaRecei
                 latest_receipt_hash: materialized_receipt_hash,
                 signer_authority_hash: old_cell.issuer_authority_hash,
                 expiry: old_cell.expiry
-            }
+            };
 
-            require old_cell.version == RWA_RECEIPT_VERSION
-            require old_cell.status == STATUS_CLAIMED
-            require old_cell.amount > 0
-            require now <= old_cell.expiry
-            require intent.core.action == OP_SETTLE
-            require intent.core.receipt_id == old_cell.receipt_id
-            require intent.core.registry_hash == old_cell.registry_hash
-            require intent.core.asset_commitment_hash == old_cell.asset_commitment_hash
-            require intent.core.document_hash == old_cell.document_hash
-            require intent.core.issuer_authority_hash == old_cell.issuer_authority_hash
-            require intent.core.holder_authority_hash == old_cell.holder_authority_hash
-            require intent.core.old_status == STATUS_CLAIMED
-            require intent.core.new_status == STATUS_SETTLED
-            require intent.core.old_amount == old_cell.amount
-            require intent.core.settlement_amount == old_cell.amount
-            require intent.core.old_nonce == old_cell.nonce
-            require intent.core.new_nonce == old_cell.nonce + 1
-            require intent.core.expiry == old_cell.expiry
-            require intent.canonical_envelope_hash == canonical_envelope_hash
-            require intent.expected_receipt_hash == materialized_receipt_hash
-            require signer_sig.pubkey == old_cell.issuer_authority_hash.0
-            require cosigner_sig.pubkey == old_cell.holder_authority_hash.0
-            require ckb::cell_data_size(source::group_input(0)) <= 512
-            require ckb::cell_data_blake2b_span(source::group_input(0), 0, ckb::cell_data_size(source::group_input(0))) == ckb::hash_data_packed(old_cell)
-            require intent.expected_cell_data_hash == Hash::zero()
-            require intent.expected_event_data_hash != Hash::zero()
-            require intent.expected_event_data_hash == ckb::hash_data_packed(event)
-            require ckb::cell_data_size(source::output(0)) <= 512
-            require ckb::cell_data_blake2b_span(source::output(0), 0, ckb::cell_data_size(source::output(0))) == intent.expected_event_data_hash
+            require old_cell.version == RWA_RECEIPT_VERSION;
+            require old_cell.status == STATUS_CLAIMED;
+            require old_cell.amount > 0;
+            require now <= old_cell.expiry;
+            require intent.core.action == OP_SETTLE;
+            require intent.core.receipt_id == old_cell.receipt_id;
+            require intent.core.registry_hash == old_cell.registry_hash;
+            require intent.core.asset_commitment_hash == old_cell.asset_commitment_hash;
+            require intent.core.document_hash == old_cell.document_hash;
+            require intent.core.issuer_authority_hash == old_cell.issuer_authority_hash;
+            require intent.core.holder_authority_hash == old_cell.holder_authority_hash;
+            require intent.core.old_status == STATUS_CLAIMED;
+            require intent.core.new_status == STATUS_SETTLED;
+            require intent.core.old_amount == old_cell.amount;
+            require intent.core.settlement_amount == old_cell.amount;
+            require intent.core.old_nonce == old_cell.nonce;
+            require intent.core.new_nonce == old_cell.nonce + 1;
+            require intent.core.expiry == old_cell.expiry;
+            require intent.canonical_envelope_hash == canonical_envelope_hash;
+            require intent.expected_receipt_hash == materialized_receipt_hash;
+            require signer_sig.pubkey == old_cell.issuer_authority_hash.0;
+            require cosigner_sig.pubkey == old_cell.holder_authority_hash.0;
+            require ckb::cell_data_size(source::group_input(0)) <= 512;
+            require ckb::cell_data_blake2b_span(source::group_input(0), 0, ckb::cell_data_size(source::group_input(0))) == ckb::hash_data_packed(old_cell);
+            require intent.expected_cell_data_hash == Hash::zero();
+            require intent.expected_event_data_hash != Hash::zero();
+            require intent.expected_event_data_hash == ckb::hash_data_packed(event);
+            require ckb::cell_data_size(source::output(0)) <= 512;
+            require ckb::cell_data_blake2b_span(source::output(0), 0, ckb::cell_data_size(source::output(0))) == intent.expected_event_data_hash;
 
-            verifier::btc::bip340::require_signature(signed_intent_hash, signer_sig.pubkey, signer_sig.signature)
+            verifier::btc::bip340::require_signature(signed_intent_hash, signer_sig.pubkey, signer_sig.signature);
             verifier::btc::bip340::require_signature(signed_intent_hash, cosigner_sig.pubkey, cosigner_sig.signature)
         }
     }
