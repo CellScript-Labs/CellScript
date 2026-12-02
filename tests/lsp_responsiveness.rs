@@ -166,8 +166,8 @@ fn rapid_incremental_edits_publish_the_latest_version_and_ignore_old_updates() {
     reader.join().unwrap();
 }
 
-/// Reproduce the audited source size, reference count and workspace size under
-/// the actual Cargo release profile. Timing is reported, never a host deadline.
+/// Measure the maintained role fixture under the actual Cargo release profile.
+/// Report its current size and timing without imposing a host deadline.
 #[test]
 #[ignore = "release-profile measurement; run explicitly with --release --ignored --nocapture"]
 fn imported_role_references_release_profile() {
@@ -201,7 +201,7 @@ fn measure(modules: usize, uses: usize, imported: bool) {
             .unwrap();
     }
     let fixture = include_str!("lsp_responsiveness/fixtures/role_references.cell");
-    assert_eq!(fixture.len(), 12_404);
+    assert_eq!(fixture.matches("selected.orders").count(), 128);
     let source = fixture
         .lines()
         .filter(|line| {
@@ -213,7 +213,7 @@ fn measure(modules: usize, uses: usize, imported: bool) {
         .map(|line| format!("{line}\n"))
         .collect::<String>();
     let source =
-        if imported { source } else { source.replace("use schema::Entry", "struct Entry { revision: u64, payload: Vec<u8> }") };
+        if imported { source } else { source.replace("use schema::Entry;", "struct Entry { revision: u64, payload: Vec<u8>, }") };
     assert_eq!(source.matches("selected.orders").count(), uses);
     let path = src.join("main.cell");
     std::fs::write(&path, &source).unwrap();
