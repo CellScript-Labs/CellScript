@@ -77,7 +77,8 @@ private fn output_change(index: u64, owner: Hash) -> bool {
     return true;
 }
 
-private fn input_escrow(index: u64, amount: u128, order: Hash, controller: Hash, asset: Hash) -> bool {
+#[named_args]
+private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::input(index);
     if (ckb::cell_data_size(cell) != 112) {
         return false;
@@ -101,7 +102,8 @@ private fn input_escrow(index: u64, amount: u128, order: Hash, controller: Hash,
     return true;
 }
 
-private fn output_escrow(index: u64, amount: u128, order: Hash, controller: Hash, asset: Hash) -> bool {
+#[named_args]
+private fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if (ckb::cell_data_size(cell) != 112) {
         return false;
@@ -200,7 +202,13 @@ private fn check_partial_successor(input_index: u64, output_index: u64, order: A
     }
     let escrow_in = input_index + 1;
     let escrow_out = output_index + 1;
-    if !output_escrow(escrow_out, remaining, order.identity, order.controller, order.sold_asset) {
+    if !output_escrow(
+        index: escrow_out,
+        order: order.identity,
+        controller: order.controller,
+        asset: order.sold_asset,
+        amount: remaining,
+    ) {
         return false;
     }
     return ckb::cell_capacity(source::input(escrow_in)) == ckb::cell_capacity(source::output(escrow_out));
@@ -235,7 +243,7 @@ total: u128, filled: u128, entitlement: u128,) -> bool {
         return false;
     }
     let provided = ckb::input::<AssetData>(2).data.amount;
-    if (provided < total) || !output_escrow(1, total, order, controller, sold_asset) {
+    if (provided < total) || !output_escrow(index: 1, order: order, controller: controller, asset: sold_asset, amount: total) {
         return false;
     }
     if !output_asset(2, sold_asset, maker, provided - total) {
@@ -427,7 +435,7 @@ private fn check_order(mode: u64, ib: u64, ob: u64, sold: u128, paid: u128, take
     let identity_args = ckb::cell_type_args32(before);
     ckb::require_cell_type_args32(before, identity_args);
     let remaining = total - filled;
-    if !input_escrow(ib + 1, remaining, order, controller, sold_asset) {
+    if !input_escrow(index: ib + 1, order: order, controller: controller, asset: sold_asset, amount: remaining) {
         return false;
     }
     let predecessor_index = ckb::input_out_point_index(before) as u64;

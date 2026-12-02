@@ -168,6 +168,7 @@ public fn credited_amount(order: Hash) -> u128 {
     return total;
 }
 
+#[named_args]
 private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::input(index);
     if ckb::cell_data_size(cell) != 112 {
@@ -192,6 +193,7 @@ private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, 
     return true;
 }
 
+#[named_args]
 private fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if ckb::cell_data_size(cell) != 112 {
@@ -249,7 +251,7 @@ private fn participant(index: u64, order: Hash) -> bool {
     if (mul_div_ceil(total, numerator, denominator) > MAX_AMOUNT) {
         return false;
     }
-    if !input_escrow(index + 1, order, controller, asset, total - filled) {
+    if !input_escrow(index: index + 1, order: order, controller: controller, asset: asset, amount: total - filled) {
         return false;
     }
     let old_index = ckb::input_out_point_index(before) as u64;
@@ -288,7 +290,7 @@ private fn participant(index: u64, order: Hash) -> bool {
                 if (ckb::cell_capacity(before) != ckb::cell_capacity(after)) {
                     return false;
                 }
-                if !output_escrow(i + 1, order, controller, asset, total - next_filled) {
+                if !output_escrow(index: i + 1, order: order, controller: controller, asset: asset, amount: total - next_filled) {
                     return false;
                 }
                 if (ckb::cell_capacity(source::input(index + 1)) != ckb::cell_capacity(source::output(i + 1))) {

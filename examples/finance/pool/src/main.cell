@@ -537,11 +537,9 @@ next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash) -> bool {
     };
     let a_to_b = (mode == SWAP_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_OUTPUT_A_FOR_B);
     let exact_input = wallet_swap || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_B_FOR_A);
-    let swap = if a_to_b {
-        verify_swap_leg(side_a, side_b, exact_input, fee).result
-    } else {
-        verify_swap_leg(side_b, side_a, exact_input, fee).result
-    };
+    let sold = if a_to_b { side_a } else { side_b };
+    let bought = if a_to_b { side_b } else { side_a };
+    let swap = verify_swap_leg(sold, bought, exact_input, fee).result;
     return match swap {
         SwapResult::Rejected => false,
         SwapResult::Accepted(quote) => {

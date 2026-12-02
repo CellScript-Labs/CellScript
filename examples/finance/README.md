@@ -16,9 +16,15 @@ that result between helpers. The output balance check compares both reserves
 and the LP supply carried from the prior record.
 
 The pool's exact-input and exact-output quote calls label both reserves in
-declaration order. The order example uses `..` when binding only the fields
-needed to check a successor. The settlement and route examples use
-short-circuit `or` blocks to check capacity bounds before subtracting.
+declaration order. Order and Allocation use the same labels for escrow
+helpers: `index`, `order`, `controller`, `asset`, and `amount`. Settlement
+labels the Pool and Order peers and their controllers. Route labels the pool
+identity, controller and both assets on each leg. Settlement and Route use
+distinct named input coordinates for their intent and authorizer. They check
+capacity bounds with short-circuit `or` blocks before subtracting. Route's
+asset scans return the out-of-range amount immediately, while Settlement sums
+the result from its individual asset readers. The order example uses `..`
+when binding only the fields needed to check a successor.
 
 The example audit also identified the pool's `read_wallet_asset` and
 `read_shares` Boolean-plus-amount results as candidates for the same variant
@@ -325,6 +331,16 @@ referencing one global output contributes to the same aggregate; total credited
 units cannot exceed that output's actual amount. Each order's total credited
 units must cover its positive cumulative entitlement increment. Overpayment is
 a donation and cannot alter later entitlement.
+
+[`valid_rows`](allocation/src/main.cell) reads the amount from
+`ckb::output::<AssetData>(output_index).data.amount` and sums every credit with
+that `output_index` before comparing the sum with the physical output. The
+[finance allocation fixture](../../tests/finance_allocations.rs) executes a
+shared payment with two orders and separately exercises aggregate underpayment.
+The generic `replace` syntax lists its data, Lock, Type Script and capacity
+treatments in the [authoring grammar](../../docs/CELLSCRIPT_AUTHORING_GRAMMAR.md#ordinary-successor-relations).
+The [successor fixture](../../tests/authoring_replace.rs) executes the
+`data = same except { ... };` and `lock = same;` form in CKB-VM.
 
 Mode 6 keeps the existing seven order witness parameters. Input roles are
 state/escrow/empty allocator funding at `input_base +0/+1/+2`; output roles are

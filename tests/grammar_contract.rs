@@ -657,6 +657,38 @@ action verify(witness enabled: bool, witness carried: u64, witness changed: u64)
 }
 
 #[test]
+fn record_selected_by_if_projects_both_wide_fields_in_vm() {
+    let source = r#"module records;
+struct Quote { amount: u128, minimum: u128, }
+action verify(witness choose_first: bool, witness amount: u128) -> u64 {
+    let first = new Quote { amount: 18446744073709551627, minimum: 11, };
+    let second = new Quote { amount, minimum: 18446744073709551625, };
+    let selected = if choose_first { first } else { second };
+    if selected.amount >= selected.minimum { return 0; }
+    return 9;
+}
+"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let result =
+            compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
+        result.validate().unwrap();
+        let features = &result.metadata.runtime.fail_closed_runtime_features;
+        assert!(features.is_empty(), "{features:?}");
+        let action = &result.metadata.actions[0];
+        for (choose_first, amount, exit) in [(true, 11, 0), (false, 11, 9), (false, (1 << 64) + 11, 0)] {
+            use cellscript::EntryWitnessArg::{Bool, U128};
+            let payload = action.entry_witness_args(&[Bool(choose_first), U128(amount)]).unwrap();
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            fixture.current_type_script_input_indices = vec![0];
+            fixture.witnesses =
+                vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+            let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(execution.exit_code, exit, "{choose_first}/{amount}: {execution:?}");
+        }
+    }
+}
+
+#[test]
 fn record_update_reads_only_the_validated_cell_data_layout() {
     let source = r#"module records;
 struct Pair { left: u64, right: u64, }

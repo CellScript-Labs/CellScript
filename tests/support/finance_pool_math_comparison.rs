@@ -65,12 +65,8 @@ fn relation_variant(programs: &Programs) -> (Program, Value) {
             "private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64, quotient: u128, remainder: u128)",
         ),
         (
-            "verify_swap_leg(side_a, side_b, exact_input, fee)",
-            "verify_swap_leg(side_a, side_b, exact_input, fee, quotient, remainder)",
-        ),
-        (
-            "verify_swap_leg(side_b, side_a, exact_input, fee)",
-            "verify_swap_leg(side_b, side_a, exact_input, fee, quotient, remainder)",
+            "verify_swap_leg(sold, bought, exact_input, fee)",
+            "verify_swap_leg(sold, bought, exact_input, fee, quotient, remainder)",
         ),
         (
             "quote_exact_input(reserve_in: sold.reserve_before, reserve_out: bought.reserve_before, amount_in: amount_in, fee: fee,)",

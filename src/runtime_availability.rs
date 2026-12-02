@@ -1467,6 +1467,8 @@ fn metadata_fixed_aggregate_part_available(
     type_layouts: &MetadataTypeLayouts,
 ) -> bool {
     match operand {
+        // Fixed aggregates store wide integer literals as sixteen little-endian bytes.
+        ir::IrOperand::Const(ir::IrConst::U128(_)) => true,
         ir::IrOperand::Const(value) => {
             metadata_fixed_scalar_const_value(value).is_some() || metadata_fixed_byte_const_len(value).is_some()
         }

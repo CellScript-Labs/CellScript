@@ -18,6 +18,10 @@ private const SECOND_POOL_STATE: u64 = 3;
 private const FIRST_POOL_Y_RESERVE: u64 = 2;
 
 private const SECOND_POOL_Y_RESERVE: u64 = 4;
+
+private const ROUTE_INTENT_INPUT: u64 = 8;
+
+private const ROUTE_AUTHORIZER_INPUT: u64 = 9;
 // A finite application intent, independent of orders and allocation tables.
 public resource RouteIntent has store {
     pool_a: Hash,
@@ -119,6 +123,7 @@ private fn output_assets(owner: Hash, asset: Hash) -> u128 {
     return total;
 }
 
+#[named_args]
 private fn check_route_pool(index: u64, identity: Hash, controller: Hash, first: Hash, second: Hash) -> bool {
     let old = source::input(index);
     let next = source::output(index);
@@ -310,14 +315,14 @@ private fn check_route(mode: u64, intent_index: u64, authorizer_index: u64) -> b
     }
     // Fixed prefix, unrelated non-Y Cells may follow. No fresh output is used
     // as an input: intermediate Y is netted between authentic reserve deltas.
-    if (inputs < 10) || (outputs < 11) || (intent_index != 8) || (authorizer_index != 9) {
+    if (inputs < 10) || (outputs < 11) || (intent_index != ROUTE_INTENT_INPUT) || (authorizer_index != ROUTE_AUTHORIZER_INPUT) {
         return false;
     }
     if (retained != 1) || (ckb::cell_count(source::group_input(0)) != 3) {
         return false;
     }
-    if !check_route_pool(FIRST_POOL_STATE, pool_a, controller_a, x, y) || !check_route_pool(SECOND_POOL_STATE,
-    pool_b, controller_b, y, z) {
+    if !check_route_pool(index: FIRST_POOL_STATE, identity: pool_a, controller: controller_a, first: x, second: y)
+        || !check_route_pool(index: SECOND_POOL_STATE, identity: pool_b, controller: controller_b, first: y, second: z) {
         return false;
     }
     let trader_asset = source::input(6);

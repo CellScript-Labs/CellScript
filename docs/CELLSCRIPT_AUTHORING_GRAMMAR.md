@@ -194,6 +194,14 @@ field and must omit at least one declared field. For example,
 evaluates `balances` once. Ordinary match patterns and `require let` use
 their explicit pattern rules.
 
+An `if` expression can select between two owned fixed-layout values of
+the same record type. Read the selected record's fields after the join.
+
+```cell
+let selected = if prefer_first { first_quote } else { second_quote };
+return selected.amount >= selected.minimum;
+```
+
 `require let SwapResult::Accepted(amounts) = quote(...);` evaluates the
 right-hand side once. It rejects with `assertion-failed` on a different enum
 tag and binds the payload in the enclosing scope on success. Each payload

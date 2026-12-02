@@ -9,6 +9,10 @@ use finance_layouts::{
 private const SETTLE: u64 = 0;
 
 private const RETURN_TO_AUTHORIZER: u64 = 1;
+
+private const SETTLEMENT_INTENT_INPUT: u64 = 7;
+
+private const SETTLEMENT_AUTHORIZER_INPUT: u64 = 8;
 // User assets and funding are held by this ordinary application Lock. The
 // authentic authorizer must spend a real capacity Cell for every operation.
 public resource SettlementIntent has store {
@@ -111,6 +115,7 @@ private fn output_asset_total(owner: Hash, asset: Hash) -> u128 {
     return total;
 }
 
+#[named_args]
 private fn peers(pool: Hash, pool_controller: Hash, order: Hash, order_controller: Hash) -> bool {
     let mut pools_in = 0;
     let mut pools_out = 0;
@@ -302,13 +307,14 @@ private fn check_intent(mode: u64, intent_index: u64, authorizer_index: u64) -> 
     // C1: pool block [0..2], direct partial order block inputs [3..5],
     // user sold-asset input 6, intent 7, real authorizer 8. Output order
     // block [3..6], user sold-asset change 7, retained intent 8, authority 9.
-    if (inputs < 9) || (outputs < 10) || (intent_index != 7) || (authorizer_index != 8) {
+    if (inputs < 9) || (outputs < 10) || (intent_index != SETTLEMENT_INTENT_INPUT)
+        || (authorizer_index != SETTLEMENT_AUTHORIZER_INPUT) {
         return false;
     }
     if (retained_intents != 1) || (ckb::cell_count(source::group_input(0)) != 3) {
         return false;
     }
-    if !peers(pool, pool_controller, order, order_controller) {
+    if !peers(pool: pool, pool_controller: pool_controller, order: order, order_controller: order_controller) {
         return false;
     }
     let order_funding = source::input(5);

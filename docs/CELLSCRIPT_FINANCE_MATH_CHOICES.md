@@ -113,6 +113,8 @@ test copy implements that function with the ordinary
 sources, token-checked patches, hashes and frozen package contexts. Earlier runs surfaced
 [checker prerequisite #103](CELLSCRIPT_CHECKER_C256_CLOSURE.md).
 
+The following table records the original two-algorithm experiment.
+
 | Complete swap | Transaction cycles | Pool ELF bytes | All application ELF bytes | Witness bytes | Transaction bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Direct computation | 3,023,751 | 115,496 | 163,096 | 321 | 2,595 |
@@ -148,3 +150,28 @@ The owner is [`tests/finance_math.rs`](../tests/finance_math.rs); its batched
 [`Node BigInt model`](../tests/support/finance_math_model.mjs) does not import
 the production helpers. A later change to the arithmetic domain, algorithm or
 witness ABI requires its own comparison and affected operation evidence.
+
+### Selecting the two `SwapSide` records before the call
+
+The same signed exact-input fixture was rebuilt on branch `0.36`, before and
+after moving direction selection ahead of a single `verify_swap_leg` call.
+Both runs use direct arithmetic and the same economic inputs and outputs.
+
+| Pool source | Pool ELF bytes | Complete transaction cycles | Witness bytes | Transaction bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `30b64357e`, call in each branch | 116,584 | 3,045,500 | 321 | 2,595 |
+| Select `sold` and `bought`, then call once | 116,576 | 3,030,610 | 321 | 2,595 |
+
+The direct Pool source hashes were
+`2b59168f940b1ea3d5c3f754da7d3480209259422d9ff00fe7344182ee50cea2` and
+`afcd83f3fc231411efab986b3311798f5dadba4d0ef25870cae4cfb25b98311b`.
+The nine generated argument descriptors, the Pool entry payload bytes, and the
+Cell-data codec manifest matched. The Pool output's LP identity, the reserve
+outputs' controller identities and the standard signature changed with the
+rebuilt ELF. The stored quantities matched. The cycle figures include all
+participating Script groups, including signature verification.
+
+The rebuilt Pool also passed the signed B-for-A exact-input and exact-output
+fixtures. Both current arithmetic variants passed their frozen VM resource
+ceilings. See the [reverse-mode tests](../tests/support/finance_pool_boundaries.rs)
+and the [resource procedure](CELLSCRIPT_FINANCE_RESOURCES.md#explicit-commands).

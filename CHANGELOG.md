@@ -7,6 +7,10 @@ record `let` bindings with a final `..`, and short-circuit `and { ... }` and
 `or { ... }` expressions. The finance examples show reserve direction,
 record field selection and capacity guards using the new forms.
 
+Strict ELF builds recognise fields of a fixed record selected by `if`,
+including records constructed with `u128` literals. The finance examples label
+escrow and peer arguments and name their fixed intent and authorizer inputs.
+
 Authoring-v11 adds record destructuring, guarded enum payload bindings and
 immutable fixed-layout record updates. Direct record equality guards check
 each field and record preservation obligations for copied fields. The AMM
