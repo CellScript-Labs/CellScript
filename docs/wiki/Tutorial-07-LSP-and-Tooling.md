@@ -345,7 +345,7 @@ For the 0.24 checker and scenario boundaries, also read
 
 ## Source-contract pairing
 
-Edition 2027 now uses the explicit authoring-v12 grammar. The selected compiler,
+Edition 2027 now uses the explicit authoring-v13 grammar. The selected compiler,
 VS Code extension and website compiler must agree on the source-semantics ID
 and Unicode 17.0.0 identifier tables. Inspect native tooling with
 `cellc language-contract --json`; the LSP initialization result and the WASM
@@ -358,7 +358,8 @@ same-directory replacements. Each replacement is atomic; a package is not a
 single filesystem transaction. On an I/O failure the diagnostic reports how many
 files were replaced. LSP formatting rejects a result for a stale revision.
 
-The language server displays source parameter names at positional arguments
+The language server completes parameter labels in calls to private functions.
+It displays source parameter names at positional arguments
 to resolved functions. An argument already named after its parameter keeps
 its original appearance. Simulator scenario failures include the evaluated
 operands of a failing `require`; CKB-VM scenarios report the observed exit code.

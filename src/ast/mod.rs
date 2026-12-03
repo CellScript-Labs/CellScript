@@ -47,6 +47,13 @@ impl Module {
     pub fn visibility_of(&self, name: &str) -> Visibility {
         self.visibilities.get(name).copied().unwrap_or(Visibility::ImplicitPublic)
     }
+
+    pub(crate) fn allows_argument_labels(&self, name: &str) -> bool {
+        if let Some(origin) = self.specializations.get(name) {
+            return origin.template.module == self.name && self.visibility_of(&origin.template.name) == Visibility::Private;
+        }
+        self.visibility_of(name) == Visibility::Private
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1135,21 +1142,10 @@ pub struct FnDef {
     pub name: String,
     pub type_params: Vec<TypeParam>,
     pub params: Vec<Param>,
-    pub named_arguments: bool,
     pub return_type: Option<Type>,
     pub body: Vec<Stmt>,
     pub doc_comment: Option<String>,
     pub span: Span,
-}
-
-impl FnDef {
-    pub(crate) fn call_labels(&self) -> Vec<String> {
-        if self.named_arguments {
-            self.params.iter().map(|param| param.name.clone()).collect()
-        } else {
-            Vec::new()
-        }
-    }
 }
 
 #[derive(Debug, Clone)]

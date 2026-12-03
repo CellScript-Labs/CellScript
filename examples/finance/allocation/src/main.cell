@@ -168,7 +168,6 @@ public fn credited_amount(order: Hash) -> u128 {
     return total;
 }
 
-#[named_args]
 private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::input(index);
     if ckb::cell_data_size(cell) != 112 {
@@ -193,7 +192,6 @@ private fn input_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, 
     return true;
 }
 
-#[named_args]
 private fn output_escrow(index: u64, order: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
     let cell = source::output(index);
     if ckb::cell_data_size(cell) != 112 {

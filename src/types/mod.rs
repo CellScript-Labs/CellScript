@@ -759,7 +759,11 @@ impl<'a> TypeChecker<'a> {
                         function.name.clone(),
                         FunctionSignature {
                             params: function.params.iter().map(|param| param.ty.clone()).collect(),
-                            param_labels: function.call_labels(),
+                            param_labels: if module.allows_argument_labels(&function.name) {
+                                function.params.iter().map(|param| param.name.clone()).collect()
+                            } else {
+                                Vec::new()
+                            },
                             return_type: function.return_type.clone(),
                             kind: CallableKind::Function,
                         },

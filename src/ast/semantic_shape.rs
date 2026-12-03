@@ -878,22 +878,11 @@ impl SemanticEq for ActionStateEdge {
 
 impl SemanticEq for FnDef {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self {
-            origin: _,
-            name: _,
-            type_params: _,
-            params: _,
-            named_arguments: _,
-            return_type: _,
-            body: _,
-            doc_comment: _,
-            span: _,
-        } = self;
+        let Self { origin: _, name: _, type_params: _, params: _, return_type: _, body: _, doc_comment: _, span: _ } = self;
         self.origin.same_semantics(&other.origin)
             && self.name.same_semantics(&other.name)
             && self.type_params.same_semantics(&other.type_params)
             && self.params.same_semantics(&other.params)
-            && self.named_arguments.same_semantics(&other.named_arguments)
             && self.return_type.same_semantics(&other.return_type)
             && self.body.same_semantics(&other.body)
             && self.span.same_semantics(&other.span)

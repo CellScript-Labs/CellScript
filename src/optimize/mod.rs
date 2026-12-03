@@ -1619,7 +1619,6 @@ mod tests {
                 Item::Const(ConstDef { name: "STEP".to_string(), ty: Type::U64, value: Expr::Integer(2), span: Span::default() }),
                 Item::Function(FnDef {
                     origin: DefinitionOrigin::Source,
-                    named_arguments: false,
                     name: "add_step".to_string(),
                     type_params: Vec::new(),
                     params: vec![Param {
@@ -1646,7 +1645,6 @@ mod tests {
                 }),
                 Item::Function(FnDef {
                     origin: DefinitionOrigin::Source,
-                    named_arguments: false,
                     name: "unused".to_string(),
                     type_params: Vec::new(),
                     params: Vec::new(),

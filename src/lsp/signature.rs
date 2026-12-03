@@ -1,4 +1,4 @@
-use super::positions::{offset_to_position, position_to_offset, word_at_offset};
+use super::positions::{is_ident_char, offset_to_position, position_to_offset, word_at_offset};
 use super::{
     action_outputs_to_string, param_to_string, type_to_string, LspServer, ParameterInformation, ParameterLabel, Position, Range,
     SignatureHelp, SignatureInformation,
@@ -7,6 +7,58 @@ use crate::ast::{visit_calls_in_stmts, Expr, Item};
 use std::collections::HashMap;
 
 impl LspServer {
+    pub(super) fn argument_label_completion(&self, uri: &str, position: Position) -> Option<String> {
+        let source = self.documents.get(uri)?;
+        let offset = position_to_offset(source, position)?;
+        let start = source[..offset]
+            .char_indices()
+            .rev()
+            .find(|(_, char)| !is_ident_char(*char))
+            .map_or(0, |(index, char)| index + char.len_utf8());
+        if !source[..start].trim_end().ends_with(['(', ',']) || source.len() > crate::MAX_SOURCE_BYTES {
+            return None;
+        }
+        let prefix = &source[start..offset];
+        // Ask the ordinary parser where a label would bind. This preserves its
+        // delimiter, generic-call and all-or-none rules while a label is typed.
+        let probe = format!("{}__label: __argument{}", &source[..start], &source[offset..]);
+        let module = crate::frontend::parse_diagnostics(&probe, self.document_edition(uri)).ok()?;
+        let mut completion = None;
+        for item in &module.items {
+            let body = match item {
+                Item::Function(function) => &function.body,
+                Item::Action(action) => &action.body,
+                Item::Lock(lock) => &lock.body,
+                _ => continue,
+            };
+            visit_calls_in_stmts(body, &mut |call| {
+                let Expr::Identifier(name) = call.func.as_ref() else { return };
+                let Some(position) = call.arg_labels.iter().position(|(_, span)| span.start == start) else { return };
+                let local = match name.rsplit_once("::") {
+                    Some((owner, local)) if owner == module.name => local,
+                    Some(_) => return,
+                    None => name.as_str(),
+                };
+                if !module.allows_argument_labels(local) {
+                    return;
+                }
+                let Some(function) = module.items.iter().find_map(|item| match item {
+                    Item::Function(function) if function.name == local => Some(function),
+                    _ => None,
+                }) else {
+                    return;
+                };
+                if let Some(parameter) = function.params.get(position)
+                    && parameter.name.starts_with(prefix)
+                    && call.arg_labels.iter().take(position).zip(&function.params).all(|((label, _), param)| *label == param.name)
+                {
+                    completion = Some(parameter.name.clone());
+                }
+            });
+        }
+        completion
+    }
+
     pub fn parameter_inlay_hints(&self, uri: &str, range: Range) -> Vec<(Position, String)> {
         let Some(source) = self.documents.get(uri) else { return Vec::new() };
         let Some(ast) = self.ast_cache.get(uri) else { return Vec::new() };

@@ -46,7 +46,6 @@ pub struct Parser<'a> {
 struct PendingAttrs {
     type_id: Option<TypeIdentity>,
     scheduler_hint: Option<SchedulerHint>,
-    named_arguments: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -445,14 +444,11 @@ impl<'a> Parser<'a> {
 
             self.advance();
             self.expect(TokenKind::LBracket)?;
+            let attr_span = self.current().span;
             let attr_name = self.parse_name_path()?;
             if attr_name == "named_args" {
-                if attrs.named_arguments {
-                    return Err(CompileError::new("duplicate named_args attribute", self.current().span));
-                }
-                self.expect(TokenKind::RBracket)?;
-                attrs.named_arguments = true;
-                continue;
+                return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                    .error("#[named_args] was removed; private functions derive argument labels from their parameters", attr_span));
             }
             self.expect(TokenKind::LParen)?;
 
@@ -621,9 +617,6 @@ impl<'a> Parser<'a> {
         if attrs.scheduler_hint.is_some() && !self.check(&TokenKind::Action) {
             return Err(CompileError::new("scheduler_hint is only valid on action declarations", self.current().span));
         }
-        if attrs.named_arguments && (!self.check(&TokenKind::Fn) || visibility != Visibility::Private) {
-            return Err(CompileError::new("#[named_args] requires a private fn", self.current().span));
-        }
         let item = match &self.current().kind {
             TokenKind::Identifier(name) if name == "lock_script" => Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
                 .error(
@@ -672,7 +665,7 @@ impl<'a> Parser<'a> {
             }
             TokenKind::Fn => {
                 self.reject_type_id_attr(&attrs)?;
-                Ok(Item::Function(self.parse_fn(attrs.named_arguments)?))
+                Ok(Item::Function(self.parse_fn()?))
             }
             TokenKind::Lock => {
                 self.reject_type_id_attr(&attrs)?;

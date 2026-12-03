@@ -569,13 +569,14 @@ impl Parser<'_> {
                 if !self.check(&TokenKind::LParen) {
                     return Err(CompileError::new("generic callable type arguments must be followed by '(...)'", self.current().span));
                 }
-                let ParsedArguments { values: args, spans: arg_spans, labels: arg_labels } = self.parse_args(false)?;
+                let allow_labels = matches!(&expr, Expr::Identifier(_));
+                let ParsedArguments { values: args, spans: arg_spans, labels: arg_labels } = self.parse_args(allow_labels)?;
                 expr =
                     Expr::Call(CallExpr { func: Box::new(expr), type_args, args, arg_spans, arg_labels, span: self.current().span });
             } else if self.check(&TokenKind::LParen) {
                 let exact_call_origin =
                     matches!(&expr, Expr::Identifier(name) if matches!(name.as_str(), "zk::require_valid" | "spawn"));
-                let allow_labels = matches!(&expr, Expr::Identifier(name) if !name.contains("::"));
+                let allow_labels = matches!(&expr, Expr::Identifier(_));
                 let ParsedArguments { values: args, spans: arg_spans, labels: arg_labels } = self.parse_args(allow_labels)?;
                 // Exact ZK provenance and bare-spawn source rejection belong
                 // to the call, not the following token. Preserve other
@@ -775,7 +776,7 @@ impl Parser<'_> {
             if labeled {
                 let span = self.current().span;
                 if !allow_labels {
-                    return Err(CompileError::new("argument labels require a direct call to a private fn with #[named_args]", span));
+                    return Err(CompileError::new("argument labels require a direct call to an ordinary private function", span));
                 }
                 labels.push((self.parse_name()?, span));
                 self.expect(TokenKind::Colon)?;

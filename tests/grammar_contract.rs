@@ -496,7 +496,6 @@ action main() -> u64 {
 #[test]
 fn named_helper_arguments_preserve_order_and_machine_code() {
     let source = r#"module labelled;
-#[named_args]
 private fn difference(left: u64, right: u64) -> u64 { left - right }
 action verify() {
     let mut evaluation: u64 = 0;
@@ -508,9 +507,8 @@ action verify() {
     require evaluation == 2;
 }
 "#;
-    let positional = source.replace("#[named_args]\n", "").replace("left: {", "{").replace("right: {", "{");
+    let positional = source.replace("left: {", "{").replace("right: {", "{");
     let canonical = formatted(source);
-    assert!(canonical.contains("#[named_args]"));
     assert!(canonical.contains("left: {"));
     let options = CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() };
     let labeled = compile(&canonical, options.clone()).unwrap();
@@ -532,22 +530,81 @@ action verify() {
         assert!(server
             .parameter_inlay_hints(uri, Range { start: Position { line: 0, character: 0 }, end: Position { line: 11, character: 0 } })
             .is_empty());
+        for (invocation, expected) in [
+            ("difference(le|)", Some("left: ")),
+            ("difference(\n        |\n    )", Some("left: ")),
+            ("labelled::difference::<u64>(left: 7, ri|)", Some("right: ")),
+            ("difference(7, ri|)", None),
+            ("difference(ri|)", None),
+        ] {
+            let draft = format!(
+                "module labelled;\nprivate fn difference<T: fixed_value>(left: u64, right: u64) -> u64 {{ left - right }}\naction verify() {{ {invocation}; }}"
+            );
+            let before_cursor = &draft[..draft.find('|').unwrap()];
+            let position = Position {
+                line: before_cursor.matches('\n').count() as u32,
+                character: before_cursor.rsplit('\n').next().unwrap().len() as u32,
+            };
+            server.open_document(uri.into(), draft.replace('|', ""));
+            let completions = server.completion(uri, position);
+            let label = completions.iter().find(|item| item.detail.as_deref() == Some("function argument label"));
+            assert_eq!(label.and_then(|item| item.insert_text.as_deref()), expected, "{invocation}");
+        }
     }
-    let no_labels = source.replace("left: {", "{").replace("right: {", "{");
-    assert!(compile_metadata(&no_labels, CURRENT_EDITION, None).is_err());
+    let qualified = source.replace("difference(\n", "labelled::difference(\n");
+    assert_eq!(execute(&qualified), 0);
+    let generic = source
+        .replace("private fn difference(", "private fn difference<T: fixed_value>(")
+        .replace("difference(\n", "difference::<u64>(\n");
+    assert_eq!(execute(&generic), 0);
+    let public_generic = generic.replace("private fn difference", "public fn difference");
+    assert!(compile_metadata(&public_generic, CURRENT_EDITION, None).is_err());
 
     for (from, to) in [
         ("left: {", "right: {"),
         ("right: {", "unknown: {"),
         ("right: {", "{"),
-        ("#[named_args]\n", ""),
+        ("private fn", "#[named_args]\nprivate fn"),
         ("private fn", "public fn"),
-        ("fn difference(", "fn difference<T: fixed_value>("),
-        ("difference(\n", "labelled::difference(\n"),
     ] {
         let invalid = source.replace(from, to);
         assert_ne!(source, invalid);
         assert!(compile_metadata(&invalid, CURRENT_EDITION, None).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn imported_functions_keep_positional_calls() {
+    for (imports, helper, type_parameters) in
+        [("", "math::difference", ""), ("use math::difference;", "difference::<u64>", "<T: fixed_value>")]
+    {
+        let library = format!(
+            "module math;
+            private fn subtract(left: u64, right: u64) -> u64 {{ left - right }}
+            public fn difference{type_parameters}(left: u64, right: u64) -> u64 {{
+                subtract(left: left, right: right)
+            }}"
+        );
+        let compile = |arguments: &str| {
+            let sources = [
+                cellscript::InMemorySource {
+                    path: "main.cell".into(),
+                    source: format!("module caller; {imports} action verify() -> u64 {{ return {helper}({arguments}); }}"),
+                    role: None,
+                },
+                cellscript::InMemorySource { path: "math.cell".into(), source: library.clone(), role: None },
+            ];
+            cellscript::compile_sources_metadata_with_diagnostics(&sources, "main.cell", CURRENT_EDITION, None)
+        };
+        let positional = compile("7, 2");
+        assert!(positional.metadata.is_some(), "{:?}", positional.diagnostics);
+        let labelled = compile("left: 7, right: 2");
+        assert!(labelled.metadata.is_none());
+        assert!(
+            labelled.diagnostics.iter().any(|error| error.message.contains("argument labels are available")),
+            "{:?}",
+            labelled.diagnostics
+        );
     }
 }
 

@@ -58,39 +58,33 @@ impl TypeChecker<'_> {
         if let Some(signature) = self.functions.get(name) {
             return Ok(Some(signature.clone()));
         }
+        let local_qualified = name
+            .rsplit_once("::")
+            .filter(|(prefix, _)| self.current_module.as_deref() == Some(*prefix))
+            .and_then(|(_, suffix)| self.functions.get(suffix));
         if let Some(function) = self.resolve_function(name) {
             return Ok(Some(FunctionSignature {
                 params: function_def_param_types(&function),
-                param_labels: match &function {
-                    FunctionDef::Function(function) => function.call_labels(),
-                    _ => Vec::new(),
-                },
+                param_labels: local_qualified.map(|signature| signature.param_labels.clone()).unwrap_or_default(),
                 return_type: self.function_return_type(&function),
                 kind: function_def_kind(&function),
             }));
         }
-        if let Some((prefix, suffix)) = name.rsplit_once("::")
-            && self.current_module.as_deref() == Some(prefix)
-        {
-            return Ok(self.functions.get(suffix).cloned());
-        }
-        Ok(None)
+        Ok(local_qualified.cloned())
     }
 
     pub(super) fn validate_call_labels(&self, call: &CallExpr, signature: Option<&FunctionSignature>) -> Result<()> {
+        let Some((_, first_span)) = call.arg_labels.first() else { return Ok(()) };
         let expected = signature.map_or(&[][..], |signature| signature.param_labels.as_slice());
         if expected.is_empty() {
-            if let Some((_, span)) = call.arg_labels.first() {
-                return Err(CompileError::new("argument labels require a private fn with #[named_args]", *span));
-            }
-        } else {
-            if call.arg_labels.len() != expected.len() {
-                return Err(CompileError::new(format!("expected these argument labels in order: {}", expected.join(", ")), call.span));
-            }
-            for ((actual, span), expected) in call.arg_labels.iter().zip(expected) {
-                if actual != expected {
-                    return Err(CompileError::new(format!("expected argument label `{expected}`, found `{actual}`"), *span));
-                }
+            return Err(CompileError::new("argument labels are available for ordinary private functions in this module", *first_span));
+        }
+        if call.arg_labels.len() != expected.len() {
+            return Err(CompileError::new(format!("expected these argument labels in order: {}", expected.join(", ")), call.span));
+        }
+        for ((actual, span), expected) in call.arg_labels.iter().zip(expected) {
+            if actual != expected {
+                return Err(CompileError::new(format!("expected argument label `{expected}`, found `{actual}`"), *span));
             }
         }
         Ok(())

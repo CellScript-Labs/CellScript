@@ -4,21 +4,21 @@
       "edition": "2027",
       "elf_sha256": "fdc815715c0a95dad8e61fb8bf7111a35d4b06ae90f192e016a88169e4d22ae2",
       "exit_code": 0,
-      "interface_hash": "71b26d9a52c261c67fe7760dd8738ddf5c2da3ee6ced268481e99465cdd4bf53",
+      "interface_hash": "daf093c929c72eccbaeaccf8dc25add83c558f1ef0af0a7278d15c7d39400bec",
       "name": "bytes",
       "source": "module structured_nested_bytes;\nfn payload_size(values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 { return values[0].len(); }\naction verify(witness values: NestedValues<Vec<u8>, 2, 8, 64>) -> u64 {  require payload_size(values) == 2; return 0; }\n",
       "source_sha256": "ac5d0a67c25313190fed238aa25a18db3323e17ea6df9bbf895f1fd683144512",
-      "typed_semantics_hash": "b95e89508751c6a5c26031a3dfc6e04fa4e7aa308e58dfd756f370c70687c8e0"
+      "typed_semantics_hash": "cc73c3d67d9bd15637d424996cb2857d3276d3f25c99c6046b2d745f8f39564d"
     },
     {
       "edition": "2027",
       "elf_sha256": "038ea4f0655ec00f3ccb1ff97c134459c0557da3162ed1d701a722aa964d5be7",
       "exit_code": 0,
-      "interface_hash": "ce7123b03eeded50e274b41c41752de3efdf9ff6a7c43634af2cd7f551ee9044",
+      "interface_hash": "41108da7f40efa65327f960fd96f75cf7ee3e8176d846e26879523000edf2f77",
       "name": "records",
       "source": "module structured_nested_records;\nstruct Entry { key: u64, payload: Vec<u8>, }\nfn key(entry: NestedRecordView<Entry, 8>) -> u64 { return entry.key; }\nfn inspect(values: NestedValues<Entry, 2, 8, 128>) -> bool { let entry = values[0]; return (key(entry) == 42) && (entry.payload[0] == 7); }\naction verify(witness values: NestedValues<Entry, 2, 8, 128>) -> u64 {  require inspect(values); return 0; }\n",
       "source_sha256": "7277c5e0ceb7f7fc47293a61e345587632557b85715b9f041b0aa9a4ed9be3e1",
-      "typed_semantics_hash": "4d402bdbe2e5f2eaa41a6e2f1a0f08a766376f8c6c0d472f92f97eaf925b0fb1"
+      "typed_semantics_hash": "b83ada89ff0c33d92e94c8cb0cbbbb4357e772b3aae7a3c72dbc78b8a23af1a3"
     }
   ],
   "edition": "2027",

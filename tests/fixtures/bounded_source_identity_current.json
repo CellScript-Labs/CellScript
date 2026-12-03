@@ -3,38 +3,38 @@
     {
       "edition": "2027",
       "elf_sha256": "309aadf4843c4bfed725ea73d8aaa11a62859b22cca0a95f3e627c522b8030a8",
-      "interface_hash": "ae2577f5797f2fad3bb91d21a1864013721d2e064c3f9b147c8144e40d942caf",
+      "interface_hash": "6f42564d654599f9a64ca9ec5439e7ec553fd90619a0bfca3f73b7edcb00afd0",
       "name": "BOUNDED_CONSUME_RUNTIME_ENTRY",
       "source": "\nmodule bounded_consume_runtime_entry;\n\nresource Token has store, consume {\n    amount: u64,\n}\n\naction verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
       "source_sha256": "06cf03538e7eba0e31f3428249548b349c87fe385af554c81f4b469383ba56ba",
-      "typed_semantics_hash": "a3a36d4645d1b0f870772ff0c2327ac196a44e3f0d946d6e6c63670358f2c9a2"
+      "typed_semantics_hash": "867aadbcce740bcca4bfeefe6a759b449920ed34c4230a0a6df789994e2f9ded"
     },
     {
       "edition": "2027",
       "elf_sha256": "f50527fc2884e1250d52d89b18e5284540f5019a06b494f89d5c92c2de9a8a6e",
-      "interface_hash": "ce87e0ab04011413df866f3d1be0e30fa48fdd95b50ea29610ff45b7f12b82e7",
+      "interface_hash": "0ad96107e3ed18d01ed6172e977912b842a48030a964d49469145a01bb554ee9",
       "name": "BOUNDED_CREATE_RUNTIME_ENTRY",
       "source": "\nmodule bounded_create_runtime_entry;\n\nstruct Plan {\n    owner: Address,\n    amount: u64,\n}\n\nresource Token has store, create\nwith_capacity_floor(10000000000)\n{\n    amount: u64,\n}\n\naction verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require plan.amount > 0;\n            create Token { amount: plan.amount, } with_lock(plan.owner)\n        }\n        return 0;\n}\n",
       "source_sha256": "ab12288ebd3280635323158768bfa9efd331d586607fa39066605a35ac205e74",
-      "typed_semantics_hash": "4e297e6e8680fdc93b38004c7bb33e4ce20a76963749721d803a7fddeadcd20f"
+      "typed_semantics_hash": "2f1a49fa88d71b02a8ea322ec813f7be3eeed83ddda30e7f477e08600516e70d"
     },
     {
       "edition": "2027",
       "elf_sha256": "bb25b6781de194800b727f694650d7b5ccc6161ad294cc4c0d2e87c4f75d4065",
-      "interface_hash": "4520130c5919fc4ab4a21583a2c18d18b57eb2f334c3b42b7bcba996954a4f30",
+      "interface_hash": "969d5e8f9e71f745dd1657f5fbac5022ca0b56ffb89a3c791bee218f830eaca9",
       "name": "BOUNDED_COLLECTION_FAIL_CLOSED_ENTRY",
       "source": "\nmodule bounded_collection_fail_closed_entry;\n\nresource Token has store, consume {\n    amount: u64,\n    memo: String,\n}\n\naction verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require false;\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
       "source_sha256": "e1c0c95029d302a3c362d857e44081b0227fb062618028c831ce4df3cf2a2a8f",
-      "typed_semantics_hash": "5bc01ffb46fd14bebbf009c347a03c17bb6a685523c451129bce05c644ca1980"
+      "typed_semantics_hash": "9e6c2d82319ae43985a56ef1212e44f655c8c93a7d4f3ae624bd62e181d4b813"
     },
     {
       "edition": "2027",
       "elf_sha256": "a6f839faccd047481bfb4fd29ac7401f8b5578c8d728c46b6847add03cfa578d",
-      "interface_hash": "d71f87b63e84d866d9ddfd3f4186cfd2497dab5317bc2e621927062e721e2bfd",
+      "interface_hash": "2ccc8ca5b0d68099370b9c906ac6f08b4ba77f368b2f5645249c6485a2585f5f",
       "name": "BOUNDED_CREATE_FAIL_CLOSED_ENTRY",
       "source": "\nmodule bounded_create_fail_closed_entry;\n\nstruct Plan {\n    amount: u64,\n}\n\nresource Token has store, create {\n    amount: u64,\n}\n\naction verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require false;\n            create Token { amount: plan.amount, }\n        }\n        return 0;\n}\n",
       "source_sha256": "c7a20b8502ed35075286b4a9ee81c821a7748e43d78fe9968c0e9efd3aebcb57",
-      "typed_semantics_hash": "6ae7f9c50d79a5d995ab0d6b29483703409efa1e36eec3ed820ee77a4b596111"
+      "typed_semantics_hash": "18a563a7bd19dc6b6bc7c71e4649c96b191563f79b21efec3103a0f852e9b309"
     }
   ],
   "edition": "2027",

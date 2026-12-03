@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Authoring-v13 derives optional argument labels from ordinary private function
+parameters. Calls accept all positional arguments or all labels in declaration
+order. Private generic calls and same-module qualification use the same rules.
+The former declaration attribute is removed. The editor completes argument
+labels and retains hints for positional calls.
+
 Authoring-v12 adds checked argument labels for opted-in private helpers,
 record `let` bindings with a final `..`, and short-circuit `and { ... }` and
 `or { ... }` expressions. The finance examples show reserve direction,

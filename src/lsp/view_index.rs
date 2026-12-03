@@ -74,7 +74,7 @@ impl ViewIndex {
                 .iter()
                 .filter_map(|item| {
                     let Item::Function(function) = item else { return None };
-                    function.named_arguments.then(|| {
+                    module.allows_argument_labels(&function.name).then(|| {
                         (function.name.clone(), function.params.iter().map(|param| (param.name.clone(), param.span)).collect())
                     })
                 })
@@ -391,7 +391,9 @@ impl ViewIndex {
             Expr::Call(value) => {
                 if !value.arg_labels.is_empty()
                     && let Expr::Identifier(name) = value.func.as_ref()
-                    && let Some(params) = self.named_parameters.get(name)
+                    && let Some(params) = self.named_parameters.get(
+                        name.rsplit_once("::").filter(|(owner, _)| *owner == self.owner).map_or(name.as_str(), |(_, local)| local),
+                    )
                     && params.len() == value.arg_labels.len()
                 {
                     for ((label, label_span), (name, param_span)) in value.arg_labels.iter().zip(params) {

@@ -68,9 +68,6 @@ impl Formatter {
                 _ => None,
             };
             self.format_type_id_attr(type_id);
-            if matches!(item, Item::Function(function) if function.named_arguments) {
-                self.push_line("#[named_args]");
-            }
             if let Item::Action(action) = item
                 && let Some(hint) = &action.scheduler_hint
             {

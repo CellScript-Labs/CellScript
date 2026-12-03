@@ -64,6 +64,15 @@ impl LspServer {
             }
         }
         let mut items = Vec::new();
+        if let Some(label) = self.argument_label_completion(uri, position) {
+            items.push(CompletionItem {
+                label: label.clone(),
+                kind: CompletionItemKind::Variable,
+                detail: Some("function argument label".into()),
+                documentation: None,
+                insert_text: Some(format!("{label}: ")),
+            });
+        }
 
         let ctx = self.completion_context(uri, position);
 

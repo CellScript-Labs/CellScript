@@ -206,16 +206,13 @@ impl Parser<'_> {
         })
     }
 
-    pub(super) fn parse_fn(&mut self, named_arguments: bool) -> Result<FnDef> {
+    pub(super) fn parse_fn(&mut self) -> Result<FnDef> {
         let start_span = self.current().span;
         self.expect(TokenKind::Fn)?;
 
         let name = self.parse_name()?;
         let type_params = self.parse_type_params()?;
         let params = self.parse_params(false)?;
-        if named_arguments && (!type_params.is_empty() || params.is_empty()) {
-            return Err(CompileError::new("#[named_args] requires a non-generic private fn with parameters", start_span));
-        }
         let return_type = if self.check(&TokenKind::Arrow) {
             self.advance();
             Some(self.parse_type()?)
@@ -230,7 +227,6 @@ impl Parser<'_> {
             name,
             type_params,
             params,
-            named_arguments,
             return_type,
             body,
             doc_comment: None,

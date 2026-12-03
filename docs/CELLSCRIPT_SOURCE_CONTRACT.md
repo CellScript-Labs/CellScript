@@ -5,7 +5,7 @@ sets `edition = "2027"`; unknown or missing values are errors. Standalone native
 and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
-Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v12`.
+Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v13`.
 Ordinary statements end with `;`; a final admitted expression without `;`
 provides a tail value. Lists require commas. Construct ordinary values with
 `new Type { ... }`; generic calls use `function::<Type>(...)`. The optional
@@ -25,8 +25,8 @@ use inline `output name: Type` ports. Removed postfix source markers and named
 arrow outputs receive E1032. Ordinary value and anonymous Cell returns remain
 separate contracts. Type validity predicates use `validity { ... }`.
 
-Private non-generic helpers can require explicit argument labels in declaration
-order with `#[named_args]`. Owned, non-linear fixed-layout record `let` bindings
+Private functions accept optional argument labels derived from the resolved
+signature. Labelled calls provide every parameter name in declaration order. Owned, non-linear fixed-layout record `let` bindings
 may omit fields with a final `..`. An `and { ... }` or `or { ... }` expression
 uses conditional evaluation of its Boolean terms. Infix `&&` and `||` remain
 eager. These forms retain the existing entry and deployment ABIs.
@@ -44,8 +44,8 @@ depth and the original domain-specific limits remain checked. See the
 
 The native convergence candidate uses metadata 79, typed semantics and lowering
 records v16, semantic foundation v8 and package interface v7. The native,
-editor and canonical distributed WASM consumers use the same authoring-v12
-identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v12)
+editor and canonical distributed WASM consumers use the same authoring-v13
+identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v13)
 checks the current consumers.
 Verified Type group entry
 contracts record the selected binding and coverage policies. For fixed

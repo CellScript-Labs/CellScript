@@ -433,14 +433,12 @@ prior: PoolBalances, next: PoolBalances, maximum_a: u128, maximum_b: u128, minim
     return output_change(change, owner);
 }
 
-#[named_args]
 private fn quote_exact_input(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64) -> u128 {
     let scaled = amount_in * (FEE_DENOMINATOR - fee) as u128;
     let denominator = reserve_in * FEE_DENOMINATOR as u128 + scaled;
     return mul_div_floor(reserve_out, scaled, denominator);
 }
 
-#[named_args]
 private fn quote_exact_output(reserve_in: u128, reserve_out: u128, amount_out: u128, fee: u64) -> u128 {
     let denominator = (reserve_out - amount_out) * (FEE_DENOMINATOR - fee) as u128;
     // Rounding surplus remains in the pool.
@@ -539,7 +537,7 @@ next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash) -> bool {
     let exact_input = wallet_swap || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_B_FOR_A);
     let sold = if a_to_b { side_a } else { side_b };
     let bought = if a_to_b { side_b } else { side_a };
-    let swap = verify_swap_leg(sold, bought, exact_input, fee).result;
+    let swap = verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: fee).result;
     return match swap {
         SwapResult::Rejected => false,
         SwapResult::Accepted(quote) => {

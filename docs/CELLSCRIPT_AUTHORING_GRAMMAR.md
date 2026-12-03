@@ -36,10 +36,10 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v12
+## Explicit source syntax: authoring-v13
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v12`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v13`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
 
@@ -54,7 +54,7 @@ module        = module-header, item*, EOF ;
 item          = attribute*, visibility?, declaration ;
 visibility    = "public" | "public(package)" | "private" ;
 attribute     = "#[type_id(", string, ")]"
-              | "#[scheduler_hint(", hint-list, ")]" | "#[named_args]" ;
+              | "#[scheduler_hint(", hint-list, ")]" ;
 body          = "{", statement*, tail-expression?, "}" ;
 statement     = "let", "mut"?, binding-pattern, (":", type)?, "=", expression, ";"
               | "require", "let", variant-pattern, (":", type)?, "=", expression, ";"
@@ -152,7 +152,7 @@ A formatter never inserts that discard to normalize the appearance of braces.
 | Imports and constants | `use path::{name, ...};`, optional aliases; `const NAME: Type = expression;` |
 | Value records and enums | `struct`/`enum`, optional bounded type parameters and value abilities; comma-separated fields/variants; existing public fixed-layout admission |
 | Cell-backed types | `resource`, `shared`, `receipt`; one `has ...` capability declaration; concrete schemas and existing identity/hash/capacity modifiers |
-| Ordinary callables | `fn`, `action`, `lock`; comma-separated ports/parameters; `#[named_args]` for a private helper's labelled calls; retained source qualifiers, return/output signatures and action transition clauses |
+| Ordinary callables | `fn`, `action`, `lock`; comma-separated ports and parameters; optional argument labels derived from private function parameters; retained source qualifiers, return/output signatures and action transition clauses |
 | State transitions | Existing state-path/state-name forms; transition clauses and flow edges end in `;`; initial/terminal state lists retain their explicit terminators |
 | Invariants and validity | An aggregate requires an enclosing `scope`. Bare targets inherit it and explicit views must agree with it. Predicate/count/assertion clauses end in `;`. `forall binding in view<T>` derives its role from the finite view |
 | Collections | `collections`, named allocation limits and typed Vec/OrderedMap/OrderedSet members; comma-separated entries and unchanged finite bounds |
@@ -168,18 +168,20 @@ A formatter never inserts that discard to normalize the appearance of braces.
 ### Labelled helper calls
 
 ```cell
-#[named_args]
 private fn difference(received: u128, spent: u128) -> u128 {
     received - spent
 }
 ```
 
-Call this helper with `difference(received: total_in, spent: total_out)`.
-The attribute applies to a non-generic `private fn` with at least one
-parameter. Use an unqualified call in the same module and write every
-parameter name in declaration order. Each expression is evaluated once from
-left to right in the usual call slots. Lambdas, entry declarations, builtins,
-and ordinary positional helpers do not expose checked argument labels.
+Both `difference(total_in, total_out)` and
+`difference(received: total_in, spent: total_out)` are valid. A labelled call
+uses every parameter name in declaration order. Type checking resolves the
+callee before checking its labels. The rule covers private generic functions
+and explicitly qualified calls within the defining module. Each expression
+is evaluated once, left to right, in the usual call slots. Public and package
+functions, entry declarations, builtins and indirect calls use positional
+arguments. Remove the former `#[named_args]` attribute when migrating a
+private helper.
 
 ### Record bindings, variant checks and updates
 
