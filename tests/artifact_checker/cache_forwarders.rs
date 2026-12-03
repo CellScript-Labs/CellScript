@@ -19,19 +19,22 @@ fn compile_forwarder(source: &str, diagnostics: cellscript::CompilerDiagnostics)
 fn source(hot: bool, wide: bool) -> String {
     let mut source = SOURCE.to_string();
     if hot {
-        let reads = std::iter::repeat_n("valid = valid && ckb::cell_data_u64_le(source::input(index), offset) == expected", 48)
+        let original = "return (revision(index) == expected) && (ckb::cell_data_u64_le(source::input(index), offset) == expected);";
+        assert!(source.contains(original), "hot fixture requires the scalar read");
+        let reads = std::iter::repeat_n("valid = valid && (ckb::cell_data_u64_le(source::input(index), offset) == expected);", 48)
             .collect::<Vec<_>>()
             .join("\n");
-        source = source.replace(
-            "return revision(index) == expected && ckb::cell_data_u64_le(source::input(index), offset) == expected;",
-            &format!("let mut valid = true\n{reads}\nreturn revision(index) == expected && valid"),
-        );
+        source =
+            source.replacen(original, &format!("let mut valid = true;\n{reads}\nreturn (revision(index) == expected) && valid;"), 1);
     }
     if wide {
+        let entry_end = "witness offset: u64) {";
+        assert!(source.contains(entry_end), "wide fixture requires the ordinary Lock entry");
         source = source
-            .replace(
-                "witness offset: u64) -> bool",
-                "witness offset: u64, witness p3: u64, witness p4: u64, witness p5: u64, witness p6: u64, witness p7: u64) -> bool",
+            .replacen(
+                entry_end,
+                "witness offset: u64, witness p3: u64, witness p4: u64, witness p5: u64, witness p6: u64, witness p7: u64) {",
+                1,
             )
             .replace(
                 "expected: u64, offset: u64) -> bool",

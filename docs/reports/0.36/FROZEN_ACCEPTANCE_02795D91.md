@@ -115,6 +115,27 @@ The separate release-byte comparison, proposal pinning and parent-lock checks
 remain failed at these exact pins. #96, #97 and #103 retain their outstanding
 integration and review requirements.
 
+### Terminal verification
+
+The single shared `ci` run reached the native artifact-checker integration
+target and stopped at 285 passed and one failed. All four C256 product-buffer
+cases and six effect checks passed in that target. The failed cache-forwarder
+fixture used an outdated Lock header, so it generated a call to undeclared
+witness variables. Both cache-forwarder tests passed on the follow-up fixture
+correction, which also restored the intended repeated reads in the hot case.
+The original frozen candidate retains its failed CI result.
+
+On the exact frozen tree, a follow-up run passed 13 effect-binding cases, 47
+frozen-interface cases, all requested structured-value and interface inspection
+targets, 128 standalone checker cases and 36 WASM host tests. The commit gate
+passed. The focused runs leave the complete CI, dev and backend gates open.
+
+The standalone stateful backend scenario stopped because the `token.cell`
+`burn` identity differed from the pinned recipe. It produced no production
+receipt. The counter-node invocation stopped at preflight because its CKB
+checkout environment variable was absent. Its same-candidate production receipt
+prerequisite was also unavailable. No counter-node acceptance is recorded.
+
 Completed local logs are retained under `target/frozen-02795d91/evidence/`.
 Their SHA-256 values identify the exact output reviewed here.
 
@@ -126,3 +147,6 @@ Their SHA-256 values identify the exact output reviewed here.
 | `novaseal-rust.log` | `2a3b99ab51c9458a4e846b4b4139b62c12b87b6366902117f68d49e3b1cf914d` |
 | `novaseal-proposal.log` | `ba946e2b1e8700c8f2d1d4a6914f93794e2b5492f7be1633e71e81abe2e0066e` |
 | `novaseal-verifier-pinning.log` | `6cdeb9e149d58d00b2333cc52572d958d95534f7cae5979de3c69bc63e960b2e` |
+| `ci.log` | `7f8d50678f8b3452fd1d3ab66d11e28aaf3db0c556cdd08c02f0fae5d4a56466` |
+| `remaining-owners.log` | `9b5b259f13ab1df8afe753f68d6301e595e192364893a5a0175ffd499bce4239` |
+| `backend-node.log` | `b557681c231d42d60edeb180b11dedc5f0c018a2caf529d07db89854dd04dfcb` |
