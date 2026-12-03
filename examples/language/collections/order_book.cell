@@ -14,7 +14,7 @@ struct MatchQuote {
 }
 
 action local_book_seed(witness bid: Order, witness ask: Order) -> bool {
-    let mut bids = Vec::with_capacity(4);
+    let mut bids = Vec::new();
     let mut asks: Vec<Order> = [];
     bids.push(bid);
     asks.push(ask);

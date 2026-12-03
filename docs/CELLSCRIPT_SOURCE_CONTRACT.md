@@ -5,7 +5,7 @@ sets `edition = "2027"`; unknown or missing values are errors. Standalone native
 and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
-Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v13`.
+Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v14`.
 Ordinary statements end with `;`; a final admitted expression without `;`
 provides a tail value. Lists require commas. Construct ordinary values with
 `new Type { ... }`; generic calls use `function::<Type>(...)`. The optional
@@ -27,9 +27,11 @@ separate contracts. Type validity predicates use `validity { ... }`.
 
 Private functions accept optional argument labels derived from the resolved
 signature. Labelled calls provide every parameter name in declaration order. Owned, non-linear fixed-layout record `let` bindings
-may omit fields with a final `..`. An `and { ... }` or `or { ... }` expression
-uses conditional evaluation of its Boolean terms. Infix `&&` and `||` remain
-eager. These forms retain the existing entry and deployment ABIs.
+may omit fields with a final `..` in `let` or `match`. Infix `&&` and `||`
+and the corresponding Boolean blocks short-circuit left to right. Each
+`require` is a separate statement. A match arm containing one uses a block
+with an explicit tail when it returns a value. These forms retain the existing
+entry and deployment ABIs.
 
 Named unsigned bounds retain a source reference until lexical constant
 resolution, then normalize to the existing literal types and policy limits.
@@ -44,8 +46,8 @@ depth and the original domain-specific limits remain checked. See the
 
 The native convergence candidate uses metadata 79, typed semantics and lowering
 records v16, semantic foundation v8 and package interface v7. The native,
-editor and canonical distributed WASM consumers use the same authoring-v13
-identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v13)
+editor and canonical distributed WASM consumers use the same authoring-v14
+identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v14)
 checks the current consumers.
 Verified Type group entry
 contracts record the selected binding and coverage policies. For fixed
@@ -59,6 +61,10 @@ declared Cell identity policies and receipt claim result types. Changing either
 policy changes the interface identity and is an incompatible change. Receipt
 result declarations designate resource/shared Cells; an omitted result keeps
 the separate scalar runtime-required boundary.
+
+Typed CFG branch successors are positional. The first is the true target and
+the second is the false target, even when the true block has a larger numeric
+ID or both edges reach the same block. Canonicalization preserves both edges.
 
 Fresh creation and the unique operations may derive an omitted identity request
 from the resolved Cell declaration. Explicit requests must still match; the

@@ -109,7 +109,7 @@ fn verification_body(
         pattern: BindingPattern::Name(buffer.into()),
         ty: Some(Type::vector(Type::U8)),
         is_mut: true,
-        value: call("Vec::with_capacity", vec![Expr::Integer(64)], span),
+        value: call("Vec::new", Vec::new(), span),
         span,
     });
     let append = Expr::Call(CallExpr {

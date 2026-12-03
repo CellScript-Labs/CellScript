@@ -290,6 +290,14 @@ impl TypeChecker<'_> {
             }
             Expr::Binary(binary) => {
                 guaranteed = self.validate_branch_obligations_in_expr(&binary.left, outputs, guaranteed)?;
+                if binary.op.short_circuit_value().is_some() {
+                    let evaluated = self.validate_branch_obligations_in_expr(&binary.right, outputs, guaranteed.clone())?;
+                    return self.merge_accepting_field_obligations(
+                        &guaranteed,
+                        vec![(evaluated, expression_fails_closed(&binary.right)), (guaranteed.clone(), false)],
+                        binary.span,
+                    );
+                }
                 self.validate_branch_obligations_in_expr(&binary.right, outputs, guaranteed)
             }
             Expr::Unary(unary) => self.validate_branch_obligations_in_expr(&unary.expr, outputs, guaranteed),

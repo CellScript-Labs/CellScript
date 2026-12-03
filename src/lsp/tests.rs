@@ -41,7 +41,7 @@ fn collection_storage_hover_follows_aliases_disjoint_scopes_and_rejected_shadowi
     let source = r#"module storage_hover;
 resource Bag has store { values: Vec<u64>, }
 action verify(read bag: Bag, witness choose: bool) -> u64 {
-    let mut root_values: Vec<u64> = Vec::with_capacity(4);
+    let mut root_values: Vec<u64> = Vec::new();
     let alias = root_values;
     if choose {
         let values = bag.values;
@@ -999,7 +999,6 @@ fn test_vec_member_completions_match_supported_helpers() {
 
     for helper in [
         "new",
-        "with_capacity",
         "capacity",
         "push",
         "extend_from_slice",
@@ -1020,6 +1019,7 @@ fn test_vec_member_completions_match_supported_helpers() {
         assert!(labels.contains(helper), "missing Vec completion for {helper}");
     }
     assert!(!labels.contains("get"), "Vec completion should not advertise unsupported get()");
+    assert!(!labels.contains("with_capacity"));
 }
 
 #[test]

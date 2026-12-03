@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Authoring-v14 short-circuits infix and block Boolean expressions from left to
+right. It uses separate requirements and explicit match-arm values, shares
+record-rest patterns across `let` and `match`, and resolves qualified generic
+functions without an additional import. CellDep parameters use one read spelling.
+Fixed stack vectors use `Vec::new()` and report their resolved capacity.
+
 Authoring-v13 derives optional argument labels from ordinary private function
 parameters. Calls accept all positional arguments or all labels in declaration
 order. Private generic calls and same-module qualification use the same rules.

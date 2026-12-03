@@ -1,7 +1,6 @@
 use super::{expr_span, stmt_span, TypeChecker, TypeEnv};
 use crate::ast::{BindingPattern, Expr, MatchPattern, ReturnStmt, Stmt, Type};
 use crate::error::{CompileError, Result, Span};
-use std::collections::HashSet;
 
 impl TypeChecker<'_> {
     pub(super) fn bind_pattern(&self, env: &mut TypeEnv, pattern: &BindingPattern, ty: &Type, is_mut: bool, span: Span) -> Result<()> {
@@ -54,11 +53,7 @@ impl TypeChecker<'_> {
                     ));
                 }
                 match (pattern, match_pattern) {
-                    (BindingPattern::Record(_), MatchPattern::Struct { rest, .. }) => {
-                        if *rest && self.payload_type_runtime_width(ty, &mut HashSet::new()).is_none() {
-                            return Err(CompileError::new("record binding `..` requires a fixed-layout value", span));
-                        }
-                    }
+                    (BindingPattern::Record(_), MatchPattern::Struct { .. }) => {}
                     (BindingPattern::Required(_), MatchPattern::Variant { fields, .. })
                         if fields.iter().all(|field| matches!(field, MatchPattern::Binding(_) | MatchPattern::Wildcard)) => {}
                     _ => {

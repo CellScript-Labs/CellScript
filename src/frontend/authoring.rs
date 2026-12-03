@@ -358,11 +358,14 @@ impl<'a> PathAnalyzer<'a> {
                 self.expr(&assign.target, must, exits);
             }
             Expr::Binary(binary) => {
-                // The checked source kernel currently evaluates both boolean
-                // operands as well as arithmetic operands; do not invent a
-                // short-circuit source contract here.
                 self.expr(&binary.left, must, exits);
-                self.expr(&binary.right, must, exits);
+                if binary.op.short_circuit_value().is_some() {
+                    let mut evaluated = must.clone();
+                    self.expr(&binary.right, &mut evaluated, exits);
+                    *must = join_accepting_paths(must.take(), evaluated);
+                } else {
+                    self.expr(&binary.right, must, exits);
+                }
             }
             Expr::Unary(unary) => self.expr(&unary.expr, must, exits),
             Expr::Call(call) => {

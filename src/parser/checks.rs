@@ -1,5 +1,5 @@
 use super::Parser;
-use crate::ast::{Expr, PreserveExpr, ReadRefExpr, RequireBlockExpr, RequireExpr};
+use crate::ast::{Expr, PreserveExpr, ReadRefExpr, RequireExpr};
 use crate::error::{CompileError, Result, Span};
 use crate::lexer::token::TokenKind;
 use crate::syntax::SyntaxKind;
@@ -29,53 +29,9 @@ impl Parser<'_> {
         let start_span = self.current().span;
         self.expect(TokenKind::Require)?;
 
-        // Grouped require: require { first, second, };
         if self.check(&TokenKind::LBrace) {
-            self.advance();
-            self.skip_newlines();
-            let mut expressions = Vec::new();
-            while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
-                if self.check(&TokenKind::Consume) {
-                    return Err(CompileError::new(
-                        "require block contains a consume statement. Use pure boolean expressions.",
-                        self.current().span,
-                    )
-                    .with_code(crate::error::DiagnosticCode::E1005));
-                }
-                let expr = self.parse_expr()?;
-                // Validate: only pure boolean expressions allowed
-                match &expr {
-                    Expr::Create(_) | Expr::Destroy(_) => {
-                        return Err(CompileError::new(
-                            "require block contains statement — only pure boolean expressions are allowed",
-                            expr.span(),
-                        )
-                        .with_code(crate::error::DiagnosticCode::E1005));
-                    }
-                    Expr::If(_) | Expr::Match(_) => {
-                        return Err(CompileError::new(
-                            "require block contains control flow — only pure boolean expressions are allowed",
-                            expr.span(),
-                        )
-                        .with_code(crate::error::DiagnosticCode::E1006));
-                    }
-                    _ => {}
-                }
-                expressions.push(expr);
-                self.record_end(SyntaxKind::ListElement);
-                self.expect_list_separator(TokenKind::RBrace)?;
-                self.skip_newlines();
-            }
-            if expressions.is_empty() {
-                return Err(CompileError::new("require block is empty — at least one boolean expression is required", start_span)
-                    .with_code(crate::error::DiagnosticCode::E1001));
-            }
-            let end_span = self.current().span;
-            self.expect(TokenKind::RBrace)?;
-            return Ok(Expr::RequireBlock(RequireBlockExpr {
-                expressions,
-                span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),
-            }));
+            return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                .error("grouped `require` was removed; write one `require condition;` per condition", self.current().span));
         }
 
         // Standard require: require condition[, message]

@@ -1,7 +1,7 @@
 module cellscript::language::collections::registry;
 
 action local_registry_membership(witness owner: Address, witness candidate: Address) -> bool {
-    let mut owners = Vec::with_capacity(2);
+    let mut owners = Vec::new();
     owners.push(owner);
     owners.insert(0, candidate);
     owners.swap(0, 1);

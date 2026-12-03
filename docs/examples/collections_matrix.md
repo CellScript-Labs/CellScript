@@ -23,11 +23,10 @@ Recommended authoring rule:
 Current stack-backed local `Vec<T>` support is deliberately bounded compiler
 lowering for verifier-local fixed-width values. It is not a production
 allocation-backed collection runtime. `Vec::capacity()` reports the fixed
-backing capacity (`256 / element_width`), not the requested
-`Vec::with_capacity(n)` argument, and `cellc explain generics` records each
+backing capacity (`256 / element_width`). `cellc explain generics` records each
 checked instantiation with the concrete element type, width, backing model, and
 helper set. The helper set preserves whether the value was constructed through
-`Vec::new` or `Vec::with_capacity`. Generated raw collection symbols remain
+`Vec::new`. Generated raw collection symbols remain
 fail-closed unless a checked allocator ABI is added.
 
 Examples:
@@ -40,7 +39,7 @@ struct Snapshot {
 
 action local_value_helpers(witness owner: Address, witness candidate: Address, witness snapshot: Snapshot) -> bool {
 
-        let mut owners = Vec::with_capacity(2);
+        let mut owners = Vec::new();
         owners.push(owner);
         owners.insert(0, candidate);
         owners.swap(0, 1);

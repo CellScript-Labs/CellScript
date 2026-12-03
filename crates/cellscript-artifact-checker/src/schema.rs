@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const COMPILE_METADATA_SCHEMA_VERSION: u32 = 79;
 /// Closed target-profile vocabulary; not a claim that every extension is emitted.
 pub const CKB_RISCV_ISA: &str = "rv64imac_zbb";
-pub const SOURCE_SEMANTICS_2027: &str = "cellscript-source-semantics-2027-0.33-authoring-v13";
+pub const SOURCE_SEMANTICS_2027: &str = "cellscript-source-semantics-2027-0.33-authoring-v14";
 
 pub const LOWERING_RECORD_SCHEMA: &str = "cellscript-verified-lowering-record-v16";
 pub const TYPED_SEMANTICS_SCHEMA: &str = "cellscript-typed-semantics-v16";
@@ -389,11 +389,9 @@ impl TypedSemanticRecord {
                 ))
             });
             entry.locals.sort_by_key(|local| local.id);
+            // A branch stores its true successor before its false successor.
+            // Both positions remain significant when they reach the same block.
             entry.blocks.sort_by_key(|block| block.id);
-            for block in &mut entry.blocks {
-                block.successors.sort();
-                block.successors.dedup();
-            }
             entry
                 .borrows
                 .sort_by(|left, right| (&left.root, &left.path, &left.binding).cmp(&(&right.root, &right.path, &right.binding)));

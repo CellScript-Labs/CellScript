@@ -41,10 +41,9 @@ impl TypeChecker<'_> {
             Expr::Tuple(items) if items.is_empty() && matches!(expected_ty, Type::Unit) => Ok(Type::Unit),
             Expr::Call(call)
                 if matches!(call.func.as_ref(), Expr::Identifier(name)
-                if matches!(name.as_str(), "Vec::new" | "Vec::with_capacity") && self.resolve_source_signature(name, call.span)?.is_none()) =>
+                if name == "Vec::new" && self.resolve_source_signature(name, call.span)?.is_none()) =>
             {
-                // Infer normally first so context cannot hide bad arity,
-                // capacity types, or argument diagnostics.
+                // Infer normally first so context cannot hide bad arity or argument diagnostics.
                 let actual = self.infer_expr(env, expr)?;
                 let Some(item) = expected_ty.vector_element() else { return Ok(actual) };
                 self.validate_type(expected_ty)?;
@@ -360,6 +359,16 @@ impl TypeChecker<'_> {
             Expr::Binary(bin) => {
                 self.reject_direct_borrow_escape(expr, bin.span)?;
                 let left_ty = self.infer_value_expr(env, &bin.left)?;
+                if bin.op.short_circuit_value().is_some() {
+                    let mut right_env = env.child();
+                    let right_ty = self.infer_value_expr(&mut right_env, &bin.right)?;
+                    if !self.is_bool_type(&left_ty) || !self.is_bool_type(&right_ty) {
+                        return Err(CompileError::new("logical operations require boolean types", bin.span));
+                    }
+                    let skipped = env.child();
+                    env.merge_branch_linear_states(&right_env, expression_fails_closed(&bin.right), Some(&skipped), false, bin.span)?;
+                    return Ok(Type::Bool);
+                }
                 let right_ty = self.infer_value_expr(env, &bin.right)?;
                 if self.contains_collection_owner(&left_ty) || self.contains_collection_owner(&right_ty) {
                     return Err(CompileError::new(
@@ -414,12 +423,7 @@ impl TypeChecker<'_> {
                         }
                         Ok(Type::Bool)
                     }
-                    BinaryOp::And | BinaryOp::Or => {
-                        if !self.is_bool_type(&left_ty) || !self.is_bool_type(&right_ty) {
-                            return Err(CompileError::new("logical operations require boolean types", bin.span));
-                        }
-                        Ok(Type::Bool)
-                    }
+                    BinaryOp::And | BinaryOp::Or => unreachable!("logical operators are checked before eager operands"),
                     BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
                         if !self.is_numeric_type(&left_ty) || !self.is_numeric_type(&right_ty) {
                             return Err(CompileError::new("bitwise operations require integer types", bin.span));

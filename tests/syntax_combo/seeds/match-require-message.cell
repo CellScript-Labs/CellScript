@@ -9,8 +9,8 @@ fn get_limit(enabled: bool) -> Limit {
 
 action spend(witness amount: u64, witness enabled: bool) {
     match get_limit(enabled) {
-        Limit::Some(value) => require amount <= value,
-        Limit::None => require false, // The error message belongs to this arm.
-            "missing limit",
+        Limit::Some(value) => { require amount <= value; true },
+        Limit::None => { require false, // The error message belongs to this arm.
+            "missing limit"; true },
     }
 }

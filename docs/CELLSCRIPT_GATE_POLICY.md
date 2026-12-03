@@ -930,7 +930,7 @@ a hash boundary. Source paths and spans live only in source-map v4, while
 source bytes have a separate `SourceDigest`.
 
 Edition 2027 is the only supported source edition; that status is not a grammar
-freeze or release claim. Its `cellscript-source-semantics-2027-0.33-authoring-v13`
+freeze or release claim. Its `cellscript-source-semantics-2027-0.33-authoring-v14`
 frontend uses the shared value/declaration/statement kernel and authoring grammar.
 Entry parameters have explicit source prefixes and named Cell outputs use inline
 ports. Ordinary modules may contain multiple actions/locks; those source
@@ -1029,7 +1029,7 @@ selected type, 16-byte field, runtime helper, witness policy, the legacy
 32-byte input-Lock authority and tagged 33-byte input-Type-Script authority,
 and the unauthorised non-empty/conservation contract.
 Ordinary action compilation must not emit it.
-The current authoring-v13 candidate selects it through structured IR entry
+The current authoring-v14 candidate selects it through structured IR entry
 provenance and reports its conditional rule in `selected-profile-invariant`
 and `selected-profile-aggregate` records. Native validation rejects relabeling
 that owner-or-conservation condition as checked unconditional source equality.
@@ -1376,7 +1376,7 @@ hash is missing or disagrees, so raw cell-data layouts cannot be hidden behind a
 Molecule-only schema identity.
 
 
-## Source grammar pairing for authoring-v13
+## Source grammar pairing for authoring-v14
 
 `cellc language-contract --json` describes the selected compiler's actual
 source semantics, edition, pinned identifier Unicode tables and source byte
@@ -1385,7 +1385,7 @@ the same record at `capabilities.experimental.cellscript`; the browser compiler
 exports `source_language_contract_json`. Tooling must compare source semantics,
 rather than infer grammar compatibility from an unchanged Cargo version.
 
-The 0.36 editor and playground use authoring-v13 snippets and reject a compiler
+The 0.36 editor and playground use authoring-v14 snippets and reject a compiler
 with a different source contract. This does not claim target execution,
 publication, deployment or production acceptance. Component builds and focused
 behavioral checks retain their own evidence; they do not replace gates.

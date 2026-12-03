@@ -36,17 +36,17 @@ deployment ABIs have separate identities. A spelling change does not implicitly
 change an entry payload or its `WitnessArgs.input_type` placement. See the
 [current source contract](CELLSCRIPT_SOURCE_CONTRACT.md).
 
-## Explicit source syntax: authoring-v13
+## Explicit source syntax: authoring-v14
 
 The current source-semantics identity is
-`cellscript-source-semantics-2027-0.33-authoring-v13`. There is one current
+`cellscript-source-semantics-2027-0.33-authoring-v14`. There is one current
 parser, with no legacy syntax switch. A source epoch is independent of the
 Cargo release version and of deployed wire/hash domains.
 
 The shared kernel below applies inside ordinary and group-bound entries.
 Newlines and comments are whitespace; they never terminate an operation.
-Braces delimit executable scopes and structured lifecycle bodies. A grouped
-`require` is a pure conjunction list, not an executable block.
+Braces delimit executable scopes and structured lifecycle bodies. Each
+`require` checks one pure Boolean condition.
 
 ```ebnf
 module-header = "module", path, ";" ;
@@ -60,7 +60,7 @@ statement     = "let", "mut"?, binding-pattern, (":", type)?, "=", expression, "
               | "require", "let", variant-pattern, (":", type)?, "=", expression, ";"
               | "return", expression?, ";"
               | ("break" | "continue"), identifier?, ";"
-              | "require", (expression, (",", message)? | "{", boolean-list, "}"), ";"
+              | "require", expression, (",", message)?, ";"
               | assignment, ";" | expression, ";" | block-statement ;
 block-statement = if-statement | for-statement | while-statement
                 | labelled-loop | borrow-scope | lifecycle-block ;
@@ -130,8 +130,8 @@ the final value and an explicitly discarded value remain different AST forms.
 | --- | --- |
 | `let`, `return`, `break`, `continue`, assignment | Statement ending in `;`; a newline does not terminate it. |
 | `consume cell;`, `destroy cell;` | Explicit Unit disposal statement, with its own ownership and policy checks. |
-| `require condition;`, `require condition, "message";`, `require { first, second, };` | A body statement requires `;`, including grouped require. The grouped list remains pure conjunction. |
-| `Pattern => require condition, "message",` | A direct check yields `true` when it passes. The message and arm separator have separate commas. A braced arm `{ require condition, "message"; }` yields Unit. |
+| `require condition;`, `require condition, "message";` | Each statement checks one pure condition and ends in `;`. Separate statements retain separate evidence and failure locations. |
+| `Pattern => { require condition, "message"; true },` | The arm block has an explicit Boolean tail. A block ending with a requirement statement yields Unit. |
 | An admitted call, arithmetic expression, tuple, array or `new Type { ... }` | `;` discards the result. A final unterminated expression supplies the block's tail value, subject to return and ownership checks. |
 | `create ... { ... }`, `create_unique::<T>(...) { ... }`, `replace_unique::<T>(...) cell { ... }` | These are structured expressions. Before another statement their result is discarded; a final unterminated occurrence can supply a tail value. An explicit `;` discards that value while retaining the operation's checks. |
 | `replace before -> after { ... }`, `preserve after from before { ... }` | Unit checks with an implicit statement boundary at `}`. Neither supplies a returned Cell. Replacement requires all four envelope treatments; preservation only compares its selected fields. |
@@ -177,7 +177,7 @@ Both `difference(total_in, total_out)` and
 `difference(received: total_in, spent: total_out)` are valid. A labelled call
 uses every parameter name in declaration order. Type checking resolves the
 callee before checking its labels. The rule covers private generic functions
-and explicitly qualified calls within the defining module. Each expression
+and explicitly qualified calls within the defining module. External generic calls may resolve a qualified path without a separate import. Each expression
 is evaluated once, left to right, in the usual call slots. Public and package
 functions, entry declarations, builtins and indirect calls use positional
 arguments. Remove the former `#[named_args]` attribute when migrating a
@@ -193,8 +193,8 @@ non-linear values. For an owned, non-linear fixed-layout record, a final
 `..` explicitly omits the remaining fields. It follows at least one named
 field and must omit at least one declared field. For example,
 `let PoolBalances { reserve_a, reserve_b: quote, .. } = balances;` still
-evaluates `balances` once. Ordinary match patterns and `require let` use
-their explicit pattern rules.
+evaluates `balances` once. A `match` arm can use the same record-rest pattern.
+`require let` remains a single enum variant check.
 
 An `if` expression can select between two owned fixed-layout values of
 the same record type. Read the selected record's fields after the join.
@@ -281,8 +281,8 @@ Braces do not turn metadata-only or deferred predicates into executable proof.
 ### Collection storage and bounds
 
 `Vec<T>` does not select one backing model by itself. A supported fixed-width
-local vector has 256 bytes of stack backing and capacity `256 / element_width`;
-`with_capacity(n)` does not resize it. Encoded Cell fields are views, arena
+local vector created by `Vec::new()` has 256 bytes of stack backing and capacity
+`256 / element_width`. Encoded Cell fields are views, arena
 members follow their named `collections` policy, and bounded Cell selections
 and output plans retain separate source and codec contracts. Native
 `cellc explain collections --json` report v2 and editor hover show the actual
@@ -379,8 +379,7 @@ owner-or-conservation explicitly; they do not label the source equality
 unconditionally checked. Ordinary source names cannot select that profile.
 See the [target-profile tutorial](wiki/Tutorial-05-CKB-Target-Profiles.md#fiber-is-an-interoperability-path-not-a-target-profile).
 
-`require` remains an executable condition and grouped `require` a pure
-conjunction. `audit` records metadata claims. Neither an audit name nor an
+`require` checks a pure Boolean condition at runtime. `audit` records metadata claims. Neither an audit name nor an
 unlowered invariant is runtime authorization evidence.
 
 ### Operators and literals
@@ -390,15 +389,14 @@ From weakest to strongest: assignment (`=`, `+=`, right-associated), range
 (`<`, `<=`, `>`, `>=`), bitwise `|`, `^`, `&`, shifts, addition/subtraction,
 multiplication/division/remainder, casts, prefix operators, and postfix
 call/index/field access. Casts associate left and prefix operators associate
-right. `&&` and `||` evaluate both operands from left to right.
+right. `&&` stops at the first false operand and `||` stops at the first
+true operand. Each operator evaluates left to right and evaluates each
+reached operand once.
 
-In ordinary Boolean expressions, `and { a, b, }` and `or { a, b, }` evaluate
-two or more comma-separated Boolean terms from left to right, once per term.
-`and` stops at the first false term and `or` stops at the first true term.
-These keywords lower to the same checked branches as ordinary `if`
-expressions. Write `let eligible = and { ... }; require eligible;` to use a
-short-circuit result in a check. Direct `require` predicates, grouped
-`require` and type validity predicates retain their pure predicate grammar.
+The `and { a, b, }` and `or { a, b, }` blocks use the same rule over two
+or more comma-separated terms. Pure Boolean combinations are valid in
+`require` and type validity predicates. Use separate requirement statements
+when each condition needs its own failure location or checked evidence.
 
 Bitwise operators bind more tightly than comparisons: `mask & 1 != 0` means
 `(mask & 1) != 0`. Unparenthesized comparison chains, including mixed equality
@@ -841,7 +839,7 @@ in its source module. Its explicit artifact admits at most one protected Cell vi
 | `input`, `output` | Input or output in the selected role coordinate system |
 | `protected` | Lock group input zero |
 | `lock_args` | Current Lock Script arguments |
-| `read` | Read-only CellDep view, without group membership authority |
+| `read name: T` | Read-only CellDep view, without group membership authority. The role supplies the borrow. |
 | `witness` | `WitnessArgs.input_type` at the first group input, with the existing output fallback |
 
 Expansion and entry metadata retain these physical bindings and declared

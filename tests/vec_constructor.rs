@@ -15,45 +15,43 @@ fn diagnostics(source: &str) -> Vec<cellscript::error::CompileError> {
 
 #[test]
 fn typed_vec_constructors_compile_and_check_without_heap_semantics() {
-    for constructor in ["Vec::new()", "Vec::with_capacity(52)"] {
-        for (ty, value) in [("u8", "7 as u8"), ("u64", "17"), ("Hash", "Hash::zero()"), ("Item", "new Item { number: 23 }")] {
-            let capacity = match ty {
-                "u8" => 256,
-                "Hash" => 8,
-                _ => 32,
-            };
-            let source = format!(
-                "module typed_vec;\nstruct Item {{ number: u64, }}\naction verify() {{ \nlet mut values: Vec<{ty}> = {constructor};\nrequire values.len() == 0;\nrequire values.capacity() == {capacity};\nvalues.push({value});\nrequire values.len() == 1;\n}}"
-            );
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
-                let compiled = compile_with_executable_surface_policy(
-                    &source,
-                    CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
-                    ExecutableSurfacePolicy::DenyFailClosed,
-                )
-                .unwrap();
-                let collection = compiled
-                    .metadata
-                    .runtime
-                    .collection_instantiations
-                    .iter()
-                    .find(|collection| collection.collection_ty == format!("Vec<{ty}>"))
-                    .expect("constructor context must reach runtime collection metadata");
-                assert_eq!(collection.element_ty, ty);
-                assert_eq!(collection.max_elements, 256 / collection.element_width_bytes);
-                cellscript_artifact_checker::check_bundle_values(
-                    &compiled.artifact_bytes,
-                    &serde_json::to_value(&compiled.metadata).unwrap(),
-                    compiled.verified_lowering_record.as_ref().unwrap(),
-                    compiled.source_artifact_map.as_ref().unwrap(),
-                    &Default::default(),
-                )
-                .unwrap();
-                let fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
-                let execution =
-                    ckb_script_runner::execute_cellscript_script(cellscript::strip_vm_abi_trailer(&compiled.artifact_bytes), &fixture);
-                assert_eq!(execution.exit_code, 0, "{ty}, {constructor}, {diagnostics}: {:?}", execution.captured_debug);
-            }
+    for (ty, value) in [("u8", "7 as u8"), ("u64", "17"), ("Hash", "Hash::zero()"), ("Item", "new Item { number: 23 }")] {
+        let capacity = match ty {
+            "u8" => 256,
+            "Hash" => 8,
+            _ => 32,
+        };
+        let source = format!(
+            "module typed_vec;\nstruct Item {{ number: u64, }}\naction verify() {{ \nlet mut values: Vec<{ty}> = Vec::new();\nrequire values.len() == 0;\nrequire values.capacity() == {capacity};\nvalues.push({value});\nrequire values.len() == 1;\n}}"
+        );
+        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            let compiled = compile_with_executable_surface_policy(
+                &source,
+                CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap();
+            let collection = compiled
+                .metadata
+                .runtime
+                .collection_instantiations
+                .iter()
+                .find(|collection| collection.collection_ty == format!("Vec<{ty}>"))
+                .expect("constructor context must reach runtime collection metadata");
+            assert_eq!(collection.element_ty, ty);
+            assert_eq!(collection.max_elements, 256 / collection.element_width_bytes);
+            cellscript_artifact_checker::check_bundle_values(
+                &compiled.artifact_bytes,
+                &serde_json::to_value(&compiled.metadata).unwrap(),
+                compiled.verified_lowering_record.as_ref().unwrap(),
+                compiled.source_artifact_map.as_ref().unwrap(),
+                &Default::default(),
+            )
+            .unwrap();
+            let fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            let execution =
+                ckb_script_runner::execute_cellscript_script(cellscript::strip_vm_abi_trailer(&compiled.artifact_bytes), &fixture);
+            assert_eq!(execution.exit_code, 0, "{ty}, {diagnostics}: {:?}", execution.captured_debug);
         }
     }
 }
@@ -97,10 +95,10 @@ fn extend_from_slice_admits_narrow_integer_literals_like_push() {
 #[test]
 fn typed_vec_context_cannot_hide_bad_constructor_or_element_types() {
     for (initialization, use_value, message) in [
-        ("Vec::with_capacity(true)", "7 as u8", "expects a u64 capacity"),
+        ("Vec::with_capacity(true)", "7 as u8", "was removed"),
         ("Vec::new(52)", "7 as u8", "expects 0"),
-        ("Vec::with_capacity()", "7 as u8", "expects 1"),
-        ("Vec::with_capacity(52)", "false", "Vec.push type mismatch"),
+        ("Vec::with_capacity(100)", "7 as u8", "was removed"),
+        ("Vec::new()", "false", "Vec.push type mismatch"),
     ] {
         let source = format!("module bad_vec;\naction verify() {{ \nlet mut context: Vec<u8> = {initialization};\ncontext.push({use_value});\nrequire context.len() == 1;\n}}");
         let errors = diagnostics(&source);
@@ -198,7 +196,7 @@ fn cli_and_lsp_keep_the_primary_constructor_error_without_undefined_binding_casc
     assert!(!output.status.success());
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let json = result.to_string();
-    assert!(json.contains("expects a u64 capacity"), "{json}");
+    assert!(json.contains("was removed"), "{json}");
     assert!(!json.contains("undefined"), "{json}");
     #[cfg(feature = "lsp")]
     {
@@ -207,8 +205,8 @@ fn cli_and_lsp_keep_the_primary_constructor_error_without_undefined_binding_casc
         server.open_document(uri.clone(), source.into());
         let errors = server.get_diagnostics(&uri);
         assert_eq!(errors.len(), 1, "{errors:?}");
-        assert!(errors[0].message.contains("expects a u64 capacity"));
-        server.update_document(uri.clone(), source.replace("with_capacity(true)", "with_capacity(52)"));
+        assert!(errors[0].message.contains("was removed"));
+        server.update_document(uri.clone(), source.replace("with_capacity(true)", "new()"));
         assert!(server.get_diagnostics(&uri).is_empty());
     }
 }

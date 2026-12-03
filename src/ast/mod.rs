@@ -1512,6 +1512,16 @@ pub enum BinaryOp {
     Shr,
 }
 
+impl BinaryOp {
+    pub(crate) const fn short_circuit_value(self) -> Option<bool> {
+        match self {
+            Self::And => Some(false),
+            Self::Or => Some(true),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct UnaryExpr {
     pub op: UnaryOp,

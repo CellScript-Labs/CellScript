@@ -336,8 +336,8 @@ Destructure payloads with an exhaustive `match`:
 
 ```cellscript
 match get_limit(enabled) {
-    Limit::Some(value) => require amount <= value,
-    Limit::None => require false, "missing limit",
+    Limit::Some(value) => { require amount <= value; true },
+    Limit::None => { require false, "missing limit"; true },
 }
 ```
 

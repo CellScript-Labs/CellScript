@@ -43,18 +43,6 @@ action stack_vec_sum() -> u64 {
 }
 "#;
 
-const STACK_VEC_WITH_CAPACITY_PROGRAM: &str = r#"
-module test;
-
-action stack_vec_with_capacity_sum() -> u64 {
-
-        let mut values = Vec::with_capacity(2);
-        values.push(7);
-        values.push(9);
-        return values.len() + values[1];
-}
-"#;
-
 const BOUNDED_VEC_LITERAL_PROGRAM: &str = r#"
 module test;
 
@@ -97,7 +85,7 @@ module test;
 
 action stack_vec_capacity_value() -> u64 {
 
-        let mut values = Vec::with_capacity(2);
+        let mut values = Vec::new();
         values.push(7);
         return values.capacity();
 }
@@ -108,7 +96,7 @@ module test;
 
 action stack_vec_address_capacity(witness owner: Address) -> u64 {
 
-        let mut owners = Vec::with_capacity(2);
+        let mut owners = Vec::new();
         owners.push(owner);
         return owners.capacity();
 }
@@ -417,7 +405,7 @@ struct Snapshot {
 
 action stack_vec_snapshot_roundtrip(witness first: Snapshot, witness second: Snapshot, witness third: Snapshot) -> bool {
 
-        let mut snapshots = Vec::with_capacity(3);
+        let mut snapshots = Vec::new();
         snapshots.push(first);
         snapshots.insert(0, second);
         snapshots.swap(0, 1);

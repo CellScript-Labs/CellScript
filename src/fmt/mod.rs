@@ -1663,16 +1663,14 @@ action settle(input input: Offer, input receipt: Receipt,  output output: Offer,
     }
 
     #[test]
-    fn format_round_trips_require_block() {
+    fn format_round_trips_separate_requirements() {
         let source = r#"
 module demo;
 
 action check(witness x: u64, witness y: u64) -> u64 {
 
-        require {
-            x > 0,
-            y > 0,
-        };
+        require x > 0;
+        require y > 0;
         return x + y;
 }
 "#;
@@ -1680,25 +1678,23 @@ action check(witness x: u64, witness y: u64) -> u64 {
         let module = parser::parse(&tokens).unwrap();
         let formatted = format_default(&module).unwrap();
 
-        assert!(formatted.contains("require {"), "formatted output should contain 'require {{':\n{}", formatted);
+        assert!(formatted.contains("require x > 0;"), "{formatted}");
 
         // Round-trip: re-parse and re-format
         let tokens2 = lexer::lex(&formatted).unwrap();
         let module2 = parser::parse(&tokens2).unwrap();
         let formatted2 = format_default(&module2).unwrap();
-        assert_eq!(formatted, formatted2, "formatter round-trip failed for require block");
+        assert_eq!(formatted, formatted2, "formatter round-trip failed for separate requirements");
     }
 
     #[test]
-    fn format_single_expr_require_block_uses_compact_form() {
+    fn format_single_requirement_uses_compact_form() {
         let source = r#"
 module demo;
 
 action check(witness x: u64) -> u64 {
 
-        require {
-            x > 0,
-        };
+        require x > 0;
         return x;
 }
 "#;
@@ -1706,8 +1702,8 @@ action check(witness x: u64) -> u64 {
         let module = parser::parse(&tokens).unwrap();
         let formatted = format_default(&module).unwrap();
 
-        // Single-expression require block should format compactly
-        assert!(formatted.contains("require {"), "formatted output should contain 'require {{':\n{}", formatted);
+        // A single requirement stays on one line
+        assert!(formatted.contains("require x > 0;"), "{formatted}");
     }
 
     #[test]

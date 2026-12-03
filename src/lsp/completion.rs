@@ -498,7 +498,6 @@ impl LspServer {
             "Vec" => {
                 for (name, insert) in [
                     ("new", "Vec::new()"),
-                    ("with_capacity", "Vec::with_capacity($0)"),
                     ("capacity", "capacity()"),
                     ("push", "push($0)"),
                     ("extend_from_slice", "extend_from_slice($0)"),
@@ -1149,7 +1148,6 @@ impl LspServer {
 
             ("validity", "validity {\n    require ${1:field} ${2:>} ${3:0};\n}"),
             ("fixed_value", "fixed_value"),
-            ("require_block", "require {\n    ${1:condition},\n};"),
             ("preserve", "preserve ${1:output} from ${2:input} {\n    ${3:field},\n}"),
             ("std::cell::same_lock", "std::cell::same_lock(${1:output}, ${2:input});"),
             ("std::cell::same_type", "std::cell::same_type(${1:output}, ${2:input});"),

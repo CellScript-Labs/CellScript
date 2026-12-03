@@ -1165,11 +1165,10 @@ impl TypeChecker<'_> {
                             Type::Hash
                         }
                         ("Vec", "with_capacity") => {
-                            self.validate_builtin_arity(name, 1, arg_types, call.span)?;
-                            if arg_types[0] != Type::U64 {
-                                return Err(CompileError::new("Vec::with_capacity expects a u64 capacity", call.span));
-                            }
-                            Type::Named("Vec".to_string())
+                            return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling.error(
+                                "`Vec::with_capacity` was removed; use `Vec::new()` for the fixed-capacity stack vector",
+                                call.span,
+                            ));
                         }
                         (_, "new") => {
                             self.validate_builtin_arity(name, 0, arg_types, call.span)?;

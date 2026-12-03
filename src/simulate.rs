@@ -455,6 +455,9 @@ impl SimulateInterpreter {
                 .ok_or_else(|| SimulateError::UndefinedVariable { name: name.clone() }),
             Expr::Binary(bin) => {
                 let left = self.eval_expr(&bin.left)?;
+                if matches!(left, SimValue::Bool(value) if Some(value) == bin.op.short_circuit_value()) {
+                    return Ok(left);
+                }
                 let right = self.eval_expr(&bin.right)?;
                 self.eval_binary(&bin.op, &left, &right)
             }
@@ -994,6 +997,9 @@ impl SimulateInterpreter {
             Expr::Binary(binary) if matches!(binary.op, BinaryOp::And | BinaryOp::Or) => {
                 self.bump_steps()?;
                 let left = self.eval_assert_condition(&binary.left, comparisons)?;
+                if matches!(left, SimValue::Bool(value) if Some(value) == binary.op.short_circuit_value()) {
+                    return Ok(left);
+                }
                 let right = self.eval_assert_condition(&binary.right, comparisons)?;
                 self.eval_binary(&binary.op, &left, &right)
             }
@@ -1073,7 +1079,7 @@ mod tests {
         ));
         let (_, trace) = simulator.failure_observation();
         assert!(trace[0].contains("value (7) > 9 (9)"), "{trace:?}");
-        assert!(trace[0].contains("value (7) < 20 (20)"), "{trace:?}");
+        assert!(!trace[0].contains("value (7) < 20 (20)"), "{trace:?}");
     }
     use super::*;
     use crate::lexer;
@@ -1085,8 +1091,8 @@ mod tests {
     }
 
     #[test]
-    fn grouped_require_checks_each_predicate_and_stops_at_the_first_failure() {
-        let module = parse_module("module checks; action run(witness flag: bool) { require { true, flag, true, }; }");
+    fn separate_requirements_stop_at_the_first_failure() {
+        let module = parse_module("module checks; action run(witness flag: bool) { require true; require flag; require true; }");
         let mut passing = SimulateInterpreter::new(&module, 1_000);
         let result = passing.simulate_action("run", &[SimValue::Bool(true)]).unwrap();
         assert_eq!(result.trace.iter().filter(|event| matches!(event, TraceEvent::Assert { .. })).count(), 3);

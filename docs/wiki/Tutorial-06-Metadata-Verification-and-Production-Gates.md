@@ -31,7 +31,7 @@ admission; see the [budget boundary](../CELLSCRIPT_BOUNDED_RUNTIME_FOUNDATIONS.m
 
 The same command's v2 report also explains actual storage for resolved values
 and schema fields, and editor hover shares that projection. A local
-`Vec<u64>` constructed with `Vec::with_capacity(4)` still has the fixed
+`Vec<u64>` constructed with `Vec::new()` has the fixed
 256-byte stack backing and capacity 32. A schema vector is an encoded view;
 an arena member has its owner's shared byte/event policy. Cell selections,
 output plans and nested codecs show their own bounds. These layout facts do

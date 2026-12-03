@@ -1062,34 +1062,6 @@ action bad(witness point: Point) -> u64 {
     }
 
     #[test]
-    fn compile_lowers_vec_with_capacity_to_stack_collection_new() {
-        let result = compile(STACK_VEC_WITH_CAPACITY_PROGRAM, CompileOptions::default()).unwrap();
-        let asm = String::from_utf8(result.artifact_bytes.clone()).unwrap();
-
-        assert!(
-            asm.contains("# cellscript abi: stack collection with_capacity uses fixed backing buffer"),
-            "Vec::with_capacity should lower to stack collection construction with capacity metadata:\n{}",
-            asm
-        );
-        assert!(
-            asm.contains("# cellscript abi: stack collection push element_size=8"),
-            "Vec::with_capacity result should use normal stack collection push:\n{}",
-            asm
-        );
-        assert!(!asm.contains("# call Vec::with_capacity"), "Vec::with_capacity leaked through generic call path:\n{}", asm);
-
-        let action = result.metadata.actions.iter().find(|action| action.name == "stack_vec_with_capacity_sum").unwrap();
-        assert!(
-            !action.fail_closed_runtime_features.contains(&"collection-new".to_string())
-                && !action.fail_closed_runtime_features.contains(&"collection-push".to_string())
-                && !action.fail_closed_runtime_features.contains(&"dynamic-length".to_string())
-                && !action.fail_closed_runtime_features.contains(&"index-access".to_string()),
-            "Vec::with_capacity stack runtime should not be reported as fail-closed: {:?}",
-            action.fail_closed_runtime_features
-        );
-    }
-
-    #[test]
     fn compile_lowers_bounded_vec_literal_to_stack_collection() {
         let result = compile(BOUNDED_VEC_LITERAL_PROGRAM, CompileOptions::default()).unwrap();
         let asm = String::from_utf8(result.artifact_bytes.clone()).unwrap();
@@ -1916,8 +1888,8 @@ action bad() -> u64 {
             asm
         );
         assert!(
-            asm.contains("# cellscript abi: stack collection with_capacity uses fixed backing buffer"),
-            "Vec<Snapshot>::with_capacity should use the stack collection backing buffer:\n{}",
+            asm.contains("# collection new Vec"),
+            "Vec<Snapshot>::new should use the stack collection backing buffer:\n{}",
             asm
         );
         assert!(
@@ -2053,7 +2025,6 @@ action bad() -> u64 {
             "set",
             "swap",
             "truncate",
-            "with_capacity",
         ] {
             assert!(
                 instantiations.iter().any(|instantiation| instantiation.helpers.iter().any(|value| value == helper)),
@@ -2766,8 +2737,8 @@ fn get_limit(enabled: bool) -> Limit {
 action spend(witness amount: u64, witness enabled: bool) {
 
         match get_limit(enabled) {
-            Limit::Some(value) => require amount <= value,
-            Limit::None => require false, "missing limit",
+            Limit::Some(value) => { require amount <= value; true },
+            Limit::None => { require false, "missing limit"; true },
         }
 }
 "#;
@@ -2829,7 +2800,7 @@ module payload::nonexhaustive;
 enum Limit { None, Some(u64), }
 action spend(witness limit: Limit) {
 
-        match limit { Limit::Some(value) => require value > 0 }
+        match limit { Limit::Some(value) => { require value > 0; true } }
 }
 "#,
                 "non-exhaustive match",
@@ -2859,8 +2830,8 @@ action discard(input input: Token) {
 
         let wrapped = MaybeToken::Some(input);
         match wrapped {
-            MaybeToken::Some(token) => require true,
-            MaybeToken::None => require true,
+            MaybeToken::Some(token) => { require true; true },
+            MaybeToken::None => { require true; true },
         }
 }
 "#,

@@ -229,16 +229,15 @@ action fill(input input: Offer,  output output: Offer) {
 }
 
 #[test]
-fn require_block_lowers_to_atomic_requires() {
+fn separate_requirements_lower_to_atomic_checks() {
     let source = r#"
 module test;
 
 action check(witness x: u64, witness y: u64) -> u64 {
 
-        require {
-            x > 0,
-            y > 0,
-        };
+        require x > 0;
+
+        require y > 0;
         return x + y;
 }
 "#;
@@ -251,7 +250,7 @@ action check(witness x: u64, witness y: u64) -> u64 {
             _ => None,
         })
         .expect("expected check action");
-    // The require block should produce multiple basic blocks due to conditional branching.
+    // The separate requirements should produce multiple basic blocks due to conditional branching.
     // Each require produces a Branch terminator (cond ? ok : fail) in the IR CFG.
     // With 2 require expressions + return, we expect at least 5 blocks
     // (entry, require1_ok, require2_ok, return_block, fail_block).
@@ -264,7 +263,7 @@ action check(witness x: u64, witness y: u64) -> u64 {
     let branch_count = action.body.blocks.iter().filter(|b| matches!(b.terminator, IrTerminator::Branch { .. })).count();
     assert!(
         branch_count >= 2,
-        "expected at least 2 branch terminators from require block, found {} out of {} blocks",
+        "expected at least 2 branch terminators from separate requirements, found {} out of {} blocks",
         branch_count,
         action.body.blocks.len()
     );

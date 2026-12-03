@@ -1570,12 +1570,7 @@ impl IrGenerator<'_> {
                     });
                     Some(LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) })
                 }
-                "Vec::new" if call.args.is_empty() => {
-                    Some(self.lower_vec_constructor_expr(call, IrType::Vector(None), current, blocks, vars))
-                }
-                "Vec::with_capacity" if call.args.len() == 1 => {
-                    Some(self.lower_vec_constructor_expr(call, IrType::Vector(None), current, blocks, vars))
-                }
+                "Vec::new" if call.args.is_empty() => Some(self.lower_vec_constructor_expr(IrType::Vector(None), current, blocks)),
                 _ => None,
             },
             Expr::FieldAccess(field) => match field.field.as_str() {

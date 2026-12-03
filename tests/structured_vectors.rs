@@ -8,7 +8,7 @@ use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
 mod ckb_script_runner;
 
 #[test]
-fn stack_with_capacity_requests_keep_the_same_actual_fixed_capacity() {
+fn stack_vector_constructor_uses_fixed_capacity() {
     let source = include_str!("syntax_combo/authoring/collection-stack-capacity.cell");
     for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
         let result = cellscript::compile_with_executable_surface_policy(
@@ -18,15 +18,13 @@ fn stack_with_capacity_requests_keep_the_same_actual_fixed_capacity() {
         )
         .unwrap();
         result.validate().unwrap();
-        for (requested, expected, accept) in [(0, 32, true), (4, 32, true), (4096, 32, true), (4, 4, false), (4096, 4096, false)] {
-            let payload = result.metadata.actions[0]
-                .entry_witness_args(&[EntryWitnessArg::U64(requested), EntryWitnessArg::U64(expected)])
-                .unwrap();
+        for (expected, accept) in [(32, true), (4, false), (4096, false)] {
+            let payload = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::U64(expected)]).unwrap();
             let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
             fixture.witnesses =
                 vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
             let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
-            assert_eq!(execution.exit_code == 0, accept, "requested={requested}, expected={expected}: {execution:?}");
+            assert_eq!(execution.exit_code == 0, accept, "expected={expected}: {execution:?}");
         }
     }
 }
@@ -266,7 +264,7 @@ fn structured_vec_scalar_inference_and_annotations_execute_all_stack_operations(
 module vector_scalars;
 action verify() -> u64 {
 
-    let mut values = Vec::with_capacity(8);
+    let mut values = Vec::new();
     require values.is_empty();
     values.push(7);
     values.push(9);

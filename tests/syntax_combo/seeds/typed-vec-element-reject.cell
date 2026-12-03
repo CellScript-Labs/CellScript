@@ -4,6 +4,6 @@ module cellscript::audit::seed_typed_vec_element_reject;
 
 action verify() {
 
-    let mut context: Vec<u8> = Vec::with_capacity(52);
+    let mut context: Vec<u8> = Vec::new();
     context.push(false)
 }

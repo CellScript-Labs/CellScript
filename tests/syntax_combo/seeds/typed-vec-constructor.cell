@@ -2,7 +2,7 @@ module cellscript::audit::seed_typed_vec_constructor;
 
 action verify() -> u64 {
 
-    let mut context: Vec<u8> = Vec::with_capacity(52);
+    let mut context: Vec<u8> = Vec::new();
     for i in 0..36 { context.push(i as u8) }
     let mut empty: Vec<u8> = Vec::new();
     empty.push(7 as u8);

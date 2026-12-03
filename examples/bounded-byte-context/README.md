@@ -15,17 +15,16 @@ The user's separate AgoraSeal checkout is not modified by this example.
 | 44–51 | Claimed proposal creation height, u64 little endian |
 
 ```cell
-let mut context: Vec<u8> = Vec::with_capacity(52)
-for i in 8..44 { context.push(ckb::cell_data_u8(ballot, i) as u8) }
-for i in 0..8 { context.push(((deposit_height >> (i * 8)) & 255) as u8) }
-for i in 0..8 { context.push(((proposal_height >> (i * 8)) & 255) as u8) }
+let mut context: Vec<u8> = Vec::new();
+for i in 8..44 { context.push(ckb::cell_data_u8(ballot, i) as u8); }
+for i in 0..8 { context.push(((deposit_height >> (i * 8)) & 255) as u8); }
+for i in 0..8 { context.push(((proposal_height >> (i * 8)) & 255) as u8); }
 ```
 
 The parent requires an exact 53-byte ballot and passes segments `(36, 8, 8, 0)`
 to `ckb::trusted_spawn_wait_cell_dep_hex4`. Heights remain witness claims until
-the exact child checks the corresponding committed header coordinates. Local
-Vec backing is still 256 bytes; `with_capacity(52)` does not allocate a new
-52-byte heap buffer. No generic byte helper, heap collection or nested dynamic
+the exact child checks the corresponding committed header coordinates. The local
+stack vector has a fixed backing of 256 bytes. No generic byte helper, heap collection or nested dynamic
 codec is required for this case.
 
 `tests/bounded_byte_context.rs` executes both loop and unrolled encoders against

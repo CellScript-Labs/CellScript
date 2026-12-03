@@ -1,6 +1,6 @@
 use super::call_target::IrCallTarget;
 use super::{BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrType, IrTypeKind, IrVar, LoweredExpr};
-use crate::ast::{BinaryExpr, BinaryOp, CallExpr, Expr};
+use crate::ast::{BinaryExpr, BinaryOp, Expr};
 use crate::error::Span;
 use std::collections::HashMap;
 
@@ -49,6 +49,9 @@ impl IrGenerator<'_> {
                 }
             }
             Expr::Assign(assign) => self.lower_assign_expr(assign, current, blocks, vars),
+            Expr::Binary(binary) if binary.op.short_circuit_value().is_some() => {
+                self.lower_branch_value(expr, (&Expr::Bool(true), &Expr::Bool(false)), current, blocks, vars)
+            }
             Expr::Binary(binary) => self.lower_binary_expr(binary, current, blocks, vars, None),
             Expr::Unary(unary) => {
                 let operand = self.lower_expr(&unary.expr, current, blocks, vars);
@@ -180,27 +183,17 @@ impl IrGenerator<'_> {
 
     pub(super) fn lower_vec_constructor_expr(
         &mut self,
-        call: &CallExpr,
         collection_type: IrType,
         current: BlockId,
         blocks: &mut Vec<IrBlock>,
-        vars: &mut HashMap<String, IrVar>,
     ) -> LoweredExpr {
-        let (active, capacity) = if let Some(expr) = call.args.first() {
-            let lowered = self.lower_expr(expr, current, blocks, vars);
-            let Some(active) = lowered.current else { return lowered };
-            (active, Some(lowered.operand))
-        } else {
-            (current, None)
-        };
-        let name = if capacity.is_some() { "vec_with_capacity_tmp" } else { "vec_new_tmp" };
-        let dest = self.new_var(name, collection_type.clone());
-        self.block_mut(blocks, active).instructions.push(IrInstruction::CollectionNew {
+        let dest = self.new_var("vec_new_tmp", collection_type.clone());
+        self.block_mut(blocks, current).instructions.push(IrInstruction::CollectionNew {
             dest: dest.clone(),
             ty: collection_type,
-            capacity,
+            capacity: None,
         });
-        LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) }
+        LoweredExpr { operand: IrOperand::Var(dest), current: Some(current) }
     }
 
     pub(super) fn lower_binary_expr(

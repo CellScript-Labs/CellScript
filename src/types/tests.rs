@@ -306,15 +306,13 @@ receipt Voucher has destroy {
 
 action hidden_claim(input voucher: Voucher) {
 
-        require {
-            std::receipt::claim(voucher, voucher, voucher.amount),
-        };
+        require std::receipt::claim(voucher, voucher, voucher.amount);
 }
 "#,
     );
 
     let err = check(&module).unwrap_err();
-    assert!(err.message.contains("require block contains verifier-boundary syntax"), "unexpected error: {}", err.message);
+    assert!(err.message.contains("require condition contains verifier-boundary syntax"), "unexpected error: {}", err.message);
 }
 
 #[test]
@@ -326,15 +324,13 @@ module test;
 action hidden_mutation(witness flag: bool) {
 
         let mut ok = flag;
-        require {
-            ok = false,
-        };
+        require ok = false;
 }
 "#,
     );
 
     let err = check(&module).unwrap_err();
-    assert!(err.message.contains("require block contains assignment"), "unexpected error: {}", err.message);
+    assert!(err.message.contains("require condition contains assignment"), "unexpected error: {}", err.message);
 }
 
 #[test]

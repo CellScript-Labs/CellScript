@@ -40,10 +40,8 @@ action verify(witness expected: u64) -> u64 {
                 total += 1;
             }
         }
-        require {
-            total == 6,
-            expected > 0,
-        };
+        require total == 6;
+        require expected > 0;
         require expected == total, "wrong total";
         return 0;
 }
@@ -311,7 +309,7 @@ fn existing_type_effect_and_linear_rejections_survive_the_new_frontend() {
     for (source, expected) in [
         (include_str!("syntax_combo/seeds/bounded-collection-duplicate-consume-reject.cell"), "already Consumed"),
         (include_str!("syntax_combo/seeds/bounded-collection-vec-resource-reject.cell"), "cannot store a cell-backed resource"),
-        (include_str!("syntax_combo/seeds/require-block-lifecycle.cell"), "require block"),
+        (include_str!("syntax_combo/seeds/require-block-lifecycle.cell"), "require condition"),
         (include_str!("syntax_combo/seeds/explicit-borrow-cross-consume-reject.cell"), "cannot cross consume"),
         (include_str!("syntax_combo/seeds/payload-enum-nonexhaustive-reject.cell"), "non-exhaustive"),
     ] {

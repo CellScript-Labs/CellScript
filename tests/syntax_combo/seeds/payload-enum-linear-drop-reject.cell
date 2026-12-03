@@ -15,7 +15,7 @@ action discard(input input: Token) {
 
         let wrapped = MaybeToken::Some(input);
         match wrapped {
-            MaybeToken::Some(token) => require true,
-            MaybeToken::None => require true,
+            MaybeToken::Some(token) => { require true; true },
+            MaybeToken::None => { require true; true },
         }
 }

@@ -121,9 +121,9 @@ impl IrGenerator<'_> {
             }
             Expr::Call(call)
                 if collection_item_ir_type(expected_ty).is_some()
-                    && matches!(call.func.as_ref(), Expr::Identifier(name) if matches!(name.as_str(), "Vec::new" | "Vec::with_capacity")) =>
+                    && matches!(call.func.as_ref(), Expr::Identifier(name) if name == "Vec::new") =>
             {
-                self.lower_vec_constructor_expr(call, expected_ty.clone(), current, blocks, vars)
+                self.lower_vec_constructor_expr(expected_ty.clone(), current, blocks)
             }
             Expr::Integer(value) => {
                 if let Some(operand) = self.integer_operand_for_expected_type(*value, expected_ty, self.block_mut(blocks, current)) {

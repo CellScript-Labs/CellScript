@@ -43,7 +43,7 @@ declarations, identity headers, transition statements and Cell envelope
 equality helpers. The current grammar gives match separators and diagnostic
 messages a single form. Formatter round trips and simulator checks cover
 the revised source boundaries. The native compiler, checker, editor and
-playground match on the authoring-v13 source-semantics identity. That source
+playground match on the authoring-v14 source-semantics identity. That source
 contract includes optional ordered labels derived from private function parameters, bounded record
 patterns, guarded enum payloads, fixed record updates and short-circuit
 Boolean blocks.

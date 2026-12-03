@@ -789,16 +789,15 @@ action fill(input input: Offer,  output output: Offer) {
 }
 
 #[test]
-fn test_parse_require_block() {
+fn test_parse_separate_requirements() {
     let input = r#"
 module test;
 
 action test(witness x: u64, witness y: u64) -> u64 {
 
-    require {
-        x > 0,
-        y > 0,
-    };
+    require x > 0;
+
+    require y > 0;
     return x + y;
 }
 "#;
@@ -808,8 +807,8 @@ action test(witness x: u64, witness y: u64) -> u64 {
         Item::Action(action) => action,
         other => panic!("expected action, found {:?}", other),
     };
-    let found_require_block = action.body.iter().any(|stmt| matches!(stmt, Stmt::Discard(Expr::RequireBlock(_))));
-    assert!(found_require_block, "expected require block expression in action body");
+    let count = action.body.iter().filter(|stmt| matches!(stmt, Stmt::Discard(Expr::Require(_)))).count();
+    assert_eq!(count, 2);
 }
 
 #[test]
@@ -877,8 +876,8 @@ action test() -> u64 {
 "#;
     let tokens = lex(input).unwrap();
     let err = parse(&tokens).unwrap_err();
-    assert!(err.message.contains("require block is empty"), "unexpected error: {}", err.message);
-    assert_eq!(err.code.as_deref(), Some("E1001"));
+    assert!(err.message.contains("grouped `require` was removed"), "unexpected error: {}", err.message);
+    assert_eq!(err.code.as_deref(), Some("E1032"));
 }
 
 #[test]
@@ -952,8 +951,8 @@ action test(input: Token) -> u64 {
 "#;
     let tokens = lex(input).unwrap();
     let err = parse(&tokens).unwrap_err();
-    assert!(err.message.contains("statement"), "unexpected error: {}", err.message);
-    assert_eq!(err.code.as_deref(), Some("E1005"));
+    assert!(err.message.contains("grouped `require` was removed"), "unexpected error: {}", err.message);
+    assert_eq!(err.code.as_deref(), Some("E1032"));
 }
 
 #[test]
@@ -974,8 +973,8 @@ action test(x: u64) -> u64 {
 "#;
     let tokens = lex(input).unwrap();
     let err = parse(&tokens).unwrap_err();
-    assert!(err.message.contains("control flow"), "unexpected error: {}", err.message);
-    assert_eq!(err.code.as_deref(), Some("E1006"));
+    assert!(err.message.contains("grouped `require` was removed"), "unexpected error: {}", err.message);
+    assert_eq!(err.code.as_deref(), Some("E1032"));
 }
 
 #[test]

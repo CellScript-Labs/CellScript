@@ -1,5 +1,5 @@
 // audit: phase=reject_compile
-// audit: contains=require block
+// audit: contains=require condition
 // audit: contains=verifier-boundary syntax
 module cellscript::audit::seed_require_block_lifecycle;
 
@@ -16,10 +16,8 @@ receipt Voucher -> Coin has create, consume, burn {
 
 action bad(input voucher: Voucher,  output coin: Coin) {
 
-        require {
-            std::receipt::claim(voucher, coin, voucher.holder) {
-                amount,
-                nonce,
-            },
+        require std::receipt::claim(voucher, coin, voucher.holder) {
+            amount,
+            nonce,
         };
 }

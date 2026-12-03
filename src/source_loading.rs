@@ -222,6 +222,51 @@ fn monomorphize_loaded_project(modules: &mut [LoadedModule], entry_index: usize,
     monomorphize_loaded_project_diagnostics(modules, entry_index, source_resolver).map_err(diagnostics_to_compile_error)
 }
 
+fn qualified_generic_calls(module: &ast::Module, resolver: &ModuleResolver) -> BTreeSet<String> {
+    let mut paths = HashSet::new();
+    for item in &module.items {
+        let validity = match item {
+            ast::Item::Resource(definition) => definition.validity.as_ref(),
+            ast::Item::Shared(definition) => definition.validity.as_ref(),
+            ast::Item::Receipt(definition) => definition.validity.as_ref(),
+            ast::Item::Struct(definition) => definition.validity.as_ref(),
+            _ => None,
+        };
+        if let Some(validity) = validity {
+            for predicate in &validity.predicates {
+                ast::collect_call_names_from_expr(predicate, &mut paths);
+            }
+        }
+        match item {
+            ast::Item::Action(action) => ast::collect_call_names_from_stmts(&action.body, &mut paths),
+            ast::Item::Function(function) => ast::collect_call_names_from_stmts(&function.body, &mut paths),
+            ast::Item::Lock(lock) => ast::collect_call_names_from_stmts(&lock.body, &mut paths),
+            ast::Item::Const(definition) => ast::collect_call_names_from_expr(&definition.value, &mut paths),
+            ast::Item::Invariant(invariant) => {
+                for expr in invariant.asserts.iter().chain(
+                    invariant.quantifiers.iter().flat_map(|quantifier| quantifier.predicates.iter().chain(&quantifier.expected)),
+                ) {
+                    ast::collect_call_names_from_expr(expr, &mut paths);
+                }
+            }
+            _ => {}
+        }
+    }
+    paths
+        .into_iter()
+        .filter(|path| {
+            let Some((owner, name)) = path.rsplit_once("::") else { return false };
+            owner != module.name
+                && resolver.symbol_accessible(&module.name, owner, name)
+                && resolver.module(owner).is_some_and(|owner| {
+                    owner.items.iter().chain(&owner.interface_templates).any(|item| {
+                        matches!(item, ast::Item::Function(function) if function.name == name && !function.type_params.is_empty())
+                    })
+                })
+        })
+        .collect()
+}
+
 fn monomorphize_loaded_project_diagnostics(
     modules: &mut [LoadedModule],
     entry_index: usize,
@@ -232,11 +277,15 @@ fn monomorphize_loaded_project_diagnostics(
     let Some(entry_module) = modules.get(entry_index) else {
         return Err(vec![CompileError::without_span("entry module index is outside the loaded project")]);
     };
+    let qualified = modules.iter().map(|module| qualified_generic_calls(&module.ast, source_resolver)).collect::<Vec<_>>();
     let mut reachable = BTreeSet::from([entry_index]);
     let mut pending = vec![entry_module.ast.name.clone()];
     while let Some(module_name) = pending.pop() {
-        for import in source_resolver.imports_for_module(&module_name) {
-            let owner_module = import.module_path.join("::");
+        let imports = source_resolver.imports_for_module(&module_name).into_iter().map(|import| import.module_path.join("::"));
+        let direct = qualified[module_indices[&module_name]]
+            .iter()
+            .filter_map(|path| path.rsplit_once("::").map(|(owner, _)| owner.to_owned()));
+        for owner_module in imports.chain(direct) {
             let Some(&owner_index) = module_indices.get(&owner_module) else {
                 continue;
             };
@@ -270,32 +319,52 @@ fn monomorphize_loaded_project_diagnostics(
     }
     let ambiguous_bindings =
         std::sync::Arc::new(meanings.into_iter().filter_map(|(name, owners)| (owners.len() > 1).then_some(name)).collect());
-    let external_items = source_modules
-        .iter()
-        .map(|module| {
-            source_resolver
-                .imports_for_module(&module.name)
-                .into_iter()
-                .filter_map(|import| {
-                    let owner_module = import.module_path.join("::");
-                    let owner = source_resolver.module(&owner_module)?;
-                    let item = owner
-                        .items
-                        .iter()
-                        .chain(owner.interface_templates.iter())
-                        .find(|item| item.name() == Some(import.name.as_str()))?
-                        .clone();
-                    Some(generics::ExternalGenericItem {
-                        local_name: import.alias.unwrap_or_else(|| import.name.clone()),
-                        owner_bindings: owner_bindings[&owner_module].clone(),
-                        owner_module,
-                        source_name: import.name,
-                        item,
+    let external_items =
+        source_modules
+            .iter()
+            .enumerate()
+            .map(|(index, module)| {
+                let mut items = source_resolver
+                    .imports_for_module(&module.name)
+                    .into_iter()
+                    .filter_map(|import| {
+                        let owner_module = import.module_path.join("::");
+                        let owner = source_resolver.module(&owner_module)?;
+                        let item = owner
+                            .items
+                            .iter()
+                            .chain(owner.interface_templates.iter())
+                            .find(|item| item.name() == Some(import.name.as_str()))?
+                            .clone();
+                        Some(generics::ExternalGenericItem {
+                            local_name: import.alias.unwrap_or_else(|| import.name.clone()),
+                            owner_bindings: owner_bindings[&owner_module].clone(),
+                            owner_module,
+                            source_name: import.name,
+                            item,
+                        })
                     })
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
+                    .collect::<Vec<_>>();
+                for path in &qualified[index] {
+                    let (owner, name) = path.rsplit_once("::").expect("qualified template path");
+                    if items.iter().any(|item| item.owner_module == owner && item.source_name == name) {
+                        continue;
+                    }
+                    let Some(owner_module) = source_resolver.module(owner) else { continue };
+                    let Some(item) = owner_module.items.iter().chain(&owner_module.interface_templates).find(|item| {
+                    matches!(item, ast::Item::Function(function) if function.name == name && !function.type_params.is_empty())
+                }) else { continue };
+                    items.push(generics::ExternalGenericItem {
+                        local_name: path.clone(),
+                        owner_module: owner.to_owned(),
+                        source_name: name.to_owned(),
+                        item: item.clone(),
+                        owner_bindings: owner_bindings[owner].clone(),
+                    });
+                }
+                items
+            })
+            .collect::<Vec<_>>();
     let mut seeds = vec![BTreeMap::<String, generics::SeedInstantiation>::new(); modules.len()];
     let mut final_outputs = loop {
         let mut outputs = BTreeMap::new();

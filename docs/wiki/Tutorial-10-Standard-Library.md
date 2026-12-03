@@ -173,34 +173,17 @@ action settle_voucher(input voucher: Voucher,  output coin: Coin) {
 Use `settle` only when the protocol language really benefits from the word. It
 still lowers to explicit input consumption plus named output constraints.
 
-## Require Blocks Contain Boolean Conditions
+## Requirements Check Pure Conditions
 
-Lifecycle stdlib patterns are Cell effects. Do not put them inside anonymous
-`require` blocks.
+Write one condition per requirement.
 
-Allowed:
-
-```text
-require {
-    output.amount == input.amount
-    output.nonce == input.nonce + 1
-}
+```cellscript
+require output.amount == input.amount;
+require output.nonce == input.nonce + 1;
 ```
 
-Rejected:
-
-```text
-require {
-    std::lifecycle::transfer(input, output, to) {
-        amount
-        nonce
-    }
-}
-```
-
-A `require` block combines boolean proof conditions. Lifecycle and Cell operation
-syntax must stay at the action proof level where the consumed inputs and created
-outputs remain visible.
+Keep lifecycle operations as separate action statements so the compiler can
+account for consumed inputs and created outputs.
 
 ## Bounded Collection Helpers
 

@@ -430,7 +430,7 @@ fn cellc_explain_collections_reports_actual_stack_storage_without_building_artif
     assert_eq!(value["storage"]["backing_bytes"],256);
     assert_eq!(value["storage"]["element_width_bytes"],8);
     assert_eq!(value["storage"]["capacity_elements"],32);
-    assert_eq!(value["storage"]["with_capacity"],true);
+    assert_eq!(value["storage"]["with_capacity"],false);
     assert!(!root.join("target").exists());
     assert!(!root.join("Cell.lock").exists());
 }
@@ -509,7 +509,7 @@ module demo::main;
 
 action address_helpers(witness owner: Address, witness candidate: Address) -> bool {
 
-        let mut owners = Vec::with_capacity(2);
+        let mut owners = Vec::new();
         owners.push(owner);
         owners.insert(0, candidate);
         owners.swap(0, 1);

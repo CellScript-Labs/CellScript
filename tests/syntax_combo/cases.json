@@ -484,7 +484,7 @@
         "validity_type": null
       },
       "origin": "generated",
-      "source": "module cellscript::audit::pure_require_block;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction keep_fields(input coin: Coin, witness to: Address,  output next_coin: Coin) {\n    consume coin;\n\n    create next_coin = Coin {\n        amount: coin.amount,\n        nonce: coin.nonce,\n    } with_lock(to)\n\n    require {\n        next_coin.amount == coin.amount,\n        next_coin.nonce == coin.nonce,\n    };\n}\n"
+      "source": "module cellscript::audit::pure_require_block;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction keep_fields(input coin: Coin, witness to: Address,  output next_coin: Coin) {\n    consume coin;\n\n    create next_coin = Coin {\n        amount: coin.amount,\n        nonce: coin.nonce,\n    } with_lock(to)\n\n    require next_coin.amount == coin.amount;\n    require next_coin.nonce == coin.nonce;\n}\n"
     },
     {
       "expected": {
@@ -791,7 +791,7 @@
     {
       "expected": {
         "contains": [
-          "require block",
+          "require condition",
           "verifier-boundary syntax"
         ],
         "phase": "reject_compile"
@@ -817,7 +817,7 @@
         "validity_type": null
       },
       "origin": "generated",
-      "source": "module cellscript::audit::reject_require_block_lifecycle;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction bad(input voucher: Voucher,  output coin: Coin) {\n    require {\n        std::receipt::claim(voucher, coin, voucher.holder) {\n            amount,\n            nonce,\n        },\n    };\n}\n"
+      "source": "module cellscript::audit::reject_require_block_lifecycle;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction bad(input voucher: Voucher,  output coin: Coin) {\n    require std::receipt::claim(voucher, coin, voucher.holder) {\n            amount,\n            nonce,\n        };\n}\n"
     },
     {
       "expected": {
@@ -1410,7 +1410,7 @@
         "validity_type": null
       },
       "origin": "matrix:stdlib-lifecycle/proof",
-      "source": "module cellscript::audit::matrix_stdlib_transfer_require_block;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction transfer_with_block(input coin: Coin, witness to: Address,  output next_coin: Coin) {\n    std::lifecycle::transfer(coin, next_coin, to) {\n        amount,\n        nonce,\n    };\n\n    require {\n        next_coin.amount == coin.amount,\n        next_coin.nonce == coin.nonce,\n    };\n}\n"
+      "source": "module cellscript::audit::matrix_stdlib_transfer_require_block;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction transfer_with_block(input coin: Coin, witness to: Address,  output next_coin: Coin) {\n    std::lifecycle::transfer(coin, next_coin, to) {\n        amount,\n        nonce,\n    };\n\n    require next_coin.amount == coin.amount;\n    require next_coin.nonce == coin.nonce;\n}\n"
     },
     {
       "expected": {
@@ -1491,7 +1491,7 @@
         "validity_type": null
       },
       "origin": "matrix:receipt/proof",
-      "source": "module cellscript::audit::matrix_stdlib_claim_require_block;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction claim_with_block(input voucher: Voucher,  output coin: Coin) {\n    std::receipt::claim(voucher, coin, voucher.holder) {\n        amount,\n        nonce,\n    };\n\n    require {\n        coin.amount == voucher.amount,\n        coin.nonce == voucher.nonce,\n    };\n}\n"
+      "source": "module cellscript::audit::matrix_stdlib_claim_require_block;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction claim_with_block(input voucher: Voucher,  output coin: Coin) {\n    std::receipt::claim(voucher, coin, voucher.holder) {\n        amount,\n        nonce,\n    };\n\n    require coin.amount == voucher.amount;\n    require coin.nonce == voucher.nonce;\n}\n"
     },
     {
       "expected": {
@@ -1621,7 +1621,7 @@
     {
       "expected": {
         "contains": [
-          "require block",
+          "require condition",
           "assignment"
         ],
         "phase": "reject_compile"
@@ -1647,7 +1647,7 @@
         "validity_type": null
       },
       "origin": "matrix:reject/proof-purity",
-      "source": "module cellscript::audit::matrix_reject_require_block_assignment;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction hidden_mutation(witness flag: bool) {\n    let mut ok = flag;\n    require {\n        ok = false,\n    };\n}\n"
+      "source": "module cellscript::audit::matrix_reject_require_block_assignment;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction hidden_mutation(witness flag: bool) {\n    let mut ok = flag;\n    require ok = false;\n}\n"
     },
     {
       "expected": {
@@ -1892,7 +1892,7 @@
     {
       "expected": {
         "contains": [
-          "require block",
+          "require condition",
           "verifier-boundary syntax"
         ],
         "phase": "reject_compile"
@@ -1918,7 +1918,7 @@
         "validity_type": null
       },
       "origin": "matrix:deep/reject/proof-purity",
-      "source": "module cellscript::audit::matrix_deep_reject_require_block_transfer;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction hidden_transfer(input coin: Coin, witness to: Address,  output next_coin: Coin) {\n    require {\n        std::lifecycle::transfer(coin, next_coin, to) {\n            amount,\n            nonce,\n        },\n    };\n}\n"
+      "source": "module cellscript::audit::matrix_deep_reject_require_block_transfer;\n\nresource Coin has store, create, consume, replace, burn, relock {\n    amount: u64,\n    nonce: u64,\n}\n\nreceipt Voucher -> Coin has create, consume, burn {\n    amount: u64,\n    nonce: u64,\n    holder: Address,\n}\n\nresource Wallet has store, create, consume, replace, burn, relock {\n    owner: Address,\n}\n\naction hidden_transfer(input coin: Coin, witness to: Address,  output next_coin: Coin) {\n    require std::lifecycle::transfer(coin, next_coin, to) {\n            amount,\n            nonce,\n        };\n}\n"
     },
     {
       "expected": {

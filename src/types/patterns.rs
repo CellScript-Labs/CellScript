@@ -108,6 +108,15 @@ impl TypeChecker<'_> {
                 if path != type_name && !same_declaration {
                     return Err(CompileError::new(format!("struct pattern '{}' does not match type '{}'", path, type_name), span));
                 }
+                if *rest
+                    && (self.is_linear_type(expected)
+                        || self.type_contains_reference(expected)
+                        || self.collection_owner(expected).is_some()
+                        || self.resolve_cell_type_kind(type_name).is_some()
+                        || self.payload_type_runtime_width(expected, &mut HashSet::new()).is_none())
+                {
+                    return Err(CompileError::new("record pattern `..` requires an owned, non-linear fixed-layout value", span));
+                }
                 let declared = self
                     .resolve_named_type_fields(type_name)
                     .ok_or_else(|| CompileError::new(format!("struct pattern type '{}' has no declared fields", type_name), span))?;
@@ -336,11 +345,17 @@ impl TypeChecker<'_> {
             {
                 Some(fields.clone())
             }
-            (Type::Named(type_name), MatchPattern::Struct { path, fields, rest: false })
+            (Type::Named(type_name), MatchPattern::Struct { path, fields, rest })
                 if path == type_name || path.rsplit_once("::").map(|(_, name)| name) == Some(type_name.as_str()) =>
             {
                 let fields = fields.iter().cloned().collect::<HashMap<_, _>>();
-                constructor.fields.iter().map(|(name, _)| name.as_ref().and_then(|name| fields.get(name)).cloned()).collect()
+                constructor
+                    .fields
+                    .iter()
+                    .map(|(name, _)| {
+                        name.as_ref().and_then(|name| fields.get(name)).cloned().or_else(|| rest.then_some(MatchPattern::Wildcard))
+                    })
+                    .collect()
             }
             _ => None,
         }

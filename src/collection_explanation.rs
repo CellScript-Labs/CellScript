@@ -463,7 +463,7 @@ impl Storage {
                 let mut lines = vec![format!("Storage: invocation-local stack, fixed backing {backing_bytes} bytes."),
                     format!("Element width: {}; capacity(): {} elements; length is a runtime value.", width(*element_width_bytes), capacity_elements.map_or_else(|| "unavailable".into(), |value| value.to_string())),
                     "Budget: fixed stack storage; no arena allocation-event budget.".into()];
-                if *with_capacity { lines.push("with_capacity uses this fixed backing; its argument does not change capacity().".into()); }
+                if *with_capacity { lines.push("The initializer uses the same fixed stack backing.".into()); }
                 lines
             }
             Self::VectorParameter { element_width_bytes, source } => vec![
@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn stack_capacity_and_aliases_follow_actual_width_and_backing() {
-        let report=source_report("module storage; struct Pair {left:u64,right:u64,} action verify()->u64 {let mut small:Vec<u16> = Vec::with_capacity(4); let copied=small; let mut wide:Vec<Hash> = Vec::new(); let mut records:Vec<Pair> = Vec::new(); return small.capacity()+wide.capacity()+records.capacity();}");
+        let report=source_report("module storage; struct Pair {left:u64,right:u64,} action verify()->u64 {let mut small:Vec<u16> = Vec::new(); let copied=small; let mut wide:Vec<Hash> = Vec::new(); let mut records:Vec<Pair> = Vec::new(); return small.capacity()+wide.capacity()+records.capacity();}");
         for (name, width, capacity) in [("small", 2, 128), ("copied", 2, 128), ("wide", 32, 8), ("records", 16, 16)] {
             let Storage::StackVector { backing_bytes, element_width_bytes, capacity_elements, .. } = &binding(&report, name).storage
             else {
@@ -585,12 +585,12 @@ mod tests {
             };
             assert_eq!((*backing_bytes, *element_width_bytes, *capacity_elements), (256, Some(width), Some(capacity)));
         }
-        assert!(binding(&report, "small").hover().contains("its argument does not change capacity()"));
+        assert!(binding(&report, "small").hover().contains("128 elements"));
     }
 
     #[test]
     fn a_shared_vec_type_keeps_encoded_views_parameters_and_stack_values_distinct() {
-        let report=source_report("module storage; resource Bag has store {values:Vec<u64>,} fn length(values:Vec<u64>)->u64 {return values.len();} action verify(read bag:Bag)->u64 {let values=bag.values; let alias=values; let mut local:Vec<u64> = Vec::with_capacity(4); return length(alias)+local.capacity();}");
+        let report=source_report("module storage; resource Bag has store {values:Vec<u64>,} fn length(values:Vec<u64>)->u64 {return values.len();} action verify(read bag:Bag)->u64 {let values=bag.values; let alias=values; let mut local:Vec<u64> = Vec::new(); return length(alias)+local.capacity();}");
         assert!(matches!(binding(&report, "local").storage, Storage::StackVector { capacity_elements: Some(32), .. }));
         assert!(
             matches!(binding(&report, "alias").storage, Storage::EncodedVectorView { element_width_bytes: Some(8) }),

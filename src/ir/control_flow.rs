@@ -15,13 +15,7 @@ impl IrGenerator<'_> {
         return_type: Option<&IrType>,
         tail_expr_returns: bool,
     ) -> Option<BlockId> {
-        let lowered_cond = self.lower_expr(&if_stmt.condition, current, blocks, vars);
-        let cond = lowered_cond.operand;
-        let current = lowered_cond.current?;
-
-        let then_block = self.push_block(blocks);
-        let else_block = self.push_block(blocks);
-        self.block_mut(blocks, current).terminator = IrTerminator::Branch { cond, then_block, else_block };
+        let (then_block, else_block) = self.lower_condition_targets(&if_stmt.condition, current, blocks, vars)?;
 
         let mut then_vars = vars.clone();
         self.enter_branch_scope();
@@ -60,19 +54,14 @@ impl IrGenerator<'_> {
         blocks: &mut Vec<IrBlock>,
         vars: &mut HashMap<String, IrVar>,
     ) -> LoweredExpr {
-        let lowered_cond = self.lower_expr(&if_stmt.condition, current, blocks, vars);
-        let cond = lowered_cond.operand;
-        let Some(current) = lowered_cond.current else {
-            return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: None };
-        };
         let Some(else_branch) = &if_stmt.else_branch else {
             let next = self.lower_if_stmt(if_stmt, current, blocks, vars, None, false);
             return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: next };
         };
 
-        let then_block = self.push_block(blocks);
-        let else_block = self.push_block(blocks);
-        self.block_mut(blocks, current).terminator = IrTerminator::Branch { cond, then_block, else_block };
+        let Some((then_block, else_block)) = self.lower_condition_targets(&if_stmt.condition, current, blocks, vars) else {
+            return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: None };
+        };
 
         let mut then_vars = vars.clone();
         self.enter_branch_scope();
@@ -118,19 +107,14 @@ impl IrGenerator<'_> {
         blocks: &mut Vec<IrBlock>,
         vars: &mut HashMap<String, IrVar>,
     ) -> LoweredExpr {
-        let lowered_cond = self.lower_expr(&if_stmt.condition, current, blocks, vars);
-        let cond = lowered_cond.operand;
-        let Some(current) = lowered_cond.current else {
-            return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: None };
-        };
         let Some(else_branch) = &if_stmt.else_branch else {
             let next = self.lower_if_stmt(if_stmt, current, blocks, vars, None, false);
             return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: next };
         };
 
-        let then_block = self.push_block(blocks);
-        let else_block = self.push_block(blocks);
-        self.block_mut(blocks, current).terminator = IrTerminator::Branch { cond, then_block, else_block };
+        let Some((then_block, else_block)) = self.lower_condition_targets(&if_stmt.condition, current, blocks, vars) else {
+            return LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: None };
+        };
 
         let mut then_vars = vars.clone();
         self.enter_branch_scope();
@@ -176,13 +160,7 @@ impl IrGenerator<'_> {
         let cond_entry = self.push_block(blocks);
         self.block_mut(blocks, current).terminator = IrTerminator::Jump(cond_entry);
 
-        let lowered_cond = self.lower_expr(&while_stmt.condition, cond_entry, blocks, vars);
-        let cond = lowered_cond.operand;
-        let cond_exit = lowered_cond.current?;
-
-        let body_block = self.push_block(blocks);
-        let exit_block = self.push_block(blocks);
-        self.block_mut(blocks, cond_exit).terminator = IrTerminator::Branch { cond, then_block: body_block, else_block: exit_block };
+        let (body_block, exit_block) = self.lower_condition_targets(&while_stmt.condition, cond_entry, blocks, vars)?;
 
         let mut body_vars = vars.clone();
         self.enter_branch_scope();

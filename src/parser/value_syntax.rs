@@ -1,5 +1,7 @@
 use super::{Parser, MAX_BINARY_CHAIN_LINKS, MAX_PARSE_RECURSION_DEPTH};
-use crate::ast::{Expr, IfExpr, MatchArm, MatchExpr, MatchPattern, RequireExpr, StdlibCallExpr, StructInitExpr, Type, TypeArgument};
+use crate::ast::{
+    BinaryExpr, BinaryOp, Expr, IfExpr, MatchArm, MatchExpr, MatchPattern, StdlibCallExpr, StructInitExpr, Type, TypeArgument,
+};
 use crate::error::{CompileError, Result, Span};
 use crate::lexer::token::TokenKind;
 use crate::syntax::SyntaxKind;
@@ -86,19 +88,11 @@ impl Parser<'_> {
         }
         self.expect(TokenKind::RBrace)?;
 
-        // Reuse ordinary condition checking and CFG edges. Every evaluated
-        // term is a condition, including the last one, which must also be Bool.
-        let mut result = Expr::Bool(conjunction);
-        for (condition, span) in terms.into_iter().rev() {
-            let (then_branch, else_branch) = if conjunction { (result, Expr::Bool(false)) } else { (Expr::Bool(true), result) };
-            result = Expr::If(IfExpr {
-                condition: Box::new(condition),
-                then_branch: Box::new(then_branch),
-                else_branch: Box::new(else_branch),
-                span,
-            });
-        }
-        Ok(result)
+        let op = if conjunction { BinaryOp::And } else { BinaryOp::Or };
+        let mut terms = terms.into_iter();
+        let (first, _) = terms.next().expect("at least two terms were checked above");
+        Ok(terms
+            .fold(first, |left, (right, span)| Expr::Binary(BinaryExpr { op, left: Box::new(left), right: Box::new(right), span })))
     }
 
     fn parse_branch_expr(&mut self) -> Result<Expr> {
@@ -196,7 +190,8 @@ impl Parser<'_> {
             let value = if self.check(&TokenKind::LBrace) {
                 Expr::Block(self.parse_block()?)
             } else if self.check(&TokenKind::Require) {
-                self.parse_match_arm_require()?
+                return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                    .error("put `require` inside a match arm block and write the arm's value explicitly", self.current().span));
             } else {
                 self.parse_expr()?
             };
@@ -226,14 +221,6 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_match_pattern_primary(&mut self) -> Result<MatchPattern> {
-        self.parse_pattern_primary(false)
-    }
-
-    pub(super) fn parse_record_binding_pattern(&mut self) -> Result<MatchPattern> {
-        self.parse_pattern_primary(true)
-    }
-
-    fn parse_pattern_primary(&mut self, allow_record_rest: bool) -> Result<MatchPattern> {
         if self.pattern_depth >= MAX_PARSE_RECURSION_DEPTH {
             return Err(CompileError::new(
                 format!("pattern nesting exceeds the parser limit of {}", MAX_PARSE_RECURSION_DEPTH),
@@ -241,12 +228,12 @@ impl Parser<'_> {
             ));
         }
         self.pattern_depth += 1;
-        let result = self.parse_match_pattern_primary_inner(allow_record_rest);
+        let result = self.parse_match_pattern_primary_inner();
         self.pattern_depth -= 1;
         result
     }
 
-    fn parse_match_pattern_primary_inner(&mut self, allow_record_rest: bool) -> Result<MatchPattern> {
+    fn parse_match_pattern_primary_inner(&mut self) -> Result<MatchPattern> {
         if self.check(&TokenKind::Underscore) || matches!(&self.current().kind, TokenKind::Identifier(name) if name == "_") {
             self.advance();
             return Ok(MatchPattern::Wildcard);
@@ -284,8 +271,8 @@ impl Parser<'_> {
                     && self.peek(1).kind == TokenKind::Dot
                     && self.current().span.end == self.peek(1).span.start
                 {
-                    if !allow_record_rest || fields.is_empty() {
-                        return Err(CompileError::new("write `..` after named fields in a record `let` binding", self.current().span));
+                    if fields.is_empty() {
+                        return Err(CompileError::new("write `..` after named fields in a record pattern", self.current().span));
                     }
                     rest = true;
                     self.advance();
@@ -296,7 +283,7 @@ impl Parser<'_> {
                         self.skip_newlines();
                     }
                     if !self.check(&TokenKind::RBrace) {
-                        return Err(CompileError::new("`..` must be the last item in a record binding", self.current().span));
+                        return Err(CompileError::new("`..` must be the last item in a record pattern", self.current().span));
                     }
                     break;
                 }
@@ -342,28 +329,5 @@ impl Parser<'_> {
         } else {
             Ok(MatchPattern::Binding(path))
         }
-    }
-
-    fn parse_match_arm_require(&mut self) -> Result<Expr> {
-        let start_span = self.current().span;
-        self.expect(TokenKind::Require)?;
-        let condition = self.parse_expr()?;
-        let next = self.following_non_newline().next();
-        let message = if self.check(&TokenKind::Comma) && next.is_some_and(|token| matches!(token.kind, TokenKind::String(_))) {
-            self.advance();
-            self.skip_newlines();
-            Some(Box::new(self.parse_expr()?))
-        } else if self.check(&TokenKind::Else) {
-            return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
-                .error("write a `require` message as a string after a comma", self.current().span));
-        } else {
-            None
-        };
-        let end_span = self.previous_non_newline().span;
-        Ok(Expr::Require(RequireExpr {
-            condition: Box::new(condition),
-            message,
-            span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),
-        }))
     }
 }

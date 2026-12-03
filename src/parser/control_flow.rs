@@ -34,7 +34,7 @@ impl Parser<'_> {
             }
             BindingPattern::Required(pattern)
         } else if self.record_let_ahead() {
-            BindingPattern::Record(self.parse_record_binding_pattern()?)
+            BindingPattern::Record(self.parse_match_pattern_primary()?)
         } else {
             self.parse_binding_pattern()?
         };

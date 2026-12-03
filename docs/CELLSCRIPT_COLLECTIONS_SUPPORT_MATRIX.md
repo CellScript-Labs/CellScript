@@ -105,21 +105,20 @@ compiler-recognized stack-backed codegen lowering, not calls into a production
 allocator ABI. The supported helper surface is:
 
 ```text
-new, with_capacity, capacity, push, extend_from_slice, len, is_empty,
+new, capacity, push, extend_from_slice, len, is_empty,
 indexing, first, last, contains, set, remove, pop, insert, reverse, truncate,
 swap, clear
 ```
 
-Type annotations such as `let mut bytes: Vec<u8> = Vec::with_capacity(52)` or
-`Vec::new()` propagate the expected element type into the constructor. Arity
-and capacity-type checks still apply. Constructor context accepts owned fixed
+A type annotation such as `let mut bytes: Vec<u8> = Vec::new()` propagates
+the expected element type into the zero-argument constructor. Constructor context accepts owned fixed
 elements of 1–256 bytes; references, Cell resources and dynamic/nested vectors
 remain rejected. A failed annotated initializer retains its valid owned local
 binding only for subsequent diagnostics, so later uses do not become undefined
 binding errors. Any initializer error still prevents compilation.
 
 `Vec::capacity()` reports the fixed stack backing capacity
-(`256 / element_width`), not the requested `Vec::with_capacity(n)` argument.
+(`256 / element_width`).
 `cellc explain generics` exposes each checked instantiation, including element
 type, element width, backing model, helper set, and constructor provenance.
 
@@ -219,10 +218,8 @@ model. Imported generic fields use their defining schema and resolved width.
 Hover uses the same projection and follows lexical scopes and revision changes.
 
 For a fixed-width local `Vec`, the stack backing is 256 bytes. For example,
-`let values: Vec<u64> = Vec::with_capacity(4);` does not request a four-element allocation:
-the actual capacity is 32 elements. Neither a zero request nor a larger request
-changes that backing. The report and hover show the constructor caveat,
-element width and actual capacity. A vector parameter has caller-provided
+`let values: Vec<u64> = Vec::new();` has capacity for 32 elements. The report
+and hover show the backing size, element width and actual capacity. A vector parameter has caller-provided
 backing, so its type alone cannot establish a local capacity. An encoded Cell
 field is a view rather than an owned vector allocation.
 

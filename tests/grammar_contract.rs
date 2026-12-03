@@ -132,8 +132,8 @@ fn get_limit(enabled: bool) -> Limit {
 }
 action spend(witness amount: u64, witness enabled: bool) {
     match get_limit(enabled) {
-        Limit::Some(value) => require amount <= value,
-        Limit::None => require false, "missing limit",
+        Limit::Some(value) => { require amount <= value; true },
+        Limit::None => { require false, "missing limit"; true },
     }
 }
 "#;
@@ -482,7 +482,8 @@ private fn id<T: fixed_value>(x: T) -> T { x }
 action main() -> u64 {
     let Flag = true;
     let pair = new pair_value<u64> { left: id::<u64>(7), right: 8, };
-    require { pair.left == 7, pair.right == 8, };
+    require pair.left == 7;
+    require pair.right == 8;
     require 3 & 1 == 1;
     if Flag { return 0; }
     else { return 1; }
@@ -575,9 +576,11 @@ action verify() {
 
 #[test]
 fn imported_functions_keep_positional_calls() {
-    for (imports, helper, type_parameters) in
-        [("", "math::difference", ""), ("use math::difference;", "difference::<u64>", "<T: fixed_value>")]
-    {
+    for (imports, helper, type_parameters) in [
+        ("", "math::difference", ""),
+        ("use math::difference;", "difference::<u64>", "<T: fixed_value>"),
+        ("", "math::difference::<u64>", "<T: fixed_value>"),
+    ] {
         let library = format!(
             "module math;
             private fn subtract(left: u64, right: u64) -> u64 {{ left - right }}
@@ -620,6 +623,8 @@ action verify() {
     };
     require evaluations == 1;
     require kept == 7;
+    let projected = match new Pair { left: 8, right: 9, } { Pair { left, .. } => left, };
+    require projected == 8;
 }
 "#;
     let canonical = formatted(source);
@@ -650,6 +655,15 @@ action verify() {
         { evaluations += 100; true },
     };
     require !valid;
+    require evaluations == 2;
+    require false || true && true;
+    require and { true, or { false, true, }, };
+    let infix = true || { evaluations += 100; false };
+    let conjunction = false && { evaluations += 100; true };
+    require infix;
+    require !conjunction;
+    if false && { evaluations += 100; true } { require false; }
+    while false && { evaluations += 100; true } { require false; }
     require evaluations == 2;
     let excess = over_limit(2 as u128, 1 as u128, 1 as u128);
     require excess;
@@ -798,6 +812,7 @@ fn retired_and_ambiguous_syntax_is_rejected_at_the_source_boundary() {
         "module old; struct Pair { x: u64 } action main() { let p = Pair { x: 1 }; }",
         "module old; fn id<T>(x: T) -> T { x } action main() { id<u64>(1); }",
         "module old; action main() { require { true\nfalse }; }",
+        "module old; resource Config has store { limit: u64, } action main(read config: &Config) { require config.limit > 0; }",
         "module old; struct Pair { x: u64\ny: u64 }",
         "module old; action main() { require 1 < 2 < 3; }",
         "module old; action main() { require 1 < 2 == true; }",

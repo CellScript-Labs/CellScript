@@ -352,9 +352,9 @@ fn seeded_deep_cases(seed: u64) -> Vec<AuditCase> {
         (
             "require_block_lifecycle",
             format!(
-                "action seeded_reject_lifecycle_{suffix}(input coin: Coin, witness to: Address,  output next_coin: Coin) {{\n    require {{\n        std::lifecycle::transfer(coin, next_coin, to) {{\n            amount,\n            nonce,\n        }},\n    }};\n}}"
+                "action seeded_reject_lifecycle_{suffix}(input coin: Coin, witness to: Address,  output next_coin: Coin) {{\n    require std::lifecycle::transfer(coin, next_coin, to) {{\n        amount,\n        nonce,\n    }};\n}}"
             ),
-            vec!["require block".to_owned(), "verifier-boundary syntax".to_owned()],
+            vec!["require condition".to_owned(), "verifier-boundary syntax".to_owned()],
         ),
         (
             "unknown_stdlib",

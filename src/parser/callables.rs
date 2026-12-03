@@ -355,7 +355,11 @@ impl Parser<'_> {
         } else {
             self.parse_type()?
         };
-        if prefix_read_ref && !matches!(ty, Type::Ref(_)) {
+        if prefix_read_ref {
+            if matches!(ty, Type::Ref(_) | Type::MutRef(_)) {
+                return Err(crate::error::SourceDiagnosticCode::RemovedAuthoringSpelling
+                    .error("`read name: T` already borrows the CellDep view; remove the reference from its type", start_span));
+            }
             ty = Type::Ref(Box::new(ty));
         }
 

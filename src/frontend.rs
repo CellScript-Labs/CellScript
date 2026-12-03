@@ -755,17 +755,17 @@ action inspect(read before: Token, witness choose: bool,  output left: Token, ou
     }
 
     #[test]
-    fn branch_field_obligations_agree_for_single_and_block_requirements() {
+    fn branch_field_obligations_agree_for_single_and_short_circuit_requirements() {
         let source = r#"
 module requirement_forms;
 resource Token has store { amount: u64, }
 action inspect(witness choose: bool,  output next: Token) {
-    if choose { require next.amount > 0; } else { require { next.amount > 0, }; }
+    if choose { require next.amount > 0; } else { require next.amount > 0 && true; }
 }
 "#;
         let module = parse(source, CellScriptEdition::Edition2027).unwrap();
         crate::types::check(&module).unwrap();
-        let incomplete = source.replace("require { next.amount > 0, };", "require { true, };");
+        let incomplete = source.replace("require next.amount > 0 && true;", "require true;");
         let error = crate::types::check(&parse(&incomplete, CellScriptEdition::Edition2027).unwrap()).unwrap_err();
         assert!(error.message.contains("incomplete branch constraints"), "{error}");
     }
