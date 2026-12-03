@@ -364,7 +364,7 @@ impl IrGenerator<'_> {
         }
     }
 
-    fn materialize_owned_operand(&mut self, name: &str, operand: IrOperand, block: &mut IrBlock) -> IrVar {
+    pub(super) fn materialize_owned_operand(&mut self, name: &str, operand: IrOperand, block: &mut IrBlock) -> IrVar {
         match operand {
             IrOperand::Var(var) => {
                 let dest = self.new_var(name.to_string(), var.ty.clone());

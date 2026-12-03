@@ -41,6 +41,7 @@ mod builtins;
 mod fixed_layout;
 pub(crate) use fixed_layout::{checked_fixed_size, fixed_layout_width, validate_fixed_layout};
 mod generic_contract;
+mod helper_inlining;
 mod link_types;
 mod nested;
 mod nominal;
@@ -1411,6 +1412,7 @@ pub struct IrGenerator<'a> {
     function_return_types: HashMap<String, Option<IrType>>,
     external_function_return_types: HashMap<String, Option<IrType>>,
     call_target_labels: HashMap<String, String>,
+    inline_helpers: helper_inlining::InlineHelpers,
     lowering_lock_entry: bool,
     source_bindings: Vec<IrSourceBinding>,
     borrow_regions: Vec<IrBorrowRegion>,
@@ -1684,6 +1686,7 @@ impl<'scope> IrGenerator<'scope> {
             function_return_types: HashMap::new(),
             external_function_return_types: HashMap::new(),
             call_target_labels: HashMap::new(),
+            inline_helpers: Default::default(),
             lowering_lock_entry: false,
             source_bindings: Vec::new(),
             borrow_regions: Vec::new(),
@@ -2670,6 +2673,24 @@ pub fn generate(ast: &Module) -> Result<IrModule> {
     generator.generate(ast)
 }
 
+pub(crate) fn generate_optimized(ast: &Module, resolver: Option<(&ModuleResolver, &str)>, source: &IrModule) -> Result<IrModule> {
+    let helpers = helper_inlining::InlineHelpers::collect(ast, source);
+    let mut ir = match resolver {
+        Some((resolver, module_name)) => {
+            generate_with_resolver_diagnostics_inner(ast, resolver, module_name, true, &helpers).map_err(collapse_ir_errors)?
+        }
+        None => {
+            crate::generics::validate_specialization_origins(ast)?;
+            let mut generator = IrGenerator::new(ast.name.clone());
+            generator.inline_helpers = helpers.clone();
+            generator.lower_diagnostics(ast).map_err(collapse_ir_errors)?
+        }
+    };
+    helpers.prune(&mut ir);
+    crate::effects::populate(&mut ir)?;
+    Ok(ir)
+}
+
 pub fn generate_diagnostics(ast: &Module) -> std::result::Result<IrModule, Vec<CompileError>> {
     let generator = IrGenerator::new(ast.name.clone());
     generator.generate_diagnostics(ast)
@@ -2694,7 +2715,7 @@ pub(crate) fn lower_with_resolver_diagnostics(
     resolver: &ModuleResolver,
     module_name: &str,
 ) -> std::result::Result<IrModule, Vec<CompileError>> {
-    generate_with_resolver_diagnostics_inner(ast, resolver, module_name, true)
+    generate_with_resolver_diagnostics_inner(ast, resolver, module_name, true, &Default::default())
 }
 
 fn collapse_ir_errors(errors: Vec<CompileError>) -> CompileError {
@@ -2707,7 +2728,8 @@ fn generate_with_resolver_inner(
     module_name: &str,
     include_external_callables: bool,
 ) -> Result<IrModule> {
-    generate_with_resolver_diagnostics_inner(ast, resolver, module_name, include_external_callables).map_err(collapse_ir_errors)
+    generate_with_resolver_diagnostics_inner(ast, resolver, module_name, include_external_callables, &Default::default())
+        .map_err(collapse_ir_errors)
 }
 
 #[derive(Default)]
@@ -2724,6 +2746,7 @@ fn generate_with_resolver_diagnostics_inner(
     resolver: &ModuleResolver,
     module_name: &str,
     include_external_callables: bool,
+    inline_helpers: &helper_inlining::InlineHelpers,
 ) -> std::result::Result<IrModule, Vec<CompileError>> {
     let mut type_fields = HashMap::new();
     let mut type_kinds = HashMap::new();
@@ -2935,6 +2958,7 @@ fn generate_with_resolver_diagnostics_inner(
         },
         resolver,
     );
+    generator.inline_helpers = inline_helpers.clone();
     generator.module.source_type_origins.extend(source_type_origins);
     generator.module.nominal_identities = crate::resolve::nominal_identities(ast, Some(resolver));
     for name in generator.module.source_type_origins.keys() {

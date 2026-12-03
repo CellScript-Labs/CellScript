@@ -13,6 +13,62 @@ byte equality lowering, repeated exact-read hot-cache selection, immediate stack
 reload elimination and scalar branch fusion. Required validation, overflow
 checks, failure propagation and memory boundaries remain mandatory.
 
+## Typed private helper inlining
+
+Artifact compilation can lower a call to a private helper in the same module
+without a machine call. Eligibility comes from the validated concrete body,
+including resolved generic specializations. A helper can forward a `u64`, a
+`u128`, or an immutable fixed record with those field types. A helper with a
+single call site can also return one checked `u128` operation over its parameters.
+The caller evaluates every argument in source order before the rewrite. A
+mutable scalar argument keeps its value snapshot, and a trapping argument still
+fails even if the helper discards its result.
+
+The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Shared
+wide arithmetic, calls across module boundaries, and value shapes outside the
+admitted set keep their call boundaries. The native artifact cache uses
+generation v237 with this lowering.
+
+### CKB-VM measurements
+
+The measurement suite compiles each abstraction and its hand-written equivalent
+to ELF under strict executable admission. The standalone checker validates each
+artifact. CKB-VM then runs the same witness inputs against both versions and
+checks 29 expected exit codes, including rejected witnesses, overflow and an
+unused argument that divides by zero. The cycle counts below are from accepted
+transactions. The `.text` sizes include the entry and runtime code.
+
+| Case | Baseline cycles | Current cycles | Hand-written cycles | Baseline `.text` bytes | Current `.text` bytes | Hand-written `.text` bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Argument labels | 3,736 | 3,736 | 3,736 | 1,144 | 1,144 | 1,144 |
+| Named array bound | 3,974 | 3,974 | 3,974 | 1,196 | 1,196 | 1,196 |
+| Immutable local forwarding | 3,771 | 3,730 | 3,730 | 1,192 | 1,132 | 1,132 |
+| Generic `u128` forwarding | 4,353 | 4,169 | 4,169 | 1,680 | 1,408 | 1,408 |
+| Generic fixed record forwarding | 4,318 | 3,986 | 3,986 | 1,400 | 1,200 | 1,200 |
+| Checked `u128` addition | 4,944 | 4,748 | 4,748 | 2,184 | 1,896 | 1,896 |
+| Argument evaluation order | 3,824 | 3,773 | 3,780 | 1,268 | 1,196 | 1,208 |
+| Failure in an unused argument | 4,023 | 3,974 | 3,974 | 1,332 | 1,264 | 1,264 |
+| Mutable scalar snapshot | 3,799 | 3,760 | 3,760 | 1,232 | 1,176 | 1,176 |
+
+Eight current ELF hashes match the hand-written artifacts. The evaluation order
+case generates a smaller `.text` section and takes seven fewer cycles. The
+regression checks enforce the hand-written size and cycle bounds for each pair.
+
+The baseline is `a655859e7`. Both builds use the locked dependencies, Rust
+1.97.1, `ckb-testtool` 1.1.1 and `ckb-vm` 0.24.14. Run the two checkouts with
+separate Cargo target directories.
+
+```bash
+git worktree add --detach ../CellScript-abstraction-baseline a655859e7
+cp tests/zero_cost_abstractions.rs ../CellScript-abstraction-baseline/tests/
+(
+    cd ../CellScript-abstraction-baseline
+    CARGO_TARGET_DIR=target cargo test --locked -p cellscript --test zero_cost_abstractions \
+        report_abstraction_measurements -- --exact --ignored --nocapture
+)
+CARGO_TARGET_DIR=target cargo test --locked -p cellscript --test zero_cost_abstractions -- --nocapture
+```
+
 ## Metadata inspection paths
 
 Metadata built by the artifact pipeline describes its optimized IR. The Rust

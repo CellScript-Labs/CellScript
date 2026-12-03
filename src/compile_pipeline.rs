@@ -55,7 +55,13 @@ pub(super) fn prepare_compile_ir(
     let lowering_ast = optimized_ast.as_ref().unwrap_or(ast);
 
     // 4. Generate IR
-    let ir = if optimized_ast.is_some() { generate_ir(lowering_ast)? } else { source_ir };
+    let ir = if options.diagnostics.enabled(OptimizationPass::Inlining) && options.diagnostics.enabled(OptimizationPass::DeadCode) {
+        ir::generate_optimized(lowering_ast, resolver, &source_ir)?
+    } else if optimized_ast.is_some() {
+        generate_ir(lowering_ast)?
+    } else {
+        source_ir
+    };
     let mut ir = entry_scope::select_compile_entry(ir, entry_scope)?;
     // Artifact selection resolves physical source/group bindings. Reconstruct
     // those facts before representation-only IR optimization.

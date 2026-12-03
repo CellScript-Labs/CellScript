@@ -112,6 +112,9 @@ impl IrGenerator<'_> {
                 }
                 match self.call_return_type(source_func, &func) {
                     Some(Some(return_type)) => {
+                        if let Some(operand) = self.inline_helper_call(&func, &return_type, &args, active, blocks) {
+                            return LoweredExpr { operand, current: Some(active) };
+                        }
                         let dest = self.new_var("call_tmp", return_type);
                         self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
                             dest: Some(dest.clone()),
