@@ -51,7 +51,7 @@ pub(super) fn module_proof_plan_metadata(
                 let ckb_runtime_features = ckb_runtime_features.into_iter().collect::<Vec<_>>();
                 let mut ckb_runtime_accesses = auto_lowered_aggregate_runtime_accesses_for_action(ir, action);
                 ckb_runtime_accesses.extend(merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&action.name, &action.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&action.params, &action.body, cell_type_kinds, type_layouts),
                     &action.params,
                 ));
                 let mut verifier_obligations = body_verifier_obligations(
@@ -106,7 +106,7 @@ pub(super) fn module_proof_plan_metadata(
                     &function.params,
                 );
                 let ckb_runtime_accesses = merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&function.name, &function.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&function.params, &function.body, cell_type_kinds, type_layouts),
                     &function.params,
                 );
                 let verifier_obligations = body_verifier_obligations(
@@ -160,7 +160,7 @@ pub(super) fn module_proof_plan_metadata(
                     &lock.params,
                 );
                 let ckb_runtime_accesses = merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&lock.name, &lock.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&lock.params, &lock.body, cell_type_kinds, type_layouts),
                     &lock.params,
                 );
                 let verifier_obligations = body_verifier_obligations(

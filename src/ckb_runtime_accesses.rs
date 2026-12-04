@@ -169,7 +169,12 @@ fn runtime_access_for_call(
             ir::IrOperand::Const(_) => None,
         });
         let (resolved_source, source_origin, source_binding, index) = if let Some((var, provenance)) = inherited {
-            (provenance.resolved_source.clone(), "inherited-source-view", Some(var.name.clone()), provenance.index.clone())
+            let index = if provenance.resolved_source == "SourceView" {
+                runtime_scalar_dynamic(format!("{}.index", var.name), Some(u64::from(u32::MAX)))
+            } else {
+                provenance.index.clone()
+            };
+            (provenance.resolved_source.clone(), "inherited-source-view", Some(var.name.clone()), index)
         } else {
             ("Witness".to_string(), "implicit-lowering", None, runtime_scalar_not_applicable())
         };
@@ -285,13 +290,13 @@ fn runtime_access_for_call(
 }
 
 pub(super) fn body_ckb_runtime_accesses(
-    _name: &str,
+    params: &[ir::IrParam],
     body: &ir::IrBody,
     _cell_type_kinds: &HashMap<String, ir::IrTypeKind>,
     type_layouts: &MetadataTypeLayouts,
 ) -> Vec<CkbRuntimeAccessMetadata> {
     let mut accesses = Vec::new();
-    let view_provenance = runtime_view_provenance_by_var(body);
+    let view_provenance = runtime_view_provenance_by_var(params, body);
     for pattern in &body.consume_set {
         accesses.extend(resolved_cell_access(body, ir::IrCellBindingRole::Input, &pattern.binding, &pattern.operation));
     }

@@ -592,6 +592,45 @@ fn typed_context_views_preserve_provenance_without_a_helper_frame() {
 }
 
 #[test]
+fn bounded_witness_view_parameters_preserve_provenance_without_a_helper_frame() {
+    let witness = Case {
+        name: "bounded_witness_view_abstraction",
+        declarations: "",
+        parameters: "witness expected: bool",
+        helper: "private fn present(view: WitnessBytesView<entry, 64>) -> bool { view.size > 0 }",
+        inline: "let view = witness::bounded_entry(source::input(0), 64); require (view.size > 0) == expected;",
+        abstraction: "let view = witness::bounded_entry(source::input(0), 64); require present(view) == expected;",
+        inputs: [(true, 0), (false, ASSERTION)]
+            .into_iter()
+            .map(|(expected, exit_code)| Input { arguments: vec![Arg::Bool(expected)], exit_code })
+            .collect(),
+    };
+    check_pair(&witness, "present", 0, 1, true);
+    let standard = compile_case(&witness, true, CompilerDiagnostics::default());
+    let ordinary = compile_case(&witness, true, CompilerDiagnostics::default().without(OptimizationPass::Inlining));
+    assert_eq!(standard.metadata.actions[0].effects, ordinary.metadata.actions[0].effects);
+    assert_eq!(standard.metadata.interface_hash, ordinary.metadata.interface_hash);
+
+    let forwarded = Case {
+        name: "forwarded_witness_view_abstraction",
+        declarations: "",
+        parameters: "witness offset: u64",
+        helper: "private fn read(view: WitnessBytesView<entry, 64>, offset: u64) -> u64 {
+                     let alias = view; witness::u64_le(alias, offset)
+                 }
+                 private fn inspect(view: WitnessBytesView<entry, 64>, offset: u64) -> u64 { read(view, offset) }",
+        inline: "let view = witness::bounded_entry(source::input(0), 64); let _ = witness::u64_le(view, offset);",
+        abstraction: "let view = witness::bounded_entry(source::input(0), 64); let _ = inspect(view, offset);",
+        inputs: [(0, 0), (u64::MAX, CellScriptRuntimeError::BoundsCheckFailed as i64)]
+            .into_iter()
+            .map(|(offset, exit_code)| Input { arguments: vec![Arg::U64(offset)], exit_code })
+            .collect(),
+    };
+    check_pair(&forwarded, "inspect", 0, 1, true);
+    assert_calls(&compile_case(&forwarded, true, CompilerDiagnostics::default()), "read", 0);
+}
+
+#[test]
 fn borrowed_reads_and_boolean_record_forwarding_erase_their_calls() {
     let borrowed = Case {
         name: "borrowed_argument",

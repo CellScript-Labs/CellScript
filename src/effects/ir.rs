@@ -132,7 +132,7 @@ fn callables(module: &IrModule) -> Vec<Callable<'_>> {
 fn carries_source(ty: &IrType, module: &IrModule) -> bool {
     match ty {
         IrType::Ref(inner) | IrType::MutRef(inner) => carries_source(inner, module),
-        IrType::Context(_) => true,
+        IrType::Context(_) | IrType::WitnessBytes(_) => true,
         IrType::Named(name) => module
             .external_type_defs
             .iter()

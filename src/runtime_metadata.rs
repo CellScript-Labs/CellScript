@@ -80,16 +80,16 @@ pub(super) fn module_ckb_runtime_accesses(
             ir::IrItem::Action(action) => {
                 accesses.extend(auto_lowered_aggregate_runtime_accesses_for_action(ir, action));
                 accesses.extend(merge_ckb_runtime_accesses(
-                    body_ckb_runtime_accesses(&action.name, &action.body, cell_type_kinds, type_layouts),
+                    body_ckb_runtime_accesses(&action.params, &action.body, cell_type_kinds, type_layouts),
                     &action.params,
                 ));
             }
             ir::IrItem::Function(function) => accesses.extend(merge_ckb_runtime_accesses(
-                body_ckb_runtime_accesses(&function.name, &function.body, cell_type_kinds, type_layouts),
+                body_ckb_runtime_accesses(&function.params, &function.body, cell_type_kinds, type_layouts),
                 &function.params,
             )),
             ir::IrItem::Lock(lock) => accesses.extend(merge_ckb_runtime_accesses(
-                body_ckb_runtime_accesses(&lock.name, &lock.body, cell_type_kinds, type_layouts),
+                body_ckb_runtime_accesses(&lock.params, &lock.body, cell_type_kinds, type_layouts),
                 &lock.params,
             )),
             ir::IrItem::TypeDef(_) | ir::IrItem::Invariant(_) => {}
@@ -159,13 +159,13 @@ pub(super) fn transaction_view_handle_metadata(ir: &ir::IrModule) -> Vec<Transac
     for item in &ir.items {
         match item {
             ir::IrItem::Action(action) => {
-                handles.extend(body_transaction_view_handles("action", &action.name, &action.body));
+                handles.extend(body_transaction_view_handles("action", &action.name, &action.params, &action.body));
             }
             ir::IrItem::Function(function) => {
-                handles.extend(body_transaction_view_handles("function", &function.name, &function.body));
+                handles.extend(body_transaction_view_handles("function", &function.name, &function.params, &function.body));
             }
             ir::IrItem::Lock(lock) => {
-                handles.extend(body_transaction_view_handles("lock", &lock.name, &lock.body));
+                handles.extend(body_transaction_view_handles("lock", &lock.name, &lock.params, &lock.body));
             }
             ir::IrItem::TypeDef(_) | ir::IrItem::Invariant(_) => {}
         }
@@ -214,8 +214,20 @@ pub(super) fn borrow_region_metadata(ir: &ir::IrModule) -> Vec<BorrowRegionMetad
     regions
 }
 
-pub(super) fn runtime_view_provenance_by_var(body: &ir::IrBody) -> HashMap<usize, RuntimeViewProvenance> {
-    let mut values = HashMap::new();
+pub(super) fn runtime_view_provenance_by_var(params: &[ir::IrParam], body: &ir::IrBody) -> HashMap<usize, RuntimeViewProvenance> {
+    let mut values = params
+        .iter()
+        .filter(|param| matches!(&param.ty, ir::IrType::WitnessBytes(_)))
+        .map(|param| {
+            (
+                param.binding.id,
+                RuntimeViewProvenance {
+                    resolved_source: "SourceView".to_string(),
+                    index: runtime_scalar_dynamic(format!("{}.index", param.name), Some(u64::from(u32::MAX))),
+                },
+            )
+        })
+        .collect::<HashMap<_, _>>();
     for block in &body.blocks {
         for instruction in &block.instructions {
             match instruction {
@@ -294,9 +306,14 @@ pub(super) fn runtime_source_for_constructor(target: &ir::IrCallTarget) -> Optio
     }
 }
 
-fn body_transaction_view_handles(scope_kind: &str, scope_name: &str, body: &ir::IrBody) -> Vec<TransactionViewHandleMetadata> {
+fn body_transaction_view_handles(
+    scope_kind: &str,
+    scope_name: &str,
+    params: &[ir::IrParam],
+    body: &ir::IrBody,
+) -> Vec<TransactionViewHandleMetadata> {
     let mut handles = Vec::new();
-    let source_values = runtime_view_provenance_by_var(body);
+    let source_values = runtime_view_provenance_by_var(params, body);
     let mut sources = HashMap::<usize, String>::new();
     for block in &body.blocks {
         for instruction in &block.instructions {
@@ -362,6 +379,11 @@ fn body_transaction_view_handles(scope_kind: &str, scope_name: &str, body: &ir::
                 runtime_provenance.map(|provenance| provenance.resolved_source.clone()).unwrap_or_else(|| source.clone());
             let index = runtime_provenance.map(|provenance| provenance.index.clone()).unwrap_or_else(runtime_scalar_not_applicable);
             let witness_view = ir::witness_bytes_view_parts(&dest.ty);
+            if witness_view.is_some() && resolved_source == "SourceView" {
+                // The helper receives a forwarded parameter. Its reads are
+                // bound to the typed helper operations.
+                continue;
+            }
             handles.push(TransactionViewHandleMetadata {
                 scope_kind: scope_kind.to_string(),
                 scope_name: scope_name.to_string(),

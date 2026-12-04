@@ -3,9 +3,10 @@
 use super::runtime::{ByteSourceKind, RuntimeArgumentFacts, RuntimeEffectContract};
 use super::{CanonicalSet, ContextAccess as Access, ContextSource as Source, EffectFacts, LifecycleOperation as Life};
 use crate::runtime_contract::RuntimeHelper;
+use crate::view_types::{parse_witness_bytes_view_type, WitnessViewSyntax};
 use crate::{
     CellBindingMembership, CellBindingRole, CellBindingSource, CheckerError, CheckerRejectionCode, TypedSemanticConstant,
-    TypedSemanticEntry, TypedSemanticOperand, TypedSemanticOperationDetail as Detail, TypedSemanticRecord,
+    TypedSemanticEntry, TypedSemanticOperand, TypedSemanticOperation, TypedSemanticOperationDetail as Detail, TypedSemanticRecord,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -102,6 +103,76 @@ impl Environment {
 struct Contract {
     facts: EffectFacts,
     returned: Value,
+    witness_parameter_reads: BTreeMap<(u32, u32), WitnessParameterRead>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum WitnessReadOffset {
+    WholeView,
+    Static(u64),
+    Binding(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct WitnessParameterRead {
+    pub(crate) helper: String,
+    pub(crate) operation: String,
+    pub(crate) binding: String,
+    pub(crate) maximum: u64,
+    pub(crate) offset: WitnessReadOffset,
+}
+
+#[derive(Debug)]
+pub(crate) struct CheckedEffects<'a> {
+    pub(crate) facts: BTreeMap<&'a str, EffectFacts>,
+    pub(crate) witness_parameter_reads: Vec<WitnessParameterRead>,
+}
+
+fn witness_parameter_read(
+    entry: &TypedSemanticEntry,
+    operation: &TypedSemanticOperation,
+    helper: RuntimeHelper,
+    names: &BTreeMap<u32, &str>,
+) -> Result<Option<WitnessParameterRead>, CheckerError> {
+    use RuntimeHelper as H;
+    let suffix = match helper {
+        H::CkbWitnessBoundedSize => "size",
+        H::CkbWitnessBoundedU8 => "u8",
+        H::CkbWitnessBoundedU32Le => "u32-le",
+        H::CkbWitnessBoundedU64Le => "u64-le",
+        H::CkbWitnessBoundedBlake2b => "blake2b",
+        _ => return Ok(None),
+    };
+    let operand = |index: usize| operation.operands.get(index).ok_or_else(|| reject("bounded witness operand is absent"));
+    let constant =
+        |operand: &TypedSemanticOperand| operand.constant.as_ref().and_then(|value| Value::constant(value).integers.pop_first());
+    let binding = |operand: &TypedSemanticOperand| {
+        operand.local.and_then(|id| names.get(&id).copied()).ok_or_else(|| reject("bounded witness operand has no local binding"))
+    };
+    let view = operand(0)?;
+    let ty = parse_witness_bytes_view_type(&view.ty, WitnessViewSyntax::TrimArguments)
+        .filter(|ty| ty.maximum <= 65_536)
+        .ok_or_else(|| reject("bounded witness parameter read has no typed view"))?;
+    if entry.kind != "helper" || constant(operand(1)?) != Some(ty.owner.tag()) || constant(operand(2)?) != Some(ty.maximum) {
+        return Err(reject("bounded witness read does not match its helper's typed view owner and maximum"));
+    }
+    let offset = if matches!(suffix, "size" | "blake2b") {
+        WitnessReadOffset::WholeView
+    } else {
+        let value = operand(3)?;
+        if let Some(value) = constant(value) {
+            WitnessReadOffset::Static(value)
+        } else {
+            WitnessReadOffset::Binding(binding(value)?.to_string())
+        }
+    };
+    Ok(Some(WitnessParameterRead {
+        helper: entry.name.clone(),
+        operation: format!("witness-bounded-{}-{suffix}", ty.owner.as_str()),
+        binding: binding(view)?.to_string(),
+        maximum: ty.maximum,
+        offset,
+    }))
 }
 fn source(source: CellBindingSource) -> Source {
     match source {
@@ -117,10 +188,11 @@ fn carries(ty: &str, record: &TypedSemanticRecord) -> bool {
     matches!(
         ty.split('<').next(),
         Some("InputView" | "OutputView" | "CellDepView" | "HeaderDepView" | "CellDataView" | "WitnessArgsView" | "ScriptView")
-    ) || record
-        .types
-        .iter()
-        .any(|definition| definition.name == ty && matches!(definition.kind.as_str(), "resource" | "shared" | "receipt"))
+    ) || parse_witness_bytes_view_type(ty, WitnessViewSyntax::TrimArguments).is_some()
+        || record
+            .types
+            .iter()
+            .any(|definition| definition.name == ty && matches!(definition.kind.as_str(), "resource" | "shared" | "receipt"))
 }
 fn read(facts: &mut EffectFacts, value: &Value, access: Access, strict: bool) -> Result<(), CheckerError> {
     if strict && (value.sources.is_empty() || value.plain) {
@@ -326,6 +398,14 @@ fn evaluate(
                             if call.runtime_failure != helper.failure() {
                                 return Err(reject("runtime deferred failure was forged"));
                             }
+                            if strict
+                                && args
+                                    .first()
+                                    .is_some_and(|arg| arg.sources.iter().any(|source| matches!(source, Source::Parameter { .. })))
+                                && let Some(read) = witness_parameter_read(entry, operation, helper, &names)?
+                            {
+                                contract.witness_parameter_reads.insert((id, operation.index), read);
+                            }
                             match helper.fact_contract() {
                                 RuntimeEffectContract::Available(template) => {
                                     let mut bound = RuntimeArgumentFacts::default();
@@ -526,7 +606,7 @@ fn evaluate(
     }
     Ok(contract)
 }
-pub(crate) fn infer(record: &TypedSemanticRecord) -> Result<BTreeMap<&str, EffectFacts>, CheckerError> {
+pub(crate) fn infer_checked_effects(record: &TypedSemanticRecord) -> Result<CheckedEffects<'_>, CheckerError> {
     if record.entries.len() > 4096 {
         return Err(reject("effect callable count exceeds its bound"));
     }
@@ -550,13 +630,19 @@ pub(crate) fn infer(record: &TypedSemanticRecord) -> Result<BTreeMap<&str, Effec
             break;
         }
     }
+    let mut witness_parameter_reads = Vec::new();
     for entry in &record.entries {
         let reconstructed = evaluate(record, entry, &contracts, true, &mut work)?;
-        if reconstructed != contracts[entry.name.as_str()] {
+        let fixed_point = &contracts[entry.name.as_str()];
+        if reconstructed.facts != fixed_point.facts || reconstructed.returned != fixed_point.returned {
             return Err(reject("effect reconstruction did not converge exactly"));
         }
+        witness_parameter_reads.extend(reconstructed.witness_parameter_reads.into_values());
     }
-    Ok(contracts.into_iter().map(|(name, contract)| (name, contract.facts)).collect())
+    Ok(CheckedEffects {
+        facts: contracts.into_iter().map(|(name, contract)| (name, contract.facts)).collect(),
+        witness_parameter_reads,
+    })
 }
 
 #[cfg(test)]
@@ -566,6 +652,9 @@ mod tests {
         TypedSemanticBlock as Block, TypedSemanticCall as Call, TypedSemanticLocal as Local, TypedSemanticOperation as Operation,
         TypedSemanticParam as Param,
     };
+    fn infer(record: &TypedSemanticRecord) -> Result<BTreeMap<&str, EffectFacts>, CheckerError> {
+        infer_checked_effects(record).map(|checked| checked.facts)
+    }
     fn operand(local: u32) -> TypedSemanticOperand {
         TypedSemanticOperand { local: Some(local), ty: "u64".into(), constant: None }
     }

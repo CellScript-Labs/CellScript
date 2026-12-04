@@ -52,6 +52,32 @@ fn structured_witness_owners_preserve_inferred_bytes_and_execute_explicit_annota
 }
 
 #[test]
+fn bounded_witness_helper_preserves_absolute_and_group_coordinates() {
+    let source = "module helper_witness_coordinates;
+        private fn first_byte(view: WitnessBytesView<raw, 64>) -> u64 { witness::byte(view, 0) }
+        action inspect() {
+            let absolute = witness::bounded_raw(source::input(0), 64);
+            let grouped = witness::bounded_raw(source::group_input(0), 64);
+            require first_byte(absolute) == 42;
+            require first_byte(grouped) == 91;
+        }";
+    let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 1);
+    fixture.current_type_script_input_indices = vec![1];
+    fixture.witnesses = vec![Bytes::from_static(&[42]), Bytes::from_static(&[91])];
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = cellscript::compile_with_executable_surface_policy(
+            source,
+            CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+        assert_eq!(execution.exit_code, 0, "{diagnostics}: {execution:?}");
+    }
+}
+
+#[test]
 fn structured_witness_arguments_reject_wrong_roles_extents_and_owner_conversion() {
     for ty in [
         "WitnessBytesView<u64, 64>",

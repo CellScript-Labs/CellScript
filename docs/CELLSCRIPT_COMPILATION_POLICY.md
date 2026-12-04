@@ -38,13 +38,17 @@ preserve their snapshot when the caller changes the original after the call.
 Wrappers around supported read-only runtime operations can be erased while
 retaining the operations, their inferred effects, and their failure behavior.
 Typed transaction views retain their source and index when their helpers are
-inlined. Canonical Cell-data comparison loops select their specialized runtime
-operation before inlining, so erasing the helper preserves the fused comparison.
+inlined. A bounded witness parameter carries the caller's source and index
+through an ordinary call. The artifact checker binds each helper read to the
+typed view operand, owner, byte limit, and read offset. Canonical Cell-data
+comparison loops select their specialized runtime operation before inlining,
+so erasing the helper preserves the fused comparison.
 
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
-remain for mutable references, runtime operations outside the admitted effect
-and type contracts, or bodies beyond the expansion budget. The native artifact
-cache uses generation v243 with this lowering.
+remain for runtime operations outside the admitted effect and type contracts
+or for bodies beyond the expansion budget. Witness views selected from
+different coordinates at a control-flow join need further provenance support.
+The native artifact cache uses generation v244 with this lowering.
 
 ### CKB-VM measurements
 
@@ -102,6 +106,13 @@ section and takes 4,357 cycles. The build that retains the helper frame uses
 1,424 bytes and 4,402 cycles. Both reject an invalid input coordinate with the
 same runtime error.
 
+A bounded witness size helper uses the same 2,016 bytes of `.text` and 5,467
+cycles as its hand-written equivalent. A dynamic 64-bit read forwarded through
+two helpers matches the hand-written 2,200 bytes and 6,195 cycles. Both versions
+reject an out-of-range offset with the same error. The suite also executes
+absolute and group witness reads through the same helper with distinct input
+coordinates.
+
 The baseline is `a655859e7`. Both builds use the locked dependencies, Rust
 1.97.1, `ckb-testtool` 1.1.1 and `ckb-vm` 0.24.14. Run the two checkouts with
 separate Cargo target directories.
@@ -128,7 +139,7 @@ ELFs executed in CKB-VM.
 | Checked `u128` operations | Addition, subtraction, multiplication, division and remainder are compared with Rust checked arithmetic and hand-written CellScript. Inputs reach both limbs and test overflow, underflow, division by zero, wrong expected values and discarded results. |
 | Value capture and control flow | The suite exercises reassignment between arguments, left operand capture, short-circuiting, both outcomes of a checked branch, zero and multiple loop iterations, and mutable scalar parameters. |
 | Inline admission | Checked lowering records verify call erasure for local, exported, and imported functions, including generic specializations, read-only borrowed projections, and value snapshots of mutable records. |
-| Transaction context | Witness count and conditional witness size retain their runtime reads. The tests compare effect facts, exported interface hashes, successful cycles, assertion failures, and out-of-range syscall failures. |
+| Transaction context | Witness count, conditional witness size, bounded witness parameters, and typed `InputView` parameters retain their runtime reads. The tests compare effect facts, exported interface hashes, successful cycles, assertion failures, and out-of-range failures. |
 | Entry selection and pass controls | A Lock script executes with both the standard strategy and inlining disabled. The arithmetic and call-boundary cases also exercise dead-code elimination disabled and all optional passes disabled. |
 
 ```bash

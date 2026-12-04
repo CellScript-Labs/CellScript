@@ -1,3 +1,4 @@
+use crate::effect_facts::check::{WitnessParameterRead, WitnessReadOffset};
 use crate::elf::{parse_elf, DecodedControlFlowKind, ElfErrorKind, ElfParseError, ElfSummary, ParsedElf};
 use crate::schema::*;
 use crate::{ckb_blake2b256, hex_encode};
@@ -297,9 +298,9 @@ pub fn check_bundle_values(
     validate_record_schema(record)?;
     validate_declared_limits(&record.limits, budgets)?;
     validate_counts(record, source_map, budgets)?;
-    validate_metadata_binding(artifact, metadata, record, source_map)?;
+    let witness_reads = validate_metadata_binding(artifact, metadata, record, source_map)?;
     validate_record_graph(record, budgets)?;
-    validate_typed_semantics(record)?;
+    validate_typed_semantics(record, witness_reads)?;
 
     let elf = parse_elf(artifact, budgets.instructions).map_err(map_elf_error)?;
     validate_elf_binding(artifact, record, &elf)?;
@@ -369,7 +370,7 @@ fn validate_metadata_binding(
     metadata: &Value,
     record: &VerifiedLoweringRecord,
     source_map: &SourceArtifactMap,
-) -> Result<(), CheckerError> {
+) -> Result<Vec<WitnessParameterRead>, CheckerError> {
     if json_u64(metadata, &["metadata_schema_version"]) != Some(u64::from(COMPILE_METADATA_SCHEMA_VERSION)) {
         return Err(metadata_binding_error(
             "unsupported effect metadata generation; recompile and regenerate the complete artifact bundle",
@@ -414,7 +415,7 @@ fn validate_metadata_binding(
     crate::cell_data_view::validate_types(&record.typed_semantics)?;
     crate::allocated_values::validate_types(&record.typed_semantics)?;
     validate_ckb_vm2_target_contract(metadata)?;
-    validate_runtime_access_provenance_metadata(metadata, &record.typed_semantics)?;
+    let witness_reads = validate_runtime_access_provenance_metadata(metadata, &record.typed_semantics)?;
     let artifact_hash = hex_encode(&ckb_blake2b256(artifact));
     if artifact_hash != record.artifact_hash || artifact.len() as u64 != record.artifact_size_bytes {
         return Err(CheckerError::new(
@@ -609,7 +610,7 @@ fn validate_metadata_binding(
             "source map identity does not bind to record, artifact, and source set",
         ));
     }
-    Ok(())
+    Ok(witness_reads)
 }
 
 fn validate_ckb_vm2_target_contract(metadata: &Value) -> Result<(), CheckerError> {
@@ -650,7 +651,10 @@ pub(crate) fn ckb_deployment_hash_type(target_profile: &str) -> Option<&'static 
     }
 }
 
-fn validate_runtime_access_provenance_metadata(metadata: &Value, typed_semantics: &TypedSemanticRecord) -> Result<(), CheckerError> {
+fn validate_runtime_access_provenance_metadata(
+    metadata: &Value,
+    typed_semantics: &TypedSemanticRecord,
+) -> Result<Vec<WitnessParameterRead>, CheckerError> {
     if json_string(metadata, &["runtime", "ckb_runtime_access_provenance_contract"]) != Some(CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT) {
         return Err(metadata_binding_error("compile metadata does not bind the current CKB runtime access provenance contract"));
     }
@@ -658,6 +662,7 @@ fn validate_runtime_access_provenance_metadata(metadata: &Value, typed_semantics
     let mut module_accesses =
         parse_runtime_accesses(metadata.pointer("/runtime/ckb_runtime_accesses"), "runtime.ckb_runtime_accesses")?;
     let mut entry_accesses = Vec::new();
+    let mut witness_reads = Vec::new();
     for collection in ["actions", "functions", "locks"] {
         let entries = metadata
             .get(collection)
@@ -666,7 +671,20 @@ fn validate_runtime_access_provenance_metadata(metadata: &Value, typed_semantics
         for (entry_index, entry) in entries.iter().enumerate() {
             let entry_name = entry.get("name").and_then(Value::as_str).unwrap_or("<unnamed>");
             let label = format!("{collection}[{entry_index}] '{entry_name}'.ckb_runtime_accesses");
-            entry_accesses.extend(parse_runtime_accesses(entry.get("ckb_runtime_accesses"), &label)?);
+            let accesses = parse_runtime_accesses(entry.get("ckb_runtime_accesses"), &label)?;
+            for access in &accesses {
+                if access.provenance.source.resolved_source != "SourceView" {
+                    continue;
+                }
+                let Some((_, maximum)) = validate_bounded_witness_runtime_access(access)? else {
+                    continue;
+                };
+                if collection != "functions" {
+                    return Err(metadata_binding_error("symbolic bounded witness read is outside a helper"));
+                }
+                witness_reads.push(witness_parameter_read_metadata(access, entry_name, maximum)?);
+            }
+            entry_accesses.extend(accesses);
         }
     }
     module_accesses.sort();
@@ -708,6 +726,9 @@ fn validate_runtime_access_provenance_metadata(metadata: &Value, typed_semantics
         let Some((owner, maximum)) = validate_bounded_witness_runtime_access(access)? else {
             continue;
         };
+        if access.provenance.source.resolved_source == "SourceView" {
+            continue;
+        }
         if !typed_handles.iter().any(|handle| {
             bounded_witness_view_parts(&handle.handle_type) == Some((owner.as_str(), maximum))
                 && handle.provenance.source.resolved_source == access.provenance.source.resolved_source
@@ -722,7 +743,31 @@ fn validate_runtime_access_provenance_metadata(metadata: &Value, typed_semantics
     validate_header_dep_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
     validate_script_hash_runtime_accesses(&module_accesses, typed_semantics)?;
     validate_sighash_zero_lock_domains(metadata, &module_accesses, typed_semantics)?;
-    Ok(())
+    Ok(witness_reads)
+}
+
+fn witness_parameter_read_metadata(access: &RuntimeAccess, helper: &str, maximum: u64) -> Result<WitnessParameterRead, CheckerError> {
+    let provenance = &access.provenance;
+    let binding = provenance.source.binding.as_deref().ok_or_else(|| metadata_binding_error("witness source operand is missing"))?;
+    if provenance.index.kind != "dynamic" || provenance.index.binding.as_deref() != Some(format!("{binding}.index").as_str()) {
+        return Err(metadata_binding_error("symbolic witness access must bind its 32-bit index to the source-view operand"));
+    }
+    let offset = if matches!(access.operation.rsplit('-').next(), Some("size" | "blake2b")) {
+        WitnessReadOffset::WholeView
+    } else if let Some(value) = provenance.range.offset.value {
+        WitnessReadOffset::Static(value)
+    } else {
+        WitnessReadOffset::Binding(
+            provenance.range.offset.binding.clone().ok_or_else(|| metadata_binding_error("witness offset operand is missing"))?,
+        )
+    };
+    Ok(WitnessParameterRead {
+        helper: helper.to_string(),
+        operation: access.operation.clone(),
+        binding: binding.to_string(),
+        maximum,
+        offset,
+    })
 }
 
 fn validate_sighash_zero_lock_domains(
@@ -931,7 +976,10 @@ fn validate_bounded_witness_runtime_access(access: &RuntimeAccess) -> Result<Opt
     if access.syscall != "LOAD_WITNESS"
         || access.source != "Witness"
         || access.binding != format!("witness::bounded_{owner}")
-        || !matches!(access.provenance.source.resolved_source.as_str(), "Input" | "Output" | "GroupInput" | "GroupOutput")
+        || !matches!(
+            access.provenance.source.resolved_source.as_str(),
+            "Input" | "Output" | "GroupInput" | "GroupOutput" | "SourceView"
+        )
         || access.provenance.source.origin != "inherited-source-view"
     {
         return Err(metadata_binding_error(format!(

@@ -7,7 +7,9 @@ resolving their concrete bodies, including linked functions and generic
 specializations. Checked ELF and CKB-VM comparisons cover compositions of
 helpers, wide arithmetic, fixed-layout values, branches, and loops. It also
 erases read-only borrows of immutable fixed values and wrappers around admitted
-read-only runtime operations.
+read-only runtime operations. Bounded witness views retain their coordinates
+across ordinary and inlined helper calls. The standalone checker binds the
+witness read to its typed helper operands.
 
 Authoring-v14 short-circuits infix and block Boolean expressions from left to
 right. It uses separate requirements and explicit match-arm values, shares

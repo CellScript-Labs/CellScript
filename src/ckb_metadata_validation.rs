@@ -8,7 +8,7 @@ use super::{
     aggregate_lowering, hex_encode, is_canonical_hash_hex, runtime_range_fixed, runtime_scalar_not_applicable,
     CkbRuntimeAccessMetadata, CkbRuntimeAccessProvenanceMetadata, CkbRuntimeRangeProvenanceMetadata,
     CkbRuntimeScalarProvenanceMetadata, CkbScriptGroupMetadata, CkbScriptReferenceMetadata, CompileMetadata, CreatePatternMetadata,
-    TargetProfile, TypeMetadata, CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT, CKB_SCRIPT_HASH_MAX_ARGS_BYTES,
+    ParamMetadata, TargetProfile, TypeMetadata, CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT, CKB_SCRIPT_HASH_MAX_ARGS_BYTES,
     CKB_SIGHASH_ALL_ZERO_LOCK_CONTRACT, CKB_TYPE_ID_ABI, CKB_TYPE_ID_ARGS_SOURCE, CKB_TYPE_ID_BUILDER, CKB_TYPE_ID_CODE_HASH,
     CKB_TYPE_ID_GENERATOR_SETTING, CKB_TYPE_ID_HASH_TYPE, CKB_TYPE_ID_OUTPUT_SOURCE, CKB_TYPE_ID_WASM_SETTING,
 };
@@ -165,15 +165,15 @@ pub(super) fn validate_ckb_type_id_create_set_metadata(
 }
 
 pub(super) fn validate_ckb_runtime_access_metadata(metadata: &CompileMetadata) -> Result<()> {
-    validate_ckb_runtime_access_list("runtime", "module", &metadata.runtime.ckb_runtime_accesses)?;
+    validate_ckb_runtime_access_list("runtime", "module", &metadata.runtime.ckb_runtime_accesses, None)?;
     for action in &metadata.actions {
-        validate_ckb_runtime_access_list("action", &action.name, &action.ckb_runtime_accesses)?;
+        validate_ckb_runtime_access_list("action", &action.name, &action.ckb_runtime_accesses, None)?;
     }
     for function in &metadata.functions {
-        validate_ckb_runtime_access_list("function", &function.name, &function.ckb_runtime_accesses)?;
+        validate_ckb_runtime_access_list("function", &function.name, &function.ckb_runtime_accesses, Some(&function.params))?;
     }
     for lock in &metadata.locks {
-        validate_ckb_runtime_access_list("lock", &lock.name, &lock.ckb_runtime_accesses)?;
+        validate_ckb_runtime_access_list("lock", &lock.name, &lock.ckb_runtime_accesses, None)?;
     }
 
     let mut expected_runtime_accesses = Vec::new();
@@ -201,6 +201,9 @@ pub(super) fn validate_ckb_runtime_access_metadata(metadata: &CompileMetadata) -
         let Some((owner, maximum)) = validate_bounded_witness_runtime_access(access)? else {
             continue;
         };
+        if access.provenance.source.resolved_source == "SourceView" {
+            continue;
+        }
         if !metadata.runtime.transaction_view_handles.iter().any(|handle| {
             cellscript_artifact_checker::view_types::parse_witness_bytes_view_type(
                 &handle.handle_type,
@@ -240,13 +243,27 @@ fn validate_bounded_witness_runtime_access(access: &CkbRuntimeAccessMetadata) ->
     if access.syscall != "LOAD_WITNESS"
         || access.source != "Witness"
         || access.binding != format!("witness::bounded_{owner}")
-        || !matches!(access.provenance.source.resolved_source.as_str(), "Input" | "Output" | "GroupInput" | "GroupOutput")
+        || !matches!(
+            access.provenance.source.resolved_source.as_str(),
+            "Input" | "Output" | "GroupInput" | "GroupOutput" | "SourceView"
+        )
         || access.provenance.source.origin != "inherited-source-view"
     {
         return Err(CompileError::without_span(format!(
             "bounded witness runtime access '{}' has an invalid source contract",
             access.operation
         )));
+    }
+    if access.provenance.source.resolved_source == "SourceView"
+        && (access.provenance.index.kind != "dynamic"
+            || access
+                .provenance
+                .source
+                .binding
+                .as_ref()
+                .is_none_or(|binding| access.provenance.index.binding.as_deref() != Some(format!("{binding}.index").as_str())))
+    {
+        return Err(CompileError::without_span("symbolic witness access must bind its 32-bit index to the source-view operand"));
     }
     let range = &access.provenance.range;
     let maximum = if matches!(suffix, "size" | "blake2b") {
@@ -438,7 +455,12 @@ fn ckb_runtime_access_multiset_difference(
     diff
 }
 
-fn validate_ckb_runtime_access_list(scope: &str, name: &str, accesses: &[CkbRuntimeAccessMetadata]) -> Result<()> {
+fn validate_ckb_runtime_access_list(
+    scope: &str,
+    name: &str,
+    accesses: &[CkbRuntimeAccessMetadata],
+    helper_params: Option<&[ParamMetadata]>,
+) -> Result<()> {
     for (index, access) in accesses.iter().enumerate() {
         let prefix = format!("metadata {} '{}' ckb_runtime_accesses[{}]", scope, name, index);
         for (field, value) in [
@@ -473,6 +495,21 @@ fn validate_ckb_runtime_access_list(scope: &str, name: &str, accesses: &[CkbRunt
         validate_canonical_transaction_hash_runtime_access(&prefix, access)?;
         validate_canonical_sighash_zero_lock_runtime_access(&prefix, access)?;
         validate_canonical_script_hash_runtime_access(&prefix, access)?;
+        if scope != "runtime"
+            && access.provenance.source.resolved_source == "SourceView"
+            && let Some((owner, maximum)) = validate_bounded_witness_runtime_access(access)?
+            && !helper_params.is_some_and(|params| {
+                params.iter().any(|param| {
+                    cellscript_artifact_checker::view_types::parse_witness_bytes_view_type(
+                        &param.ty,
+                        cellscript_artifact_checker::view_types::WitnessViewSyntax::TrimArguments,
+                    )
+                    .is_some_and(|view| view.owner.as_str() == owner && view.maximum == maximum)
+                })
+            })
+        {
+            return Err(CompileError::without_span(format!("{prefix} has no matching bounded witness helper parameter")));
+        }
     }
     Ok(())
 }

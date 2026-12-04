@@ -111,6 +111,70 @@ fn checker_rejects_runtime_access_provenance_tampering_after_hash_rebinding() {
 }
 
 #[test]
+fn checker_binds_bounded_witness_read_metadata_to_its_typed_helper_operands() {
+    let valid = Fixture::from_result(
+        compile(
+            "module bounded_witness_parameter;
+             private fn read(view: WitnessBytesView<entry, 64>, offset: u64) -> u64 {
+                 let alias = view; witness::u64_le(alias, offset)
+             }
+             action inspect(witness offset: u64) { let view = witness::bounded_entry(source::input(0), 64);
+                 let _ = read(view, offset); }",
+            CompileOptions {
+                diagnostics: cellscript::CompilerDiagnostics::without_optimizations(),
+                target: Some("riscv64-elf".into()),
+                ..CompileOptions::default()
+            },
+        )
+        .unwrap(),
+    );
+
+    for mutate in [
+        |access: &mut Value| {
+            access["provenance"]["source"]["binding"] = Value::from("absent");
+            access["provenance"]["index"]["binding"] = Value::from("absent.index");
+        },
+        |access: &mut Value| access["provenance"]["range"]["offset"]["binding"] = Value::from("absent"),
+        |access: &mut Value| access["provenance"]["range"]["offset"]["max_inclusive"] = Value::from(32),
+        |access: &mut Value| {
+            access["operation"] = Value::from("witness-bounded-output_type-u64-le");
+            access["binding"] = Value::from("witness::bounded_output_type");
+        },
+    ] {
+        let mut changed = valid.clone();
+        for pointer in ["/runtime/ckb_runtime_accesses", "/functions/0/ckb_runtime_accesses"] {
+            let access = changed
+                .metadata
+                .pointer_mut(pointer)
+                .and_then(Value::as_array_mut)
+                .unwrap()
+                .iter_mut()
+                .find(|access| access["operation"] == "witness-bounded-entry-u64-le")
+                .unwrap();
+            assert_eq!(access["provenance"]["source"]["resolved_source"], "SourceView");
+            mutate(access);
+        }
+        changed.rebind_sidecars();
+        let error = check_bundle_values(
+            &changed.artifact,
+            &changed.metadata,
+            &changed.record,
+            &changed.source_map,
+            &CheckerBudgets::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, CheckerRejectionCode::V2410MetadataBindingMismatch);
+        assert!(error.to_string().contains("differ from typed helper operations"), "{error}");
+    }
+
+    let mut changed = valid.clone();
+    let access = changed.metadata["functions"][0]["ckb_runtime_accesses"].as_array_mut().unwrap().pop().unwrap();
+    changed.metadata["actions"][0]["ckb_runtime_accesses"].as_array_mut().unwrap().push(access);
+    changed.rebind_sidecars();
+    assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+}
+
+#[test]
 fn checker_binds_header_dep_fields_widths_syscalls_and_terminal_errors_to_machine_code() {
     let valid = Fixture::from_result(
         compile(

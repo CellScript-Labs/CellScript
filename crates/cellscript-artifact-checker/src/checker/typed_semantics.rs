@@ -44,7 +44,10 @@ fn validate_entry_cells(typed: &TypedSemanticRecord) -> Result<(), CheckerError>
     Ok(())
 }
 
-pub(super) fn validate_typed_semantics(record: &VerifiedLoweringRecord) -> Result<(), CheckerError> {
+pub(super) fn validate_typed_semantics(
+    record: &VerifiedLoweringRecord,
+    mut witness_reads: Vec<WitnessParameterRead>,
+) -> Result<(), CheckerError> {
     let typed = &record.typed_semantics;
     if typed.schema != TYPED_SEMANTICS_SCHEMA
         || typed.version != TYPED_SEMANTICS_VERSION
@@ -73,7 +76,7 @@ pub(super) fn validate_typed_semantics(record: &VerifiedLoweringRecord) -> Resul
     let typed_types = typed.types.iter().map(|ty| (ty.name.as_str(), ty)).collect::<BTreeMap<_, _>>();
     let typed_entries_by_name = typed.entries.iter().map(|entry| (entry.name.as_str(), entry)).collect::<BTreeMap<_, _>>();
     let allocated_owner_types = crate::allocated_values::owner_types(typed);
-    let inferred_effects = infer_typed_effects(typed)?;
+    let mut inferred = crate::effect_facts::check::infer_checked_effects(typed)?;
     let called_targets = typed
         .entries
         .iter()
@@ -230,7 +233,7 @@ pub(super) fn validate_typed_semantics(record: &VerifiedLoweringRecord) -> Resul
         }
         validate_typed_cfg_and_dataflow(entry, &locals, typed)?;
         crate::allocated_values::validate_lifetimes(entry, &allocated_owner_types)?;
-        if Some(&entry.effects) != inferred_effects.get(entry.name.as_str()) {
+        if Some(&entry.effects) != inferred.facts.get(entry.name.as_str()) {
             return typed_error(format!("typed entry '{}' differs from its independently reconstructed effect facts", entry.id));
         }
         if entry.kind == "lock" && !entry.effects.lifecycle_ops().is_empty() {
@@ -333,6 +336,11 @@ pub(super) fn validate_typed_semantics(record: &VerifiedLoweringRecord) -> Resul
                 ));
             }
         }
+    }
+    witness_reads.sort_unstable();
+    inferred.witness_parameter_reads.sort_unstable();
+    if witness_reads != inferred.witness_parameter_reads {
+        return Err(metadata_binding_error("bounded witness parameter reads differ from typed helper operations"));
     }
     Ok(())
 }
@@ -2779,12 +2787,6 @@ pub(super) fn validate_typed_cfg_and_dataflow(
         }
     }
     Ok(())
-}
-
-pub(super) fn infer_typed_effects(
-    typed: &TypedSemanticRecord,
-) -> Result<BTreeMap<&str, crate::effect_facts::EffectFacts>, CheckerError> {
-    crate::effect_facts::check::infer(typed)
 }
 
 pub(super) fn validate_ownership_bindings(

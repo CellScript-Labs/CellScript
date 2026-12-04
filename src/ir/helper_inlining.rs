@@ -373,7 +373,7 @@ fn inline_runtime_call(helper: RuntimeHelper, args: &[IrOperand], records: &Hash
 fn replay_type(ty: &IrType, records: &HashSet<&str>) -> bool {
     // Read-only descriptors can flow between admitted operations. Their
     // pointer transport does not make them fields of an owned fixed value.
-    value_type(ty, records) || matches!(ty, IrType::Context(_))
+    value_type(ty, records) || matches!(ty, IrType::Context(_) | IrType::WitnessBytes(_))
 }
 
 fn value_type(ty: &IrType, records: &HashSet<&str>) -> bool {
