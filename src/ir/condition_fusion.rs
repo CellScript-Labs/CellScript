@@ -1,6 +1,6 @@
 //! Route a short-circuit result directly into its only consuming branch.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{BlockId, IrBlock, IrBody, IrConst, IrInstruction, IrItem, IrMaterializedBranch, IrModule, IrOperand, IrTerminator};
 
@@ -182,31 +182,31 @@ impl ControlFlowGraph {
     }
 }
 
-pub(super) struct AcyclicGraph {
-    pub(super) indices: HashMap<BlockId, usize>,
-    pub(super) edges: Vec<[Option<usize>; 2]>,
-    pub(super) order: Vec<usize>,
+pub(super) struct BlockWorklist {
+    pending: VecDeque<usize>,
+    queued: Vec<bool>,
 }
 
-impl AcyclicGraph {
-    pub(super) fn new(blocks: &[IrBlock]) -> Option<Self> {
-        let ControlFlowGraph { indices, edges } = ControlFlowGraph::new(blocks);
-        let mut predecessors = vec![0; edges.len()];
-        for &target in edges.iter().flatten().flatten() {
-            predecessors[target] += 1;
+impl BlockWorklist {
+    pub(super) fn new(size: usize, initial: impl IntoIterator<Item = usize>) -> Self {
+        let mut work = Self { pending: VecDeque::new(), queued: vec![false; size] };
+        for index in initial {
+            work.push(index);
         }
-        let mut ready = predecessors.iter().enumerate().filter_map(|(id, count)| (*count == 0).then_some(id)).collect::<Vec<_>>();
-        let mut order = Vec::new();
-        while let Some(index) = ready.pop() {
-            order.push(index);
-            for target in edges[index].into_iter().flatten() {
-                predecessors[target] -= 1;
-                if predecessors[target] == 0 {
-                    ready.push(target);
-                }
-            }
+        work
+    }
+
+    pub(super) fn push(&mut self, index: usize) {
+        if !self.queued[index] {
+            self.pending.push_back(index);
+            self.queued[index] = true;
         }
-        (!blocks.is_empty() && order.len() == blocks.len()).then_some(Self { indices, edges, order })
+    }
+
+    pub(super) fn pop(&mut self) -> Option<usize> {
+        let index = self.pending.pop_front()?;
+        self.queued[index] = false;
+        Some(index)
     }
 }
 

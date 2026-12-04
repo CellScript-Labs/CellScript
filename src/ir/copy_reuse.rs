@@ -1,9 +1,9 @@
 //! Eliminate scalar copies using equality at joins and liveness on the CFG.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
-use super::condition_fusion::{local_rewrite_anchors, ControlFlowGraph};
+use super::condition_fusion::{local_rewrite_anchors, BlockWorklist, ControlFlowGraph};
 use super::type_visit::visit_instruction_variable_accesses;
 use super::u128_storage::{exclude_written_u128_locals, materialized_u128_destination, owned_u128_locals, readonly_witness_u128};
 use super::{scalar, BlockId, IrBlock, IrBody, IrInstruction, IrOperand, IrParam, IrTerminator, IrType, IrVar};
@@ -69,7 +69,7 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
 fn reaching_values(blocks: &[IrBlock], edges: &[[Option<usize>; 2]], locals: &Locals, initial: Values) -> Option<Vec<Option<Values>>> {
     let size = initial.len();
     let mut incoming = vec![None; blocks.len()];
-    let mut pending = Worklist::new(blocks.len(), [0]);
+    let mut pending = BlockWorklist::new(blocks.len(), [0]);
     let mut budget = MAX_SOLVER_WORK;
     incoming[0] = Some(initial);
     while let Some(index) = pending.pop() {
@@ -131,7 +131,7 @@ fn live_exits(
         }
     }
     let mut outgoing = vec![vec![false; size]; blocks.len()];
-    let mut pending = Worklist::new(blocks.len(), (0..blocks.len()).rev());
+    let mut pending = BlockWorklist::new(blocks.len(), (0..blocks.len()).rev());
     let mut budget = MAX_SOLVER_WORK;
     let mut reads = Vec::new();
     while let Some(index) = pending.pop() {
@@ -186,34 +186,6 @@ fn live_before(
         for slot in reads.drain(..) {
             live[slot] = true;
         }
-    }
-}
-
-struct Worklist {
-    pending: VecDeque<usize>,
-    queued: Vec<bool>,
-}
-
-impl Worklist {
-    fn new(size: usize, initial: impl IntoIterator<Item = usize>) -> Self {
-        let mut work = Self { pending: VecDeque::new(), queued: vec![false; size] };
-        for index in initial {
-            work.push(index);
-        }
-        work
-    }
-
-    fn push(&mut self, index: usize) {
-        if !self.queued[index] {
-            self.pending.push_back(index);
-            self.queued[index] = true;
-        }
-    }
-
-    fn pop(&mut self) -> Option<usize> {
-        let index = self.pending.pop_front()?;
-        self.queued[index] = false;
-        Some(index)
     }
 }
 
