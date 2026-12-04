@@ -32,7 +32,7 @@ action inspect() -> u64 {{
     return 0;
 }}"#
         );
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let valid = Fixture::from_result(
                 compile(
                     &source,
@@ -115,7 +115,7 @@ action inspect() -> u64 {
     require (read(&work) == 2);
     return 0;
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(
                 source,

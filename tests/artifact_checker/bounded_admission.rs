@@ -65,7 +65,7 @@ fn bounded_large_incoming_arguments_reject_rebound_load_offsets() {
     let source = format!(
         "module large_incoming_args;\ncollections Work {{ limits {{ bytes: 128, allocations: 1 }},\nvalues: Vec<u64> {{ items: 4 }} }}\nfn last({parameters}, work: &Work) -> u64 {{ return p0 + p263 + p264 + p269 + work.values.len(); }}\naction inspect() -> u64 {{ let work = Work::new(); require last({arguments}, &work) == 1196; return 0; }}"
     );
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(
                 &source,
