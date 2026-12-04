@@ -41,6 +41,12 @@ const HELPER_CALL_LAYOUTS: [(&str, usize, &str); 8] = [
     ("wide_record_return/default", 4776, "db2e205beb79e2961cc4eef3ed049d9c2e7c34227ffc5bf3781d590e94336683"),
 ];
 
+// Materializing checked u128 literals as register limbs changes both profiles.
+const WIDE_LITERAL_LAYOUTS: [(&str, usize, &str); 2] = [
+    ("document_product_sum_relation/default", 4152, "4406c49e208287d897b9d862fe0089334224026328213700a6757acc1039ab5e"),
+    ("document_product_sum_relation/unoptimized", 4496, "26393bc5966d05bf2d0ef61f05e166ba56ee3d640dc2a23a409f0d6068b24e17"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -113,6 +119,12 @@ fn ordinary_source_layout_matches_frozen_baseline() {
     }
     for (name, bytes, sha256) in HELPER_CALL_LAYOUTS {
         let entry = cases.get_mut(name).unwrap();
+        entry["elf_bytes"] = json!(bytes);
+        entry["elf_sha256"] = json!(sha256);
+    }
+    for (name, bytes, sha256) in WIDE_LITERAL_LAYOUTS {
+        let entry = cases.get_mut(name).unwrap();
+        assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap(), "literal limbs should reduce {name}");
         entry["elf_bytes"] = json!(bytes);
         entry["elf_sha256"] = json!(sha256);
     }

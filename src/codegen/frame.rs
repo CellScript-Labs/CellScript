@@ -1806,6 +1806,14 @@ impl CodeGenerator {
             self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
             return false;
         };
+        if let ExpectedFixedByteSource::Const(bytes) = &source
+            && let Ok(bytes) = <[u8; 16]>::try_from(bytes.as_slice())
+        {
+            let value = u128::from_le_bytes(bytes);
+            self.emit(format!("li {low_reg}, {}", value as u64));
+            self.emit(format!("li {high_reg}, {}", (value >> 64) as u64));
+            return true;
+        }
         self.emit_prepare_fixed_byte_source(&source, 16, context);
         if self.emit_fixed_byte_source_pointer_to(base_reg, &source) {
             // Resolve schema-backed pointers before either accumulator is
@@ -1815,7 +1823,7 @@ impl CodeGenerator {
             self.emit_unaligned_scalar_load(base_reg, low_reg, scratch_reg, 0, 8);
             self.emit_unaligned_scalar_load(base_reg, high_reg, scratch_reg, 8, 8);
         } else {
-            // Constants intentionally have no addressable storage.
+            // Preserve byte-source validation when a pointer was unavailable.
             self.emit_u64_le_from_fixed_byte_source(low_reg, scratch_reg, base_reg, &source, 0);
             self.emit_u64_le_from_fixed_byte_source(high_reg, scratch_reg, base_reg, &source, 8);
         }

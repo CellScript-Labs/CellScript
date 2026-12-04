@@ -251,6 +251,25 @@ fn every_checked_wide_operator_matches_rust_and_handwritten_cellscript() {
 }
 
 #[test]
+fn checked_wide_literal_preserves_all_bits_of_both_limbs() {
+    const DEBIT: u128 = 0xfedcba9876543210_89abcdef76543210;
+    let accepted = u128::MAX - DEBIT;
+    let case = Case {
+        name: "checked_wide_literal",
+        declarations: "",
+        parameters: "witness value: u128, witness expected: u128",
+        helper: "private fn debit(value: u128) -> u128 { value - 0xfedcba987654321089abcdef76543210 }",
+        inline: "let result = value - 0xfedcba987654321089abcdef76543210; require result == expected;",
+        abstraction: "require debit(value: value) == expected;",
+        inputs: [(u128::MAX, accepted, 0), (DEBIT, 0, 0), (u128::MAX, accepted ^ (1 << 64), ASSERTION), (DEBIT - 1, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(value, expected, exit_code)| Input { arguments: vec![Arg::U128(value), Arg::U128(expected)], exit_code })
+            .collect(),
+    };
+    check_pair(&case, "debit", 0, 1, true);
+}
+
+#[test]
 fn forwarding_preserves_nested_argument_order_and_short_circuit() {
     let ordered = Case {
         name: "nested_argument_order",

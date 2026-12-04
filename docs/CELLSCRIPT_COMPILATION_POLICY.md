@@ -45,6 +45,8 @@ for operand loading and the operation, including any required normalization.
 When those fit within the argument loads and the two-word local call sequence,
 the compiler can replay the operation at every site regardless of how many
 times it appears. The cost calculation includes any composed argument mapping.
+Checked `u128` arithmetic materializes a literal as two 64-bit immediates.
+Dynamic operands retain their existing loads and validation.
 Ordinary helpers returning fixed tuples with more than eight fields and more
 than eight encoded bytes copy the packed tuple into caller-owned storage. The
 standalone checker derives the tuple extent from its typed declaration and
@@ -79,7 +81,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
 or duplicated bodies beyond the expansion budget. The native artifact cache
-uses generation v254 with this lowering.
+uses generation v255 with this lowering.
 
 ### CKB-VM measurements
 
@@ -127,9 +129,9 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Composition | `.text` bytes in both builds | CKB-VM cycles per accepted input in both builds |
 | --- | ---: | --- |
 | Repeated checked helper | 2,376 | 5,325 |
-| Helper calling a checked branch | 2,804 | 5,063 and 5,060 |
+| Helper calling a checked branch | 2,436 | 4,925 and 4,922 |
 | Loop with local accumulation | 1,304 | 3,958, 4,066, and 4,012 |
-| Generic and arithmetic helpers across linked packages | 3,924 | 6,032 |
+| Generic and arithmetic helpers across linked packages | 3,556 | 5,848 |
 | Borrowed record with checked wide division | 3,160 | 10,360 |
 | Conditional witness read | 1,328 | 3,661 and 4,234 |
 | Fixed record passed by value from a mutable local | 1,668 | 5,091 |
@@ -137,14 +139,15 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Mutable array and tuple parameters | 2,428 | 6,314 |
 | 144 checked additions in a single-use helper | 78,196 | 53,624 |
 | Single-use branch with 144 checked additions | 78,748 | 53,899 and 23,939 |
-| Two wrappers around a shared loop | 3,740 | 5,981 and 7,823 |
-| Branch selecting a shared loop through two wrappers | 4,116 | 6,196, 8,038, and 6,409 |
-| Branch passing a borrowed record through two wrappers | 4,576 | 7,062, 8,904, and 7,056 |
-| Wrapper returning the fixed record from a shared callee | 5,492 | 11,619 and 9,831 |
-| Wrapper returning the nine-field fixed tuple from a shared callee | 5,812 | 14,652 and 12,864 |
+| Two wrappers around a shared loop | 3,556 | 5,889 and 7,731 |
+| Branch selecting a shared loop through two wrappers | 3,932 | 6,104, 7,946, and 6,363 |
+| Branch passing a borrowed record through two wrappers | 4,392 | 6,970, 8,812, and 7,010 |
+| Wrapper returning the fixed record from a shared callee | 5,308 | 11,527 and 9,739 |
+| Wrapper returning the nine-field fixed tuple from a shared callee | 5,628 | 14,560 and 12,772 |
 | 161 forwarding helpers that swap checked `u128` arguments | 1,896 | 4,749 |
 | 161 single-use helpers that each add one `u64` | 3,064 | 4,856 |
-| 161 single-use helpers that each add one checked `u128` | 87,028 | 53,740 |
+| 161 single-use helpers that each add one checked `u128` | 57,404 | 38,928 |
+| Checked subtraction with both literal limbs above `i64::MAX` | 1,748 | 4,381 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |
 | 161 calls forwarding a literal to a `u64` XOR helper | 3,064 | 4,856 |
@@ -169,8 +172,11 @@ bytes and took 4,900 cycles. All three single-use chains now erase every
 ordinary call in the standard build. The `u128` test also exercises overflow,
 and the conditional test executes both the addition and the bypass paths.
 In the `u128` case, the previous build with a retained call used 84,144 bytes
-and 52,343 cycles for the input `7`. The fully expanded build matches the
-hand-written sequence at 87,028 bytes and 53,740 cycles.
+and 52,343 cycles for the input `7`. Expanding the whole chain with byte-wise
+literal loads used 87,028 bytes and 53,740 cycles. Loading literals as two
+immediates brings both the expanded and hand-written versions to 57,404 bytes
+and 38,928 cycles. Subtracting a literal with both high bits set also tests
+underflow and incorrect expected values.
 The separate shared `u64` increment test previously retained all 161 calls
 and used 3,128 bytes and 9,220 cycles. The operation now replaces each call
 and produces a byte-identical ELF to the hand-written additions.
