@@ -25,6 +25,13 @@ caller regardless of its body length. The compiler budgets duplicated bodies
 and uses an explicit continuation stack to inline acyclic call chains. The
 public interface records source declarations, and the checked artifact records
 the emitted bodies.
+A shared scalar helper with an acyclic branch can replay at each call site
+when its reachable body fits 16 instructions and terminators and consists of
+scalar operations. This allowance requires proof that every wide argument at
+each call site is already readable. A fixed entry witness, a local value
+already materialized by a scalar operation, or the result of another proven
+scalar branch can supply that proof. The replay preserves branch entry,
+argument snapshots and the checked arithmetic in each arm.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -134,7 +141,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v268 with
+incoming status check. The native artifact cache uses generation v269 with
 this lowering.
 
 ### CKB-VM measurements
@@ -225,6 +232,7 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 calls to XOR then increment a `u128` | 4,608 | 12,436 |
 | 24 calls to increment then divide a `u128` | 5,116 | 118,059 |
 | 24 calls to adjust a `u64` shift count and compare the wide result | 8,484 | 11,510 and 11,630 |
+| 24 calls to a wide branch that selects an XOR or checked increment | 11,528 | 15,464 and 15,304 |
 | Checked subtraction with both literal limbs above `i64::MAX` | 1,136 | 3,972 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |

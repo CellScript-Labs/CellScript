@@ -1366,6 +1366,80 @@ fn repeated_wide_predicates_replay_narrow_inputs_and_keep_range_checks() {
 }
 
 #[test]
+fn repeated_scalar_branches_match_handwritten_control_flow() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u128, witness expected: u128".to_string();
+    let mut inline = String::new();
+    let mut abstraction = String::new();
+    let mut previous = "value".to_string();
+    for index in 1..=SITES {
+        let mask = format!("mask{index}");
+        let next = format!("n{index}");
+        write!(parameters, ", witness {mask}: u128").unwrap();
+        writeln!(inline, "let {next} = if {previous} < {mask} {{ {previous} ^ {mask} }} else {{ ({previous} | {mask}) + 1 }};")
+            .unwrap();
+        writeln!(abstraction, "let {next} = adjust({previous}, {mask});").unwrap();
+        previous = next;
+    }
+    writeln!(inline, "require {previous} == expected;").unwrap();
+    writeln!(abstraction, "require {previous} == expected;").unwrap();
+    let masks = (0..SITES).map(|index| (1u128 << (72 + index)) | index as u128).collect::<Vec<_>>();
+    let mixed = masks
+        .iter()
+        .enumerate()
+        .map(|(index, &mask)| if index % 4 == 0 { mask | (1u128 << (120 + index / 4)) } else { mask })
+        .collect::<Vec<_>>();
+    let wide = (1u128 << 119) | 17;
+    let helper = "private fn adjust(value: u128, mask: u128) -> u128 {
+                      if value < mask { value ^ mask } else { (value | mask) + 1 }
+                  }";
+    let case = Case {
+        name: "shared_wide_branch",
+        declarations: "",
+        parameters: &parameters,
+        helper,
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs: [(wide, masks, false), (wide, mixed.clone(), false), (wide, mixed.clone(), true), (u128::MAX, mixed, false)]
+            .into_iter()
+            .map(|(value, masks, wrong)| {
+                let result =
+                    masks.iter().try_fold(
+                        value,
+                        |value, &mask| {
+                            if value < mask {
+                                Some(value ^ mask)
+                            } else {
+                                (value | mask).checked_add(1)
+                            }
+                        },
+                    );
+                let (expected, exit_code) = match result {
+                    Some(expected) if !wrong => (expected, 0),
+                    Some(expected) => (expected ^ 1, ASSERTION),
+                    None => (0, OVERFLOW),
+                };
+                Input { arguments: [value, expected].into_iter().chain(masks).map(Arg::U128).collect(), exit_code }
+            })
+            .collect(),
+    };
+    check_pair(&case, "adjust", 0, SITES, true);
+    let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+    assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes);
+
+    // The ordinary caller supplies a wide parameter whose extent is not
+    // proven by this rewrite. The additional shared budget is unavailable.
+    let guarded = Case {
+        name: "shared_wide_branch_with_ordinary_parameter",
+        helper: &format!("{helper} private fn relay(value: u128, mask: u128) -> u128 {{ adjust(value, mask) }}"),
+        abstraction: &abstraction.replacen("adjust(", "relay(", 1),
+        ..case
+    };
+    check_pair(&guarded, "adjust", SITES, SITES, false);
+    assert_calls(&compile_case(&guarded, true, CompilerDiagnostics::default()), "relay", 0);
+}
+
+#[test]
 fn wide_comparison_helpers_match_handwritten_unsigned_ordering() {
     const SITES: usize = 24;
     let mut parameters = "witness value: u128".to_string();

@@ -2,7 +2,157 @@
 
 use super::replay::ReplayProgress;
 use super::*;
+use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
+use crate::ir::u128_storage::{exclude_written_u128_locals, materialized_u128_destination, readonly_witness_u128};
 use lexical_borrow::BorrowReplay;
+use std::convert::Infallible;
+
+// A small scalar region can use the same control flow as the caller that
+// spells it directly. Count its terminators as well as its instructions.
+const MAX_SHARED_SCALAR_STEPS: usize = 16;
+
+pub(super) fn shared_scalar_limits<'a>(
+    module: &'a IrModule,
+    functions: &BTreeMap<&'a str, &'a IrFunction>,
+    call_counts: &HashMap<&str, usize>,
+) -> HashMap<&'a str, usize> {
+    let candidates = functions
+        .iter()
+        .filter_map(|(&name, function)| compact_scalar_steps(function).map(|steps| (name, steps)))
+        .collect::<HashMap<_, _>>();
+    if !candidates.keys().any(|name| call_counts.get(name).is_some_and(|&calls| calls > 1)) {
+        return HashMap::new();
+    }
+    if candidates.keys().all(|name| functions[name].params.iter().all(|param| param.ty != IrType::U128)) {
+        return candidates;
+    }
+    let mut unvalidated = HashSet::new();
+    for item in &module.items {
+        let (body, witness_params) = match item {
+            IrItem::Function(function) => (&function.body, None),
+            IrItem::Action(action) => (&action.body, (!call_counts.contains_key(action.name.as_str())).then_some(&action.params)),
+            IrItem::Lock(lock) => (&lock.body, (!call_counts.contains_key(lock.name.as_str())).then_some(&lock.params)),
+            _ => continue,
+        };
+        if !call_targets(body).any(|name| candidates.contains_key(name)) {
+            continue;
+        }
+        let mut witnesses = witness_params
+            .into_iter()
+            .flatten()
+            .filter(|param| readonly_witness_u128(param) && body.cell_binding_for_local(param.binding.id).is_none())
+            .map(|param| param.binding.id)
+            .collect::<HashSet<_>>();
+        exclude_written_u128_locals(body, &mut witnesses);
+        for block in &body.blocks {
+            let mut proven = witnesses.clone();
+            for instruction in &block.instructions {
+                let mut fresh = materialized_u128_destination(instruction);
+                if let IrInstruction::Call { dest, func: IrCallTarget::Function(name), args } = instruction
+                    && candidates.contains_key(name.as_str())
+                {
+                    if args
+                        .iter()
+                        .any(|argument| matches!(argument, IrOperand::Var(var) if var.ty == IrType::U128 && !proven.contains(&var.id)))
+                    {
+                        unvalidated.insert(name.as_str());
+                    } else {
+                        // Every wide input of this scalar region is already
+                        // readable. Its result is readable with or without replay.
+                        fresh = dest.as_ref().filter(|dest| dest.ty == IrType::U128);
+                    }
+                }
+                visit_instruction_variable_accesses(instruction, |var, written| {
+                    if written && var.ty == IrType::U128 {
+                        proven.remove(&var.id);
+                    }
+                    Ok::<_, Infallible>(())
+                })
+                .unwrap();
+                if let Some(dest) = fresh {
+                    proven.insert(dest.id);
+                }
+            }
+        }
+    }
+    candidates.into_iter().filter(|(name, _)| !unvalidated.contains(name)).collect()
+}
+
+fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {
+    let body = &function.body;
+    if body.blocks.len() > MAX_SHARED_SCALAR_STEPS
+        || !function.effects.is_empty()
+        || !body.borrow_regions.is_empty()
+        || !body.enforced_claims.is_empty()
+        || !body.trusted_external_calls.is_empty()
+        || !body.zk_origins.is_empty()
+        || !function.return_type.as_ref().is_some_and(scalar)
+        || function.params.iter().any(|param| {
+            !scalar(&param.ty) || param.is_mut || param.is_ref || param.is_read_ref || param.source != ParamSource::Default
+        })
+    {
+        return None;
+    }
+    let reachable = effective_reachable_blocks(body);
+    let mut steps = 0;
+    let mut has_branch = false;
+    let mut successors = HashMap::new();
+    let mut incoming = reachable.iter().map(|&id| (id, 0usize)).collect::<HashMap<_, _>>();
+    for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
+        steps += block.instructions.len() + 1;
+        if steps > MAX_SHARED_SCALAR_STEPS || block.runtime_error.is_some() {
+            return None;
+        }
+        for instruction in &block.instructions {
+            if !matches!(
+                instruction,
+                IrInstruction::LoadConst { .. }
+                    | IrInstruction::Move { .. }
+                    | IrInstruction::Binary { .. }
+                    | IrInstruction::Unary { op: UnaryOp::Neg | UnaryOp::Not, .. }
+            ) || visit_instruction_types(instruction, |ty| scalar(ty).then_some(()).ok_or(())).is_err()
+            {
+                return None;
+            }
+            if let IrInstruction::Move { dest, src } = instruction
+                && checked_cast_maximum(&src.ty(), &dest.ty).is_some()
+            {
+                return None;
+            }
+        }
+        let edges = match &block.terminator {
+            IrTerminator::Jump(target) => [Some(*target), None],
+            IrTerminator::Branch { cond: IrOperand::Const(IrConst::Bool(value)), then_block, else_block } => {
+                [Some(if *value { *then_block } else { *else_block }), None]
+            }
+            IrTerminator::Branch { then_block, else_block, .. } => {
+                has_branch = true;
+                [Some(*then_block), Some(*else_block)]
+            }
+            IrTerminator::Return(_) => [None, None],
+        };
+        for target in edges.into_iter().flatten() {
+            *incoming.get_mut(&target)? += 1;
+        }
+        successors.insert(block.id, edges);
+    }
+    if !has_branch {
+        return None;
+    }
+    let mut ready = incoming.iter().filter_map(|(&id, &count)| (count == 0).then_some(id)).collect::<Vec<_>>();
+    let mut visited = 0;
+    while let Some(id) = ready.pop() {
+        visited += 1;
+        for target in successors[&id].into_iter().flatten() {
+            let count = incoming.get_mut(&target)?;
+            *count -= 1;
+            if *count == 0 {
+                ready.push(target);
+            }
+        }
+    }
+    (visited == reachable.len()).then_some(steps)
+}
 
 pub(super) struct InlineTypes<'a> {
     pub(super) records: &'a HashSet<&'a str>,

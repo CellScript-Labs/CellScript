@@ -231,6 +231,7 @@ impl InlineHelpers {
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
+        let compact_scalar_limits = control_flow::shared_scalar_limits(source, &functions, &call_counts);
         let mut outstanding = HashMap::new();
         let mut callers = HashMap::<&str, Vec<&str>>::new();
         let mut ready = VecDeque::new();
@@ -256,7 +257,7 @@ impl InlineHelpers {
             let limit = match call_counts.get(name).copied().unwrap_or_default() {
                 0 => 0,
                 1 => usize::MAX,
-                sites => MAX_DUPLICATED_STEPS / sites,
+                sites => (MAX_DUPLICATED_STEPS / sites).max(compact_scalar_limits.get(name).copied().unwrap_or_default()),
             };
             if let Some(plan) = plans.plan(functions[name], &values, &allocated_owners, limit, inline_owned_arenas) {
                 plans.0.insert(name.to_string(), Arc::new(plan));
