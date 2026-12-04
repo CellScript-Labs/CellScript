@@ -3124,21 +3124,23 @@ fn constructor_dispatch_captures_mutable_selectors_at_each_decision() {
 fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matches() {
     use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
 
-    enum GuardPlacement {
-        None,
-        BeforeRead,
-        BeforePack,
+    enum Preparation {
+        Plain,
+        Branch,
+        Narrowing,
+        GuardBeforeRead,
+        GuardBeforePack,
+        Loop,
+        GuardedLoop,
     }
 
-    for (name, adjustment, borrows, branching, narrowing, guard) in [
-        ("conditional_owned_collection", "let adjustment = temp.values[index];", 0, false, false, GuardPlacement::None),
+    for (name, adjustment, borrows, preparation) in [
+        ("conditional_owned_collection", "let adjustment = temp.values[index];", 0, Preparation::Plain),
         (
             "conditional_borrowed_collection",
             "let mut adjustment = 0 as u64; borrow temp as view { adjustment = view.values[index]; }",
             1,
-            false,
-            false,
-            GuardPlacement::None,
+            Preparation::Plain,
         ),
         (
             "conditional_collection_with_branch_in_loan",
@@ -3147,9 +3149,7 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                  if use_offset { adjustment = view.values[index]; } else { adjustment = view.values[0]; }
              }",
             1,
-            true,
-            false,
-            GuardPlacement::None,
+            Preparation::Branch,
         ),
         (
             "conditional_collection_with_failing_preparation_edge",
@@ -3163,9 +3163,7 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                  }
              }",
             1,
-            true,
-            true,
-            GuardPlacement::None,
+            Preparation::Narrowing,
         ),
         (
             "conditional_collection_with_require_in_loan",
@@ -3174,9 +3172,7 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                  if use_offset { require index < 2; adjustment = view.values[index]; } else { adjustment = view.values[0]; }
              }",
             1,
-            true,
-            false,
-            GuardPlacement::BeforeRead,
+            Preparation::GuardBeforeRead,
         ),
         (
             "conditional_collection_with_require_before_pack",
@@ -3185,23 +3181,111 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                  if use_offset { adjustment = view.values[index]; } else { adjustment = view.values[0]; }
              }",
             1,
-            true,
-            false,
-            GuardPlacement::BeforePack,
+            Preparation::GuardBeforePack,
+        ),
+        (
+            "conditional_collection_with_loop_in_loan",
+            "let mut adjustment = 0 as u64;
+             borrow temp as view {
+                 let mut cursor = 0 as u64;
+                 while cursor < index {
+                     adjustment = view.values[cursor];
+                     cursor = cursor + 1;
+                 }
+             }",
+            1,
+            Preparation::Loop,
+        ),
+        (
+            "conditional_collection_with_guarded_loop_in_loan",
+            "let mut adjustment = 0 as u64;
+             borrow temp as view {
+                 let mut cursor = 0 as u64;
+                 while cursor < index {
+                     require cursor < 3;
+                     if use_offset { adjustment = view.values[cursor]; } else { adjustment = view.values[0]; }
+                     cursor = cursor + 1;
+                 }
+             }",
+            1,
+            Preparation::GuardedLoop,
         ),
     ] {
-        let read_guard = matches!(guard, GuardPlacement::BeforeRead);
-        let pack_guard = matches!(guard, GuardPlacement::BeforePack);
+        let read_guard = matches!(preparation, Preparation::GuardBeforeRead);
+        let pack_guard = matches!(preparation, Preparation::GuardBeforePack);
+        let narrowing = matches!(preparation, Preparation::Narrowing);
+        let guarded_loop = matches!(preparation, Preparation::GuardedLoop);
+        let looping = matches!(preparation, Preparation::Loop | Preparation::GuardedLoop);
+        let branching = !matches!(preparation, Preparation::Plain | Preparation::Loop);
         let before_pack = if pack_guard { "require index < 2;" } else { "" };
+        let second_element = if looping { "temp.values.push(3);" } else { "" };
         let initializer = format!(
             "let quotient = base / divisor;
              let mut temp = Work::new();
              temp.values.push(1);
+             {second_element}
              {adjustment}
              temp.drop();
              {before_pack}
              quotient + (adjustment as u128)"
         );
+        let bounds = CellScriptRuntimeError::CollectionBoundsInvalid as i64;
+        let inputs = if looping {
+            vec![
+                (false, true, true, 0, 4, 0, 0),
+                (true, false, true, 0, 4, 4, 0),
+                (true, true, true, 2, 0, 14, 0),
+                (true, true, true, 2, 1, 12, 0),
+                (true, true, true, 2, 2, 0, 0),
+                (true, true, true, 0, 4, 0, DIVISION),
+                (true, true, true, 2, 4, 0, bounds),
+                (true, true, false, 2, 3, 0, if guarded_loop { 0 } else { bounds }),
+                (true, true, false, 2, 4, 0, if guarded_loop { ASSERTION } else { bounds }),
+                (true, true, true, 2, 2, 14, ASSERTION),
+            ]
+        } else {
+            vec![
+                (false, true, true, 0, 1, 0, 0),
+                (true, false, true, 0, 1, 4, 0),
+                (true, true, true, 2, 0, 12, 0),
+                (true, true, false, 2, 0, 0, 0),
+                (true, true, true, 0, 1, 0, DIVISION),
+                (true, true, true, 0, 256, 0, DIVISION),
+                (true, true, true, 2, 1, 0, bounds),
+                (
+                    true,
+                    true,
+                    true,
+                    2,
+                    256,
+                    0,
+                    if narrowing {
+                        CellScriptRuntimeError::NumericOrDiscriminantInvalid as i64
+                    } else if read_guard {
+                        ASSERTION
+                    } else {
+                        bounds
+                    },
+                ),
+                (true, true, false, 2, 1, 0, if branching { 0 } else { bounds }),
+                (
+                    true,
+                    true,
+                    false,
+                    2,
+                    256,
+                    0,
+                    if pack_guard {
+                        ASSERTION
+                    } else if branching {
+                        0
+                    } else {
+                        bounds
+                    },
+                ),
+                (true, true, true, 2, 0, 13, ASSERTION),
+            ]
+        };
         let case = Case {
             name,
             declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 2 }, }
@@ -3246,80 +3330,70 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                  require (first ^ second) == expected;
                  require base == final_base;"
             ),
-            inputs: [
-                (false, true, true, 0, 1, 0, 0),
-                (true, false, true, 0, 1, 4, 0),
-                (true, true, true, 2, 0, 12, 0),
-                (true, true, false, 2, 0, 0, 0),
-                (true, true, true, 0, 1, 0, DIVISION),
-                (true, true, true, 0, 256, 0, DIVISION),
-                (true, true, true, 2, 1, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
-                (
-                    true,
-                    true,
-                    true,
-                    2,
-                    256,
-                    0,
-                    if narrowing {
-                        CellScriptRuntimeError::NumericOrDiscriminantInvalid as i64
-                    } else if read_guard {
-                        ASSERTION
-                    } else {
-                        CellScriptRuntimeError::CollectionBoundsInvalid as i64
-                    },
-                ),
-                (true, true, false, 2, 1, 0, if branching { 0 } else { CellScriptRuntimeError::CollectionBoundsInvalid as i64 }),
-                (
-                    true,
-                    true,
-                    false,
-                    2,
-                    256,
-                    0,
-                    if pack_guard {
-                        ASSERTION
-                    } else if branching {
-                        0
-                    } else {
-                        CellScriptRuntimeError::CollectionBoundsInvalid as i64
-                    },
-                ),
-                (true, true, true, 2, 0, 13, ASSERTION),
-            ]
-            .into_iter()
-            .map(|(enabled, add, use_offset, divisor, index, expected, exit_code)| Input {
-                arguments: vec![
-                    Arg::Bool(enabled),
-                    Arg::Bool(add),
-                    Arg::Bool(use_offset),
-                    Arg::U128(42),
-                    Arg::U128(3),
-                    Arg::U128(expected),
-                    Arg::U128(45),
-                    Arg::U128(divisor),
-                    Arg::U64(index),
-                ],
-                exit_code,
-            })
-            .collect(),
+            inputs: inputs
+                .into_iter()
+                .map(|(enabled, add, use_offset, divisor, index, expected, exit_code)| Input {
+                    arguments: vec![
+                        Arg::Bool(enabled),
+                        Arg::Bool(add),
+                        Arg::Bool(use_offset),
+                        Arg::U128(42),
+                        Arg::U128(3),
+                        Arg::U128(expected),
+                        Arg::U128(45),
+                        Arg::U128(divisor),
+                        Arg::U64(index),
+                    ],
+                    exit_code,
+                })
+                .collect(),
         };
         let original = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
         let fused = compile_case(&case, true, CompilerDiagnostics::default());
         assert_eq!(enum_constructor_count(&original), 6);
         assert_eq!(enum_constructor_count(&fused), 0, "{name}");
-        if read_guard || pack_guard {
+        if read_guard || pack_guard || guarded_loop {
+            let statement = if guarded_loop { "require cursor < 3" } else { "require index < 2" };
             let original_claims = &original.verified_lowering_record.as_ref().unwrap().typed_semantics.foundation.claims;
             let fused_claims = &fused.verified_lowering_record.as_ref().unwrap().typed_semantics.foundation.claims;
-            let original_guard = original_claims.iter().find(|claim| claim.statement == "require index < 2").unwrap();
-            let fused_guard = fused_claims.iter().find(|claim| claim.statement == "require index < 2").unwrap();
+            let original_guard = original_claims.iter().find(|claim| claim.statement == statement).unwrap();
+            let fused_guard = fused_claims.iter().find(|claim| claim.statement == statement).unwrap();
             assert_eq!(original_guard, fused_guard, "{name} claim binding");
+        }
+        if looping {
+            let [original_entry, fused_entry] = [&original, &fused].map(|result| {
+                result
+                    .verified_lowering_record
+                    .as_ref()
+                    .unwrap()
+                    .typed_semantics
+                    .entries
+                    .iter()
+                    .find(|entry| entry.name == "verify")
+                    .unwrap()
+            });
+            assert_eq!(original_entry.borrows, fused_entry.borrows, "{name} loan positions");
+            let [loan] = original_entry.borrows.as_slice() else { panic!("{name} expected one loan") };
+            let mut visited = std::collections::HashSet::new();
+            let mut pending = vec![loan.start_block];
+            while let Some(id) = pending.pop() {
+                if Some(id) == loan.end_block || !visited.insert(id) {
+                    continue;
+                }
+                let before = original_entry.blocks.iter().find(|block| block.id == id).unwrap();
+                let after = fused_entry.blocks.iter().find(|block| block.id == id).unwrap();
+                assert_eq!(before.successors, after.successors, "{name} loan edges in block {id}");
+                assert_eq!(before.terminator, after.terminator, "{name} terminator in block {id}");
+                assert_eq!(before.runtime_error, after.runtime_error, "{name} runtime exit in block {id}");
+                assert!(before.operations.iter().map(|op| &op.opcode).eq(after.operations.iter().map(|op| &op.opcode)));
+                pending.extend(&before.successors);
+            }
         }
         for result in [&original, &fused] {
             let entries = &result.verified_lowering_record.as_ref().unwrap().typed_semantics.entries;
             let entry = entries.iter().find(|entry| entry.name == "verify").unwrap();
             assert_eq!(entry.borrows.len(), borrows);
-            let operations = entry
+            let mut operations = entry
                 .blocks
                 .iter()
                 .flat_map(|block| &block.operations)
@@ -3331,11 +3405,20 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                     }
                 })
                 .collect::<Vec<_>>();
-            let mut expected = vec![Operation::New, Operation::Push, Operation::Get];
+            let mut expected = vec![Operation::New, Operation::Push];
+            if looping {
+                expected.push(Operation::Push);
+            }
+            expected.push(Operation::Get);
             if branching {
                 expected.push(Operation::Get);
             }
             expected.push(Operation::Drop);
+            if looping {
+                // Layout can place the loan exit before its body blocks.
+                operations.sort_by_key(|op| *op as u8);
+                expected.sort_by_key(|op| *op as u8);
+            }
             assert_eq!(operations, expected);
         }
 
@@ -3350,6 +3433,62 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
         );
         assert!(fused.text_bytes <= direct.text_bytes, "{name}");
         assert!(fused.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, explicit)| actual <= explicit), "{name}");
+    }
+}
+
+#[test]
+fn constructor_dispatch_preserves_empty_loop_cycle_limit() {
+    let case = Case {
+        name: "conditional_scalar_loop",
+        declarations: "private enum Mode { Add(u64), Xor(u64), } private enum Plan { Route(Mode), Bypass(u64), }",
+        parameters: "witness enabled: bool, witness add: bool, witness wait: bool, witness value: u64, witness expected: u64",
+        helper: "",
+        inline: "if enabled && add { while wait {} }
+                 let first = if enabled { if add { value + 3 } else { value ^ 3 } } else { value };
+                 let second = if enabled { if add { value ^ 3 } else { value + 3 } } else { value };
+                 require (first ^ second) == expected;",
+        abstraction: "let plan = if enabled {
+                          Plan::Route(if add { Mode::Add({ while wait {} value }) } else { Mode::Xor(value) })
+                      } else { Plan::Bypass(value) };
+                      let first = match plan {
+                          Plan::Route(Mode::Add(x)) => x + 3,
+                          Plan::Route(Mode::Xor(x)) => x ^ 3,
+                          Plan::Bypass(x) => x,
+                      };
+                      let second = match plan {
+                          Plan::Route(Mode::Add(x)) => x ^ 3,
+                          Plan::Route(Mode::Xor(x)) => x + 3,
+                          Plan::Bypass(x) => x,
+                      };
+                      require (first ^ second) == expected;",
+        inputs: [(true, true, false), (false, true, true), (true, false, true)]
+            .into_iter()
+            .map(|(enabled, add, wait)| Input {
+                arguments: vec![
+                    Arg::Bool(enabled),
+                    Arg::Bool(add),
+                    Arg::Bool(wait),
+                    Arg::U64(42),
+                    Arg::U64(if enabled { 4 } else { 0 }),
+                ],
+                exit_code: 0,
+            })
+            .collect(),
+    };
+    let materialized = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    let explicit = compile_case(&case, false, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&materialized), 4);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    for artifact in [&materialized, &fused, &explicit] {
+        observe(artifact, &case.inputs, case.name);
+        let arguments = [Arg::Bool(true), Arg::Bool(true), Arg::Bool(true), Arg::U64(42), Arg::U64(4)];
+        let payload = artifact.metadata.actions[0].entry_witness_args(&arguments).unwrap();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+        let execution = ckb_script_runner::execute_cellscript_script_with_cycle_limit(&artifact.artifact_bytes, &fixture, 100_000);
+        assert_eq!(execution.exit_code, -1, "{execution:?}");
+        assert!(execution.captured_debug.iter().any(|message| message.contains("ExceededMaximumCycles")), "{execution:?}");
     }
 }
 

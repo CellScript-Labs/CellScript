@@ -17,7 +17,12 @@ pub(super) struct Evaluation {
 }
 
 impl Evaluation {
-    pub(super) fn new(blocks: HashMap<BlockId, Vec<IrInstruction>>, analysis: &Analysis<'_>, sites: &Sites<'_>) -> Option<Self> {
+    pub(super) fn new(
+        blocks: HashMap<BlockId, Vec<IrInstruction>>,
+        analysis: &Analysis<'_>,
+        sites: &Sites<'_>,
+        retained_edges: &HashSet<BlockId>,
+    ) -> Option<Self> {
         let collection_types = blocks
             .values()
             .flatten()
@@ -28,22 +33,26 @@ impl Evaluation {
             .collect::<HashSet<_>>();
         let retains_collections = !collection_types.is_empty();
         let mut modified = HashSet::new();
-        for instruction in blocks.values().flatten() {
-            match instruction {
-                IrInstruction::AllocatedValue(op) if op.dest.as_ref().is_none_or(|dest| !scalar(&dest.ty)) => continue,
-                IrInstruction::Move { dest, src: IrOperand::Var(source) }
-                    if dest.ty == source.ty && matches!(&dest.ty, IrType::Named(name) if collection_types.contains(name.as_str())) =>
-                {
-                    continue;
+        for (&id, block) in &blocks {
+            for instruction in block {
+                match instruction {
+                    IrInstruction::AllocatedValue(op) if op.dest.as_ref().is_none_or(|dest| !scalar(&dest.ty)) => continue,
+                    IrInstruction::Move { dest, src: IrOperand::Var(source) }
+                        if dest.ty == source.ty
+                            && matches!(&dest.ty, IrType::Named(name) if collection_types.contains(name.as_str())) =>
+                    {
+                        continue;
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
-            let (dest, _) = scalar_result(instruction)?;
-            if !scalar(&dest.ty) || sites.address_taken.contains(&dest.id) {
-                return None;
-            }
-            if analysis.writes.get(&dest.id) != Some(&1) || analysis.parameters.contains(&dest.id) {
-                modified.insert(dest.id);
+                let (dest, _) = scalar_result(instruction)?;
+                if !scalar(&dest.ty) || sites.address_taken.contains(&dest.id) {
+                    return None;
+                }
+                if retained_edges.contains(&id) || analysis.writes.get(&dest.id) != Some(&1) || analysis.parameters.contains(&dest.id)
+                {
+                    modified.insert(dest.id);
+                }
             }
         }
         Some(Self { blocks, renamed: HashSet::new(), retains_collections, captures: Vec::new(), modified })
@@ -178,21 +187,24 @@ impl Evaluation {
         &mut self,
         analysis: &Analysis<'_>,
         traced: &HashSet<BlockId>,
+        retained_edges: &HashSet<BlockId>,
         entry: IrBlock,
         join: BlockId,
         rewrite: &mut Rewrite,
     ) -> Option<()> {
-        // A retained claim keeps its instruction positions and its direct
-        // edges. Keep the successor IDs even when a successor is an empty jump.
-        let claim_successors = analysis
+        // Retained claims and cyclic regions keep their direct edges, even
+        // when a successor is an empty jump.
+        let fixed_successors = analysis
             .claim_blocks
             .intersection(traced)
+            .chain(retained_edges)
             .flat_map(|id| targets(&analysis.blocks[id].terminator).into_iter().flatten())
             .collect();
         let mut producer = Producer {
             analysis,
             traced,
-            claim_successors,
+            retained_edges,
+            fixed_successors,
             join,
             instructions: &mut self.blocks,
             remaining: traced.len(),
@@ -273,7 +285,8 @@ pub(super) fn zero(ty: &IrType) -> Option<IrConst> {
 struct Producer<'a, 'b> {
     analysis: &'b Analysis<'a>,
     traced: &'b HashSet<BlockId>,
-    claim_successors: HashSet<BlockId>,
+    retained_edges: &'b HashSet<BlockId>,
+    fixed_successors: HashSet<BlockId>,
     join: BlockId,
     instructions: &'b mut HashMap<BlockId, Vec<IrInstruction>>,
     remaining: usize,
@@ -294,13 +307,18 @@ impl Producer<'_, '_> {
         }
         self.remaining = self.remaining.checked_sub(1)?;
         let block = self.analysis.blocks.get(&id)?;
-        let claim = self.analysis.claim_blocks.contains(&id);
+        let retains_edges = self.retained_edges.contains(&id);
+        if retains_edges {
+            // A recursive visit along a backedge must land on the original ID.
+            self.destinations.insert(id, id);
+        }
+        let fixed = retains_edges || self.analysis.claim_blocks.contains(&id);
         let terminator = match &block.terminator {
             IrTerminator::Jump(target) => IrTerminator::Jump(self.target(*target)?),
             IrTerminator::Branch { cond, then_block, else_block } => {
                 let then_block = self.target(*then_block)?;
                 let else_block = self.target(*else_block)?;
-                if !claim && then_block == else_block {
+                if !fixed && then_block == else_block {
                     IrTerminator::Jump(then_block)
                 } else {
                     IrTerminator::Branch { cond: cond.clone(), then_block, else_block }
@@ -309,14 +327,14 @@ impl Producer<'_, '_> {
             _ => return None,
         };
         let instructions = self.instructions.remove(&id).unwrap_or_default();
-        if (claim && targets(&terminator) != targets(&block.terminator))
+        if (fixed && targets(&terminator) != targets(&block.terminator))
             || (self.analysis.claim_checks.contains(&id) && instructions.len() != block.instructions.len())
         {
             return None;
         }
         let target = if instructions.is_empty()
-            && !claim
-            && !self.claim_successors.contains(&id)
+            && !fixed
+            && !self.fixed_successors.contains(&id)
             && !self.analysis.borrow_anchors.contains(&id)
             && let IrTerminator::Jump(target) = terminator
         {

@@ -27,6 +27,7 @@ struct Trace<'a, 'b> {
     blocks: HashSet<BlockId>,
     initializers: HashMap<BlockId, Vec<IrInstruction>>,
     preparation: HashSet<BlockId>,
+    retained_edges: HashSet<BlockId>,
 }
 
 pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
@@ -46,10 +47,12 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         blocks: HashSet::new(),
         initializers: HashMap::new(),
         preparation: HashSet::new(),
+        retained_edges: HashSet::new(),
     };
     let Choice { entry, alternatives } = trace.choice(root.block, root.value, false)?;
     let blocks = trace.blocks;
-    let mut evaluation = Evaluation::new(trace.initializers, analysis, sites)?;
+    let retained_edges = trace.retained_edges;
+    let mut evaluation = Evaluation::new(trace.initializers, analysis, sites, &retained_edges)?;
     let mut producer = (*analysis.blocks[&entry]).clone();
     let retains_borrows = evaluation.preserves_borrows(analysis, &blocks, &producer)?;
     let region = walk_back(analysis, heads.iter().map(|(head, _)| head.block), Some(entry));
@@ -102,7 +105,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         cases.push((predicate, value));
     }
 
-    let has_evaluation = retains_borrows || !evaluation.blocks.is_empty();
+    let has_evaluation = retains_borrows || !evaluation.blocks.is_empty() || !retained_edges.is_empty();
     let join_snapshots = captures.join_snapshots;
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
@@ -147,7 +150,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
             join.instructions.splice(..0, join_snapshots);
         }
         rewrite.replays_allocations |= evaluation.retains_collections || retains_borrows;
-        evaluation.install(analysis, &blocks, producer, root.block, &mut rewrite)?;
+        evaluation.install(analysis, &blocks, &retained_edges, producer, root.block, &mut rewrite)?;
     } else {
         if entry_routes_match {
             rewrite.remove_blocks.insert(root.block);
@@ -303,31 +306,50 @@ impl<'a> Trace<'a, '_> {
             return None;
         }
         let mut new_blocks = Vec::new();
-        while let Some(child) = pending.pop() {
-            let label = labels[&child];
-            for &id in self.analysis.predecessors(child) {
-                if id == join || labels.contains_key(&id) || self.blocks.contains(&id) {
-                    continue;
-                }
-                let block = self.analysis.blocks.get(&id)?;
-                if block.runtime_error.is_some()
-                    || self.analysis.lifecycle_blocks.contains(&id)
-                    || targets(&block.terminator)
+        let mut frontier = HashMap::new();
+        loop {
+            while let Some(child) = pending.pop() {
+                let label = labels[&child];
+                for &id in self.analysis.predecessors(child) {
+                    if labels.contains_key(&id) {
+                        continue;
+                    }
+                    let Some(block) = self.preparation_block(id, join) else { continue };
+                    if targets(&block.terminator)
                         .into_iter()
                         .flatten()
                         .any(|next| labels.get(&next) != Some(&label) && !standalone_failure(self.analysis, next))
-                {
-                    continue;
+                    {
+                        frontier.insert(id, label);
+                        continue;
+                    }
+                    if self.blocks.len() + new_blocks.len() >= products::MAX_DUPLICATED_STEPS {
+                        return None;
+                    }
+                    // Every successor leads to this constructor or a retained failure.
+                    labels.insert(id, label);
+                    frontier.remove(&id);
+                    new_blocks.push(id);
+                    pending.push(id);
                 }
-                if self.blocks.len() + new_blocks.len() >= products::MAX_DUPLICATED_STEPS {
-                    return None;
-                }
-                // Every successor either leads to the same constructor or
-                // terminates in a retained failure. The branch still runs
-                // in the original evaluation graph.
+            }
+            // A backedge can leave all members of a preparation cycle
+            // unlabelled. Prove a closed region before admitting them together.
+            let room = products::MAX_DUPLICATED_STEPS - self.blocks.len() - new_blocks.len();
+            let mut candidates = frontier.iter().map(|(&id, &label)| (id, label)).collect::<Vec<_>>();
+            candidates.sort_by_key(|&(id, _)| self.analysis.layout_order[&id]);
+            let Some((label, region)) = candidates
+                .into_iter()
+                .find_map(|(id, label)| self.preparation_region(id, label, join, &labels, room).map(|region| (label, region)))
+            else {
+                break;
+            };
+            for id in region {
                 labels.insert(id, label);
+                frontier.remove(&id);
                 new_blocks.push(id);
                 pending.push(id);
+                self.retained_edges.insert(id);
             }
         }
         let mut entries = HashMap::new();
@@ -351,6 +373,47 @@ impl<'a> Trace<'a, '_> {
             }
         }
         Some(entries)
+    }
+
+    fn preparation_block(&self, id: BlockId, join: BlockId) -> Option<&IrBlock> {
+        let block = *self.analysis.blocks.get(&id)?;
+        (id != join && !self.blocks.contains(&id) && !self.analysis.lifecycle_blocks.contains(&id) && block.runtime_error.is_none())
+            .then_some(block)
+    }
+
+    fn preparation_region(
+        &self,
+        start: BlockId,
+        label: BlockId,
+        join: BlockId,
+        labels: &HashMap<BlockId, BlockId>,
+        room: usize,
+    ) -> Option<Vec<BlockId>> {
+        let mut region = HashSet::new();
+        let mut exits = Vec::new();
+        let mut pending = vec![start];
+        while let Some(id) = pending.pop() {
+            if let Some(&destination) = labels.get(&id) {
+                (destination == label).then_some(())?;
+                exits.push(id);
+            } else if !standalone_failure(self.analysis, id) && region.insert(id) {
+                (region.len() <= room).then_some(())?;
+                let block = self.preparation_block(id, join)?;
+                pending.extend(targets(&block.terminator).into_iter().flatten());
+            }
+        }
+        // Every block must have a possible path to this constructor. Runtime
+        // control decides whether it exits, fails, or stays in the cycle.
+        let mut reaching_exit = Vec::new();
+        while let Some(id) = exits.pop() {
+            for &parent in self.analysis.predecessors(id) {
+                if region.remove(&parent) {
+                    reaching_exit.push(parent);
+                    exits.push(parent);
+                }
+            }
+        }
+        region.is_empty().then_some(reaching_exit)
     }
 
     fn add(&mut self, block: BlockId) -> bool {

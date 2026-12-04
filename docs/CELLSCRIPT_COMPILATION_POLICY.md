@@ -104,8 +104,11 @@ can also retain a collection initializer. Its operations keep their original
 blocks and owner slots, and any complete lexical loan keeps both of its
 positions within the retained prefix. Branches that prepare the same
 constructor can converge before construction. Each such region has one
-entry, and its paths reach that constructor or a retained terminal failure.
-The producer keeps the original branches and operations. An explicit
+entry. Its exits reach that constructor or a retained terminal failure.
+The analysis admits loop blocks together when each block can reach the same
+constructor and all outgoing edges stay in the region or lead to one of those
+exits. The producer keeps the original loop blocks and edges, including
+backedges. Each iteration runs its original checks and operations. An explicit
 `require` retains its condition, direct successor IDs, and failure
 binding. Its success block can lose dead constructor transport while
 keeping the same entry. Match replay uses the selected constructor and
@@ -449,6 +452,17 @@ uses 8,204 `.text` bytes and takes 13,719 cycles on the local alternate
 read, compared with 8,284 bytes and 13,756 cycles for hand-written code.
 The same claim binding is preserved when a successful `require` directly
 precedes the enum construction.
+
+A loop inside the borrowed initializer also erases all six constructors. The
+one-iteration path takes 13,858 CKB-VM cycles, down from 22,895, compared with
+13,916 for the hand-written version. The `.text` section is 7,712 bytes, down
+from 16,840, compared with 7,792 bytes for the hand-written version.
+The regressions cover zero, one, and multiple iterations, the bypass path,
+and a loop containing a `require` and two alternative reads. They check that
+the original control-flow edges, borrow positions, and claim binding are
+preserved, including the priority of division, bounds, and assertion failures.
+A loop with an empty body also remains active: the selected infinite path
+exhausts the VM cycle limit while paths that bypass the loop still terminate.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar
