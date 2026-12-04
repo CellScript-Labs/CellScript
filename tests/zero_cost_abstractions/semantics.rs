@@ -2826,59 +2826,136 @@ fn constructor_dispatch_shares_conditionally_evaluated_products() {
                      require base == final_base;",
         inputs,
     };
-    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
-    let fused = compile_case(&case, true, CompilerDiagnostics::default());
-    assert_eq!(enum_constructor_count(&ordinary), 6);
-    assert_eq!(enum_constructor_count(&fused), 0);
-    let original = observe(&ordinary, &case.inputs, "conditioned product storage");
-    let optimized = observe(&fused, &case.inputs, "conditioned product replay");
-    let direct = measure(&case, false, CompilerDiagnostics::default());
-    assert_eq!(optimized.exit_codes, original.exit_codes);
-    assert_eq!(optimized.exit_codes, direct.exit_codes);
-    println!(
-        "{} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
-        case.name, optimized.text_bytes, optimized.success_cycles, direct.text_bytes, direct.success_cycles
-    );
-    assert!(optimized.text_bytes <= direct.text_bytes, "{} > {}", optimized.text_bytes, direct.text_bytes);
-    assert!(
-        optimized.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, explicit)| actual <= explicit),
-        "{:?} > {:?}",
-        optimized.success_cycles,
-        direct.success_cycles
-    );
+    let check_product = |case: &Case<'_>| {
+        let ordinary = compile_case(case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+        let fused = compile_case(case, true, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&ordinary), 6);
+        assert_eq!(enum_constructor_count(&fused), 0);
+        let original = observe(&ordinary, &case.inputs, "conditioned product storage");
+        let optimized = observe(&fused, &case.inputs, "conditioned product replay");
+        let direct = measure(case, false, CompilerDiagnostics::default());
+        assert_eq!(optimized.exit_codes, original.exit_codes);
+        assert_eq!(optimized.exit_codes, direct.exit_codes);
+        println!(
+            "{} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+            case.name, optimized.text_bytes, optimized.success_cycles, direct.text_bytes, direct.success_cycles
+        );
+        assert!(optimized.text_bytes <= direct.text_bytes, "{} > {}", optimized.text_bytes, direct.text_bytes);
+        assert!(
+            optimized.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, explicit)| actual <= explicit),
+            "{:?} > {:?}",
+            optimized.success_cycles,
+            direct.success_cycles
+        );
+    };
+    check_product(&case);
 
     let checked = Case {
         name: "conditionally_evaluated_checked_initializer",
         parameters: &format!("{}, witness divisor: u128", case.parameters),
         inline: &case.inline.replace("let saved = base;", "let saved = if enabled && add { base / divisor } else { base };"),
         abstraction: &case.abstraction.replace("Mode::Add(base)", "Mode::Add(base / divisor)"),
-        inputs: [
-            (false, true, 42, 0, 0, 45, 0),
-            (true, true, 42, 2, 14, 45, 0),
-            (true, false, 42, 0, 0, 45, DIVISION),
-            (false, true, u128::MAX, 0, 0, 0, OVERFLOW),
-            (true, true, u128::MAX, 0, 0, 0, DIVISION),
-        ]
-        .into_iter()
-        .map(|(enabled, use_offset, value, divisor, expected, final_base, exit_code)| Input {
-            arguments: vec![
-                Arg::Bool(enabled),
-                Arg::Bool(true),
-                Arg::Bool(use_offset),
-                Arg::U128(value),
-                Arg::U128(3),
-                Arg::U128(expected),
-                Arg::U128(final_base),
-                Arg::U128(divisor),
-            ],
-            exit_code,
-        })
-        .collect(),
+        inputs: (0..8)
+            .map(|bits| {
+                let (enabled, add, use_offset) = (bits & 4 != 0, bits & 2 != 0, bits & 1 != 0);
+                let expected = if enabled && use_offset {
+                    if add {
+                        14
+                    } else {
+                        4
+                    }
+                } else {
+                    0
+                };
+                (enabled, add, use_offset, 42, if enabled && add { 2 } else { 0 }, expected, 45, 0)
+            })
+            .chain([
+                (true, true, false, 42, 0, 0, 45, DIVISION),
+                (false, true, true, u128::MAX, 0, 0, 0, OVERFLOW),
+                (true, true, true, u128::MAX, 0, 0, 0, DIVISION),
+            ])
+            .map(|(enabled, add, use_offset, value, divisor, expected, final_base, exit_code)| Input {
+                arguments: vec![
+                    Arg::Bool(enabled),
+                    Arg::Bool(add),
+                    Arg::Bool(use_offset),
+                    Arg::U128(value),
+                    Arg::U128(3),
+                    Arg::U128(expected),
+                    Arg::U128(final_base),
+                    Arg::U128(divisor),
+                ],
+                exit_code,
+            })
+            .collect(),
         ..case
     };
-    let direct = measure(&checked, false, CompilerDiagnostics::default());
-    let optimized = measure(&checked, true, CompilerDiagnostics::default());
-    assert_eq!(optimized.exit_codes, direct.exit_codes);
+    check_product(&checked);
+
+    let exclusive = Case {
+        name: "conditionally_evaluated_exclusive_initializers",
+        inline: &checked.inline.replace(
+            "if enabled && add { base / divisor } else { base }",
+            "if enabled { if add { base / divisor } else { base + step } } else { base }",
+        ),
+        abstraction: &checked.abstraction.replace("Mode::Xor(base)", "Mode::Xor(base + step)"),
+        inputs: checked.inputs[..8]
+            .iter()
+            .enumerate()
+            .map(|(bits, input)| {
+                let mut arguments = input.arguments.clone();
+                if bits == 5 {
+                    arguments[5] = Arg::U128(30);
+                }
+                Input { arguments, exit_code: input.exit_code }
+            })
+            .collect(),
+        ..checked
+    };
+    check_product(&exclusive);
+
+    let separate = Case {
+        name: "conditionally_evaluated_separate_initializers",
+        parameters: &format!("{}, witness second_divisor: u128", checked.parameters),
+        inline: &checked
+            .inline
+            .replace("let first =", "let offset = if enabled && use_offset { base / second_divisor } else { step }; let first =")
+            .replace("saved + step", "saved + offset")
+            .replace("saved ^ step", "saved ^ offset"),
+        abstraction: &checked.abstraction.replace("Offset::Use(step)", "Offset::Use(base / second_divisor)"),
+        inputs: [(4, 0, 0, 0), (5, 3, 28, 0), (7, 3, 56, 0), (7, 0, 0, DIVISION)]
+            .into_iter()
+            .map(|(bits, divisor, expected, exit_code)| {
+                let mut arguments = checked.inputs[bits].arguments.clone();
+                arguments[5] = Arg::U128(expected);
+                arguments.push(Arg::U128(divisor));
+                Input { arguments, exit_code }
+            })
+            .collect(),
+        ..checked
+    };
+    check_product(&separate);
+
+    let ordered = Case {
+        name: "conditionally_evaluated_initializer_error_order",
+        inline: &separate.inline.replace("base / second_divisor", "base + step"),
+        abstraction: &separate.abstraction.replace("base / second_divisor", "base + step"),
+        inputs: [(5, 42, 80, 0), (7, 42, 122, 0), (5, u128::MAX, 0, OVERFLOW), (7, u128::MAX, 0, DIVISION)]
+            .into_iter()
+            .map(|(bits, value, expected, exit_code)| {
+                let mut arguments = checked.inputs[bits].arguments.clone();
+                arguments[3] = Arg::U128(value);
+                arguments[5] = Arg::U128(expected);
+                if exit_code != 0 {
+                    arguments[7] = Arg::U128(0);
+                }
+                arguments.push(Arg::U128(0));
+                Input { arguments, exit_code }
+            })
+            .collect(),
+        ..separate
+    };
+    check_product(&ordered);
 }
 
 #[test]

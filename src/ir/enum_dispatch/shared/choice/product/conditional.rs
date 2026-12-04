@@ -1,10 +1,14 @@
-//! Replay conditionally evaluated products when their constructor regions
-//! contain only decisions and readable scalar captures.
+//! Replay conditionally evaluated products after retaining their ordered
+//! scalar initializers and captures.
 
 use super::*;
 
+mod evaluation;
+use evaluation::Evaluation;
+
 struct Alternative<'a> {
     tests: Vec<(IrOperand, bool)>,
+    evaluation: Vec<BlockId>,
     value: KnownEnum<'a>,
 }
 
@@ -19,6 +23,7 @@ struct Trace<'a, 'b> {
     ids: &'b mut FreshIds,
     discarded: &'b mut Discarded,
     blocks: HashSet<BlockId>,
+    initializers: HashMap<BlockId, Vec<IrInstruction>>,
 }
 
 pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
@@ -30,33 +35,26 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
     matches: ChoiceMatches<'a>,
 ) -> Option<Rewrite> {
     let ChoiceMatches { heads, group, aliases, mut discarded } = matches;
-    let mut trace = Trace { analysis, layouts, ids, discarded: &mut discarded, blocks: HashSet::new() };
+    let mut trace = Trace { analysis, layouts, ids, discarded: &mut discarded, blocks: HashSet::new(), initializers: HashMap::new() };
     let Choice { entry, alternatives } = trace.choice(root.block, root.value, false)?;
     let blocks = trace.blocks;
+    let mut evaluation = Evaluation::new(trace.initializers, analysis, sites)?;
     let mut producer = (*analysis.blocks[&entry]).clone();
     let region = walk_back(analysis, heads.iter().map(|(head, _)| head.block), Some(entry));
-    let mut snapshots = HashMap::new();
-    let mut dominated = HashMap::new();
+    let mut captures = EntryCaptures {
+        analysis,
+        sites,
+        entry: analysis.blocks[&entry],
+        region: &region,
+        snapshots: HashMap::new(),
+        dominated: HashMap::new(),
+    };
+    evaluation.prepare(&alternatives, &mut captures, &mut producer.instructions, ids)?;
+    let has_evaluation = !evaluation.blocks.is_empty();
     let mut conditions = Vec::new();
     let mut selectors = HashMap::new();
     let mut cases = Vec::new();
-    for Alternative { tests, value } in alternatives {
-        let mut capture_at_entry = |operand: &mut IrOperand| {
-            if let IrOperand::Var(var) = operand {
-                let writes = sites.writes.get(&var.id).map_or(&[][..], Vec::as_slice);
-                let before = Site { block: entry, index: analysis.blocks[&entry].instructions.len(), value: var };
-                // A reordered test can execute on a path which skipped the
-                // original test, so its input must be available at entry.
-                if !analysis.parameters.contains(&var.id)
-                    && !writes
-                        .iter()
-                        .any(|&(block, index)| precedes(analysis, Site { block, index, value: var }, before, &mut dominated))
-                {
-                    return None;
-                }
-            }
-            capture(operand, sites, &region, &mut snapshots, &mut producer.instructions, ids)
-        };
+    for Alternative { tests, value, evaluation: executed } in alternatives {
         let mut predicate = HashMap::new();
         let mut reachable = true;
         for (mut condition, selected) in tests {
@@ -64,7 +62,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
                 reachable &= value == selected;
                 continue;
             }
-            capture_at_entry(&mut condition)?;
+            captures.capture(&mut condition, &mut producer.instructions, ids)?;
             let id = *selectors.entry(condition.clone()).or_insert_with(|| {
                 let id = conditions.len();
                 conditions.push(condition);
@@ -78,8 +76,13 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         let value = value.map_leaves(
             &mut |field| match field {
                 Field::Scalar(operand) => {
-                    let mut operand = operand.clone();
-                    capture_at_entry(&mut operand)?;
+                    let operand = if let Some(slot) = evaluation.payload(operand, &executed)? {
+                        IrOperand::Var(slot.clone())
+                    } else {
+                        let mut operand = operand.clone();
+                        captures.capture(&mut operand, &mut producer.instructions, ids)?;
+                        operand
+                    };
                     Some(Field::Scalar(operand))
                 }
                 _ => None,
@@ -99,7 +102,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
             continue;
         }
         let from_join = binding.block == root.block && binding.block == head.block && binding.value.id == root.value.id;
-        if analysis.anchors_metadata(head.block) || !(from_join || precedes(analysis, binding, head, &mut dominated)) {
+        if analysis.anchors_metadata(head.block) || !(from_join || precedes(analysis, binding, head, &mut captures.dominated)) {
             return None;
         }
         let alternatives = cases.iter().enumerate().map(|(index, (_, value))| (index, value));
@@ -108,7 +111,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         let mut replay_head = (*analysis.blocks[&head.block]).clone();
         replay_head.instructions.truncate(head.index);
         let replay = Replay::predicates(&conditions, &predicates)?;
-        if head.block == root.block {
+        if head.block == root.block && !has_evaluation {
             entry_routes_match = true;
             changed.insert(head.block);
             let mut first = producer.clone();
@@ -123,16 +126,21 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
     if count < 2 || !discarded.confined_to_region(analysis) || !anchors.is_disjoint(&rewrite.remove_blocks) {
         return None;
     }
-    if rewrite.replacements.keys().any(|id| anchors.contains(id) && *id != entry) {
+    if rewrite.replacements.keys().any(|id| blocks.contains(id) && *id != entry) {
         return None;
     }
-    if entry_routes_match {
-        rewrite.remove_blocks.insert(root.block);
+    if has_evaluation {
+        evaluation.install(analysis, &blocks, producer, root.block, &mut rewrite)?;
     } else {
-        producer.terminator = IrTerminator::Jump(root.block);
-        rewrite.replacements.insert(entry, producer);
+        if entry_routes_match {
+            rewrite.remove_blocks.insert(root.block);
+        } else {
+            producer.terminator = IrTerminator::Jump(root.block);
+            rewrite.replacements.insert(entry, producer);
+        }
+        rewrite.remove_blocks.extend(blocks.into_iter().filter(|&id| id != entry));
     }
-    rewrite.remove_blocks.extend(blocks.into_iter().filter(|&id| id != entry));
+    rewrite.remove_locals.extend(evaluation.renamed);
     for &(copy, _) in group.iter().skip(1) {
         if !rewrite.remove_blocks.contains(&copy.block) {
             rewrite.replacements.entry(copy.block).or_insert_with(|| (*analysis.blocks[&copy.block]).clone());
@@ -144,6 +152,37 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
     fold_scalar_joins(analysis, &mut rewrite);
     rewrite.remove_locals.extend(discarded.writes.into_keys());
     Some(rewrite)
+}
+
+struct EntryCaptures<'a, 'b> {
+    analysis: &'b Analysis<'a>,
+    sites: &'b Sites<'a>,
+    entry: &'a IrBlock,
+    region: &'b HashSet<BlockId>,
+    snapshots: HashMap<usize, IrVar>,
+    dominated: HashMap<BlockId, HashSet<BlockId>>,
+}
+
+impl EntryCaptures<'_, '_> {
+    fn available(&mut self, operand: &IrOperand) -> bool {
+        let IrOperand::Var(var) = operand else { return true };
+        if self.analysis.parameters.contains(&var.id) {
+            return true;
+        }
+        let before = Site { block: self.entry.id, index: self.entry.instructions.len(), value: var };
+        self.sites.writes.get(&var.id).is_some_and(|writes| {
+            writes
+                .iter()
+                .any(|&(block, index)| precedes(self.analysis, Site { block, index, value: var }, before, &mut self.dominated))
+        })
+    }
+
+    fn capture(&mut self, operand: &mut IrOperand, instructions: &mut Vec<IrInstruction>, ids: &mut FreshIds) -> Option<()> {
+        // Replay can read this operand on a path which skipped its original
+        // test. It must already be initialized when constructor evaluation starts.
+        self.available(operand).then_some(())?;
+        capture(operand, self.sites, self.region, &mut self.snapshots, instructions, ids)
+    }
 }
 
 impl<'a> Trace<'a, '_> {
@@ -162,8 +201,10 @@ impl<'a> Trace<'a, '_> {
         let mut leaves = Vec::new();
         let mut has_inputs = false;
         for path in paths {
+            let mut evaluated = Vec::new();
             if !path.prefix.is_empty() {
-                return None;
+                self.initializers.insert(path.exit, path.prefix);
+                evaluated.push(path.exit);
             }
             let mut entry = path.exit;
             let mut fields = Vec::new();
@@ -175,7 +216,7 @@ impl<'a> Trace<'a, '_> {
                 has_inputs = true;
             }
             fields.reverse();
-            leaves.push((entry, path.value, fields));
+            leaves.push((entry, path.value, fields, evaluated));
         }
         if !nested && !has_inputs {
             return None;
@@ -196,27 +237,29 @@ impl<'a> Trace<'a, '_> {
         let rank = tree.blocks().enumerate().map(|(index, id)| (id, index)).collect::<HashMap<_, _>>();
         leaves.sort_by_key(|leaf| rank[&leaf.0]);
         let mut alternatives = Vec::new();
-        for (leaf, value, fields) in leaves {
+        for (leaf, value, fields, evaluated) in leaves {
             let tests = tree.leaf_tests(leaf, &conditions).map(|(test, selected)| (test.clone(), selected)).collect::<Vec<_>>();
-            let mut bound = vec![(tests.into_iter().rev().collect::<Vec<_>>(), HashMap::new())];
+            let mut bound = vec![(tests.into_iter().rev().collect::<Vec<_>>(), HashMap::new(), evaluated)];
             for (id, choices) in fields {
                 if alternatives.len() + bound.len().checked_mul(choices.len())? > products::MAX_DUPLICATED_STEPS {
                     return None;
                 }
                 let mut next = Vec::new();
-                for (prefix, fields) in bound {
+                for (prefix, fields, evaluated) in bound {
                     for child in &choices {
                         let mut tests = prefix.clone();
                         tests.extend(child.tests.iter().cloned());
                         let mut fields = fields.clone();
                         fields.insert(id, Rc::new(child.value.clone()));
-                        next.push((tests, fields));
+                        let mut evaluated = evaluated.clone();
+                        evaluated.extend(&child.evaluation);
+                        next.push((tests, fields, evaluated));
                     }
                 }
                 bound = next;
             }
-            for (tests, bindings) in bound {
-                alternatives.push(Alternative { tests, value: value.bind_inputs(&bindings)? });
+            for (tests, bindings, evaluation) in bound {
+                alternatives.push(Alternative { tests, evaluation, value: value.bind_inputs(&bindings)? });
             }
             if alternatives.len() > products::MAX_DUPLICATED_STEPS {
                 return None;

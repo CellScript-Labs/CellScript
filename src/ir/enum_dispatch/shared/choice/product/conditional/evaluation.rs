@@ -1,0 +1,236 @@
+//! Retain scalar initialization on the constructor's original control flow.
+
+use super::*;
+
+struct Capture {
+    definitions: Vec<(BlockId, usize)>,
+    fallback: IrOperand,
+    slot: IrVar,
+}
+
+pub(super) struct Evaluation {
+    pub(super) blocks: HashMap<BlockId, Vec<IrInstruction>>,
+    pub(super) renamed: HashSet<usize>,
+    captures: Vec<Capture>,
+}
+
+impl Evaluation {
+    pub(super) fn new(blocks: HashMap<BlockId, Vec<IrInstruction>>, analysis: &Analysis<'_>, sites: &Sites<'_>) -> Option<Self> {
+        for instruction in blocks.values().flatten() {
+            let (dest, _) = scalar_result(instruction)?;
+            if !scalar(&dest.ty)
+                || analysis.writes.get(&dest.id) != Some(&1)
+                || sites.address_taken.contains(&dest.id)
+                || analysis.parameters.contains(&dest.id)
+            {
+                // Captured selectors and entry operands must remain valid
+                // throughout this part of the producer.
+                return None;
+            }
+        }
+        Some(Self { blocks, renamed: HashSet::new(), captures: Vec::new() })
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        alternatives: &[Alternative<'_>],
+        entry: &mut EntryCaptures<'_, '_>,
+        prefix: &mut Vec<IrInstruction>,
+        ids: &mut FreshIds,
+    ) -> Option<()> {
+        if self.blocks.is_empty() {
+            return Some(());
+        }
+        let mut payloads = HashSet::new();
+        for alternative in alternatives {
+            alternative.value.map_leaves(
+                &mut |field| {
+                    if let Field::Scalar(IrOperand::Var(source)) = field {
+                        payloads.insert(source.id);
+                    }
+                    Some(field.clone())
+                },
+                &mut HashMap::new(),
+            )?;
+        }
+
+        let mut order = self.blocks.keys().copied().collect::<Vec<_>>();
+        order.sort_by_key(|id| entry.analysis.layout_order[id]);
+        for block in order {
+            let instructions = self.blocks.get_mut(&block)?;
+            let mut transport = Vec::new();
+            for instruction in instructions.iter() {
+                let (source, preferred) = scalar_result(instruction)?;
+                if !payloads.contains(&source.id) {
+                    continue;
+                }
+                // An inactive initializer leaves a defined slot. When it
+                // starts from a stable input, that input can also serve other
+                // alternatives that carry the original value.
+                let fallback = match preferred {
+                    Some(value) if value.ty() == source.ty && entry.analysis.scalar_payload(value) && entry.available(value) => {
+                        value.clone()
+                    }
+                    _ => IrOperand::Const(zero(&source.ty)?),
+                };
+                let slot = reserve(&mut self.captures, block, source, fallback, alternatives, prefix, ids)?;
+                transport.push(IrInstruction::Move { dest: slot, src: IrOperand::Var(source.clone()) });
+            }
+            for move_result in transport {
+                instructions.push(move_result);
+                forward_arm_result(entry.analysis, instructions, &mut self.renamed);
+            }
+        }
+        Some(())
+    }
+
+    pub(super) fn payload(&self, operand: &IrOperand, evaluated: &[BlockId]) -> Option<Option<&IrVar>> {
+        if let IrOperand::Var(source) = operand {
+            for capture in &self.captures {
+                if let Some(&(definition, _)) = capture.definitions.iter().find(|&&(_, id)| id == source.id) {
+                    return evaluated.contains(&definition).then_some(Some(&capture.slot));
+                }
+            }
+        }
+        Some(
+            self.captures
+                .iter()
+                .find(|capture| capture.fallback == *operand && !capture.was_written(evaluated))
+                .map(|capture| &capture.slot),
+        )
+    }
+
+    pub(super) fn install(
+        &mut self,
+        analysis: &Analysis<'_>,
+        traced: &HashSet<BlockId>,
+        entry: IrBlock,
+        join: BlockId,
+        rewrite: &mut Rewrite,
+    ) -> Option<()> {
+        let mut producer = Producer {
+            analysis,
+            traced,
+            join,
+            instructions: &mut self.blocks,
+            remaining: traced.len(),
+            destinations: HashMap::new(),
+            replacements: HashMap::new(),
+        };
+        producer.instructions.insert(entry.id, entry.instructions);
+        if producer.target(entry.id)? != entry.id {
+            return None;
+        }
+        for &id in traced {
+            if let Some(block) = producer.replacements.remove(&id) {
+                rewrite.replacements.insert(id, block);
+            } else {
+                rewrite.remove_blocks.insert(id);
+            }
+        }
+        Some(())
+    }
+}
+
+fn reserve(
+    captures: &mut Vec<Capture>,
+    block: BlockId,
+    source: &IrVar,
+    fallback: IrOperand,
+    alternatives: &[Alternative<'_>],
+    prefix: &mut Vec<IrInstruction>,
+    ids: &mut FreshIds,
+) -> Option<IrVar> {
+    // Exclusive definitions may use one slot. Definitions that can execute
+    // together keep distinct slots, even when they start with the same value.
+    if let Some(capture) = captures.iter_mut().find(|capture| {
+        capture.fallback == fallback
+            && capture.slot.ty == source.ty
+            && !alternatives.iter().any(|case| case.evaluation.contains(&block) && capture.was_written(&case.evaluation))
+    }) {
+        capture.definitions.push((block, source.id));
+        return Some(capture.slot.clone());
+    }
+
+    let slot = IrVar { id: ids.local()?, name: "enum_capture".to_owned(), ty: source.ty.clone() };
+    prefix.push(IrInstruction::Move { dest: slot.clone(), src: fallback.clone() });
+    captures.push(Capture { definitions: vec![(block, source.id)], fallback, slot: slot.clone() });
+    Some(slot)
+}
+
+impl Capture {
+    fn was_written(&self, evaluated: &[BlockId]) -> bool {
+        self.definitions.iter().any(|(block, _)| evaluated.contains(block))
+    }
+}
+
+fn scalar_result(instruction: &IrInstruction) -> Option<(&IrVar, Option<&IrOperand>)> {
+    match instruction {
+        IrInstruction::LoadConst { dest, .. } => Some((dest, None)),
+        IrInstruction::Binary { dest, left, .. } => Some((dest, Some(left))),
+        IrInstruction::Move { dest, src } | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, operand: src } => {
+            Some((dest, Some(src)))
+        }
+        _ => None,
+    }
+}
+
+fn zero(ty: &IrType) -> Option<IrConst> {
+    Some(match ty {
+        IrType::U8 => IrConst::U8(0),
+        IrType::U16 => IrConst::U16(0),
+        IrType::U32 => IrConst::U32(0),
+        IrType::U64 => IrConst::U64(0),
+        IrType::U128 => IrConst::U128(0),
+        IrType::Bool => IrConst::Bool(false),
+        _ => return None,
+    })
+}
+
+struct Producer<'a, 'b> {
+    analysis: &'b Analysis<'a>,
+    traced: &'b HashSet<BlockId>,
+    join: BlockId,
+    instructions: &'b mut HashMap<BlockId, Vec<IrInstruction>>,
+    remaining: usize,
+    destinations: HashMap<BlockId, BlockId>,
+    replacements: HashMap<BlockId, IrBlock>,
+}
+
+impl Producer<'_, '_> {
+    fn target(&mut self, id: BlockId) -> Option<BlockId> {
+        if id == self.join {
+            return Some(id);
+        }
+        if let Some(&target) = self.destinations.get(&id) {
+            return Some(target);
+        }
+        self.remaining = self.remaining.checked_sub(1)?;
+        self.traced.contains(&id).then_some(())?;
+        let block = self.analysis.blocks.get(&id)?;
+        let terminator = match &block.terminator {
+            IrTerminator::Jump(target) => IrTerminator::Jump(self.target(*target)?),
+            IrTerminator::Branch { cond, then_block, else_block } => {
+                let then_block = self.target(*then_block)?;
+                let else_block = self.target(*else_block)?;
+                if then_block == else_block {
+                    IrTerminator::Jump(then_block)
+                } else {
+                    IrTerminator::Branch { cond: cond.clone(), then_block, else_block }
+                }
+            }
+            _ => return None,
+        };
+        let instructions = self.instructions.remove(&id).unwrap_or_default();
+        let target = if instructions.is_empty()
+            && let IrTerminator::Jump(target) = terminator
+        {
+            target
+        } else {
+            self.replacements.insert(id, IrBlock { id, instructions, terminator, runtime_error: None });
+            id
+        };
+        self.destinations.insert(id, target);
+        Some(target)
+    }
+}

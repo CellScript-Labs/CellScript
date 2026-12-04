@@ -89,12 +89,14 @@ own evaluation order and scalar captures. The match can share equivalent
 decisions over those captures and skip a selector if it cannot affect the
 chosen arm. Several fields can reuse one captured Boolean and its decision.
 A write between the field captures preserves the separate values. An enclosing
-choice can bypass a product of independent field choices. When the constructor
-region contains only decisions and readable captures, the compiler records
+choice can bypass a product of independent field choices. The compiler records
 which tests constrain each alternative. Tests that the constructor would have
-skipped add no condition. The compiler only reorders tests whose operands it
-can read at entry, and shares payload snapshots and equivalent destinations.
-Checked initializers in a conditional product require their original paths.
+skipped add no condition. Replay only reorders tests whose operands it can read
+at entry. Checked scalar initializers that write fresh locals stay on their
+original edges and run in source order. When these locals feed the eliminated
+enum, initialized scalar slots make the results available at the matches.
+Mutually exclusive initializers can share a slot when they use the same
+fallback value. Initializers that can run together keep distinct slots.
 A later choice may keep an ordinary call that takes fixed
 values by value or through shared
 references. The call still runs once on the selected path, and a wide return
@@ -396,10 +398,12 @@ hand-written conditional. Across all eight Boolean inputs the fused artifact
 takes 5,699 to 5,941 CKB-VM cycles. The hand-written version takes 5,723 to
 5,999 cycles. The regression includes both limbs of the captured value, a
 write between matches, and assertion and overflow outcomes. A companion case
-checks that a division in the conditional initializer can fail before a later
-overflow and is skipped on the bypass. With this initializer, six constructors
-remain. The bypass and division inputs take 17,745 and 19,226 cycles, versus
-6,127 and 10,894 for the explicit scalar code.
+retains a conditional division and removes all six constructors. Its `.text`
+is 4,032 bytes, down from 11,872, and the hand-written version uses 4,144.
+The bypass and division inputs take 6,100 and 10,817 cycles, down from 17,745
+and 19,226. The hand-written version takes 6,127 and 10,894. Regressions
+cover all eight Boolean inputs, a division before a sibling overflow, and
+independent captures when two initializers run on the same path.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar
