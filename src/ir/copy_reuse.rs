@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
+use super::aggregate_storage::compact_replayed_locals;
 use super::branch_threading::reachable;
 use super::condition_fusion::{lifecycle_anchors, local_rewrite_anchors, BlockWorklist, ControlFlowGraph};
 use super::scalar_liveness::{live_before, live_exits, MAX_FACT_WORK, MAX_SOLVER_WORK};
@@ -43,12 +44,15 @@ pub(crate) fn coalesce_wide_results(module: &mut IrModule) {
             .chain(lifecycle_template_locals(body))
             .collect::<HashSet<_>>();
         let source_bindings = body.source_bindings.iter().map(|binding| binding.value.id).collect::<HashSet<_>>();
-        propagate_scalar_destinations(&mut body.blocks, &locals, &protected, |source, dest| {
+        let changed = propagate_scalar_destinations(&mut body.blocks, &locals, &protected, |source, dest| {
             source.ty == IrType::U128
                 && !source_bindings.contains(&source.id)
                 && !pinned.contains(&source.id)
                 && !pinned.contains(&dest.id)
         });
+        if changed {
+            compact_replayed_locals(body, params);
+        }
     }
 }
 
@@ -166,7 +170,7 @@ fn propagate_scalar_destinations(
     locals: &Locals,
     protected: &HashSet<BlockId>,
     eligible: impl Fn(&IrVar, &IrVar) -> bool,
-) {
+) -> bool {
     let mut uses = vec![[0usize; 2]; locals.vars.len()];
     for block in blocks.iter() {
         for instruction in &block.instructions {
@@ -185,6 +189,7 @@ fn propagate_scalar_destinations(
             uses[slot][0] += 1;
         }
     }
+    let mut changed = false;
     for block in blocks.iter_mut().filter(|block| !protected.contains(&block.id) && block.runtime_error.is_none()) {
         let mut removed = Vec::new();
         for index in 1..block.instructions.len() {
@@ -209,6 +214,7 @@ fn propagate_scalar_destinations(
             }
         }
         if !removed.is_empty() {
+            changed = true;
             let mut removed = removed.into_iter().peekable();
             let mut index = 0;
             block.instructions.retain(|_| {
@@ -218,6 +224,7 @@ fn propagate_scalar_destinations(
             });
         }
     }
+    changed
 }
 
 fn reaching_values(blocks: &[IrBlock], edges: &[[Option<usize>; 2]], locals: &Locals, initial: Values) -> Option<Vec<Option<Values>>> {
