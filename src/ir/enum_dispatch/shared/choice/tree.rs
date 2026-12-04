@@ -81,6 +81,33 @@ impl<'a> Tree<'a> {
         })
     }
 
+    pub(super) fn leaf_tests<'s>(
+        &'s self,
+        leaf: BlockId,
+        conditions: &'s HashMap<BlockId, IrOperand>,
+    ) -> impl Iterator<Item = (&'s IrOperand, bool)> + 's {
+        std::iter::successors(Some(leaf), |id| self.parents.get(id).copied()).filter_map(|child| {
+            let parent = self.parents.get(&child)?;
+            let Node::Branch { children, .. } = &self.nodes[parent] else { unreachable!("a parent branches") };
+            Some((&conditions[parent], child == children[0]))
+        })
+    }
+
+    pub(super) fn reduce<T: Copy>(
+        &self,
+        mut leaves: HashMap<BlockId, T>,
+        conditions: &HashMap<BlockId, IrOperand>,
+        mut combine: impl FnMut(&IrOperand, [T; 2]) -> T,
+    ) -> T {
+        for &node in self.preorder.iter().rev() {
+            if let Node::Branch { children, .. } = &self.nodes[&node] {
+                let value = combine(&conditions[&node], children.map(|id| leaves[&id]));
+                leaves.insert(node, value);
+            }
+        }
+        leaves[&self.entry]
+    }
+
     pub(super) fn replay(
         &self,
         mut head: IrBlock,

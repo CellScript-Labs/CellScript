@@ -176,6 +176,16 @@ fn precedes(analysis: &Analysis<'_>, before: Site<'_>, after: Site<'_>, dominate
     true
 }
 
+struct WrappedPack<'a> {
+    pack: Site<'a>,
+    value: KnownEnum<'a>,
+    prefix: Vec<IrInstruction>,
+    group: Vec<(Site<'a>, Option<Site<'a>>)>,
+    heads: Vec<(Site<'a>, Site<'a>)>,
+    aliases: HashSet<usize>,
+    discarded: Discarded,
+}
+
 fn plan_group<'a>(
     analysis: &Analysis<'a>,
     layouts: &'a HashMap<String, IrEnumLayout>,
@@ -234,7 +244,8 @@ fn plan_group<'a>(
         &mut discarded,
     )?;
     if !value.collect_inputs().is_empty() {
-        return None;
+        let wrapper = WrappedPack { pack, value, prefix, group, heads, aliases, discarded };
+        return choice::product::plan(wrapper, analysis, layouts, ids, sites);
     }
     let mut plan = Rewrite::default();
     let mut changed = HashSet::new();

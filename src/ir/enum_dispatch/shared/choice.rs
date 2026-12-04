@@ -2,6 +2,7 @@
 
 use super::*;
 
+pub(super) mod product;
 mod tree;
 use tree::Tree;
 
@@ -74,7 +75,8 @@ pub(super) fn plan<'a>(
         if analysis.anchors_metadata(head.block) || !available(binding, head) {
             return None;
         }
-        let (mut route, destinations) = route_match(analysis, layouts, head, &paths, &anchors, &mut discarded)?;
+        let alternatives = paths.iter().map(|path| (path.exit, &path.value));
+        let (mut route, destinations) = route_match(analysis, layouts, head, alternatives, &anchors, &mut discarded)?;
         let block = analysis.blocks[&head.block];
         let prefix = &block.instructions[..head.index];
         if head.block == root.block
@@ -264,14 +266,17 @@ fn promote_payloads(
     Some(())
 }
 
-fn route_match<'a>(
+fn route_match<'a, 'v, K: Copy + Eq + std::hash::Hash>(
     analysis: &Analysis<'a>,
     layouts: &HashMap<String, IrEnumLayout>,
     site: Site<'a>,
-    paths: &[ConstructorPath<'a>],
+    alternatives: impl IntoIterator<Item = (K, &'v KnownEnum<'a>)>,
     anchors: &HashSet<BlockId>,
     discarded: &mut Discarded,
-) -> Option<(Rewrite, HashMap<BlockId, BlockId>)> {
+) -> Option<(Rewrite, HashMap<K, BlockId>)>
+where
+    'a: 'v,
+{
     let head = analysis.blocks[&site.block];
     let dispatch =
         Dispatch { head, checks: &head.instructions[site.index..], root: site.value, retains_head: true, allow_unselected: true };
@@ -280,8 +285,8 @@ fn route_match<'a>(
     let mut ordered = Vec::new();
     let mut projections = HashMap::new();
     let mut selected = Vec::new();
-    for path in paths {
-        let arm = selected_arm(&arms, site.value, &path.value, layouts)?;
+    for (key, value) in alternatives {
+        let arm = selected_arm(&arms, site.value, value, layouts)?;
         if anchors.contains(&arm) {
             return None;
         }
@@ -289,7 +294,7 @@ fn route_match<'a>(
         if original.runtime_error.is_some() {
             return None;
         }
-        let fields = projected_payloads(original, site.value, &path.value, layouts)?;
+        let fields = projected_payloads(original, site.value, value, layouts)?;
         match projections.entry(arm) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 ordered.push(arm);
@@ -299,7 +304,7 @@ fn route_match<'a>(
             std::collections::hash_map::Entry::Occupied(entry) if *entry.get() != fields => return None,
             _ => {}
         }
-        selected.push((path.exit, arm));
+        selected.push((key, arm));
     }
     let unused = arms.iter().map(|arm| arm.body).filter(|arm| !projections.contains_key(arm));
     discard_unselected_arms(analysis, unused, anchors, &mut rewrite.remove_blocks, discarded)?;
@@ -362,6 +367,9 @@ fn install_choice(
         let continuation = rewrite.replacements.remove(&join.id).unwrap_or_else(|| join.clone());
         producer.instructions.extend(continuation.instructions);
         producer.terminator = continuation.terminator;
+        if let Some(insertions) = rewrite.insertions.remove(&join.id) {
+            rewrite.insertions.entry(producer.id).or_default().extend(insertions);
+        }
         rewrite.remove_blocks.extend(tree.blocks().filter(|&id| id != producer.id));
         rewrite.remove_blocks.insert(join.id);
         rewrite.replacements.insert(producer.id, producer);

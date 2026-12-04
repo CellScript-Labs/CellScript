@@ -2628,6 +2628,233 @@ fn constructor_dispatch_shares_a_runtime_choice_and_captured_payload_across_matc
 }
 
 #[test]
+fn constructor_dispatch_reuses_independent_field_choices_across_matches() {
+    let case = Case {
+        name: "independent_field_choices_across_matches",
+        declarations: "private enum Mode { Add(u128), Xor(u128), }
+                       private enum Offset { Use(u128), Keep(u128), }
+                       private enum Plan { Pair(Mode, Offset), }",
+        parameters: "witness add: bool, witness use_offset: bool, witness value: u128, witness step: u128,
+                     witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = value;
+                 let saved = base;
+                 let first = if use_offset { if add { saved + step } else { saved ^ step } } else { saved };
+                 base = value + step;
+                 let second = if use_offset { if add { saved ^ step } else { saved + step } } else { saved };
+                 require (first ^ second) == expected;
+                 require base == final_base;",
+        abstraction: "let mut base = value;
+                      let plan = Plan::Pair(
+                          if add { Mode::Add(base) } else { Mode::Xor(base) },
+                          if use_offset { Offset::Use(step) } else { Offset::Keep(step) },
+                      );
+                      let first = match plan {
+                          Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                          Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                          Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                          Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                      };
+                      base = value + step;
+                      let alias = plan;
+                      let second = match alias {
+                          Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                          Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                          Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                          Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                      };
+                      require (first ^ second) == expected;
+                      require base == final_base;",
+        inputs: [
+            (false, false, 42, 3, 0, 45, 0),
+            (false, true, 42, 3, 4, 45, 0),
+            (true, false, 42, 3, 0, 45, 0),
+            (true, true, 42, 3, 4, 45, 0),
+            (false, true, u128::MAX, 1, 0, 0, OVERFLOW),
+            (true, true, u128::MAX, 1, 0, 0, OVERFLOW),
+            (false, false, 42, 3, 0, 46, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(add, use_offset, value, step, expected, base, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(add),
+                Arg::Bool(use_offset),
+                Arg::U128(value),
+                Arg::U128(step),
+                Arg::U128(expected),
+                Arg::U128(base),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 5);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized independent choices");
+    let after = observe(&fused, &case.inputs, "shared independent choices");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert!(after.text_bytes <= direct.text_bytes, "{} > {}", after.text_bytes, direct.text_bytes);
+    assert!(
+        after.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, reference)| actual <= reference),
+        "{:?} > {:?}",
+        after.success_cycles,
+        direct.success_cycles
+    );
+}
+
+#[test]
+fn constructor_dispatch_correlates_only_the_same_captured_selector() {
+    let abstracted = "let mut mode = add;
+                      let choice = if mode { Mode::Add(value) } else { Mode::Xor(value) };
+                      SELECTOR_WRITE
+                      let offset = if mode { Offset::Use(step) } else { Offset::Keep(step) };
+                      let pack = Plan::Pair(choice, offset);
+                      let first = match pack {
+                          Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                          Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                          Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                          Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                      };
+                      let second = match pack {
+                          Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                          Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                          Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                          Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                      };
+                      require (first ^ second) == expected;";
+    for reassigned in [false, true] {
+        let source = abstracted.replace("SELECTOR_WRITE", if reassigned { "mode = !add;" } else { "" });
+        let case = Case {
+            name: "shared_captured_selector",
+            declarations: "private enum Mode { Add(u128), Xor(u128), }
+                           private enum Offset { Use(u128), Keep(u128), }
+                           private enum Plan { Pair(Mode, Offset), }",
+            parameters: "witness add: bool, witness value: u128, witness step: u128, witness expected: u128",
+            helper: "",
+            inline: if reassigned {
+                "let first = if add { value } else { value ^ step };
+                 let second = if add { value } else { value + step };
+                 require (first ^ second) == expected;"
+            } else {
+                "let first = if add { value + step } else { value };
+                 let second = if add { value ^ step } else { value };
+                 require (first ^ second) == expected;"
+            },
+            abstraction: &source,
+            inputs: [false, true]
+                .into_iter()
+                .map(|add| Input {
+                    arguments: vec![Arg::Bool(add), Arg::U128(42), Arg::U128(3), Arg::U128(if add != reassigned { 4 } else { 0 })],
+                    exit_code: 0,
+                })
+                .collect(),
+        };
+        let fused = compile_case(&case, true, CompilerDiagnostics::default());
+        let after = observe(&fused, &case.inputs, "multiple fields using a captured selector");
+        let direct = measure(&case, false, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&fused), 0);
+        assert_eq!(after.exit_codes, direct.exit_codes);
+        if !reassigned {
+            assert!(after.text_bytes <= direct.text_bytes, "{} > {}", after.text_bytes, direct.text_bytes);
+            assert!(
+                after.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, reference)| actual <= reference),
+                "{:?} > {:?}",
+                after.success_cycles,
+                direct.success_cycles
+            );
+        }
+    }
+}
+
+#[test]
+fn constructor_dispatch_preserves_independent_field_initializers_and_selector_writes() {
+    let case = Case {
+        name: "independent_field_initializers_across_matches",
+        declarations: "private enum Mode { Add(u128), Xor(u128), }
+                       private enum Offset { Use(u128), Keep(u128), }
+                       private enum Plan { Pair(Mode, Offset), }",
+        parameters: "witness add: bool, witness use_offset: bool, witness value: u128,
+                     witness first_divisor: u128, witness second_divisor: u128, witness expected: u128",
+        helper: "",
+        inline: "let mut mode = add;
+                 let mut base = value;
+                 let saved_mode = mode;
+                 let saved = if saved_mode { base / first_divisor } else { base };
+                 base = base + 1;
+                 let offset = if use_offset { base / second_divisor } else { 0 as u128 };
+                 let first = if use_offset { if saved_mode { saved + offset } else { saved ^ offset } } else { saved };
+                 mode = !add;
+                 let second = if use_offset { if saved_mode { saved ^ offset } else { saved + offset } } else { saved };
+                 require (first ^ second) == expected;
+                 require mode != add;",
+        abstraction: "let mut mode = add;
+                      let mut base = value;
+                      let chosen = if mode { Mode::Add(base / first_divisor) } else { Mode::Xor(base) };
+                      base = base + 1;
+                      let offset = if use_offset { Offset::Use(base / second_divisor) } else { Offset::Keep(0) };
+                      let plan = Plan::Pair(chosen, offset);
+                      let first = match plan {
+                          Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                          Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                          Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                          Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                      };
+                      mode = !add;
+                      let second = match plan {
+                          Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                          Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                          Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                          Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                      };
+                      require (first ^ second) == expected;
+                      require mode != add;",
+        inputs: [
+            (true, true, 42, 2, 14, 14, 0),
+            (false, true, 42, 0, 14, 4, 0),
+            (true, false, 42, 2, 0, 0, 0),
+            (false, false, 42, 0, 0, 0, 0),
+            (true, true, u128::MAX, 0, 0, 0, DIVISION),
+            (false, true, u128::MAX, 0, 0, 0, OVERFLOW),
+            (true, true, 42, 2, 0, 0, DIVISION),
+            (true, true, 42, 2, 14, 15, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(add, use_offset, value, first_divisor, second_divisor, expected, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(add),
+                Arg::Bool(use_offset),
+                Arg::U128(value),
+                Arg::U128(first_divisor),
+                Arg::U128(second_divisor),
+                Arg::U128(expected),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 5);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized independent initializers");
+    let after = observe(&fused, &case.inputs, "shared independent initializers");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert!(after.text_bytes <= direct.text_bytes, "{} > {}", after.text_bytes, direct.text_bytes);
+    assert!(
+        after.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, reference)| actual <= reference),
+        "{:?} > {:?}",
+        after.success_cycles,
+        direct.success_cycles
+    );
+}
+
+#[test]
 fn constructor_dispatch_shares_a_nested_runtime_choice_across_matches() {
     let case = Case {
         name: "nested_runtime_choice_across_matches",

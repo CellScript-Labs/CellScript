@@ -18,7 +18,7 @@ use allocations::ScopedOwners;
 
 // Each remaining choice can multiply the number of paths. Limit additional
 // instructions and terminators before copying a region.
-const MAX_DUPLICATED_STEPS: usize = 128;
+pub(super) const MAX_DUPLICATED_STEPS: usize = 128;
 
 struct CallSignature {
     params: Vec<IrType>,
