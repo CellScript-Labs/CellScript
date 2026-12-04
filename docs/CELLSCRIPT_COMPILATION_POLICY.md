@@ -115,12 +115,19 @@ The compiler can sum amounts with equal repetition counts before scaling
 them, then apply the total in one checked adjustment. It rewrites the run
 when this eliminates at least two checked operations. Each partial sum,
 product, and final adjustment keeps the original overflow or underflow exit
-code. A helper containing only a checked `u128` addition, subtraction or
-multiplication can lower directly at each call site when every operand is
-a literal, an already materialized local or a fixed read-only witness
-parameter validated by the entry codec. This preserves individual checks
-when the amounts do not repeat. The native artifact cache uses generation
-v265 with this lowering.
+code. A helper containing only a checked `u128` addition, subtraction,
+multiplication, division or remainder can lower directly at each call
+site when every operand is a literal, an already materialized local or
+a fixed read-only witness parameter validated by the entry codec. This
+preserves individual checks when the operands do not repeat.
+
+With three or more wide quotient or remainder sites in an artifact,
+hand-written operators and inlined helpers share one register-only
+restoring division routine. The caller checks its status before storing
+either result. A zero divisor terminates with the ordinary numeric error.
+The standalone checker verifies the complete shared routine and every
+incoming status check. The native artifact cache uses generation v266 with
+this lowering.
 
 ### CKB-VM measurements
 
@@ -197,6 +204,8 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 calls to add independent aligned witness `u128` values | 3,672 | 11,851 and 11,851 |
 | 24 calls to add independent unaligned witness `u128` values | 8,880 | 15,357 and 15,357 |
 | 24 calls to multiply by independent aligned witness `u128` values | 4,632 | 13,087 and 13,075 |
+| 24 calls to divide by independent aligned witness `u128` values | 3,404 | 122,595, 92,404, and 92,089 |
+| 24 calls to take remainders by independent unaligned witness `u128` values | 8,996 | 121,075, 96,174, and 95,859 |
 | Checked subtraction with both literal limbs above `i64::MAX` | 1,160 | 3,987 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |

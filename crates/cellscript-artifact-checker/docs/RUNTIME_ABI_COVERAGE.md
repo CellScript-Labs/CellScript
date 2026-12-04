@@ -1,10 +1,10 @@
 # Runtime ABI evidence coverage
 
-Status: current coverage inventory, 2026-11-03. This inventories assurance;
+Status: current coverage inventory, 2026-12-04. This inventories assurance;
 it does not claim complete runtime-body verification or source equivalence.
 
 The [closed registry](../src/runtime_contract.rs)
-contains 219 helper contracts across 12 return conventions, including eight
+contains 220 helper contracts across 12 return conventions, including eight
 inline contracts. Counts below include inline and deferred/failing contracts.
 They count descriptions, not independent proofs. The checker test
 `runtime_abi_coverage_inventory_matches_documented_counts` binds these counts to
@@ -22,7 +22,7 @@ the actual registry and requires an explicit row for every convention.
 | `NoReturn` | 9 | No successful return | Abort sink and deferred-error paths are checked; six deferred symbols abort with 66/86/87, two inline collection guards with 24. Shared availability descriptions alone do not prove their bodies. |
 | `Void` | 6 | No result-register value promised | Compression has a pinned dependency shape; ZK/BIP transport has separate request/lifecycle checks. No general semantic proof follows for all six. |
 | `StatusA0ValueA1` | 1 | a0 status, a1 child id | `__ckb_spawn_with_fd1` independently decodes the complete finite body, disjoint private syscall buffers and every incoming status guard. Child identity, subsequent caller storage and child behavior require their separate contracts. |
-| `StatusA0ValuesA1A2` | 1 | a0 status, a1/a2 descriptors | PIPE independently decodes helper, every incoming guard and source tuple storage. Its admitted storage-prefix forms are finite; unknown forms reject with V2420. |
+| `StatusA0ValuesA1A2` | 2 | a0 status, a1/a2 result | PIPE independently checks its helper, incoming guards and tuple storage. The wide divider has a pinned register-only body and checked incoming numeric-failure guards. |
 | `ValuesA0ToA3StatusA4` | 1 | Offset/length/index/source in a0..a3, status a4 | Bounded witness resolver has a complete finite recognizer and caller binding; it does not authorize arbitrary witness ABI shapes. |
 
 ## Where the evidence lives
@@ -53,6 +53,13 @@ the actual registry and requires an explicit row for every convention.
   branch-target substitution, full-width tuple storage and private-frame overlap.
 - [Witness resolver](../src/nested_machine/witness_resolver.rs):
   complete helper shape and source/offset/range transport.
+- [Wide divider](../src/checker/wide_arithmetic.rs):
+  a0/a1 carry the dividend, a2/a3 the divisor and a4 selects remainder.
+  The leaf owns no memory and calls no other routines. Each caller branches
+  on a0 and terminates with numeric error 20 on failure. The low and high
+  result limbs return in a1/a2. The [machine mutations](../../../tests/artifact_checker/wide_division.rs)
+  and [CKB-VM oracle](../../../tests/zero_cost_abstractions/semantics.rs)
+  cover the pinned loop, incoming status check, both result modes and zero divisors.
 - [Single-fd SPAWN](../src/spawn_machine.rs) and
   [rebound mutations](../../../tests/artifact_checker/spawn.rs): complete
   helper frame, full-width child-id output, terminated inherited-fd list,
@@ -127,6 +134,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__cellscript_require_min_size` | `ReturnedStatusA0` | standalone |
 | `__cellscript_sha256_compress` | `BufferStatusA0` | standalone |
 | `__cellscript_sha256_fixed` | `BufferStatusA0` | standalone |
+| `__cellscript_u128_div_rem` | `StatusA0ValuesA1A2` | standalone |
 | `__cellscript_witness_bounded_resolve` | `ValuesA0ToA3StatusA4` | standalone |
 | `__ckb_block_number_to_u64` | `ScalarValue` | standalone |
 | `__ckb_cell_capacity` | `ScalarStatusA1` | standalone |

@@ -64,7 +64,7 @@ impl CheckedKernel {
         let [IrInstruction::Binary { dest, op, left, right }] = block.instructions.as_slice() else { return None };
         let IrTerminator::Return(Some(IrOperand::Var(result))) = &block.terminator else { return None };
         if block.runtime_error.is_some()
-            || !matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+            || !checked_operator(*op)
             || dest.ty != IrType::U128
             || result.id != dest.id
             || function.return_type != Some(IrType::U128)
@@ -148,10 +148,14 @@ fn step<'a>(instruction: &'a IrInstruction, kernels: &HashMap<String, CheckedKer
         }
         _ => return None,
     };
-    if dest.ty != IrType::U128 || !matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
+    if dest.ty != IrType::U128 || !checked_operator(op) {
         return None;
     }
     Some(Step { op, left, right, dest, helper })
+}
+
+fn checked_operator(op: BinaryOp) -> bool {
+    matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod)
 }
 
 #[derive(Default)]

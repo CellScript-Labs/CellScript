@@ -1854,12 +1854,18 @@ impl CodeGenerator {
         true
     }
 
-    pub(super) fn emit_u128_binary_operand_limbs(&mut self, left: &IrOperand, right: &IrOperand, context: &str) -> bool {
-        let right_preserves_left = self.expected_u128_source(right).is_some_and(|source| {
+    /// These sources need no address validation and use only the explicitly
+    /// selected output registers and temporary registers.
+    pub(super) fn u128_operand_has_direct_load(&self, operand: &IrOperand) -> bool {
+        self.expected_u128_source(operand).is_some_and(|source| {
             matches!(source, ExpectedFixedByteSource::Const(_))
                 || self.aligned_u128_slot(&source).is_some()
                 || self.aligned_entry_witness_u128(&source).is_some()
-        });
+        })
+    }
+
+    pub(super) fn emit_u128_binary_operand_limbs(&mut self, left: &IrOperand, right: &IrOperand, context: &str) -> bool {
+        let right_preserves_left = self.u128_operand_has_direct_load(right);
         if !right_preserves_left && matches!(left, IrOperand::Const(value) if Self::const_as_u128(value).is_some()) {
             // Resolve the possibly checked address before loading the
             // immediate. The literal has no validation or runtime reads.

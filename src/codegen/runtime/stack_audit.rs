@@ -31,6 +31,7 @@ fn runtime_inventory(diagnostics: crate::CompilerDiagnostics) -> (Vec<String>, M
     generator.emit("ret");
     generator.generate_runtime_support(&ir);
     generator.emit_runtime_cell_membership();
+    generator.emit_runtime_u128_div_rem();
     generator.emit_runtime_helpers(&names);
     for (name, field) in [
         ("__env_current_timepoint", 1),

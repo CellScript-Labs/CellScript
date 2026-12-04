@@ -596,6 +596,7 @@ impl RuntimeHelper {
             },
             H::CellscriptCurrentScriptRoleAt
             | H::CellscriptRequireCellMembership
+            | H::CellscriptU128DivRem
             | H::CellscriptBlake2bSegments
             | H::CellscriptBlake2bTransactionSpan
             | H::CellscriptBlake2bPrefixedTransactionSpan => return RuntimeEffectContract::MachineOnly(self),

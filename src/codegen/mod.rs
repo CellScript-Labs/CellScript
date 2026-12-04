@@ -815,6 +815,7 @@ pub struct CodeGenerator {
     owned_u128_locals: HashSet<usize>,
     /// Validated aligned u128 parameters supplied by the generated entry codecs.
     aligned_witness_u128_params: HashMap<String, HashSet<usize>>,
+    share_u128_division: bool,
     /// Deduplicated immutable byte constants emitted into .rodata.
     const_data_labels: HashMap<Vec<u8>, String>,
     const_data_entries: Vec<(String, Vec<u8>)>,
@@ -1036,6 +1037,7 @@ impl CodeGenerator {
             u128_value_offsets: HashMap::new(),
             owned_u128_locals: HashSet::new(),
             aligned_witness_u128_params: HashMap::new(),
+            share_u128_division: false,
             const_data_labels: HashMap::new(),
             const_data_entries: Vec::new(),
             pure_const_returns: HashMap::new(),
@@ -1145,6 +1147,7 @@ impl CodeGenerator {
             .chain(ir.external_callable_abis.iter().map(|abi| abi.name.as_str()))
             .collect::<BTreeSet<_>>();
         let mut ordinary_callees = HashSet::new();
+        let mut wide_divisions = 0;
         for body in ir.items.iter().filter_map(|item| match item {
             IrItem::Action(action) => Some(&action.body),
             IrItem::Function(function) => Some(&function.body),
@@ -1152,6 +1155,10 @@ impl CodeGenerator {
             _ => None,
         }) {
             for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
+                if matches!(instruction, IrInstruction::Binary { dest, op: BinaryOp::Div | BinaryOp::Mod, .. } if dest.ty == IrType::U128)
+                {
+                    wide_divisions += 1;
+                }
                 if let IrInstruction::Call { func: IrCallTarget::Function(func), .. } = instruction {
                     if !local.contains(func.as_str()) {
                         return Err(CompileError::without_span(format!(
@@ -1170,6 +1177,9 @@ impl CodeGenerator {
             }
         }
         let has_entrypoint = ir.items.iter().any(|item| matches!(item, IrItem::Action(_) | IrItem::Lock(_)));
+        // A shared restoring loop saves space once enough emitted sites use
+        // it to amortize argument setup and the one routine body.
+        self.share_u128_division = has_entrypoint && wide_divisions >= 3;
         self.enum_fixed_sizes = ir.enum_fixed_sizes.clone();
         self.enum_layouts = ir.enum_layouts.clone();
         self.pure_const_returns = collect_pure_const_returns(ir);
@@ -1281,6 +1291,9 @@ impl CodeGenerator {
         // source function's cold handlers or epilogue.
         self.current_function = None;
         self.generate_runtime_support(ir);
+        if self.share_u128_division {
+            self.emit_runtime_u128_div_rem();
+        }
         self.emit_process_failure_helper();
         self.emit_const_data_pool();
 

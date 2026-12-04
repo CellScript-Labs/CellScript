@@ -1129,6 +1129,76 @@ fn wide_witness_multiplication_helpers_match_independent_checked_products() {
 }
 
 #[test]
+fn shared_wide_division_and_remainder_preserve_checked_witness_calls() {
+    const STEPS: usize = 24;
+    for (name, op, prefix, checked) in [
+        ("independent_witness_wide_quotients", "/", None, u128::checked_div as fn(u128, u128) -> Option<u128>),
+        ("independent_unaligned_witness_wide_remainders", "%", Some(Arg::U8(7)), u128::checked_rem),
+    ] {
+        let mut parameters = if prefix.is_some() { "witness prefix: u8, ".to_string() } else { String::new() };
+        parameters.push_str("witness value: u128, witness expected: u128");
+        let mut inline = String::new();
+        let mut abstraction = String::new();
+        let mut value = "value".to_string();
+        for index in 1..=STEPS {
+            write!(parameters, ", witness divisor{index}: u128").unwrap();
+            let next = format!("n{index}");
+            writeln!(inline, "let {next} = {value} {op} divisor{index};").unwrap();
+            writeln!(abstraction, "let {next} = calculate({value}, divisor{index});").unwrap();
+            value = next;
+        }
+        writeln!(inline, "require {value} == expected;").unwrap();
+        writeln!(abstraction, "require {value} == expected;").unwrap();
+        let helper = format!("private fn calculate(value: u128, divisor: u128) -> u128 {{ value {op} divisor }}");
+        let low = (1..=STEPS as u128).collect::<Vec<_>>();
+        let high = (0..STEPS as u128).map(|index| (1 << 93) + 2 * (STEPS as u128 - index) + 1).collect::<Vec<_>>();
+        let mut zero_first = low.clone();
+        zero_first[0] = 0;
+        let mut zero_last = high.clone();
+        zero_last[STEPS - 1] = 0;
+        let inputs = [
+            (u128::MAX, &low, false),
+            (u128::MAX, &high, false),
+            (0, &high, false),
+            (u128::MAX, &low, true),
+            (u128::MAX, &zero_first, false),
+            (0, &zero_last, false),
+        ];
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: &parameters,
+            helper: &helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: inputs
+                .into_iter()
+                .map(|(value, divisors, wrong)| {
+                    let (expected, exit_code) = match divisors.iter().copied().try_fold(value, checked) {
+                        Some(expected) if wrong => (expected ^ 1, ASSERTION),
+                        Some(expected) => (expected, 0),
+                        None => (0, DIVISION),
+                    };
+                    Input {
+                        arguments: prefix
+                            .iter()
+                            .cloned()
+                            .chain([value, expected].into_iter().chain(divisors.iter().copied()).map(Arg::U128))
+                            .collect(),
+                        exit_code,
+                    }
+                })
+                .collect(),
+        };
+        check_pair(&case, "calculate", 0, STEPS, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes, "{name}");
+        let record = compiled.verified_lowering_record.as_ref().unwrap();
+        assert_eq!(record.entries.iter().filter(|entry| entry.id == "runtime:__cellscript_u128_div_rem").count(), 1);
+    }
+}
+
+#[test]
 fn repeated_dynamic_adjustments_keep_parameter_loads_and_distinct_amounts() {
     for (name, setup, left, first, second) in [
         ("dynamic_adjustments_from_witnesses", "", "value", "amount", "amount"),

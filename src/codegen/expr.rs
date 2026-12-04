@@ -648,18 +648,41 @@ impl CodeGenerator {
             self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
             return;
         };
-        if !self.emit_u128_binary_operand_limbs(left, right, "u128 division/remainder") {
-            return;
-        }
         self.emit(if quotient_result {
             "# cellscript abi: checked u128 division by restoring long division"
         } else {
             "# cellscript abi: checked u128 remainder by restoring long division"
         });
+        if self.share_u128_division {
+            if self.u128_operand_has_direct_load(right) {
+                if !self.emit_u128_operand_limbs("a0", "a1", "t6", "t4", left, "u128 division/remainder left")
+                    || !self.emit_u128_operand_limbs("a2", "a3", "t6", "t5", right, "u128 division/remainder right")
+                {
+                    return;
+                }
+            } else {
+                if !self.emit_u128_binary_operand_limbs(left, right, "u128 division/remainder") {
+                    return;
+                }
+                for (destination, source) in [("a0", "t0"), ("a1", "t1"), ("a2", "t2"), ("a3", "t3")] {
+                    self.emit_add_immediate(destination, source, 0);
+                }
+            }
+            self.emit(format!("li a4, {}", u8::from(!quotient_result)));
+            self.emit(format!("call {}", RuntimeHelper::CellscriptU128DivRem.symbol()));
+            let ok_label = self.fresh_label("u128_div_status_ok");
+            self.emit(format!("beqz a0, {ok_label}"));
+            self.emit_fail(CellScriptRuntimeError::NumericOrDiscriminantInvalid);
+            self.emit_label(&ok_label);
+            self.emit_stack_store("a1", dest_offset);
+            self.emit_stack_store("a2", dest_offset + 8);
+            self.emit_store_u128_pointer_for_var(dest.id, dest_offset);
+            return;
+        }
+        if !self.emit_u128_binary_operand_limbs(left, right, "u128 division/remainder") {
+            return;
+        }
         let ok_label = self.fresh_label("u128_div_denominator_ok");
-        let loop_label = self.fresh_label("u128_div_loop");
-        let skip_sub_label = self.fresh_label("u128_div_skip_subtract");
-        let subtract_label = self.fresh_label("u128_div_subtract");
         let done_label = self.fresh_label("u128_div_done");
         let fail_label = self.fresh_label("u128_div_zero_denominator");
 
@@ -667,6 +690,61 @@ impl CodeGenerator {
         self.emit(format!("bnez t4, {}", ok_label));
         self.emit(format!("j {}", fail_label));
         self.emit_label(&ok_label);
+        self.emit_u128_restoring_division();
+        if quotient_result {
+            self.emit_stack_store("a2", dest_offset);
+            self.emit_stack_store("a3", dest_offset + 8);
+        } else {
+            self.emit_stack_store("t4", dest_offset);
+            self.emit_stack_store("t5", dest_offset + 8);
+        }
+        self.emit_store_u128_pointer_for_var(dest.id, dest_offset);
+        self.emit(format!("j {}", done_label));
+
+        self.emit_label(&fail_label);
+        self.emit_fail(CellScriptRuntimeError::NumericOrDiscriminantInvalid);
+        self.emit_label(&done_label);
+    }
+
+    pub(super) fn emit_runtime_u128_div_rem(&mut self) {
+        let target = RuntimeHelper::CellscriptU128DivRem.symbol();
+        self.entry_frame_sizes.insert(target.into(), 0);
+        self.emit_global(target);
+        self.emit_label(target);
+        // a0/a1: dividend, a2/a3: divisor, a4: nonzero for remainder.
+        // Return a0 status and the selected wide result in a1/a2.
+        let invalid = self.fresh_label("wide_division_by_zero");
+        let quotient = self.fresh_label("wide_division_quotient");
+        let done = self.fresh_label("wide_division_result");
+        self.emit("or t4, a2, a3");
+        self.emit(format!("beqz t4, {invalid}"));
+        for (destination, source) in [("t0", "a0"), ("t1", "a1"), ("t2", "a2"), ("t3", "a3"), ("a0", "a4")] {
+            self.emit_add_immediate(destination, source, 0);
+        }
+        self.emit_u128_restoring_division();
+        self.emit(format!("beqz a0, {quotient}"));
+        self.emit_add_immediate("a1", "t4", 0);
+        self.emit_add_immediate("a2", "t5", 0);
+        self.emit(format!("j {done}"));
+        self.emit_label(&quotient);
+        self.emit_add_immediate("a1", "a2", 0);
+        self.emit_add_immediate("a2", "a3", 0);
+        self.emit_label(&done);
+        self.emit("li a0, 0");
+        self.emit("ret");
+        self.emit_label(&invalid);
+        self.emit(format!("li a0, {}", CellScriptRuntimeError::NumericOrDiscriminantInvalid.code()));
+        self.emit("li a1, 0");
+        self.emit("li a2, 0");
+        self.emit("ret");
+    }
+
+    // Inputs t0/t1 and t2/t3 are the numerator and nonzero denominator.
+    // Return quotient in a2/a3 and remainder in t4/t5. Preserve a0/a1.
+    fn emit_u128_restoring_division(&mut self) {
+        let loop_label = self.fresh_label("u128_div_loop");
+        let skip_sub_label = self.fresh_label("u128_div_skip_subtract");
+        let subtract_label = self.fresh_label("u128_div_subtract");
         self.emit("li t4, 0"); // remainder low
         self.emit("li t5, 0"); // remainder high
         self.emit("li a2, 0"); // quotient low
@@ -713,19 +791,6 @@ impl CodeGenerator {
         self.emit_label(&skip_sub_label);
         self.emit_add_immediate("a4", "a4", -1);
         self.emit(format!("bnez a4, {}", loop_label));
-        if quotient_result {
-            self.emit_stack_store("a2", dest_offset);
-            self.emit_stack_store("a3", dest_offset + 8);
-        } else {
-            self.emit_stack_store("t4", dest_offset);
-            self.emit_stack_store("t5", dest_offset + 8);
-        }
-        self.emit_store_u128_pointer_for_var(dest.id, dest_offset);
-        self.emit(format!("j {}", done_label));
-
-        self.emit_label(&fail_label);
-        self.emit_fail(CellScriptRuntimeError::NumericOrDiscriminantInvalid);
-        self.emit_label(&done_label);
     }
 
     fn emit_dynamic_byte_comparison(&mut self, dest: &IrVar, op: BinaryOp, left: &IrOperand, right: &IrOperand) -> bool {

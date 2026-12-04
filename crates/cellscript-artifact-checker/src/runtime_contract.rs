@@ -340,6 +340,7 @@ helpers! {
         CellscriptRequireMinSize => ("__cellscript_require_min_size", ReturnedStatusA0, RuntimeAvailability::Implemented),
         CkbRequireSha256dMerkleRoot => ("__ckb_require_sha256d_merkle_root", StatusA0, RuntimeAvailability::Implemented),
         CellscriptMemcpyFixed => ("__cellscript_memcpy_fixed", BufferStatusA0, RuntimeAvailability::Implemented),
+        CellscriptU128DivRem => ("__cellscript_u128_div_rem", StatusA0ValuesA1A2, RuntimeAvailability::Implemented),
         CellscriptSha256Compress => ("__cellscript_sha256_compress", BufferStatusA0, RuntimeAvailability::Implemented),
         CellscriptSha256Fixed => ("__cellscript_sha256_fixed", BufferStatusA0, RuntimeAvailability::Implemented),
         CellscriptBlake2bPrefixedTransactionSpan => ("__cellscript_blake2b_prefixed_transaction_span", BufferStatusA0, RuntimeAvailability::Implemented),
@@ -434,7 +435,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 219, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 220, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

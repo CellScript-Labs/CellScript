@@ -18,6 +18,7 @@ use source_map::safe_source_path;
 use source_map::validate_source_map;
 
 mod commitment_materialization;
+mod wide_arithmetic;
 
 mod record_graph;
 use record_graph::*;
@@ -307,6 +308,7 @@ pub fn check_bundle_values(
     validate_block_digests(artifact, record, &elf)?;
     validate_control_flow(record, &elf)?;
     validate_machine_terminators(record, &elf)?;
+    wide_arithmetic::validate_shared_divider(record, &elf, artifact)?;
     let terminal_sink = crate::failure::validate_verifier_failures(record, &elf)?;
     validate_stack_discipline(record, &elf, terminal_sink)?;
     crate::fixed_results::validate(record, &elf)?;

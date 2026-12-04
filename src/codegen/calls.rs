@@ -615,6 +615,7 @@ impl CodeGenerator {
             | RuntimeHelper::CellscriptRequireExactSize
             | RuntimeHelper::CellscriptRequireMinSize
             | RuntimeHelper::CellscriptMemcpyFixed
+            | RuntimeHelper::CellscriptU128DivRem
             | RuntimeHelper::CellscriptSha256Compress
             | RuntimeHelper::CellscriptSha256Fixed
             | RuntimeHelper::CellscriptBlake2bPrefixedTransactionSpan
