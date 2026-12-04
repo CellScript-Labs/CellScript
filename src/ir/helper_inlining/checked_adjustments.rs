@@ -1,4 +1,4 @@
-//! Combine consecutive checked unsigned adjustments without duplicating a helper.
+//! Lower checked wide arithmetic calls and combine consecutive unsigned adjustments.
 
 use super::*;
 use crate::ir::type_visit::visit_instruction_variable_accesses;
@@ -64,7 +64,7 @@ impl CheckedKernel {
         let [IrInstruction::Binary { dest, op, left, right }] = block.instructions.as_slice() else { return None };
         let IrTerminator::Return(Some(IrOperand::Var(result))) = &block.terminator else { return None };
         if block.runtime_error.is_some()
-            || !matches!(op, BinaryOp::Add | BinaryOp::Sub)
+            || !matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
             || dest.ty != IrType::U128
             || result.id != dest.id
             || function.return_type != Some(IrType::U128)
@@ -148,7 +148,7 @@ fn step<'a>(instruction: &'a IrInstruction, kernels: &HashMap<String, CheckedKer
         }
         _ => return None,
     };
-    if dest.ty != IrType::U128 || !matches!(op, BinaryOp::Add | BinaryOp::Sub) {
+    if dest.ty != IrType::U128 || !matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
         return None;
     }
     Some(Step { op, left, right, dest, helper })
@@ -224,19 +224,26 @@ pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<
         })
         .collect::<HashMap<_, _>>();
     let mut fused_helpers = HashSet::new();
+    let called = module.items.iter().filter_map(callable_body).flat_map(call_targets).map(str::to_owned).collect::<HashSet<_>>();
     for item in &mut module.items {
-        let (body, params) = match item {
-            IrItem::Function(function) => (&mut function.body, &function.params),
-            IrItem::Action(action) => (&mut action.body, &action.params),
-            IrItem::Lock(lock) => (&mut lock.body, &lock.params),
+        let (body, params, witness_entry_only) = match item {
+            IrItem::Function(function) => (&mut function.body, &function.params, false),
+            IrItem::Action(action) => (&mut action.body, &action.params, !called.contains(&action.name)),
+            IrItem::Lock(lock) => (&mut lock.body, &lock.params, !called.contains(&lock.name)),
             _ => continue,
         };
-        fuse_body(body, params, &kernels, &mut fused_helpers);
+        fuse_body(body, params, witness_entry_only, &kernels, &mut fused_helpers);
     }
     fused_helpers
 }
 
-fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, CheckedKernel>, fused_helpers: &mut HashSet<String>) {
+fn fuse_body(
+    body: &mut IrBody,
+    params: &[IrParam],
+    witness_entry_only: bool,
+    kernels: &HashMap<String, CheckedKernel>,
+    fused_helpers: &mut HashSet<String>,
+) {
     if !body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| step(instruction, kernels).is_some()) {
         return;
     }
@@ -301,7 +308,7 @@ fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, Ch
         let mut replacements = Vec::new();
         let mut start = 0;
         while start < original.len() {
-            let Some(first) = step(&original[start], kernels) else {
+            let Some(first) = step(&original[start], kernels).filter(|step| matches!(step.op, BinaryOp::Add | BinaryOp::Sub)) else {
                 start += 1;
                 continue;
             };
@@ -392,8 +399,20 @@ fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, Ch
         }
     }
     body.source_bindings.retain(|binding| !erased_locals.contains(&binding.value.id));
+    // A witness-only entry validates the fixed extent of each u128 before
+    // entering the body. An ordinary caller does not confer this guarantee.
+    let initial = params
+        .iter()
+        .filter(|param| {
+            witness_entry_only
+                && readonly_witness_u128(param)
+                && writes.get(&param.binding.id) == Some(&1)
+                && body.cell_binding_for_local(param.binding.id).is_none()
+        })
+        .map(|param| param.binding.id)
+        .collect::<HashSet<_>>();
     for block in &mut body.blocks {
-        let mut materialized = HashSet::new();
+        let mut materialized = initial.clone();
         for instruction in &mut block.instructions {
             if let Some(Step { op, left, right, dest, helper: Some(helper) }) = step(instruction, kernels)
                 && [left, right].iter().all(|operand| match operand {
@@ -401,8 +420,8 @@ fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, Ch
                     Operand::Literal(_) => true,
                 })
             {
-                // Wide stack operands need just a load per limb. Replay at
-                // the call site without moving any input validation.
+                // All variable inputs have an established extent. Replay at
+                // the call site without moving input validation.
                 fused_helpers.insert(helper.to_owned());
                 *instruction = IrInstruction::Binary { dest: dest.clone(), op, left: left.into_ir(), right: right.into_ir() };
             }

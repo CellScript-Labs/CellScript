@@ -2,7 +2,30 @@
 
 use std::{collections::HashSet, convert::Infallible};
 
-use super::{type_visit::visit_instruction_variable_accesses, BinaryOp, IrBody, IrInstruction, IrParam, IrType, IrVar};
+use super::{type_visit::visit_instruction_variable_accesses, BinaryOp, IrBody, IrInstruction, IrParam, IrType, IrVar, ParamSource};
+
+pub(crate) fn readonly_witness_u128(param: &IrParam) -> bool {
+    param.ty == IrType::U128
+        && matches!(param.source, ParamSource::Default | ParamSource::Witness)
+        && !param.is_mut
+        && !param.is_ref
+        && !param.is_read_ref
+}
+
+pub(crate) fn exclude_written_u128_locals(body: &IrBody, locals: &mut HashSet<usize>) {
+    if locals.is_empty() {
+        return;
+    }
+    for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
+        visit_instruction_variable_accesses(instruction, |var, written| {
+            if written && var.ty == IrType::U128 {
+                locals.remove(&var.id);
+            }
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    }
+}
 
 pub(crate) fn materialized_u128_destination(instruction: &IrInstruction) -> Option<&IrVar> {
     let dest = match instruction {

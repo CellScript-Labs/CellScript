@@ -1020,6 +1020,115 @@ fn wide_helper_calls_with_independent_owned_operands_match_handwritten_arithmeti
 }
 
 #[test]
+fn wide_witness_helper_calls_match_handwritten_arithmetic_and_reject_bad_payloads() {
+    const STEPS: usize = 24;
+    let amounts = (1..=STEPS).map(|value| (1 << 91) + value as u128).collect::<Vec<_>>();
+    let total = amounts.iter().sum::<u128>();
+    let body = |step: &dyn Fn(&str, usize) -> String| {
+        let mut source = String::new();
+        let mut previous = "value".to_string();
+        for index in 1..=STEPS {
+            let local = format!("n{index}");
+            writeln!(source, "let {local} = {};", step(&previous, index)).unwrap();
+            previous = local;
+        }
+        writeln!(source, "require {previous} == expected;").unwrap();
+        source
+    };
+    let inline = body(&|value, index| format!("{value} + d{index}"));
+    let abstraction = body(&|value, index| format!("adjust({value}, d{index})"));
+    for (name, prefix) in [("aligned_wide_witness_arguments", None), ("unaligned_wide_witness_arguments", Some(Arg::U8(7)))] {
+        let mut parameters = if prefix.is_some() { "witness padding: u8, ".to_string() } else { String::new() };
+        parameters.push_str("witness value: u128, witness expected: u128");
+        for index in 1..=STEPS {
+            write!(parameters, ", witness d{index}: u128").unwrap();
+        }
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: &parameters,
+            helper: "private fn adjust(value: u128, amount: u128) -> u128 { value + amount }",
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: [(17, total + 17, 0), (u128::MAX - total, u128::MAX, 0), (17, total + 16, ASSERTION), (u128::MAX, 0, OVERFLOW)]
+                .into_iter()
+                .map(|(value, expected, exit_code)| Input {
+                    arguments: prefix
+                        .iter()
+                        .cloned()
+                        .chain([value, expected].into_iter().chain(amounts.iter().copied()).map(Arg::U128))
+                        .collect(),
+                    exit_code,
+                })
+                .collect(),
+        };
+        check_pair(&case, "adjust", 0, STEPS, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        let direct = compile_case(&case, false, CompilerDiagnostics::default());
+        assert!(compiled.artifact_bytes == direct.artifact_bytes, "{name}");
+        let asm = compile_with_executable_surface_policy(
+            &format!("module {name};\naction verify({parameters}) {{ {inline} }}"),
+            CompileOptions { target: Some("riscv64-asm".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        let assembly = std::str::from_utf8(&asm.artifact_bytes).unwrap();
+        let body = assembly.split_once("\nverify:\n").unwrap().1;
+        assert_eq!(body.contains("lbu t6, 0(t5)"), prefix.is_some(), "u128 right load in {name}");
+        let payload = compiled.metadata.actions[0].entry_witness_args(&case.inputs[0].arguments).unwrap();
+        let mut trailing = payload.clone();
+        trailing.push(0);
+        let mut bad_magic = payload.clone();
+        bad_magic[0] ^= 1;
+        for bytes in [payload[..payload.len() - 1].to_vec(), trailing, bad_magic] {
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            fixture.witnesses =
+                vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(bytes)).pack()).build().as_bytes()];
+            let executed = ckb_script_runner::execute_cellscript_script(&compiled.artifact_bytes, &fixture);
+            assert_eq!(executed.exit_code, CellScriptRuntimeError::EntryWitnessAbiInvalid as i64, "malformed payload in {name}");
+        }
+    }
+}
+
+#[test]
+fn wide_witness_multiplication_helpers_match_independent_checked_products() {
+    const STEPS: usize = 24;
+    let factors = (1..=STEPS as u128).collect::<Vec<_>>();
+    let product = factors.iter().product::<u128>();
+    let mut parameters = "witness value: u128, witness expected: u128".to_string();
+    let mut inline = String::new();
+    let mut abstraction = String::new();
+    let mut value = "value".to_string();
+    for index in 1..=STEPS {
+        write!(parameters, ", witness factor{index}: u128").unwrap();
+        let next = format!("n{index}");
+        writeln!(inline, "let {next} = {value} * factor{index};").unwrap();
+        writeln!(abstraction, "let {next} = product({value}, factor{index});").unwrap();
+        value = next;
+    }
+    writeln!(inline, "require {value} == expected;").unwrap();
+    writeln!(abstraction, "require {value} == expected;").unwrap();
+    let case = Case {
+        name: "independent_witness_wide_products",
+        declarations: "",
+        parameters: &parameters,
+        helper: "private fn product(value: u128, factor: u128) -> u128 { value * factor }",
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs: [(17, product * 17, 0), (0, 0, 0), (17, product * 17 + 1, ASSERTION), (u128::MAX, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(value, expected, exit_code)| Input {
+                arguments: [value, expected].into_iter().chain(factors.iter().copied()).map(Arg::U128).collect(),
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "product", 0, STEPS, true);
+    let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+    assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes);
+}
+
+#[test]
 fn repeated_dynamic_adjustments_keep_parameter_loads_and_distinct_amounts() {
     for (name, setup, left, first, second) in [
         ("dynamic_adjustments_from_witnesses", "", "value", "amount", "amount"),
@@ -1831,7 +1940,7 @@ fn shared_wrappers_forward_directly_to_checked_runtime_operations() {
 }
 
 #[test]
-fn heavily_shared_forwarders_call_one_retained_helper_per_site() {
+fn heavily_shared_forwarders_inline_their_checked_witness_callee() {
     const SITES: usize = 24;
     let inline = "require compute(value, 3) == expected;".repeat(SITES);
     let abstraction = "require quote(value) == expected;".repeat(SITES);
@@ -1851,7 +1960,8 @@ fn heavily_shared_forwarders_call_one_retained_helper_per_site() {
     check_pair(&case, "quote", 0, SITES, true);
     let standard = compile_case(&case, true, CompilerDiagnostics::default());
     assert_calls(&standard, "add_fee", 0);
-    assert_calls(&standard, "compute", SITES);
+    assert_calls(&standard, "compute", 0);
+    assert!(standard.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes);
 }
 
 #[test]

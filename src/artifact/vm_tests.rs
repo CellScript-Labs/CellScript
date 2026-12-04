@@ -529,12 +529,14 @@ fn assert_exit(error: String, code: u64) {
 fn shared_policy_decoder_preserves_wide_and_outgoing_stack_arguments() {
     let parameters = (0..9).map(|index| format!("witness p{index}: u64")).collect::<Vec<_>>().join(", ");
     let checks = (0..9).map(|index| format!("require p{index} == {};\n", index + 1)).collect::<String>();
+    let wide = (1u128 << 90) + 7;
     let mut source = "module shared_stack_policy;\nresource Token has store, consume { amount: u64, }\n".to_string();
     for name in ["first", "second"] {
         source.push_str(&format!(
-            "action {name}(input before: Token, {parameters}, witness recipient: Address) {{\n\
-             require before.amount == 7;\n{checks}consume before;\n\
-             create Token {{ amount: 7 }} with_lock(recipient)\n}}\n"
+            "action {name}(input before: Token, {parameters}, witness wide: u128, witness recipient: Address) {{\n\
+             require before.amount == 7;\n{checks}require wide + 3 == {};\nconsume before;\n\
+             create Token {{ amount: 7 }} with_lock(recipient)\n}}\n",
+            wide + 3
         ));
     }
     {
@@ -574,18 +576,21 @@ fn shared_policy_decoder_preserves_wide_and_outgoing_stack_arguments() {
                 1
             );
             for (tag, name) in [(100, "first"), (101, "second")] {
-                for valid in [true, false] {
+                for (bad_scalar, bad_wide) in [(false, false), (true, false), (false, true)] {
                     let result = execute(&compiled, Case::new(tag, &[7], &[7]), |_, script, recipient| {
                         let mut values = (1..=9).map(EntryWitnessArg::U64).collect::<Vec<_>>();
-                        if !valid {
+                        if bad_scalar {
                             values[8] = EntryWitnessArg::U64(10);
                         }
+                        values.push(EntryWitnessArg::U128(wide + u128::from(bad_wide)));
                         values.push(EntryWitnessArg::Address(recipient.calc_script_hash().unpack()));
                         let args = compiled.metadata.actions.iter().find(|action| action.name == name).unwrap();
                         encode_policy_witness_bundle(&[record(script, tag, args.entry_witness_args(&values).unwrap())]).unwrap()
                     });
-                    if valid {
-                        assert!(result.expect("shared decoder must preserve every scalar and the recipient pointer") > 0);
+                    if !bad_scalar && !bad_wide {
+                        assert!(
+                            result.expect("shared decoder must preserve every scalar, the wide value, and the recipient pointer") > 0
+                        );
                     } else {
                         assert_exit(result.unwrap_err(), 5);
                     }

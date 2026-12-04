@@ -56,6 +56,12 @@ const OWNED_WIDE_LAYOUTS: [(&str, usize, &str); 4] = [
     ("wide_record_return/unoptimized", 4272, "c116be1fd012a0fc081fec6120891b5b034d964457a4dfb98805f3dbece9b859"),
 ];
 
+const WITNESS_WIDE_LAYOUTS: [(&str, usize, &str); 3] = [
+    ("document_product_sum_relation/default", 3568, "8b3fef093190c7ba0ff5ed6aaa438f1577934cd7829f519586eddc20fa09c61c"),
+    ("wide_record_return/default", 2080, "36af9cadc50b2b297e7e7c8f0845f737ae6a4628b780b71a0b696507ca4a3cb4"),
+    ("wide_record_return/unoptimized", 3872, "3f4775ac1818b4f317e4747b4cb3365a4b48ef87ce47f3dac350be83b250e2fc"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -140,6 +146,12 @@ fn ordinary_source_layout_matches_frozen_baseline() {
     for (name, bytes, sha256) in OWNED_WIDE_LAYOUTS {
         let entry = cases.get_mut(name).unwrap();
         assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap(), "aligned wide limbs should reduce {name}");
+        entry["elf_bytes"] = json!(bytes);
+        entry["elf_sha256"] = json!(sha256);
+    }
+    for (name, bytes, sha256) in WITNESS_WIDE_LAYOUTS {
+        let entry = cases.get_mut(name).unwrap();
+        assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap(), "decoded witness limbs should reduce {name}");
         entry["elf_bytes"] = json!(bytes);
         entry["elf_sha256"] = json!(sha256);
     }

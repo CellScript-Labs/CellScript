@@ -813,6 +813,8 @@ pub struct CodeGenerator {
     u128_value_offsets: HashMap<usize, usize>,
     /// Locals whose definitions all write their own wide value buffer.
     owned_u128_locals: HashSet<usize>,
+    /// Validated aligned u128 parameters supplied by the generated entry codecs.
+    aligned_witness_u128_params: HashMap<String, HashSet<usize>>,
     /// Deduplicated immutable byte constants emitted into .rodata.
     const_data_labels: HashMap<Vec<u8>, String>,
     const_data_entries: Vec<(String, Vec<u8>)>,
@@ -1033,6 +1035,7 @@ impl CodeGenerator {
             prelude_fixed_byte_constants: HashMap::new(),
             u128_value_offsets: HashMap::new(),
             owned_u128_locals: HashSet::new(),
+            aligned_witness_u128_params: HashMap::new(),
             const_data_labels: HashMap::new(),
             const_data_entries: Vec::new(),
             pure_const_returns: HashMap::new(),
@@ -1141,6 +1144,7 @@ impl CodeGenerator {
             })
             .chain(ir.external_callable_abis.iter().map(|abi| abi.name.as_str()))
             .collect::<BTreeSet<_>>();
+        let mut ordinary_callees = HashSet::new();
         for body in ir.items.iter().filter_map(|item| match item {
             IrItem::Action(action) => Some(&action.body),
             IrItem::Function(function) => Some(&function.body),
@@ -1148,13 +1152,14 @@ impl CodeGenerator {
             _ => None,
         }) {
             for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
-                if let IrInstruction::Call { func: IrCallTarget::Function(func), .. } = instruction
-                    && !local.contains(func.as_str())
-                {
-                    return Err(CompileError::without_span(format!(
-                        "unresolved function call '{func}'; no retained callable binding"
-                    ))
-                    .with_code(crate::error::DiagnosticCode::E2200));
+                if let IrInstruction::Call { func: IrCallTarget::Function(func), .. } = instruction {
+                    if !local.contains(func.as_str()) {
+                        return Err(CompileError::without_span(format!(
+                            "unresolved function call '{func}'; no retained callable binding"
+                        ))
+                        .with_code(crate::error::DiagnosticCode::E2200));
+                    }
+                    ordinary_callees.insert(func.as_str());
                 }
                 if let IrInstruction::Call { func: IrCallTarget::InvalidRuntime(func), .. } = instruction {
                     return Err(CompileError::without_span(format!(
@@ -1252,6 +1257,7 @@ impl CodeGenerator {
                     .map_err(|error| with_codegen_code(error, crate::error::DiagnosticCode::E2101))?;
             }
         }
+        self.aligned_witness_u128_params.retain(|target, _| !ordinary_callees.contains(target.as_str()));
 
         for item in &ir.items {
             if let IrItem::Action(action) = item {

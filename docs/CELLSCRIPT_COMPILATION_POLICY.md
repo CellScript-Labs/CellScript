@@ -48,8 +48,11 @@ times it appears. The cost calculation includes any composed argument mapping.
 Checked `u128` arithmetic materializes a literal as two 64-bit immediates.
 An aligned, compiler-owned `u128` local loads directly from its two stack
 slots. The compiler can keep the left value in registers across a literal or
-owned right operand. Loads through witnesses, schemas and other borrowed
-sources retain source-specific validation.
+owned right operand. The entry codec validates the exact width of fixed
+witness values. A read-only `u128` in the aligned prefix of its stack payload
+can load two words directly when the callable is entered only through those
+codecs. Offsets after a dynamic segment or at unaligned positions retain
+byte loads. An ordinary caller preserves the ordinary parameter path.
 Ordinary helpers returning fixed tuples with more than eight fields and more
 than eight encoded bytes copy the packed tuple into caller-owned storage. The
 standalone checker derives the tuple extent from its typed declaration and
@@ -112,11 +115,12 @@ The compiler can sum amounts with equal repetition counts before scaling
 them, then apply the total in one checked adjustment. It rewrites the run
 when this eliminates at least two checked operations. Each partial sum,
 product, and final adjustment keeps the original overflow or underflow exit
-code. A helper containing only a checked `u128` add or subtract can also
-lower directly at each call site when each operand is a literal or already
-occupies owned storage in that block. This preserves individual checks when
-the amounts do not repeat. The native artifact cache uses generation v264
-with this lowering.
+code. A helper containing only a checked `u128` addition, subtraction or
+multiplication can lower directly at each call site when every operand is
+a literal, an already materialized local or a fixed read-only witness
+parameter validated by the entry codec. This preserves individual checks
+when the amounts do not repeat. The native artifact cache uses generation
+v265 with this lowering.
 
 ### CKB-VM measurements
 
@@ -132,9 +136,9 @@ transactions. The `.text` sizes include the entry and runtime code.
 | Argument labels | 3,736 | 3,736 | 3,736 | 1,144 | 1,144 | 1,144 |
 | Named array bound | 3,974 | 3,974 | 3,974 | 1,196 | 1,196 | 1,196 |
 | Immutable local forwarding | 3,771 | 3,730 | 3,730 | 1,192 | 1,132 | 1,132 |
-| Generic `u128` forwarding | 4,353 | 4,169 | 4,169 | 1,680 | 1,408 | 1,408 |
+| Generic `u128` forwarding | 4,353 | 3,913 | 3,913 | 1,680 | 1,024 | 1,024 |
 | Generic fixed record forwarding | 4,318 | 3,986 | 3,986 | 1,400 | 1,200 | 1,200 |
-| Checked `u128` addition | 4,944 | 4,624 | 4,624 | 2,184 | 1,708 | 1,708 |
+| Checked `u128` addition | 4,944 | 4,234 | 4,234 | 2,184 | 1,124 | 1,124 |
 | Argument evaluation order | 3,824 | 3,773 | 3,780 | 1,268 | 1,196 | 1,208 |
 | Failure in an unused argument | 4,023 | 3,974 | 3,974 | 1,332 | 1,264 | 1,264 |
 | Mutable scalar snapshot | 3,799 | 3,760 | 3,760 | 1,232 | 1,176 | 1,176 |
@@ -158,44 +162,47 @@ short-circuit result as an `if` condition uses 1,148 bytes and 3,621, 3,662, and
 
 The settlement case combines named arguments, a generic fixed-layout record,
 and checked `u128` arithmetic. It produces a byte-identical ELF with a
-2,400-byte `.text` section. The two accepted inputs take 6,005 and 6,009 CKB-VM
+1,432-byte `.text` section. The two accepted inputs take 5,359 and 5,363 CKB-VM
 cycles in both versions. Four rejected inputs exercise value checks and overflow.
 
 | Composition | `.text` bytes in both builds | CKB-VM cycles per accepted input in both builds |
 | --- | ---: | --- |
-| Repeated checked helper | 2,000 | 5,075 |
+| Repeated checked helper | 1,216 | 4,551 |
 | Helper calling a checked branch | 1,840 | 4,611 and 4,608 |
 | Loop with local accumulation | 1,304 | 3,958, 4,066, and 4,012 |
-| Generic and arithmetic helpers across linked packages | 2,584 | 5,199 |
-| Borrowed record with checked wide division | 2,408 | 9,861 |
+| Generic and arithmetic helpers across linked packages | 1,432 | 4,431 |
+| Borrowed record with checked wide division | 1,440 | 9,215 |
 | Conditional witness read | 1,328 | 3,661 and 4,234 |
 | Fixed record passed by value from a mutable local | 1,668 | 5,091 |
 | Mutable record value parameter | 1,872 | 5,157 |
 | Mutable array and tuple parameters | 2,428 | 6,314 |
-| 144 checked additions in a single-use helper | 53,284 | 36,704 |
+| 144 checked additions in a single-use helper | 17,140 | 13,672 |
 | Single-use branch with 144 checked additions | 53,696 | 36,877 and 17,603 |
-| Two wrappers around a shared loop | 2,584 | 5,403 and 5,793 |
+| Two wrappers around a shared loop | 2,184 | 5,135 and 5,525 |
 | Branch selecting a shared loop through two wrappers | 2,772 | 5,494, 5,884, and 5,433 |
 | Branch passing a borrowed record through two wrappers | 3,044 | 6,236, 6,626, and 5,956 |
-| Wrapper returning the fixed record from a shared callee | 3,960 | 9,605 and 8,753 |
-| Wrapper returning the nine-field fixed tuple from a shared callee | 4,280 | 12,638 and 11,786 |
-| 161 forwarding helpers that swap checked `u128` arguments | 1,708 | 4,625 |
+| Wrapper returning the fixed record from a shared callee | 3,560 | 9,337 and 8,485 |
+| Wrapper returning the nine-field fixed tuple from a shared callee | 3,880 | 12,370 and 11,518 |
+| 161 forwarding helpers that swap checked `u128` arguments | 1,124 | 4,235 |
 | 161 single-use helpers that each add one `u64` | 3,064 | 4,856 |
-| 161 single-use helpers that each add one checked `u128` | 1,560 | 4,250 |
-| 24 calls to one checked `u128` increment helper | 1,488 | 4,214 |
-| 24 calls to one checked `u128` decrement helper | 1,488 | 4,215 |
-| 24 calls to add the same dynamic `u128` amount | 1,852 | 4,743, 4,743, and 4,740 |
-| 24 calls to subtract the same dynamic `u128` amount | 1,852 | 4,744, 4,744, and 4,741 |
-| 24 calls alternating between two dynamic `u128` addends | 2,152 | 5,199 and 5,199 |
-| 24 subtractions using unequal repetitions of two dynamic amounts and a literal | 2,336 | 5,340 and 5,340 |
-| 24 calls to add independent owned `u128` values | 9,072 | 15,460 and 15,460 |
-| 24 calls to subtract independent owned `u128` values | 9,072 | 15,484 and 15,484 |
-| Checked subtraction with both literal limbs above `i64::MAX` | 1,544 | 4,243 |
+| 161 single-use helpers that each add one checked `u128` | 1,176 | 3,994 |
+| 24 calls to one checked `u128` increment helper | 1,104 | 3,958 |
+| 24 calls to one checked `u128` decrement helper | 1,104 | 3,959 |
+| 24 calls to add the same dynamic `u128` amount | 1,284 | 4,365, 4,365, and 4,362 |
+| 24 calls to subtract the same dynamic `u128` amount | 1,284 | 4,366, 4,366, and 4,363 |
+| 24 calls alternating between two dynamic `u128` addends | 1,400 | 4,699 and 4,699 |
+| 24 subtractions using unequal repetitions of two dynamic amounts and a literal | 1,584 | 4,840 and 4,840 |
+| 24 calls to add independent owned `u128` values | 4,272 | 12,276 and 12,276 |
+| 24 calls to subtract independent owned `u128` values | 4,272 | 12,300 and 12,300 |
+| 24 calls to add independent aligned witness `u128` values | 3,672 | 11,851 and 11,851 |
+| 24 calls to add independent unaligned witness `u128` values | 8,880 | 15,357 and 15,357 |
+| 24 calls to multiply by independent aligned witness `u128` values | 4,632 | 13,087 and 13,075 |
+| Checked subtraction with both literal limbs above `i64::MAX` | 1,160 | 3,987 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |
 | 161 calls forwarding a literal to a `u64` XOR helper | 3,064 | 4,856 |
 | 161 calls to a Boolean negation helper | 2,252 | 4,196 |
-| 24 call sites forwarding a constant to a shared checked helper | 13,760 | 17,340 |
+| 24 call sites forwarding a constant to a checked witness helper | 4,692 | 6,190 |
 | 24 call sites forwarding to the runtime witness count | 1,984 | 29,512 |
 | Forwarded record used by both a mutable and an immutable parameter | 2,568 | 6,703 |
 | Division check in a helper without a declared result | 1,176 | 3,784 |
@@ -214,8 +221,8 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 shared calls to a resultless division check after wrapper removal | 1,496 | 5,379 |
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
-subtraction. The 24-site case retains exactly 24 calls to the shared helper
-and erases both forwarding functions. Duplicating a forwarded record keeps
+subtraction. The 24-site case erases both forwarding functions and lowers
+the checked addition at each site. Duplicating a forwarded record keeps
 the original snapshot visible to the immutable parameter and preserves a
 division failure in an argument the terminal function drops.
 
@@ -228,7 +235,7 @@ and 52,343 cycles for the input `7`. Expanding the whole chain with byte-wise
 literal loads used 87,028 bytes and 53,740 cycles. Loading literals as two
 immediates brought both versions to 57,404 bytes and 38,928 cycles. Combining
 the consecutive additions leaves one checked addition in both versions, using
-1,560 bytes and 4,250 cycles. The shared increment and decrement tests also
+1,176 bytes and 3,994 cycles. The shared increment and decrement tests also
 exercise overflow, underflow and incorrect expected values.
 The separate shared `u64` increment test previously retained all 161 calls
 and used 3,128 bytes and 9,220 cycles. The operation now replaces each call
@@ -241,11 +248,11 @@ the snapshot of an earlier argument, a skipped branch, and failure in an
 unused argument. The discarded witness count preserves the inferred read effect.
 
 The mutable record helper with its ordinary call frame uses 1,984 bytes and
-5,232 cycles. The mutable `u128` parameter now uses 2,552 bytes and 5,186 cycles,
-compared with 2,576 bytes and 5,203 cycles for the hand-written body. When a later
+5,232 cycles. The mutable `u128` parameter now uses 1,384 bytes and 4,406 cycles,
+compared with 1,408 bytes and 4,423 cycles for the hand-written body. When a later
 argument overwrites the source of a mutable generic record parameter, moving the
-snapshot into the parameter uses 4,396 bytes and 12,578 and 9,576 cycles. The
-hand-written snapshot uses 4,428 bytes and 12,795 and 9,793 cycles. The test
+snapshot into the parameter uses 3,628 bytes and 12,066 and 9,148 cycles. The
+hand-written snapshot uses 3,660 bytes and 12,283 and 9,365 cycles. The test
 also checks the conditional update of an array field, preservation of the
 caller's later assignment, and overflow on the selected update path.
 

@@ -257,6 +257,11 @@ impl CodeGenerator {
     }
 
     pub(super) fn prepare_function_layout(&mut self, body: &IrBody, params: &[IrParam]) -> Result<()> {
+        if let Some(name) = &self.current_function
+            && let Some(aligned) = self.aligned_witness_u128_params.get_mut(name)
+        {
+            crate::ir::exclude_written_u128_locals(body, aligned);
+        }
         self.checked_scalar_values = super::scalar_values::covers_body(body, params);
         self.cell_bindings.clone_from(&body.cell_bindings);
         self.nested_cell_buffers.clear();
@@ -1817,6 +1822,14 @@ impl CodeGenerator {
             self.emit_stack_load_with_avoid(high_reg, offset + 8, &[low_reg, "t0", "t1"]);
             return true;
         }
+        if let Some(var_id) = self.aligned_entry_witness_u128(&source) {
+            // The wrapper checked this exact extent before passing its
+            // pointer across the entry ABI. Keep other operands live.
+            self.emit_stack_load_with_avoid(base_reg, self.scalar_slot_offset(var_id), &[low_reg, high_reg, "t0", "t1"]);
+            self.emit_load(LoadOp::Double, low_reg, base_reg, 0);
+            self.emit_load(LoadOp::Double, high_reg, base_reg, 8);
+            return true;
+        }
         if let ExpectedFixedByteSource::Const(bytes) = &source
             && let Ok(bytes) = <[u8; 16]>::try_from(bytes.as_slice())
         {
@@ -1842,9 +1855,11 @@ impl CodeGenerator {
     }
 
     pub(super) fn emit_u128_binary_operand_limbs(&mut self, left: &IrOperand, right: &IrOperand, context: &str) -> bool {
-        let right_preserves_left = self
-            .expected_u128_source(right)
-            .is_some_and(|source| matches!(source, ExpectedFixedByteSource::Const(_)) || self.aligned_u128_slot(&source).is_some());
+        let right_preserves_left = self.expected_u128_source(right).is_some_and(|source| {
+            matches!(source, ExpectedFixedByteSource::Const(_))
+                || self.aligned_u128_slot(&source).is_some()
+                || self.aligned_entry_witness_u128(&source).is_some()
+        });
         if !right_preserves_left && matches!(left, IrOperand::Const(value) if Self::const_as_u128(value).is_some()) {
             // Resolve the possibly checked address before loading the
             // immediate. The literal has no validation or runtime reads.
@@ -1878,6 +1893,16 @@ impl CodeGenerator {
             return None;
         }
         self.u128_value_offsets.get(var_id).copied().filter(|offset| offset.is_multiple_of(8))
+    }
+
+    fn aligned_entry_witness_u128(&self, source: &ExpectedFixedByteSource) -> Option<usize> {
+        let (ExpectedFixedByteSource::ParamBytes { var_id, width: 16, .. }
+        | ExpectedFixedByteSource::PointerBytes { var_id, width: 16 }) = source
+        else {
+            return None;
+        };
+        let name = self.current_function.as_ref()?;
+        self.aligned_witness_u128_params.get(name)?.contains(var_id).then_some(*var_id)
     }
 
     pub(super) fn operand_is_u128_like(&self, operand: &IrOperand) -> bool {

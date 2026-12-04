@@ -166,6 +166,14 @@ impl CodeGenerator {
     pub(super) fn emit_policy_decoder_stub(&mut self, target: &str, label: &str, decoder: &str, frame: usize) {
         let abi = self.callable_abis.get(target).expect("shared decoder requires a complete local ABI");
         let outgoing = abi.layout.outgoing_stack_bytes;
+        let payload = entry_witness_payload_layout(
+            &abi.params,
+            &abi.runtime_bound_param_indices,
+            &abi.bounded_plan_param_indices,
+            &self.enum_layouts,
+        );
+        let aligned = Self::aligned_witness_u128s(&abi.params, &payload);
+        self.record_witness_u128_alignment(target, aligned);
         let done = self.fresh_label("entry_witness_done");
         self.entry_frame_sizes.insert(label.to_string(), frame as u32);
         self.emit_global(label);
@@ -181,6 +189,30 @@ impl CodeGenerator {
         self.emit_stack_load("ra", frame - 8);
         self.emit_large_addi("sp", "sp", frame as i64);
         self.emit("ret");
+    }
+
+    fn aligned_witness_u128s(params: &[IrParam], payload: &[EntryWitnessPayloadArg]) -> HashSet<usize> {
+        let mut aligned = HashSet::new();
+        // Both entry placement paths copy the positional bytes to the same
+        // local stack buffer. Offsets after a dynamic segment are unknown.
+        let mut offset = ENTRY_WITNESS_BUFFER_OFFSET + ENTRY_WITNESS_HEADER_SIZE;
+        for (param, arg) in params.iter().zip(payload) {
+            if arg.schema_dynamic || arg.unsupported {
+                break;
+            }
+            if arg.width == 16 && offset.is_multiple_of(8) && readonly_witness_u128(param) {
+                aligned.insert(param.binding.id);
+            }
+            offset += arg.width;
+        }
+        aligned
+    }
+
+    fn record_witness_u128_alignment(&mut self, target: &str, aligned: HashSet<usize>) {
+        self.aligned_witness_u128_params
+            .entry(target.to_owned())
+            .and_modify(|other| other.retain(|id| aligned.contains(id)))
+            .or_insert(aligned);
     }
 
     fn emit_entry_parameter_wrapper(
@@ -216,6 +248,7 @@ impl CodeGenerator {
         let min_witness_len = payload
             .iter()
             .try_fold(ENTRY_WITNESS_HEADER_SIZE, |width, arg| crate::ir::checked_fixed_size(width.checked_add(arg.width)))?;
+        self.record_witness_u128_alignment(target, Self::aligned_witness_u128s(params, &payload));
         let has_witness_payload = payload.iter().any(|arg| arg.width > 0 || arg.unsupported);
         let has_lock_args = params.iter().any(|param| param.source == ParamSource::LockArgs);
         let has_dynamic_payload = payload.iter().any(|arg| arg.schema_dynamic);

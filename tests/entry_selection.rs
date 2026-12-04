@@ -95,6 +95,34 @@ fn assert_default_selection(source: &str, kind: &str, name: &str, expected: Opti
 }
 
 #[test]
+fn an_entry_called_as_an_ordinary_action_uses_the_ordinary_wide_parameter_path() {
+    let source = r#"
+module called_wide_entry;
+action main(witness left: u128, witness right: u128, witness expected: u128, witness direct: bool) -> u64 {
+    if !direct { return main(left, right, expected, true); }
+    require left + right == expected;
+    return 0;
+}
+"#;
+    let asm = compile(source, options("riscv64-asm")).unwrap();
+    let body = std::str::from_utf8(&asm.artifact_bytes).unwrap().split_once("\nmain:\n").unwrap().1;
+    assert!(body.contains("call main\n"));
+    assert!(body.contains("lbu t6, 0(t5)"), "ordinary callers do not pass the wrapper's alignment proof");
+    let elf = compile(source, options("riscv64-elf")).unwrap();
+    assert_contract(&elf, "action", "main");
+    let left = (1 << 90) + 3;
+    for (direct, expected, exit_code) in [(true, left + 2, 0), (false, left + 2, 0), (false, left + 3, 5)] {
+        let arguments =
+            [EntryWitnessArg::U128(left), EntryWitnessArg::U128(2), EntryWitnessArg::U128(expected), EntryWitnessArg::Bool(direct)];
+        let payload = elf.metadata.actions[0].entry_witness_args(&arguments).unwrap();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+        let executed = ckb_script_runner::execute_cellscript_script(&elf.artifact_bytes, &fixture);
+        assert_eq!(executed.exit_code, exit_code);
+    }
+}
+
+#[test]
 fn named_main_precedes_an_earlier_no_argument_action() {
     assert_default_selection(
         r#"
