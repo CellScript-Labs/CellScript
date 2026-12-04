@@ -25,15 +25,17 @@ caller regardless of its body length. The compiler budgets duplicated bodies
 and uses an explicit continuation stack to inline acyclic call chains. The
 public interface records source declarations, and the checked artifact records
 the emitted bodies.
-A shared scalar helper with a branch or loop can replay at each call site
-when its reachable body fits 16 instructions and terminators and consists of
-scalar operations. Replay emits the loop body and its backedge once per call
-site and gives each call its own local state. This allowance requires proof
-that every wide argument at each call site is already readable. A fixed entry
+A shared scalar helper with a branch, loop or nested helper can replay at each
+call site when its reachable body, including the expanded scalar callees, fits
+16 instructions and terminators. Tail forwarding of parameters or literals
+shares the terminal body's cost. Replay emits a loop body and its backedge
+once per call site and gives each call its own local state. The compiler
+requires proof that every wide argument at each call site is already readable. A fixed entry
 witness, an already materialized scalar, or the result of another proven
 scalar helper can supply that proof. The compiler follows ordinary parameter
-forwarding across the resolved call graph, including multiple callers. Short
-straight-line native scalar programs can use the same allowance. Replay
+forwarding across the resolved call graph and checks wide locals across a
+compact body's incoming control-flow edges. Short straight-line native scalar
+programs can use the same allowance. Replay
 preserves argument snapshots, control-flow entry and the order of checked
 arithmetic.
 A helper without a declared result can replay its checks and observations
@@ -145,7 +147,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v271 with
+incoming status check. The native artifact cache uses generation v272 with
 this lowering.
 
 ### CKB-VM measurements
@@ -269,6 +271,10 @@ rounds preserve an input that would overflow on the first iteration. An entry
 branch that selects a shared loop through two wrappers uses 2,504 bytes and
 5,144, 5,534 and 5,203 cycles. The direct branch uses 2,508 bytes and 5,146,
 5,536 and 5,208 cycles.
+Extracting the XOR and checked increment into an ordinary helper inside the
+same loop uses 10,364 `.text` bytes and 13,772, 16,088 and 20,720 cycles.
+All 24 call sites erase both helper frames. Adding 12 tail-forwarding helpers
+between the loop and arithmetic leaves those costs the same.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

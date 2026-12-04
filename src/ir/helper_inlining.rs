@@ -231,7 +231,6 @@ impl InlineHelpers {
                 _ => None,
             })
             .collect::<BTreeMap<_, _>>();
-        let compact_scalar_limits = control_flow::shared_scalar_limits(source, &functions, &call_counts);
         let mut outstanding = HashMap::new();
         let mut callers = HashMap::<&str, Vec<&str>>::new();
         let mut ready = VecDeque::new();
@@ -252,8 +251,20 @@ impl InlineHelpers {
 
         // Choose callee plans before their callers. Recursive dependencies
         // remain ordinary, and upstream callers keep their original edges.
-        let mut plans = Self::default();
+        let mut planning_order = Vec::with_capacity(functions.len());
         while let Some(name) = ready.pop_front() {
+            planning_order.push(name);
+            for caller in callers.remove(name).into_iter().flatten() {
+                let remaining = outstanding.get_mut(caller).expect("typed call has a caller");
+                *remaining -= 1;
+                if *remaining == 0 {
+                    ready.push_back(caller);
+                }
+            }
+        }
+        let compact_scalar_limits = control_flow::shared_scalar_limits(source, &functions, &call_counts, &planning_order);
+        let mut plans = Self::default();
+        for name in planning_order {
             let limit = match call_counts.get(name).copied().unwrap_or_default() {
                 0 => 0,
                 1 => usize::MAX,
@@ -261,13 +272,6 @@ impl InlineHelpers {
             };
             if let Some(plan) = plans.plan(functions[name], &values, &allocated_owners, limit, inline_owned_arenas) {
                 plans.0.insert(name.to_string(), Arc::new(plan));
-            }
-            for caller in callers.remove(name).into_iter().flatten() {
-                let remaining = outstanding.get_mut(caller).expect("typed call has a caller");
-                *remaining -= 1;
-                if *remaining == 0 {
-                    ready.push_back(caller);
-                }
             }
         }
         plans
@@ -481,24 +485,9 @@ impl InlineHelpers {
         records: &HashSet<&str>,
         limit: usize,
     ) -> Option<(InlineBody, InlineCost)> {
-        let [IrInstruction::Call { dest, func, args }] = block.instructions.as_slice() else {
-            return None;
-        };
+        let (dest, func, args) = forwarding_call(block, returned)?;
         let result = call_result_type(dest.as_ref());
-        let forwards_return = matches!(returned, Some(IrOperand::Var(value)) if dest.as_ref().is_some_and(|dest| dest.id == value.id));
-        let forwards_unit = *result == IrType::Unit && matches!(returned, None | Some(IrOperand::Const(IrConst::Unit)));
-        if !(forwards_return || forwards_unit) {
-            return None;
-        }
-        let mut arguments = args
-            .iter()
-            .map(|arg| match arg {
-                IrOperand::Const(value) => Some(ForwardArgument::Const(value.clone())),
-                IrOperand::Var(value) => {
-                    parameters.iter().position(|param| param.binding.id == value.id).map(ForwardArgument::Parameter)
-                }
-            })
-            .collect::<Option<Vec<_>>>()?;
+        let mut arguments = forwarding_arguments(parameters, args)?;
 
         let callee = match func {
             IrCallTarget::Function(called) => self.call_plan(called, result, args),
@@ -583,6 +572,26 @@ impl InlineHelpers {
         });
         erased
     }
+}
+
+fn forwarding_call<'a>(
+    block: &'a IrBlock,
+    returned: Option<&IrOperand>,
+) -> Option<(&'a Option<IrVar>, &'a IrCallTarget, &'a [IrOperand])> {
+    let [IrInstruction::Call { dest, func, args }] = block.instructions.as_slice() else { return None };
+    let forwards_return = matches!(returned, Some(IrOperand::Var(value)) if dest.as_ref().is_some_and(|dest| dest.id == value.id));
+    let forwards_unit =
+        *call_result_type(dest.as_ref()) == IrType::Unit && matches!(returned, None | Some(IrOperand::Const(IrConst::Unit)));
+    (forwards_return || forwards_unit).then_some((dest, func, args))
+}
+
+fn forwarding_arguments(parameters: &[IrParam], args: &[IrOperand]) -> Option<Vec<ForwardArgument>> {
+    args.iter()
+        .map(|arg| match arg {
+            IrOperand::Const(value) => Some(ForwardArgument::Const(value.clone())),
+            IrOperand::Var(value) => parameters.iter().position(|param| param.binding.id == value.id).map(ForwardArgument::Parameter),
+        })
+        .collect()
 }
 
 fn validity_call_targets(module: &IrModule) -> HashSet<String> {

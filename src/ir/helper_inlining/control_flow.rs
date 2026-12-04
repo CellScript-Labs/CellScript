@@ -11,32 +11,58 @@ use std::convert::Infallible;
 // spells it directly. Count its terminators as well as its instructions.
 const MAX_SHARED_SCALAR_STEPS: usize = 16;
 
+struct CompactScalarBody<'a> {
+    steps: usize,
+    callees: Vec<&'a str>,
+    shared: bool,
+}
+
 pub(super) fn shared_scalar_limits<'a>(
     module: &'a IrModule,
     functions: &BTreeMap<&'a str, &'a IrFunction>,
     call_counts: &HashMap<&str, usize>,
+    planning_order: &[&'a str],
 ) -> HashMap<&'a str, usize> {
-    let candidates = functions
-        .iter()
-        .filter_map(|(&name, function)| compact_scalar_steps(function).map(|steps| (name, steps)))
-        .collect::<HashMap<_, _>>();
-    if !candidates.keys().any(|name| call_counts.get(name).is_some_and(|&calls| calls > 1)) {
+    if !call_counts.values().any(|&calls| calls > 1) {
         return HashMap::new();
     }
-    if candidates.keys().all(|name| functions[name].params.iter().all(|param| param.ty != IrType::U128)) {
-        return candidates;
+    let mut candidates = HashMap::new();
+    for &name in planning_order {
+        if let Some(body) = compact_scalar_body(functions[name], &candidates) {
+            candidates.insert(name, body);
+        }
     }
-    let unvalidated = unvalidated_wide_inputs(module, functions, call_counts, &candidates);
-    candidates
-        .into_iter()
-        .filter(|(name, _)| {
-            functions[name]
+    let shared = |name: &str| call_counts.get(name).is_some_and(|&calls| calls > 1) && candidates[name].shared;
+    if !candidates.keys().copied().any(shared) {
+        return HashMap::new();
+    }
+    let unvalidated = if candidates.keys().all(|name| functions[name].params.iter().all(|param| param.ty != IrType::U128)) {
+        HashSet::new()
+    } else {
+        unvalidated_wide_inputs(module, functions, call_counts, &candidates)
+    };
+    let mut eligible = HashSet::new();
+    for &name in planning_order {
+        if let Some(body) = candidates.get(name)
+            && body.callees.iter().all(|callee| eligible.contains(callee))
+            && functions[name]
                 .params
                 .iter()
                 .enumerate()
-                .all(|(index, param)| param.ty != IrType::U128 || !unvalidated.contains(&(*name, index)))
-        })
-        .collect()
+                .all(|(index, param)| param.ty != IrType::U128 || !unvalidated.contains(&(name, index)))
+        {
+            eligible.insert(name);
+        }
+    }
+    let mut pending = eligible.into_iter().filter(|&name| shared(name)).collect::<Vec<_>>();
+    let mut limits = HashMap::new();
+    while let Some(name) = pending.pop() {
+        let body = &candidates[name];
+        if limits.insert(name, body.steps).is_none() {
+            pending.extend(body.callees.iter().copied());
+        }
+    }
+    limits
 }
 
 // A value carries the caller's wide parameter indices that must already be
@@ -47,7 +73,7 @@ fn unvalidated_wide_inputs<'a>(
     module: &'a IrModule,
     functions: &BTreeMap<&'a str, &'a IrFunction>,
     call_counts: &HashMap<&str, usize>,
-    candidates: &HashMap<&str, usize>,
+    candidates: &HashMap<&str, CompactScalarBody<'_>>,
 ) -> HashSet<WideInput<'a>> {
     let implicit_roots = validity_call_targets(module);
     let mut unvalidated = HashSet::new();
@@ -88,8 +114,17 @@ fn unvalidated_wide_inputs<'a>(
         if !call_targets(body).any(|name| functions.contains_key(name)) {
             continue;
         }
+        let compact = candidates.get(caller).filter(|candidate| body.blocks.len() > 1 && !candidate.callees.is_empty());
+        let block_inputs = compact.map(|_| compact_wide_block_inputs(body, initial.keys().copied().collect()));
+        let wide_params =
+            params.iter().enumerate().filter_map(|(index, param)| (param.ty == IrType::U128).then_some(index)).collect::<Vec<_>>();
         for block in &body.blocks {
             let mut proven = initial.clone();
+            if let Some(inputs) = block_inputs.as_ref().and_then(|inputs| inputs.get(&block.id)) {
+                for &id in inputs {
+                    proven.entry(id).or_insert_with(|| wide_params.clone());
+                }
+            }
             for instruction in &block.instructions {
                 let mut fresh = materialized_u128_destination(instruction).map(|dest| (dest.id, Vec::new()));
                 if let IrInstruction::Call { dest, func: IrCallTarget::Function(name), args } = instruction
@@ -144,7 +179,71 @@ fn unvalidated_wide_inputs<'a>(
     unvalidated
 }
 
-fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {
+// Compact bodies have only scalar producers or summarized scalar callees.
+// A loop-carried local is readable at entry only if every incoming edge has
+// already defined it. The first block also has the ordinary parameter edge.
+fn compact_wide_block_inputs(body: &IrBody, parameters: HashSet<usize>) -> HashMap<BlockId, HashSet<usize>> {
+    let reachable = effective_reachable_blocks(body);
+    let blocks = body.blocks.iter().filter(|block| reachable.contains(&block.id)).collect::<Vec<_>>();
+    let all = parameters
+        .iter()
+        .copied()
+        .chain(
+            blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .filter_map(value_destination)
+                .filter(|dest| dest.ty == IrType::U128)
+                .map(|dest| dest.id),
+        )
+        .collect::<HashSet<_>>();
+    let mut inputs = blocks.iter().map(|block| (block.id, all.clone())).collect::<HashMap<_, _>>();
+    if let Some(entry) = blocks.first() {
+        inputs.insert(entry.id, parameters);
+    }
+    loop {
+        let mut changed = false;
+        for block in &blocks {
+            let mut output = inputs[&block.id].clone();
+            for instruction in &block.instructions {
+                let Some(dest) = value_destination(instruction).filter(|dest| dest.ty == IrType::U128) else { continue };
+                let readable = match instruction {
+                    IrInstruction::Call { args, .. } => args
+                        .iter()
+                        .all(|arg| !matches!(arg, IrOperand::Var(var) if var.ty == IrType::U128 && !output.contains(&var.id))),
+                    _ => materialized_u128_destination(instruction).is_some(),
+                };
+                if readable {
+                    output.insert(dest.id);
+                } else {
+                    output.remove(&dest.id);
+                }
+            }
+            let successors = match &block.terminator {
+                IrTerminator::Jump(target) => [Some(*target), None],
+                IrTerminator::Branch { cond: IrOperand::Const(IrConst::Bool(test)), then_block, else_block } => {
+                    [Some(if *test { *then_block } else { *else_block }), None]
+                }
+                IrTerminator::Branch { then_block, else_block, .. } => [Some(*then_block), Some(*else_block)],
+                IrTerminator::Return(_) => [None, None],
+            };
+            for successor in successors.into_iter().flatten() {
+                let incoming = inputs.get_mut(&successor).expect("reachable successor in compact body");
+                let previous = incoming.len();
+                incoming.retain(|id| output.contains(id));
+                changed |= incoming.len() != previous;
+            }
+        }
+        if !changed {
+            return inputs;
+        }
+    }
+}
+
+fn compact_scalar_body<'a>(
+    function: &'a IrFunction,
+    candidates: &HashMap<&str, CompactScalarBody<'_>>,
+) -> Option<CompactScalarBody<'a>> {
     let body = &function.body;
     if body.blocks.len() > MAX_SHARED_SCALAR_STEPS
         || !function.effects.is_empty()
@@ -159,8 +258,18 @@ fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {
     {
         return None;
     }
+    if let [block] = body.blocks.as_slice()
+        && block.runtime_error.is_none()
+        && let IrTerminator::Return(returned) = &block.terminator
+        && let Some((_, IrCallTarget::Function(name), args)) = forwarding_call(block, returned.as_ref())
+        && forwarding_arguments(&function.params, args).is_some()
+    {
+        let callee = candidates.get(name.as_str())?;
+        return Some(CompactScalarBody { steps: callee.steps, callees: vec![name.as_str()], shared: true });
+    }
     let reachable = effective_reachable_blocks(body);
     let mut steps = 0;
+    let mut callees = Vec::new();
     let mut has_branch = false;
     let mut uses_wide = function.return_type == Some(IrType::U128) || function.params.iter().any(|param| param.ty == IrType::U128);
     for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
@@ -169,18 +278,28 @@ fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {
             return None;
         }
         for instruction in &block.instructions {
+            visit_instruction_types(instruction, |ty| {
+                uses_wide |= *ty == IrType::U128;
+                scalar(ty).then_some(()).ok_or(())
+            })
+            .ok()?;
+            if let IrInstruction::Call { func: IrCallTarget::Function(name), dest: Some(_), .. } = instruction {
+                // Reserve the child's expanded cost before picking either
+                // plan. A repeated edge pays for each copy of the callee.
+                steps += candidates.get(name.as_str())?.steps;
+                if steps > MAX_SHARED_SCALAR_STEPS {
+                    return None;
+                }
+                callees.push(name.as_str());
+                continue;
+            }
             if !matches!(
                 instruction,
                 IrInstruction::LoadConst { .. }
                     | IrInstruction::Move { .. }
                     | IrInstruction::Binary { .. }
                     | IrInstruction::Unary { op: UnaryOp::Neg | UnaryOp::Not, .. }
-            ) || visit_instruction_types(instruction, |ty| {
-                uses_wide |= *ty == IrType::U128;
-                scalar(ty).then_some(()).ok_or(())
-            })
-            .is_err()
-            {
+            ) {
                 return None;
             }
             if let IrInstruction::Move { dest, src } = instruction
@@ -192,9 +311,10 @@ fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {
         has_branch |=
             matches!(&block.terminator, IrTerminator::Branch { cond, .. } if !matches!(cond, IrOperand::Const(IrConst::Bool(_))));
     }
-    // CFG replay copies the loop body and its backedge once. Straight-line
-    // wide bodies and single native operations use their existing cost paths.
-    (has_branch || (reachable.len() == 1 && !uses_wide && steps > 2)).then_some(steps)
+    // Standalone wide leaves and single native operations use their existing
+    // cost paths until they are needed by a shared compact caller.
+    let shared = has_branch || !callees.is_empty() || (reachable.len() == 1 && !uses_wide && steps > 2);
+    Some(CompactScalarBody { steps, callees, shared })
 }
 
 pub(super) struct InlineTypes<'a> {

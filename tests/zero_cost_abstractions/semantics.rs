@@ -1499,6 +1499,30 @@ fn repeated_scalar_loops_keep_independent_state_and_checked_results() {
             .collect(),
     };
     check_pair(&case, "adjust", 0, SITES, true);
+
+    let nested = Case {
+        name: "shared_wide_loop_with_nested_scalar_helper",
+        helper: "private fn twist(value: u128, mask: u128) -> u128 { (value ^ mask) + 1 }
+                 private fn adjust(value: u128, mask: u128, count: u64) -> u128 {
+                     let mut state = value; let mut rounds = count;
+                     while rounds != 0 { state = twist(state, mask); rounds = rounds - 1; }
+                     state
+                 }",
+        ..case
+    };
+    check_pair(&nested, "adjust", 0, SITES, true);
+    assert_calls(&compile_case(&nested, true, CompilerDiagnostics::default()), "twist", 0);
+
+    let mut forwarded_body = nested.helper.replace("state = twist", "state = forward0");
+    for index in 0..12 {
+        let target = if index == 11 { "twist".to_string() } else { format!("forward{}", index + 1) };
+        writeln!(forwarded_body, "private fn forward{index}(value: u128, mask: u128) -> u128 {{ {target}(value, mask) }}").unwrap();
+    }
+    let forwarded = Case { name: "shared_wide_loop_with_tail_forwarding_chain", helper: &forwarded_body, ..nested };
+    check_pair(&forwarded, "adjust", 0, SITES, true);
+    let compiled = compile_case(&forwarded, true, CompilerDiagnostics::default());
+    assert_calls(&compiled, "forward0", 0);
+    assert_calls(&compiled, "twist", 0);
 }
 
 #[test]
