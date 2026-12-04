@@ -69,6 +69,11 @@ const WIDE_COMPARE_LAYOUTS: [(&str, usize, &str); 4] = [
     ("wide_record_return/unoptimized", 3824, "4b01ddf517eddf2e9a23b144c3acc76f00a6ab6757278d6fe1158b7a09d2ac95"),
 ];
 
+// The optimized caller projects the returned record's fields directly and
+// drops the unused pack. Keep the frozen and unoptimized observations intact.
+const PROJECTED_WIDE_RECORD_LAYOUT: (&str, usize, &str) =
+    ("wide_record_return/default", 1944, "73e1539a1aafeea7662979913a3ec88eacc86519d962779b2bfea852dd12ed91");
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -171,5 +176,10 @@ fn ordinary_source_layout_matches_frozen_baseline() {
         entry["elf_bytes"] = json!(bytes);
         entry["elf_sha256"] = json!(sha256);
     }
+    let (name, bytes, sha256) = PROJECTED_WIDE_RECORD_LAYOUT;
+    let entry = cases.get_mut(name).unwrap();
+    assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap());
+    entry["elf_bytes"] = json!(bytes);
+    entry["elf_sha256"] = json!(sha256);
     assert_eq!(actual, expected, "ordinary layout diverged from the recorded ELF or checker expectations");
 }

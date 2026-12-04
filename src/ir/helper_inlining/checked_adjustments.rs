@@ -465,7 +465,7 @@ fn fuse_body(
         remapped.insert(block.id, positions);
         block.instructions = instructions;
     }
-    remap_borrow_positions(body, &remapped);
+    body.remap_borrow_positions(&remapped);
     body.source_bindings.retain(|binding| !erased_locals.contains(&binding.value.id));
     // The entry codec validates fixed-width witness values before entering
     // the body. An ordinary caller does not confer this guarantee.
@@ -540,18 +540,5 @@ fn fuse_body(
         }
         block.instructions = instructions;
     }
-    remap_borrow_positions(body, &remapped);
-}
-
-fn remap_borrow_positions(body: &mut IrBody, remapped: &HashMap<BlockId, Vec<usize>>) {
-    for region in &mut body.borrow_regions {
-        if let Some(positions) = remapped.get(&region.start_block) {
-            region.start_instruction = positions[region.start_instruction];
-        }
-        if let (Some(block), Some(end)) = (region.end_block, &mut region.end_instruction)
-            && let Some(positions) = remapped.get(&block)
-        {
-            *end = positions[*end];
-        }
-    }
+    body.remap_borrow_positions(&remapped);
 }

@@ -6,6 +6,10 @@ use crate::ast::{BinaryOp, CastExpr, Expr, UnaryOp};
 use crate::runtime_errors::CellScriptRuntimeError;
 use std::collections::HashMap;
 
+pub(super) fn scalar(ty: &IrType) -> bool {
+    matches!(ty, IrType::U8 | IrType::U16 | IrType::U32 | IrType::I32 | IrType::U64 | IrType::U128 | IrType::Bool)
+}
+
 impl IrConst {
     pub(super) fn ty(&self) -> IrType {
         match self {

@@ -1248,8 +1248,22 @@ impl CodeGenerator {
 
         self.emit_header();
 
+        let unused_descriptors = if self.options.diagnostics.enabled(crate::OptimizationPass::Inlining)
+            && self.options.diagnostics.enabled(crate::OptimizationPass::DeadCode)
+        {
+            let records = crate::ir::scalar_record_fields(ir);
+            if !records.is_empty() && crate::ir::scalar_only_module(ir) {
+                records
+            } else {
+                HashMap::new()
+            }
+        } else {
+            HashMap::new()
+        };
         for item in &ir.items {
-            if let IrItem::TypeDef(type_def) = item {
+            if let IrItem::TypeDef(type_def) = item
+                && !unused_descriptors.contains_key(type_def.name.as_str())
+            {
                 self.generate_type_def(type_def).map_err(|error| with_codegen_code(error, crate::error::DiagnosticCode::E2100))?;
             }
         }

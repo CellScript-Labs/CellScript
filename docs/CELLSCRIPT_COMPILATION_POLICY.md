@@ -38,6 +38,14 @@ compact body's incoming control-flow edges. Short straight-line native scalar
 programs can use the same allowance. Replay
 preserves argument snapshots, control-flow entry and the order of checked
 arithmetic.
+Small scalar helpers can also read fields of fixed scalar records passed by
+value or shared reference. The call-site proof follows owned record storage,
+copies and read-only references. A record with no remaining consumer can lose
+its pack after the compiler proves its fields are already readable. Proven
+copies of immutable wide fields can then forward to scalar arithmetic and the
+remaining scalar locals can use consecutive slots. In scalar-only artifacts,
+unused descriptors for these records are omitted from the ELF. Their source
+declarations remain in compiler metadata.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -147,7 +155,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v272 with
+incoming status check. The native artifact cache uses generation v273 with
 this lowering.
 
 ### CKB-VM measurements
@@ -165,7 +173,7 @@ transactions. The `.text` sizes include the entry and runtime code.
 | Named array bound | 3,974 | 3,974 | 3,974 | 1,196 | 1,196 | 1,196 |
 | Immutable local forwarding | 3,771 | 3,730 | 3,730 | 1,192 | 1,132 | 1,132 |
 | Generic `u128` forwarding | 4,353 | 3,898 | 3,898 | 1,680 | 1,000 | 1,000 |
-| Generic fixed record forwarding | 4,318 | 3,986 | 3,986 | 1,400 | 1,200 | 1,200 |
+| Generic fixed record forwarding | 4,318 | 3,737 | 3,737 | 1,400 | 1,144 | 1,144 |
 | Checked `u128` addition | 4,944 | 4,219 | 4,219 | 2,184 | 1,100 | 1,100 |
 | Argument evaluation order | 3,824 | 3,773 | 3,780 | 1,268 | 1,196 | 1,208 |
 | Failure in an unused argument | 4,023 | 3,974 | 3,974 | 1,332 | 1,264 | 1,264 |
@@ -190,7 +198,7 @@ short-circuit result as an `if` condition uses 1,148 bytes and 3,621, 3,662, and
 
 The settlement case combines named arguments, a generic fixed-layout record,
 and checked `u128` arithmetic. It produces a byte-identical ELF with a
-1,392-byte `.text` section. The two accepted inputs take 5,332 and 5,336 CKB-VM
+1,320-byte `.text` section. The two accepted inputs take 4,879 and 4,883 CKB-VM
 cycles in both versions. Four rejected inputs exercise value checks and overflow.
 
 | Composition | `.text` bytes in both builds | CKB-VM cycles per accepted input in both builds |
@@ -207,7 +215,6 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 144 checked additions in a single-use helper | 17,116 | 13,657 |
 | Single-use branch with 144 checked additions | 53,672 | 36,862 and 17,588 |
 | Two wrappers around a shared loop with validated inputs | 1,732 | 4,665 and 5,055 |
-| Branch passing a borrowed record through two wrappers | 3,020 | 6,221, 6,611, and 5,941 |
 | Wrapper returning the fixed record from a shared callee | 3,488 | 9,292 and 8,440 |
 | Wrapper returning the nine-field fixed tuple from a shared callee | 3,808 | 12,325 and 11,473 |
 | 161 forwarding helpers that swap checked `u128` arguments | 1,100 | 4,220 |
@@ -235,6 +242,7 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 calls to wide left-shift helpers with `u32` counts | 5,496 | 8,136, 8,016, 8,013, and 8,013 |
 | 24 calls to wide right-shift helpers with `u64` counts | 6,648 | 10,464, 10,344, 10,341, and 10,341 |
 | 24 calls to XOR then increment a `u128` | 4,608 | 12,436 |
+| 24 calls to XOR then increment fields read from a fixed record | 4,608 | 12,436 per accepted input |
 | 24 calls to increment then divide a `u128` | 5,116 | 118,059 |
 | 24 calls to adjust a `u64` shift count and compare the wide result | 8,484 | 11,510 and 11,630 |
 | 24 calls to a wide branch that selects an XOR or checked increment | 11,528 | 15,464 and 15,304 |
@@ -275,6 +283,9 @@ Extracting the XOR and checked increment into an ordinary helper inside the
 same loop uses 10,364 `.text` bytes and 13,772, 16,088 and 20,720 cycles.
 All 24 call sites erase both helper frames. Adding 12 tail-forwarding helpers
 between the loop and arithmetic leaves those costs the same.
+Passing a borrowed fixed record through two wrappers to a shared loop uses
+2,852 `.text` bytes and 5,910, 6,300 and 5,760 cycles. The source with direct
+calls uses 3,020 bytes and 6,221, 6,611 and 5,941 cycles.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

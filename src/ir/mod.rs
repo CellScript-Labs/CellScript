@@ -10,12 +10,14 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod aggregate_storage;
+pub(crate) use aggregate_storage::{scalar_only_module, scalar_record_fields};
 mod assignments;
 mod call_lowering;
 mod constant_values;
 mod expressions;
 mod projections;
 mod scalar_types;
+use scalar_types::scalar;
 mod tail_values;
 
 mod aggregate_expressions;
@@ -2725,6 +2727,7 @@ pub(crate) fn generate_optimized(
     };
     let fused = helper_inlining::fuse_checked_adjustments(&mut ir);
     let erased = helpers.prune(&mut ir, &fused);
+    aggregate_storage::eliminate_dead_scalar_records(&mut ir);
     crate::effects::populate(&mut ir)?;
     Ok((ir, erased))
 }

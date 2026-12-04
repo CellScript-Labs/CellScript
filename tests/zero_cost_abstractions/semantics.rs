@@ -1631,6 +1631,98 @@ fn wide_comparison_helpers_match_handwritten_unsigned_ordering() {
 }
 
 #[test]
+fn shared_fixed_record_projections_match_handwritten_scalar_values() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u128, witness expected: u128".to_string();
+    let mut fields = String::new();
+    let mut calls = String::new();
+    let mut flat = String::new();
+    let mut previous = "value".to_string();
+    for index in 1..=SITES {
+        let mask = format!("mask{index}");
+        let record = format!("record{index}");
+        let result = format!("n{index}");
+        write!(parameters, ", witness {mask}: u128").unwrap();
+        let construct = format!("let {record} = new Quote {{ value: {previous}, delta: {mask}, }};");
+        writeln!(fields, "{construct} let {result} = ({record}.value ^ {record}.delta) + 1;").unwrap();
+        writeln!(calls, "{construct} let {result} = adjust(&{record});").unwrap();
+        writeln!(flat, "let {result} = ({previous} ^ {mask}) + 1;").unwrap();
+        previous = result;
+    }
+    for body in [&mut fields, &mut calls, &mut flat] {
+        writeln!(body, "require {previous} == expected;").unwrap();
+    }
+    let masks = (1..=SITES).map(|index| (1u128 << (72 + index)) | index as u128).collect::<Vec<_>>();
+    let wide = (1u128 << 119) | 17;
+    let case = Case {
+        name: "shared_fixed_record_projection",
+        declarations: "private struct Quote { value: u128, delta: u128, }",
+        parameters: &parameters,
+        helper: "private fn adjust(record: &Quote) -> u128 { (record.value ^ record.delta) + 1 }",
+        inline: &fields,
+        abstraction: &calls,
+        inputs: [(wide, false), (0, false), (wide, true), (u128::MAX ^ masks[0], false)]
+            .into_iter()
+            .map(|(value, wrong)| {
+                let result = masks.iter().try_fold(value, |value, &mask| (value ^ mask).checked_add(1));
+                let (expected, exit_code) = match result {
+                    Some(expected) if !wrong => (expected, 0),
+                    Some(expected) => (expected ^ 1, ASSERTION),
+                    None => (0, OVERFLOW),
+                };
+                Input { arguments: [value, expected].into_iter().chain(masks.iter().copied()).map(Arg::U128).collect(), exit_code }
+            })
+            .collect(),
+    };
+    check_pair(&case, "adjust", 0, SITES, true);
+    let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    let handwritten = compile_case(&case, false, CompilerDiagnostics::default());
+    assert!(standard.artifact_bytes == handwritten.artifact_bytes);
+
+    let by_value = Case {
+        name: "shared_fixed_record_by_value_projection",
+        helper: "private fn adjust(record: Quote) -> u128 { (record.value ^ record.delta) + 1 }",
+        abstraction: &calls.replace("adjust(&", "adjust("),
+        ..case
+    };
+    check_pair(&by_value, "adjust", 0, SITES, true);
+    let flat_case = Case { name: "shared_projection_flattened", declarations: "", inline: &flat, ..by_value };
+    let baseline = measure(&flat_case, false, CompilerDiagnostics::default());
+    let observed = observe(&standard, &flat_case.inputs, "fixed record projections against scalar expressions");
+    assert_eq!(observed.exit_codes, baseline.exit_codes);
+    assert_eq!(observed.text_bytes, baseline.text_bytes);
+    assert_eq!(observed.success_cycles, baseline.success_cycles);
+}
+
+#[test]
+fn removed_record_storage_preserves_initializer_failures_and_scalar_snapshots() {
+    let case = Case {
+        name: "record_projection_preserves_initializer_failure",
+        declarations: "private struct Quote { value: u128, delta: u128, }",
+        parameters: "witness value: u128, witness changed: u128, witness divisor: u128",
+        helper: "",
+        inline: "let projected = new Quote { value: value, delta: value / divisor, };
+                 let mut current = value;
+                 let snapshot = new Quote { value: current, delta: value, };
+                 current = changed;
+                 require projected.value == snapshot.value;
+                 require current == changed;",
+        abstraction: "",
+        inputs: [((1 << 119) | 17, 19, 2, 0), (17, 19, 0, DIVISION)]
+            .into_iter()
+            .map(|(value, changed, divisor, exit_code)| Input {
+                arguments: vec![Arg::U128(value), Arg::U128(changed), Arg::U128(divisor)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let plain = measure(&case, false, CompilerDiagnostics::without_optimizations());
+    let optimized = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(optimized.exit_codes, plain.exit_codes);
+    assert!(optimized.text_bytes < plain.text_bytes);
+}
+
+#[test]
 fn wide_shift_helpers_match_handwritten_mixed_width_operations() {
     const SITES: usize = 24;
     let wide = (1u128 << 126) | (1u128 << 100) | 17;
@@ -1964,9 +2056,9 @@ fn helper_frames_disappear_across_validated_loop_arguments() {
 }
 
 #[test]
-fn inlined_wrappers_preserve_reference_arguments_of_retained_calls() {
+fn inlined_wrappers_preserve_validated_and_retained_reference_arguments() {
     let case = Case {
-        name: "retained_borrowed_call",
+        name: "shared_borrowed_loop",
         declarations: "private struct Seed { value: u128, }
                        private fn total(seed: &Seed, count: u64) -> u128 {
                            let mut index = 0;
@@ -2001,6 +2093,24 @@ fn inlined_wrappers_preserve_reference_arguments_of_retained_calls() {
     };
     check_pair(&case, "quoted", 0, 1, true);
     let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&standard, "wrapped", 0);
+    assert_calls(&standard, "total", 0);
+
+    let retained = Case {
+        name: "retained_borrowed_call",
+        declarations: &case.declarations.replace("value: u128, }", "value: u128, marker: [u8; 2], }"),
+        inline: &case
+            .inline
+            .replace("value: value, }", "value: value, marker: b\"xy\", }")
+            .replace("value: 9, }", "value: 9, marker: b\"xy\", }"),
+        abstraction: &case
+            .abstraction
+            .replace("value: value, }", "value: value, marker: b\"xy\", }")
+            .replace("value: 9, }", "value: 9, marker: b\"xy\", }"),
+        ..case
+    };
+    check_pair(&retained, "quoted", 0, 1, true);
+    let standard = compile_case(&retained, true, CompilerDiagnostics::default());
     assert_calls(&standard, "wrapped", 0);
     assert_calls(&standard, "total", 2);
 }

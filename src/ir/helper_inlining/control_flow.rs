@@ -3,7 +3,7 @@
 use super::replay::ReplayProgress;
 use super::*;
 use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
-use crate::ir::u128_storage::{exclude_written_u128_locals, materialized_u128_destination, readonly_witness_u128};
+use crate::ir::u128_storage::{materialized_u128_destination, readonly_witness_u128};
 use lexical_borrow::BorrowReplay;
 use std::convert::Infallible;
 
@@ -26,9 +26,10 @@ pub(super) fn shared_scalar_limits<'a>(
     if !call_counts.values().any(|&calls| calls > 1) {
         return HashMap::new();
     }
+    let records = crate::ir::aggregate_storage::scalar_record_fields(module).into_keys().collect::<HashSet<_>>();
     let mut candidates = HashMap::new();
     for &name in planning_order {
-        if let Some(body) = compact_scalar_body(functions[name], &candidates) {
+        if let Some(body) = compact_scalar_body(functions[name], &candidates, &records) {
             candidates.insert(name, body);
         }
     }
@@ -36,11 +37,12 @@ pub(super) fn shared_scalar_limits<'a>(
     if !candidates.keys().copied().any(shared) {
         return HashMap::new();
     }
-    let unvalidated = if candidates.keys().all(|name| functions[name].params.iter().all(|param| param.ty != IrType::U128)) {
-        HashSet::new()
-    } else {
-        unvalidated_wide_inputs(module, functions, call_counts, &candidates)
-    };
+    let unvalidated =
+        if candidates.keys().all(|name| functions[name].params.iter().all(|param| !needs_storage_proof(&param.ty, &records))) {
+            HashSet::new()
+        } else {
+            unvalidated_inputs(module, functions, call_counts, &candidates, &records)
+        };
     let mut eligible = HashSet::new();
     for &name in planning_order {
         if let Some(body) = candidates.get(name)
@@ -49,7 +51,7 @@ pub(super) fn shared_scalar_limits<'a>(
                 .params
                 .iter()
                 .enumerate()
-                .all(|(index, param)| param.ty != IrType::U128 || !unvalidated.contains(&(name, index)))
+                .all(|(index, param)| !needs_storage_proof(&param.ty, &records) || !unvalidated.contains(&(name, index)))
         {
             eligible.insert(name);
         }
@@ -65,19 +67,20 @@ pub(super) fn shared_scalar_limits<'a>(
     limits
 }
 
-// A value carries the caller's wide parameter indices that must already be
+// A value carries the caller's parameter indices that must already be
 // readable. An empty list is unconditional proof and a missing entry is unknown.
-type WideInput<'a> = (&'a str, usize);
+type StorageInput<'a> = (&'a str, usize);
 
-fn unvalidated_wide_inputs<'a>(
+fn unvalidated_inputs<'a>(
     module: &'a IrModule,
     functions: &BTreeMap<&'a str, &'a IrFunction>,
     call_counts: &HashMap<&str, usize>,
     candidates: &HashMap<&str, CompactScalarBody<'_>>,
-) -> HashSet<WideInput<'a>> {
+    records: &HashSet<&str>,
+) -> HashSet<StorageInput<'a>> {
     let implicit_roots = validity_call_targets(module);
     let mut unvalidated = HashSet::new();
-    let mut dependents = HashMap::<WideInput<'a>, Vec<WideInput<'a>>>::new();
+    let mut dependents = HashMap::<StorageInput<'a>, Vec<StorageInput<'a>>>::new();
     for item in &module.items {
         let (body, params, caller, entry) = match item {
             IrItem::Function(function) => (&function.body, &function.params, function.name.as_str(), false),
@@ -87,10 +90,26 @@ fn unvalidated_wide_inputs<'a>(
         };
         let mut stable = params
             .iter()
-            .filter(|param| readonly_witness_u128(param) && body.cell_binding_for_local(param.binding.id).is_none())
+            .filter(|param| {
+                needs_storage_proof(&param.ty, records)
+                    && !param.is_mut
+                    && !param.is_ref
+                    && !param.is_read_ref
+                    && body.cell_binding_for_local(param.binding.id).is_none()
+            })
             .map(|param| param.binding.id)
             .collect::<HashSet<_>>();
-        exclude_written_u128_locals(body, &mut stable);
+        if !stable.is_empty() {
+            for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
+                visit_instruction_variable_accesses(instruction, |var, written| {
+                    if written {
+                        stable.remove(&var.id);
+                    }
+                    Ok::<_, Infallible>(())
+                })
+                .unwrap();
+            }
+        }
         let entry_is_witness_only = entry && !call_counts.contains_key(caller);
         // Validity predicates can call outside the explicit ordinary IR edges.
         let explicit_only = !entry && !implicit_roots.contains(caller) && call_counts.contains_key(caller);
@@ -98,10 +117,10 @@ fn unvalidated_wide_inputs<'a>(
             .iter()
             .enumerate()
             .filter_map(|(index, param)| {
-                if param.ty != IrType::U128 {
+                if !needs_storage_proof(&param.ty, records) {
                     return None;
                 }
-                if stable.contains(&param.binding.id) && entry_is_witness_only {
+                if stable.contains(&param.binding.id) && entry_is_witness_only && readonly_witness_u128(param) {
                     Some((param.binding.id, Vec::new()))
                 } else if stable.contains(&param.binding.id) && explicit_only && param.source == ParamSource::Default {
                     Some((param.binding.id, vec![index]))
@@ -115,23 +134,34 @@ fn unvalidated_wide_inputs<'a>(
             continue;
         }
         let compact = candidates.get(caller).filter(|candidate| body.blocks.len() > 1 && !candidate.callees.is_empty());
-        let block_inputs = compact.map(|_| compact_wide_block_inputs(body, initial.keys().copied().collect()));
-        let wide_params =
-            params.iter().enumerate().filter_map(|(index, param)| (param.ty == IrType::U128).then_some(index)).collect::<Vec<_>>();
+        let block_inputs = compact.map(|_| compact_block_inputs(body, initial.keys().copied().collect(), records));
+        let storage_params = params
+            .iter()
+            .enumerate()
+            .filter_map(|(index, param)| needs_storage_proof(&param.ty, records).then_some(index))
+            .collect::<Vec<_>>();
         for block in &body.blocks {
             let mut proven = initial.clone();
             if let Some(inputs) = block_inputs.as_ref().and_then(|inputs| inputs.get(&block.id)) {
                 for &id in inputs {
-                    proven.entry(id).or_insert_with(|| wide_params.clone());
+                    proven.entry(id).or_insert_with(|| storage_params.clone());
                 }
             }
             for instruction in &block.instructions {
-                let mut fresh = materialized_u128_destination(instruction).map(|dest| (dest.id, Vec::new()));
+                let mut fresh = materialized_destination(instruction, records).map(|dest| (dest.id, Vec::new()));
+                if let Some((dest, source)) = projected_storage(instruction, records)
+                    && let IrOperand::Var(source) = source
+                    && let Some(evidence) = proven.get(&source.id)
+                {
+                    fresh = Some((dest.id, evidence.clone()));
+                }
                 if let IrInstruction::Call { dest, func: IrCallTarget::Function(name), args } = instruction
                     && let Some(function) = functions.get(name.as_str())
                 {
                     let mut result_inputs = Some(HashSet::new());
-                    for (index, param) in function.params.iter().enumerate().filter(|(_, param)| param.ty == IrType::U128) {
+                    for (index, param) in
+                        function.params.iter().enumerate().filter(|(_, param)| needs_storage_proof(&param.ty, records))
+                    {
                         let input = (name.as_str(), index);
                         let evidence = match args.get(index) {
                             Some(IrOperand::Const(IrConst::U128(_))) => Some(&[][..]),
@@ -160,7 +190,7 @@ fn unvalidated_wide_inputs<'a>(
                     }
                 }
                 visit_instruction_variable_accesses(instruction, |var, written| {
-                    if written && var.ty == IrType::U128 {
+                    if written && needs_storage_proof(&var.ty, records) {
                         proven.remove(&var.id);
                     }
                     Ok::<_, Infallible>(())
@@ -179,10 +209,46 @@ fn unvalidated_wide_inputs<'a>(
     unvalidated
 }
 
+fn fixed_record(ty: &IrType, records: &HashSet<&str>) -> bool {
+    let owned = match ty {
+        IrType::Ref(inner) => inner.as_ref(),
+        _ => ty,
+    };
+    matches!(owned, IrType::Named(name) if records.contains(name.as_str()))
+}
+
+fn needs_storage_proof(ty: &IrType, records: &HashSet<&str>) -> bool {
+    *ty == IrType::U128 || fixed_record(ty, records)
+}
+
+fn materialized_destination<'a>(instruction: &'a IrInstruction, records: &HashSet<&str>) -> Option<&'a IrVar> {
+    if let IrInstruction::Tuple { dest, .. } = instruction
+        && matches!(&dest.ty, IrType::Named(name) if records.contains(name.as_str()))
+    {
+        return Some(dest);
+    }
+    materialized_u128_destination(instruction)
+}
+
+fn projected_storage<'a>(instruction: &'a IrInstruction, records: &HashSet<&str>) -> Option<(&'a IrVar, &'a IrOperand)> {
+    match instruction {
+        IrInstruction::Move { dest, src } if fixed_record(&dest.ty, records) && dest.ty == src.ty() => Some((dest, src)),
+        IrInstruction::Unary { dest, op: UnaryOp::Ref, operand }
+            if matches!(&dest.ty, IrType::Ref(inner) if **inner == operand.ty()) && fixed_record(&dest.ty, records) =>
+        {
+            Some((dest, operand))
+        }
+        IrInstruction::FieldAccess { dest, obj, .. } if dest.ty == IrType::U128 && fixed_record(&obj.ty(), records) => {
+            Some((dest, obj))
+        }
+        _ => None,
+    }
+}
+
 // Compact bodies have only scalar producers or summarized scalar callees.
 // A loop-carried local is readable at entry only if every incoming edge has
 // already defined it. The first block also has the ordinary parameter edge.
-fn compact_wide_block_inputs(body: &IrBody, parameters: HashSet<usize>) -> HashMap<BlockId, HashSet<usize>> {
+fn compact_block_inputs(body: &IrBody, parameters: HashSet<usize>, records: &HashSet<&str>) -> HashMap<BlockId, HashSet<usize>> {
     let reachable = effective_reachable_blocks(body);
     let blocks = body.blocks.iter().filter(|block| reachable.contains(&block.id)).collect::<Vec<_>>();
     let all = parameters
@@ -193,7 +259,7 @@ fn compact_wide_block_inputs(body: &IrBody, parameters: HashSet<usize>) -> HashM
                 .iter()
                 .flat_map(|block| &block.instructions)
                 .filter_map(value_destination)
-                .filter(|dest| dest.ty == IrType::U128)
+                .filter(|dest| needs_storage_proof(&dest.ty, records))
                 .map(|dest| dest.id),
         )
         .collect::<HashSet<_>>();
@@ -206,12 +272,15 @@ fn compact_wide_block_inputs(body: &IrBody, parameters: HashSet<usize>) -> HashM
         for block in &blocks {
             let mut output = inputs[&block.id].clone();
             for instruction in &block.instructions {
-                let Some(dest) = value_destination(instruction).filter(|dest| dest.ty == IrType::U128) else { continue };
+                let Some(dest) = value_destination(instruction).filter(|dest| needs_storage_proof(&dest.ty, records)) else {
+                    continue;
+                };
                 let readable = match instruction {
                     IrInstruction::Call { args, .. } => args
                         .iter()
-                        .all(|arg| !matches!(arg, IrOperand::Var(var) if var.ty == IrType::U128 && !output.contains(&var.id))),
-                    _ => materialized_u128_destination(instruction).is_some(),
+                        .all(|arg| !matches!(arg, IrOperand::Var(var) if needs_storage_proof(&var.ty, records) && !output.contains(&var.id))),
+                    _ => materialized_destination(instruction, records).is_some()
+                        || matches!(projected_storage(instruction, records), Some((_, IrOperand::Var(source))) if output.contains(&source.id)),
                 };
                 if readable {
                     output.insert(dest.id);
@@ -243,6 +312,7 @@ fn compact_wide_block_inputs(body: &IrBody, parameters: HashSet<usize>) -> HashM
 fn compact_scalar_body<'a>(
     function: &'a IrFunction,
     candidates: &HashMap<&str, CompactScalarBody<'_>>,
+    records: &HashSet<&str>,
 ) -> Option<CompactScalarBody<'a>> {
     let body = &function.body;
     if body.blocks.len() > MAX_SHARED_SCALAR_STEPS
@@ -253,7 +323,11 @@ fn compact_scalar_body<'a>(
         || !body.zk_origins.is_empty()
         || !function.return_type.as_ref().is_some_and(scalar)
         || function.params.iter().any(|param| {
-            !scalar(&param.ty) || param.is_mut || param.is_ref || param.is_read_ref || param.source != ParamSource::Default
+            !(scalar(&param.ty) || fixed_record(&param.ty, records))
+                || param.is_mut
+                || param.is_ref
+                || param.is_read_ref
+                || param.source != ParamSource::Default
         })
     {
         return None;
@@ -271,6 +345,7 @@ fn compact_scalar_body<'a>(
     let mut steps = 0;
     let mut callees = Vec::new();
     let mut has_branch = false;
+    let mut has_projection = false;
     let mut uses_wide = function.return_type == Some(IrType::U128) || function.params.iter().any(|param| param.ty == IrType::U128);
     for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
         steps += block.instructions.len() + 1;
@@ -280,7 +355,7 @@ fn compact_scalar_body<'a>(
         for instruction in &block.instructions {
             visit_instruction_types(instruction, |ty| {
                 uses_wide |= *ty == IrType::U128;
-                scalar(ty).then_some(()).ok_or(())
+                (scalar(ty) || fixed_record(ty, records)).then_some(()).ok_or(())
             })
             .ok()?;
             if let IrInstruction::Call { func: IrCallTarget::Function(name), dest: Some(_), .. } = instruction {
@@ -293,6 +368,13 @@ fn compact_scalar_body<'a>(
                 callees.push(name.as_str());
                 continue;
             }
+            if let IrInstruction::FieldAccess { dest, obj, .. } = instruction
+                && scalar(&dest.ty)
+                && fixed_record(&obj.ty(), records)
+            {
+                has_projection = true;
+                continue;
+            }
             if !matches!(
                 instruction,
                 IrInstruction::LoadConst { .. }
@@ -303,7 +385,7 @@ fn compact_scalar_body<'a>(
                 return None;
             }
             if let IrInstruction::Move { dest, src } = instruction
-                && checked_cast_maximum(&src.ty(), &dest.ty).is_some()
+                && (!scalar(&dest.ty) || checked_cast_maximum(&src.ty(), &dest.ty).is_some())
             {
                 return None;
             }
@@ -313,7 +395,7 @@ fn compact_scalar_body<'a>(
     }
     // Standalone wide leaves and single native operations use their existing
     // cost paths until they are needed by a shared compact caller.
-    let shared = has_branch || !callees.is_empty() || (reachable.len() == 1 && !uses_wide && steps > 2);
+    let shared = has_branch || has_projection || !callees.is_empty() || (reachable.len() == 1 && !uses_wide && steps > 2);
     Some(CompactScalarBody { steps, callees, shared })
 }
 

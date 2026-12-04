@@ -639,10 +639,6 @@ fn block_call_targets(block: &IrBlock) -> impl Iterator<Item = &str> {
     })
 }
 
-fn scalar(ty: &IrType) -> bool {
-    matches!(ty, IrType::U8 | IrType::U16 | IrType::U32 | IrType::I32 | IrType::U64 | IrType::U128 | IrType::Bool)
-}
-
 fn scalar_or_unit(ty: &IrType) -> bool {
     *ty == IrType::Unit || scalar(ty)
 }
