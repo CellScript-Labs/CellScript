@@ -2850,6 +2850,33 @@ fn constructor_dispatch_shares_conditionally_evaluated_products() {
     };
     check_product(&case);
 
+    let changed_payload = Case {
+        name: "mutable_payload_between_constructor_fields",
+        inline: &case
+            .inline
+            .replace("let first =", "let offset = if enabled { base = base + step; base } else { base }; let first =")
+            .replace("saved + step", "saved + offset")
+            .replace("saved ^ step", "saved ^ offset"),
+        abstraction: &case.abstraction.replace(
+            "if use_offset { Offset::Use(step) } else { Offset::Keep(step) }",
+            "{ base = base + step; if use_offset { Offset::Use(base) } else { Offset::Keep(step) } }",
+        ),
+        inputs: case
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(index, input)| {
+                let mut arguments = input.arguments.clone();
+                if matches!(index, 5 | 7) {
+                    arguments[5] = Arg::U128((1 << 120) | 80);
+                }
+                Input { arguments, exit_code: input.exit_code }
+            })
+            .collect(),
+        ..case
+    };
+    check_product(&changed_payload);
+
     let checked = Case {
         name: "conditionally_evaluated_checked_initializer",
         parameters: &format!("{}, witness divisor: u128", case.parameters),
@@ -2956,6 +2983,141 @@ fn constructor_dispatch_shares_conditionally_evaluated_products() {
         ..separate
     };
     check_product(&ordered);
+}
+
+#[test]
+fn constructor_dispatch_captures_mutable_selectors_at_each_decision() {
+    let check = |case: &Case<'_>| {
+        let original = compile_case(case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+        let fused = compile_case(case, true, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&original), 6);
+        assert_eq!(enum_constructor_count(&fused), 0, "{}", case.name);
+        let original = observe(&original, &case.inputs, "materialized mutable selector");
+        let fused = observe(&fused, &case.inputs, case.name);
+        let direct = measure(case, false, CompilerDiagnostics::default());
+        assert_eq!(original.exit_codes, direct.exit_codes);
+        assert_eq!(fused.exit_codes, direct.exit_codes);
+        println!(
+            "{} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+            case.name, fused.text_bytes, fused.success_cycles, direct.text_bytes, direct.success_cycles,
+        );
+        assert!(fused.text_bytes <= direct.text_bytes, "{} > {}", fused.text_bytes, direct.text_bytes);
+        assert!(
+            fused.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, explicit)| actual <= explicit),
+            "{:?} > {:?}",
+            fused.success_cycles,
+            direct.success_cycles
+        );
+    };
+    let inputs = |expected_value: fn(bool, bool, bool) -> u128| {
+        (0..8)
+            .map(|bits| {
+                let (enabled, add, use_offset) = (bits & 4 != 0, bits & 2 != 0, bits & 1 != 0);
+                (enabled, add, use_offset, 42, 2, expected_value(enabled, add, use_offset), 45, 0)
+            })
+            .chain([
+                (false, true, true, 42, 0, 0, 45, 0),
+                (true, true, true, u128::MAX, 0, 0, 0, DIVISION),
+                (false, true, true, u128::MAX, 0, 0, 0, OVERFLOW),
+            ])
+            .map(|(enabled, add, use_offset, value, divisor, expected, final_base, exit_code)| Input {
+                arguments: vec![
+                    Arg::Bool(enabled),
+                    Arg::Bool(add),
+                    Arg::Bool(use_offset),
+                    Arg::U128(value),
+                    Arg::U128(3),
+                    Arg::U128(expected),
+                    Arg::U128(final_base),
+                    Arg::U128(divisor),
+                ],
+                exit_code,
+            })
+            .collect()
+    };
+    let case = Case {
+        name: "mutable_selector_between_constructor_fields",
+        declarations: "private enum Mode { Add(u128), Xor(u128), }
+                       private enum Offset { Use(u128), Keep(u128), }
+                       private enum Plan { Pair(Mode, Offset), Bypass(u128), }",
+        parameters: "witness enabled: bool, witness add: bool, witness use_offset: bool, witness value: u128,
+                     witness step: u128, witness expected: u128, witness final_base: u128, witness divisor: u128",
+        helper: "",
+        inline: "let mut base = value;
+                         let mut apply_offset = use_offset;
+                         let saved = if enabled && add { apply_offset = !apply_offset; base / divisor } else { base };
+                         let first = if enabled && apply_offset { if add { saved + step } else { saved ^ step } } else { saved };
+                         base = value + step;
+                         let second = if enabled && apply_offset { if add { saved ^ step } else { saved + step } } else { saved };
+                         require (first ^ second) == expected;
+                         require base == final_base;
+                         let expected_offset = if enabled && add { !use_offset } else { use_offset };
+                         require apply_offset == expected_offset;",
+        abstraction: "let mut base = value;
+                         let mut apply_offset = use_offset;
+                         let plan = if enabled { Plan::Pair(
+                             if add { Mode::Add({ apply_offset = !apply_offset; base / divisor }) } else { Mode::Xor(base) },
+                             if apply_offset { Offset::Use(step) } else { Offset::Keep(step) },
+                         ) } else { Plan::Bypass(base) };
+                         let first = match plan {
+                             Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                             Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                             Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                             Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                             Plan::Bypass(x) => x,
+                         };
+                         base = value + step;
+                         let second = match plan {
+                             Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                             Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                             Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                             Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                             Plan::Bypass(x) => x,
+                         };
+                         require (first ^ second) == expected;
+                         require base == final_base;
+                         let expected_offset = if enabled && add { !use_offset } else { use_offset };
+                         require apply_offset == expected_offset;",
+        inputs: inputs(|enabled, add, use_offset| match (enabled, add, use_offset) {
+            (true, true, false) => 14,
+            (true, false, true) => 4,
+            _ => 0,
+        }),
+    };
+    check(&case);
+
+    let after_first = |body: &str| {
+        body.replace("base = value + step;", "base = value + step; apply_offset = !apply_offset;")
+            .replace("require apply_offset == expected_offset;", "require apply_offset != expected_offset;")
+    };
+    let changed_between_matches = Case {
+        name: "mutable_selector_between_matches",
+        inline: &after_first(case.inline)
+            .replace("enabled && apply_offset", "enabled && selected_offset")
+            .replace("let first =", "let selected_offset = apply_offset; let first ="),
+        abstraction: &after_first(case.abstraction),
+        ..case
+    };
+    check(&changed_between_matches);
+
+    let reused_selector = Case {
+        name: "one_selector_read_before_and_after_mutation",
+        inline: &case
+            .inline
+            .replace("let saved =", "let selected_mode = apply_offset; let saved =")
+            .replace("enabled && add {", "enabled && use_offset {")
+            .replace("if add {", "if selected_mode {")
+            .replace("apply_offset = !apply_offset;", "apply_offset = add;")
+            .replace("{ !use_offset } else", "{ add } else"),
+        abstraction: &case
+            .abstraction
+            .replace("if add {", "if apply_offset {")
+            .replace("apply_offset = !apply_offset;", "apply_offset = add;")
+            .replace("enabled && add { !use_offset }", "enabled && use_offset { add }"),
+        inputs: inputs(|enabled, other, first| if enabled && other && first { 14 } else { 0 }),
+        ..case
+    };
+    check(&reused_selector);
 }
 
 #[test]

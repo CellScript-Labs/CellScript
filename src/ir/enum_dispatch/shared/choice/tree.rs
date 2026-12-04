@@ -86,10 +86,14 @@ impl<'a> Tree<'a> {
         leaf: BlockId,
         conditions: &'s HashMap<BlockId, IrOperand>,
     ) -> impl Iterator<Item = (&'s IrOperand, bool)> + 's {
+        self.leaf_branches(leaf).map(|(parent, selected)| (&conditions[&parent], selected))
+    }
+
+    pub(super) fn leaf_branches(&self, leaf: BlockId) -> impl Iterator<Item = (BlockId, bool)> + '_ {
         std::iter::successors(Some(leaf), |id| self.parents.get(id).copied()).filter_map(|child| {
-            let parent = self.parents.get(&child)?;
-            let Node::Branch { children, .. } = &self.nodes[parent] else { unreachable!("a parent branches") };
-            Some((&conditions[parent], child == children[0]))
+            let &parent = self.parents.get(&child)?;
+            let Node::Branch { children, .. } = &self.nodes[&parent] else { unreachable!("a parent branches") };
+            Some((parent, child == children[0]))
         })
     }
 

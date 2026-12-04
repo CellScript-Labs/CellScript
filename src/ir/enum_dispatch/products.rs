@@ -589,7 +589,7 @@ fn keep_snapshots(
                 snapshot(&mut source, snapshots, instructions, ids)?;
                 Some(Field::Scalar(IrOperand::Var(source)))
             }
-            Field::Incoming(_) => None,
+            Field::Incoming(_) | Field::AtConstructor(..) => None,
             _ => Some(field.clone()),
         },
         &mut HashMap::new(),

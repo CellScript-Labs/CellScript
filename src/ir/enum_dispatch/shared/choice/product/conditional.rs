@@ -3,11 +3,13 @@
 
 use super::*;
 
+mod captures;
 mod evaluation;
+use captures::Captures;
 use evaluation::Evaluation;
 
 struct Alternative<'a> {
-    tests: Vec<(IrOperand, bool)>,
+    tests: Vec<(BlockId, bool)>,
     evaluation: Vec<BlockId>,
     value: KnownEnum<'a>,
 }
@@ -50,19 +52,19 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         dominated: HashMap::new(),
     };
     evaluation.prepare(&alternatives, &mut captures, &mut producer.instructions, ids)?;
-    let has_evaluation = !evaluation.blocks.is_empty();
+    let mut captures = Captures::new(captures, &blocks);
     let mut conditions = Vec::new();
     let mut selectors = HashMap::new();
     let mut cases = Vec::new();
     for Alternative { tests, value, evaluation: executed } in alternatives {
         let mut predicate = HashMap::new();
         let mut reachable = true;
-        for (mut condition, selected) in tests {
+        for (test, selected) in tests {
+            let condition = captures.condition(test, &mut evaluation, &mut producer.instructions, ids)?;
             if let IrOperand::Const(IrConst::Bool(value)) = condition {
                 reachable &= value == selected;
                 continue;
             }
-            captures.capture(&mut condition, &mut producer.instructions, ids)?;
             let id = *selectors.entry(condition.clone()).or_insert_with(|| {
                 let id = conditions.len();
                 conditions.push(condition);
@@ -75,13 +77,11 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         }
         let value = value.map_leaves(
             &mut |field| match field {
-                Field::Scalar(operand) => {
+                Field::AtConstructor(operand, block) => {
                     let operand = if let Some(slot) = evaluation.payload(operand, &executed)? {
                         IrOperand::Var(slot.clone())
                     } else {
-                        let mut operand = operand.clone();
-                        captures.capture(&mut operand, &mut producer.instructions, ids)?;
-                        operand
+                        captures.capture(*block, operand, &mut evaluation, &mut producer.instructions, ids)?
                     };
                     Some(Field::Scalar(operand))
                 }
@@ -92,6 +92,8 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         cases.push((predicate, value));
     }
 
+    let has_evaluation = !evaluation.blocks.is_empty();
+    let join_snapshots = captures.join_snapshots;
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
     let mut count = 0;
@@ -102,7 +104,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
             continue;
         }
         let from_join = binding.block == root.block && binding.block == head.block && binding.value.id == root.value.id;
-        if analysis.anchors_metadata(head.block) || !(from_join || precedes(analysis, binding, head, &mut captures.dominated)) {
+        if analysis.anchors_metadata(head.block) || !(from_join || precedes(analysis, binding, head, &mut captures.entry.dominated)) {
             return None;
         }
         let alternatives = cases.iter().enumerate().map(|(index, (_, value))| (index, value));
@@ -130,6 +132,10 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         return None;
     }
     if has_evaluation {
+        if !join_snapshots.is_empty() {
+            let join = rewrite.replacements.entry(root.block).or_insert_with(|| (*analysis.blocks[&root.block]).clone());
+            join.instructions.splice(..0, join_snapshots);
+        }
         evaluation.install(analysis, &blocks, producer, root.block, &mut rewrite)?;
     } else {
         if entry_routes_match {
@@ -216,30 +222,37 @@ impl<'a> Trace<'a, '_> {
                 has_inputs = true;
             }
             fields.reverse();
-            leaves.push((entry, path.value, fields, evaluated));
+            let value = path.value.map_leaves(
+                &mut |field| {
+                    Some(match field {
+                        Field::Scalar(operand) => Field::AtConstructor(operand.clone(), path.exit),
+                        _ => field.clone(),
+                    })
+                },
+                &mut HashMap::new(),
+            )?;
+            leaves.push((entry, value, fields, evaluated));
         }
         if !nested && !has_inputs {
             return None;
         }
         let tree = Tree::find(self.analysis, leaves.iter().map(|leaf| leaf.0), join)?;
         for branch in tree.branches() {
-            if !self.add(branch.id) || ((nested || branch.id != tree.entry) && !branch.instructions.is_empty()) {
+            if !self.add(branch.id) {
                 return None;
             }
+            if (nested || branch.id != tree.entry) && !branch.instructions.is_empty() {
+                self.initializers.insert(branch.id, branch.instructions.clone());
+            }
         }
-        let conditions = tree
-            .branches()
-            .map(|branch| match &branch.terminator {
-                IrTerminator::Branch { cond, .. } => (branch.id, cond.clone()),
-                _ => unreachable!("choice tree branches"),
-            })
-            .collect();
         let rank = tree.blocks().enumerate().map(|(index, id)| (id, index)).collect::<HashMap<_, _>>();
         leaves.sort_by_key(|leaf| rank[&leaf.0]);
         let mut alternatives = Vec::new();
-        for (leaf, value, fields, evaluated) in leaves {
-            let tests = tree.leaf_tests(leaf, &conditions).map(|(test, selected)| (test.clone(), selected)).collect::<Vec<_>>();
-            let mut bound = vec![(tests.into_iter().rev().collect::<Vec<_>>(), HashMap::new(), evaluated)];
+        for (leaf, value, fields, mut evaluated) in leaves {
+            let mut tests = tree.leaf_branches(leaf).collect::<Vec<_>>();
+            tests.reverse();
+            evaluated.extend(tests.iter().map(|&(block, _)| block).filter(|id| self.initializers.contains_key(id)));
+            let mut bound = vec![(tests, HashMap::new(), evaluated)];
             for (id, choices) in fields {
                 if alternatives.len() + bound.len().checked_mul(choices.len())? > products::MAX_DUPLICATED_STEPS {
                     return None;

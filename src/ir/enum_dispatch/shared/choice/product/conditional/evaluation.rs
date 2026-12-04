@@ -12,23 +12,26 @@ pub(super) struct Evaluation {
     pub(super) blocks: HashMap<BlockId, Vec<IrInstruction>>,
     pub(super) renamed: HashSet<usize>,
     captures: Vec<Capture>,
+    modified: HashSet<usize>,
 }
 
 impl Evaluation {
     pub(super) fn new(blocks: HashMap<BlockId, Vec<IrInstruction>>, analysis: &Analysis<'_>, sites: &Sites<'_>) -> Option<Self> {
+        let mut modified = HashSet::new();
         for instruction in blocks.values().flatten() {
             let (dest, _) = scalar_result(instruction)?;
-            if !scalar(&dest.ty)
-                || analysis.writes.get(&dest.id) != Some(&1)
-                || sites.address_taken.contains(&dest.id)
-                || analysis.parameters.contains(&dest.id)
-            {
-                // Captured selectors and entry operands must remain valid
-                // throughout this part of the producer.
+            if !scalar(&dest.ty) || sites.address_taken.contains(&dest.id) {
                 return None;
             }
+            if analysis.writes.get(&dest.id) != Some(&1) || analysis.parameters.contains(&dest.id) {
+                modified.insert(dest.id);
+            }
         }
-        Some(Self { blocks, renamed: HashSet::new(), captures: Vec::new() })
+        Some(Self { blocks, renamed: HashSet::new(), captures: Vec::new(), modified })
+    }
+
+    pub(super) fn modifies(&self, operand: &IrOperand) -> bool {
+        matches!(operand, IrOperand::Var(var) if self.modified.contains(&var.id))
     }
 
     pub(super) fn prepare(
@@ -45,7 +48,9 @@ impl Evaluation {
         for alternative in alternatives {
             alternative.value.map_leaves(
                 &mut |field| {
-                    if let Field::Scalar(IrOperand::Var(source)) = field {
+                    if let Field::AtConstructor(IrOperand::Var(source), _) = field
+                        && !self.modified.contains(&source.id)
+                    {
                         payloads.insert(source.id);
                     }
                     Some(field.clone())
@@ -68,7 +73,12 @@ impl Evaluation {
                 // starts from a stable input, that input can also serve other
                 // alternatives that carry the original value.
                 let fallback = match preferred {
-                    Some(value) if value.ty() == source.ty && entry.analysis.scalar_payload(value) && entry.available(value) => {
+                    Some(value)
+                        if value.ty() == source.ty
+                            && !matches!(value, IrOperand::Var(var) if self.modified.contains(&var.id))
+                            && entry.analysis.scalar_payload(value)
+                            && entry.available(value) =>
+                    {
                         value.clone()
                     }
                     _ => IrOperand::Const(zero(&source.ty)?),
@@ -175,7 +185,7 @@ fn scalar_result(instruction: &IrInstruction) -> Option<(&IrVar, Option<&IrOpera
     }
 }
 
-fn zero(ty: &IrType) -> Option<IrConst> {
+pub(super) fn zero(ty: &IrType) -> Option<IrConst> {
     Some(match ty {
         IrType::U8 => IrConst::U8(0),
         IrType::U16 => IrConst::U16(0),

@@ -300,6 +300,8 @@ impl Discarded {
 #[derive(Clone)]
 enum Field<'a> {
     Scalar(IrOperand),
+    /// A scalar read at the end of a constructor's retained prefix.
+    AtConstructor(IrOperand, BlockId),
     Enum(Rc<KnownEnum<'a>>),
     /// A nested value supplied by an earlier choice and linked before dispatch.
     Incoming(&'a IrVar),
@@ -597,7 +599,7 @@ fn projection<'a, 'b>(
     match value.and_then(|value| value.field(variant, index)) {
         Some(Field::Enum(value)) => Some(Probe::Enum(Some(value))),
         Some(Field::Scalar(value)) => Some(Probe::Scalar(value)),
-        Some(Field::Incoming(_)) => None,
+        Some(Field::Incoming(_) | Field::AtConstructor(..)) => None,
         None if matches!(ty, IrType::Named(_)) => Some(Probe::Enum(None)),
         None => Some(Probe::UnknownScalar),
     }

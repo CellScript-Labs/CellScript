@@ -91,12 +91,15 @@ chosen arm. Several fields can reuse one captured Boolean and its decision.
 A write between the field captures preserves the separate values. An enclosing
 choice can bypass a product of independent field choices. The compiler records
 which tests constrain each alternative. Tests that the constructor would have
-skipped add no condition. Replay only reorders tests whose operands it can read
-at entry. Checked scalar initializers that write fresh locals stay on their
-original edges and run in source order. When these locals feed the eliminated
-enum, initialized scalar slots make the results available at the matches.
-Mutually exclusive initializers can share a slot when they use the same
-fallback value. Initializers that can run together keep distinct slots.
+skipped add no condition. A test or payload can use the value available at
+entry, the value at the producer join when it still agrees with the original
+read, or a capture at its original site. Distinct reads of a mutable selector
+can therefore keep distinct values. Checked scalar initializers and writes
+to unaliased scalar locals stay on their original edges and run in source
+order. When these locals feed the eliminated enum, initialized scalar slots
+make the captured results available at the matches. Mutually exclusive
+initializers can share a slot when they use the same fallback value.
+Initializers that can run together keep distinct slots.
 A later choice may keep an ordinary call that takes fixed
 values by value or through shared
 references. The call still runs once on the selected path, and a wide return
@@ -404,6 +407,13 @@ The bypass and division inputs take 6,100 and 10,817 cycles, down from 17,745
 and 19,226. The hand-written version takes 6,127 and 10,894. Regressions
 cover all eight Boolean inputs, a division before a sibling overflow, and
 independent captures when two initializers run on the same path.
+
+A conditional initializer that changes a later Boolean selector also erases
+all six constructors. On the four original comparison inputs, it takes 6,149
+to 10,887 cycles, with 4,132 `.text` bytes. The hand-written version takes
+6,176 to 10,964 cycles and uses 4,244 bytes. Regressions cover a second write
+between matches, two reads of the same selector around a write, and two
+fields that capture a wide payload before and after it changes.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar
