@@ -333,6 +333,56 @@ action inspect(witness use_len: bool) -> u64 {
 }
 
 #[test]
+fn allocated_slot_reuse_rejects_construction_before_retirement() {
+    use cellscript_artifact_checker::allocated_values::Operation;
+    use std::fmt::Write;
+
+    let mut source = "module shared_arena_slots; collections Work {
+        limits { bytes: 65536, allocations: 2 }, values: Vec<u64> { items: 2 }, }
+        action inspect() -> u64 {".to_owned();
+    for index in 0..16 {
+        write!(source, "let owner{index} = Work::new(); owner{index}.drop();").unwrap();
+    }
+    source.push_str("return 0; }");
+    let valid = Fixture::from_result(compile(
+        &source,
+        CompileOptions { edition: CURRENT_EDITION, target: Some("riscv64-elf".into()), ..Default::default() },
+    ).unwrap());
+    valid.check().unwrap();
+    let mut changed = valid;
+    let entry = changed.record.typed_semantics.entries.iter_mut().find(|entry| entry.name == "inspect").unwrap();
+    let operations = &mut entry.blocks[0].operations;
+    let is = |op: &TypedSemanticOperation, expected| {
+        matches!(op.detail, TypedSemanticOperationDetail::AllocatedValue { operation, .. } if operation == expected)
+    };
+    let drop = operations.iter().position(|op| is(op, Operation::Drop)).unwrap();
+    let next = operations.iter().enumerate().skip(drop + 1).find(|(_, op)| is(op, Operation::New)).unwrap().0;
+    operations.swap(drop, next);
+    operations[drop].index = drop as u32;
+    operations[next].index = next as u32;
+    let block = &entry.blocks[0];
+    let hash = canonical_hash("cellscript-typed-block-v1", block).unwrap();
+    let binding = changed.record.entries.iter_mut().find(|lowering| lowering.id == entry.id).unwrap();
+    binding.typed_blocks.iter_mut().find(|binding| binding.id == block.id).unwrap().hash = hash.clone();
+    for lowered in &mut changed.record.blocks {
+        if lowered.owner_entry == entry.id && lowered.lowering_block_id == Some(block.id) {
+            lowered.typed_block_hash = Some(hash.clone());
+        }
+    }
+    changed.rebind_layered_identities();
+    let error = check_bundle_values(
+        &changed.artifact,
+        &changed.metadata,
+        &changed.record,
+        &changed.source_map,
+        &CheckerBudgets::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, CheckerRejectionCode::V2419TypedSemanticsInvalid, "{error}");
+    assert!(error.message.contains("reuses storage while another owner is live"), "{error}");
+}
+
+#[test]
 fn allocated_values_owner_lifetimes_reject_rebound_stale_and_borrowed_handles() {
     use cellscript_artifact_checker::allocated_values::Operation as O;
     let source = "module lifetime;\ncollections Work { limits { bytes: 256, allocations: 4 },\nvalues: Vec<u64> { items: 8 } }\nfn count(view: &Work) -> u64 { return view.values.len(); }\naction inspect() -> u64 { let mut original = Work::new();\noriginal.values.push(7);\nlet moved = original;\nlet observed = count(&moved);\nmoved.drop();\nreturn observed; }";

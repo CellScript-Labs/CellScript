@@ -1032,6 +1032,45 @@ fn allocated_aggregation_and_deduplication_use_real_witnesses_and_host_oracles()
 }
 
 #[test]
+fn large_collection_frames_reuse_retired_storage_and_preserve_live_owners() {
+    use std::fmt::Write;
+
+    let declaration = "module reused_arenas; collections Work {
+        limits { bytes: 65536, allocations: 2 }, values: Vec<u64> { items: 2 }, }
+        action inspect(witness seed: u64) -> u64 {";
+    let mut sequential = declaration.to_owned();
+    sequential.push_str("let mut held = Work::new(); held.values.push(seed); let mut total: u64 = 0;");
+    let mut simultaneous = declaration.to_owned();
+    for index in 0..16 {
+        write!(
+            sequential,
+            "
+            let mut owner{index} = Work::new(); owner{index}.values.push({index});
+            total += owner{index}.values[0]; owner{index}.drop();"
+        )
+        .unwrap();
+        write!(simultaneous, "let owner{index} = Work::new();").unwrap();
+    }
+    for index in 0..16 {
+        write!(simultaneous, "owner{index}.drop();").unwrap();
+    }
+    sequential.push_str("require total == 120; require held.values[0] == seed; held.drop(); return 0; }");
+    simultaneous.push_str("return 0; }");
+
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let result = compile_checked(&sequential, diagnostics);
+        let execution = execute_compiled(&result, &[cellscript::EntryWitnessArg::U64(91)]);
+        assert_eq!(execution.exit_code, 0, "{diagnostics}");
+        let error = cellscript::compile(
+            &simultaneous,
+            CompileOptions { target: Some("riscv64-elf".into()), diagnostics, ..Default::default() },
+        )
+        .unwrap_err();
+        assert!(error.message.contains("1 MiB invocation frame bound"), "{error}");
+    }
+}
+
+#[test]
 fn allocated_read_only_helpers_retain_caller_arena_and_copy_results() {
     let source = format!(
         "{DECLARATION}\n{}",

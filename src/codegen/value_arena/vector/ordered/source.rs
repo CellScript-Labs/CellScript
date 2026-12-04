@@ -5,6 +5,8 @@ use crate::ast::{CollectionsDef, Type, ValueCollectionKind};
 use crate::ir::allocated::{AllocatedOperation as Op, IrAllocatedValue};
 use std::collections::HashSet;
 
+const MAX_ARENA_FRAME_BYTES: usize = 1024 * 1024;
+
 fn short_argument_width(operand: &IrOperand) -> Option<usize> {
     match operand {
         IrOperand::Var(var) => match &var.ty {
@@ -69,6 +71,7 @@ impl CodeGenerator {
         self.allocated_owner_frames.clear();
         self.allocated_owner_extents.clear();
         self.allocated_borrow_scratch = None;
+        let mut owners = Vec::new();
         for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
             if let IrInstruction::AllocatedValue(op) = instruction
                 && op.operation == Op::New
@@ -78,15 +81,30 @@ impl CodeGenerator {
                 })?;
                 let dest =
                     op.dest.as_ref().ok_or_else(|| CompileError::without_span("allocated construction needs an owner destination"))?;
+                owners.push((dest.id, op));
+            }
+        }
+        let extent = |op: &IrAllocatedValue| STATE + op.declaration.bytes as usize + DESCRIPTOR * op.declaration.members.len();
+        let separate_end = owners.iter().fold(align_up(*next, 16), |end, &(_, op)| end.saturating_add(extent(op) + 128));
+        let reused = if separate_end.saturating_add(128) > MAX_ARENA_FRAME_BYTES {
+            super::slots::reusable_slots(body, &owners).unwrap_or_default()
+        } else {
+            HashMap::new()
+        };
+        for (owner, op) in owners {
+            let offset = if let Some(representative) = reused.get(&owner) {
+                self.allocated_owner_frames[representative]
+            } else {
                 *next = align_up(*next, 16);
-                self.allocated_owner_frames.insert(dest.id, *next);
-                self.allocated_owner_extents
-                    .insert(dest.id, STATE + op.declaration.bytes as usize + DESCRIPTOR * op.declaration.members.len());
-                *next += STATE + op.declaration.bytes as usize + DESCRIPTOR * op.declaration.members.len() + 128;
-                if *next > 1024 * 1024 {
+                let offset = *next;
+                *next += extent(op) + 128;
+                if *next > MAX_ARENA_FRAME_BYTES {
                     return Err(CompileError::without_span("allocated owners exceed the 1 MiB invocation frame bound"));
                 }
-            }
+                offset
+            };
+            self.allocated_owner_frames.insert(owner, offset);
+            self.allocated_owner_extents.insert(owner, extent(op));
         }
         // Moves and lexical aliases share storage, never copy descriptors. The
         // type checker rejects ambiguous reassignment and escaping aliases.
@@ -114,7 +132,7 @@ impl CodeGenerator {
             *next = align_up(*next, 16);
             self.allocated_borrow_scratch = Some(*next);
             *next += 128;
-            if *next > 1024 * 1024 {
+            if *next > MAX_ARENA_FRAME_BYTES {
                 return Err(CompileError::without_span("allocated helper scratch exceeds the 1 MiB invocation frame bound"));
             }
         }

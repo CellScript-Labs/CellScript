@@ -77,6 +77,11 @@ An early return can bypass that endpoint, so the compiler closes the read-only
 loan at the common continuation before the caller can write again. The artifact
 checker binds each loan to the owner's typed source slot and checks its lifetime
 on every path, including when a different scope used the same name.
+When separate arena slots would exceed the 1 MiB invocation frame bound, the
+backend can reuse a slot for the same collection contract after the previous
+owner is dropped on every incoming path. The checker verifies this retirement
+against the shared machine offsets and clears stale pointer provenance when
+the next owner initializes the slot.
 Typed transaction views retain their source and index when their helpers are
 inlined. A bounded witness parameter carries the caller's source and index
 through an ordinary call or return in one machine word. A read after a branch
@@ -89,7 +94,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
 or duplicated bodies beyond the expansion budget. The native artifact cache
-uses generation v258 with this lowering.
+uses generation v259 with this lowering.
 
 ### CKB-VM measurements
 

@@ -529,6 +529,10 @@ impl Proof<'_> {
             .flat_map(|sites| sites.values())
             .map(|constructor| (constructor.offset, constructor.offset + i64::from(constructor.extent)))
             .collect::<BTreeSet<_>>();
+        let mut arena_sources = BTreeMap::<i64, BTreeSet<u64>>::new();
+        for constructor in self.allocated.constructors.get(owner).into_iter().flat_map(|sites| sites.values()) {
+            arena_sources.entry(constructor.offset).or_default().insert(constructor.source);
+        }
         let mut selection_slots = Vec::new();
         let mut data_regions = Vec::new();
         for result in
@@ -748,9 +752,10 @@ impl Proof<'_> {
                 write(Value::Stack(slot), 8, 0, frame - 16, &protected, pc)?;
                 state.forget(constructor.offset, bytes);
                 state.forget(slot, 8);
-                // A loop's next construction invalidates facts retained from
-                // the preceding use of this source owner's private storage.
-                let stale = |value: Value| matches!(value, Value::ArenaPointer(source) | Value::ArenaExtent(source) if source == constructor.source);
+                // A new construction invalidates provenance from every prior
+                // owner of this slot, including a preceding loop iteration.
+                let retired = &arena_sources[&constructor.offset];
+                let stale = |value: Value| matches!(value, Value::ArenaPointer(source) | Value::ArenaExtent(source) if retired.contains(&source));
                 for value in &mut state.registers {
                     if stale(*value) {
                         *value = Value::Unknown;

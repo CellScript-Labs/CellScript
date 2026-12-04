@@ -2,6 +2,7 @@
 //! Keys are fixed unsigned integers or lexicographically ordered byte strings.
 //! Typed ownership must prevent raw vector mutation from breaking sorted order.
 use super::*;
+mod slots;
 mod sorted;
 mod source;
 

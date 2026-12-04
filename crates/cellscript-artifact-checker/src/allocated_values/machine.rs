@@ -181,6 +181,7 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, sink: O
     }
     let mut checked = BTreeSet::new();
     let mut sites = crate::cell_selection::machine::flow::Markers::new();
+    let owner_types = super::owner_types(&record.typed_semantics);
     for entry in &record.typed_semantics.entries {
         let constructors = entry
             .blocks
@@ -208,7 +209,8 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, sink: O
             .and_then(|count| count.checked_mul(8))
             .and_then(|bytes| i64::try_from(bytes).ok())
             .ok_or_else(|| invalid("scalar extent overflows"))?;
-        let mut regions = Vec::new();
+        let mut regions = BTreeMap::new();
+        let mut shared_slots = BTreeMap::new();
         for (block, op, contract) in constructors {
             let destination = op
                 .destinations
@@ -227,14 +229,23 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, sink: O
             let offset = actual.first().map(|(offset, _)| *offset).ok_or_else(|| invalid("empty initialization"))?;
             let extent = 32 + i64::from(contract.bytes) + contract.members.len() as i64 * 32 + 128;
             let region_end = offset.checked_add(extent).ok_or_else(|| invalid("owner extent overflows"))?;
-            if offset < scalar_end
-                || offset % 16 != 0
-                || region_end > frame - 16
-                || regions.iter().any(|(begin, end)| offset < *end && *begin < region_end)
-            {
+            if offset < scalar_end || offset % 16 != 0 || region_end > frame - 16 {
                 return Err(invalid("owner overlaps scalar slots, another owner or frame bookkeeping"));
             }
-            regions.push((offset, region_end));
+            if let Some(&(end, placed, first)) = regions.get(&offset) {
+                if end != region_end || placed != contract {
+                    return Err(invalid("owners sharing a slot must have the same arena contract and extent"));
+                }
+                shared_slots.insert(first, offset);
+                shared_slots.insert(destination.id, offset);
+            } else {
+                if regions.range(..offset).next_back().is_some_and(|(_, (end, _, _))| *end > offset)
+                    || regions.range(offset..).next().is_some_and(|(start, _)| *start < region_end)
+                {
+                    return Err(invalid("owner overlaps scalar slots, another owner or frame bookkeeping"));
+                }
+                regions.insert(offset, (region_end, contract, destination.id));
+            }
             let mut expected = (0..4).map(|field| (offset + field * 8, Value::Constant(0))).collect::<Vec<_>>();
             for index in 0..contract.members.len() {
                 let descriptor = offset + 32 + i64::from(contract.bytes) + index as i64 * 32;
@@ -264,6 +275,9 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, sink: O
                     owner_type: contract.owner.clone(),
                 },
             );
+        }
+        if !shared_slots.is_empty() {
+            super::lifetime::validate_with_slots(entry, &owner_types, &shared_slots)?;
         }
     }
     if checked.len() != labels.len() {

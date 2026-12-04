@@ -18,6 +18,8 @@ struct State {
     // Availability is a must property; active lexical loans are a may property.
     // A loan on either predecessor must still prohibit mutation at a join.
     loans: BTreeSet<(u32, u32)>,
+    // Shared physical storage is available only after retirement on every path.
+    live_shared_roots: BTreeSet<u32>,
 }
 
 fn invalid(message: impl Into<String>) -> CheckerError {
@@ -26,7 +28,7 @@ fn invalid(message: impl Into<String>) -> CheckerError {
 
 impl State {
     fn cells(&self) -> usize {
-        self.loans.len() + self.available.values().map(|handle| 1 + handle.loans.len()).sum::<usize>()
+        self.loans.len() + self.live_shared_roots.len() + self.available.values().map(|handle| 1 + handle.loans.len()).sum::<usize>()
     }
 
     fn get(&self, local: u32) -> Result<Handle, CheckerError> {
@@ -45,6 +47,7 @@ impl State {
         let before = self.clone();
         self.available.retain(|local, handle| other.available.get(local) == Some(handle));
         self.loans.extend(&other.loans);
+        self.live_shared_roots.extend(&other.live_shared_roots);
         *self != before
     }
 }
@@ -55,6 +58,7 @@ struct Context<'a> {
     locals: BTreeMap<u32, &'a str>,
     starts: BTreeMap<(u32, u32), Vec<(u32, u32)>>,
     ends: BTreeMap<(u32, u32), Vec<u32>>,
+    shared_slots: &'a BTreeMap<u32, i64>,
 }
 
 impl Context<'_> {
@@ -81,6 +85,12 @@ impl Context<'_> {
                 if state.available.get(&dest).is_some_and(|old| old.root != dest) {
                     return Err(invalid("constructor overwrites another owner's handle"));
                 }
+                if let Some(slot) = self.shared_slots.get(&dest) {
+                    if state.live_shared_roots.iter().any(|root| *root != dest && self.shared_slots[root] == *slot) {
+                        return Err(invalid("constructor reuses storage while another owner is live"));
+                    }
+                    state.live_shared_roots.insert(dest);
+                }
                 // The same constructor may execute on each loop iteration.
                 // Retire every previous handle to its private storage first.
                 let handle = Handle { root: dest, borrowed: false, loans: BTreeSet::new() };
@@ -91,6 +101,9 @@ impl Context<'_> {
             let handle = handles.first().ok_or_else(|| invalid("collection operation has no live owner"))?;
             if !operation.is_read_only() {
                 state.mutate(handle, *operation == Operation::Drop)?;
+                if *operation == Operation::Drop {
+                    state.live_shared_roots.remove(&handle.root);
+                }
             }
             return Ok(());
         }
@@ -178,12 +191,21 @@ pub(crate) fn owner_types(typed: &TypedSemanticRecord) -> BTreeSet<&str> {
 }
 
 pub(crate) fn validate(entry: &TypedSemanticEntry, owner_types: &BTreeSet<&str>) -> Result<(), CheckerError> {
+    validate_with_slots(entry, owner_types, &BTreeMap::new())
+}
+
+pub(super) fn validate_with_slots(
+    entry: &TypedSemanticEntry,
+    owner_types: &BTreeSet<&str>,
+    shared_slots: &BTreeMap<u32, i64>,
+) -> Result<(), CheckerError> {
     let mut context = Context {
         entry,
         owner_types,
         locals: entry.locals.iter().map(|local| (local.id, local.ty.as_str())).collect(),
         starts: BTreeMap::new(),
         ends: BTreeMap::new(),
+        shared_slots,
     };
     if !context.locals.values().any(|ty| context.is_owner(ty)) {
         return Ok(());
