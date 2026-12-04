@@ -844,6 +844,117 @@ fn repeated_checked_adjustments_by_one_dynamic_amount_match_handwritten_arithmet
 }
 
 #[test]
+fn repeated_checked_adjustments_with_multiple_amounts_match_handwritten_arithmetic() {
+    const STEPS: usize = 24;
+    let wide = (1 << 90) + 3;
+    let larger = (1 << 91) + 5;
+    let add_total = 12 * wide + 12 * larger;
+    let sub_total = 12 * wide + 6 * larger + 6;
+    for (name, sign, pattern, operations, inputs) in [
+        (
+            "balanced_dynamic_adjustments",
+            "+",
+            &["first", "second"][..],
+            &["add", "mul", "add", "eq"][..],
+            [
+                (17, wide, larger, false),
+                (u128::MAX - add_total, wide, larger, false),
+                (17, wide, larger, true),
+                (u128::MAX - add_total + 1, wide, larger, false),
+                (0, u128::MAX, 1, false),
+                (0, u128::MAX / 12 + 1, 0, false),
+            ],
+        ),
+        (
+            "uneven_dynamic_adjustments_with_literal",
+            "-",
+            &["first", "second", "first", "1"][..],
+            &["mul", "mul", "add", "add", "sub", "eq"][..],
+            [
+                (u128::MAX, wide, larger, false),
+                (sub_total, wide, larger, false),
+                (sub_total + 17, wide, larger, true),
+                (sub_total - 1, wide, larger, false),
+                (u128::MAX, u128::MAX / 12, u128::MAX / 6, false),
+                (u128::MAX, u128::MAX / 12 + 1, 0, false),
+            ],
+        ),
+    ] {
+        let helper = if sign == "+" {
+            "private fn adjust(amount: u128, value: u128) -> u128 { amount + value }"
+        } else {
+            "private fn adjust(value: u128, amount: u128) -> u128 { value - amount }"
+        };
+        let body = |step: &dyn Fn(&str, &str) -> String| {
+            let mut source = "let mut start: u128 = value; let mut first: u128 = delta1; let mut second: u128 = delta2;\n".to_string();
+            let mut previous = "start".to_string();
+            for (index, amount) in pattern.iter().cycle().take(STEPS).enumerate() {
+                let local = format!("n{index}");
+                writeln!(source, "let {local} = {};", step(&previous, amount)).unwrap();
+                previous = local;
+            }
+            writeln!(source, "require {previous} == expected;").unwrap();
+            source
+        };
+        let inline = body(&|value, amount| format!("{value} {sign} {amount}"));
+        let abstraction = body(&|value, amount| {
+            if sign == "+" {
+                format!("adjust({amount}, {value})")
+            } else {
+                format!("adjust({value}, {amount})")
+            }
+        });
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: "witness value: u128, witness delta1: u128, witness delta2: u128, witness expected: u128",
+            helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: inputs
+                .into_iter()
+                .map(|(value, first, second, wrong)| {
+                    let result = pattern.iter().cycle().take(STEPS).try_fold(value, |value, amount| {
+                        let amount = match *amount {
+                            "first" => first,
+                            "second" => second,
+                            "1" => 1,
+                            _ => unreachable!("unknown test amount"),
+                        };
+                        if sign == "+" {
+                            value.checked_add(amount)
+                        } else {
+                            value.checked_sub(amount)
+                        }
+                    });
+                    let (expected, exit_code) = match result {
+                        Some(value) if wrong => (value ^ 1, ASSERTION),
+                        Some(value) => (value, 0),
+                        None => (0, OVERFLOW),
+                    };
+                    Input { arguments: vec![Arg::U128(value), Arg::U128(first), Arg::U128(second), Arg::U128(expected)], exit_code }
+                })
+                .collect(),
+        };
+        check_pair(&case, "adjust", 0, STEPS, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes, "{name}");
+        let typed = &compiled.verified_lowering_record.as_ref().unwrap().typed_semantics;
+        let operators = typed
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.blocks)
+            .flat_map(|block| &block.operations)
+            .filter_map(|op| match &op.detail {
+                cellscript_artifact_checker::TypedSemanticOperationDetail::BinaryOperator { operator } => Some(operator.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(operators, operations, "{name}");
+    }
+}
+
+#[test]
 fn repeated_dynamic_adjustments_keep_parameter_loads_and_distinct_amounts() {
     for (name, setup, left, first, second) in [
         ("dynamic_adjustments_from_witnesses", "", "value", "amount", "amount"),

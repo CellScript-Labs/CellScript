@@ -103,11 +103,13 @@ result feeds only the next step and the sum of the literal adjustments fits
 in `u128`. This also applies to calls to a helper containing just the checked
 operation. The rewrite preserves intermediate observations and stops at
 lexical borrow boundaries, intervening operations and changes of direction.
-Four or more consecutive uses of the same dynamic amount can combine into
-a checked multiplication and one adjustment when both initial operands are
-already materialized in owned, single-assignment storage in the same block.
-The product and the adjustment keep the original overflow or underflow exit
-code. The native artifact cache uses generation v262 with this lowering.
+In a run with dynamic amounts, the initial value and each dynamic amount
+must already occupy owned, single-assignment storage in the same block.
+The compiler can sum amounts with equal repetition counts before scaling
+them, then apply the total in one checked adjustment. It rewrites the run
+when this eliminates at least two checked operations. Each partial sum,
+product, and final adjustment keeps the original overflow or underflow exit
+code. The native artifact cache uses generation v263 with this lowering.
 
 ### CKB-VM measurements
 
@@ -177,6 +179,8 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 calls to one checked `u128` decrement helper | 1,692 | 4,353 |
 | 24 calls to add the same dynamic `u128` amount | 2,636 | 5,266, 5,266, and 5,263 |
 | 24 calls to subtract the same dynamic `u128` amount | 2,636 | 5,267, 5,267, and 5,264 |
+| 24 calls alternating between two dynamic `u128` addends | 3,328 | 5,985 and 5,985 |
+| 24 subtractions using unequal repetitions of two dynamic amounts and a literal | 3,920 | 6,399 and 6,399 |
 | Checked subtraction with both literal limbs above `i64::MAX` | 1,748 | 4,381 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |

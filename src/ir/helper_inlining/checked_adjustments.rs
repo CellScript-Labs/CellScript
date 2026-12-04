@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ir::type_visit::visit_instruction_variable_accesses;
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 #[derive(Clone, Copy)]
@@ -105,16 +106,21 @@ impl<'a> Step<'a> {
         match (self.left, self.right) {
             (Operand::Local(input), amount @ Operand::Literal(_)) => Some((input, amount)),
             (amount @ Operand::Literal(_), Operand::Local(input)) if self.op == BinaryOp::Add => Some((input, amount)),
-            (Operand::Local(left), Operand::Local(right)) => {
-                let amount @ Operand::Local(repeated) = following.after(self.dest)? else { return None };
-                if right.id == repeated.id {
-                    Some((left, amount))
-                } else if self.op == BinaryOp::Add && left.id == repeated.id {
-                    Some((right, amount))
+            (Operand::Local(left), Operand::Local(right)) if self.op == BinaryOp::Add => {
+                // Prefer the next amount as the adjustment. Order unrelated
+                // operands by binding so a commuted call generates the same
+                // plan as its hand-written equivalent.
+                let input_is_right = match following.after(self.dest) {
+                    Some(Operand::Local(amount)) if amount.id == left.id || amount.id == right.id => amount.id == left.id,
+                    _ => right.id < left.id,
+                };
+                if input_is_right {
+                    Some((right, Operand::Local(left)))
                 } else {
-                    None
+                    Some((left, Operand::Local(right)))
                 }
             }
+            (Operand::Local(input), amount @ Operand::Local(_)) => Some((input, amount)),
             _ => None,
         }
     }
@@ -138,11 +144,63 @@ fn step<'a>(instruction: &'a IrInstruction, kernels: &HashMap<String, CheckedKer
     Some(Step { op, left, right, dest, helper })
 }
 
-fn accumulate<'a>(amount: Operand<'a>, next: Operand<'a>) -> Option<Operand<'a>> {
-    match (amount, next) {
-        (Operand::Literal(amount), Operand::Literal(next)) => amount.checked_add(next).map(Operand::Literal),
-        (Operand::Local(amount), Operand::Local(next)) if amount.id == next.id => Some(Operand::Local(amount)),
-        _ => None,
+#[derive(Default)]
+struct Amounts<'a> {
+    literal: u128,
+    uses: BTreeMap<usize, (&'a IrVar, usize)>,
+}
+
+impl<'a> Amounts<'a> {
+    fn push(&mut self, amount: Operand<'a>) -> Option<()> {
+        match amount {
+            Operand::Literal(value) => self.literal = self.literal.checked_add(value)?,
+            Operand::Local(var) => self.uses.entry(var.id).or_insert((var, 0)).1 += 1,
+        }
+        Some(())
+    }
+
+    fn lower(self, steps: &[Step<'_>]) -> Option<(Vec<IrInstruction>, IrOperand)> {
+        if self.uses.is_empty() {
+            return (steps.len() >= 2).then_some((Vec::new(), IrOperand::Const(IrConst::U128(self.literal))));
+        }
+        let mut factors = BTreeMap::<usize, Vec<_>>::new();
+        let operands = self.uses.len() + usize::from(self.literal != 0);
+        for (value, count) in self.uses.into_values() {
+            factors.entry(count).or_default().push(value);
+        }
+        let multiplications = factors.keys().filter(|count| **count > 1).count();
+        // Leave the original sequence when the regrouping would eliminate
+        // fewer than two checks. The multiplication has its own runtime cost.
+        if operands + multiplications + 2 > steps.len() {
+            return None;
+        }
+        let mut instructions = Vec::new();
+        let mut intermediates = steps.iter().take(steps.len() - 1).map(|step| step.dest);
+        let mut checked = |op, left, right| {
+            let mut dest = intermediates.next().expect("regrouping uses fewer checked results than the original chain").clone();
+            dest.name = "checked_adjustment_total".to_string();
+            instructions.push(IrInstruction::Binary { dest: dest.clone(), op, left, right });
+            IrOperand::Var(dest)
+        };
+        let mut terms = Vec::new();
+        for (count, values) in factors {
+            let sum = values
+                .into_iter()
+                .map(|value| IrOperand::Var(value.clone()))
+                .reduce(|left, right| checked(BinaryOp::Add, left, right))
+                .expect("nonempty factor");
+            let term = if count > 1 { checked(BinaryOp::Mul, sum, IrOperand::Const(IrConst::U128(count as u128))) } else { sum };
+            terms.push(term);
+        }
+        if self.literal != 0 {
+            terms.push(IrOperand::Const(IrConst::U128(self.literal)));
+        }
+        // Each partition is nonnegative, so failure in a partial sum or
+        // product implies the original same-direction chain would fail. If
+        // the amount fits, the final adjustment preserves its exact result
+        // and overflow/underflow behavior.
+        let total = terms.into_iter().reduce(|left, right| checked(BinaryOp::Add, left, right)).expect("nonempty checked sum");
+        Some((instructions, total))
     }
 }
 
@@ -245,16 +303,21 @@ fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, Ch
                 start += 1;
                 continue;
             };
-            let Some((input, mut amount)) = first.initial_operands(second) else {
+            let Some((input, amount)) = first.initial_operands(second) else {
                 start += 1;
                 continue;
             };
-            // A dynamic product can trap before the combined add/sub reads
-            // the initial value. Require both inputs to have already been
-            // copied into owned wide storage, with no intervening writes.
-            if let Operand::Local(repeated) = amount
-                && ![input, repeated].iter().all(|var| materialized.get(&var.id).is_some_and(|position| *position < start))
-            {
+            // Regrouping can change which arithmetic traps first. A variable
+            // input must have been materialized before the original chain so
+            // that a lazy source validation cannot move past a trap.
+            let available = |amount| match amount {
+                Operand::Literal(_) => true,
+                Operand::Local(value) => {
+                    [input, value].iter().all(|var| materialized.get(&var.id).is_some_and(|position| *position < start))
+                }
+            };
+            let mut amounts = Amounts::default();
+            if !available(amount) || amounts.push(amount).is_none() {
                 start += 1;
                 continue;
             }
@@ -267,40 +330,24 @@ fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, Ch
                 {
                     break;
                 }
-                let Some(total) = next.after(dest).and_then(|next| accumulate(amount, next)) else { break };
-                amount = total;
+                let Some(amount) = next.after(dest).filter(|amount| available(*amount)) else { break };
+                if amounts.push(amount).is_none() {
+                    break;
+                }
                 dest = next.dest;
                 steps.push(next);
             }
-            // Leave short dynamic runs as adds/subs. Scaling adds another
-            // checked operation, and needs an extra pair of wide operands.
-            let minimum = if matches!(amount, Operand::Local(_)) { 4 } else { 2 };
-            if steps.len() < minimum {
-                start += 1;
+            let Some((mut instructions, right)) = amounts.lower(&steps) else {
+                // Skip the scanned chain rather than rescanning each suffix
+                // of a long series of separate, unrepeated amounts.
+                start += steps.len();
                 continue;
-            }
+            };
             fused_helpers.extend(steps.iter().filter_map(|step| step.helper).map(str::to_owned));
             erased_locals.extend(steps[..steps.len() - 1].iter().map(|step| step.dest.id));
             let end = start + steps.len();
-            let (scale, right) = match amount {
-                Operand::Literal(value) => (None, IrOperand::Const(IrConst::U128(value))),
-                Operand::Local(value) => {
-                    // An unsigned product outside u128 necessarily implies
-                    // overflow or underflow in the original monotone run.
-                    // Both checks carry AggregateAmountMismatch.
-                    let mut total = first.dest.clone();
-                    total.name = "checked_adjustment_total".to_string();
-                    let scale = IrInstruction::Binary {
-                        dest: total.clone(),
-                        op: BinaryOp::Mul,
-                        left: IrOperand::Var(value.clone()),
-                        right: IrOperand::Const(IrConst::U128(steps.len() as u128)),
-                    };
-                    (Some(scale), IrOperand::Var(total))
-                }
-            };
-            let adjustment = IrInstruction::Binary { dest: dest.clone(), op: first.op, left: IrOperand::Var(input.clone()), right };
-            replacements.push((start, end, scale, adjustment));
+            instructions.push(IrInstruction::Binary { dest: dest.clone(), op: first.op, left: IrOperand::Var(input.clone()), right });
+            replacements.push((start, end, instructions));
             start = end;
         }
         if replacements.is_empty() {
@@ -317,10 +364,9 @@ fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, Ch
                 continue;
             }
             if replacements.peek().is_some_and(|(start, ..)| *start == position) {
-                let (_, end, scale, replacement) = replacements.next().expect("peeked replacement");
+                let (_, end, replacement) = replacements.next().expect("peeked replacement");
                 skip_until = end;
-                instructions.extend(scale);
-                instructions.push(replacement);
+                instructions.extend(replacement);
             } else {
                 instructions.push(instruction);
             }
