@@ -166,29 +166,309 @@ fn fuse_body(
     compact_scalar_locals(body, params);
 }
 
-fn plan(analysis: &Analysis<'_>, head: &IrBlock, layouts: &HashMap<String, IrEnumLayout>) -> Option<Rewrite> {
-    let Some(IrInstruction::EnumTag { operand: IrOperand::Var(join), enum_name, .. }) = head.instructions.first() else {
+#[derive(Default)]
+struct Discarded {
+    reads: HashMap<usize, usize>,
+    writes: HashMap<usize, usize>,
+}
+
+impl Discarded {
+    fn instruction(&mut self, instruction: &IrInstruction, remove_output: bool) {
+        visit_instruction_variable_accesses(instruction, |var, written| {
+            if written {
+                if remove_output {
+                    *self.writes.entry(var.id).or_default() += 1;
+                }
+            } else {
+                self.read(var);
+            }
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    }
+
+    fn read(&mut self, var: &IrVar) {
+        *self.reads.entry(var.id).or_default() += 1;
+    }
+
+    fn confined_to_region(&self, analysis: &Analysis<'_>) -> bool {
+        self.writes.iter().all(|(id, writes)| {
+            analysis.writes.get(id) == Some(writes)
+                && analysis.reads.get(id).copied().unwrap_or_default() == self.reads.get(id).copied().unwrap_or_default()
+        })
+    }
+}
+
+enum Field<'a> {
+    Scalar(&'a IrOperand),
+    Enum(Box<KnownEnum<'a>>),
+}
+
+struct KnownEnum<'a> {
+    owner: &'a str,
+    variant: &'a super::IrEnumVariantLayout,
+    fields: Vec<Field<'a>>,
+}
+
+impl<'a> KnownEnum<'a> {
+    fn field(&self, variant: &str, index: usize) -> Option<&Field<'a>> {
+        (self.variant.name == variant).then(|| self.fields.get(index)).flatten()
+    }
+}
+
+struct ConstructorPath<'a> {
+    exit: &'a IrBlock,
+    prefix_len: usize,
+    value: KnownEnum<'a>,
+}
+
+struct ConstructorTrace<'a, 'b> {
+    analysis: &'b Analysis<'a>,
+    layouts: &'a HashMap<String, IrEnumLayout>,
+    visited: HashSet<BlockId>,
+    intermediate: HashSet<BlockId>,
+}
+
+impl<'a> ConstructorTrace<'a, '_> {
+    fn trace(&mut self, destination: BlockId, joined: &IrVar, discarded: &mut Discarded) -> Option<Vec<ConstructorPath<'a>>> {
+        let IrType::Named(owner) = &joined.ty else { return None };
+        let layout = self.layouts.get(owner)?;
+        if layout.contains_linear_payload || !layout.has_payload() {
+            return None;
+        }
+        let incoming = self.analysis.predecessors(destination);
+        if incoming.is_empty() || self.analysis.writes.get(&joined.id) != Some(&incoming.len()) {
+            return None;
+        }
+
+        let mut paths = Vec::new();
+        for &producer in incoming {
+            let block = *self.analysis.blocks.get(&producer)?;
+            if !self.visited.insert(producer)
+                || self.analysis.protected.contains(&producer)
+                || block.runtime_error.is_some()
+                || !matches!(block.terminator, IrTerminator::Jump(target) if target == destination)
+            {
+                return None;
+            }
+            if let [copy @ IrInstruction::Move { dest, src: IrOperand::Var(source) }] = block.instructions.as_slice()
+                && dest.id == joined.id
+                && source.ty == joined.ty
+            {
+                discarded.instruction(copy, true);
+                self.intermediate.insert(producer);
+                paths.extend(self.trace(producer, source, discarded)?);
+                continue;
+            }
+            let [prefix @ .., pack @ IrInstruction::EnumConstruct { dest: packed, enum_name, variant, fields }, copy @ IrInstruction::Move { dest: target, src: IrOperand::Var(source) }] =
+                block.instructions.as_slice()
+            else {
+                return None;
+            };
+            let variant = layout.variants.iter().find(|item| &item.name == variant)?;
+            if enum_name != owner
+                || target.id != joined.id
+                || source.id != packed.id
+                || packed.ty != joined.ty
+                || !self.analysis.temporary(packed, 1)
+                || fields.len() != variant.fields.len()
+                || fields.iter().zip(&variant.fields).any(|(value, field)| value.ty() != field.ty)
+            {
+                return None;
+            }
+            discarded.instruction(pack, true);
+            discarded.instruction(copy, true);
+            if !prefix.is_empty() && fields.iter().any(|field| !self.analysis.scalar_payload(field)) {
+                let (prefix_len, mut locals) = self.local_packs(prefix, discarded)?;
+                let fields = self.local_fields(fields, &mut locals)?;
+                paths.push(ConstructorPath { exit: block, prefix_len, value: KnownEnum { owner: enum_name, variant, fields } });
+                continue;
+            }
+            let value = |inner: Option<(usize, KnownEnum<'a>)>| {
+                let mut inner = inner;
+                let fields = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(index, field)| {
+                        if inner.as_ref().is_some_and(|(field, _)| *field == index) {
+                            Field::Enum(Box::new(inner.take().expect("nested field is present").1))
+                        } else {
+                            Field::Scalar(field)
+                        }
+                    })
+                    .collect();
+                KnownEnum { owner: enum_name, variant, fields }
+            };
+            let mut nested = fields.iter().enumerate().filter(|(_, field)| !self.analysis.scalar_payload(field));
+            if let Some((index, IrOperand::Var(nested_value))) = nested.next() {
+                if !prefix.is_empty() || nested.next().is_some() {
+                    return None;
+                }
+                self.intermediate.insert(producer);
+                let children = self.trace(producer, nested_value, discarded)?;
+                paths.extend(children.into_iter().map(|child| ConstructorPath {
+                    exit: child.exit,
+                    prefix_len: child.prefix_len,
+                    value: value(Some((index, child.value))),
+                }));
+            } else if fields.iter().all(|field| self.analysis.scalar_payload(field)) {
+                paths.push(ConstructorPath { exit: block, prefix_len: prefix.len(), value: value(None) });
+            } else {
+                return None;
+            }
+        }
+        Some(paths)
+    }
+
+    fn local_packs(&self, prefix: &'a [IrInstruction], discarded: &mut Discarded) -> Option<(usize, HashMap<usize, KnownEnum<'a>>)> {
+        // A suffix of packs cannot write any captured scalar between the
+        // inner constructor and its use as an outer payload.
+        let start = prefix.iter().rposition(|step| !matches!(step, IrInstruction::EnumConstruct { .. })).map_or(0, |i| i + 1);
+        let mut locals = HashMap::new();
+        for pack in prefix.get(start..)? {
+            let IrInstruction::EnumConstruct { dest, enum_name, variant, fields } = pack else { return None };
+            let layout = self.layouts.get(enum_name)?;
+            let variant = layout.variants.iter().find(|item| &item.name == variant)?;
+            if !matches!(&dest.ty, IrType::Named(name) if name == enum_name)
+                || !layout.has_payload()
+                || layout.contains_linear_payload
+                || fields.len() != variant.fields.len()
+                || fields.iter().zip(&variant.fields).any(|(value, field)| value.ty() != field.ty)
+            {
+                return None;
+            }
+            let fields = self.local_fields(fields, &mut locals)?;
+            discarded.instruction(pack, true);
+            if locals.insert(dest.id, KnownEnum { owner: enum_name, variant, fields }).is_some() {
+                return None;
+            }
+        }
+        Some((start, locals))
+    }
+
+    fn local_fields(&self, fields: &'a [IrOperand], locals: &mut HashMap<usize, KnownEnum<'a>>) -> Option<Vec<Field<'a>>> {
+        fields
+            .iter()
+            .map(|field| {
+                if self.analysis.scalar_payload(field) {
+                    Some(Field::Scalar(field))
+                } else if let IrOperand::Var(var) = field {
+                    Some(Field::Enum(Box::new(locals.remove(&var.id)?)))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
+enum Probe<'a, 'b> {
+    Enum(Option<&'b KnownEnum<'a>>),
+    Scalar(&'a IrOperand),
+    Tag(Option<u8>),
+    Bool(Option<bool>),
+    UnknownScalar,
+}
+
+fn projection<'a, 'b>(
+    values: &HashMap<usize, Probe<'a, 'b>>,
+    operand: &IrOperand,
+    owner: &str,
+    variant: &str,
+    index: usize,
+    layouts: &HashMap<String, IrEnumLayout>,
+    ty: &IrType,
+) -> Option<Probe<'a, 'b>> {
+    let IrOperand::Var(var) = operand else { return None };
+    if !matches!(&var.ty, IrType::Named(name) if name == owner) {
+        return None;
+    }
+    let Probe::Enum(value) = values.get(&var.id)? else { return None };
+    if value.is_some_and(|value| value.owner != owner) {
+        return None;
+    }
+    let field = layouts.get(owner)?.variants.iter().find(|item| item.name == variant)?.fields.get(index)?;
+    if field.ty != *ty {
+        return None;
+    }
+    match value.and_then(|value| value.field(variant, index)) {
+        Some(Field::Enum(value)) => Some(Probe::Enum(Some(value))),
+        Some(Field::Scalar(value)) => Some(Probe::Scalar(value)),
+        None if matches!(ty, IrType::Named(_)) => Some(Probe::Enum(None)),
+        None => Some(Probe::UnknownScalar),
+    }
+}
+
+fn decision(block: &IrBlock, root: &IrVar, value: &KnownEnum<'_>, layouts: &HashMap<String, IrEnumLayout>) -> Option<bool> {
+    let mut values = HashMap::from([(root.id, Probe::Enum(Some(value)))]);
+    fn bool_value(values: &HashMap<usize, Probe<'_, '_>>, operand: &IrOperand) -> Option<Option<bool>> {
+        match operand {
+            IrOperand::Const(IrConst::Bool(value)) => Some(Some(*value)),
+            IrOperand::Var(var) => match values.get(&var.id)? {
+                Probe::Bool(value) => Some(*value),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    for instruction in &block.instructions {
+        let (dest, result) = match instruction {
+            IrInstruction::EnumTag { dest, operand: IrOperand::Var(var), enum_name } if matches!(&var.ty, IrType::Named(name) if name == enum_name) =>
+            {
+                let Probe::Enum(value) = values.get(&var.id)? else { return None };
+                if value.is_some_and(|value| value.owner != enum_name) {
+                    return None;
+                }
+                (dest, Probe::Tag(value.map(|value| value.variant.tag)))
+            }
+            IrInstruction::EnumPayload { dest, operand, enum_name, variant, field_index } => {
+                (dest, projection(&values, operand, enum_name, variant, *field_index, layouts, &dest.ty)?)
+            }
+            IrInstruction::Binary { dest, op: BinaryOp::Eq, left: IrOperand::Var(var), right: IrOperand::Const(IrConst::U8(tag)) } => {
+                let Probe::Tag(value) = values.get(&var.id)? else { return None };
+                (dest, Probe::Bool(value.map(|value| value == *tag)))
+            }
+            IrInstruction::Binary { dest, op: op @ (BinaryOp::And | BinaryOp::Or), left, right } => {
+                let (left, right) = (bool_value(&values, left)?, bool_value(&values, right)?);
+                // An inactive variant can contain arbitrary bytes. Its tag
+                // is unknown and can disappear only behind a decisive test.
+                let decisive = *op == BinaryOp::Or;
+                let result = match (left, right) {
+                    (Some(a), Some(b)) => Some(if decisive { a || b } else { a && b }),
+                    (Some(a), None) | (None, Some(a)) if a == decisive => Some(a),
+                    _ => None,
+                };
+                (dest, Probe::Bool(result))
+            }
+            _ => return None,
+        };
+        if values.insert(dest.id, result).is_some() {
+            return None;
+        }
+    }
+    let IrTerminator::Branch { cond, .. } = &block.terminator else { return None };
+    bool_value(&values, cond)?
+}
+
+fn plan<'a>(analysis: &Analysis<'a>, head: &IrBlock, layouts: &'a HashMap<String, IrEnumLayout>) -> Option<Rewrite> {
+    let Some(IrInstruction::EnumTag { operand: IrOperand::Var(root), enum_name, .. }) = head.instructions.first() else {
         return None;
     };
-    let layout = layouts.get(enum_name)?;
-    if !matches!(&join.ty, IrType::Named(name) if name == enum_name) || layout.contains_linear_payload || !layout.has_payload() {
+    if !matches!(&root.ty, IrType::Named(name) if name == enum_name) {
         return None;
     }
-    let incoming = analysis.predecessors(head.id);
-    if incoming.is_empty() || analysis.writes.get(&join.id) != Some(&incoming.len()) {
-        return None;
-    }
+
+    let mut discarded = Discarded::default();
+    let mut trace = ConstructorTrace { analysis, layouts, visited: HashSet::from([head.id]), intermediate: HashSet::new() };
+    let paths = trace.trace(head.id, root, &mut discarded)?;
     let mut plan = Rewrite::default();
-    plan.remove_locals.insert(join.id);
     let mut cursor = head.id;
     let mut previous = None;
-    let mut enum_reads = 0;
-    let mut routes = HashMap::new();
-    let mut default = None;
-
+    let mut dispatch = Vec::new();
     // The dispatch region has no outside ingress after its first decision.
     loop {
-        let block = analysis.blocks.get(&cursor)?;
+        let block = *analysis.blocks.get(&cursor)?;
         if !plan.remove_blocks.insert(cursor)
             || analysis.protected.contains(&cursor)
             || previous.is_some_and(|previous| analysis.predecessors(cursor) != [previous])
@@ -198,155 +478,128 @@ fn plan(analysis: &Analysis<'_>, head: &IrBlock, layouts: &HashMap<String, IrEnu
         if block.runtime_error == Some(CellScriptRuntimeError::FlowNewStateInvalid) && block.instructions.is_empty() {
             break;
         }
-        if let IrTerminator::Jump(target) = block.terminator
-            && block.instructions.is_empty()
-            && block.runtime_error.is_none()
-        {
-            default = Some((cursor, target));
-            break;
-        }
-        let (tag, target, rest, reads) = decision(analysis, block, join, enum_name, &mut plan.remove_locals)?;
-        if routes.insert(tag, (cursor, target)).is_some() {
+        if block.runtime_error.is_some() {
             return None;
         }
-        enum_reads += reads;
-        previous = Some(cursor);
-        cursor = rest;
-    }
-
-    let mut chosen = HashSet::new();
-    for producer in incoming {
-        let block = analysis.blocks.get(producer)?;
-        if block.runtime_error.is_some()
-            || analysis.protected.contains(producer)
-            || !matches!(block.terminator, IrTerminator::Jump(id) if id == head.id)
-        {
-            return None;
-        }
-        let [prefix @ .., IrInstruction::EnumConstruct { dest: packed, enum_name: constructor, variant, fields }, IrInstruction::Move { dest: target, src: IrOperand::Var(value) }] =
-            block.instructions.as_slice()
-        else {
-            return None;
-        };
-        let variant = layout.variants.iter().find(|candidate| &candidate.name == variant)?;
-        if constructor != enum_name
-            || target.id != join.id
-            || value.id != packed.id
-            || packed.ty != join.ty
-            || !analysis.temporary(packed, 1)
-            || fields.len() != variant.fields.len()
-            || fields.iter().zip(&variant.fields).any(|(value, field)| value.ty() != field.ty || !analysis.scalar_payload(value))
-        {
-            return None;
-        }
-        let (decision, arm) = routes.get(&variant.tag).copied().or(default)?;
-        if !chosen.insert(arm) || analysis.predecessors(arm) != [decision] || analysis.protected.contains(&arm) {
-            return None;
-        }
-        let arm_block = analysis.blocks.get(&arm)?;
-        if arm_block.runtime_error.is_some() {
-            return None;
-        }
-        let mut replacement = (*arm_block).clone();
-        replacement.id = *producer;
-        let reads = forward_payloads(analysis, &mut replacement, join, enum_name, &variant.name, fields, &mut plan.remove_locals)?;
-        enum_reads += reads;
-        replacement.instructions.splice(0..0, prefix.iter().cloned());
-        plan.remove_locals.insert(packed.id);
-        plan.replacements.insert(*producer, replacement);
-    }
-    if routes.values().chain(default.iter()).any(|(_, arm)| !chosen.contains(arm)) || enum_reads != analysis.use_count(join) {
-        return None;
-    }
-    if !chosen.is_disjoint(&plan.remove_blocks)
-        || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id) || chosen.contains(id))
-    {
-        return None;
-    }
-    plan.remove_blocks.extend(chosen);
-    Some(plan)
-}
-
-fn decision(
-    analysis: &Analysis<'_>,
-    block: &IrBlock,
-    join: &IrVar,
-    owner: &str,
-    discarded: &mut HashSet<usize>,
-) -> Option<(u8, BlockId, BlockId, usize)> {
-    let [IrInstruction::EnumTag { dest: tag, operand: IrOperand::Var(value), enum_name }, IrInstruction::Binary {
-        dest: test,
-        op: BinaryOp::Eq,
-        left: IrOperand::Var(tested),
-        right: IrOperand::Const(IrConst::U8(wanted)),
-    }, tail @ ..] = block.instructions.as_slice()
-    else {
-        return None;
-    };
-    if value.id != join.id || enum_name != owner || tag.id != tested.id || !analysis.temporary(tag, 1) || block.runtime_error.is_some()
-    {
-        return None;
-    }
-    let mut current = test;
-    let mut reads = 1;
-    discarded.insert(tag.id);
-    for instruction in tail {
-        match instruction {
-            IrInstruction::EnumPayload { dest, operand: IrOperand::Var(value), enum_name, .. }
-                if value.id == join.id && enum_name == owner && analysis.temporary(dest, 0) =>
-            {
-                discarded.insert(dest.id);
-                reads += 1;
+        match &block.terminator {
+            IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } => {
+                for instruction in &block.instructions {
+                    discarded.instruction(instruction, true);
+                }
+                discarded.read(cond);
+                dispatch.push((block, *then_block));
+                previous = Some(cursor);
+                cursor = *else_block;
             }
-            IrInstruction::Binary {
-                dest,
-                op: BinaryOp::And,
-                left: IrOperand::Var(value),
-                right: IrOperand::Const(IrConst::Bool(true)),
-            } if value.id == current.id && analysis.temporary(current, 1) => {
-                discarded.insert(current.id);
-                current = dest;
+            IrTerminator::Jump(target) if block.instructions.is_empty() => {
+                dispatch.push((block, *target));
+                break;
             }
             _ => return None,
         }
     }
-    let IrTerminator::Branch { cond: IrOperand::Var(condition), then_block, else_block } = &block.terminator else { return None };
-    if condition.id != current.id || !analysis.temporary(current, 1) {
+
+    let mut incoming_arms = HashMap::<BlockId, Vec<ConstructorPath<'_>>>::new();
+    for path in paths {
+        let mut target = None;
+        for (check, arm) in &dispatch {
+            if matches!(check.terminator, IrTerminator::Jump(_)) || decision(check, root, &path.value, layouts)? {
+                target = Some((check.id, *arm));
+                break;
+            }
+        }
+        let (check, arm) = target?;
+        if analysis.predecessors(arm) != [check] || analysis.protected.contains(&arm) {
+            return None;
+        }
+        incoming_arms.entry(arm).or_default().push(path);
+    }
+    if dispatch
+        .iter()
+        .any(|(_, arm)| !incoming_arms.contains_key(arm) || plan.remove_blocks.contains(arm) || trace.visited.contains(arm))
+        || !trace.intermediate.is_disjoint(&plan.remove_blocks)
+    {
         return None;
     }
-    discarded.insert(current.id);
-    Some((*wanted, *then_block, *else_block, reads))
+    for (_, arm) in dispatch {
+        let mut paths = incoming_arms.remove(&arm)?;
+        let mut replacement = (*analysis.blocks.get(&arm)?).clone();
+        if replacement.runtime_error.is_some() {
+            return None;
+        }
+        let (prefix, first) = projected_payloads(&replacement, root, &paths.first()?.value, layouts)?;
+        if paths.len() == 1 {
+            let path = paths.pop()?;
+            drop_payload_projections(&mut replacement, prefix, &mut discarded);
+            forward_payloads(analysis, &mut replacement, first, &mut plan.remove_locals);
+            replacement.id = path.exit.id;
+            replacement.instructions.splice(..0, path.exit.instructions[..path.prefix_len].iter().cloned());
+            plan.replacements.insert(path.exit.id, replacement);
+            plan.remove_blocks.insert(arm);
+        } else {
+            // Keep a shared arm once. Its scalar bindings are defined on each
+            // producer edge so they keep their path-specific values.
+            for path in paths {
+                let (field_prefix, fields) = projected_payloads(&replacement, root, &path.value, layouts)?;
+                if field_prefix != prefix {
+                    return None;
+                }
+                let mut producer = path.exit.clone();
+                producer.instructions.truncate(path.prefix_len);
+                producer.instructions.extend(fields.into_iter().map(|(dest, src)| IrInstruction::Move { dest, src }));
+                producer.terminator = IrTerminator::Jump(arm);
+                plan.replacements.insert(producer.id, producer);
+            }
+            drop_payload_projections(&mut replacement, prefix, &mut discarded);
+            plan.replacements.insert(arm, replacement);
+        }
+    }
+    if !discarded.confined_to_region(analysis) || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id)) {
+        return None;
+    }
+    plan.remove_blocks.extend(trace.intermediate);
+    plan.remove_locals.extend(discarded.writes.into_keys());
+    Some(plan)
+}
+
+fn projected_payloads(
+    block: &IrBlock,
+    root: &IrVar,
+    value: &KnownEnum<'_>,
+    layouts: &HashMap<String, IrEnumLayout>,
+) -> Option<(usize, Vec<(IrVar, IrOperand)>)> {
+    let mut values = HashMap::from([(root.id, Probe::Enum(Some(value)))]);
+    let mut replacements = Vec::new();
+    let mut prefix = 0;
+    for instruction in &block.instructions {
+        let IrInstruction::EnumPayload { dest, operand, enum_name, variant, field_index } = instruction else { break };
+        match projection(&values, operand, enum_name, variant, *field_index, layouts, &dest.ty)? {
+            Probe::Enum(Some(value)) => {
+                values.insert(dest.id, Probe::Enum(Some(value)));
+            }
+            Probe::Scalar(field) => replacements.push((dest.clone(), field.clone())),
+            _ => return None,
+        }
+        prefix += 1;
+    }
+    Some((prefix, replacements))
+}
+
+fn drop_payload_projections(block: &mut IrBlock, prefix: usize, discarded: &mut Discarded) {
+    for instruction in block.instructions.drain(..prefix) {
+        let IrInstruction::EnumPayload { dest, .. } = &instruction else { unreachable!("validated enum payload prefix") };
+        discarded.instruction(&instruction, matches!(dest.ty, IrType::Named(_)));
+    }
 }
 
 fn forward_payloads(
     analysis: &Analysis<'_>,
     block: &mut IrBlock,
-    join: &IrVar,
-    owner: &str,
-    variant: &str,
-    fields: &[IrOperand],
-    discarded: &mut HashSet<usize>,
-) -> Option<usize> {
-    let mut replacements = Vec::new();
-    for instruction in &block.instructions {
-        let IrInstruction::EnumPayload { dest, operand: IrOperand::Var(value), enum_name, variant: field_variant, field_index } =
-            instruction
-        else {
-            break;
-        };
-        if value.id != join.id || enum_name != owner || field_variant != variant {
-            break;
-        }
-        let field = fields.get(*field_index)?;
-        if field.ty() != dest.ty {
-            return None;
-        }
-        replacements.push((dest.clone(), field.clone()));
-    }
-    let prefix = replacements.len();
-    let rest = &mut block.instructions[prefix..];
+    replacements: Vec<(IrVar, IrOperand)>,
+    drop_bindings: &mut HashSet<usize>,
+) {
     let mut written = HashSet::new();
-    for step in rest.iter() {
+    for step in &block.instructions {
         visit_instruction_variable_accesses(step, |value, write| {
             if write {
                 written.insert(value.id);
@@ -357,7 +610,8 @@ fn forward_payloads(
     }
     let mut snapshot = Vec::new();
     for (dest, field) in replacements {
-        let uses = rest
+        let uses = block
+            .instructions
             .iter_mut()
             .flat_map(replaceable_operands)
             .flatten()
@@ -373,13 +627,12 @@ fn forward_payloads(
             for operand in uses {
                 *operand = field.clone();
             }
-            discarded.insert(dest.id);
+            drop_bindings.insert(dest.id);
         } else {
             snapshot.push(IrInstruction::Move { dest, src: field });
         }
     }
-    block.instructions.splice(..prefix, snapshot);
-    Some(prefix)
+    block.instructions.splice(..0, snapshot);
 }
 
 fn replaceable_operands(instruction: &mut IrInstruction) -> [Option<&mut IrOperand>; 2] {

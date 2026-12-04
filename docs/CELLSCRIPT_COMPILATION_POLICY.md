@@ -52,12 +52,13 @@ the remaining scalar locals can use consecutive slots. In scalar-only artifacts,
 unused descriptors for these records are omitted from the ELF. Their source
 declarations remain in compiler metadata.
 Branch fusion can also route each local enum constructor directly into the
-corresponding `match` arm. This applies when every incoming edge constructs
-the enum, each selected arm has one producer, and the dispatch reads only the
-tag and flat scalar payload bindings. Scalar payload operands can be reused
-within the arm. A payload used after a write to its source keeps a snapshot.
-Initializer evaluation remains on its original path, including checked
-arithmetic that can fail before the match.
+corresponding `match` arm. It follows forwarded constructor values and nested
+enum projections when the selected tags are determined on every incoming
+path. A shared arm still runs once per selected path and takes its scalar
+payload bindings from the incoming edges. An arm can reuse scalar payloads
+available in its producer, and a payload used after a write to its source
+keeps a snapshot. Initializer evaluation remains on its original path,
+including checked arithmetic that can fail before the match.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -167,7 +168,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v276 with
+incoming status check. The native artifact cache uses generation v277 with
 this lowering.
 
 ### CKB-VM measurements
@@ -314,6 +315,11 @@ the constructor with the match takes 16,810 cycles and uses 15,188 `.text`
 bytes. Explicit scalar branches take 16,818 cycles and use 15,220 `.text`
 bytes with the same input. The original enum lowering took 56,929 cycles and
 used 46,112 `.text` bytes.
+
+The nested variant of this case selects an outer enum and an inner enum at
+each site. It takes 18,721 cycles and uses 22,124 `.text` bytes. The explicit
+scalar branches take 19,788 cycles and use 24,972 `.text` bytes. Materializing
+both enum layers took 94,613 cycles and used 86,108 `.text` bytes.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

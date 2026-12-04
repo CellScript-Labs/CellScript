@@ -1873,10 +1873,30 @@ fn constructor_dispatch_keeps_initializer_failures_and_payload_patterns() {
             })
             .collect(),
     };
+    let ordinary = compile_case(&nested, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 4);
     let compiled = compile_case(&nested, true, CompilerDiagnostics::default());
-    assert_eq!(enum_constructor_count(&compiled), 4);
+    assert_eq!(enum_constructor_count(&compiled), 0);
     let direct = measure(&nested, false, CompilerDiagnostics::default());
-    assert_eq!(observe(&compiled, &nested.inputs, "constructor match with a nested payload pattern").exit_codes, direct.exit_codes);
+    let fused = observe(&compiled, &nested.inputs, "constructor match with a nested payload pattern");
+    assert_eq!(fused.exit_codes, direct.exit_codes);
+    assert!(fused.text_bytes <= direct.text_bytes);
+    assert!(fused.success_cycles.iter().zip(&direct.success_cycles).all(|(fused, direct)| fused <= direct));
+
+    let nested = Case {
+        name: "constructor_dispatch_nested_constructor_paths",
+        abstraction: &nested.abstraction.replace(
+            "Plan::Quote(if present { Amount::Fixed(value) } else { Amount::Empty })",
+            "if present { Plan::Quote(Amount::Fixed(value)) } else { Plan::Quote(Amount::Empty) }",
+        ),
+        ..nested
+    };
+    let compiled = compile_case(&nested, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&compiled), 0);
+    let fused = observe(&compiled, &nested.inputs, "nested constructor paths forwarded through a join");
+    assert_eq!(fused.exit_codes, direct.exit_codes);
+    assert!(fused.text_bytes <= direct.text_bytes);
+    assert!(fused.success_cycles.iter().zip(&direct.success_cycles).all(|(fused, direct)| fused <= direct));
 }
 
 fn enum_constructor_count(compiled: &CompileResult) -> usize {
@@ -1891,6 +1911,41 @@ fn enum_constructor_count(compiled: &CompileResult) -> usize {
         .flat_map(|block| &block.operations)
         .filter(|operation| operation.opcode == "enum-construct")
         .count()
+}
+
+#[test]
+fn constructor_dispatch_merges_scalar_payloads_from_several_producers() {
+    let case = Case {
+        name: "constructor_dispatch_shared_arm",
+        declarations: "private enum Plan { Value(u128), }",
+        parameters: "witness first: bool, witness left: u128, witness right: u128, witness amount: u128, witness expected: u128",
+        helper: "",
+        inline: "let value = if first { left } else { right }; require value + amount == expected;",
+        abstraction: "let plan = if first { Plan::Value(left) } else { Plan::Value(right) };
+                      let value = match plan { Plan::Value(value) => value, };
+                      require value + amount == expected;",
+        inputs: [
+            (true, 17, u128::MAX, 3, 20, 0),
+            (false, 17, 1 << 96, 2, (1 << 96) + 2, 0),
+            (false, 0, u128::MAX, 1, 0, OVERFLOW),
+            (true, 3, 5, 7, 12, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(first, left, right, amount, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(first), Arg::U128(left), Arg::U128(right), Arg::U128(amount), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 2);
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized enum feeding one arm");
+    let after = observe(&fused, &case.inputs, "scalar payloads feeding one arm");
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert!(after.text_bytes < before.text_bytes);
+    assert!(after.success_cycles.iter().zip(&before.success_cycles).all(|(fused, ordinary)| fused < ordinary));
 }
 
 #[test]
