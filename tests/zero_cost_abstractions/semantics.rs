@@ -2122,6 +2122,58 @@ fn constructor_dispatch_preserves_retained_scalar_calls_and_wide_results() {
     let optimized = observe(&fused, &owned.inputs, "fused enum with retained owned argument calls");
     let direct = measure(&owned, false, CompilerDiagnostics::default());
     assert_eq!(optimized.exit_codes, direct.exit_codes);
+
+    let borrow_arguments = |body: &str| {
+        let body = body
+            .replace("prepare(new Setup { value: initial, divisor: right_divisor, rounds: rounds, })", "prepare(&initial_setup)")
+            .replace(
+                "prepare(new Setup { value: replacement, divisor: right_divisor, rounds: rounds, })",
+                "prepare(&replacement_setup)",
+            );
+        format!(
+            "let initial_setup = new Setup {{ value: initial, divisor: right_divisor, rounds: rounds, }};
+             let replacement_setup = new Setup {{ value: replacement, divisor: right_divisor, rounds: rounds, }};
+             let mut work = Work::new(); work.values.push(rounds);
+             borrow work as outer {{ borrow outer as inner {{
+                 require inner.values[0] == rounds;
+                 {body}
+             }} }}
+             work.drop();"
+        )
+    };
+    let borrowed = Case {
+        name: "constructor_dispatch_retained_shared_call",
+        declarations: &format!(
+            "collections Work {{ limits {{ bytes: 512, allocations: 4 }}, values: Vec<u64> {{ items: 4 }}, }}\n{}",
+            owned.declarations.replace("prepare(setup: Setup)", "prepare(setup: &Setup)")
+        ),
+        inline: &borrow_arguments(owned.inline),
+        abstraction: &borrow_arguments(owned.abstraction),
+        ..owned
+    };
+    let ordinary = compile_case(&borrowed, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 6);
+    let fused = compile_case(&borrowed, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    assert_calls(&fused, "prepare", 4);
+    let borrowed_regions = |compiled: &CompileResult| {
+        compiled
+            .verified_lowering_record
+            .as_ref()
+            .unwrap()
+            .typed_semantics
+            .entries
+            .iter()
+            .find(|entry| entry.name == "verify")
+            .unwrap()
+            .borrows
+            .clone()
+    };
+    assert_eq!(borrowed_regions(&ordinary).len(), 2);
+    assert_eq!(borrowed_regions(&fused), borrowed_regions(&ordinary));
+    let optimized = observe(&fused, &borrowed.inputs, "fused enum inside lexical borrows");
+    let direct = measure(&borrowed, false, CompilerDiagnostics::default());
+    assert_eq!(optimized.exit_codes, direct.exit_codes);
 }
 
 #[test]

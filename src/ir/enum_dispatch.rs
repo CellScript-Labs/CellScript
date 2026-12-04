@@ -15,13 +15,13 @@ use crate::ast::UnaryOp;
 use crate::runtime_errors::CellScriptRuntimeError;
 
 mod products;
-use products::{FreshIds, OwnedCalls, ProductRewrite};
+use products::{Calls, FreshIds, ProductRewrite};
 
 pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
     if !module.enum_layouts.values().any(IrEnumLayout::has_payload) {
         return;
     }
-    let owned_calls = OwnedCalls::collect(module);
+    let calls = Calls::collect(module);
     let called = module
         .items
         .iter()
@@ -48,8 +48,7 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
             IrItem::Lock(value) => (&mut value.body, &value.params, !called.contains(&value.name), HashSet::new()),
             _ => continue,
         };
-        if !body.borrow_regions.is_empty()
-            || !body.zk_origins.is_empty()
+        if !body.zk_origins.is_empty()
             || !body.blocks.iter().any(|block| matches!(block.instructions.first(), Some(IrInstruction::EnumTag { .. })))
         {
             continue;
@@ -59,8 +58,11 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
                 .into_iter()
                 .chain(claim.following_conditions.iter().copied())
         }));
+        // The region uses instruction positions at both boundaries. Replaying
+        // the code between them leaves those original anchors in place.
+        protected.extend(body.borrow_regions.iter().flat_map(|borrow| [Some(borrow.start_block), borrow.end_block]).flatten());
         protected.extend(body.blocks.first().map(|block| block.id));
-        fuse_body(body, params, witness, &module.enum_layouts, &protected, &owned_calls);
+        fuse_body(body, params, witness, &module.enum_layouts, &protected, &calls);
     }
 }
 
@@ -70,12 +72,13 @@ struct Analysis<'a> {
     reads: HashMap<usize, usize>,
     writes: HashMap<usize, usize>,
     readable_wide: HashSet<usize>,
+    borrow_bindings: HashSet<usize>,
     protected: &'a HashSet<BlockId>,
-    owned_calls: &'a OwnedCalls,
+    calls: &'a Calls,
 }
 
 impl<'a> Analysis<'a> {
-    fn new(body: &'a IrBody, params: &[IrParam], witness: bool, protected: &'a HashSet<BlockId>, owned_calls: &'a OwnedCalls) -> Self {
+    fn new(body: &'a IrBody, params: &[IrParam], witness: bool, protected: &'a HashSet<BlockId>, calls: &'a Calls) -> Self {
         let mut witnesses = params
             .iter()
             .filter(|param| witness && readonly_witness_u128(param) && body.cell_binding_for_local(param.binding.id).is_none())
@@ -87,9 +90,10 @@ impl<'a> Analysis<'a> {
             incoming: HashMap::new(),
             reads: HashMap::new(),
             writes: params.iter().map(|param| (param.binding.id, 1)).collect(),
-            readable_wide: owned_u128_locals_with(body, params, |instruction| owned_calls.wide_destination(instruction)),
+            readable_wide: owned_u128_locals_with(body, params, |instruction| calls.wide_destination(instruction)),
+            borrow_bindings: body.borrow_regions.iter().map(|borrow| borrow.view_binding.id).collect(),
             protected,
-            owned_calls,
+            calls,
         };
         result.readable_wide.extend(witnesses);
         for block in &body.blocks {
@@ -122,7 +126,7 @@ impl<'a> Analysis<'a> {
     }
 
     fn temporary(&self, value: &IrVar, reads: usize) -> bool {
-        self.writes.get(&value.id) == Some(&1) && self.use_count(value) == reads
+        !self.borrow_bindings.contains(&value.id) && self.writes.get(&value.id) == Some(&1) && self.use_count(value) == reads
     }
 
     fn scalar_payload(&self, field: &IrOperand) -> bool {
@@ -145,9 +149,9 @@ fn fuse_body(
     witness: bool,
     layouts: &HashMap<String, IrEnumLayout>,
     protected: &HashSet<BlockId>,
-    owned_calls: &OwnedCalls,
+    calls: &Calls,
 ) {
-    let analysis = Analysis::new(body, params, witness, protected, owned_calls);
+    let analysis = Analysis::new(body, params, witness, protected, calls);
     let mut ids = FreshIds::new(body, &analysis);
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
@@ -209,7 +213,8 @@ impl Discarded {
 
     fn confined_to_region(&self, analysis: &Analysis<'_>) -> bool {
         self.writes.iter().all(|(id, writes)| {
-            analysis.writes.get(id) == Some(writes)
+            !analysis.borrow_bindings.contains(id)
+                && analysis.writes.get(id) == Some(writes)
                 && analysis.reads.get(id).copied().unwrap_or_default() == self.reads.get(id).copied().unwrap_or_default()
         })
     }

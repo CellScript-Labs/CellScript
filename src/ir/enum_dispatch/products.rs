@@ -13,17 +13,17 @@ use crate::ir::{BlockId, IrBlock, IrBody, IrCallTarget, IrInstruction, IrItem, I
 // scalar instructions and terminators before copying a region.
 const MAX_DUPLICATED_STEPS: usize = 128;
 
-struct OwnedSignature {
+struct CallSignature {
     params: Vec<IrType>,
     result: IrType,
 }
 
-pub(super) struct OwnedCalls {
-    signatures: HashMap<String, OwnedSignature>,
+pub(super) struct Calls {
+    signatures: HashMap<String, CallSignature>,
     layouts: FixedNominalLayouts,
 }
 
-impl OwnedCalls {
+impl Calls {
     pub(super) fn collect(module: &IrModule) -> Self {
         let mut calls = Self { signatures: HashMap::new(), layouts: fixed_nominal_layouts(module) };
         calls.signatures = module
@@ -34,7 +34,7 @@ impl OwnedCalls {
                 let result = function.return_type.as_ref().unwrap_or(&IrType::Unit);
                 if !calls.owned_value(result)
                     || function.params.iter().any(|param| {
-                        !calls.owned_value(&param.ty)
+                        !calls.argument(&param.ty)
                             || param.source != ParamSource::Default
                             || param.is_ref
                             || param.is_read_ref
@@ -44,7 +44,7 @@ impl OwnedCalls {
                     return None;
                 }
                 let params = function.params.iter().map(|param| param.ty.clone()).collect();
-                Some((function.name.clone(), OwnedSignature { params, result: result.clone() }))
+                Some((function.name.clone(), CallSignature { params, result: result.clone() }))
             })
             .collect();
         calls
@@ -55,6 +55,10 @@ impl OwnedCalls {
             || matches!(ty, IrType::Unit | IrType::Hash | IrType::Address)
             || fixed_aggregate_value(ty)
             || self.layouts.contains(ty)
+    }
+
+    fn argument(&self, ty: &IrType) -> bool {
+        self.owned_value(ty) || matches!(ty, IrType::Ref(inner) if self.owned_value(inner))
     }
 
     fn admits(&self, instruction: &IrInstruction) -> bool {
@@ -86,6 +90,7 @@ impl FreshIds {
                 .reads
                 .keys()
                 .chain(analysis.writes.keys())
+                .chain(analysis.borrow_bindings.iter())
                 .copied()
                 .chain(body.source_bindings.iter().map(|binding| binding.value.id))
                 .chain(body.cell_bindings.iter().filter_map(|binding| binding.local_id))
@@ -226,7 +231,7 @@ impl<'a> Choice<'a> {
         }
         let writes = local_writes(
             blocks.iter().flat_map(|block| &block.instructions).chain(paths.iter().flat_map(|path| &path.prefix)),
-            analysis.owned_calls,
+            analysis.calls,
         )?;
         Some(Self { field, root: *frontier.first()?, blocks, paths, writes })
     }
@@ -282,22 +287,29 @@ impl<'a> ConstructorTrace<'a, '_> {
     }
 }
 
-fn local_writes<'a>(instructions: impl Iterator<Item = &'a IrInstruction>, calls: &OwnedCalls) -> Option<HashSet<usize>> {
+fn local_writes<'a>(instructions: impl Iterator<Item = &'a IrInstruction>, calls: &Calls) -> Option<HashSet<usize>> {
     let mut writes = HashSet::new();
     for instruction in instructions {
         match instruction {
+            IrInstruction::Move { dest, src: IrOperand::Var(reference) }
+                if matches!(dest.ty, IrType::Ref(_)) && dest.ty == reference.ty && calls.argument(&dest.ty) => {}
             IrInstruction::LoadConst { .. }
             | IrInstruction::Move { .. }
             | IrInstruction::Binary { .. }
             | IrInstruction::Tuple { .. }
             | IrInstruction::EnumConstruct { .. }
-            | IrInstruction::FieldAccess { .. }
-            | IrInstruction::Index { .. }
             | IrInstruction::Unary { op: UnaryOp::Neg | UnaryOp::Not, .. }
             | IrInstruction::EnumTag { .. }
             | IrInstruction::EnumPayload { .. } => {
                 visit_instruction_types(instruction, |ty| calls.owned_value(ty).then_some(()).ok_or(())).ok()?;
             }
+            IrInstruction::Unary { dest, op: UnaryOp::Ref, operand: IrOperand::Var(owner) }
+                if calls.owned_value(&owner.ty) && matches!(&dest.ty, IrType::Ref(ty) if **ty == owner.ty) => {}
+            IrInstruction::Unary { dest, op: UnaryOp::Deref, operand: IrOperand::Var(reference) }
+                if calls.owned_value(&dest.ty) && matches!(&reference.ty, IrType::Ref(ty) if **ty == dest.ty) => {}
+            IrInstruction::FieldAccess { dest, obj, .. } if calls.owned_value(&dest.ty) && calls.argument(&obj.ty()) => {}
+            IrInstruction::Index { dest, arr, idx }
+                if calls.owned_value(&dest.ty) && calls.argument(&arr.ty()) && scalar(&idx.ty()) => {}
             IrInstruction::Call { .. } if calls.admits(instruction) => {}
             _ => return None,
         }
