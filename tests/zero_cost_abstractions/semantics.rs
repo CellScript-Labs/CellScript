@@ -2504,8 +2504,8 @@ fn constructor_dispatch_combines_dynamic_and_locally_packed_fields() {
     let direct = measure(&case, false, CompilerDiagnostics::default());
     assert_eq!(after.exit_codes, before.exit_codes);
     assert_eq!(after.exit_codes, direct.exit_codes);
-    assert_eq!(after.text_bytes, direct.text_bytes);
-    assert_eq!(after.success_cycles, direct.success_cycles);
+    assert!(after.text_bytes <= direct.text_bytes);
+    assert!(after.success_cycles.iter().zip(&direct.success_cycles).all(|(a, b)| a <= b));
 }
 
 #[test]
@@ -2543,8 +2543,8 @@ fn constructor_dispatch_shares_one_local_enum_across_match_fields() {
     let direct = measure(&case, false, CompilerDiagnostics::default());
     assert_eq!(after.exit_codes, before.exit_codes);
     assert_eq!(after.exit_codes, direct.exit_codes);
-    assert_eq!(after.text_bytes, direct.text_bytes);
-    assert_eq!(after.success_cycles, direct.success_cycles);
+    assert!(after.text_bytes <= direct.text_bytes);
+    assert!(after.success_cycles.iter().zip(&direct.success_cycles).all(|(a, b)| a <= b));
 }
 
 #[test]
@@ -2588,8 +2588,8 @@ fn constructor_dispatch_shares_the_original_snapshot_across_matches() {
         let after = observe(&fused, &case.inputs, "shared enum scalar capture");
         assert_eq!(after.exit_codes, before.exit_codes);
         assert_eq!(after.exit_codes, direct.exit_codes);
-        assert_eq!(after.text_bytes, direct.text_bytes);
-        assert_eq!(after.success_cycles, direct.success_cycles);
+        assert!(after.text_bytes <= direct.text_bytes);
+        assert!(after.success_cycles.iter().zip(&direct.success_cycles).all(|(a, b)| a <= b));
     }
 }
 
@@ -2626,8 +2626,8 @@ fn constructor_dispatch_shares_a_dominating_constructor_across_branches() {
     let direct = measure(&case, false, CompilerDiagnostics::default());
     assert_eq!(after.exit_codes, before.exit_codes);
     assert_eq!(after.exit_codes, direct.exit_codes);
-    assert_eq!(after.text_bytes, direct.text_bytes);
-    assert_eq!(after.success_cycles, direct.success_cycles);
+    assert!(after.text_bytes <= direct.text_bytes);
+    assert!(after.success_cycles.iter().zip(&direct.success_cycles).all(|(a, b)| a <= b));
 }
 
 #[test]
@@ -2674,8 +2674,8 @@ fn constructor_dispatch_shares_a_runtime_choice_and_captured_payload_across_matc
     let direct = measure(&case, false, CompilerDiagnostics::default());
     assert_eq!(after.exit_codes, before.exit_codes);
     assert_eq!(after.exit_codes, direct.exit_codes);
-    assert_eq!(after.text_bytes, direct.text_bytes);
-    assert_eq!(after.success_cycles, direct.success_cycles);
+    assert!(after.text_bytes <= direct.text_bytes);
+    assert!(after.success_cycles.iter().zip(&direct.success_cycles).all(|(a, b)| a <= b));
 }
 
 #[test]
@@ -3209,6 +3209,16 @@ fn constructor_dispatch_shares_stable_payloads_with_distinct_mutable_reads() {
     let start = entry.blocks.iter().find(|block| block.id == entry.entry_block).unwrap();
     let value = entry.params.iter().find(|parameter| parameter.name == "value").unwrap();
     let payload = entry.locals.iter().find(|local| local.name == "payload").unwrap();
+    for operation in ["div", "bit-xor"] {
+        assert!(
+            entry.blocks.iter().flat_map(|block| &block.operations).any(|op| {
+                op.destinations == [payload.id]
+                    && matches!(&op.detail, cellscript_artifact_checker::TypedSemanticOperationDetail::BinaryOperator { operator }
+                        if operator == operation)
+            }),
+            "{operation} writes into payload without a temporary result copy"
+        );
+    }
     let capture = start
         .operations
         .iter()
@@ -3595,7 +3605,19 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                 assert_eq!(before.successors, after.successors, "{name} loan edges in block {id}");
                 assert_eq!(before.terminator, after.terminator, "{name} terminator in block {id}");
                 assert_eq!(before.runtime_error, after.runtime_error, "{name} runtime exit in block {id}");
-                assert!(before.operations.iter().map(|op| &op.opcode).eq(after.operations.iter().map(|op| &op.opcode)));
+                let mut retained = after.operations.iter().peekable();
+                for op in &before.operations {
+                    if retained.next_if(|next| next.opcode == op.opcode && next.detail == op.detail).is_none() {
+                        assert!(
+                            op.opcode == "move"
+                                && matches!(op.operands.as_slice(), [source] if source.local.is_some()
+                                    && matches!(source.ty.as_str(), "bool" | "u8" | "u16" | "u32" | "i32" | "u64" | "u128")),
+                            "{name} removes {} in loan block {id}",
+                            op.opcode
+                        );
+                    }
+                }
+                assert!(retained.next().is_none(), "{name} adds operations in loan block {id}");
                 pending.extend(&before.successors);
             }
         }

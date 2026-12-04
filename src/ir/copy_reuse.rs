@@ -64,6 +64,63 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
     if changed {
         body.blocks = blocks;
     }
+    propagate_scalar_destinations(&mut body.blocks, &locals, &protected);
+}
+
+// An adjacent copy of a single-use result can write directly to its final
+// slot. Keep the producer at its original point, including its failure check.
+fn propagate_scalar_destinations(blocks: &mut [IrBlock], locals: &Locals, protected: &HashSet<BlockId>) {
+    let mut uses = vec![[0usize; 2]; locals.vars.len()];
+    for block in blocks.iter() {
+        for instruction in &block.instructions {
+            visit_instruction_variable_accesses(instruction, |var, write| {
+                if let Some(slot) = locals.index(var) {
+                    uses[slot][usize::from(write)] += 1;
+                }
+                Ok::<_, Infallible>(())
+            })
+            .unwrap();
+        }
+        if let IrTerminator::Return(Some(IrOperand::Var(var))) | IrTerminator::Branch { cond: IrOperand::Var(var), .. } =
+            &block.terminator
+            && let Some(slot) = locals.index(var)
+        {
+            uses[slot][0] += 1;
+        }
+    }
+    for block in blocks.iter_mut().filter(|block| !protected.contains(&block.id) && block.runtime_error.is_none()) {
+        let mut removed = Vec::new();
+        for index in 1..block.instructions.len() {
+            let (before, after) = block.instructions.split_at_mut(index);
+            let IrInstruction::Move { dest, src: IrOperand::Var(source) } = &after[0] else { continue };
+            let Some(source_slot) = locals.index(source) else { continue };
+            if uses[source_slot] != [1, 1] || locals.index(dest).is_none() || source.ty != dest.ty {
+                continue;
+            }
+            let producer = before.last_mut().unwrap();
+            if source.ty == IrType::U128 && materialized_u128_destination(producer).is_none() {
+                continue;
+            }
+            let (IrInstruction::Binary { dest: temporary, .. }
+            | IrInstruction::Unary { dest: temporary, op: UnaryOp::Neg | UnaryOp::Not, .. }) = producer
+            else {
+                continue;
+            };
+            if temporary.id == source.id {
+                *temporary = dest.clone();
+                removed.push(index);
+            }
+        }
+        if !removed.is_empty() {
+            let mut removed = removed.into_iter().peekable();
+            let mut index = 0;
+            block.instructions.retain(|_| {
+                let keep = removed.next_if_eq(&index).is_none();
+                index += 1;
+                keep
+            });
+        }
+    }
 }
 
 fn reaching_values(blocks: &[IrBlock], edges: &[[Option<usize>; 2]], locals: &Locals, initial: Values) -> Option<Vec<Option<Values>>> {
