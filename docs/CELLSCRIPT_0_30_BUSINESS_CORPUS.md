@@ -128,16 +128,16 @@ actual Script groups:
 
 The CKB-VM test rejects a wrong authorization credential, fungible inflation,
 partial-settlement mismatch, persistent-state substitution, and dependency
-substitution. The fixture pins a distinct raw and serialized transaction hash
-for each rejected mutation, and the executable test binds the four inventory-
+substitution. The fixture pins the raw and serialized transaction hashes for
+each rejected mutation, and the executable test binds the four inventory-
 mapped authorization, Type-state, output, and CellDep substitutions back to the
-same exact four artifact identities in the scenario-evidence manifest. Its
-pinned resource
-record is 41,822 cycles, 16,424 combined ELF bytes, a 5,376-byte largest checked
-stack frame, 321 witness bytes, a 1,423-byte transaction, and 32.8 CKB occupied
-capacity. Budgets in
-[`tests/fixtures/capability_anchor_cases.json`](../tests/fixtures/capability_anchor_cases.json)
-fail on regression.
+same exact four artifact identities in the scenario-evidence manifest. The
+authorization substitution changes only witness bytes, so its raw transaction
+hash matches the successful transaction. The current fixture records 40,678
+cycles, 14,072 combined ELF bytes, a 5,376-byte largest checked stack frame,
+321 witness bytes, a 1,423-byte transaction, and 32.8 CKB occupied capacity.
+The test enforces the resource ceilings in
+[`tests/fixtures/capability_anchor_cases.json`](../tests/fixtures/capability_anchor_cases.json).
 
 The stateful companion test verifies `partial_fill`, registers its output under
 the exact transaction OutPoint, then consumes that output with `settle`; it also

@@ -212,12 +212,12 @@ exact policy artifact passes policy-witness dispatch, generated-builder and
 ProtocolBundle materialization of the byte-identical transaction, same-
 transaction CKB-VM composition, and stateful `partial_fill` then `settle` plus
 `cancel` execution. The anchor pins the policy artifact and sidecar identities,
-41,822 cycles, 16,424 combined ELF bytes, and the transaction and bundle hashes.
+40,678 cycles, 14,072 combined ELF bytes, and the transaction and bundle hashes.
 The same stateful test supplies the third exact non-cryptographic resource
 profile in `runtime_view_resource_budgets.json`: fixed fixture OutPoints bind all
-three transaction identities, and the maximum action records 17,341 cycles, a
-7,040-byte ELF, 5,376-byte stack frame, 145 witness bytes, 493 transaction
-bytes, and 14,224 dependency bytes under explicit ceilings.
+three transaction identities, and the maximum action records 16,867 cycles, a
+5,792-byte ELF, 4,192-byte stack frame, 145 witness bytes, 493 transaction
+bytes, and 12,976 dependency bytes under explicit ceilings.
 A fourth exact profile covers every field of global `Input`, current-group
 `GroupInput`, and `CellDep` views together with complete Lock/Type Script,
 OutPoint, Since, and exact 32-byte `WitnessArgs.lock`/`input_type`/`output_type`
