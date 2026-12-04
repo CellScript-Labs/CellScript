@@ -3121,6 +3121,114 @@ fn constructor_dispatch_captures_mutable_selectors_at_each_decision() {
 }
 
 #[test]
+fn constructor_dispatch_shares_stable_payloads_with_distinct_mutable_reads() {
+    let wide = (1u128 << 100) | 42;
+    let inputs = (0..8)
+        .map(|bits| {
+            let (enabled, left, right) = (bits & 4 != 0, bits & 2 != 0, bits & 1 != 0);
+            let value = if enabled && left {
+                if right {
+                    wide / 2
+                } else {
+                    wide ^ 3
+                }
+            } else {
+                wide
+            };
+            let (first, second) = match (enabled && right, left) {
+                (true, true) => (value + (value + 3), value ^ (value + 3)),
+                (true, false) => (value ^ (value + 3), value + (value + 3)),
+                (false, _) => (value, value),
+            };
+            (enabled, left, right, wide, first, second, 2, 0)
+        })
+        .chain([(true, true, true, u128::MAX, 0, 0, 0, DIVISION), (true, false, true, u128::MAX, 0, 0, 0, OVERFLOW)])
+        .map(|(enabled, left, right, value, first, second, divisor, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(enabled),
+                Arg::Bool(left),
+                Arg::Bool(right),
+                Arg::U128(value),
+                Arg::U128(3),
+                Arg::U128(first),
+                Arg::U128(second),
+                Arg::U128(divisor),
+            ],
+            exit_code,
+        })
+        .collect();
+    let case = Case {
+        name: "mutable_payload_read_sites",
+        declarations: "private enum Mode { Add(u128), Xor(u128), }
+                       private enum Offset { Use(u128), Keep(u128), }
+                       private enum Plan { Pair(Mode, Offset), Bypass(u128), }",
+        parameters: "witness enabled: bool, witness left: bool, witness right: bool, witness value: u128,
+                     witness step: u128, witness expected_first: u128, witness expected_second: u128, witness divisor: u128",
+        helper: "",
+        inline: "let first_value = if enabled && left { if right { value / divisor } else { value ^ step } } else { value };
+                 let second_value = if enabled && right { first_value + step } else { step };
+                 let first = if enabled && right { if left { first_value + second_value } else { first_value ^ second_value } }
+                             else { first_value };
+                 let second = if enabled && right { if left { first_value ^ second_value } else { first_value + second_value } }
+                              else { first_value };
+                 require first == expected_first;
+                 require second == expected_second;",
+        abstraction: "let plan = if enabled {
+                          let mut payload = value;
+                          Plan::Pair(
+                              if left {
+                                  if right { payload = value / divisor; } else { payload = value ^ step; }
+                                  Mode::Add(payload)
+                              } else { Mode::Xor(value) },
+                              if right { payload = payload + step; Offset::Use(payload) } else { Offset::Keep(step) },
+                          )
+                      } else { Plan::Bypass(value) };
+                      let first = match plan {
+                          Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                          Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                          Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                          Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                          Plan::Bypass(x) => x,
+                      };
+                      let second = match plan {
+                          Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                          Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                          Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                          Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                          Plan::Bypass(x) => x,
+                      };
+                      require first == expected_first;
+                      require second == expected_second;",
+        inputs,
+    };
+    let standard = CompilerDiagnostics::default();
+    let fused = compile_case(&case, true, standard);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let record = fused.verified_lowering_record.as_ref().unwrap();
+    let entry = record.typed_semantics.entries.iter().find(|entry| entry.name == "verify").unwrap();
+    let start = entry.blocks.iter().find(|block| block.id == entry.entry_block).unwrap();
+    let value = entry.params.iter().find(|parameter| parameter.name == "value").unwrap();
+    let payload = entry.locals.iter().find(|local| local.name == "payload").unwrap();
+    let capture = start
+        .operations
+        .iter()
+        .find(|op| op.opcode == "move" && op.operands[0].local == Some(value.binding_id))
+        .expect("stable witness value initializes the shared capture");
+    assert!(
+        entry
+            .blocks
+            .iter()
+            .filter(|block| block.id != start.id)
+            .flat_map(|block| &block.operations)
+            .any(|op| { op.opcode == "move" && op.destinations == capture.destinations && op.operands[0].local == Some(payload.id) }),
+        "the path-specific constructor read updates the shared capture"
+    );
+    let optimized = observe(&fused, &case.inputs, "shared stable payload and mutable reads");
+    let direct = measure(&case, false, standard);
+    assert_eq!(optimized.exit_codes, direct.exit_codes);
+}
+
+#[test]
 fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matches() {
     use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
 

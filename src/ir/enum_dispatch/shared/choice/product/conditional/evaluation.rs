@@ -127,6 +127,9 @@ impl Evaluation {
             return Some(());
         }
         let mut payloads = HashSet::new();
+        // Stable inputs can share a slot with path-specific results, even
+        // when the input would otherwise need no snapshot. The replay can
+        // then route both payloads through the same arm.
         let mut bypass_inputs = Vec::new();
         let mut constructor_reads = Vec::new();
         let mut seen_reads = HashSet::new();
@@ -138,7 +141,6 @@ impl Evaluation {
                         if !self.modified.contains(&source.id) {
                             payloads.insert(source.id);
                             if !entry.sites.address_taken.contains(&source.id)
-                                && written_in(entry.sites, source, |id| entry.region.contains(&id))
                                 && entry.analysis.scalar_payload(operand)
                                 && entry.available(operand)
                                 && !inputs.contains(operand)
@@ -369,8 +371,8 @@ fn bypass_fallback(
 ) -> Option<IrOperand> {
     let (overwritten, bypassed): (Vec<_>, Vec<_>) =
         alternatives.iter().zip(inputs).partition(|(case, _)| case.evaluation.contains(&definition));
-    // Prefer a payload otherwise needing its own snapshot on the bypass.
-    // Every use of this value must be on a path that skips the definition.
+    // Every payload use of the fallback must be on a path that skips
+    // the definition, where the slot still holds the original input.
     bypassed
         .into_iter()
         .flat_map(|(_, inputs)| inputs)
