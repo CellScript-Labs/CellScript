@@ -14,6 +14,9 @@ use super::{
 use crate::ast::UnaryOp;
 use crate::runtime_errors::CellScriptRuntimeError;
 
+mod products;
+use products::{FreshIds, ProductRewrite};
+
 pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
     if !module.enum_layouts.values().any(IrEnumLayout::has_payload) {
         return;
@@ -130,6 +133,7 @@ struct Rewrite {
     remove_blocks: HashSet<BlockId>,
     remove_locals: HashSet<usize>,
     replacements: HashMap<BlockId, IrBlock>,
+    insertions: HashMap<BlockId, Vec<BlockId>>,
 }
 
 fn fuse_body(
@@ -140,10 +144,11 @@ fn fuse_body(
     protected: &HashSet<BlockId>,
 ) {
     let analysis = Analysis::new(body, params, witness, protected);
+    let mut ids = FreshIds::new(body, &analysis);
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
     for head in &body.blocks {
-        let Some(plan) = plan(&analysis, head, layouts) else { continue };
+        let Some(plan) = plan(&analysis, head, layouts, &mut ids) else { continue };
         let blocks = plan.remove_blocks.iter().chain(plan.replacements.keys());
         if blocks.clone().any(|block| changed.contains(block)) {
             continue;
@@ -152,16 +157,23 @@ fn fuse_body(
         rewrite.remove_blocks.extend(plan.remove_blocks);
         rewrite.remove_locals.extend(plan.remove_locals);
         rewrite.replacements.extend(plan.replacements);
+        for (anchor, ids) in plan.insertions {
+            rewrite.insertions.entry(anchor).or_default().extend(ids);
+        }
     }
     if changed.is_empty() {
         return;
     }
-    body.blocks.retain_mut(|block| {
-        if let Some(replacement) = rewrite.replacements.remove(&block.id) {
-            *block = replacement;
+    let original = std::mem::take(&mut body.blocks);
+    for block in original {
+        let id = block.id;
+        if !rewrite.remove_blocks.contains(&id) {
+            body.blocks.push(rewrite.replacements.remove(&id).unwrap_or(block));
         }
-        !rewrite.remove_blocks.contains(&block.id)
-    });
+        if let Some(insertions) = rewrite.insertions.remove(&id) {
+            body.blocks.extend(insertions.into_iter().map(|id| rewrite.replacements.remove(&id).expect("inserted dispatch block")));
+        }
+    }
     body.source_bindings.retain(|binding| !rewrite.remove_locals.contains(&binding.value.id));
     compact_scalar_locals(body, params);
 }
@@ -199,11 +211,13 @@ impl Discarded {
     }
 }
 
+#[derive(Clone)]
 enum Field<'a> {
-    Scalar(&'a IrOperand),
+    Scalar(IrOperand),
     Enum(Box<KnownEnum<'a>>),
 }
 
+#[derive(Clone)]
 struct KnownEnum<'a> {
     owner: &'a str,
     variant: &'a super::IrEnumVariantLayout,
@@ -217,8 +231,8 @@ impl<'a> KnownEnum<'a> {
 }
 
 struct ConstructorPath<'a> {
-    exit: &'a IrBlock,
-    prefix_len: usize,
+    exit: BlockId,
+    prefix: Vec<IrInstruction>,
     value: KnownEnum<'a>,
 }
 
@@ -227,6 +241,7 @@ struct ConstructorTrace<'a, 'b> {
     layouts: &'a HashMap<String, IrEnumLayout>,
     visited: HashSet<BlockId>,
     intermediate: HashSet<BlockId>,
+    product: ProductRewrite<'b>,
 }
 
 impl<'a> ConstructorTrace<'a, '_> {
@@ -281,7 +296,11 @@ impl<'a> ConstructorTrace<'a, '_> {
             if !prefix.is_empty() && fields.iter().any(|field| !self.analysis.scalar_payload(field)) {
                 let (prefix_len, mut locals) = self.local_packs(prefix, discarded)?;
                 let fields = self.local_fields(fields, &mut locals)?;
-                paths.push(ConstructorPath { exit: block, prefix_len, value: KnownEnum { owner: enum_name, variant, fields } });
+                paths.push(ConstructorPath {
+                    exit: block.id,
+                    prefix: prefix[..prefix_len].to_vec(),
+                    value: KnownEnum { owner: enum_name, variant, fields },
+                });
                 continue;
             }
             let value = |inner: Option<(usize, KnownEnum<'a>)>| {
@@ -293,28 +312,29 @@ impl<'a> ConstructorTrace<'a, '_> {
                         if inner.as_ref().is_some_and(|(field, _)| *field == index) {
                             Field::Enum(Box::new(inner.take().expect("nested field is present").1))
                         } else {
-                            Field::Scalar(field)
+                            Field::Scalar(field.clone())
                         }
                     })
                     .collect();
                 KnownEnum { owner: enum_name, variant, fields }
             };
-            let mut nested = fields.iter().enumerate().filter(|(_, field)| !self.analysis.scalar_payload(field));
-            if let Some((index, IrOperand::Var(nested_value))) = nested.next() {
-                if !prefix.is_empty() || nested.next().is_some() {
+            let nested = fields.iter().enumerate().filter(|(_, field)| !self.analysis.scalar_payload(field)).collect::<Vec<_>>();
+            if let [(index, IrOperand::Var(nested_value))] = nested.as_slice() {
+                if !prefix.is_empty() {
                     return None;
                 }
                 self.intermediate.insert(producer);
                 let children = self.trace(producer, nested_value, discarded)?;
                 paths.extend(children.into_iter().map(|child| ConstructorPath {
                     exit: child.exit,
-                    prefix_len: child.prefix_len,
-                    value: value(Some((index, child.value))),
+                    prefix: child.prefix,
+                    value: value(Some((*index, child.value))),
                 }));
-            } else if fields.iter().all(|field| self.analysis.scalar_payload(field)) {
-                paths.push(ConstructorPath { exit: block, prefix_len: prefix.len(), value: value(None) });
+            } else if nested.is_empty() {
+                paths.push(ConstructorPath { exit: block.id, prefix: prefix.to_vec(), value: value(None) });
             } else {
-                return None;
+                self.intermediate.insert(producer);
+                paths.extend(self.trace_product(producer, value(None), &nested, discarded)?);
             }
         }
         Some(paths)
@@ -351,7 +371,7 @@ impl<'a> ConstructorTrace<'a, '_> {
             .iter()
             .map(|field| {
                 if self.analysis.scalar_payload(field) {
-                    Some(Field::Scalar(field))
+                    Some(Field::Scalar(field.clone()))
                 } else if let IrOperand::Var(var) = field {
                     Some(Field::Enum(Box::new(locals.remove(&var.id)?)))
                 } else {
@@ -364,7 +384,7 @@ impl<'a> ConstructorTrace<'a, '_> {
 
 enum Probe<'a, 'b> {
     Enum(Option<&'b KnownEnum<'a>>),
-    Scalar(&'a IrOperand),
+    Scalar(&'b IrOperand),
     Tag(Option<u8>),
     Bool(Option<bool>),
     UnknownScalar,
@@ -451,7 +471,12 @@ fn decision(block: &IrBlock, root: &IrVar, value: &KnownEnum<'_>, layouts: &Hash
     bool_value(&values, cond)?
 }
 
-fn plan<'a>(analysis: &Analysis<'a>, head: &IrBlock, layouts: &'a HashMap<String, IrEnumLayout>) -> Option<Rewrite> {
+fn plan<'a>(
+    analysis: &Analysis<'a>,
+    head: &IrBlock,
+    layouts: &'a HashMap<String, IrEnumLayout>,
+    ids: &mut FreshIds,
+) -> Option<Rewrite> {
     let Some(IrInstruction::EnumTag { operand: IrOperand::Var(root), enum_name, .. }) = head.instructions.first() else {
         return None;
     };
@@ -460,7 +485,13 @@ fn plan<'a>(analysis: &Analysis<'a>, head: &IrBlock, layouts: &'a HashMap<String
     }
 
     let mut discarded = Discarded::default();
-    let mut trace = ConstructorTrace { analysis, layouts, visited: HashSet::from([head.id]), intermediate: HashSet::new() };
+    let mut trace = ConstructorTrace {
+        analysis,
+        layouts,
+        visited: HashSet::from([head.id]),
+        intermediate: HashSet::new(),
+        product: ProductRewrite::new(ids),
+    };
     let paths = trace.trace(head.id, root, &mut discarded)?;
     let mut plan = Rewrite::default();
     let mut cursor = head.id;
@@ -532,9 +563,9 @@ fn plan<'a>(analysis: &Analysis<'a>, head: &IrBlock, layouts: &'a HashMap<String
             let path = paths.pop()?;
             drop_payload_projections(&mut replacement, prefix, &mut discarded);
             forward_payloads(analysis, &mut replacement, first, &mut plan.remove_locals);
-            replacement.id = path.exit.id;
-            replacement.instructions.splice(..0, path.exit.instructions[..path.prefix_len].iter().cloned());
-            plan.replacements.insert(path.exit.id, replacement);
+            replacement.id = path.exit;
+            replacement.instructions.splice(..0, path.prefix);
+            plan.replacements.insert(path.exit, replacement);
             plan.remove_blocks.insert(arm);
         } else {
             // Keep a shared arm once. Its scalar bindings are defined on each
@@ -544,17 +575,23 @@ fn plan<'a>(analysis: &Analysis<'a>, head: &IrBlock, layouts: &'a HashMap<String
                 if field_prefix != prefix {
                     return None;
                 }
-                let mut producer = path.exit.clone();
-                producer.instructions.truncate(path.prefix_len);
+                let mut producer =
+                    IrBlock { id: path.exit, instructions: path.prefix, terminator: IrTerminator::Jump(arm), runtime_error: None };
                 producer.instructions.extend(fields.into_iter().map(|(dest, src)| IrInstruction::Move { dest, src }));
-                producer.terminator = IrTerminator::Jump(arm);
                 plan.replacements.insert(producer.id, producer);
             }
             drop_payload_projections(&mut replacement, prefix, &mut discarded);
             plan.replacements.insert(arm, replacement);
         }
     }
-    if !discarded.confined_to_region(analysis) || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id)) {
+    if trace.product.branches.keys().any(|id| plan.replacements.contains_key(id)) {
+        return None;
+    }
+    plan.replacements.extend(trace.product.branches);
+    plan.insertions = trace.product.insertions;
+    if !discarded.confined_to_region(analysis)
+        || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id) || trace.intermediate.contains(id))
+    {
         return None;
     }
     plan.remove_blocks.extend(trace.intermediate);

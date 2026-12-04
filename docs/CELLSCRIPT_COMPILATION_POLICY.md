@@ -59,6 +59,10 @@ payload bindings from the incoming edges. An arm can reuse scalar payloads
 available in its producer, and a payload used after a write to its source
 keeps a snapshot. Initializer evaluation remains on its original path,
 including checked arithmetic that can fail before the match.
+Independent nested enum choices can feed the same outer constructor. The
+compiler routes their combinations through the original decisions in source
+order. It limits duplicated scalar work and preserves a first payload's
+snapshot when evaluating a later choice writes its source.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -168,7 +172,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v277 with
+incoming status check. The native artifact cache uses generation v278 with
 this lowering.
 
 ### CKB-VM measurements
@@ -320,6 +324,11 @@ The nested variant of this case selects an outer enum and an inner enum at
 each site. It takes 18,721 cycles and uses 22,124 `.text` bytes. The explicit
 scalar branches take 19,788 cycles and use 24,972 `.text` bytes. Materializing
 both enum layers took 94,613 cycles and used 86,108 `.text` bytes.
+
+With two independent nested choices at each site, the optimized enum match
+takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar
+branches take 26,928 cycles and use 48,952 `.text` bytes. Materializing both
+choices took 211,317 cycles and used 209,168 `.text` bytes.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

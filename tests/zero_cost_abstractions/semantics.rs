@@ -1914,6 +1914,140 @@ fn enum_constructor_count(compiled: &CompileResult) -> usize {
 }
 
 #[test]
+fn constructor_dispatch_preserves_order_and_snapshots_across_independent_choices() {
+    let case = Case {
+        name: "constructor_dispatch_independent_payloads",
+        declarations: "private enum Side { A(u128), B(u128), }
+                       private enum Plan { Pair(Side, Side), Keep(u128), }",
+        parameters: "witness build: bool, witness left: bool, witness right: bool, witness initial: u128,
+                     witness divisor: u128, witness replacement: u128, witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = initial;
+                 let result = if build {
+                     let x = if left { base / divisor } else { base };
+                     base = replacement;
+                     let y = if right { replacement + 1 } else { replacement };
+                     if left { if right { x + y } else { (x ^ y) + 1 } } else { if right { x ^ y } else { x + 1 } }
+                 } else { base };
+                 require result == expected; require base == final_base;",
+        abstraction: "let mut base = initial;
+                      let plan = if build {
+                          Plan::Pair(
+                              if left { Side::A(base / divisor) } else { Side::B(base) },
+                              if right { base = replacement; Side::A(replacement + 1) }
+                              else { base = replacement; Side::B(replacement) },
+                          )
+                      } else { Plan::Keep(base) };
+                      let result = match plan {
+                          Plan::Pair(Side::A(x), Side::A(y)) => x + y,
+                          Plan::Pair(Side::A(x), Side::B(y)) => (x ^ y) + 1,
+                          Plan::Pair(Side::B(x), Side::A(y)) => x ^ y,
+                          Plan::Pair(Side::B(x), Side::B(_)) => x + 1,
+                          Plan::Keep(x) => x,
+                      };
+                      require result == expected; require base == final_base;",
+        inputs: [
+            (false, true, true, 40, 0, u128::MAX, 40, 40, 0),
+            (true, true, true, 40, 2, 6, 27, 6, 0),
+            (true, true, false, 40, 2, 6, 19, 6, 0),
+            (true, false, true, 40, 0, 6, 47, 6, 0),
+            (true, false, false, 40, 0, 6, 41, 6, 0),
+            (true, true, true, 40, 0, u128::MAX, 0, 0, DIVISION),
+            (true, true, true, 40, 2, u128::MAX, 0, 0, OVERFLOW),
+            (false, false, false, 7, 0, 0, 8, 7, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(build, left, right, initial, divisor, replacement, expected, final_base, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(build),
+                Arg::Bool(left),
+                Arg::Bool(right),
+                Arg::U128(initial),
+                Arg::U128(divisor),
+                Arg::U128(replacement),
+                Arg::U128(expected),
+                Arg::U128(final_base),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 6);
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized independent enum payloads");
+    let after = observe(&fused, &case.inputs, "fused independent enum payloads");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert!(after.text_bytes < before.text_bytes);
+    assert!(after.success_cycles.iter().zip(&before.success_cycles).all(|(fused, ordinary)| fused < ordinary));
+}
+
+#[test]
+fn constructor_dispatch_threads_a_later_choice_with_three_variants() {
+    let case = Case {
+        name: "constructor_dispatch_three_later_variants",
+        declarations: "private enum First { A(u128), B(u128), }
+                       private enum Second { A(u128), B(u128), C(u128), }
+                       private enum Plan { Pair(First, Second), Keep(u128), }",
+        parameters: "witness build: bool, witness first: bool, witness second: u64,
+                     witness x: u128, witness y: u128, witness expected: u128",
+        helper: "",
+        inline: "let result = if build {
+                     if first {
+                         if second == 0 { x + y } else if second == 1 { x ^ y } else { x + 1 }
+                     } else {
+                         if second == 0 { y - x } else if second == 1 { (x ^ y) + 1 } else { y + 1 }
+                     }
+                 } else { x };
+                 require result == expected;",
+        abstraction: "let plan = if build {
+                          Plan::Pair(
+                              if first { First::A(x) } else { First::B(x) },
+                              if second == 0 { Second::A(y) } else if second == 1 { Second::B(y) } else { Second::C(y) },
+                          )
+                      } else { Plan::Keep(x) };
+                      let result = match plan {
+                          Plan::Pair(First::A(a), Second::A(b)) => a + b,
+                          Plan::Pair(First::A(a), Second::B(b)) => a ^ b,
+                          Plan::Pair(First::A(a), Second::C(_)) => a + 1,
+                          Plan::Pair(First::B(a), Second::A(b)) => b - a,
+                          Plan::Pair(First::B(a), Second::B(b)) => (a ^ b) + 1,
+                          Plan::Pair(First::B(_), Second::C(b)) => b + 1,
+                          Plan::Keep(a) => a,
+                      };
+                      require result == expected;",
+        inputs: [
+            (true, true, 0, 13, 19, 32, 0),
+            (true, true, 1, 13, 19, 30, 0),
+            (true, true, 2, 13, 19, 14, 0),
+            (true, false, 0, 13, 19, 6, 0),
+            (true, false, 1, 13, 19, 31, 0),
+            (true, false, 2, 13, 19, 20, 0),
+            (false, false, 2, 13, 19, 13, 0),
+            (true, false, 2, 13, u128::MAX, 0, OVERFLOW),
+        ]
+        .into_iter()
+        .map(|(build, first, second, x, y, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(build), Arg::Bool(first), Arg::U64(second), Arg::U128(x), Arg::U128(y), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 7);
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    let optimized = observe(&fused, &case.inputs, "fused three-way payload choice");
+    assert_eq!(optimized.exit_codes, direct.exit_codes);
+    assert!(optimized.text_bytes <= direct.text_bytes);
+    assert!(optimized.success_cycles.iter().zip(&direct.success_cycles).all(|(fused, direct)| fused <= direct));
+}
+
+#[test]
 fn constructor_dispatch_merges_scalar_payloads_from_several_producers() {
     let case = Case {
         name: "constructor_dispatch_shared_arm",
