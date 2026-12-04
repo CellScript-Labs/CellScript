@@ -2012,12 +2012,7 @@ mod verifier_failure_tests {
         let value = (49u128 << 64) | 20;
         codegen.generate_terminator(&IrTerminator::Return(Some(IrOperand::Const(IrConst::U128(value)))), None, true).unwrap();
         let assembly = codegen.assembly.join("\n");
-        assert!(assembly.contains("li a0, 0"));
-        assert!(assembly.contains("li a1, 0"));
-        assert!(assembly.contains("li t6, 20"));
-        assert!(assembly.contains("li t6, 49"));
-        assert!(assembly.contains("or a0, a0, t6"));
-        assert!(assembly.contains("or a1, a1, t6"));
+        assert!(assembly.contains("li a0, 20\n    li a1, 49"));
         assert!(assembly.contains("j .Lwide_epilogue"));
         assert!(!codegen.needs_process_failure_helper);
     }
