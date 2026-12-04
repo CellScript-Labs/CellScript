@@ -76,19 +76,26 @@ impl Calls {
         })
     }
 
-    fn admits_allocated_member(&self, operation: &IrAllocatedValue) -> bool {
-        // Each chosen path keeps the original member operations in order.
-        // The choice does not establish or retire the arena's identity.
-        let Some(owner) = &operation.owner else { return false };
-        let owner_matches = match owner.ty() {
-            IrType::Named(name) => name == operation.declaration.name,
+    fn admits_allocated_operation(&self, operation: &IrAllocatedValue) -> bool {
+        // Each chosen path keeps the original operations in order. A drop
+        // retires the same owner on that path, including an owner created
+        // before the choice.
+        let Some(IrOperand::Var(owner)) = &operation.owner else { return false };
+        if operation.operation == AllocatedOperation::Drop {
+            return matches!(&owner.ty, IrType::Named(name) if *name == operation.declaration.name)
+                && operation.dest.is_none()
+                && operation.member.is_none()
+                && operation.args.is_empty();
+        }
+        let owner_matches = match &owner.ty {
+            IrType::Named(name) => *name == operation.declaration.name,
             IrType::Ref(ty) if operation.operation.is_read_only() => {
-                matches!(*ty, IrType::Named(name) if name == operation.declaration.name)
+                matches!(ty.as_ref(), IrType::Named(name) if *name == operation.declaration.name)
             }
             _ => false,
         };
         owner_matches
-            && !matches!(operation.operation, AllocatedOperation::New | AllocatedOperation::Drop)
+            && operation.operation != AllocatedOperation::New
             && operation.dest.as_ref().is_none_or(|dest| self.owned_value(&dest.ty))
             && operation.args.iter().all(|arg| self.owned_value(&arg.ty()))
     }
@@ -408,8 +415,7 @@ fn local_writes<'a>(
             IrInstruction::Index { dest, arr, idx }
                 if calls.owned_value(&dest.ty) && calls.argument(&arr.ty()) && scalar(&idx.ty()) => {}
             IrInstruction::Call { .. } if calls.admits(instruction) => {}
-            IrInstruction::AllocatedValue(op) if calls.admits_allocated_member(op) => {}
-            IrInstruction::AllocatedValue(op) if owners.is_lifetime_boundary(op) => {}
+            IrInstruction::AllocatedValue(op) if op.operation == AllocatedOperation::New || calls.admits_allocated_operation(op) => {}
             _ => return None,
         }
         visit_instruction_variable_accesses(instruction, |value, written| {

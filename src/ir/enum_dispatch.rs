@@ -48,9 +48,7 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
             IrItem::Lock(value) => (&mut value.body, &value.params, !called.contains(&value.name), HashSet::new()),
             _ => continue,
         };
-        if !body.zk_origins.is_empty()
-            || !body.blocks.iter().any(|block| matches!(block.instructions.first(), Some(IrInstruction::EnumTag { .. })))
-        {
+        if !body.zk_origins.is_empty() || !body.blocks.iter().any(|block| dispatch_checks(block).is_some()) {
             continue;
         }
         protected.extend(body.enforced_claims.iter().flat_map(|claim| {
@@ -60,6 +58,19 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
         }));
         protected.extend(body.blocks.first().map(|block| block.id));
         fuse_body(body, params, witness, &module.enum_layouts, &protected, &calls);
+    }
+}
+
+fn dispatch_checks(block: &IrBlock) -> Option<&[IrInstruction]> {
+    match block.instructions.as_slice() {
+        checks @ [IrInstruction::EnumTag { .. }, ..] => Some(checks),
+        instructions
+        @ [IrInstruction::EnumConstruct { dest, .. }, IrInstruction::EnumTag { operand: IrOperand::Var(root), .. }, ..]
+            if dest.id == root.id =>
+        {
+            Some(&instructions[1..])
+        }
+        _ => None,
     }
 }
 
@@ -456,7 +467,13 @@ fn projection<'a, 'b>(
     }
 }
 
-fn decision(block: &IrBlock, root: &IrVar, value: &KnownEnum<'_>, layouts: &HashMap<String, IrEnumLayout>) -> Option<bool> {
+fn decision(
+    block: &IrBlock,
+    instructions: &[IrInstruction],
+    root: &IrVar,
+    value: &KnownEnum<'_>,
+    layouts: &HashMap<String, IrEnumLayout>,
+) -> Option<bool> {
     let mut values = HashMap::from([(root.id, Probe::Enum(Some(value)))]);
     fn bool_value(values: &HashMap<usize, Probe<'_, '_>>, operand: &IrOperand) -> Option<Option<bool>> {
         match operand {
@@ -469,7 +486,7 @@ fn decision(block: &IrBlock, root: &IrVar, value: &KnownEnum<'_>, layouts: &Hash
         }
     }
 
-    for instruction in &block.instructions {
+    for instruction in instructions {
         let (dest, result) = match instruction {
             IrInstruction::EnumTag { dest, operand: IrOperand::Var(var), enum_name } if matches!(&var.ty, IrType::Named(name) if name == enum_name) =>
             {
@@ -514,7 +531,8 @@ fn plan<'a>(
     layouts: &'a HashMap<String, IrEnumLayout>,
     ids: &mut FreshIds,
 ) -> Option<Rewrite> {
-    let Some(IrInstruction::EnumTag { operand: IrOperand::Var(root), enum_name, .. }) = head.instructions.first() else {
+    let checks = dispatch_checks(head)?;
+    let Some(IrInstruction::EnumTag { operand: IrOperand::Var(root), enum_name, .. }) = checks.first() else {
         return None;
     };
     if !matches!(&root.ty, IrType::Named(name) if name == enum_name) {
@@ -529,7 +547,29 @@ fn plan<'a>(
         intermediate: HashSet::new(),
         product: ProductRewrite::new(ids),
     };
-    let paths = trace.trace(head.id, root, &mut discarded)?;
+    let paths = if let Some(pack @ IrInstruction::EnumConstruct { enum_name: owner, variant, fields, .. }) = head.instructions.first()
+    {
+        // A direct constructor can share the first dispatch block. Its
+        // independent fields joined at this block before the tag tests.
+        let layout = layouts.get(owner)?;
+        let variant = layout.variants.iter().find(|item| &item.name == variant)?;
+        if owner != enum_name
+            || layout.contains_linear_payload
+            || fields.len() != variant.fields.len()
+            || fields.iter().zip(&variant.fields).any(|(value, field)| value.ty() != field.ty)
+        {
+            return None;
+        }
+        let nested = fields.iter().enumerate().filter(|(_, field)| !analysis.scalar_payload(field)).collect::<Vec<_>>();
+        if nested.len() < 2 {
+            return None;
+        }
+        let value = KnownEnum { owner, variant, fields: fields.iter().cloned().map(Field::Scalar).collect() };
+        discarded.instruction(pack, true);
+        trace.trace_product(head.id, value, &nested, &mut discarded)?
+    } else {
+        trace.trace(head.id, root, &mut discarded)?
+    };
     let mut plan = Rewrite::default();
     let mut cursor = head.id;
     let mut previous = None;
@@ -549,18 +589,19 @@ fn plan<'a>(
         if block.runtime_error.is_some() {
             return None;
         }
+        let instructions = if cursor == head.id { checks } else { &block.instructions };
         match &block.terminator {
             IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } => {
-                for instruction in &block.instructions {
+                for instruction in instructions {
                     discarded.instruction(instruction, true);
                 }
                 discarded.read(cond);
-                dispatch.push((block, *then_block));
+                dispatch.push((block, instructions, *then_block));
                 previous = Some(cursor);
                 cursor = *else_block;
             }
             IrTerminator::Jump(target) if block.instructions.is_empty() => {
-                dispatch.push((block, *target));
+                dispatch.push((block, instructions, *target));
                 break;
             }
             _ => return None,
@@ -570,8 +611,8 @@ fn plan<'a>(
     let mut incoming_arms = HashMap::<BlockId, Vec<ConstructorPath<'_>>>::new();
     for path in paths {
         let mut target = None;
-        for (check, arm) in &dispatch {
-            if matches!(check.terminator, IrTerminator::Jump(_)) || decision(check, root, &path.value, layouts)? {
+        for (check, instructions, arm) in &dispatch {
+            if matches!(check.terminator, IrTerminator::Jump(_)) || decision(check, instructions, root, &path.value, layouts)? {
                 target = Some((check.id, *arm));
                 break;
             }
@@ -584,12 +625,12 @@ fn plan<'a>(
     }
     if dispatch
         .iter()
-        .any(|(_, arm)| !incoming_arms.contains_key(arm) || plan.remove_blocks.contains(arm) || trace.visited.contains(arm))
+        .any(|(_, _, arm)| !incoming_arms.contains_key(arm) || plan.remove_blocks.contains(arm) || trace.visited.contains(arm))
         || !trace.intermediate.is_disjoint(&plan.remove_blocks)
     {
         return None;
     }
-    for (_, arm) in dispatch {
+    for (_, _, arm) in dispatch {
         let mut paths = incoming_arms.remove(&arm)?;
         let mut replacement = (*analysis.blocks.get(&arm)?).clone();
         if replacement.runtime_error.is_some() {

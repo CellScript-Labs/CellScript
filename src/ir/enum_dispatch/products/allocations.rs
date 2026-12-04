@@ -142,14 +142,6 @@ impl ScopedOwners {
         self.roots.get(&owner.id).copied()
     }
 
-    pub(super) fn is_lifetime_boundary(&self, op: &IrAllocatedValue) -> bool {
-        match op.operation {
-            AllocatedOperation::New => true,
-            AllocatedOperation::Drop => self.operation_root(op).is_some(),
-            _ => false,
-        }
-    }
-
     pub(super) fn is_transfer(&self, dest: &IrVar, source: &IrVar) -> bool {
         dest.ty == source.ty
             && matches!(dest.ty, IrType::Named(_))

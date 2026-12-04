@@ -2178,21 +2178,26 @@ fn constructor_dispatch_preserves_retained_scalar_calls_and_wide_results() {
 
 #[test]
 fn constructor_dispatch_relocates_closed_lexical_borrows() {
-    for (name, read, single_block, mutates) in [
-        ("constructor_dispatch_one_block_loan", "selected = view.values[0] == 1;", true, false),
-        ("constructor_dispatch_multi_block_loan", "selected = (view.values[0] == 1) && right;", false, false),
+    use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
+
+    for (name, read, single_block, mutates, retires) in [
+        ("constructor_dispatch_one_block_loan", "selected = view.values[0] == 1;", true, false, false),
+        ("constructor_dispatch_multi_block_loan", "selected = (view.values[0] == 1) && right;", false, false, false),
         (
             "constructor_dispatch_write_after_loan",
             "selected = (view.values[0] == 1) && (view.values.len() == 1) && right;",
             false,
             true,
+            false,
         ),
+        ("constructor_dispatch_drop_after_loan", "selected = (view.values[0] == 1) && right;", false, false, true),
     ] {
         let prefix = "let mut work = Work::new();
                       if populated { if right { work.values.push(1); } else { work.values.push(0); } }
                       if full { work.values.push(3); }";
         let borrow = format!("let mut selected = false; borrow work as view {{ {read} }}");
         let write = if mutates { "work.values.push(7); work.values.set(1, 9);" } else { "" };
+        let (drop_in_choice, drop_after_match) = if retires { ("work.drop();", "") } else { ("", "work.drop();") };
         let check = if mutates {
             "if build { require work.values.len() == 2; require work.values[1] == 9; }
              else { require work.values.len() == 0; }"
@@ -2213,20 +2218,21 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
                      let a = if left {{ initial / divisor }} else {{ initial }};
                      {borrow}
                      {write}
+                     {drop_in_choice}
                      if left {{ if selected {{ a + amount }} else {{ (a ^ amount) + 1 }} }}
                      else {{ if selected {{ a ^ amount }} else {{ a + 1 }} }}
-                 }} else {{ initial }};
+                 }} else {{ {drop_in_choice} initial }};
                  {check}
-                 work.drop(); require result == expected;"
+                 {drop_after_match} require result == expected;"
             ),
             abstraction: &format!(
                 "{prefix}
                  let plan = if build {{
                      Plan::Pair(
                          if left {{ Side::A(initial / divisor) }} else {{ Side::B(initial) }},
-                         {{ {borrow} {write} if selected {{ Side::A(amount) }} else {{ Side::B(amount) }} }},
+                         {{ {borrow} {write} {drop_in_choice} if selected {{ Side::A(amount) }} else {{ Side::B(amount) }} }},
                      )
-                 }} else {{ Plan::Keep(initial) }};
+                 }} else {{ {drop_in_choice} Plan::Keep(initial) }};
                  let result = match plan {{
                      Plan::Pair(Side::A(a), Side::A(b)) => a + b,
                      Plan::Pair(Side::A(a), Side::B(b)) => (a ^ b) + 1,
@@ -2235,7 +2241,7 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
                      Plan::Keep(a) => a,
                  }};
                  {check}
-                 work.drop(); require result == expected;"
+                 {drop_after_match} require result == expected;"
             ),
             inputs: [
                 (true, true, true, true, 2, 26, 0),
@@ -2276,6 +2282,19 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
         assert_eq!(entry.borrows.len(), 2);
         assert_ne!(entry.borrows[0].start_block, entry.borrows[1].start_block);
         assert!(entry.borrows.iter().all(|borrow| (borrow.end_block == Some(borrow.start_block)) == single_block));
+        if retires {
+            let allocation_count = |operation| {
+                entry
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.operations)
+                    .filter(|op| matches!(op.detail, TypedSemanticOperationDetail::AllocatedValue { operation: actual, .. } if operation == actual))
+                    .count()
+            };
+            assert_eq!(allocation_count(Operation::New), 1);
+            assert_eq!(allocation_count(Operation::Drop), 3);
+            assert_eq!(entry.borrows[0].root, entry.borrows[1].root);
+        }
         let before = observe(&ordinary, &case.inputs, "materialized enum with lexical borrow");
         let after = observe(&fused, &case.inputs, "fused enum with lexical borrow");
         let direct = measure(&case, false, CompilerDiagnostics::default());
@@ -2284,6 +2303,79 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
         assert!(after.text_bytes < before.text_bytes);
         assert!(after.success_cycles.iter().zip(&before.success_cycles).all(|(after, before)| after < before));
     }
+}
+
+#[test]
+fn constructor_dispatch_fuses_direct_products_with_outer_arenas() {
+    let setup = "let mut work = Work::new(); if populated { work.values.push(1); }";
+    let loan = |selected: &str, view: &str| {
+        format!(
+            "let mut {selected} = false;
+             borrow work as {view} {{ {selected} = ({view}.values[0] == 1) && right; }}
+             work.drop();"
+        )
+    };
+    let right_loan = loan("right_selected", "right_view");
+    let loan = loan("selected", "view");
+    let case = Case {
+        name: "constructor_dispatch_direct_product",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 2 }, }
+                       private enum Side { A(u128), B(u128), }
+                       private enum Plan { Pair(Side, Side), }",
+        parameters: "witness left: bool, witness right: bool, witness populated: bool,
+                     witness initial: u128, witness amount: u128, witness expected: u128",
+        helper: "",
+        inline: &format!(
+            "{setup}
+             let result = if left {{
+                 {loan}
+                 if selected {{ initial + amount }} else {{ (initial ^ amount) + 1 }}
+             }} else {{
+                 {right_loan}
+                 if right_selected {{ initial ^ amount }} else {{ initial + 1 }}
+             }};
+             require result == expected;"
+        ),
+        abstraction: &format!(
+            "{setup}
+             let plan = Plan::Pair(
+                 if left {{ Side::A(initial) }} else {{ Side::B(initial) }},
+                 {{ {loan} if selected {{ Side::A(amount) }} else {{ Side::B(amount) }} }},
+             );
+             let result = match plan {{
+                 Plan::Pair(Side::A(a), Side::A(b)) => a + b,
+                 Plan::Pair(Side::A(a), Side::B(b)) => (a ^ b) + 1,
+                 Plan::Pair(Side::B(a), Side::A(b)) => a ^ b,
+                 Plan::Pair(Side::B(a), Side::B(_)) => a + 1,
+             }};
+             require result == expected;"
+        ),
+        inputs: [
+            (true, true, true, 46, 0),
+            (true, false, true, 47, 0),
+            (false, true, true, 46, 0),
+            (false, false, true, 41, 0),
+            (true, true, false, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+            (false, false, false, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+        ]
+        .into_iter()
+        .map(|(left, right, populated, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(left), Arg::Bool(right), Arg::Bool(populated), Arg::U128(40), Arg::U128(6), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 5);
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized direct enum");
+    let after = observe(&fused, &case.inputs, "fused direct enum");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert!(after.text_bytes <= direct.text_bytes);
+    assert!(after.success_cycles.iter().zip(&direct.success_cycles).all(|(after, direct)| after <= direct));
 }
 
 #[test]

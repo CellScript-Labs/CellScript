@@ -61,9 +61,10 @@ payload bindings from the incoming edges. An arm can reuse scalar payloads
 available in its producer, and a payload used after a write to its source
 keeps a snapshot. Initializer evaluation remains on its original path,
 including checked arithmetic that can fail before the match.
-Independent nested enum choices can feed the same outer constructor. The
-compiler routes their combinations through the original decisions in source
-order. It limits duplicated scalar work and preserves a first payload's
+Independent nested enum choices can feed the same outer constructor,
+including an outer constructor at the start of its match block. The compiler
+routes their combinations through the original decisions in source order.
+It limits duplicated scalar work and preserves a first payload's
 snapshot when evaluating a later choice writes its source. A later choice may
 keep an ordinary call that takes fixed values by value or through shared
 references. The call still runs once on the selected path, and a wide return
@@ -71,7 +72,7 @@ can feed a payload from caller-owned storage. Fusion can run inside a lexical
 borrow while preserving its original boundaries. When a choice contains a
 complete borrow region, each copy of that choice preserves the borrow's start
 and end around the same operations. The choice can also write to an existing
-collection after the borrow ends. A collection created and dropped within
+collection or drop it after the borrow ends. A collection created and dropped within
 the choice can be replayed when its handles stay inside the choice and every
 path to a constructor closes its lifetime. Each copy gets distinct owner
 slots and matching lexical aliases. Each executed path preserves the member
@@ -196,7 +197,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v286 with
+incoming status check. The native artifact cache uses generation v287 with
 this lowering, exact-result storage and its entry-scoped layout evidence.
 
 ### CKB-VM measurements
@@ -386,6 +387,14 @@ The typed records contain zero enum constructors after fusion, down from 36.
 The paired regression also checks borrowing the temporary itself, dropping
 it on both selected branches, bypassing its creation, and preserving the
 priority of division and collection bounds failures.
+
+In a six-site case where a direct outer constructor feeds its match and a
+later choice drops an existing vector after a lexical read, the enum form
+takes 28,908 CKB-VM cycles and uses 39,864 `.text` bytes. The hand-written
+branches take 29,794 cycles and use 42,128 bytes. Materializing the enums
+took 70,402 cycles and used 69,708 bytes. The optimized typed record has
+zero enum constructors, down from 30. The paired regression exercises
+all selected arms and the empty-vector failure on either earlier choice.
 
 At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
 uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar
