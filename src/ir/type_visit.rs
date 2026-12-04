@@ -1,6 +1,19 @@
 //! Complete compiler-owned type traversal for IR admission. New instructions
 //! must choose how their types and operands participate in this boundary.
-use super::{ast_type_to_ir, IrInstruction, IrOperand, IrType, IrVar};
+use super::{ast_type_to_ir, IrBody, IrInstruction, IrOperand, IrType, IrVar};
+
+pub(super) fn lifecycle_template_locals(body: &IrBody) -> impl Iterator<Item = usize> + '_ {
+    body.consume_set
+        .iter()
+        .chain(&body.read_refs)
+        .flat_map(|pattern| pattern.fields.iter().map(|(_, operand)| operand))
+        .chain(body.create_set.iter().flat_map(|pattern| pattern.fields.iter().map(|(_, operand)| operand).chain(&pattern.lock)))
+        .chain(body.mutate_set.iter().flat_map(|pattern| pattern.transitions.iter().map(|transition| &transition.operand)))
+        .filter_map(|operand| match operand {
+            IrOperand::Var(var) => Some(var.id),
+            IrOperand::Const(_) => None,
+        })
+}
 
 enum Node<'a> {
     Type(&'a IrType),

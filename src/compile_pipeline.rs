@@ -136,6 +136,7 @@ fn prepare_compile_ir_with_arena_inlining(
         ir::fuse_constructor_dispatch(&mut ir, &scoped_facts);
     }
     if options.diagnostics.enabled(OptimizationPass::DeadCode) {
+        ir::coalesce_wide_results(&mut ir);
         ir::eliminate_dead_literal_writes(&mut ir);
     }
     let optimized_facts = effects::infer_ir(&ir)?;

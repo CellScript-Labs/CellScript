@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
 use super::condition_fusion::{lifecycle_anchors, BlockWorklist, ControlFlowGraph};
-use super::type_visit::visit_instruction_variable_accesses;
+use super::type_visit::{lifecycle_template_locals, visit_instruction_variable_accesses};
 use super::u128_storage::owned_u128_locals;
 use super::{
     scalar, BlockId, IrBlock, IrBody, IrConst, IrInstruction, IrItem, IrModule, IrOperand, IrParam, IrTerminator, IrType, IrVar,
@@ -39,20 +39,8 @@ fn prune_literal_writes(body: &mut IrBody, params: &[IrParam], lifecycle: &HashS
         .chain(body.cell_bindings.iter().filter_map(|binding| binding.local_id))
         .chain(body.borrow_regions.iter().map(|region| region.view_binding.id))
         .chain(body.materialized_branches.iter().map(|branch| branch.result))
+        .chain(lifecycle_template_locals(body))
         .collect::<HashSet<_>>();
-    // Entry and lifecycle metadata can use operands outside an IR statement.
-    for operand in body
-        .consume_set
-        .iter()
-        .chain(&body.read_refs)
-        .flat_map(|pattern| pattern.fields.iter().map(|(_, operand)| operand))
-        .chain(body.create_set.iter().flat_map(|pattern| pattern.fields.iter().map(|(_, operand)| operand).chain(&pattern.lock)))
-        .chain(body.mutate_set.iter().flat_map(|pattern| pattern.transitions.iter().map(|transition| &transition.operand)))
-    {
-        if let IrOperand::Var(var) = operand {
-            pinned.insert(var.id);
-        }
-    }
     let mut literal_types = HashMap::new();
     let mut steps = body.blocks.len();
     for block in &body.blocks {

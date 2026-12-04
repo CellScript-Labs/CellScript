@@ -1556,6 +1556,67 @@ fn repeated_scalar_branches_match_handwritten_control_flow() {
 }
 
 #[test]
+fn wide_result_coalescing_preserves_reborrow_and_the_first_failure() {
+    let body = "let mut state = seed;
+                let mut work = Work::new();
+                work.values.push(seed);
+                borrow work as outer {
+                    borrow outer as view {
+                        if advance { state = (state ^ mask) + step; }
+                        require view.values[index] == seed;
+                    }
+                }
+                work.drop();
+                require state == expected;";
+    let bounds = CellScriptRuntimeError::CollectionBoundsInvalid as i64;
+    let seed = (1u128 << 102) | 19;
+    let mask = (1u128 << 92) | 3;
+    let expected = (seed ^ mask) + 7;
+    let case = Case {
+        name: "wide_result_under_reborrow",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u128> { items: 2 } }",
+        parameters: "witness advance: bool, witness index: u64, witness seed: u128,
+                     witness mask: u128, witness step: u128, witness expected: u128",
+        helper: "",
+        inline: body,
+        abstraction: body,
+        inputs: [
+            (true, 0, seed, mask, 7, expected, 0),
+            (true, 0, seed, mask, 7, expected ^ 1, ASSERTION),
+            (false, 0, seed, mask, 7, seed, 0),
+            (true, 1, seed, mask, 7, expected, bounds),
+            (true, 1, u128::MAX, 0, 1, 0, OVERFLOW),
+            (false, 1, u128::MAX, 0, 1, 0, bounds),
+        ]
+        .into_iter()
+        .map(|(advance, index, seed, mask, step, expected, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(advance),
+                Arg::U64(index),
+                Arg::U128(seed),
+                Arg::U128(mask),
+                Arg::U128(step),
+                Arg::U128(expected),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    for (diagnostics, coalesced) in
+        [(CompilerDiagnostics::default(), true), (CompilerDiagnostics::default().without(OptimizationPass::DeadCode), false)]
+    {
+        let result = compile_case(&case, false, diagnostics);
+        observe(&result, &case.inputs, case.name);
+        let entries = &result.verified_lowering_record.as_ref().unwrap().typed_semantics.entries;
+        let entry = entries.iter().find(|entry| entry.name == "verify").unwrap();
+        let state = entry.locals.iter().find(|local| local.name == "state").unwrap().id;
+        let writes_state_directly =
+            entry.blocks.iter().flat_map(|block| &block.operations).any(|op| op.opcode == "binary" && op.destinations == [state]);
+        assert_eq!(writes_state_directly, coalesced);
+    }
+}
+
+#[test]
 fn repeated_wide_helpers_share_contiguous_witness_array_reads() {
     let masks = [7u128, (1 << 95) | 3, (1 << 117) | 1, (1 << 94) | 5, (1 << 116) | 7, (1 << 93) | 9, 0, 11];
     let bytes = masks.iter().flat_map(|mask| mask.to_le_bytes()).collect::<Vec<_>>();

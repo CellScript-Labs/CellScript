@@ -4,14 +4,53 @@ use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
 use super::branch_threading::reachable;
-use super::condition_fusion::{local_rewrite_anchors, BlockWorklist, ControlFlowGraph};
+use super::condition_fusion::{lifecycle_anchors, local_rewrite_anchors, BlockWorklist, ControlFlowGraph};
 use super::scalar_liveness::{live_before, live_exits, MAX_FACT_WORK, MAX_SOLVER_WORK};
-use super::type_visit::visit_instruction_variable_accesses;
+use super::type_visit::{lifecycle_template_locals, visit_instruction_variable_accesses};
 use super::u128_storage::{exclude_written_u128_locals, materialized_u128_destination, owned_u128_locals, readonly_witness_u128};
-use super::{scalar, BlockId, IrBlock, IrBody, IrConst, IrInstruction, IrOperand, IrParam, IrTerminator, IrType, IrVar};
+use super::{
+    scalar, BlockId, IrBlock, IrBody, IrConst, IrInstruction, IrItem, IrModule, IrOperand, IrParam, IrTerminator, IrType, IrVar,
+};
 use crate::ast::{BinaryOp, ParamSource, UnaryOp};
 
 type Values = Vec<Option<usize>>;
+
+pub(crate) fn coalesce_wide_results(module: &mut IrModule) {
+    for item in &mut module.items {
+        let (body, params, lifecycle) = match item {
+            IrItem::Action(action) => {
+                let lifecycle = lifecycle_anchors(action).collect();
+                (&mut action.body, &action.params, lifecycle)
+            }
+            IrItem::Function(function) => (&mut function.body, &function.params, HashSet::new()),
+            IrItem::Lock(lock) => (&mut lock.body, &lock.params, HashSet::new()),
+            _ => continue,
+        };
+        if !body.zk_origins.is_empty()
+            || !body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| {
+                matches!(instruction, IrInstruction::Move { dest, src: IrOperand::Var(src) }
+                    if dest.ty == IrType::U128 && src.ty == IrType::U128)
+            })
+        {
+            continue;
+        }
+        let Some(locals) = Locals::collect(body, params, false) else { continue };
+        let protected = local_rewrite_anchors(body, &lifecycle);
+        let pinned = body
+            .materialized_branches
+            .iter()
+            .map(|branch| branch.result)
+            .chain(lifecycle_template_locals(body))
+            .collect::<HashSet<_>>();
+        let source_bindings = body.source_bindings.iter().map(|binding| binding.value.id).collect::<HashSet<_>>();
+        propagate_scalar_destinations(&mut body.blocks, &locals, &protected, |source, dest| {
+            source.ty == IrType::U128
+                && !source_bindings.contains(&source.id)
+                && !pinned.contains(&source.id)
+                && !pinned.contains(&dest.id)
+        });
+    }
+}
 
 pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], witness_entry: bool, lifecycle: &HashSet<BlockId>) {
     let Some(locals) = Locals::collect(body, params, witness_entry) else { return };
@@ -79,7 +118,7 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
     if changed {
         body.blocks = blocks;
     }
-    propagate_scalar_destinations(&mut body.blocks, &locals, &protected);
+    propagate_scalar_destinations(&mut body.blocks, &locals, &protected, |_, _| true);
 }
 
 fn prune_decided_copy_paths(
@@ -122,7 +161,12 @@ fn prune_decided_copy_paths(
 
 // An adjacent copy of a single-use result can write directly to its final
 // slot. Keep the producer at its original point, including its failure check.
-fn propagate_scalar_destinations(blocks: &mut [IrBlock], locals: &Locals, protected: &HashSet<BlockId>) {
+fn propagate_scalar_destinations(
+    blocks: &mut [IrBlock],
+    locals: &Locals,
+    protected: &HashSet<BlockId>,
+    eligible: impl Fn(&IrVar, &IrVar) -> bool,
+) {
     let mut uses = vec![[0usize; 2]; locals.vars.len()];
     for block in blocks.iter() {
         for instruction in &block.instructions {
@@ -147,7 +191,7 @@ fn propagate_scalar_destinations(blocks: &mut [IrBlock], locals: &Locals, protec
             let (before, after) = block.instructions.split_at_mut(index);
             let IrInstruction::Move { dest, src: IrOperand::Var(source) } = &after[0] else { continue };
             let Some(source_slot) = locals.index(source) else { continue };
-            if uses[source_slot] != [1, 1] || locals.index(dest).is_none() || source.ty != dest.ty {
+            if uses[source_slot] != [1, 1] || locals.index(dest).is_none() || source.ty != dest.ty || !eligible(source, dest) {
                 continue;
             }
             let producer = before.last_mut().unwrap();

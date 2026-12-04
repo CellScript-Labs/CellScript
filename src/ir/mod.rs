@@ -30,6 +30,7 @@ mod checks;
 mod collection_calls;
 mod condition_fusion;
 mod copy_reuse;
+pub(crate) use copy_reuse::coalesce_wide_results;
 mod scalar_liveness;
 pub(crate) use scalar_liveness::eliminate_dead_literal_writes;
 mod enum_dispatch;
