@@ -13,14 +13,14 @@ pub(super) struct Tree<'a> {
 }
 
 impl<'a> Tree<'a> {
-    pub(super) fn find(analysis: &Analysis<'a>, leaves: &[ConstructorPath<'_>], join: BlockId) -> Option<Self> {
-        let mut nodes = leaves.iter().map(|path| (path.exit, Node::Leaf)).collect::<HashMap<_, _>>();
-        if nodes.len() != leaves.len() || leaves.len() < 2 {
+    pub(super) fn find(analysis: &Analysis<'a>, leaves: impl IntoIterator<Item = BlockId>, join: BlockId) -> Option<Self> {
+        let mut pending = leaves.into_iter().collect::<Vec<_>>();
+        let mut nodes = pending.iter().map(|&id| (id, Node::Leaf)).collect::<HashMap<_, _>>();
+        if nodes.len() != pending.len() || pending.len() < 2 {
             return None;
         }
         let mut roots = nodes.keys().copied().collect::<HashSet<_>>();
         let mut parents = HashMap::new();
-        let mut pending = leaves.iter().map(|path| path.exit).collect::<Vec<_>>();
         while let Some(child) = pending.pop() {
             let [parent] = analysis.predecessors(child) else { continue };
             let block = *analysis.blocks.get(parent)?;

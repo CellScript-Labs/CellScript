@@ -88,8 +88,14 @@ When separate selectors supply fields of one enum, each field retains its
 own evaluation order and scalar captures. The match can share equivalent
 decisions over those captures and skip a selector if it cannot affect the
 chosen arm. Several fields can reuse one captured Boolean and its decision.
-A write between the field captures preserves the separate values. A later
-choice may keep an ordinary call that takes fixed
+A write between the field captures preserves the separate values. An enclosing
+choice can bypass a product of independent field choices. When the constructor
+region contains only decisions and readable captures, the compiler records
+which tests constrain each alternative. Tests that the constructor would have
+skipped add no condition. The compiler only reorders tests whose operands it
+can read at entry, and shares payload snapshots and equivalent destinations.
+Checked initializers in a conditional product require their original paths.
+A later choice may keep an ordinary call that takes fixed
 values by value or through shared
 references. The call still runs once on the selected path, and a wide return
 can feed a payload from caller-owned storage. Fusion can run inside a lexical
@@ -382,6 +388,18 @@ The nested variant of this case selects an outer enum and an inner enum at
 each site. It takes 18,721 cycles and uses 22,124 `.text` bytes. The explicit
 scalar branches take 19,788 cycles and use 24,972 `.text` bytes. Materializing
 both enum layers took 94,613 cycles and used 86,108 `.text` bytes.
+
+An outer choice that constructs two independent enum fields on one path and
+bypasses them on the other erases all six constructors across two matches.
+Its `.text` is 3,584 bytes, compared with 11,348 before fusion and 3,656 for the
+hand-written conditional. Across all eight Boolean inputs the fused artifact
+takes 5,699 to 5,941 CKB-VM cycles. The hand-written version takes 5,723 to
+5,999 cycles. The regression includes both limbs of the captured value, a
+write between matches, and assertion and overflow outcomes. A companion case
+checks that a division in the conditional initializer can fail before a later
+overflow and is skipped on the bypass. With this initializer, six constructors
+remain. The bypass and division inputs take 17,745 and 19,226 cycles, versus
+6,127 and 10,894 for the explicit scalar code.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar

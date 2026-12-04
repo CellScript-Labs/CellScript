@@ -2758,6 +2758,130 @@ fn constructor_dispatch_reuses_independent_field_choices_across_matches() {
 }
 
 #[test]
+fn constructor_dispatch_shares_conditionally_evaluated_products() {
+    let wide = (1u128 << 119) | 42;
+    let inputs = (0..8)
+        .map(|bits| {
+            let enabled = bits & 4 != 0;
+            let add = bits & 2 != 0;
+            let use_offset = bits & 1 != 0;
+            (enabled, add, use_offset, wide, if enabled && use_offset { 4 } else { 0 }, wide + 3, 0)
+        })
+        .chain([
+            (false, true, true, u128::MAX, 0, 0, OVERFLOW),
+            (true, true, true, u128::MAX, 0, 0, OVERFLOW),
+            (true, false, true, wide, 5, wide + 3, ASSERTION),
+            (false, false, false, wide, 0, wide + 4, ASSERTION),
+        ])
+        .map(|(enabled, add, use_offset, value, expected, final_base, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(enabled),
+                Arg::Bool(add),
+                Arg::Bool(use_offset),
+                Arg::U128(value),
+                Arg::U128(3),
+                Arg::U128(expected),
+                Arg::U128(final_base),
+            ],
+            exit_code,
+        })
+        .collect();
+    let case = Case {
+        name: "conditionally_evaluated_independent_choices",
+        declarations: "private enum Mode { Add(u128), Xor(u128), }
+                       private enum Offset { Use(u128), Keep(u128), }
+                       private enum Plan { Pair(Mode, Offset), Bypass(u128), }",
+        parameters: "witness enabled: bool, witness add: bool, witness use_offset: bool, witness value: u128,
+                     witness step: u128, witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = value;
+                     let saved = base;
+                     let first = if enabled && use_offset { if add { saved + step } else { saved ^ step } } else { saved };
+                     base = value + step;
+                     let second = if enabled && use_offset { if add { saved ^ step } else { saved + step } } else { saved };
+                     require (first ^ second) == expected;
+                     require base == final_base;",
+        abstraction: "let mut base = value;
+                     let plan = if enabled { Plan::Pair(
+                         if add { Mode::Add(base) } else { Mode::Xor(base) },
+                         if use_offset { Offset::Use(step) } else { Offset::Keep(step) },
+                     ) } else { Plan::Bypass(base) };
+                     let first = match plan {
+                         Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                         Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                         Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                         Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                         Plan::Bypass(x) => x,
+                     };
+                     base = value + step;
+                     let alias = plan;
+                     let second = match alias {
+                         Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                         Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                         Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                         Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                         Plan::Bypass(x) => x,
+                     };
+                     require (first ^ second) == expected;
+                     require base == final_base;",
+        inputs,
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 6);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let original = observe(&ordinary, &case.inputs, "conditioned product storage");
+    let optimized = observe(&fused, &case.inputs, "conditioned product replay");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(optimized.exit_codes, original.exit_codes);
+    assert_eq!(optimized.exit_codes, direct.exit_codes);
+    println!(
+        "{} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+        case.name, optimized.text_bytes, optimized.success_cycles, direct.text_bytes, direct.success_cycles
+    );
+    assert!(optimized.text_bytes <= direct.text_bytes, "{} > {}", optimized.text_bytes, direct.text_bytes);
+    assert!(
+        optimized.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, explicit)| actual <= explicit),
+        "{:?} > {:?}",
+        optimized.success_cycles,
+        direct.success_cycles
+    );
+
+    let checked = Case {
+        name: "conditionally_evaluated_checked_initializer",
+        parameters: &format!("{}, witness divisor: u128", case.parameters),
+        inline: &case.inline.replace("let saved = base;", "let saved = if enabled && add { base / divisor } else { base };"),
+        abstraction: &case.abstraction.replace("Mode::Add(base)", "Mode::Add(base / divisor)"),
+        inputs: [
+            (false, true, 42, 0, 0, 45, 0),
+            (true, true, 42, 2, 14, 45, 0),
+            (true, false, 42, 0, 0, 45, DIVISION),
+            (false, true, u128::MAX, 0, 0, 0, OVERFLOW),
+            (true, true, u128::MAX, 0, 0, 0, DIVISION),
+        ]
+        .into_iter()
+        .map(|(enabled, use_offset, value, divisor, expected, final_base, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(enabled),
+                Arg::Bool(true),
+                Arg::Bool(use_offset),
+                Arg::U128(value),
+                Arg::U128(3),
+                Arg::U128(expected),
+                Arg::U128(final_base),
+                Arg::U128(divisor),
+            ],
+            exit_code,
+        })
+        .collect(),
+        ..case
+    };
+    let direct = measure(&checked, false, CompilerDiagnostics::default());
+    let optimized = measure(&checked, true, CompilerDiagnostics::default());
+    assert_eq!(optimized.exit_codes, direct.exit_codes);
+}
+
+#[test]
 fn constructor_dispatch_correlates_only_the_same_captured_selector() {
     let abstracted = "let mut mode = add;
                       let choice = if mode { Mode::Add(value) } else { Mode::Xor(value) };

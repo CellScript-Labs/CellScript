@@ -43,9 +43,28 @@ impl Replay {
         order: impl IntoIterator<Item = usize>,
     ) -> Option<Self> {
         let order = order.into_iter().collect::<Vec<_>>();
+        Self::share(|combine| collect(inputs, strides, selected, &order, 0, combine))
+    }
+
+    pub(super) fn predicates(conditions: &[IrOperand], cases: &[(HashMap<usize, bool>, BlockId)]) -> Option<Self> {
+        let indices = 0..conditions.len();
+        let orders = (0..conditions.len().max(1))
+            .map(|first| indices.clone().cycle().skip(first).take(conditions.len()).collect::<Vec<_>>())
+            .chain(std::iter::once(indices.clone().rev().collect()));
+        let cases = cases.iter().collect::<Vec<_>>();
+        orders
+            .filter_map(|order| {
+                let mut budget = products::MAX_DUPLICATED_STEPS.pow(2);
+                Self::share(|combine| collect_predicates(conditions, &cases, &order, &mut budget, combine))
+            })
+            .filter(|replay| replay.tests.len() <= products::MAX_DUPLICATED_STEPS)
+            .min_by_key(|replay| replay.tests.len())
+    }
+
+    fn share(build: impl FnOnce(&mut dyn FnMut(&IrOperand, [Edge; 2]) -> Edge) -> Option<Edge>) -> Option<Self> {
         let mut tests = Vec::new();
         let mut shared = HashMap::new();
-        let entry = collect(inputs, strides, selected, &order, 0, &mut |condition, children: [Edge; 2]| {
+        let entry = build(&mut |condition, children: [Edge; 2]| {
             if children[0] == children[1] {
                 return children[0];
             }
@@ -124,7 +143,7 @@ fn collect(
     selected: &HashMap<usize, BlockId>,
     order: &[usize],
     key: usize,
-    combine: &mut impl FnMut(&IrOperand, [Edge; 2]) -> Edge,
+    combine: &mut dyn FnMut(&IrOperand, [Edge; 2]) -> Edge,
 ) -> Option<Edge> {
     let Some((&index, tail)) = order.split_first() else { return selected.get(&key).copied().map(Edge::Arm) };
     let input = &inputs[index];
@@ -138,4 +157,31 @@ fn collect(
         [Some(then_edge), Some(else_edge)] => Some(combine(condition, [then_edge, else_edge])),
         [then_edge, else_edge] => then_edge.or(else_edge),
     })
+}
+
+fn collect_predicates(
+    conditions: &[IrOperand],
+    cases: &[&(HashMap<usize, bool>, BlockId)],
+    order: &[usize],
+    budget: &mut usize,
+    combine: &mut dyn FnMut(&IrOperand, [Edge; 2]) -> Edge,
+) -> Option<Edge> {
+    *budget = budget.checked_sub(cases.len())?;
+    let first = cases.first()?.1;
+    if cases.iter().all(|case| case.1 == first) {
+        return Some(Edge::Arm(first));
+    }
+    let (&index, tail) = order.split_first()?;
+    let subsets = [true, false]
+        .map(|test| cases.iter().copied().filter(|case| case.0.get(&index).is_none_or(|value| *value == test)).collect::<Vec<_>>());
+    let mut children = [None, None];
+    for (child, subset) in children.iter_mut().zip(subsets) {
+        if !subset.is_empty() {
+            *child = Some(collect_predicates(conditions, &subset, tail, budget, combine)?);
+        }
+    }
+    match children {
+        [Some(a), Some(b)] => Some(combine(&conditions[index], [a, b])),
+        [a, b] => a.or(b),
+    }
 }

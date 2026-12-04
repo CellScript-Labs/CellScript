@@ -2,6 +2,7 @@
 
 use super::*;
 
+pub(super) mod conditional;
 mod replay;
 use replay::Replay;
 
@@ -170,7 +171,7 @@ fn trace_inputs<'a>(
             return None;
         }
         let forwards = trace.intermediate;
-        let tree = Tree::find(analysis, &paths, join)?;
+        let tree = Tree::find(analysis, paths.iter().map(|path| path.exit), join)?;
         if tree.blocks().chain(forwards.iter().copied()).any(|id| !anchors.insert(id)) {
             return None;
         }

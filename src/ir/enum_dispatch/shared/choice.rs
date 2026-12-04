@@ -41,6 +41,7 @@ pub(super) fn plan<'a>(
             discarded.instruction(&analysis.blocks[&copy.block].instructions[copy.index], true);
         }
     }
+    let before_constructors = discarded.clone();
     let mut trace = ConstructorTrace {
         analysis,
         layouts,
@@ -48,12 +49,18 @@ pub(super) fn plan<'a>(
         intermediate: HashSet::new(),
         product: ProductRewrite::new(ids),
     };
-    let mut paths = trace.trace(root.block, root.value, &mut discarded)?;
-    if !trace.product.branches.is_empty() || paths.len() + trace.intermediate.len() != trace.visited.len() {
-        return None;
-    }
+    let simple = trace.trace(root.block, root.value, &mut discarded).and_then(|paths| {
+        if !trace.product.branches.is_empty() || paths.len() + trace.intermediate.len() != trace.visited.len() {
+            return None;
+        }
+        let tree = Tree::find(analysis, paths.iter().map(|path| path.exit), join.id)?;
+        Some((paths, tree))
+    });
+    let Some((mut paths, tree)) = simple else {
+        let matches = ChoiceMatches { group, heads, aliases, discarded: before_constructors };
+        return product::conditional::plan(analysis, layouts, ids, sites, root, matches);
+    };
     let forwards = trace.intermediate;
-    let tree = Tree::find(analysis, &paths, join.id)?;
     let rank = tree.blocks().enumerate().map(|(index, id)| (id, index)).collect::<HashMap<_, _>>();
     if forwards.iter().any(|id| rank.contains_key(id)) {
         return None;
@@ -109,6 +116,13 @@ pub(super) fn plan<'a>(
     rewrite.remove_locals.extend(decisions.removed);
     rewrite.remove_locals.extend(discarded.writes.into_keys());
     Some(rewrite)
+}
+
+struct ChoiceMatches<'a> {
+    group: Vec<(Site<'a>, Option<Site<'a>>)>,
+    heads: Vec<(Site<'a>, Site<'a>)>,
+    aliases: HashSet<usize>,
+    discarded: Discarded,
 }
 
 struct Decisions {

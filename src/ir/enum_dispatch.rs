@@ -92,6 +92,7 @@ struct Analysis<'a> {
     incoming: HashMap<BlockId, Vec<BlockId>>,
     reads: HashMap<usize, usize>,
     writes: HashMap<usize, usize>,
+    parameters: HashSet<usize>,
     readable_wide: HashSet<usize>,
     borrow_bindings: HashSet<usize>,
     borrow_anchors: HashSet<BlockId>,
@@ -115,6 +116,7 @@ impl<'a> Analysis<'a> {
             incoming: HashMap::new(),
             reads: HashMap::new(),
             writes: params.iter().map(|param| (param.binding.id, 1)).collect(),
+            parameters: params.iter().map(|param| param.binding.id).collect(),
             readable_wide: owned_u128_locals_with(body, params, |instruction| calls.wide_destination(instruction)),
             borrow_bindings: body.borrow_regions.iter().map(|borrow| borrow.view_binding.id).collect(),
             borrow_anchors: body
@@ -261,7 +263,7 @@ fn fuse_body(body: &mut IrBody, context: &FusionContext<'_>, allow_unselected: b
     original_body
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Discarded {
     reads: HashMap<usize, usize>,
     writes: HashMap<usize, usize>,
@@ -388,6 +390,16 @@ struct ConstructorTrace<'a, 'b> {
 
 impl<'a> ConstructorTrace<'a, '_> {
     fn trace(&mut self, destination: BlockId, joined: &IrVar, discarded: &mut Discarded) -> Option<Vec<ConstructorPath<'a>>> {
+        self.trace_constructors(destination, joined, discarded, false)
+    }
+
+    fn trace_constructors(
+        &mut self,
+        destination: BlockId,
+        joined: &IrVar,
+        discarded: &mut Discarded,
+        defer_inputs: bool,
+    ) -> Option<Vec<ConstructorPath<'a>>> {
         let IrType::Named(owner) = &joined.ty else { return None };
         let layout = self.layouts.get(owner)?;
         if layout.contains_linear_payload || !layout.has_payload() {
@@ -414,7 +426,7 @@ impl<'a> ConstructorTrace<'a, '_> {
             {
                 discarded.instruction(copy, true);
                 self.intermediate.insert(producer);
-                paths.extend(self.trace(producer, source, discarded)?);
+                paths.extend(self.trace_constructors(producer, source, discarded, defer_inputs)?);
                 continue;
             }
             let [prefix @ .., pack @ IrInstruction::EnumConstruct { dest: packed, enum_name, variant, fields }, copy @ IrInstruction::Move { dest: target, src: IrOperand::Var(source) }] =
@@ -435,6 +447,12 @@ impl<'a> ConstructorTrace<'a, '_> {
             }
             discarded.instruction(pack, true);
             discarded.instruction(copy, true);
+            if defer_inputs {
+                let (prefix_len, locals) = self.local_packs(prefix, discarded)?;
+                let (_, value) = self.pack_value(pack, &locals, true)?;
+                paths.push(ConstructorPath { exit: block.id, prefix: prefix[..prefix_len].to_vec(), value });
+                continue;
+            }
             if !prefix.is_empty() && fields.iter().any(|field| !self.analysis.scalar_payload(field)) {
                 let (prefix_len, locals) = self.local_packs(prefix, discarded)?;
                 let fields = self.local_fields(fields, &locals, false)?;
