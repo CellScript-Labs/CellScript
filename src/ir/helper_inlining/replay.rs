@@ -58,6 +58,25 @@ impl ValueReplay {
 }
 
 impl IrGenerator<'_> {
+    pub(super) fn inline_allocated_arguments(
+        &mut self,
+        arguments: impl Iterator<Item = (IrOperand, IrType)>,
+        block: &mut IrBlock,
+    ) -> Vec<IrOperand> {
+        arguments
+            .map(|(operand, ty)| {
+                // The original IR already captured arguments whose value
+                // must survive further evaluation. A replayed induction
+                // variable can still be read from its slot at the operation.
+                if matches!(&operand, IrOperand::Var(value) if value.ty == ty) {
+                    operand
+                } else {
+                    IrOperand::Var(self.materialize_operand_with_type("allocated_argument", operand, ty, block))
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn replay_inline_helper(
         &mut self,
         invocation: InlineInvocation,
@@ -160,18 +179,10 @@ impl IrGenerator<'_> {
                 self.emit_inline_retained_call(target, args, has_result.then_some(&step.ty), block)
             }
             InlineOperation::AllocatedRead(read) => {
-                let args = read
-                    .arguments
-                    .iter()
-                    .map(|(operand, ty)| {
-                        IrOperand::Var(self.materialize_operand_with_type(
-                            "allocated_argument",
-                            bind(operand),
-                            ty.clone(),
-                            self.block_mut(blocks, active),
-                        ))
-                    })
-                    .collect();
+                let args = self.inline_allocated_arguments(
+                    read.arguments.iter().map(|(operand, ty)| (bind(operand), ty.clone())),
+                    self.block_mut(blocks, active),
+                );
                 let dest = self.new_var("collection_result", step.ty.clone());
                 self.block_mut(blocks, active).instructions.push(IrInstruction::AllocatedValue(IrAllocatedValue {
                     dest: Some(dest.clone()),

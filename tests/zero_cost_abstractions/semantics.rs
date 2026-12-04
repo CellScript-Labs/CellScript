@@ -320,6 +320,56 @@ fn lexical_collection_borrows_keep_the_same_cost_as_direct_reads() {
 }
 
 #[test]
+fn conditional_collection_reads_match_direct_control_flow() {
+    let case = Case {
+        name: "conditional_collection_read",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 }, }",
+        parameters: "witness add_value: bool, witness expected: u64",
+        helper: "private fn first(owner: &Work) -> u64 {
+                     if owner.values.is_empty() { return 0; }
+                     return owner.values[0];
+                 }",
+        inline: "let mut work = Work::new(); if add_value { work.values.push(7); }
+                 let first: u64 = if work.values.is_empty() { 0 } else { work.values[0] };
+                 work.drop(); require first == expected;",
+        abstraction: "let mut work = Work::new(); if add_value { work.values.push(7); }
+                      let actual = first(&work);
+                      work.drop(); require actual == expected;",
+        inputs: [(true, 7, 0), (false, 0, 0), (true, 0, ASSERTION), (false, 7, ASSERTION)]
+            .into_iter()
+            .map(|(add, result, exit_code)| Input { arguments: vec![Arg::Bool(add), Arg::U64(result)], exit_code })
+            .collect(),
+    };
+    check_pair(&case, "first", 0, 1, true);
+}
+
+#[test]
+fn collection_iteration_helpers_match_direct_iteration() {
+    let case = Case {
+        name: "collection_read_iteration",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u128> { items: 4 }, }",
+        parameters: "witness add_values: bool, witness left: u128, witness right: u128, witness expected: u128",
+        helper: "private fn sum(owner: &Work) -> u128 {
+                     let mut total: u128 = 0; for item in owner.values { total += item; }
+                     return total;
+                 }",
+        inline: "let mut work = Work::new(); if add_values { work.values.push(left); work.values.push(right); }
+                 let mut total: u128 = 0; for item in work.values { total += item; }
+                 work.drop(); require total == expected;",
+        abstraction: "let mut work = Work::new(); if add_values { work.values.push(left); work.values.push(right); }
+                      let total = sum(&work); work.drop(); require total == expected;",
+        inputs: [(true, 7, 11, 18, 0), (false, 7, 11, 0, 0), (true, 7, 11, 0, ASSERTION), (true, u128::MAX, 1, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(add, left, right, result, exit_code)| Input {
+                arguments: vec![Arg::Bool(add), Arg::U128(left), Arg::U128(right), Arg::U128(result)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "sum", 0, 1, true);
+}
+
+#[test]
 fn forwarding_preserves_nested_argument_order_and_short_circuit() {
     let ordered = Case {
         name: "nested_argument_order",

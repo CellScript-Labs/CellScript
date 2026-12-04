@@ -155,6 +155,7 @@ fn value_destination(instruction: &IrInstruction) -> Option<&IrVar> {
         | IrInstruction::EnumTag { dest, .. }
         | IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Runtime(_) | IrCallTarget::Function(_), .. }
         | IrInstruction::EnumPayload { dest, .. } => Some(dest),
+        IrInstruction::AllocatedValue(op) => op.dest.as_ref(),
         IrInstruction::Index { dest, arr, .. } if matches!(arr.ty(), IrType::Array(_, _)) => Some(dest),
         _ => None,
     }
@@ -278,6 +279,15 @@ impl ControlFlowReplay {
                             func: func.clone(),
                             args: arguments,
                         });
+                    }
+                    IrInstruction::AllocatedValue(op) => {
+                        let mut replayed = op.clone();
+                        replayed.dest = op.dest.as_ref().map(|dest| self.locals[&dest.id].clone());
+                        replayed.owner = op.owner.as_ref().map(|owner| self.bind(owner));
+                        let block = generator.block_mut(blocks, *active);
+                        replayed.args =
+                            generator.inline_allocated_arguments(op.args.iter().map(|arg| (self.bind(arg), arg.ty())), block);
+                        block.instructions.push(IrInstruction::AllocatedValue(replayed));
                     }
                     _ => generator
                         .block_mut(blocks, *active)
