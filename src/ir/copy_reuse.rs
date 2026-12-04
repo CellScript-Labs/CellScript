@@ -3,11 +3,12 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
+use super::branch_threading::reachable;
 use super::condition_fusion::{local_rewrite_anchors, BlockWorklist, ControlFlowGraph};
 use super::type_visit::visit_instruction_variable_accesses;
 use super::u128_storage::{exclude_written_u128_locals, materialized_u128_destination, owned_u128_locals, readonly_witness_u128};
-use super::{scalar, BlockId, IrBlock, IrBody, IrInstruction, IrOperand, IrParam, IrTerminator, IrType, IrVar};
-use crate::ast::{ParamSource, UnaryOp};
+use super::{scalar, BlockId, IrBlock, IrBody, IrConst, IrInstruction, IrOperand, IrParam, IrTerminator, IrType, IrVar};
+use crate::ast::{BinaryOp, ParamSource, UnaryOp};
 
 const MAX_FACT_WORK: usize = 262_144;
 type Values = Vec<Option<usize>>;
@@ -16,7 +17,7 @@ const MAX_SOLVER_WORK: usize = MAX_FACT_WORK * 8;
 
 pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], witness_entry: bool, lifecycle: &HashSet<BlockId>) {
     let Some(locals) = Locals::collect(body, params, witness_entry) else { return };
-    let ControlFlowGraph { edges, .. } = ControlFlowGraph::new(&body.blocks);
+    let ControlFlowGraph { mut edges, .. } = ControlFlowGraph::new(&body.blocks);
     let mut initial = vec![None; locals.vars.len()];
     for param in params.iter().filter_map(|param| locals.index(&param.binding)) {
         initial[param] = Some(param);
@@ -25,12 +26,18 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
     let protected = local_rewrite_anchors(body, lifecycle);
     let mut blocks = body.blocks.clone();
     let mut copies = vec![Vec::new(); blocks.len()];
+    let mut decisions = Vec::new();
+    let mut changed = false;
     for (index, (block, values)) in blocks.iter_mut().zip(incoming).enumerate() {
         let Some(mut values) = values else { continue };
         if protected.contains(&block.id) || block.runtime_error.is_some() {
             continue;
         }
         for (position, instruction) in block.instructions.iter_mut().enumerate() {
+            if let Some(constant) = locals.fold_comparison(instruction, &values) {
+                *instruction = constant;
+                changed = true;
+            }
             let (destination, operands) = match instruction {
                 IrInstruction::Move { dest, src } | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, operand: src } => {
                     (Some(dest.id), [Some(src), None])
@@ -44,11 +51,17 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
             let result = locals.transfer(instruction, &mut values, locals.vars.len() + position);
             copies[index].push(if matches!(instruction, IrInstruction::Move { .. }) { result } else { None });
         }
+        if let IrTerminator::Branch { cond: IrOperand::Var(var), .. } = &block.terminator
+            && let Some(IrInstruction::Move { dest, src: IrOperand::Const(IrConst::Bool(value)) }) = block.instructions.last()
+            && var.id == dest.id
+        {
+            decisions.push((index, usize::from(!value)));
+        }
     }
 
+    let retained = prune_decided_copy_paths(&mut blocks, &mut edges, &copies, &decisions, &protected);
     let Some(outgoing) = live_exits(&blocks, &edges, &copies, &locals) else { return };
     let mut reads = Vec::new();
-    let mut changed = false;
     for ((block, mut live), copies) in blocks.iter_mut().zip(outgoing).zip(copies) {
         if copies.is_empty() {
             continue;
@@ -61,10 +74,52 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
             block.instructions.retain(|_| !erase.next().expect("one entry per instruction"));
         }
     }
+    if let Some(retained) = retained {
+        blocks = blocks.into_iter().zip(retained).filter_map(|(block, keep)| keep.then_some(block)).collect();
+        changed = true;
+    }
     if changed {
         body.blocks = blocks;
     }
     propagate_scalar_destinations(&mut body.blocks, &locals, &protected);
+}
+
+fn prune_decided_copy_paths(
+    blocks: &mut [IrBlock],
+    edges: &mut Vec<[Option<usize>; 2]>,
+    copies: &[Vec<Option<usize>>],
+    decisions: &[(usize, usize)],
+    protected: &HashSet<BlockId>,
+) -> Option<Vec<bool>> {
+    if decisions.is_empty() {
+        return None;
+    }
+    let before = reachable(edges, [0]);
+    let mut selected = edges.clone();
+    for &(index, edge) in decisions {
+        selected[index] = [selected[index][edge], None];
+    }
+    // Existing detached blocks retain their successors. Newly detached paths
+    // may disappear only when they contain proven copies and no proof anchors.
+    let retained =
+        reachable(&selected, std::iter::once(0).chain(before.iter().enumerate().filter_map(|(index, live)| (!live).then_some(index))));
+    for (index, block) in blocks.iter().enumerate() {
+        if !retained[index]
+            && (protected.contains(&block.id)
+                || block.runtime_error.is_some()
+                || matches!(block.terminator, IrTerminator::Return(_))
+                || copies[index].len() != block.instructions.len()
+                || copies[index].iter().any(Option::is_none))
+        {
+            return None;
+        }
+    }
+    for &(index, edge) in decisions {
+        let target = edges[index][edge].expect("known decision has a selected successor");
+        blocks[index].terminator = IrTerminator::Jump(blocks[target].id);
+    }
+    *edges = selected;
+    Some(retained)
 }
 
 // An adjacent copy of a single-use result can write directly to its final
@@ -303,6 +358,23 @@ impl Locals {
 
     fn index(&self, var: &IrVar) -> Option<usize> {
         self.indices.get(&var.id).copied()
+    }
+
+    fn fold_comparison(&self, instruction: &IrInstruction, values: &[Option<usize>]) -> Option<IrInstruction> {
+        let IrInstruction::Binary { dest, op, left: IrOperand::Var(left), right: IrOperand::Var(right) } = instruction else {
+            return None;
+        };
+        let value = match op {
+            BinaryOp::Eq | BinaryOp::Le | BinaryOp::Ge => true,
+            BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt => false,
+            _ => return None,
+        };
+        // A present class proves both operands are initialized scalars.
+        // Wide values must have owned storage or a validated witness extent.
+        let left_value = values[self.index(left)?]?;
+        let right_value = values[self.index(right)?]?;
+        (left.ty == right.ty && left_value == right_value && dest.ty == IrType::Bool)
+            .then(|| IrInstruction::Move { dest: dest.clone(), src: IrOperand::Const(IrConst::Bool(value)) })
     }
 
     fn reuse(&self, operand: &mut IrOperand, values: &[Option<usize>], destination: Option<usize>) {

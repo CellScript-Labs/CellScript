@@ -272,7 +272,7 @@ fn backedge_targets(edges: &[[Option<usize>; 2]]) -> HashSet<usize> {
     targets
 }
 
-fn reachable(edges: &[[Option<usize>; 2]], roots: impl IntoIterator<Item = usize>) -> Vec<bool> {
+pub(super) fn reachable(edges: &[[Option<usize>; 2]], roots: impl IntoIterator<Item = usize>) -> Vec<bool> {
     let mut reached = vec![false; edges.len()];
     let mut pending = roots.into_iter().collect::<Vec<_>>();
     while let Some(index) = pending.pop() {

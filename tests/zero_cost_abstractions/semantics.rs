@@ -3121,6 +3121,80 @@ fn constructor_dispatch_captures_mutable_selectors_at_each_decision() {
 }
 
 #[test]
+fn constructor_dispatch_folds_scalar_comparisons_until_a_join_changes_the_value() {
+    let value = (1u128 << 100) | 43;
+    for mutation in ["", "if changed { current = current ^ 1; }"] {
+        let mut inputs = [(false, false), (false, true), (true, false), (true, true)]
+            .into_iter()
+            .map(|(enabled, changed)| Input {
+                arguments: vec![
+                    Arg::Bool(enabled),
+                    Arg::Bool(changed),
+                    Arg::U128(value),
+                    Arg::U128(3),
+                    Arg::U128(if enabled { value + 3 } else { value }),
+                    Arg::U128(if enabled && (!changed || mutation.is_empty()) { value ^ 3 } else { value }),
+                ],
+                exit_code: 0,
+            })
+            .collect::<Vec<_>>();
+        inputs.push(Input {
+            arguments: vec![Arg::Bool(true), Arg::Bool(true), Arg::U128(u128::MAX), Arg::U128(1), Arg::U128(0), Arg::U128(0)],
+            exit_code: OVERFLOW,
+        });
+        let case = Case {
+            name: "compare_captured_scalar_at_join",
+            declarations: "private enum Plan { Read(u128), Skip(u128), }",
+            parameters: "witness enabled: bool, witness changed: bool, witness value: u128,
+                         witness step: u128, witness expected_first: u128, witness expected_second: u128",
+            helper: "",
+            inline: &format!(
+                "let first = if enabled {{ value + step }} else {{ value }};
+                 let mut current = value;
+                 {mutation}
+                 let second = if enabled && value <= current {{ value ^ step }} else {{ value }};
+                 require first == expected_first;
+                 require second == expected_second;"
+            ),
+            abstraction: &format!(
+                "let mut current = value;
+                 let plan = if enabled {{ Plan::Read(current) }} else {{ Plan::Skip(value) }};
+                 let first = match plan {{
+                     Plan::Read(original) => if original <= current {{ value + step }} else {{ original }},
+                     Plan::Skip(original) => original,
+                 }};
+                 {mutation}
+                 let second = match plan {{
+                     Plan::Read(original) => if original > current {{ original }} else {{ value ^ step }},
+                     Plan::Skip(original) => original,
+                 }};
+                 require first == expected_first;
+                 require second == expected_second;"
+            ),
+            inputs,
+        };
+        let standard = CompilerDiagnostics::default();
+        let fused = compile_case(&case, true, standard);
+        assert_eq!(enum_constructor_count(&fused), 0);
+        let record = fused.verified_lowering_record.as_ref().unwrap();
+        let entry = record.typed_semantics.entries.iter().find(|entry| entry.name == "verify").unwrap();
+        let comparisons = |name: &str| {
+            entry
+                .blocks
+                .iter()
+                .flat_map(|block| &block.operations)
+                .filter(|op| matches!(&op.detail, cellscript_artifact_checker::TypedSemanticOperationDetail::BinaryOperator { operator } if operator == name))
+                .count()
+        };
+        assert_eq!(comparisons("le"), 0, "the captured value agrees before the join");
+        assert_eq!(comparisons("gt"), usize::from(!mutation.is_empty()), "one predecessor changes the current value");
+        let optimized = observe(&fused, &case.inputs, case.name);
+        let direct = measure(&case, false, standard);
+        assert_eq!(optimized.exit_codes, direct.exit_codes);
+    }
+}
+
+#[test]
 fn constructor_dispatch_shares_stable_payloads_with_distinct_mutable_reads() {
     let wide = (1u128 << 100) | 42;
     let inputs = (0..8)
