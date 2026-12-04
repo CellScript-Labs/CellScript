@@ -200,7 +200,7 @@ impl IrGenerator<'_> {
         &mut self,
         collection_type: IrType,
         current: BlockId,
-        blocks: &mut Vec<IrBlock>,
+        blocks: &mut [IrBlock],
     ) -> LoweredExpr {
         let dest = self.new_var("vec_new_tmp", collection_type.clone());
         self.block_mut(blocks, current).instructions.push(IrInstruction::CollectionNew {
@@ -321,6 +321,22 @@ impl IrGenerator<'_> {
         IrOperand::Var(dest)
     }
 
+    pub(super) fn snapshot_binary_left(
+        &mut self,
+        operand: IrOperand,
+        right: &Expr,
+        active: BlockId,
+        blocks: &mut [IrBlock],
+    ) -> IrOperand {
+        // A mutable local operand names a slot. Read its current value before
+        // evaluating a right operand that may change the slot.
+        if matches!(&operand, IrOperand::Var(var) if self.mutable_local_ids.contains(&var.id)) && may_change_local(right) {
+            let snapshot = self.materialize_owned_operand("binary_left", operand, self.block_mut(blocks, active));
+            return IrOperand::Var(snapshot);
+        }
+        operand
+    }
+
     fn lower_binary_operands(
         &mut self,
         binary: &BinaryExpr,
@@ -328,7 +344,7 @@ impl IrGenerator<'_> {
         blocks: &mut Vec<IrBlock>,
         vars: &mut HashMap<String, IrVar>,
     ) -> Result<(IrOperand, IrOperand, BlockId), LoweredExpr> {
-        let (left, right, active) = if let Expr::Integer(left_value) = binary.left.as_ref() {
+        if let Expr::Integer(left_value) = binary.left.as_ref() {
             let right = self.lower_expr(&binary.right, current, blocks, vars);
             let Some(active) = right.current else {
                 return Err(right);
@@ -344,14 +360,15 @@ impl IrGenerator<'_> {
                         current: Some(active),
                     })
             };
-            (left, right, active)
+            Ok((left.operand, right.operand, active))
         } else {
             let left = self.lower_expr(&binary.left, current, blocks, vars);
             let Some(active) = left.current else {
                 return Err(left);
             };
+            let left = self.snapshot_binary_left(left.operand, &binary.right, active, blocks);
             let right = if let Expr::Integer(right_value) = binary.right.as_ref() {
-                let left_ty = self.operand_type(&left.operand);
+                let left_ty = self.operand_type(&left);
                 if matches!(binary.op, BinaryOp::Shl | BinaryOp::Shr) {
                     LoweredExpr { operand: IrOperand::Const(Self::default_integer_const(*right_value)), current: Some(active) }
                 } else {
@@ -368,8 +385,20 @@ impl IrGenerator<'_> {
             let Some(active) = right.current else {
                 return Err(right);
             };
-            (left, right, active)
-        };
-        Ok((left.operand, right.operand, active))
+            Ok((left, right.operand, active))
+        }
+    }
+}
+
+fn may_change_local(expr: &Expr) -> bool {
+    match expr {
+        Expr::Integer(_) | Expr::Bool(_) | Expr::String(_) | Expr::ByteString(_) | Expr::Identifier(_) => false,
+        Expr::Binary(value) => may_change_local(&value.left) || may_change_local(&value.right),
+        Expr::Unary(value) => may_change_local(&value.expr),
+        Expr::Cast(value) => may_change_local(&value.expr),
+        Expr::FieldAccess(value) => may_change_local(&value.expr),
+        Expr::Index(value) => may_change_local(&value.expr) || may_change_local(&value.index),
+        Expr::Array(values) | Expr::Tuple(values) => values.iter().any(may_change_local),
+        _ => true,
     }
 }

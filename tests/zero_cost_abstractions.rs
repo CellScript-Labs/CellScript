@@ -4,10 +4,13 @@
 #[allow(dead_code)]
 mod ckb_script_runner;
 
+#[path = "zero_cost_abstractions/semantics.rs"]
+mod semantics;
+
 use cellscript::runtime_errors::CellScriptRuntimeError;
 use cellscript::{
-    compile_with_executable_surface_policy, CompileOptions, CompilerDiagnostics, EntryWitnessArg as Arg, ExecutableSurfacePolicy,
-    OptimizationPass,
+    compile_with_executable_surface_policy, CompileOptions, CompileResult, CompilerDiagnostics, EntryWitnessArg as Arg,
+    ExecutableSurfacePolicy, OptimizationPass,
 };
 use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
 use serde::Serialize;
@@ -158,9 +161,10 @@ struct Measurement {
     success_cycles: Vec<u64>,
 }
 
-fn measure(case: &Case<'_>, abstracted: bool, diagnostics: CompilerDiagnostics) -> Measurement {
+fn compile_case(case: &Case<'_>, abstracted: bool, diagnostics: CompilerDiagnostics) -> CompileResult {
     let (helper, body) = if abstracted { (case.helper, case.abstraction) } else { ("", case.inline) };
-    let source = format!("module {}; {} {} action verify({}) {{ {} }}", case.name, case.declarations, helper, case.parameters, body);
+    let source =
+        format!("module {};\n{}\n{}\naction verify({}) {{ {} }}", case.name, case.declarations, helper, case.parameters, body);
     let result = compile_with_executable_surface_policy(
         &source,
         CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, diagnostics, ..Default::default() },
@@ -168,15 +172,24 @@ fn measure(case: &Case<'_>, abstracted: bool, diagnostics: CompilerDiagnostics) 
     )
     .unwrap_or_else(|error| panic!("{} abstracted={abstracted}: {error}", case.name));
     result.validate().unwrap();
+    result
+}
+
+fn measure(case: &Case<'_>, abstracted: bool, diagnostics: CompilerDiagnostics) -> Measurement {
+    let result = compile_case(case, abstracted, diagnostics);
+    observe(&result, &case.inputs, case.name)
+}
+
+fn observe(result: &CompileResult, inputs: &[Input], name: &str) -> Measurement {
     let elf = cellscript_artifact_checker::parse_elf(&result.artifact_bytes, 1_000_000).unwrap();
     let mut measurement =
         Measurement { elf_hash: result.artifact_hash, text_bytes: elf.text.size, exit_codes: Vec::new(), success_cycles: Vec::new() };
-    for input in &case.inputs {
+    for input in inputs {
         let payload = result.metadata.actions[0].entry_witness_args(&input.arguments).unwrap();
         let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
         fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
         let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
-        assert_eq!(execution.exit_code, input.exit_code, "{} {abstracted} {:?}", case.name, input.arguments);
+        assert_eq!(execution.exit_code, input.exit_code, "{name} {:?}", input.arguments);
         measurement.exit_codes.push(execution.exit_code);
         if input.exit_code == 0 {
             measurement.success_cycles.push(execution.cycles);

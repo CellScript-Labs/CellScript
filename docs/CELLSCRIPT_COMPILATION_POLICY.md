@@ -22,14 +22,16 @@ including resolved generic specializations. A helper can forward a `u64`, a
 single call site can also return one checked `u128` operation over its parameters.
 The caller evaluates every argument in source order before the rewrite. Both
 ordinary and inlined calls capture a by-value argument from a mutable local
-before evaluating later arguments. An inlined scalar result also keeps its
-value across subsequent assignments. A trapping argument still fails even if
-the helper discards its result.
+before evaluating later arguments. Binary expressions also capture a mutable
+left operand when the right operand may reassign it, including expressions
+nested inside arguments. An inlined scalar result keeps its value across
+subsequent assignments. A trapping argument still fails even if the helper
+discards its result.
 
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Shared
 wide arithmetic, calls across module boundaries, and value shapes outside the
 admitted set keep their call boundaries. The native artifact cache uses
-generation v238 with this lowering.
+generation v239 with this lowering.
 
 ### CKB-VM measurements
 
@@ -63,12 +65,29 @@ separate Cargo target directories.
 ```bash
 git worktree add --detach ../CellScript-abstraction-baseline a655859e7
 cp tests/zero_cost_abstractions.rs ../CellScript-abstraction-baseline/tests/
+cp -R tests/zero_cost_abstractions ../CellScript-abstraction-baseline/tests/
 (
     cd ../CellScript-abstraction-baseline
     CARGO_TARGET_DIR=target cargo test --locked -p cellscript --test zero_cost_abstractions \
         report_abstraction_measurements -- --exact --ignored --nocapture
 )
 CARGO_TARGET_DIR=target cargo test --locked -p cellscript --test zero_cost_abstractions -- --nocapture
+```
+
+### Semantic regression coverage
+
+The semantic matrix checks the following boundaries on independently validated
+ELFs executed in CKB-VM.
+
+| Boundary | Evidence |
+| --- | --- |
+| Checked `u128` operations | Addition, subtraction, multiplication, division and remainder are compared with Rust checked arithmetic and hand-written CellScript. Inputs reach both limbs and test overflow, underflow, division by zero, wrong expected values and discarded results. |
+| Value capture and control flow | `u64`, `u128` and fixed records cover reassignment between arguments. Nested arithmetic and comparison expressions capture their left operands. Multiple argument slots, short-circuit skips and both branches of a mixed-width specialized record are exercised. |
+| Inline admission and fallback | Checked lowering records verify removed private calls and retained public, package-visible, imported, borrowed, mutable-record, shared-arithmetic and multiblock calls. Context reads and source errors remain observable. |
+| Entry selection and pass controls | A Lock script executes with both the standard strategy and inlining disabled. The arithmetic and call-boundary cases also exercise dead-code elimination disabled and all optional passes disabled. |
+
+```bash
+cargo test --locked -p cellscript --test zero_cost_abstractions --test entry_selection
 ```
 
 ## Metadata inspection paths

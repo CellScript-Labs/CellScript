@@ -4,6 +4,7 @@ use cellscript::{
     EntryWitnessArg, CURRENT_EDITION,
 };
 use ckb_testtool::{
+    ckb_script::{ScriptError, TransactionScriptError},
     ckb_types::{bytes::Bytes, core::TransactionBuilder, packed, prelude::*},
     context::Context,
 };
@@ -45,7 +46,6 @@ fn assert_execution(result: &CompileResult, kind: &str, name: &str, expected: Op
         fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
     }
     if kind == "lock" {
-        assert_eq!(expected_exit, 0, "Lock entry-selection cases use a successful spend");
         let mut context = Context::new_with_deterministic_rng();
         let code = context.deploy_cell(Bytes::copy_from_slice(cellscript::strip_vm_abi_trailer(&result.artifact_bytes)));
         let lock = context.build_script(&code, Bytes::new()).unwrap();
@@ -59,7 +59,20 @@ fn assert_execution(result: &CompileResult, kind: &str, name: &str, expected: Op
                 .witnesses(fixture.witnesses.pack())
                 .build(),
         );
-        context.verify_tx(&transaction, 10_000_000).expect("selected Lock must execute as the input Lock Script");
+        let execution = context.verify_tx(&transaction, 10_000_000);
+        let exit_code = match execution {
+            Ok(_) => 0,
+            Err(error) => {
+                let Some(cause) = error.root_cause().downcast_ref::<TransactionScriptError>() else {
+                    panic!("expected selected Lock execution: {error}");
+                };
+                let ScriptError::ValidationFailure(_, code) = cause.script_error() else {
+                    panic!("expected selected Lock exit code: {error}");
+                };
+                i64::from(*code)
+            }
+        };
+        assert_eq!(exit_code, expected_exit, "selected Lock exit code");
         return;
     }
     let execution = ckb_script_runner::execute_cellscript_script(cellscript::strip_vm_abi_trailer(&result.artifact_bytes), &fixture);
@@ -180,6 +193,7 @@ lock selected(witness expected: u64) {
 
         expected == 42
 }
+
 lock later() {
 
         false
@@ -189,6 +203,43 @@ lock later() {
         "selected",
         Some(42),
     );
+}
+
+#[test]
+fn selected_lock_captures_values_in_inlined_and_ordinary_private_calls() {
+    let source = r#"
+module inline_lock;
+private fn first(a: u64, b: u64) -> u64 { let _ = b; return a; }
+action unrelated() { require false; }
+lock selected_lock(witness value: u64) {
+    let mut current = value;
+    let before = first(a: current, b: { current = 65; 0 });
+    require before == 42;
+    require current == 65;
+    true
+}
+"#;
+    let directory = tempfile::tempdir().unwrap();
+    let input = Utf8Path::from_path(directory.path()).unwrap().join("policy.cell");
+    std::fs::write(&input, source).unwrap();
+    for (diagnostics, retains_helper) in [
+        (cellscript::CompilerDiagnostics::default(), false),
+        (cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining), true),
+    ] {
+        let result =
+            compile_file_with_entry_lock(&input, CompileOptions { diagnostics, ..options("riscv64-elf") }, "selected_lock").unwrap();
+        assert_contract(&result, "lock", "selected_lock");
+        let entries = &result.verified_lowering_record.as_ref().unwrap().typed_semantics.entries;
+        assert_eq!(entries.iter().any(|entry| entry.name == "first"), retains_helper);
+        assert_execution(&result, "lock", "selected_lock", Some(42), 0);
+        assert_execution(
+            &result,
+            "lock",
+            "selected_lock",
+            Some(65),
+            cellscript::runtime_errors::CellScriptRuntimeError::AssertionFailed as i64,
+        );
+    }
 }
 
 #[test]

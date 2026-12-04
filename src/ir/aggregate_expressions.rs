@@ -251,6 +251,7 @@ impl IrGenerator<'_> {
         let Some(active) = left.current else {
             return left;
         };
+        let left = self.snapshot_binary_left(left.operand, &binary.right, active, blocks);
         let right = if matches!(binary.op, BinaryOp::Shl | BinaryOp::Shr) {
             self.lower_expr(&binary.right, active, blocks, vars)
         } else {
@@ -261,7 +262,7 @@ impl IrGenerator<'_> {
         };
         let dest = self.new_var("tmp", expected_ty);
         let block = self.block_mut(blocks, active);
-        block.instructions.push(IrInstruction::Binary { dest: dest.clone(), op: binary.op, left: left.operand, right: right.operand });
+        block.instructions.push(IrInstruction::Binary { dest: dest.clone(), op: binary.op, left, right: right.operand });
         LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) }
     }
 
