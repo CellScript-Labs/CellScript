@@ -49,6 +49,17 @@ pub use runtime::{
     MachineEdgeKindEvidence, MachineLayoutEvidence, MachineTerminatorEvidence,
 };
 
+#[derive(Debug)]
+pub(super) struct ArenaFrameLimit;
+
+impl std::fmt::Display for ArenaFrameLimit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("invocation-local arena frame capacity exceeded")
+    }
+}
+
+impl std::error::Error for ArenaFrameLimit {}
+
 const CKB_LOAD_HEADER_SYSCALL_NUMBER: u64 = ckb_abi::syscall::LOAD_HEADER;
 const CKB_LOAD_HEADER_BY_FIELD_SYSCALL_NUMBER: u64 = ckb_abi::syscall::LOAD_HEADER_BY_FIELD;
 const CKB_LOAD_INPUT_BY_FIELD_SYSCALL_NUMBER: u64 = ckb_abi::syscall::LOAD_INPUT_BY_FIELD;

@@ -2697,6 +2697,7 @@ pub(crate) fn generate_optimized(
     resolver: Option<(&ModuleResolver, &str)>,
     source: &IrModule,
     diagnostics: crate::CompilerDiagnostics,
+    inline_owned_arenas: bool,
 ) -> Result<(IrModule, Vec<String>)> {
     let helpers = if diagnostics.enabled(crate::OptimizationPass::ExactCellEquality)
         || diagnostics.enabled(crate::OptimizationPass::SourceByteEquality)
@@ -2705,9 +2706,9 @@ pub(crate) fn generate_optimized(
         // their specialized runtime operations when replay erases the frame.
         let mut planning = source.clone();
         optimize_runtime_operations(&mut planning, diagnostics);
-        helper_inlining::InlineHelpers::collect(&planning)
+        helper_inlining::InlineHelpers::collect(&planning, inline_owned_arenas)
     } else {
-        helper_inlining::InlineHelpers::collect(source)
+        helper_inlining::InlineHelpers::collect(source, inline_owned_arenas)
     };
     let mut ir = match resolver {
         Some((resolver, module_name)) => {

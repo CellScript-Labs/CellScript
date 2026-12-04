@@ -99,7 +99,8 @@ impl CodeGenerator {
                 let offset = *next;
                 *next += extent(op) + 128;
                 if *next > MAX_ARENA_FRAME_BYTES {
-                    return Err(CompileError::without_span("allocated owners exceed the 1 MiB invocation frame bound"));
+                    return Err(CompileError::without_span("allocated owners exceed the 1 MiB invocation frame bound")
+                        .with_source(ArenaFrameLimit));
                 }
                 offset
             };
@@ -133,7 +134,8 @@ impl CodeGenerator {
             self.allocated_borrow_scratch = Some(*next);
             *next += 128;
             if *next > MAX_ARENA_FRAME_BYTES {
-                return Err(CompileError::without_span("allocated helper scratch exceeds the 1 MiB invocation frame bound"));
+                return Err(CompileError::without_span("allocated helper scratch exceeds the 1 MiB invocation frame bound")
+                    .with_source(ArenaFrameLimit));
             }
         }
         Ok(())

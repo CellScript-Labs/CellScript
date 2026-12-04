@@ -1071,6 +1071,40 @@ fn large_collection_frames_reuse_retired_storage_and_preserve_live_owners() {
 }
 
 #[test]
+fn owned_collection_inlining_respects_the_live_frame_bound() {
+    use std::fmt::Write;
+
+    let declaration = "module arena_call_fit; collections Work {
+        limits { bytes: 65536, allocations: 2 }, values: Vec<u64> { items: 2 }, }
+        fn observed(seed: u64) -> u64 {
+            let mut work = Work::new(); work.values.push(seed);
+            let count = work.values.len(); work.drop(); return count;
+        }
+        action inspect(witness seed: u64) -> u64 {";
+    for keep_live in [false, true] {
+        let mut source = declaration.to_owned();
+        for index in 0..15 {
+            write!(source, "let owner{index} = Work::new();").unwrap();
+            if !keep_live {
+                write!(source, "owner{index}.drop();").unwrap();
+            }
+        }
+        source.push_str("require observed(seed) == 1;");
+        if keep_live {
+            for index in 0..15 {
+                write!(source, "require owner{index}.values.is_empty(); owner{index}.drop();").unwrap();
+            }
+        }
+        source.push_str("return 0; }");
+        let artifact = compile_checked(&source, cellscript::CompilerDiagnostics::default());
+        let typed = &artifact.verified_lowering_record.as_ref().unwrap().typed_semantics;
+        assert_eq!(typed.entries.iter().any(|entry| entry.name == "observed"), keep_live);
+        let execution = execute_compiled(&artifact, &[cellscript::EntryWitnessArg::U64(91)]);
+        assert_eq!(execution.exit_code, 0, "keep_live={keep_live}");
+    }
+}
+
+#[test]
 fn allocated_read_only_helpers_retain_caller_arena_and_copy_results() {
     let source = format!(
         "{DECLARATION}\n{}",

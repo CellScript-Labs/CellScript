@@ -174,7 +174,7 @@ enum CallInlining {
 }
 
 impl InlineHelpers {
-    pub(super) fn collect(source: &IrModule) -> Self {
+    pub(super) fn collect(source: &IrModule, inline_owned_arenas: bool) -> Self {
         let records = source
             .items
             .iter()
@@ -256,7 +256,7 @@ impl InlineHelpers {
                 1 => usize::MAX,
                 sites => MAX_DUPLICATED_STEPS / sites,
             };
-            if let Some(plan) = plans.plan(functions[name], &values, &allocated_owners, limit) {
+            if let Some(plan) = plans.plan(functions[name], &values, &allocated_owners, limit, inline_owned_arenas) {
                 plans.0.insert(name.to_string(), Arc::new(plan));
             }
             for caller in callers.remove(name).into_iter().flatten() {
@@ -308,6 +308,7 @@ impl InlineHelpers {
         records: &HashSet<&str>,
         allocated_owners: &HashSet<&str>,
         limit: usize,
+        inline_owned_arenas: bool,
     ) -> Option<InlineHelper> {
         let result = function.return_type.clone().unwrap_or(IrType::Unit);
         if !function.body.enforced_claims.is_empty()
@@ -328,11 +329,18 @@ impl InlineHelpers {
         {
             return None;
         }
+        let owns_arena = function.body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| {
+            matches!(instruction, IrInstruction::AllocatedValue(op) if op.operation == allocated::AllocatedOperation::New)
+        });
+        if owns_arena && !inline_owned_arenas {
+            return None;
+        }
         let parameters = function.params.iter().map(|param| param.ty.clone()).collect();
         let block = match function.body.blocks.as_slice() {
-            [block] if function.params.iter().all(|param| !param.is_mut) => block,
+            [block] if !owns_arena && function.params.iter().all(|param| !param.is_mut) => block,
             _ => {
-                let (control_flow, cost) = InlineControlFlow::plan(function, records, allocated_owners, &result, self, limit)?;
+                let types = control_flow::InlineTypes { records, allocated_owners, owns_arena };
+                let (control_flow, cost) = InlineControlFlow::plan(function, types, &result, self, limit)?;
                 return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(Box::new(control_flow)), cost });
             }
         };
@@ -340,7 +348,7 @@ impl InlineHelpers {
         if block.runtime_error.is_some() || returned.as_ref().map_or(IrType::Unit, IrOperand::ty) != result {
             return None;
         }
-        let borrows = InlineBorrows::plan(function, std::slice::from_ref(block), allocated_owners)?;
+        let borrows = InlineBorrows::plan(function, std::slice::from_ref(block), allocated_owners, None)?;
         if borrows.is_empty()
             && let Some((body, cost)) = self.plan_forward(block, returned.as_ref(), &function.params, records, limit)
         {

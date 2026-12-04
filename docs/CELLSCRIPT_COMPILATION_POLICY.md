@@ -82,6 +82,10 @@ backend can reuse a slot for the same collection contract after the previous
 owner is dropped on every incoming path. The checker verifies this retirement
 against the shared machine offsets and clears stale pointer provenance when
 the next owner initializes the slot.
+Eligible helpers can also bring construction, mutation, reads and retirement of
+a private collection into the caller. If the resulting arenas still do not fit
+the frame bound, code generation retries with private arena helpers in their
+own frames. The emitted metadata describes the successful layout.
 Typed transaction views retain their source and index when their helpers are
 inlined. A bounded witness parameter carries the caller's source and index
 through an ordinary call or return in one machine word. A read after a branch
@@ -94,7 +98,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
 or duplicated bodies beyond the expansion budget. The native artifact cache
-uses generation v259 with this lowering.
+uses generation v260 with this lowering.
 
 ### CKB-VM measurements
 
@@ -177,6 +181,8 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Early return and fallthrough across consecutive collection loans | 9,640 | 7,167, 11,890, and 12,744 |
 | Empty collection loan followed by a write in the caller | 3,852 | 5,618 |
 | Checked `u128` accumulation over an allocated vector with two and zero items | 8,352 | 13,442 and 6,404 |
+| Private vector construction, indexed read and retirement in a helper | 4,532 | 6,592 |
+| Private vector indexed read through a lexical loan before retirement | 4,548 | 6,603 |
 | Branch and argument evaluation through nested helpers without results | 1,460 | 4,318 and 4,275 |
 | 24 call sites forwarding to a discarded runtime witness count | 1,432 | 29,167 |
 | 24 shared calls to a resultless division check after wrapper removal | 1,496 | 5,379 |

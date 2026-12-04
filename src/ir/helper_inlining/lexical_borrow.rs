@@ -13,8 +13,13 @@ pub(super) struct InlineBorrows {
 
 struct BorrowPlan {
     region: IrBorrowRegion,
-    parameter: usize,
+    owner: BorrowOwner,
     reachable: HashSet<BlockId>,
+}
+
+enum BorrowOwner {
+    Parameter(usize),
+    Local(usize),
 }
 
 #[derive(Default)]
@@ -24,7 +29,12 @@ struct BorrowEvents {
 }
 
 impl InlineBorrows {
-    pub(super) fn plan(function: &IrFunction, blocks: &[IrBlock], allocated_owners: &HashSet<&str>) -> Option<Self> {
+    pub(super) fn plan(
+        function: &IrFunction,
+        blocks: &[IrBlock],
+        allocated_owners: &HashSet<&str>,
+        owned_locals: Option<&BTreeMap<usize, IrVar>>,
+    ) -> Option<Self> {
         let mut borrows = Self::default();
         if function.body.borrow_regions.is_empty() {
             return Some(borrows);
@@ -40,7 +50,16 @@ impl InlineBorrows {
             }
             let parameter = function.params.iter().position(|param| {
                 param.binding.id == region.view_binding.id && param.binding.name == region.root && param.ty == region.view_binding.ty
-            })?;
+            });
+            let owner = if let Some(parameter) = parameter {
+                BorrowOwner::Parameter(parameter)
+            } else {
+                let local = owned_locals?.get(&region.view_binding.id)?;
+                if local.name != region.root || !matches!(&local.ty, IrType::Named(name) if name == &region.root_type) {
+                    return None;
+                }
+                BorrowOwner::Local(local.id)
+            };
             let end = match (region.end_block, region.end_instruction) {
                 (None, None) => None,
                 (Some(block), Some(position)) => {
@@ -55,7 +74,7 @@ impl InlineBorrows {
             };
             let (reachable, returns_before_end) = region_paths(region.start_block, end.map(|end| end.0), &blocks)?;
             let index = borrows.regions.len();
-            borrows.regions.push(BorrowPlan { region: region.clone(), parameter, reachable });
+            borrows.regions.push(BorrowPlan { region: region.clone(), owner, reachable });
             borrows.events.entry((region.start_block, region.start_instruction)).or_default().starts.push(index);
             if let Some(end) = end.filter(|_| !returns_before_end) {
                 borrows.events.entry(end).or_default().ends.push(index);
@@ -120,13 +139,24 @@ pub(super) struct BorrowReplay {
 }
 
 impl BorrowReplay {
-    pub(super) fn new(plan: &InlineBorrows, arguments: &[IrOperand], generator: &mut IrGenerator<'_>) -> Self {
+    pub(super) fn new(
+        plan: &InlineBorrows,
+        arguments: &[IrOperand],
+        locals: Option<&HashMap<usize, IrVar>>,
+        generator: &mut IrGenerator<'_>,
+    ) -> Self {
         let first_region = generator.borrow_regions.len();
         let operands = plan
             .regions
             .iter()
             .map(|planned| {
-                let IrOperand::Var(owner) = &arguments[planned.parameter] else { unreachable!("borrow has an owner local") };
+                let owner = match planned.owner {
+                    BorrowOwner::Parameter(parameter) => {
+                        let IrOperand::Var(owner) = &arguments[parameter] else { unreachable!("borrow has an owner local") };
+                        owner
+                    }
+                    BorrowOwner::Local(local) => &locals.expect("private arena replay has mapped owner locals")[&local],
+                };
                 let binding = format!("inline_borrow#{}", generator.borrow_regions.len());
                 let view = IrVar { id: owner.id, name: binding.clone(), ty: planned.region.view_binding.ty.clone() };
                 let mut region = planned.region.clone();

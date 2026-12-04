@@ -4,6 +4,29 @@ use super::replay::ReplayProgress;
 use super::*;
 use lexical_borrow::BorrowReplay;
 
+pub(super) struct InlineTypes<'a> {
+    pub(super) records: &'a HashSet<&'a str>,
+    pub(super) allocated_owners: &'a HashSet<&'a str>,
+    pub(super) owns_arena: bool,
+}
+
+impl InlineTypes<'_> {
+    fn private_owner_type(&self, ty: &IrType) -> bool {
+        self.owns_arena && matches!(ty, IrType::Named(name) if self.allocated_owners.contains(name.as_str()))
+    }
+
+    fn allows_private_arena_instruction(&self, instruction: &IrInstruction) -> bool {
+        match instruction {
+            IrInstruction::AllocatedValue(op) if op.operation == allocated::AllocatedOperation::New => {
+                op.dest.as_ref().is_some_and(|dest| self.private_owner_type(&dest.ty))
+            }
+            IrInstruction::AllocatedValue(op) => op.owner.as_ref().is_some_and(|owner| self.private_owner_type(&owner.ty())),
+            IrInstruction::Unary { op: UnaryOp::Ref, operand, .. } => self.private_owner_type(&operand.ty()),
+            _ => false,
+        }
+    }
+}
+
 pub(super) struct InlineControlFlow {
     blocks: Vec<IrBlock>,
     parameters: Vec<IrParam>,
@@ -20,13 +43,13 @@ pub(super) struct InlineControlFlow {
 impl InlineControlFlow {
     pub(super) fn plan(
         function: &IrFunction,
-        records: &HashSet<&str>,
-        allocated_owners: &HashSet<&str>,
+        types: InlineTypes<'_>,
         result: &IrType,
         helpers: &InlineHelpers,
         limit: usize,
     ) -> Option<(Self, InlineCost)> {
         let body = &function.body;
+        let records = types.records;
 
         let entry = body.blocks.first()?.id;
         let reachable = effective_reachable_blocks(body);
@@ -44,7 +67,10 @@ impl InlineControlFlow {
         let mut reenters = false;
         let visit = |var: &IrVar, locals: &mut BTreeMap<usize, IrVar>| {
             let parameter = parameters.iter().any(|param| param.binding.id == var.id);
-            if !replay_type(&var.ty, records) && !(parameter && matches!(&var.ty, IrType::Ref(_))) {
+            let allowed = replay_type(&var.ty, records)
+                || types.private_owner_type(&var.ty)
+                || matches!(&var.ty, IrType::Ref(inner) if parameter || types.private_owner_type(inner));
+            if !allowed {
                 return Err(());
             }
             if !parameter {
@@ -55,7 +81,7 @@ impl InlineControlFlow {
         for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
             cost.add_steps(block.instructions.len() + 1, limit)?;
             for (index, instruction) in block.instructions.iter().enumerate() {
-                if !reference_uses_are_read_only(instruction) {
+                if !reference_uses_are_read_only(instruction) && !types.allows_private_arena_instruction(instruction) {
                     return None;
                 }
                 if let IrInstruction::Call { func: IrCallTarget::Runtime(helper), args, .. } = instruction
@@ -65,6 +91,7 @@ impl InlineControlFlow {
                 }
                 let dest = match instruction {
                     IrInstruction::Call { dest, func: IrCallTarget::Runtime(_) | IrCallTarget::Function(_), .. } => dest.as_ref(),
+                    IrInstruction::AllocatedValue(op) => op.dest.as_ref(),
                     _ => Some(value_destination(instruction)?),
                 };
                 if let IrInstruction::Call { func: IrCallTarget::Function(target), args, .. } = instruction
@@ -129,7 +156,8 @@ impl InlineControlFlow {
             blocks.push(block);
         }
         cost.add_steps(cast_sources.len(), limit)?;
-        let borrows = InlineBorrows::plan(function, &blocks, allocated_owners)?;
+        let owned_locals = types.owns_arena.then_some(&locals);
+        let borrows = InlineBorrows::plan(function, &blocks, types.allocated_owners, owned_locals)?;
         (returns > 0).then_some((
             Self {
                 blocks,
@@ -153,7 +181,7 @@ fn value_destination(instruction: &IrInstruction) -> Option<&IrVar> {
         IrInstruction::LoadConst { dest, .. }
         | IrInstruction::Move { dest, .. }
         | IrInstruction::Binary { dest, .. }
-        | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not | UnaryOp::Deref, .. }
+        | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not | UnaryOp::Deref | UnaryOp::Ref, .. }
         | IrInstruction::FieldAccess { dest, .. }
         | IrInstruction::Tuple { dest, .. }
         | IrInstruction::EnumConstruct { dest, .. }
@@ -190,9 +218,9 @@ impl ControlFlowReplay {
         blocks: &mut Vec<IrBlock>,
     ) -> Self {
         let InlineBody::ControlFlow(plan) = &invocation.plan.body else { unreachable!("CFG replay owns a control-flow plan") };
-        let borrows = BorrowReplay::new(&plan.borrows, &invocation.arguments, generator);
         let mut locals =
             plan.locals.iter().map(|(id, var)| (*id, generator.new_var(&var.name, var.ty.clone()))).collect::<HashMap<_, _>>();
+        let borrows = BorrowReplay::new(&plan.borrows, &invocation.arguments, Some(&locals), generator);
         let mut parameters = HashMap::new();
         for (index, (param, argument)) in plan.parameters.iter().zip(invocation.arguments).enumerate() {
             let id = param.binding.id;

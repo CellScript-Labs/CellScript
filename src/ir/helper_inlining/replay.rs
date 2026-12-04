@@ -119,7 +119,7 @@ impl IrGenerator<'_> {
                 InlineBody::Value { steps, borrows, .. } => {
                     return OpenReplay::Frame(ReplayFrame::Value(ValueReplay {
                         results: Vec::with_capacity(steps.len()),
-                        borrow_replay: BorrowReplay::new(borrows, &invocation.arguments, self),
+                        borrow_replay: BorrowReplay::new(borrows, &invocation.arguments, None, self),
                         plan: invocation.plan,
                         arguments: invocation.arguments,
                         next_step: 0,

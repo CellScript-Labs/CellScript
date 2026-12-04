@@ -442,6 +442,50 @@ fn empty_inlined_collection_loan_does_not_protect_the_next_operation() {
 }
 
 #[test]
+fn private_collection_arena_helpers_match_direct_storage() {
+    let case = Case {
+        name: "private_collection_arena",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 }, }",
+        parameters: "witness value: u64, witness index: u64, witness expected: u64",
+        helper: "private fn observed(value: u64, index: u64) -> u64 {
+                     let mut work = Work::new(); work.values.push(value);
+                     let result = work.values[index]; work.drop(); return result;
+                 }",
+        inline: "let mut work = Work::new(); work.values.push(value);
+                 let result = work.values[index]; work.drop(); require result == expected;",
+        abstraction: "require observed(value, index) == expected;",
+        inputs: [
+            (7, 0, 7, 0),
+            (91, 0, 91, 0),
+            (7, 0, 8, ASSERTION),
+            (7, 1, 7, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+        ]
+        .into_iter()
+        .map(|(value, index, expected, exit_code)| Input {
+            arguments: vec![Arg::U64(value), Arg::U64(index), Arg::U64(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "observed", 0, 1, true);
+
+    let borrowed = Case {
+        name: "private_collection_arena_with_loan",
+        helper: "private fn observed(value: u64, index: u64) -> u64 {
+                     let mut work = Work::new(); work.values.push(value);
+                     let mut result: u64 = 0;
+                     borrow work as view { result = view.values[index]; }
+                     work.drop(); return result;
+                 }",
+        inline: "let mut work = Work::new(); work.values.push(value);
+                 let mut result: u64 = 0; borrow work as view { result = view.values[index]; }
+                 work.drop(); require result == expected;",
+        ..case
+    };
+    check_pair(&borrowed, "observed", 0, 1, true);
+}
+
+#[test]
 fn collection_iteration_helpers_match_direct_iteration() {
     let case = Case {
         name: "collection_read_iteration",

@@ -43,6 +43,17 @@ pub(super) fn prepare_compile_ir(
     entry_scope: Option<&CompileEntryScope>,
     trusted: &[package::CkbTrustedExternalVerifierConfig],
 ) -> Result<PreparedIr> {
+    prepare_compile_ir_with_arena_inlining(ast, options, resolver, entry_scope, trusted, true)
+}
+
+fn prepare_compile_ir_with_arena_inlining(
+    ast: &ast::Module,
+    options: &CompileOptions,
+    resolver: Option<(&ModuleResolver, &str)>,
+    entry_scope: Option<&CompileEntryScope>,
+    trusted: &[package::CkbTrustedExternalVerifierConfig],
+    inline_owned_arenas: bool,
+) -> Result<PreparedIr> {
     // 2.5. Primitive compat/strict mode: reject v0.14 protocol verbs in strict mode
     if options.is_primitive_strict_015() {
         check_primitive_strict_015(ast)?;
@@ -88,7 +99,8 @@ pub(super) fn prepare_compile_ir(
     // 4. Generate IR
     let mut inline_declarations = None;
     let ir = if options.diagnostics.enabled(OptimizationPass::Inlining) && options.diagnostics.enabled(OptimizationPass::DeadCode) {
-        let (optimized, erased) = ir::generate_optimized(lowering_ast, resolver, &source_ir, options.diagnostics)?;
+        let (optimized, erased) =
+            ir::generate_optimized(lowering_ast, resolver, &source_ir, options.diagnostics, inline_owned_arenas)?;
         let exported = erased
             .into_iter()
             .filter(|name| {
@@ -146,35 +158,45 @@ pub(super) fn compile_ast_with_build(
     target_profile.ensure_compile_supported()?;
     let artifact_format = ArtifactFormat::from_target(resolve_target(options, build))?;
     let trusted = ckb_deploy.map_or(&[][..], |ckb| ckb.trusted_external_verifiers.as_slice());
-    let prepared = prepare_compile_ir(ast, options, resolver, entry_scope, trusted)?;
+    let codegen_options = codegen::CodegenOptions { diagnostics: options.diagnostics, debug: options.debug, target_profile };
+    let mut inline_owned_arenas =
+        options.diagnostics.enabled(OptimizationPass::Inlining) && options.diagnostics.enabled(OptimizationPass::DeadCode);
+    let (prepared, mut metadata, generated) = loop {
+        let prepared = prepare_compile_ir_with_arena_inlining(ast, options, resolver, entry_scope, trusted, inline_owned_arenas)?;
+        let ir = &prepared.ir;
+        let mut metadata = prepared.metadata(ast, resolver.map(|(resolver, _)| resolver), artifact_format, target_profile, options)?;
+        apply_trusted_external_verifiers(&mut metadata, ir, trusted)?;
+        if let Some(ckb) = ckb_deploy {
+            zk_package::validate(ir, ckb)?;
+        }
+        bind_typed_semantics(&mut metadata, ir, ast, resolver.map(|(resolver, _)| resolver), options.source_contracts)?;
+        let target_policy_violations = target_profile_artifact_policy_violations(&metadata, target_profile);
+        if !target_policy_violations.is_empty() {
+            return Err(CompileError::without_span(format!(
+                "target profile policy failed for '{}':\n  - {}",
+                target_profile.name(),
+                target_policy_violations.join("\n  - ")
+            )));
+        }
+        validate_executable_surface(&metadata, executable_surface_policy)?;
+
+        match codegen::generate_with_evidence(ir, &codegen_options, artifact_format) {
+            Ok(generated) => break (prepared, metadata, generated),
+            Err(error)
+                if inline_owned_arenas
+                    && std::error::Error::source(&error).is_some_and(|cause| cause.is::<codegen::ArenaFrameLimit>()) =>
+            {
+                // Try the separate invocation frames while retaining the
+                // other optimizations and rebuilding their bound metadata.
+                inline_owned_arenas = false;
+            }
+            Err(error) => {
+                return Err(if error.code.is_some() { error } else { error.with_code(crate::error::DiagnosticCode::E2000) });
+            }
+        }
+    };
     let lowering_ast = prepared.optimized_ast.as_ref().unwrap_or(ast);
     let ir = &prepared.ir;
-
-    let mut metadata = prepared.metadata(ast, resolver.map(|(resolver, _)| resolver), artifact_format, target_profile, options)?;
-    apply_trusted_external_verifiers(&mut metadata, ir, trusted)?;
-    if let Some(ckb) = ckb_deploy {
-        zk_package::validate(ir, ckb)?;
-    }
-    bind_typed_semantics(&mut metadata, ir, ast, resolver.map(|(resolver, _)| resolver), options.source_contracts)?;
-    let target_policy_violations = target_profile_artifact_policy_violations(&metadata, target_profile);
-    if !target_policy_violations.is_empty() {
-        return Err(CompileError::without_span(format!(
-            "target profile policy failed for '{}':\n  - {}",
-            target_profile.name(),
-            target_policy_violations.join("\n  - ")
-        )));
-    }
-    validate_executable_surface(&metadata, executable_surface_policy)?;
-
-    // 5. Code generation
-    let codegen_options = codegen::CodegenOptions { diagnostics: options.diagnostics, debug: options.debug, target_profile };
-    let generated = codegen::generate_with_evidence(ir, &codegen_options, artifact_format).map_err(|error| {
-        if error.code.is_some() {
-            error
-        } else {
-            error.with_code(crate::error::DiagnosticCode::E2000)
-        }
-    })?;
     let mut artifact_bytes = generated.bytes;
     if artifact_bytes.is_empty() {
         return Err(CompileError::new("backend produced an empty artifact", error::Span::default())
