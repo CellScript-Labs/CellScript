@@ -66,7 +66,10 @@ snapshot when evaluating a later choice writes its source. A later choice may
 keep an ordinary call that takes fixed values by value or through shared
 references. The call still runs once on the selected path, and a wide return
 can feed a payload from caller-owned storage. Fusion can run inside a lexical
-borrow when the start, end, and view binding of the borrow stay intact.
+borrow while preserving its original boundaries. When a choice contains a
+complete borrow region, each copy of that choice preserves the borrow's start
+and end around the same operations. The compiler then compacts the surviving
+local slots.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -176,7 +179,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v280 with
+incoming status check. The native artifact cache uses generation v281 with
 this lowering.
 
 ### CKB-VM measurements
@@ -343,6 +346,14 @@ Passing a shared reference to a fixed record in the later call takes
 64,145 cycles and uses 73,584 `.text` bytes after fusion. Explicit scalar
 branches take 65,349 cycles and use 76,956 `.text` bytes. The original tagged
 form took 245,369 cycles and used 230,400 `.text` bytes.
+
+In a six-site case, a later choice creates a lexical collection borrow.
+When the borrow starts and ends in one block, the tagged form takes 24,814
+cycles and uses 28,816 `.text` bytes, compared with 26,232 cycles and 32,580
+bytes for explicit scalar branches. With a short-circuit condition spanning
+the borrow across blocks, the tagged form takes 24,268 cycles and uses
+27,072 `.text` bytes, compared with 25,624 cycles and 30,728 bytes. The
+original tagged forms took 70,489 and 70,131 cycles respectively.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

@@ -7,7 +7,9 @@ use super::{scalar, targets, Analysis, ConstructorPath, ConstructorTrace, Discar
 use crate::ast::{ParamSource, UnaryOp};
 use crate::ir::aggregate_storage::{fixed_aggregate_value, fixed_nominal_layouts, FixedNominalLayouts};
 use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
-use crate::ir::{BlockId, IrBlock, IrBody, IrCallTarget, IrInstruction, IrItem, IrModule, IrOperand, IrTerminator, IrType, IrVar};
+use crate::ir::{
+    BlockId, IrBlock, IrBody, IrBorrowRegion, IrCallTarget, IrInstruction, IrItem, IrModule, IrOperand, IrTerminator, IrType, IrVar,
+};
 
 // Each remaining choice can multiply the number of paths. Limit additional
 // scalar instructions and terminators before copying a region.
@@ -115,11 +117,12 @@ pub(super) struct ProductRewrite<'a> {
     steps: usize,
     pub(super) branches: HashMap<BlockId, IrBlock>,
     pub(super) insertions: HashMap<BlockId, Vec<BlockId>>,
+    pub(super) borrows: HashMap<usize, Vec<IrBorrowRegion>>,
 }
 
 impl<'a> ProductRewrite<'a> {
     pub(super) fn new(ids: &'a mut FreshIds) -> Self {
-        Self { ids, steps: 0, branches: HashMap::new(), insertions: HashMap::new() }
+        Self { ids, steps: 0, branches: HashMap::new(), insertions: HashMap::new(), borrows: HashMap::new() }
     }
 
     fn extend<'b>(&mut self, inputs: Vec<PartialPath<'b>>, choice: Choice<'b>) -> Option<Vec<PartialPath<'b>>> {
@@ -154,6 +157,16 @@ impl<'a> ProductRewrite<'a> {
                     id
                 };
                 ids.insert(template, id);
+            }
+            for &(key, loan) in &choice.borrows {
+                let mut relocated = loan.clone();
+                let prefix = |id| if id == choice.root { path.prefix.len() } else { 0 };
+                relocated.start_block = *ids.get(&loan.start_block)?;
+                relocated.start_instruction = loan.start_instruction.checked_add(prefix(loan.start_block))?;
+                let end = loan.end_block?;
+                relocated.end_block = Some(*ids.get(&end)?);
+                relocated.end_instruction = Some(loan.end_instruction?.checked_add(prefix(end))?);
+                self.borrows.entry(key).or_default().push(relocated);
             }
             for child in &choice.paths {
                 let mut values = path.values.clone();
@@ -195,51 +208,91 @@ struct Choice<'a> {
     blocks: Vec<&'a IrBlock>,
     paths: Vec<ConstructorPath<'a>>,
     writes: HashSet<usize>,
+    borrows: Vec<(usize, &'a IrBorrowRegion)>,
 }
 
 impl<'a> Choice<'a> {
-    fn trace(field: usize, analysis: &Analysis<'a>, paths: Vec<ConstructorPath<'a>>) -> Option<Self> {
+    fn trace(field: usize, previous: &IrVar, analysis: &Analysis<'a>, paths: Vec<ConstructorPath<'a>>) -> Option<Self> {
         if !(2..=MAX_DUPLICATED_STEPS).contains(&paths.len()) {
             return None;
         }
-        let mut frontier = paths.iter().map(|path| path.exit).collect::<Vec<_>>();
-        let mut visited = frontier.iter().copied().collect::<HashSet<_>>();
+        let mut pending = paths.iter().map(|path| path.exit).collect::<Vec<_>>();
+        let mut visited = pending.iter().copied().collect::<HashSet<_>>();
         let mut blocks = Vec::new();
-        // Fold siblings into their common predecessor. A closed tree ends
-        // with one root and has exactly the traced constructors as leaves.
-        while frontier.len() > 1 {
-            if blocks.len() == MAX_DUPLICATED_STEPS {
+        let mut root = None;
+        // Find the entry from the previous field's constructor edges. This
+        // also admits joins inside the later choice, such as a short-circuit
+        // test before its final branch.
+        while let Some(child) = pending.pop() {
+            let predecessors = analysis.predecessors(child);
+            if predecessors.is_empty() {
                 return None;
             }
-            let (parent, successors) = frontier.iter().find_map(|child| {
-                let [parent] = analysis.predecessors(*child) else { return None };
+            for parent in predecessors {
                 let block = *analysis.blocks.get(parent)?;
-                if visited.contains(parent) || analysis.protected.contains(parent) || block.runtime_error.is_some() {
-                    return None;
+                if matches!(block.instructions.last(), Some(IrInstruction::Move { dest, .. }) if dest.id == previous.id) {
+                    if root.replace(child).is_some_and(|other| other != child) {
+                        return None;
+                    }
+                } else if visited.insert(*parent) {
+                    if blocks.len() == MAX_DUPLICATED_STEPS || analysis.protected.contains(parent) || block.runtime_error.is_some() {
+                        return None;
+                    }
+                    blocks.push(block);
+                    pending.push(*parent);
                 }
-                let successors = targets(&block.terminator);
-                successors
-                    .into_iter()
-                    .flatten()
-                    .all(|target| frontier.contains(&target) && analysis.predecessors(target) == [*parent])
-                    .then_some((block, successors))
-            })?;
-            frontier.retain(|id| !successors.contains(&Some(*id)));
-            frontier.push(parent.id);
-            visited.insert(parent.id);
-            blocks.push(parent);
+            }
+        }
+        let root = root?;
+        let internal = blocks.iter().map(|block| block.id).collect::<HashSet<_>>();
+        if !internal.contains(&root) || !all_paths_end_at_constructors(&blocks, &paths) {
+            return None;
+        }
+        let mut borrows = Vec::new();
+        for (key, loan) in analysis.borrow_regions.iter().enumerate() {
+            let starts_inside = internal.contains(&loan.start_block);
+            let ends_inside = loan.end_block.is_some_and(|block| internal.contains(&block));
+            if starts_inside != ends_inside {
+                return None;
+            }
+            if starts_inside {
+                borrows.push((key, loan));
+            }
         }
         let writes = local_writes(
             blocks.iter().flat_map(|block| &block.instructions).chain(paths.iter().flat_map(|path| &path.prefix)),
             analysis.calls,
         )?;
-        Some(Self { field, root: *frontier.first()?, blocks, paths, writes })
+        Some(Self { field, root, blocks, paths, writes, borrows })
     }
 
     fn steps(&self) -> usize {
         self.blocks.iter().map(|block| block.instructions.len() + 1).sum::<usize>()
             + self.paths.iter().map(|path| path.prefix.len() + 1).sum::<usize>()
+            + self.borrows.len() * 2
     }
+}
+
+fn all_paths_end_at_constructors(blocks: &[&IrBlock], paths: &[ConstructorPath<'_>]) -> bool {
+    let mut reached = paths.iter().map(|path| path.exit).collect::<HashSet<_>>();
+    let mut remaining = blocks.to_vec();
+    while !remaining.is_empty() {
+        let previous = remaining.len();
+        remaining.retain(|block| {
+            if !matches!(block.terminator, IrTerminator::Return(_))
+                && targets(&block.terminator).into_iter().flatten().all(|target| reached.contains(&target))
+            {
+                reached.insert(block.id);
+                false
+            } else {
+                true
+            }
+        });
+        if remaining.len() == previous {
+            return false;
+        }
+    }
+    true
 }
 
 impl<'a> ConstructorTrace<'a, '_> {
@@ -250,13 +303,13 @@ impl<'a> ConstructorTrace<'a, '_> {
         fields: &[(usize, &'a IrOperand)],
         discarded: &mut Discarded,
     ) -> Option<Vec<ConstructorPath<'a>>> {
-        let [(first, IrOperand::Var(value)), remaining @ ..] = fields else { return None };
+        let [(first, IrOperand::Var(value)), ..] = fields else { return None };
         let mut choices = Vec::new();
         // The last field joins at the outer constructor. The previous field
         // joins before the last field's branch test, and so on.
-        for &(field, operand) in remaining.iter().rev() {
-            let IrOperand::Var(value) = operand else { return None };
-            let choice = Choice::trace(field, self.analysis, self.trace(join, value, discarded)?)?;
+        for pair in fields.windows(2).rev() {
+            let [(_, IrOperand::Var(previous)), (field, IrOperand::Var(value))] = pair else { return None };
+            let choice = Choice::trace(*field, previous, self.analysis, self.trace(join, value, discarded)?)?;
             join = choice.root;
             if choice.blocks.iter().any(|block| !self.visited.insert(block.id)) {
                 return None;
@@ -311,6 +364,11 @@ fn local_writes<'a>(instructions: impl Iterator<Item = &'a IrInstruction>, calls
             IrInstruction::Index { dest, arr, idx }
                 if calls.owned_value(&dest.ty) && calls.argument(&arr.ty()) && scalar(&idx.ty()) => {}
             IrInstruction::Call { .. } if calls.admits(instruction) => {}
+            IrInstruction::AllocatedValue(op)
+                if op.operation.is_read_only()
+                    && op.owner.as_ref().is_some_and(|owner| matches!(owner.ty(), IrType::Ref(ty) if matches!(&*ty, IrType::Named(name) if *name == op.declaration.name)))
+                    && op.dest.as_ref().is_none_or(|dest| calls.owned_value(&dest.ty))
+                    && op.args.iter().all(|arg| calls.owned_value(&arg.ty())) => {}
             _ => return None,
         }
         visit_instruction_variable_accesses(instruction, |value, written| {

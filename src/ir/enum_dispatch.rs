@@ -3,13 +3,13 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
-use super::aggregate_storage::compact_scalar_locals;
+use super::aggregate_storage::{compact_replayed_locals, compact_scalar_locals};
 use super::condition_fusion::{lifecycle_anchors, targets};
 use super::type_visit::visit_instruction_variable_accesses;
 use super::u128_storage::{exclude_written_u128_locals, owned_u128_locals_with, readonly_witness_u128};
 use super::{
-    scalar, BinaryOp, BlockId, IrBlock, IrBody, IrConst, IrEnumLayout, IrInstruction, IrItem, IrModule, IrOperand, IrParam,
-    IrTerminator, IrType, IrVar,
+    scalar, BinaryOp, BlockId, IrBlock, IrBody, IrBorrowRegion, IrConst, IrEnumLayout, IrInstruction, IrItem, IrModule, IrOperand,
+    IrParam, IrTerminator, IrType, IrVar,
 };
 use crate::ast::UnaryOp;
 use crate::runtime_errors::CellScriptRuntimeError;
@@ -58,9 +58,6 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
                 .into_iter()
                 .chain(claim.following_conditions.iter().copied())
         }));
-        // The region uses instruction positions at both boundaries. Replaying
-        // the code between them leaves those original anchors in place.
-        protected.extend(body.borrow_regions.iter().flat_map(|borrow| [Some(borrow.start_block), borrow.end_block]).flatten());
         protected.extend(body.blocks.first().map(|block| block.id));
         fuse_body(body, params, witness, &module.enum_layouts, &protected, &calls);
     }
@@ -73,6 +70,8 @@ struct Analysis<'a> {
     writes: HashMap<usize, usize>,
     readable_wide: HashSet<usize>,
     borrow_bindings: HashSet<usize>,
+    borrow_anchors: HashSet<BlockId>,
+    borrow_regions: &'a [IrBorrowRegion],
     protected: &'a HashSet<BlockId>,
     calls: &'a Calls,
 }
@@ -92,6 +91,12 @@ impl<'a> Analysis<'a> {
             writes: params.iter().map(|param| (param.binding.id, 1)).collect(),
             readable_wide: owned_u128_locals_with(body, params, |instruction| calls.wide_destination(instruction)),
             borrow_bindings: body.borrow_regions.iter().map(|borrow| borrow.view_binding.id).collect(),
+            borrow_anchors: body
+                .borrow_regions
+                .iter()
+                .flat_map(|borrow| Some(borrow.start_block).into_iter().chain(borrow.end_block))
+                .collect(),
+            borrow_regions: &body.borrow_regions,
             protected,
             calls,
         };
@@ -121,6 +126,10 @@ impl<'a> Analysis<'a> {
         self.incoming.get(&block).map_or(&[], Vec::as_slice)
     }
 
+    fn pinned(&self, id: BlockId) -> bool {
+        self.protected.contains(&id) || self.borrow_anchors.contains(&id)
+    }
+
     fn use_count(&self, value: &IrVar) -> usize {
         self.reads.get(&value.id).copied().unwrap_or(0)
     }
@@ -141,6 +150,7 @@ struct Rewrite {
     remove_locals: HashSet<usize>,
     replacements: HashMap<BlockId, IrBlock>,
     insertions: HashMap<BlockId, Vec<BlockId>>,
+    borrows: HashMap<usize, Vec<IrBorrowRegion>>,
 }
 
 fn fuse_body(
@@ -165,6 +175,7 @@ fn fuse_body(
         rewrite.remove_blocks.extend(plan.remove_blocks);
         rewrite.remove_locals.extend(plan.remove_locals);
         rewrite.replacements.extend(plan.replacements);
+        rewrite.borrows.extend(plan.borrows);
         for (anchor, ids) in plan.insertions {
             rewrite.insertions.entry(anchor).or_default().extend(ids);
         }
@@ -182,8 +193,23 @@ fn fuse_body(
             body.blocks.extend(insertions.into_iter().map(|id| rewrite.replacements.remove(&id).expect("inserted dispatch block")));
         }
     }
+    let relocated_borrows = !rewrite.borrows.is_empty();
+    if relocated_borrows {
+        let original = std::mem::take(&mut body.borrow_regions);
+        for (index, borrow) in original.into_iter().enumerate() {
+            if let Some(replacements) = rewrite.borrows.remove(&index) {
+                body.borrow_regions.extend(replacements);
+            } else {
+                body.borrow_regions.push(borrow);
+            }
+        }
+    }
     body.source_bindings.retain(|binding| !rewrite.remove_locals.contains(&binding.value.id));
-    compact_scalar_locals(body, params);
+    if relocated_borrows {
+        compact_replayed_locals(body, params);
+    } else {
+        compact_scalar_locals(body, params);
+    }
 }
 
 #[derive(Default)]
@@ -269,7 +295,7 @@ impl<'a> ConstructorTrace<'a, '_> {
         for &producer in incoming {
             let block = *self.analysis.blocks.get(&producer)?;
             if !self.visited.insert(producer)
-                || self.analysis.protected.contains(&producer)
+                || self.analysis.pinned(producer)
                 || block.runtime_error.is_some()
                 || !matches!(block.terminator, IrTerminator::Jump(target) if target == destination)
             {
@@ -510,7 +536,7 @@ fn plan<'a>(
     loop {
         let block = *analysis.blocks.get(&cursor)?;
         if !plan.remove_blocks.insert(cursor)
-            || analysis.protected.contains(&cursor)
+            || analysis.pinned(cursor)
             || previous.is_some_and(|previous| analysis.predecessors(cursor) != [previous])
         {
             return None;
@@ -549,7 +575,7 @@ fn plan<'a>(
             }
         }
         let (check, arm) = target?;
-        if analysis.predecessors(arm) != [check] || analysis.protected.contains(&arm) {
+        if analysis.predecessors(arm) != [check] || analysis.pinned(arm) {
             return None;
         }
         incoming_arms.entry(arm).or_default().push(path);
@@ -598,6 +624,7 @@ fn plan<'a>(
     }
     plan.replacements.extend(trace.product.branches);
     plan.insertions = trace.product.insertions;
+    plan.borrows = trace.product.borrows;
     if !discarded.confined_to_region(analysis)
         || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id) || trace.intermediate.contains(id))
     {

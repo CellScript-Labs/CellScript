@@ -373,6 +373,50 @@ fn dead_storage(body: &IrBody, definitions: &StorageDefinitions, reads: &mut Has
 // after removing storage, while preserving parameter identities and order.
 pub(super) fn compact_scalar_locals(body: &mut IrBody, params: &[IrParam]) {
     let Some(live) = scalar_locals(body, params) else { return };
+    renumber_locals(body, live);
+}
+
+pub(super) fn compact_replayed_locals(body: &mut IrBody, params: &[IrParam]) {
+    if !compaction_preserves_positions(body, params) {
+        return;
+    }
+    let mut live = (0..params.len()).collect::<BTreeSet<_>>();
+    live.extend(body.borrow_regions.iter().map(|borrow| borrow.view_binding.id));
+    for block in &body.blocks {
+        for instruction in &block.instructions {
+            if !matches!(
+                instruction,
+                IrInstruction::LoadConst { .. }
+                    | IrInstruction::Move { .. }
+                    | IrInstruction::Binary { .. }
+                    | IrInstruction::Unary { .. }
+                    | IrInstruction::FieldAccess { .. }
+                    | IrInstruction::Index { .. }
+                    | IrInstruction::Tuple { .. }
+                    | IrInstruction::EnumConstruct { .. }
+                    | IrInstruction::EnumTag { .. }
+                    | IrInstruction::EnumPayload { .. }
+                    | IrInstruction::Call { .. }
+                    | IrInstruction::AllocatedValue(_)
+            ) {
+                return;
+            }
+            super::visit_instruction_variables(instruction, |var| {
+                live.insert(var.id);
+                Ok::<_, Infallible>(())
+            })
+            .unwrap();
+        }
+        if let IrTerminator::Return(Some(IrOperand::Var(var))) | IrTerminator::Branch { cond: IrOperand::Var(var), .. } =
+            &block.terminator
+        {
+            live.insert(var.id);
+        }
+    }
+    renumber_locals(body, live);
+}
+
+fn renumber_locals(body: &mut IrBody, live: BTreeSet<usize>) {
     let mapping = live.into_iter().enumerate().map(|(new, old)| (old, new)).collect::<HashMap<_, _>>();
     let renumber = |var: &mut IrVar| var.id = mapping[&var.id];
     let operand = |operand: &mut IrOperand| {
@@ -384,21 +428,41 @@ pub(super) fn compact_scalar_locals(body: &mut IrBody, params: &[IrParam]) {
         for instruction in &mut block.instructions {
             match instruction {
                 IrInstruction::LoadConst { dest, .. } => renumber(dest),
-                IrInstruction::Move { dest, src } | IrInstruction::Unary { dest, operand: src, .. } => {
+                IrInstruction::Move { dest, src }
+                | IrInstruction::Unary { dest, operand: src, .. }
+                | IrInstruction::FieldAccess { dest, obj: src, .. }
+                | IrInstruction::EnumTag { dest, operand: src, .. }
+                | IrInstruction::EnumPayload { dest, operand: src, .. } => {
                     renumber(dest);
                     operand(src);
                 }
-                IrInstruction::Binary { dest, left, right, .. } => {
+                IrInstruction::Binary { dest, left, right, .. } | IrInstruction::Index { dest, arr: left, idx: right } => {
                     renumber(dest);
                     operand(left);
                     operand(right);
                 }
-                _ => unreachable!("scalar compaction checks every instruction before remapping"),
+                IrInstruction::Tuple { dest, fields } | IrInstruction::EnumConstruct { dest, fields, .. } => {
+                    renumber(dest);
+                    fields.iter_mut().for_each(operand);
+                }
+                IrInstruction::Call { dest, args, .. } => {
+                    dest.iter_mut().for_each(renumber);
+                    args.iter_mut().for_each(operand);
+                }
+                IrInstruction::AllocatedValue(op) => {
+                    op.dest.iter_mut().for_each(renumber);
+                    op.owner.iter_mut().for_each(operand);
+                    op.args.iter_mut().for_each(operand);
+                }
+                _ => unreachable!("local compaction checks every instruction before remapping"),
             }
         }
         if let IrTerminator::Return(Some(value)) | IrTerminator::Branch { cond: value, .. } = &mut block.terminator {
             operand(value);
         }
+    }
+    for borrow in &mut body.borrow_regions {
+        renumber(&mut borrow.view_binding);
     }
     body.source_bindings.retain_mut(|binding| {
         if let Some(id) = mapping.get(&binding.value.id) {
@@ -425,17 +489,8 @@ pub(crate) fn scalar_only_module(module: &IrModule) -> bool {
 
 fn scalar_locals(body: &IrBody, params: &[IrParam]) -> Option<BTreeSet<usize>> {
     if !body.borrow_regions.is_empty()
-        || !body.cell_bindings.is_empty()
-        || !body.consume_set.is_empty()
-        || !body.read_refs.is_empty()
-        || !body.create_set.is_empty()
-        || !body.mutate_set.is_empty()
-        || !body.write_intents.is_empty()
-        || !body.materialized_branches.is_empty()
-        || !body.bounded_collection_ops.is_empty()
-        || !body.trusted_external_calls.is_empty()
-        || !body.zk_origins.is_empty()
-        || params.iter().enumerate().any(|(index, param)| param.binding.id != index || !scalar(&param.ty))
+        || !compaction_preserves_positions(body, params)
+        || params.iter().any(|param| !scalar(&param.ty))
     {
         return None;
     }
@@ -470,6 +525,20 @@ fn scalar_locals(body: &IrBody, params: &[IrParam]) -> Option<BTreeSet<usize>> {
         }
     }
     Some(live)
+}
+
+fn compaction_preserves_positions(body: &IrBody, params: &[IrParam]) -> bool {
+    body.cell_bindings.is_empty()
+        && body.consume_set.is_empty()
+        && body.read_refs.is_empty()
+        && body.create_set.is_empty()
+        && body.mutate_set.is_empty()
+        && body.write_intents.is_empty()
+        && body.materialized_branches.is_empty()
+        && body.bounded_collection_ops.is_empty()
+        && body.trusted_external_calls.is_empty()
+        && body.zk_origins.is_empty()
+        && params.iter().enumerate().all(|(index, param)| param.binding.id == index)
 }
 
 impl IrBody {
