@@ -2928,6 +2928,31 @@ mod tests {
             g.emit("bne t3, a1, failed");
             g.emit("li a1, 4660");
             g.emit("bne t6, a1, failed");
+
+            let bytes = [0, 0, 0, 0, 0, 0, 0, 0, 0x01, 0x89, 0xfe, 0x23, 0x45, 0x80, 0xcd, 0xab, 0xe7];
+            for offset in [2040usize, 2060, 2081] {
+                g.emit("li a1, 102");
+                g.emit_stack_store_byte("a1", offset - 1);
+                g.emit_stack_store_byte("a1", offset + bytes.len());
+                let start = g.assembly.len();
+                g.emit_store_const_bytes_to_stack(&bytes, offset);
+                let stores = &g.assembly[start..];
+                if offset.is_multiple_of(4) {
+                    assert_eq!(stores.iter().filter(|line| line.starts_with("    sw ")).count(), 4);
+                    if offset == 2040 {
+                        assert!(stores.iter().any(|line| line == "    sw zero, 2040(sp)"));
+                    }
+                    assert_eq!(stores.iter().filter(|line| line.starts_with("    sb ")).count(), 1);
+                } else {
+                    assert_eq!(stores.iter().filter(|line| line.starts_with("    sb ")).count(), bytes.len());
+                    assert!(!stores.iter().any(|line| line.starts_with("    sw ")));
+                }
+                for (index, byte) in std::iter::once(102).chain(bytes).chain(std::iter::once(102)).enumerate() {
+                    g.emit_stack_load_byte("t1", offset - 1 + index);
+                    g.emit(format!("li a1, {byte}"));
+                    g.emit("bne t1, a1, failed");
+                }
+            }
             g.emit("li a0, 0");
             g.emit("j done");
             g.emit_label("failed");

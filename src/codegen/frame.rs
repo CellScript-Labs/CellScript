@@ -1751,18 +1751,6 @@ impl CodeGenerator {
         }
     }
 
-    pub(super) fn emit_store_byte_to_stack_offset(&mut self, src_reg: &str, offset: usize) {
-        self.emit_stack_store_byte(src_reg, offset);
-    }
-
-    pub(super) fn emit_store_u128_const_to_stack_offset(&mut self, value: u128, offset: usize) {
-        self.emit(format!("# cellscript abi: materialize u128 const at stack+{}", offset));
-        for (index, byte) in value.to_le_bytes().iter().enumerate() {
-            self.emit(format!("li t0, {}", byte));
-            self.emit_store_byte_to_stack_offset("t0", offset + index);
-        }
-    }
-
     pub(super) fn emit_store_u128_pointer_for_var(&mut self, var_id: usize, offset: usize) {
         self.emit_sp_addi("t0", offset);
         self.emit_stack_store("t0", self.scalar_slot_offset(var_id));
@@ -1777,7 +1765,7 @@ impl CodeGenerator {
         if let IrOperand::Const(value) = src
             && let Some(value) = Self::const_as_u128(value)
         {
-            self.emit_store_u128_const_to_stack_offset(value, dest_offset);
+            self.emit_store_const_bytes_to_stack(&value.to_le_bytes(), dest_offset);
             self.emit_store_u128_pointer_for_var(dest.id, dest_offset);
             return true;
         }
@@ -1949,8 +1937,26 @@ impl CodeGenerator {
         }
     }
 
-    pub(super) fn emit_store_const_bytes_to_stack(&mut self, bytes: &[u8], offset: usize) {
-        for (index, byte) in bytes.iter().enumerate() {
+    pub(super) fn emit_store_const_bytes_to_stack(&mut self, bytes: &[u8], mut offset: usize) {
+        // The stack pointer is aligned. Store only complete words within the
+        // destination, leaving unaligned regions and short tails bytewise.
+        let tail = if offset.is_multiple_of(4) {
+            let mut words = bytes.chunks_exact(4);
+            for word in words.by_ref() {
+                let value = i32::from_le_bytes(word.try_into().expect("one stack word"));
+                if value == 0 {
+                    self.emit_stack_access(StoreOp::Word, "zero", offset);
+                } else {
+                    self.emit(format!("li t0, {value}"));
+                    self.emit_stack_access(StoreOp::Word, "t0", offset);
+                }
+                offset += 4;
+            }
+            words.remainder()
+        } else {
+            bytes
+        };
+        for (index, byte) in tail.iter().enumerate() {
             self.emit(format!("li t0, {}", byte));
             self.emit_stack_store_byte("t0", offset + index);
         }
