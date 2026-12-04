@@ -8,12 +8,18 @@ pub(super) struct InlineControlFlow {
     parameters: Vec<IrParam>,
     locals: BTreeMap<usize, IrVar>,
     cast_sources: HashSet<usize>,
+    call_aliases: HashSet<usize>,
     returns: usize,
     reenters: bool,
 }
 
 impl InlineControlFlow {
-    pub(super) fn plan(function: &IrFunction, records: &HashSet<&str>, result: &IrType) -> Option<(Self, usize)> {
+    pub(super) fn plan(
+        function: &IrFunction,
+        records: &HashSet<&str>,
+        result: &IrType,
+        helpers: &InlineHelpers,
+    ) -> Option<(Self, usize)> {
         let body = &function.body;
 
         let entry = body.blocks.first()?.id;
@@ -22,10 +28,11 @@ impl InlineControlFlow {
         let mut locals = BTreeMap::new();
         let mut blocks = Vec::new();
         let mut cast_sources = HashSet::new();
+        let mut call_aliases = HashSet::new();
         let mut steps = parameters.iter().filter(|param| param.is_mut).count();
         let mut returns = 0;
         let mut reenters = false;
-        let mut visit = |var: &IrVar| {
+        let visit = |var: &IrVar, locals: &mut BTreeMap<usize, IrVar>| {
             let parameter = parameters.iter().any(|param| param.binding.id == var.id);
             if !value_type(&var.ty, records) && !(parameter && matches!(&var.ty, IrType::Ref(_))) {
                 return Err(());
@@ -50,6 +57,19 @@ impl InlineControlFlow {
                     return None;
                 }
                 let dest = value_destination(instruction)?;
+                if let IrInstruction::Call { func: IrCallTarget::Function(target), args, .. } = instruction {
+                    steps += helpers.call_plan(target, dest, args)?.expanded_steps;
+                    // Substitute a call result only when it is a local with
+                    // a single definition and no use before this instruction
+                    // in the replay order.
+                    if !locals.contains_key(&dest.id) && parameters.iter().all(|param| param.binding.id != dest.id) {
+                        call_aliases.insert(dest.id);
+                    } else {
+                        call_aliases.remove(&dest.id);
+                    }
+                } else {
+                    call_aliases.remove(&dest.id);
+                }
                 if let IrInstruction::Move { src: IrOperand::Var(source), .. } = instruction
                     && checked_cast_maximum(&source.ty, &dest.ty).is_some()
                     && parameters.iter().any(|param| param.binding.id == source.id && !param.is_mut)
@@ -59,7 +79,7 @@ impl InlineControlFlow {
                 if parameters.iter().any(|param| param.binding.id == dest.id && !param.is_mut) {
                     return None;
                 }
-                visit_instruction_variables(instruction, &mut visit).ok()?;
+                visit_instruction_variables(instruction, |var| visit(var, &mut locals)).ok()?;
             }
             let mut block = block.clone();
             if block.runtime_error.is_some() {
@@ -75,7 +95,7 @@ impl InlineControlFlow {
                     IrTerminator::Branch { cond, then_block, else_block } => {
                         reenters |= *then_block == entry || *else_block == entry;
                         if let IrOperand::Var(var) = cond {
-                            visit(var).ok()?;
+                            visit(var, &mut locals).ok()?;
                         }
                     }
                     IrTerminator::Return(value) => {
@@ -83,7 +103,7 @@ impl InlineControlFlow {
                             return None;
                         }
                         if let Some(IrOperand::Var(var)) = value {
-                            visit(var).ok()?;
+                            visit(var, &mut locals).ok()?;
                         }
                         returns += 1;
                     }
@@ -93,7 +113,7 @@ impl InlineControlFlow {
         }
         steps += cast_sources.len();
         (returns > 0 && steps <= MAX_INLINE_STEPS)
-            .then_some((Self { blocks, parameters: parameters.clone(), locals, cast_sources, returns, reenters }, steps))
+            .then_some((Self { blocks, parameters: parameters.clone(), locals, cast_sources, call_aliases, returns, reenters }, steps))
     }
 }
 
@@ -107,7 +127,7 @@ fn value_destination(instruction: &IrInstruction) -> Option<&IrVar> {
         | IrInstruction::Tuple { dest, .. }
         | IrInstruction::EnumConstruct { dest, .. }
         | IrInstruction::EnumTag { dest, .. }
-        | IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Runtime(_), .. }
+        | IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Runtime(_) | IrCallTarget::Function(_), .. }
         | IrInstruction::EnumPayload { dest, .. } => Some(dest),
         IrInstruction::Index { dest, arr, .. } if matches!(arr.ty(), IrType::Array(_, _)) => Some(dest),
         _ => None,
@@ -137,9 +157,9 @@ impl IrGenerator<'_> {
                 parameters.insert(id, argument);
             }
         }
-        let bind = |operand: &IrOperand| match operand {
+        let bind = |operand: &IrOperand, locals: &HashMap<usize, IrVar>| match operand {
             IrOperand::Var(var) => {
-                parameters.get(&var.id).map_or_else(|| IrOperand::Var(local_values[&var.id].clone()), |value| (*value).clone())
+                parameters.get(&var.id).map_or_else(|| IrOperand::Var(locals[&var.id].clone()), |value| (*value).clone())
             }
             IrOperand::Const(value) => IrOperand::Const(value.clone()),
         };
@@ -151,29 +171,57 @@ impl IrGenerator<'_> {
         } else {
             active
         };
-        let mut mapped = HashMap::from([(plan.blocks[0].id, entry)]);
-        for block in &plan.blocks[1..] {
-            mapped.insert(block.id, self.push_block(blocks));
+        let mut mapped = HashMap::new();
+        let mut exits = Vec::with_capacity(plan.blocks.len());
+        // Lay out nested continuations adjacent to the instructions that call
+        // them. Resolve the enclosing branches after allocating their targets.
+        for (index, original) in plan.blocks.iter().enumerate() {
+            let mut active = if index == 0 { entry } else { self.push_block(blocks) };
+            mapped.insert(original.id, active);
+            for instruction in &original.instructions {
+                if let IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args } = instruction {
+                    let callee = self.inline_helpers.0[target].clone();
+                    let arguments = args.iter().map(|arg| bind(arg, &local_values)).collect::<Vec<_>>();
+                    let first_callee_local = self.var_counter;
+                    let (value, continuation) = self.replay_inline_helper(&callee, &arguments, active, blocks);
+                    active = continuation;
+                    if let IrOperand::Var(var) = &value
+                        && var.id >= first_callee_local
+                        && plan.call_aliases.contains(&dest.id)
+                    {
+                        local_values.insert(dest.id, var.clone());
+                        continue;
+                    }
+                    self.block_mut(blocks, active)
+                        .instructions
+                        .push(IrInstruction::Move { dest: local_values[&dest.id].clone(), src: value });
+                } else {
+                    self.block_mut(blocks, active)
+                        .instructions
+                        .push(remap(instruction, &local_values, &|operand| bind(operand, &local_values)));
+                }
+            }
+            let block = self.block_mut(blocks, active);
+            block.runtime_error = original.runtime_error;
+            if block.runtime_error.is_none() {
+                exits.push((active, &original.terminator));
+            }
         }
         let join = (plan.returns > 1).then(|| self.push_block(blocks));
         let output = join.filter(|_| *result != IrType::Unit).map(|_| self.new_var("inline_return", result.clone()));
         let mut returned = (output.clone().map_or(IrOperand::Const(IrConst::Unit), IrOperand::Var), join.unwrap_or(entry));
 
-        for original in &plan.blocks {
-            let id = mapped[&original.id];
+        for (id, terminator) in exits {
             let block = self.block_mut(blocks, id);
-            block.instructions.extend(original.instructions.iter().map(|instruction| remap(instruction, &local_values, &bind)));
-            block.runtime_error = original.runtime_error;
-            if block.runtime_error.is_some() {
-                continue;
-            }
-            block.terminator = match &original.terminator {
+            block.terminator = match terminator {
                 IrTerminator::Jump(target) => IrTerminator::Jump(mapped[target]),
-                IrTerminator::Branch { cond, then_block, else_block } => {
-                    IrTerminator::Branch { cond: bind(cond), then_block: mapped[then_block], else_block: mapped[else_block] }
-                }
+                IrTerminator::Branch { cond, then_block, else_block } => IrTerminator::Branch {
+                    cond: bind(cond, &local_values),
+                    then_block: mapped[then_block],
+                    else_block: mapped[else_block],
+                },
                 IrTerminator::Return(value) => {
-                    let value = value.as_ref().map_or(IrOperand::Const(IrConst::Unit), &bind);
+                    let value = value.as_ref().map_or(IrOperand::Const(IrConst::Unit), |operand| bind(operand, &local_values));
                     if let Some(join) = join {
                         if let Some(dest) = &output {
                             block.instructions.push(IrInstruction::Move { dest: dest.clone(), src: value });
@@ -223,7 +271,7 @@ fn remap(instruction: &IrInstruction, locals: &HashMap<usize, IrVar>, bind: &imp
             variant: variant.clone(),
             field_index: *field_index,
         },
-        IrInstruction::Call { func, args, .. } => {
+        IrInstruction::Call { func: func @ IrCallTarget::Runtime(_), args, .. } => {
             IrInstruction::Call { dest: Some(dest), func: func.clone(), args: args.iter().map(bind).collect() }
         }
         _ => unreachable!("checked by value_destination"),

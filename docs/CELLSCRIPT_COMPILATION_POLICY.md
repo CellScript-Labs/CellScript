@@ -18,15 +18,15 @@ checks, failure propagation and memory boundaries remain mandatory.
 Named argument labels and named array bounds resolve at compile time. The
 standard compiler strategy also erases eligible ordinary function calls using
 their validated, concrete IR. It can replay checked arithmetic, booleans,
-fixed arrays, tuples, records, enums, and bounded amounts of control flow.
+fixed arrays, tuples, records, enums, and nested control flow.
 Generic specializations and functions linked from other modules and packages
-use their resolved bodies. Several call sites can expand within the same size
-budget. The public interface records source declarations, and the checked
-artifact records the callable bodies the compiler emits.
+use their resolved bodies. The compiler budgets expansion more tightly when
+it would duplicate a body at several sites. The public interface records source
+declarations, and the checked artifact records the callable bodies the compiler emits.
 
-Both ordinary and inlined calls evaluate their arguments in source order. A
-by-value argument from a mutable local is captured before evaluating later
-arguments. A binary expression captures its mutable left operand when its
+Both ordinary and inlined calls evaluate their arguments in source order. They
+capture a by-value argument from a mutable local when a later argument may
+reassign it. A binary expression captures its mutable left operand when its
 right operand may reassign it. These rules also apply inside other arguments.
 Inlined mutable scalar parameters receive their own storage, and a value
 returned by an inlined function survives subsequent assignments. Evaluation
@@ -41,7 +41,7 @@ retaining the operations, their inferred effects, and their failure behavior.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for mutable references, runtime operations outside the admitted effect
 and type contracts, or bodies beyond the expansion budget. The native artifact
-cache uses generation v241 with this lowering.
+cache uses generation v242 with this lowering.
 
 ### CKB-VM measurements
 
@@ -88,6 +88,11 @@ Compared with `772ef5dea`, a read-only record borrow drops from 1,380 bytes and
 3,997 cycles to 1,168 bytes and 3,859 cycles. A witness-count wrapper drops
 from 1,356 bytes and 4,890 cycles to 1,280 bytes and 4,838 cycles. Both now match
 their hand-written equivalents.
+
+A loop calling a checked branch uses 3,380 bytes of `.text` and 5,224, 6,406,
+and 6,404 cycles across three accepted inputs. The hand-written loop uses
+3,388 bytes and 5,229, 6,420, and 6,409 cycles. Both variants reject overflow,
+underflow, and an incorrect expected value with the same exit codes.
 
 The baseline is `a655859e7`. Both builds use the locked dependencies, Rust
 1.97.1, `ckb-testtool` 1.1.1 and `ckb-vm` 0.24.14. Run the two checkouts with

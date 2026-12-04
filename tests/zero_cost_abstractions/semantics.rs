@@ -826,3 +826,74 @@ fn package_resolution_erases_distinct_imported_and_private_helpers() {
         optimized.text_bytes, optimized.success_cycles, plain.text_bytes, plain.success_cycles
     );
 }
+
+#[test]
+fn nested_control_flow_helpers_use_the_callers_frame() {
+    let case = Case {
+        name: "loop_with_checked_branch_helper",
+        declarations: "",
+        parameters: "witness increase: bool, witness count: u64, witness initial: u128, witness step: u128, witness expected: u128",
+        helper: "private fn adjust(increase: bool, value: u128, step: u128) -> u128 {
+                     if increase { value + step } else { value - step }
+                 }
+                 private fn apply(increase: bool, count: u64, initial: u128, step: u128) -> u128 {
+                     let mut rounds = count; let mut total = initial;
+                     while rounds != 0 { total = adjust(increase, total, step); rounds = rounds - 1; }
+                     total
+                 }",
+        inline: "let mut rounds = count; let mut total = initial;
+                 while rounds != 0 {
+                     total = if increase { total + step } else { total - step };
+                     rounds = rounds - 1;
+                 }
+                 require total == expected;",
+        abstraction: "require apply(increase, count, initial, step) == expected;",
+        inputs: [
+            (true, 0, u128::MAX, 1, u128::MAX, 0),
+            (true, 3, 1 << 80, 2, (1 << 80) + 6, 0),
+            (false, 3, 1 << 81, 2, (1 << 81) - 6, 0),
+            (true, 2, u128::MAX - 1, 1, 0, OVERFLOW),
+            (false, 3, 5, 2, 0, OVERFLOW),
+            (true, 3, 17, 1, 19, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(increase, count, initial, step, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(increase), Arg::U64(count), Arg::U128(initial), Arg::U128(step), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "apply", 0, 1, true);
+    let result = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&result, "adjust", 0);
+
+    let snapshots = Case {
+        name: "nested_loop_keeps_value_snapshots",
+        declarations: "",
+        parameters: "witness initial: u64, witness step: u64, witness count: u64, witness expected: u64",
+        helper: "private fn save(value: u64) -> u64 { value }
+                 private fn accumulate(initial: u64, step: u64, count: u64) -> u64 {
+                     let mut current = initial; let mut sum: u64 = 0; let mut left = count;
+                     while left != 0 {
+                         let before = save(current); current = current + step;
+                         sum = sum + before; left = left - 1;
+                     }
+                     sum
+                 }",
+        inline: "let mut current = initial; let mut sum: u64 = 0; let mut left = count;
+                 while left != 0 {
+                     let before = current; current = current + step;
+                     sum = sum + before; left = left - 1;
+                 }
+                 require sum == expected;",
+        abstraction: "require accumulate(initial, step, count) == expected;",
+        inputs: [(17, 5, 0, 0, 0), (17, 5, 2, 39, 0), (17, 5, 2, 49, ASSERTION)]
+            .into_iter()
+            .map(|(initial, step, count, expected, exit_code)| Input {
+                arguments: vec![Arg::U64(initial), Arg::U64(step), Arg::U64(count), Arg::U64(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&snapshots, "accumulate", 0, 1, true);
+}

@@ -7,8 +7,10 @@ use cellscript_artifact_checker::runtime_contract::{RuntimeAvailability, Runtime
 mod control_flow;
 use control_flow::InlineControlFlow;
 
-// Bound both plan construction and expansion when helpers call other helpers.
-const MAX_INLINE_STEPS: usize = 16;
+// A body used once can move into its caller without duplication. Charge
+// repeated sites a smaller budget, including their recursively expanded bodies.
+const MAX_INLINE_STEPS: usize = 128;
+const MAX_DUPLICATED_STEPS: usize = 16;
 
 #[derive(Clone, Default)]
 pub(super) struct InlineHelpers(HashMap<String, InlineHelper>);
@@ -128,9 +130,10 @@ impl InlineHelpers {
                 }
                 let Some(plan) = plans.plan(function, &values) else { continue };
                 let sites = call_counts.get(function.name.as_str()).copied().unwrap_or_default();
-                // Charge every static expansion against the same budget as
-                // an individual plan, including recursively expanded callees.
-                if plan.expanded_steps == 0 || (sites > 0 && plan.expanded_steps.saturating_mul(sites) <= MAX_INLINE_STEPS) {
+                if plan.expanded_steps == 0
+                    || sites == 1
+                    || (sites > 1 && plan.expanded_steps.saturating_mul(sites) <= MAX_DUPLICATED_STEPS)
+                {
                     plans.0.insert(function.name.clone(), plan);
                 }
             }
@@ -139,6 +142,14 @@ impl InlineHelpers {
             }
         }
         plans
+    }
+
+    fn call_plan(&self, target: &str, dest: &IrVar, args: &[IrOperand]) -> Option<&InlineHelper> {
+        let plan = self.0.get(target)?;
+        (dest.ty == plan.result
+            && args.len() == plan.parameters.len()
+            && args.iter().zip(&plan.parameters).all(|(argument, ty)| argument.ty() == *ty))
+        .then_some(plan)
     }
 
     fn plan(&self, function: &IrFunction, records: &HashSet<&str>) -> Option<InlineHelper> {
@@ -163,7 +174,7 @@ impl InlineHelpers {
         let block = match function.body.blocks.as_slice() {
             [block] if function.params.iter().all(|param| !param.is_mut) => block,
             _ => {
-                let (control_flow, expanded_steps) = InlineControlFlow::plan(function, records, &result)?;
+                let (control_flow, expanded_steps) = InlineControlFlow::plan(function, records, &result, self)?;
                 return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(control_flow), expanded_steps });
             }
         };
@@ -227,13 +238,7 @@ impl InlineHelpers {
                     },
                 ),
                 IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args } => {
-                    let callee = self.0.get(target)?;
-                    if dest.ty != callee.result
-                        || args.len() != callee.parameters.len()
-                        || args.iter().zip(&callee.parameters).any(|(operand, ty)| operand.ty() != *ty)
-                    {
-                        return None;
-                    }
+                    let callee = self.call_plan(target, dest, args)?;
                     expanded_steps += callee.expanded_steps;
                     (
                         dest,
@@ -382,7 +387,7 @@ impl IrGenerator<'_> {
         index: usize,
         argument: &Expr,
         vars: &HashMap<String, IrVar>,
-        later_arguments_can_write: impl FnOnce() -> bool,
+        later_arguments_can_write: bool,
     ) -> Option<InlineArgument> {
         let plan = self.inline_helpers.0.get(function)?;
         let IrType::Ref(inner) = plan.parameters.get(index)? else { return None };
@@ -395,7 +400,7 @@ impl IrGenerator<'_> {
         // An immutable owner remains stable during argument evaluation. For
         // a mutable owner, preserve the reference evaluation point unless
         // the remaining arguments cannot write and replay returns a scalar.
-        if self.mutable_local_ids.contains(&owner.id) && (!scalar(&plan.result) || later_arguments_can_write()) {
+        if self.mutable_local_ids.contains(&owner.id) && (!scalar(&plan.result) || later_arguments_can_write) {
             return None;
         }
         Some(InlineArgument::Borrow(owner.clone()))

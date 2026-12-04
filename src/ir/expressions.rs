@@ -97,12 +97,12 @@ impl IrGenerator<'_> {
                     _ => "__expr_call",
                 };
                 let param_types = self.call_param_types(source_func, &func);
+                let last_possible_assignment = call.args.iter().rposition(may_change_local);
                 let mut active = current;
                 let mut args = Vec::with_capacity(call.args.len());
                 for (index, arg) in call.args.iter().enumerate() {
-                    if let Some(argument) =
-                        self.inline_borrowed_argument(&func, index, arg, vars, || call.args[index + 1..].iter().any(may_change_local))
-                    {
+                    let later_arguments_can_write = last_possible_assignment.is_some_and(|last| last > index);
+                    if let Some(argument) = self.inline_borrowed_argument(&func, index, arg, vars, later_arguments_can_write) {
                         args.push(argument);
                         continue;
                     }
@@ -120,7 +120,7 @@ impl IrGenerator<'_> {
                     // A later argument can reassign a local before the call
                     // reads its slot. Capture the current by-value argument
                     // here, before lowering the next one.
-                    if index + 1 < call.args.len()
+                    if later_arguments_can_write
                         && expected_type.is_some_and(|ty| !matches!(ty, IrType::Ref(_) | IrType::MutRef(_)))
                         && matches!(&operand, IrOperand::Var(var) if self.mutable_local_ids.contains(&var.id))
                     {
