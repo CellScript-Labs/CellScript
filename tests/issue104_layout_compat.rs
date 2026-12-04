@@ -28,11 +28,12 @@ const DYNAMIC_SYSCALL_INDEX_HASHES: [(&str, &str); 2] = [
 
 // Preserve the frozen 0.35 observations and the alignment/index corrections
 // above. These are the admitted artifacts after the 0.36 helper lowering
-// changes, including the two affected diagnostic builds.
+// changes, including the two affected diagnostic builds. The standard
+// product-sum fixture includes the inlined destinationless relation check.
 const HELPER_CALL_LAYOUTS: [(&str, usize, &str); 8] = [
     ("document_cache_scalar_forwarding/default", 3024, "21fcbcca17b998940826e20eb1dd68e7755862ef8f61fce41ef579c38e08357c"),
     ("document_cache_scalar_forwarding/unoptimized", 3192, "1d9efab5f39b101041a82986913ed6497c42a324f96d7db6d9beb2e62635039a"),
-    ("document_product_sum_relation/default", 4480, "72db1a1ccb85404eead30d13040392da3e2a5739dc66365dc37bd25dfcd60f88"),
+    ("document_product_sum_relation/default", 4336, "149f9e5d5d04cbdaa4ebd11060aa8f9089227aed5920147d1823cadfc68523d4"),
     ("document_product_sum_relation/unoptimized", 4680, "3f0c8083c1bace52741553250b9c04559620e723882bf2543d848fb6832b2fe1"),
     ("scalar_cfg/default", 1704, "aa47f06c552e54860d9c0ecf5dd251fccfc132d1435e9c82e4597e97cc27b5c3"),
     ("typed_cell_predicate/default", 1624, "61babbb7b239d6f5cd67c70ce65cfa4311951c66fcee0167dbabe37e2c861e3a"),

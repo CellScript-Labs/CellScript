@@ -147,6 +147,9 @@ impl IrGenerator<'_> {
                         LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) }
                     }
                     Some(None) => {
+                        if let Some(inlined) = self.inline_helper_call(&func, &IrType::Unit, &args, active, blocks) {
+                            return inlined;
+                        }
                         let args = self.materialize_call_arguments(args, &mut blocks[active.0]);
                         self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
                             dest: None,

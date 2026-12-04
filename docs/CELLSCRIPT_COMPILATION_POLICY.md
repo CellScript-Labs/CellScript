@@ -25,6 +25,10 @@ caller regardless of its body length. The compiler budgets duplicated bodies
 and uses an explicit continuation stack to inline acyclic call chains. The
 public interface records source declarations, and the checked artifact records
 the emitted bodies.
+A helper without a declared result can replay its checks and observations
+directly into the caller. When the compiler retains the call, it preserves
+the ordinary ABI with no destination local. Discarding the result of a
+runtime observation does not discard the observation or its failure path.
 An eligible wrapper can inline while keeping an ordinary call in its body.
 The retained call follows the original argument and result ABI. A stable
 borrow passed through an inlined wrapper can form its reference on the path
@@ -75,7 +79,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
 or duplicated bodies beyond the expansion budget. The native artifact cache
-uses generation v253 with this lowering.
+uses generation v254 with this lowering.
 
 ### CKB-VM measurements
 
@@ -148,6 +152,11 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 call sites forwarding a constant to a shared checked helper | 13,948 | 19,260 |
 | 24 call sites forwarding to the runtime witness count | 1,984 | 29,512 |
 | Forwarded record used by both a mutable and an immutable parameter | 2,568 | 6,703 |
+| Division check in a helper without a declared result | 1,176 | 3,784 |
+| Division check via a borrowed record in a helper without a declared result | 1,212 | 3,915 |
+| Branch and argument evaluation through nested helpers without results | 1,460 | 4,318 and 4,275 |
+| 24 call sites forwarding to a discarded runtime witness count | 1,432 | 29,167 |
+| 24 shared calls to a resultless division check after wrapper removal | 1,496 | 5,379 |
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case retains exactly 24 calls to the shared helper
@@ -165,6 +174,12 @@ hand-written sequence at 87,028 bytes and 53,740 cycles.
 The separate shared `u64` increment test previously retained all 161 calls
 and used 3,128 bytes and 9,220 cycles. The operation now replaces each call
 and produces a byte-identical ELF to the hand-written additions.
+
+The helper without a declared result previously used 1,232 bytes and 3,823
+cycles for the division check. The standard build now evaluates the division
+in the caller and still rejects division by zero. The nested check also tests
+the snapshot of an earlier argument, a skipped branch, and failure in an
+unused argument. The discarded witness count preserves the inferred read effect.
 
 The mutable record helper with its ordinary call frame uses 1,984 bytes and
 5,232 cycles. The mutable `u128` parameter now uses 3,680 bytes and 5,933 cycles,

@@ -60,33 +60,38 @@ impl InlineControlFlow {
                 {
                     return None;
                 }
-                let dest = value_destination(instruction)?;
-                if !written.insert(dest.id) {
-                    mutable_locals.insert(dest.id);
-                }
+                let dest = match instruction {
+                    IrInstruction::Call { dest, func: IrCallTarget::Runtime(_) | IrCallTarget::Function(_), .. } => dest.as_ref(),
+                    _ => Some(value_destination(instruction)?),
+                };
                 if let IrInstruction::Call { func: IrCallTarget::Function(target), args, .. } = instruction
-                    && helpers.nested_call(target, dest, args, records, &mut cost, limit)? == CallInlining::Expand
+                    && helpers.nested_call(target, call_result_type(dest), args, records, &mut cost, limit)? == CallInlining::Expand
                 {
                     expanded_calls.insert((block.id, index));
-                    // Substitute a call result only when it is a local with
-                    // a single definition and no use before this instruction
-                    // in the replay order.
-                    if !locals.contains_key(&dest.id) && parameters.iter().all(|param| param.binding.id != dest.id) {
+                }
+                if let Some(dest) = dest {
+                    if !written.insert(dest.id) {
+                        mutable_locals.insert(dest.id);
+                    }
+                    // Substitute a call result only when this is its first
+                    // definition and no earlier instruction observes it.
+                    if expanded_calls.contains(&(block.id, index))
+                        && !locals.contains_key(&dest.id)
+                        && parameters.iter().all(|param| param.binding.id != dest.id)
+                    {
                         call_aliases.insert(dest.id);
                     } else {
                         call_aliases.remove(&dest.id);
                     }
-                } else {
-                    call_aliases.remove(&dest.id);
-                }
-                if let IrInstruction::Move { src: IrOperand::Var(source), .. } = instruction
-                    && checked_cast_maximum(&source.ty, &dest.ty).is_some()
-                    && parameters.iter().any(|param| param.binding.id == source.id && !param.is_mut)
-                {
-                    cast_sources.insert(source.id);
-                }
-                if parameters.iter().any(|param| param.binding.id == dest.id && !param.is_mut) {
-                    return None;
+                    if let IrInstruction::Move { src: IrOperand::Var(source), .. } = instruction
+                        && checked_cast_maximum(&source.ty, &dest.ty).is_some()
+                        && parameters.iter().any(|param| param.binding.id == source.id && !param.is_mut)
+                    {
+                        cast_sources.insert(source.id);
+                    }
+                    if parameters.iter().any(|param| param.binding.id == dest.id && !param.is_mut) {
+                        return None;
+                    }
                 }
                 visit_instruction_variables(instruction, |var| visit(var, &mut locals)).ok()?;
             }
@@ -167,7 +172,7 @@ pub(super) struct ControlFlowReplay {
     exits: Vec<(BlockId, usize)>,
     block_index: usize,
     next_instruction: usize,
-    pending_call: Option<(usize, usize)>,
+    pending_call: Option<(Option<usize>, usize)>,
 }
 
 impl ControlFlowReplay {
@@ -247,17 +252,17 @@ impl ControlFlowReplay {
                 let index = self.next_instruction;
                 self.next_instruction += 1;
                 match instruction {
-                    IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args }
+                    IrInstruction::Call { dest, func: IrCallTarget::Function(target), args }
                         if plan.expanded_calls.contains(&(original.id, index)) =>
                     {
-                        self.pending_call = Some((dest.id, generator.var_counter));
+                        self.pending_call = Some((dest.as_ref().map(|dest| dest.id), generator.var_counter));
                         return ReplayProgress::Invoke(InlineInvocation {
                             plan: generator.inline_helpers.0[target].clone(),
                             arguments: args.iter().map(|arg| self.bind(arg)).collect(),
                             owned_arguments: Vec::new(),
                         });
                     }
-                    IrInstruction::Call { dest: Some(dest), func, args } => {
+                    IrInstruction::Call { dest, func, args } => {
                         let arguments = args
                             .iter()
                             .map(|arg| {
@@ -269,7 +274,7 @@ impl ControlFlowReplay {
                             })
                             .collect();
                         generator.block_mut(blocks, *active).instructions.push(IrInstruction::Call {
-                            dest: Some(self.locals[&dest.id].clone()),
+                            dest: dest.as_ref().map(|dest| self.locals[&dest.id].clone()),
                             func: func.clone(),
                             args: arguments,
                         });
@@ -294,6 +299,7 @@ impl ControlFlowReplay {
 
     pub(super) fn accept(&mut self, generator: &IrGenerator<'_>, value: IrOperand, active: BlockId, blocks: &mut [IrBlock]) {
         let (dest, first_callee_local) = self.pending_call.take().expect("CFG replay suspended at a call");
+        let Some(dest) = dest else { return };
         let InlineBody::ControlFlow(plan) = &self.helper.body else { unreachable!("CFG replay owns a control-flow plan") };
         if let IrOperand::Var(var) = &value
             && var.id >= first_callee_local

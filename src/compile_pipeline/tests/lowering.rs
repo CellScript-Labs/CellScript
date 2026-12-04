@@ -1433,10 +1433,14 @@ resource Token has store {
 
     #[test]
     fn compile_allows_unit_function_calls_as_statements() {
-        let result = compile(UNIT_FN_CALL_PROGRAM, CompileOptions::default()).unwrap();
-        let asm = String::from_utf8(result.artifact_bytes).unwrap();
-
-        assert!(asm.contains("call note"), "unit helper call was not emitted:\n{}", asm);
+        for (diagnostics, retained) in [
+            (crate::CompilerDiagnostics::default(), false),
+            (crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining), true),
+        ] {
+            let result = compile(UNIT_FN_CALL_PROGRAM, CompileOptions { diagnostics, ..Default::default() }).unwrap();
+            let asm = String::from_utf8(result.artifact_bytes).unwrap();
+            assert_eq!(asm.lines().any(|line| line.trim() == "call note"), retained, "{diagnostics}:\n{asm}");
+        }
     }
 
     #[test]

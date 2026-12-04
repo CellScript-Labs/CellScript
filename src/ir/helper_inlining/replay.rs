@@ -114,10 +114,8 @@ impl IrGenerator<'_> {
                         .zip(&forward.parameter_types)
                         .map(|(argument, ty)| self.materialize_retained_argument(argument.bind(&invocation.arguments), ty, block))
                         .collect();
-                    let name = if forward.target.runtime_helper().is_some() { "inline_runtime_value" } else { "call_tmp" };
-                    let dest = self.new_var(name, invocation.plan.result.clone());
-                    block.instructions.push(IrInstruction::Call { dest: Some(dest.clone()), func: forward.target.clone(), args });
-                    return OpenReplay::Immediate(IrOperand::Var(dest));
+                    let result = forward.has_result.then_some(&invocation.plan.result);
+                    return OpenReplay::Immediate(self.emit_inline_retained_call(&forward.target, args, result, block));
                 }
             }
         }
@@ -146,21 +144,13 @@ impl IrGenerator<'_> {
                 IrOperand::Var(dest)
             }
             InlineOperation::InlineCall { .. } => unreachable!("expanded calls are scheduled by the replay stack"),
-            InlineOperation::RetainedCall { target, arguments } => {
-                let name = if matches!(target, IrCallTarget::Runtime(_)) { "inline_runtime_value" } else { "call_tmp" };
+            InlineOperation::RetainedCall { target, arguments, has_result } => {
+                let block = self.block_mut(blocks, active);
                 let args = arguments
                     .iter()
-                    .map(|(argument, original_type)| {
-                        self.materialize_retained_argument(bind(argument), original_type, self.block_mut(blocks, active))
-                    })
+                    .map(|(argument, original_type)| self.materialize_retained_argument(bind(argument), original_type, block))
                     .collect();
-                let dest = self.new_var(name, step.ty.clone());
-                self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
-                    dest: Some(dest.clone()),
-                    func: target.clone(),
-                    args,
-                });
-                IrOperand::Var(dest)
+                self.emit_inline_retained_call(target, args, has_result.then_some(&step.ty), block)
             }
             InlineOperation::Field { object, field } => {
                 let object = bind(object);
@@ -266,6 +256,19 @@ impl IrGenerator<'_> {
                 IrOperand::Var(dest)
             }
         }
+    }
+
+    fn emit_inline_retained_call(
+        &mut self,
+        target: &IrCallTarget,
+        args: Vec<IrOperand>,
+        result: Option<&IrType>,
+        block: &mut IrBlock,
+    ) -> IrOperand {
+        let name = if target.runtime_helper().is_some() { "inline_runtime_value" } else { "call_tmp" };
+        let dest = result.map(|ty| self.new_var(name, ty.clone()));
+        block.instructions.push(IrInstruction::Call { dest: dest.clone(), func: target.clone(), args });
+        dest.map_or(IrOperand::Const(IrConst::Unit), IrOperand::Var)
     }
 }
 

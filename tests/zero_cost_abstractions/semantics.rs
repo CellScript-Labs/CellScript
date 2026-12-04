@@ -876,6 +876,140 @@ fn deep_arithmetic_and_control_flow_replay_without_an_ordinary_call() {
 }
 
 #[test]
+fn helpers_without_a_declared_result_keep_checks_without_a_machine_call() {
+    for (name, declarations, helper, inline, abstraction) in [
+        (
+            "unit_division_check",
+            "",
+            "private fn validate(value: u64) { let _ = 42 / value; }",
+            "let _ = 42 / value;",
+            "validate(value);",
+        ),
+        (
+            "unit_borrowed_division_check",
+            "private struct Settings { divisor: u64, }",
+            "private fn validate(settings: &Settings) { let _ = 42 / settings.divisor; }",
+            "let settings = new Settings { divisor: value, }; let _ = 42 / settings.divisor;",
+            "let settings = new Settings { divisor: value, }; validate(&settings);",
+        ),
+    ] {
+        let case = Case {
+            name,
+            declarations,
+            parameters: "witness value: u64, witness expected: u64",
+            helper,
+            inline: &format!("{inline} require value + 161 == expected;"),
+            abstraction: &format!("{abstraction} require value + 161 == expected;"),
+            inputs: [(7, 168, 0), (42, 203, 0), (0, 161, DIVISION), (7, 169, ASSERTION)]
+                .into_iter()
+                .map(|(value, expected, exit_code)| Input { arguments: vec![Arg::U64(value), Arg::U64(expected)], exit_code })
+                .collect(),
+        };
+        check_pair(&case, "validate", 0, 1, true);
+    }
+}
+
+#[test]
+fn nested_unit_calls_keep_branch_selection_and_argument_evaluation_order() {
+    let case = Case {
+        name: "nested_unit_calls",
+        declarations: "",
+        parameters: "witness value: u64, witness replacement: u64, witness second: u64, witness unused: u64, witness advance: bool",
+        helper: "private fn check(divisor: u64) { let _ = 42 / divisor; }
+                 private fn inspect(first: u64, second: u64, advance: bool) {
+                     if advance { check(first); }
+                     check(second);
+                 }
+                 private fn validate(first: u64, second: u64, advance: bool, ignored: u64) { inspect(first, second, advance); }",
+        inline: "let mut focus = value; let snapshot = focus;
+                 let divisor = { focus = replacement; second };
+                 let _ = 12 / unused;
+                 if advance { let _ = 42 / snapshot; }
+                 let _ = 42 / divisor;
+                 require focus == replacement;",
+        abstraction: "let mut focus = value;
+                      validate(focus, { focus = replacement; second }, advance, 12 / unused);
+                      require focus == replacement;",
+        inputs: [
+            (7, 4, 4, 1, true, 0),
+            (0, 4, 4, 1, false, 0),
+            (0, 4, 4, 1, true, DIVISION),
+            (7, 0, 10, 1, true, 0),
+            (7, 0, 0, 1, false, DIVISION),
+            (7, 0, 10, 0, false, DIVISION),
+        ]
+        .into_iter()
+        .map(|(value, replacement, second, unused, advance, exit_code)| Input {
+            arguments: vec![Arg::U64(value), Arg::U64(replacement), Arg::U64(second), Arg::U64(unused), Arg::Bool(advance)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "validate", 0, 1, true);
+    let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&standard, "check", 0);
+    assert_calls(&standard, "inspect", 0);
+}
+
+#[test]
+fn shared_unit_wrappers_remove_the_frame_around_a_discarded_runtime_read() {
+    const SITES: usize = 24;
+    let check = "require expected == 7;";
+    let case = Case {
+        name: "shared_unit_runtime_forwarding",
+        declarations: "",
+        parameters: "witness expected: u64",
+        helper: "private fn observe() { let _ = witness::count(); }
+                 private fn validate() { observe(); }",
+        inline: &format!("{}{check}", "let _ = witness::count();".repeat(SITES)),
+        abstraction: &format!("{}{check}", "validate();".repeat(SITES)),
+        inputs: vec![
+            Input { arguments: vec![Arg::U64(7)], exit_code: 0 },
+            Input { arguments: vec![Arg::U64(8)], exit_code: ASSERTION },
+        ],
+    };
+    check_pair(&case, "validate", 0, SITES, true);
+    let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&standard, "observe", 0);
+    assert_eq!(
+        standard.metadata.actions[0].effects,
+        compile_case(&case, false, CompilerDiagnostics::default()).metadata.actions[0].effects
+    );
+}
+
+#[test]
+fn shared_unit_forwarders_keep_the_ordinary_no_result_abi() {
+    const SITES: usize = 24;
+    let case = Case {
+        name: "shared_unit_ordinary_call",
+        declarations: "private fn check(divisor: u64) { let _ = 42 / divisor; }",
+        parameters: "witness divisor: u64, witness expected: u64",
+        helper: "private fn validate(divisor: u64) { check(divisor); }",
+        inline: &format!("{}require expected == 7;", "check(divisor);".repeat(SITES)),
+        abstraction: &format!("{}require expected == 7;", "validate(divisor);".repeat(SITES)),
+        inputs: [(7, 7, 0), (0, 7, DIVISION), (7, 8, ASSERTION)]
+            .into_iter()
+            .map(|(divisor, expected, exit_code)| Input { arguments: vec![Arg::U64(divisor), Arg::U64(expected)], exit_code })
+            .collect(),
+    };
+    check_pair(&case, "validate", 0, SITES, true);
+    let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&standard, "check", SITES);
+    for op in standard
+        .verified_lowering_record
+        .unwrap()
+        .typed_semantics
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.blocks)
+        .flat_map(|block| &block.operations)
+        .filter(|op| op.call.as_ref().is_some_and(|call| call.target == "check"))
+    {
+        assert!(op.destinations.is_empty(), "the ordinary call has no result slot");
+    }
+}
+
+#[test]
 fn shared_native_scalar_kernels_replace_the_call_sequence_at_every_site() {
     const SITES: usize = 161;
     for (name, declarations, helper, ty, expression, inputs) in [

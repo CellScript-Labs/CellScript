@@ -61,6 +61,14 @@ enum InlineBody {
     Forward(InlineForward),
 }
 
+impl InlineBody {
+    fn discards_single_runtime_scalar(&self) -> bool {
+        matches!(self, Self::Value { steps, output: InlineOperand::Const(IrConst::Unit) }
+            if matches!(steps.as_slice(), [InlineStep { ty, operation: InlineOperation::RetainedCall { target: IrCallTarget::Runtime(_), .. } }]
+                if *ty != IrType::U128 && scalar(ty)))
+    }
+}
+
 /// A tail call whose arguments are only parameter uses or typed constants.
 /// The route already points to its terminal callable.
 struct InlineForward {
@@ -68,6 +76,7 @@ struct InlineForward {
     parameter_types: Vec<IrType>,
     arguments: Vec<ForwardArgument>,
     replay: bool,
+    has_result: bool,
 }
 
 impl InlineForward {
@@ -142,7 +151,7 @@ enum InlineOperation {
     EnumTag { owner: String, operand: InlineOperand },
     EnumPayload { owner: String, operand: InlineOperand, variant: String, field_index: usize },
     InlineCall { target: String, arguments: Vec<InlineOperand> },
-    RetainedCall { target: IrCallTarget, arguments: Vec<(InlineOperand, IrType)> },
+    RetainedCall { target: IrCallTarget, arguments: Vec<(InlineOperand, IrType)>, has_result: bool },
 }
 
 #[derive(PartialEq, Eq)]
@@ -237,9 +246,9 @@ impl InlineHelpers {
         plans
     }
 
-    fn call_plan(&self, target: &str, dest: &IrVar, args: &[IrOperand]) -> Option<&InlineHelper> {
+    fn call_plan(&self, target: &str, result: &IrType, args: &[IrOperand]) -> Option<&InlineHelper> {
         let plan = self.0.get(target)?;
-        (dest.ty == plan.result
+        (*result == plan.result
             && args.len() == plan.parameters.len()
             && args.iter().zip(&plan.parameters).all(|(argument, ty)| argument.ty() == *ty))
         .then_some(plan.as_ref())
@@ -248,14 +257,14 @@ impl InlineHelpers {
     fn nested_call(
         &self,
         target: &str,
-        dest: &IrVar,
+        result: &IrType,
         args: &[IrOperand],
         records: &HashSet<&str>,
         cost: &mut InlineCost,
         limit: usize,
     ) -> Option<CallInlining> {
         let mut expanded = *cost;
-        if let Some(callee) = self.call_plan(target, dest, args)
+        if let Some(callee) = self.call_plan(target, result, args)
             && expanded.add_steps(callee.cost.steps, limit).is_some()
         {
             *cost = expanded;
@@ -270,7 +279,7 @@ impl InlineHelpers {
     }
 
     fn plan(&self, function: &IrFunction, records: &HashSet<&str>, limit: usize) -> Option<InlineHelper> {
-        let result = function.return_type.as_ref()?.clone();
+        let result = function.return_type.clone().unwrap_or(IrType::Unit);
         if !function.body.enforced_claims.is_empty()
             || !function.effects.allows_observation()
             || !function.body.borrow_regions.is_empty()
@@ -295,11 +304,11 @@ impl InlineHelpers {
                 return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(Box::new(control_flow)), cost });
             }
         };
-        let IrTerminator::Return(Some(returned)) = &block.terminator else { return None };
-        if block.runtime_error.is_some() || returned.ty() != result {
+        let IrTerminator::Return(returned) = &block.terminator else { return None };
+        if block.runtime_error.is_some() || returned.as_ref().map_or(IrType::Unit, IrOperand::ty) != result {
             return None;
         }
-        if let Some((body, cost)) = self.plan_forward(block, returned, &function.params, records, limit) {
+        if let Some((body, cost)) = self.plan_forward(block, returned.as_ref(), &function.params, records, limit) {
             return Some(InlineHelper { parameters, result, body, cost });
         }
         let mut values = function
@@ -322,6 +331,30 @@ impl InlineHelpers {
                 IrOperand::Var(var) => values.get(&var.id).cloned(),
                 IrOperand::Const(value) => Some(InlineOperand::Const(value.clone())),
             };
+            if let IrInstruction::Call { dest, func, args } = instruction {
+                let arguments = args.iter().map(read).collect::<Option<Vec<_>>>()?;
+                let ty = call_result_type(dest.as_ref());
+                let evaluate = match func {
+                    IrCallTarget::Function(target) => self.nested_call(target, ty, args, records, &mut cost, limit)?,
+                    IrCallTarget::Runtime(helper) if inline_runtime_call(*helper, args, records) => CallInlining::Retain,
+                    _ => return None,
+                };
+                let operation = match evaluate {
+                    CallInlining::Expand => InlineOperation::InlineCall { target: func.function_symbol()?.to_string(), arguments },
+                    CallInlining::Retain => InlineOperation::RetainedCall {
+                        target: func.clone(),
+                        arguments: arguments.into_iter().zip(args.iter().map(IrOperand::ty)).collect(),
+                        has_result: dest.is_some(),
+                    },
+                };
+                if !replay_type(ty, records)
+                    || dest.as_ref().is_some_and(|dest| values.insert(dest.id, InlineOperand::Result(steps.len())).is_some())
+                {
+                    return None;
+                }
+                steps.push(InlineStep { ty: ty.clone(), operation });
+                continue;
+            }
             let (dest, operation) = match instruction {
                 IrInstruction::LoadConst { dest, value } => (dest, InlineOperation::LoadConst(value.clone())),
                 IrInstruction::Move { dest, src } => (dest, InlineOperation::Move(read(src)?)),
@@ -361,28 +394,6 @@ impl InlineHelpers {
                         field_index: *field_index,
                     },
                 ),
-                IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args } => {
-                    let arguments = args.iter().map(read).collect::<Option<Vec<_>>>()?;
-                    let operation = match self.nested_call(target, dest, args, records, &mut cost, limit)? {
-                        CallInlining::Expand => InlineOperation::InlineCall { target: target.clone(), arguments },
-                        CallInlining::Retain => InlineOperation::RetainedCall {
-                            target: IrCallTarget::Function(target.clone()),
-                            arguments: arguments.into_iter().zip(args.iter().map(IrOperand::ty)).collect(),
-                        },
-                    };
-                    (dest, operation)
-                }
-                IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Runtime(helper), args }
-                    if inline_runtime_call(*helper, args, records) =>
-                {
-                    (
-                        dest,
-                        InlineOperation::RetainedCall {
-                            target: IrCallTarget::Runtime(*helper),
-                            arguments: args.iter().map(|arg| Some((read(arg)?, arg.ty()))).collect::<Option<_>>()?,
-                        },
-                    )
-                }
                 _ => return None,
             };
             if !replay_type(&dest.ty, records) || values.insert(dest.id, InlineOperand::Result(steps.len())).is_some() {
@@ -391,11 +402,13 @@ impl InlineHelpers {
             steps.push(InlineStep { ty: dest.ty.clone(), operation });
         }
         let output = match returned {
-            IrOperand::Const(value) => InlineOperand::Const(value.clone()),
-            IrOperand::Var(var) => values.get(&var.id)?.clone(),
+            Some(IrOperand::Const(value)) => InlineOperand::Const(value.clone()),
+            Some(IrOperand::Var(var)) => values.get(&var.id)?.clone(),
+            None => InlineOperand::Const(IrConst::Unit),
         };
         let body = InlineBody::Value { steps, output };
-        if cost.steps > limit && !scalar_cost::fits_call_site(&function.params, &body, None) {
+        if cost.steps > limit && !body.discards_single_runtime_scalar() && !scalar_cost::fits_call_site(&function.params, &body, None)
+        {
             return None;
         }
         Some(InlineHelper { parameters, result, body, cost })
@@ -404,15 +417,18 @@ impl InlineHelpers {
     fn plan_forward(
         &self,
         block: &IrBlock,
-        returned: &IrOperand,
+        returned: Option<&IrOperand>,
         parameters: &[IrParam],
         records: &HashSet<&str>,
         limit: usize,
     ) -> Option<(InlineBody, InlineCost)> {
-        let [IrInstruction::Call { dest: Some(dest), func, args }] = block.instructions.as_slice() else {
+        let [IrInstruction::Call { dest, func, args }] = block.instructions.as_slice() else {
             return None;
         };
-        if !matches!(returned, IrOperand::Var(value) if value.id == dest.id) {
+        let result = call_result_type(dest.as_ref());
+        let forwards_return = matches!(returned, Some(IrOperand::Var(value)) if dest.as_ref().is_some_and(|dest| dest.id == value.id));
+        let forwards_unit = *result == IrType::Unit && matches!(returned, None | Some(IrOperand::Const(IrConst::Unit)));
+        if !(forwards_return || forwards_unit) {
             return None;
         }
         let mut arguments = args
@@ -426,21 +442,23 @@ impl InlineHelpers {
             .collect::<Option<Vec<_>>>()?;
 
         let callee = match func {
-            IrCallTarget::Function(called) => self.call_plan(called, dest, args),
+            IrCallTarget::Function(called) => self.call_plan(called, result, args),
             IrCallTarget::Runtime(helper) if inline_runtime_call(*helper, args, records) => None,
             _ => return None,
         };
-        let (target, parameter_types, terminal) = match callee {
+        let (target, parameter_types, terminal, has_result) = match callee {
             Some(InlineHelper { body: InlineBody::Forward(forward), .. }) => {
                 arguments = forward.arguments.iter().map(|argument| argument.substitute(&arguments)).collect();
                 let terminal = forward.replay_target().map(|target| self.0[target].as_ref());
-                (forward.target.clone(), forward.parameter_types.clone(), terminal)
+                (forward.target.clone(), forward.parameter_types.clone(), terminal, forward.has_result)
             }
-            terminal => (func.clone(), args.iter().map(IrOperand::ty).collect(), terminal),
+            terminal => (func.clone(), args.iter().map(IrOperand::ty).collect(), terminal, dest.is_some()),
         };
-        if let Some(terminal) =
-            terminal.filter(|plan| plan.cost.steps <= limit || scalar_cost::fits_call_site(parameters, &plan.body, Some(&arguments)))
-        {
+        if let Some(terminal) = terminal.filter(|plan| {
+            plan.cost.steps <= limit
+                || plan.body.discards_single_runtime_scalar()
+                || scalar_cost::fits_call_site(parameters, &plan.body, Some(&arguments))
+        }) {
             if let InlineBody::Value { steps, output } = &terminal.body
                 && steps.is_empty()
             {
@@ -453,11 +471,17 @@ impl InlineHelpers {
                 };
                 return Some((InlineBody::Value { steps: Vec::new(), output }, terminal.cost));
             }
-            return Some((InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: true }), terminal.cost));
+            return Some((
+                InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: true, has_result }),
+                terminal.cost,
+            ));
         }
         // This substitutes one ordinary call for another. Even at a heavily
         // shared site, it does not duplicate the pointed-to body.
-        Some((InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: false }), InlineCost { steps: 1 }))
+        Some((
+            InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: false, has_result }),
+            InlineCost { steps: 1 },
+        ))
     }
 
     pub(super) fn prune(&self, module: &mut IrModule) -> Vec<String> {
@@ -538,6 +562,14 @@ fn scalar(ty: &IrType) -> bool {
     matches!(ty, IrType::U8 | IrType::U16 | IrType::U32 | IrType::I32 | IrType::U64 | IrType::U128 | IrType::Bool)
 }
 
+fn scalar_or_unit(ty: &IrType) -> bool {
+    *ty == IrType::Unit || scalar(ty)
+}
+
+fn call_result_type(dest: Option<&IrVar>) -> &IrType {
+    dest.map_or(&IrType::Unit, |dest| &dest.ty)
+}
+
 // Reference parameters can be substituted with their immutable owner for
 // value observations. A retained call receives the actual reference.
 fn reference_uses_are_read_only(instruction: &IrInstruction) -> bool {
@@ -581,7 +613,7 @@ fn value_type(ty: &IrType, records: &HashSet<&str>) -> bool {
 impl IrGenerator<'_> {
     pub(super) fn forwarding_discards_scalar_argument(&self, function: &str, index: usize) -> bool {
         self.inline_helpers.0.get(function).is_some_and(|plan| {
-            scalar(&plan.result)
+            scalar_or_unit(&plan.result)
                 && plan.parameters.iter().all(scalar)
                 && match &plan.body {
                     InlineBody::Value { steps, output } => {
@@ -613,8 +645,8 @@ impl IrGenerator<'_> {
         }
         // An immutable owner remains stable during argument evaluation. For
         // a mutable owner, preserve the reference evaluation point unless
-        // the remaining arguments cannot write and replay returns a scalar.
-        if self.mutable_local_ids.contains(&owner.id) && (!scalar(&plan.result) || later_arguments_can_write) {
+        // the remaining arguments cannot write and replay returns at most a scalar.
+        if self.mutable_local_ids.contains(&owner.id) && (!scalar_or_unit(&plan.result) || later_arguments_can_write) {
             return None;
         }
         Some(InlineArgument::Borrow(owner.clone()))
@@ -660,7 +692,7 @@ impl IrGenerator<'_> {
         if &helper.result != result
             || helper.parameters.len() != args.len()
             || helper.parameters.iter().zip(args).any(|(ty, argument)| *ty != argument.ty())
-            || !scalar(result)
+            || !scalar_or_unit(result)
                 && args
                     .iter()
                     .any(|argument| matches!(argument, InlineArgument::Value(operand) if matches!(operand.ty(), IrType::Ref(_))))
