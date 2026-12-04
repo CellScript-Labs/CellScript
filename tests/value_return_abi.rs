@@ -24,7 +24,10 @@ action verify(witness a: u128, witness b: u128, witness c: u128, witness d: u128
 }
 "#;
     let mut measurements = Vec::new();
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in [
+        cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
+        cellscript::CompilerDiagnostics::without_optimizations(),
+    ] {
         let compiled = compile_with_executable_surface_policy(
             SOURCE,
             CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

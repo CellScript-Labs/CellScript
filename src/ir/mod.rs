@@ -847,13 +847,14 @@ pub struct IrBody {
 /// Effective control-flow reachability for literal boolean branches. The
 /// original block set and IDs remain intact for source maps and ABI bindings.
 pub(crate) fn effective_reachable_blocks(body: &IrBody) -> HashSet<BlockId> {
+    let blocks = body.blocks.iter().map(|block| (block.id, block)).collect::<HashMap<_, _>>();
     let mut visited = HashSet::new();
     let mut pending = body.blocks.first().map(|block| block.id).into_iter().collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
         if !visited.insert(id) {
             continue;
         }
-        let Some(block) = body.blocks.iter().find(|block| block.id == id) else { continue };
+        let Some(block) = blocks.get(&id) else { continue };
         if block.runtime_error.is_some() {
             continue;
         }

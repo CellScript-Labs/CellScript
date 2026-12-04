@@ -74,7 +74,7 @@ collections Work { limits { bytes: 512, allocations: 4 },
 fn divide(value: i32) -> i32 { return value / SEVEN; }
 action inspect(witness input: [i32; 2], witness index: u64) -> u64 {
     let mut work = Work::new();
-    let mut operation: Vec<i32> = Vec::with_capacity(2);
+    let mut operation: Vec<i32> = Vec::new();
     let mut literal: i32 = 7;
     let cast = 7 as i32;
     literal = -cast;

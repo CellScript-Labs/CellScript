@@ -236,13 +236,16 @@ action inspect() -> u64 {
     require values.0 == 1;
     return 0;
 }"#;
-    for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    let overflow = cellscript::runtime_errors::CellScriptRuntimeError::FixedByteComparisonUnresolved.code() as i64;
+    // The ordinary call uses the register return ABI. Inline expansion can
+    // construct the same tuple in the caller's storage.
+    for (opt, expected) in [
+        (cellscript::CompilerDiagnostics::default(), 0),
+        (cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining), overflow),
+        (cellscript::CompilerDiagnostics::without_optimizations(), overflow),
+    ] {
         let compiled = compile_checked(source, opt);
         let result = execute_compiled(&compiled, &[]);
-        assert_eq!(
-            result.exit_code,
-            cellscript::runtime_errors::CellScriptRuntimeError::FixedByteComparisonUnresolved.code() as i64,
-            "{opt}: {result:?}"
-        );
+        assert_eq!(result.exit_code, expected, "{opt}: {result:?}");
     }
 }

@@ -24,6 +24,10 @@ use their resolved bodies. A helper with one static call site can move into its
 caller regardless of its body length. The compiler budgets duplicated bodies
 and bounds the nesting depth of inlined calls. The public interface records
 source declarations, and the checked artifact records the emitted bodies.
+An eligible wrapper can inline while keeping an ordinary call in its body.
+The retained call follows the original argument and result ABI. A stable
+borrow passed through an inlined wrapper can form its reference on the path
+that executes the retained call.
 
 Both ordinary and inlined calls evaluate their arguments in source order. They
 capture a by-value argument from a mutable local when a later argument may
@@ -52,7 +56,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts,
 duplicated bodies beyond the expansion budget, or deeply nested replay. The
-native artifact cache uses generation v246 with this lowering.
+native artifact cache uses generation v247 with this lowering.
 
 ### CKB-VM measurements
 
@@ -96,12 +100,21 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Fixed record passed by value from a mutable local | 1,668 | 5,091 |
 | 144 checked additions in a single-use helper | 78,196 | 53,624 |
 | Single-use branch with 144 checked additions | 78,748 | 53,899 and 23,939 |
+| Two wrappers around a shared loop | 3,740 | 5,981 and 7,823 |
+| Branch selecting a shared loop through two wrappers | 4,116 | 6,196, 8,038, and 6,409 |
+| Branch passing a borrowed record through two wrappers | 4,576 | 7,062, 8,904, and 7,056 |
+| Wrapper returning the fixed record from a shared callee | 5,492 | 11,619 and 9,831 |
 
 The single-use straight-line helper previously used 78,392 bytes and required
 53,773 cycles. Both large helper cases preserve assertion and overflow failures.
 Scalar argument forwarding with intervening assignment now matches the
 hand-written 1,256 bytes and 3,824 and 3,830 cycles. It previously used 1,264
 bytes and 3,830 and 3,836 cycles.
+The straight-line shared-loop wrappers previously used 4,300 bytes and
+6,362 and 8,204 cycles. The conditional version used 4,536 bytes and 6,457,
+8,299, and 6,661 cycles. In both cases the shared loop still has two machine
+call sites, and the checks exercise skipped calls, assertion failure, and
+overflow in the loop and its caller.
 
 Compared with `772ef5dea`, a read-only record borrow drops from 1,380 bytes and
 3,997 cycles to 1,168 bytes and 3,859 cycles. A witness-count wrapper drops

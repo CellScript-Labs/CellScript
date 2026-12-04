@@ -3,6 +3,7 @@
 use super::*;
 use cellscript_artifact_checker::effect_facts::runtime::RuntimeEffectContract;
 use cellscript_artifact_checker::runtime_contract::{RuntimeAvailability, RuntimeReturnAbi};
+use std::collections::VecDeque;
 
 mod control_flow;
 use control_flow::InlineControlFlow;
@@ -100,8 +101,14 @@ enum InlineOperation {
     EnumConstruct { owner: String, variant: String, fields: Vec<InlineOperand> },
     EnumTag { owner: String, operand: InlineOperand },
     EnumPayload { owner: String, operand: InlineOperand, variant: String, field_index: usize },
-    Call { target: String, arguments: Vec<InlineOperand> },
-    RuntimeCall { helper: RuntimeHelper, arguments: Vec<InlineOperand> },
+    InlineCall { target: String, arguments: Vec<InlineOperand> },
+    RetainedCall { target: IrCallTarget, arguments: Vec<(InlineOperand, IrType)> },
+}
+
+#[derive(PartialEq, Eq)]
+enum CallInlining {
+    Expand,
+    Retain,
 }
 
 impl InlineHelpers {
@@ -141,25 +148,50 @@ impl InlineHelpers {
                 *call_counts.entry(name).or_insert(0usize) += 1;
             }
         }
-        let mut plans = Self::default();
-        for _ in 0..=MAX_INLINE_DEPTH {
-            let previous_count = plans.0.len();
-            for item in &source.items {
-                let IrItem::Function(function) = item else { continue };
-                if plans.0.contains_key(&function.name) {
-                    continue;
-                }
-                let limit = match call_counts.get(function.name.as_str()).copied().unwrap_or_default() {
-                    0 => 0,
-                    1 => usize::MAX,
-                    sites => MAX_DUPLICATED_STEPS / sites,
-                };
-                if let Some(plan) = plans.plan(function, &values, limit) {
-                    plans.0.insert(function.name.clone(), plan);
+        let functions = source
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                IrItem::Function(function) => Some((function.name.as_str(), function)),
+                _ => None,
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut outstanding = HashMap::new();
+        let mut callers = HashMap::<&str, Vec<&str>>::new();
+        let mut ready = VecDeque::new();
+        for (&name, function) in &functions {
+            let reachable = effective_reachable_blocks(&function.body);
+            let mut dependencies = 0;
+            for block in function.body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
+                for callee in block_call_targets(block).filter(|target| functions.contains_key(target)) {
+                    callers.entry(callee).or_default().push(name);
+                    dependencies += 1;
                 }
             }
-            if plans.0.len() == previous_count {
-                break;
+            outstanding.insert(name, dependencies);
+            if dependencies == 0 {
+                ready.push_back(name);
+            }
+        }
+
+        // Choose callee plans before their callers. Recursive dependencies
+        // remain ordinary, and upstream callers keep their original edges.
+        let mut plans = Self::default();
+        while let Some(name) = ready.pop_front() {
+            let limit = match call_counts.get(name).copied().unwrap_or_default() {
+                0 => 0,
+                1 => usize::MAX,
+                sites => MAX_DUPLICATED_STEPS / sites,
+            };
+            if let Some(plan) = plans.plan(functions[name], &values, limit) {
+                plans.0.insert(name.to_string(), plan);
+            }
+            for caller in callers.remove(name).into_iter().flatten() {
+                let remaining = outstanding.get_mut(caller).expect("typed call has a caller");
+                *remaining -= 1;
+                if *remaining == 0 {
+                    ready.push_back(caller);
+                }
             }
         }
         plans
@@ -171,6 +203,30 @@ impl InlineHelpers {
             && args.len() == plan.parameters.len()
             && args.iter().zip(&plan.parameters).all(|(argument, ty)| argument.ty() == *ty))
         .then_some(plan)
+    }
+
+    fn nested_call(
+        &self,
+        target: &str,
+        dest: &IrVar,
+        args: &[IrOperand],
+        records: &HashSet<&str>,
+        cost: &mut InlineCost,
+        limit: usize,
+    ) -> Option<CallInlining> {
+        let mut expanded = *cost;
+        if let Some(callee) = self.call_plan(target, dest, args)
+            && expanded.include(callee.cost, limit).is_some()
+        {
+            *cost = expanded;
+            return Some(CallInlining::Expand);
+        }
+        args.iter()
+            .all(|operand| {
+                let ty = operand.ty();
+                replay_type(&ty, records) || matches!(ty, IrType::Ref(inner) if value_type(&inner, records))
+            })
+            .then_some(CallInlining::Retain)
     }
 
     fn plan(&self, function: &IrFunction, records: &HashSet<&str>, limit: usize) -> Option<InlineHelper> {
@@ -260,20 +316,26 @@ impl InlineHelpers {
                     },
                 ),
                 IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args } => {
-                    let callee = self.call_plan(target, dest, args)?;
-                    cost.include(callee.cost, limit)?;
-                    (
-                        dest,
-                        InlineOperation::Call {
-                            target: target.clone(),
-                            arguments: args.iter().map(read).collect::<Option<Vec<_>>>()?,
+                    let arguments = args.iter().map(read).collect::<Option<Vec<_>>>()?;
+                    let operation = match self.nested_call(target, dest, args, records, &mut cost, limit)? {
+                        CallInlining::Expand => InlineOperation::InlineCall { target: target.clone(), arguments },
+                        CallInlining::Retain => InlineOperation::RetainedCall {
+                            target: IrCallTarget::Function(target.clone()),
+                            arguments: arguments.into_iter().zip(args.iter().map(IrOperand::ty)).collect(),
                         },
-                    )
+                    };
+                    (dest, operation)
                 }
                 IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Runtime(helper), args }
                     if inline_runtime_call(*helper, args, records) =>
                 {
-                    (dest, InlineOperation::RuntimeCall { helper: *helper, arguments: args.iter().map(read).collect::<Option<_>>()? })
+                    (
+                        dest,
+                        InlineOperation::RetainedCall {
+                            target: IrCallTarget::Runtime(*helper),
+                            arguments: args.iter().map(|arg| Some((read(arg)?, arg.ty()))).collect::<Option<_>>()?,
+                        },
+                    )
                 }
                 _ => return None,
             };
@@ -353,7 +415,11 @@ fn callable_body(item: &IrItem) -> Option<&IrBody> {
 }
 
 fn call_targets(body: &IrBody) -> impl Iterator<Item = &str> {
-    body.blocks.iter().flat_map(|block| &block.instructions).filter_map(|instruction| match instruction {
+    body.blocks.iter().flat_map(block_call_targets)
+}
+
+fn block_call_targets(block: &IrBlock) -> impl Iterator<Item = &str> {
+    block.instructions.iter().filter_map(|instruction| match instruction {
         IrInstruction::Call { func: IrCallTarget::Function(name), .. } => Some(name.as_str()),
         _ => None,
     })
@@ -363,9 +429,8 @@ fn scalar(ty: &IrType) -> bool {
     matches!(ty, IrType::U8 | IrType::U16 | IrType::U32 | IrType::I32 | IrType::U64 | IrType::U128 | IrType::Bool)
 }
 
-// Reference parameters can be substituted with their immutable owner only
-// when the typed program observes the value. A resolved call checks the same
-// rule transitively through its admitted callee plan.
+// Reference parameters can be substituted with their immutable owner for
+// value observations. A retained call receives the actual reference.
 fn reference_uses_are_read_only(instruction: &IrInstruction) -> bool {
     matches!(
         instruction,
@@ -443,17 +508,27 @@ impl IrGenerator<'_> {
         args.into_iter()
             .map(|arg| match arg {
                 InlineArgument::Value(operand) => operand,
-                InlineArgument::Borrow(owner) => {
-                    let dest = self.new_var("argument_reference", IrType::Ref(Box::new(owner.ty.clone())));
-                    block.instructions.push(IrInstruction::Unary {
-                        dest: dest.clone(),
-                        op: UnaryOp::Ref,
-                        operand: IrOperand::Var(owner),
-                    });
-                    IrOperand::Var(dest)
-                }
+                InlineArgument::Borrow(owner) => self.materialize_argument_reference(owner, block),
             })
             .collect()
+    }
+
+    fn materialize_argument_reference(&mut self, owner: IrVar, block: &mut IrBlock) -> IrOperand {
+        let dest = self.new_var("argument_reference", IrType::Ref(Box::new(owner.ty.clone())));
+        block.instructions.push(IrInstruction::Unary { dest: dest.clone(), op: UnaryOp::Ref, operand: IrOperand::Var(owner) });
+        IrOperand::Var(dest)
+    }
+
+    fn materialize_retained_argument(&mut self, operand: IrOperand, original_type: &IrType, block: &mut IrBlock) -> IrOperand {
+        if let IrType::Ref(expected) = original_type
+            && let IrOperand::Var(owner) = &operand
+            && owner.ty == **expected
+        {
+            // Recreate the reference only on paths that reach the ordinary
+            // call. Replay substituted a stable owner for this borrow.
+            return self.materialize_argument_reference(owner.clone(), block);
+        }
+        operand
     }
 
     pub(super) fn inline_helper_call(
@@ -522,19 +597,26 @@ impl IrGenerator<'_> {
                     self.block_mut(blocks, active).instructions.push(IrInstruction::Move { dest: dest.clone(), src: value });
                     IrOperand::Var(dest)
                 }
-                InlineOperation::Call { target, arguments } => {
+                InlineOperation::InlineCall { target, arguments } => {
                     let callee = self.inline_helpers.0[target].clone();
                     let arguments = arguments.iter().map(bind).collect::<Vec<_>>();
                     let (result, continuation) = self.replay_inline_helper(&callee, &arguments, active, blocks);
                     active = continuation;
                     result
                 }
-                InlineOperation::RuntimeCall { helper, arguments } => {
-                    let dest = self.new_var("inline_runtime_value", step.ty.clone());
+                InlineOperation::RetainedCall { target, arguments } => {
+                    let name = if matches!(target, IrCallTarget::Runtime(_)) { "inline_runtime_value" } else { "call_tmp" };
+                    let args = arguments
+                        .iter()
+                        .map(|(argument, original_type)| {
+                            self.materialize_retained_argument(bind(argument), original_type, self.block_mut(blocks, active))
+                        })
+                        .collect();
+                    let dest = self.new_var(name, step.ty.clone());
                     self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
                         dest: Some(dest.clone()),
-                        func: IrCallTarget::Runtime(*helper),
-                        args: arguments.iter().map(bind).collect(),
+                        func: target.clone(),
+                        args,
                     });
                     IrOperand::Var(dest)
                 }

@@ -439,6 +439,139 @@ fn checked_branches_and_loop_helpers_compile_like_handwritten_control_flow() {
 }
 
 #[test]
+fn helper_frames_disappear_around_a_retained_shared_call() {
+    let total = "private fn total(seed: u128, count: u64) -> u128 {
+                     let mut index = 0;
+                     let mut sum = seed;
+                     while index < count { sum = sum + (index as u128); index = index + 1; }
+                     sum
+                 }";
+    for branched in [false, true] {
+        let (name, body) = if branched {
+            ("retained_shared_call_branch", "if enabled { total(seed, count) + 3 } else { 17 as u128 }")
+        } else {
+            ("retained_shared_call_value", "total(seed, count) + 3")
+        };
+        let extra = if branched { "enabled: bool, " } else { "" };
+        let enabled = if branched { "enabled, " } else { "" };
+        let witness_enabled = if branched { "witness enabled: bool, " } else { "" };
+        let shared_checks = "let right = total(9, count); require right == expected_right; require left == expected_left;";
+        let case = Case {
+            name,
+            declarations: total,
+            parameters: &format!(
+                "{witness_enabled}witness seed: u128, witness count: u64, witness expected_left: u128, witness expected_right: u128"
+            ),
+            helper: &format!(
+                "private fn wrapped({extra}seed: u128, count: u64) -> u128 {{ {body} }}
+                 private fn quoted({extra}seed: u128, count: u64) -> u128 {{ wrapped({enabled}seed, count) }}"
+            ),
+            inline: &format!("let left = {body}; {shared_checks}"),
+            abstraction: &format!("let left = quoted({enabled}seed, count); {shared_checks}"),
+            inputs: [
+                (true, 7, 0, 10, 9, 0),
+                (true, 7, 3, 13, 12, 0),
+                (true, 7, 3, 13, 13, ASSERTION),
+                (true, u128::MAX, 2, 0, 0, OVERFLOW),
+                (true, u128::MAX, 0, 0, 0, OVERFLOW),
+                (false, u128::MAX, 2, 17, 10, if branched { 0 } else { OVERFLOW }),
+            ]
+            .into_iter()
+            .map(|(enabled, seed, count, expected_left, expected_right, exit_code)| Input {
+                arguments: branched
+                    .then_some(Arg::Bool(enabled))
+                    .into_iter()
+                    .chain([Arg::U128(seed), Arg::U64(count), Arg::U128(expected_left), Arg::U128(expected_right)])
+                    .collect(),
+                exit_code,
+            })
+            .collect(),
+        };
+        check_pair(&case, "quoted", 0, 1, true);
+        let standard = compile_case(&case, true, CompilerDiagnostics::default());
+        assert_calls(&standard, "wrapped", 0);
+        assert_calls(&standard, "total", 2);
+    }
+}
+
+#[test]
+fn inlined_wrappers_preserve_reference_arguments_of_retained_calls() {
+    let case = Case {
+        name: "retained_borrowed_call",
+        declarations: "private struct Seed { value: u128, }
+                       private fn total(seed: &Seed, count: u64) -> u128 {
+                           let mut index = 0;
+                           let mut sum = seed.value;
+                           while index < count { sum = sum + (index as u128); index = index + 1; }
+                           sum
+                       }",
+        parameters: "witness enabled: bool, witness value: u128, witness count: u64, witness expected: u128",
+        helper: "private fn wrapped(enabled: bool, seed: &Seed, count: u64) -> u128 {
+                     if enabled { total(seed, count) + 3 } else { 17 as u128 }
+                 }
+                 private fn quoted(count: u64, enabled: bool, seed: &Seed) -> u128 { wrapped(enabled, seed, count) }",
+        inline: "let seed = new Seed { value: value, }; let fixed = new Seed { value: 9, };
+                 let left = if enabled { total(&seed, count) + 3 } else { 17 as u128 };
+                 require left + total(&fixed, count) == expected;",
+        abstraction: "let seed = new Seed { value: value, }; let fixed = new Seed { value: 9, };
+                      let left = quoted(count: count, enabled: enabled, seed: &seed);
+                      require left + total(&fixed, count) == expected;",
+        inputs: [
+            (true, 7, 0, 19, 0),
+            (true, 7, 3, 25, 0),
+            (false, u128::MAX, 2, 27, 0),
+            (true, 7, 3, 26, ASSERTION),
+            (true, u128::MAX, 2, 0, OVERFLOW),
+        ]
+        .into_iter()
+        .map(|(enabled, value, count, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(enabled), Arg::U128(value), Arg::U64(count), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "quoted", 0, 1, true);
+    let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&standard, "wrapped", 0);
+    assert_calls(&standard, "total", 2);
+}
+
+#[test]
+fn inlined_wrappers_preserve_fixed_record_results_of_retained_calls() {
+    let case = Case {
+        name: "retained_record_result",
+        declarations: "private struct Settlement { debit: u128, balance: u128, }
+                       private fn settle(available: u128, fee: u128, count: u64) -> Settlement {
+                           let mut index: u64 = 0;
+                           let mut debit: u128 = 0;
+                           while index < count { debit = debit + fee; index = index + 1; }
+                           new Settlement { debit: debit, balance: available - debit, }
+                       }",
+        parameters: "witness available: u128, witness fee: u128, witness count: u64, witness expected: u128",
+        helper: "private fn quote(available: u128, fee: u128, count: u64) -> Settlement { settle(available, fee, count) }",
+        inline: "let settlement = settle(available, fee, count);
+                 let other = settle(100, 2, count);
+                 require settlement.balance == expected;
+                 require settlement.debit + settlement.balance == available;
+                 require other.debit + other.balance == 100;",
+        abstraction: "let settlement = quote(available, fee, count);
+                      let other = settle(100, 2, count);
+                      require settlement.balance == expected;
+                      require settlement.debit + settlement.balance == available;
+                      require other.debit + other.balance == 100;",
+        inputs: [(100, 8, 3, 76, 0), (u128::MAX, 1 << 80, 0, u128::MAX, 0), (100, 8, 3, 75, ASSERTION), (3, 2, 2, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(available, fee, count, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(available), Arg::U128(fee), Arg::U64(count), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "quote", 0, 1, true);
+    assert_calls(&compile_case(&case, true, CompilerDiagnostics::default()), "settle", 2);
+}
+
+#[test]
 fn single_use_helpers_match_handwritten_large_bodies() {
     const TERMS: u128 = 144;
     let statements = (1..=TERMS).map(|index| format!("let sum_{index} = sum_{} + amount;\n", index - 1)).collect::<String>();

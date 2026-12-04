@@ -8,6 +8,7 @@ pub(super) struct InlineControlFlow {
     parameters: Vec<IrParam>,
     locals: BTreeMap<usize, IrVar>,
     cast_sources: HashSet<usize>,
+    expanded_calls: HashSet<(BlockId, usize)>,
     call_aliases: HashSet<usize>,
     returns: usize,
     reenters: bool,
@@ -29,6 +30,7 @@ impl InlineControlFlow {
         let mut locals = BTreeMap::new();
         let mut blocks = Vec::new();
         let mut cast_sources = HashSet::new();
+        let mut expanded_calls = HashSet::new();
         let mut call_aliases = HashSet::new();
         let mut cost = InlineCost::default();
         cost.add_steps(parameters.iter().filter(|param| param.is_mut).count(), limit)?;
@@ -46,7 +48,7 @@ impl InlineControlFlow {
         };
         for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
             cost.add_steps(block.instructions.len() + 1, limit)?;
-            for instruction in &block.instructions {
+            for (index, instruction) in block.instructions.iter().enumerate() {
                 if !reference_uses_are_read_only(instruction) {
                     return None;
                 }
@@ -56,8 +58,10 @@ impl InlineControlFlow {
                     return None;
                 }
                 let dest = value_destination(instruction)?;
-                if let IrInstruction::Call { func: IrCallTarget::Function(target), args, .. } = instruction {
-                    cost.include(helpers.call_plan(target, dest, args)?.cost, limit)?;
+                if let IrInstruction::Call { func: IrCallTarget::Function(target), args, .. } = instruction
+                    && helpers.nested_call(target, dest, args, records, &mut cost, limit)? == CallInlining::Expand
+                {
+                    expanded_calls.insert((block.id, index));
                     // Substitute a call result only when it is a local with
                     // a single definition and no use before this instruction
                     // in the replay order.
@@ -111,8 +115,10 @@ impl InlineControlFlow {
             blocks.push(block);
         }
         cost.add_steps(cast_sources.len(), limit)?;
-        (returns > 0)
-            .then_some((Self { blocks, parameters: parameters.clone(), locals, cast_sources, call_aliases, returns, reenters }, cost))
+        (returns > 0).then_some((
+            Self { blocks, parameters: parameters.clone(), locals, cast_sources, expanded_calls, call_aliases, returns, reenters },
+            cost,
+        ))
     }
 }
 
@@ -177,8 +183,10 @@ impl IrGenerator<'_> {
         for (index, original) in plan.blocks.iter().enumerate() {
             let mut active = if index == 0 { entry } else { self.push_block(blocks) };
             mapped.insert(original.id, active);
-            for instruction in &original.instructions {
-                if let IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args } = instruction {
+            for (index, instruction) in original.instructions.iter().enumerate() {
+                if let IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args } = instruction
+                    && plan.expanded_calls.contains(&(original.id, index))
+                {
                     let callee = self.inline_helpers.0[target].clone();
                     let arguments = args.iter().map(|arg| bind(arg, &local_values)).collect::<Vec<_>>();
                     let first_callee_local = self.var_counter;
@@ -194,6 +202,18 @@ impl IrGenerator<'_> {
                     self.block_mut(blocks, active)
                         .instructions
                         .push(IrInstruction::Move { dest: local_values[&dest.id].clone(), src: value });
+                } else if let IrInstruction::Call { dest: Some(dest), func, args } = instruction {
+                    let arguments = args
+                        .iter()
+                        .map(|arg| {
+                            self.materialize_retained_argument(bind(arg, &local_values), &arg.ty(), self.block_mut(blocks, active))
+                        })
+                        .collect();
+                    self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
+                        dest: Some(local_values[&dest.id].clone()),
+                        func: func.clone(),
+                        args: arguments,
+                    });
                 } else {
                     self.block_mut(blocks, active)
                         .instructions
@@ -270,9 +290,6 @@ fn remap(instruction: &IrInstruction, locals: &HashMap<usize, IrVar>, bind: &imp
             variant: variant.clone(),
             field_index: *field_index,
         },
-        IrInstruction::Call { func: func @ IrCallTarget::Runtime(_), args, .. } => {
-            IrInstruction::Call { dest: Some(dest), func: func.clone(), args: args.iter().map(bind).collect() }
-        }
         _ => unreachable!("checked by value_destination"),
     }
 }
