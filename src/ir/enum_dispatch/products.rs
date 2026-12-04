@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use super::{scalar, targets, Analysis, ConstructorPath, ConstructorTrace, Discarded, Field, KnownEnum};
 use crate::ast::{ParamSource, UnaryOp};
 use crate::ir::aggregate_storage::{fixed_aggregate_value, fixed_nominal_layouts, FixedNominalLayouts};
+use crate::ir::allocated::{AllocatedOperation, IrAllocatedValue};
 use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
 use crate::ir::{
     BlockId, IrBlock, IrBody, IrBorrowRegion, IrCallTarget, IrInstruction, IrItem, IrModule, IrOperand, IrTerminator, IrType, IrVar,
@@ -70,6 +71,23 @@ impl Calls {
                 && signature.params.iter().zip(args).all(|(ty, value)| *ty == value.ty())
                 && dest.as_ref().is_none_or(|dest| dest.ty == signature.result)
         })
+    }
+
+    fn admits_allocated_member(&self, operation: &IrAllocatedValue) -> bool {
+        // Each chosen path keeps the original member operations in order.
+        // The choice does not establish or retire the arena's identity.
+        let Some(owner) = &operation.owner else { return false };
+        let owner_matches = match owner.ty() {
+            IrType::Named(name) => name == operation.declaration.name,
+            IrType::Ref(ty) if operation.operation.is_read_only() => {
+                matches!(*ty, IrType::Named(name) if name == operation.declaration.name)
+            }
+            _ => false,
+        };
+        owner_matches
+            && !matches!(operation.operation, AllocatedOperation::New | AllocatedOperation::Drop)
+            && operation.dest.as_ref().is_none_or(|dest| self.owned_value(&dest.ty))
+            && operation.args.iter().all(|arg| self.owned_value(&arg.ty()))
     }
 
     pub(super) fn wide_destination<'a>(&self, instruction: &'a IrInstruction) -> Option<&'a IrVar> {
@@ -364,11 +382,7 @@ fn local_writes<'a>(instructions: impl Iterator<Item = &'a IrInstruction>, calls
             IrInstruction::Index { dest, arr, idx }
                 if calls.owned_value(&dest.ty) && calls.argument(&arr.ty()) && scalar(&idx.ty()) => {}
             IrInstruction::Call { .. } if calls.admits(instruction) => {}
-            IrInstruction::AllocatedValue(op)
-                if op.operation.is_read_only()
-                    && op.owner.as_ref().is_some_and(|owner| matches!(owner.ty(), IrType::Ref(ty) if matches!(&*ty, IrType::Named(name) if *name == op.declaration.name)))
-                    && op.dest.as_ref().is_none_or(|dest| calls.owned_value(&dest.ty))
-                    && op.args.iter().all(|arg| calls.owned_value(&arg.ty())) => {}
+            IrInstruction::AllocatedValue(op) if calls.admits_allocated_member(op) => {}
             _ => return None,
         }
         visit_instruction_variable_accesses(instruction, |value, written| {

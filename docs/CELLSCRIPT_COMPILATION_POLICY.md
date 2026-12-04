@@ -68,8 +68,10 @@ references. The call still runs once on the selected path, and a wide return
 can feed a payload from caller-owned storage. Fusion can run inside a lexical
 borrow while preserving its original boundaries. When a choice contains a
 complete borrow region, each copy of that choice preserves the borrow's start
-and end around the same operations. The compiler then compacts the surviving
-local slots.
+and end around the same operations. The choice can also write to an existing
+collection after the borrow ends. Each executed path preserves the member
+operations and their checks in source order. The compiler then compacts the
+surviving local slots.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -179,7 +181,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v281 with
+incoming status check. The native artifact cache uses generation v282 with
 this lowering.
 
 ### CKB-VM measurements
@@ -354,6 +356,14 @@ bytes for explicit scalar branches. With a short-circuit condition spanning
 the borrow across blocks, the tagged form takes 24,268 cycles and uses
 27,072 `.text` bytes, compared with 25,624 cycles and 30,728 bytes. The
 original tagged forms took 70,489 and 70,131 cycles respectively.
+
+Adding a checked vector push after the loan ends takes 39,900 cycles and
+uses 63,960 `.text` bytes with the fused match. The explicit scalar branches
+take 41,342 cycles and use 67,880 bytes. Materializing the enums took 81,189
+cycles and used 81,936 bytes. The paired regression also tests a write to the
+new element, the order of the read and writes, and full or empty collections.
+At 24 sites, the multi-block read-only borrow case exhausts the independent
+checker's nested memory-effect state budget for both source forms.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

@@ -2178,29 +2178,45 @@ fn constructor_dispatch_preserves_retained_scalar_calls_and_wide_results() {
 
 #[test]
 fn constructor_dispatch_relocates_closed_lexical_borrows() {
-    for (name, read, single_block) in [
-        ("constructor_dispatch_one_block_loan", "selected = view.values[0] == 1;", true),
-        ("constructor_dispatch_multi_block_loan", "selected = (view.values[0] == 1) && right;", false),
+    for (name, read, single_block, mutates) in [
+        ("constructor_dispatch_one_block_loan", "selected = view.values[0] == 1;", true, false),
+        ("constructor_dispatch_multi_block_loan", "selected = (view.values[0] == 1) && right;", false, false),
+        (
+            "constructor_dispatch_write_after_loan",
+            "selected = (view.values[0] == 1) && (view.values.len() == 1) && right;",
+            false,
+            true,
+        ),
     ] {
         let prefix = "let mut work = Work::new();
-                      if populated { if right { work.values.push(1); } else { work.values.push(0); } }";
+                      if populated { if right { work.values.push(1); } else { work.values.push(0); } }
+                      if full { work.values.push(3); }";
         let borrow = format!("let mut selected = false; borrow work as view {{ {read} }}");
+        let write = if mutates { "work.values.push(7); work.values.set(1, 9);" } else { "" };
+        let check = if mutates {
+            "if build { require work.values.len() == 2; require work.values[1] == 9; }
+             else { require work.values.len() == 0; }"
+        } else {
+            ""
+        };
         let case = Case {
             name,
-            declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 }, }
+            declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 2 }, }
                            private enum Side { A(u128), B(u128), }
                            private enum Plan { Pair(Side, Side), Keep(u128), }",
             parameters: "witness build: bool, witness left: bool, witness right: bool, witness populated: bool,
-                         witness initial: u128, witness divisor: u128, witness amount: u128, witness expected: u128",
+                         witness full: bool, witness initial: u128, witness divisor: u128, witness amount: u128, witness expected: u128",
             helper: "",
             inline: &format!(
                 "{prefix}
                  let result = if build {{
                      let a = if left {{ initial / divisor }} else {{ initial }};
                      {borrow}
+                     {write}
                      if left {{ if selected {{ a + amount }} else {{ (a ^ amount) + 1 }} }}
                      else {{ if selected {{ a ^ amount }} else {{ a + 1 }} }}
                  }} else {{ initial }};
+                 {check}
                  work.drop(); require result == expected;"
             ),
             abstraction: &format!(
@@ -2208,7 +2224,7 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
                  let plan = if build {{
                      Plan::Pair(
                          if left {{ Side::A(initial / divisor) }} else {{ Side::B(initial) }},
-                         {{ {borrow} if selected {{ Side::A(amount) }} else {{ Side::B(amount) }} }},
+                         {{ {borrow} {write} if selected {{ Side::A(amount) }} else {{ Side::B(amount) }} }},
                      )
                  }} else {{ Plan::Keep(initial) }};
                  let result = match plan {{
@@ -2218,6 +2234,7 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
                      Plan::Pair(Side::B(a), Side::B(_)) => a + 1,
                      Plan::Keep(a) => a,
                  }};
+                 {check}
                  work.drop(); require result == expected;"
             ),
             inputs: [
@@ -2229,13 +2246,18 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
                 (true, true, true, false, 0, 0, DIVISION),
                 (true, false, true, false, 0, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
             ]
+            .map(|(build, left, right, populated, divisor, expected, exit_code)| {
+                (build, left, right, populated, false, divisor, expected, exit_code)
+            })
             .into_iter()
-            .map(|(build, left, right, populated, divisor, expected, exit_code)| Input {
+            .chain(mutates.then_some((true, false, true, true, true, 0, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64)))
+            .map(|(build, left, right, populated, full, divisor, expected, exit_code)| Input {
                 arguments: vec![
                     Arg::Bool(build),
                     Arg::Bool(left),
                     Arg::Bool(right),
                     Arg::Bool(populated),
+                    Arg::Bool(full),
                     Arg::U128(40),
                     Arg::U128(divisor),
                     Arg::U128(6),
