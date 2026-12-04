@@ -619,7 +619,9 @@ action burn(input token: Token, witness value: u64) {
     consume token;
 }
 "#;
-    let fixture = external_fixture(NESTED_SOURCE, cellscript::CompilerDiagnostics::default());
+    // Keep a real frame copy in this fixture so its certified writes can be checked.
+    let diagnostics = cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::DeadCode);
+    let fixture = external_fixture(NESTED_SOURCE, diagnostics);
     fixed_external_codec(&fixture).unwrap();
     let memcpy_entry = fixture.record.entries.iter().find(|entry| entry.name == "__cellscript_memcpy_fixed").unwrap();
     let memcpy_start = fixture.record.blocks.iter().find(|block| block.id == memcpy_entry.entry_block).unwrap().range.start;
@@ -655,7 +657,12 @@ action burn(input token: Token, witness value: u64) {
     consume token;
 }
 "#;
-    for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    let standard = cellscript::CompilerDiagnostics::default();
+    for (opt, has_frame_copy) in [
+        (standard, false),
+        (standard.without(cellscript::OptimizationPass::DeadCode), true),
+        (cellscript::CompilerDiagnostics::without_optimizations(), true),
+    ] {
         let fixture = external_fixture(NESTED_SOURCE, opt);
         let checked = fixed_external_codec(&fixture).unwrap();
         let record: Value = serde_json::from_slice(&checked.canonical_bytes().unwrap()).unwrap();
@@ -681,8 +688,13 @@ action burn(input token: Token, witness value: u64) {
         // Machine-word mutations at the certified copy sites reject: the
         // destination offset escapes the frame, the length becomes unbounded,
         // or the call target leaves the certified helper.
-        let memcpy_entry = fixture.record.entries.iter().find(|entry| entry.name == "__cellscript_memcpy_fixed").unwrap();
-        let memcpy_start = fixture.record.blocks.iter().find(|block| block.id == memcpy_entry.entry_block).unwrap().range.start;
+        let memcpy_start = fixture
+            .record
+            .entries
+            .iter()
+            .find(|entry| entry.name == "__cellscript_memcpy_fixed")
+            .and_then(|entry| fixture.record.blocks.iter().find(|block| block.id == entry.entry_block))
+            .map(|block| block.range.start);
         let burn = fixture.record.entries.iter().find(|entry| entry.name == "burn").unwrap();
         let burn_start = fixture.record.blocks.iter().find(|block| block.id == burn.entry_block).unwrap().range.start;
         let elf = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
@@ -691,12 +703,12 @@ action burn(input token: Token, witness value: u64) {
             if matches!(instruction.word & 0x7f, 0x6f | 0x67)
                 && ((instruction.word >> 7) & 31) == 1
                 && instruction.address >= burn_start
-                && elf.control_flow.iter().any(|flow| flow.address == instruction.address && flow.target == memcpy_start)
+                && elf.control_flow.iter().any(|flow| flow.address == instruction.address && Some(flow.target) == memcpy_start)
             {
                 sites.push(instruction.address);
             }
         }
-        assert!(!sites.is_empty(), "opt={opt}");
+        assert_eq!(!sites.is_empty(), has_frame_copy, "opt={opt}");
         for site in sites {
             for mutation in ["destination", "length"] {
                 let mut changed = fixture.clone();

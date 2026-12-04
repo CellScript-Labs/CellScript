@@ -98,7 +98,9 @@ fn prepare_compile_ir_with_arena_inlining(
 
     // 4. Generate IR
     let mut inline_declarations = None;
-    let ir = if options.diagnostics.enabled(OptimizationPass::Inlining) && options.diagnostics.enabled(OptimizationPass::DeadCode) {
+    let replay_helpers =
+        options.diagnostics.enabled(OptimizationPass::Inlining) && options.diagnostics.enabled(OptimizationPass::DeadCode);
+    let ir = if replay_helpers {
         let (optimized, erased) =
             ir::generate_optimized(lowering_ast, resolver, &source_ir, options.diagnostics, inline_owned_arenas)?;
         let exported = erased
@@ -123,6 +125,11 @@ fn prepare_compile_ir_with_arena_inlining(
     // Artifact selection resolves physical source/group bindings. Reconstruct
     // those facts before representation-only IR optimization.
     let scoped_facts = effects::populate(&mut ir)?;
+    if replay_helpers {
+        // Select the entry's concrete nominal layouts before storage erasure
+        // can remove their last executable use.
+        ir::eliminate_dead_record_storage(&mut ir);
+    }
     ir::optimize_runtime_operations(&mut ir, options.diagnostics);
     if options.diagnostics.enabled(OptimizationPass::BranchFusion) {
         ir::fuse_condition_branches(&mut ir);

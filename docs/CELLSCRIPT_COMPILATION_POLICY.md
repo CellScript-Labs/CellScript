@@ -49,8 +49,10 @@ readable. Executable initializers and
 index checks still run, and a live enum match keeps its tag checks and payload
 reads. Proven copies of immutable fields can forward to scalar arithmetic, and
 the remaining scalar locals can use consecutive slots. In scalar-only artifacts,
-unused descriptors for these records are omitted from the ELF. Their source
-declarations remain in compiler metadata.
+unused descriptors for these records are omitted from the ELF. The compiler
+selects the entry's layout dependencies before erasing record storage. The
+typed record keeps the concrete layouts and generic instances in that
+dependency closure even when the entry no longer copies or stores their values.
 Branch fusion can also route each local enum constructor directly into the
 corresponding `match` arm. It follows forwarded constructor values and nested
 enum projections when the selected tags are determined on every incoming
@@ -181,8 +183,8 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v283 with
-this lowering and its entry-scoped ProofPlan links.
+incoming status check. The native artifact cache uses generation v284 with
+this lowering and its entry-scoped layout and ProofPlan evidence.
 
 ### CKB-VM measurements
 

@@ -429,6 +429,38 @@ public action selected(witness marker: Marker<(IdentityToken, IdentityToken)>, w
 }
 
 #[test]
+fn selected_entry_retains_the_generic_layout_of_an_erased_record() {
+    let source = r#"
+module scoped_generic_record;
+private struct Pair<T: fixed_value> { value: T, }
+private struct Unrelated { value: u64, }
+private fn extract(value: u64) -> u64 {
+    let pair: Pair<u64> = new Pair<u64> { value: value, };
+    pair.value
+}
+public action selected(witness value: u64) { require extract(value) > 0; }
+public action other(witness value: Unrelated) { require value.value > 0; }
+"#;
+    let directory = tempfile::tempdir().unwrap();
+    let input = Utf8Path::from_path(directory.path()).unwrap().join("main.cell");
+    std::fs::write(&input, source).unwrap();
+    let optimized = compile_file_with_entry_action(&input, options("riscv64-elf"), "selected").unwrap();
+    assert_contract(&optimized, "action", "selected");
+    let typed = &optimized.verified_lowering_record.as_ref().unwrap().typed_semantics;
+    let instance = typed.instantiations.iter().find(|instance| instance.template == "Pair").unwrap();
+    assert_eq!(instance.type_arguments, ["u64"]);
+    assert!(typed.types.iter().any(|ty| ty.name == instance.lowered_names[0]));
+    assert!(!typed.types.iter().any(|ty| ty.name == "Unrelated"));
+    assert!(!typed.entries.iter().any(|entry| entry.name == "extract" || entry.name == "other"));
+
+    std::fs::write(&input, source.replace("require extract(value) > 0", "require value > 0")).unwrap();
+    let direct = compile_file_with_entry_action(&input, options("riscv64-elf"), "selected").unwrap();
+    assert_eq!(optimized.artifact_bytes, direct.artifact_bytes);
+    assert_execution(&optimized, "action", "selected", Some(1), 0);
+    assert_execution(&optimized, "action", "selected", Some(0), 5);
+}
+
+#[test]
 fn specialization_marker_is_reserved_by_the_source_generic_kernel() {
     for declaration in [
         "struct Note__mono__not_hex { value: u64 }",

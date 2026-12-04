@@ -86,7 +86,7 @@ pub(super) fn literal_has_fixed_storage(value: &super::IrConst) -> bool {
     }
 }
 
-pub(super) fn eliminate_dead_record_storage(module: &mut IrModule) {
+pub(crate) fn eliminate_dead_record_storage(module: &mut IrModule) {
     let layouts = fixed_nominal_layouts(module);
     if layouts.records.is_empty() {
         return;
