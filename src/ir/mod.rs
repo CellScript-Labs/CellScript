@@ -29,6 +29,8 @@ mod checks;
 mod collection_calls;
 mod condition_fusion;
 mod copy_reuse;
+mod scalar_liveness;
+pub(crate) use scalar_liveness::eliminate_dead_literal_writes;
 mod enum_dispatch;
 pub(crate) use enum_dispatch::fuse_constructor_dispatch;
 mod control_flow;

@@ -5,15 +5,13 @@ use std::convert::Infallible;
 
 use super::branch_threading::reachable;
 use super::condition_fusion::{local_rewrite_anchors, BlockWorklist, ControlFlowGraph};
+use super::scalar_liveness::{live_before, live_exits, MAX_FACT_WORK, MAX_SOLVER_WORK};
 use super::type_visit::visit_instruction_variable_accesses;
 use super::u128_storage::{exclude_written_u128_locals, materialized_u128_destination, owned_u128_locals, readonly_witness_u128};
 use super::{scalar, BlockId, IrBlock, IrBody, IrConst, IrInstruction, IrOperand, IrParam, IrTerminator, IrType, IrVar};
 use crate::ast::{BinaryOp, ParamSource, UnaryOp};
 
-const MAX_FACT_WORK: usize = 262_144;
 type Values = Vec<Option<usize>>;
-
-const MAX_SOLVER_WORK: usize = MAX_FACT_WORK * 8;
 
 pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], witness_entry: bool, lifecycle: &HashSet<BlockId>) {
     let Some(locals) = Locals::collect(body, params, witness_entry) else { return };
@@ -60,14 +58,14 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
     }
 
     let retained = prune_decided_copy_paths(&mut blocks, &mut edges, &copies, &decisions, &protected);
-    let Some(outgoing) = live_exits(&blocks, &edges, &copies, &locals) else { return };
+    let Some(outgoing) = live_exits(&blocks, &edges, &copies, &locals.indices) else { return };
     let mut reads = Vec::new();
     for ((block, mut live), copies) in blocks.iter_mut().zip(outgoing).zip(copies) {
         if copies.is_empty() {
             continue;
         }
         let mut erase = vec![false; copies.len()];
-        live_before(block, &locals, &copies, &mut live, &mut reads, |position| erase[position] = true);
+        live_before(block, &locals.indices, &copies, &mut live, &mut reads, |position| erase[position] = true);
         if erase.contains(&true) {
             changed = true;
             let mut erase = erase.into_iter();
@@ -227,78 +225,6 @@ fn intersect(previous: &mut [Option<usize>], incoming: &[Option<usize>]) -> bool
         *left = common;
     }
     changed
-}
-
-fn live_exits(
-    blocks: &[IrBlock],
-    edges: &[[Option<usize>; 2]],
-    copies: &[Vec<Option<usize>>],
-    locals: &Locals,
-) -> Option<Vec<Vec<bool>>> {
-    let size = locals.vars.len();
-    let mut predecessors = vec![Vec::new(); blocks.len()];
-    for (index, successors) in edges.iter().enumerate() {
-        for successor in successors.iter().flatten() {
-            predecessors[*successor].push(index);
-        }
-    }
-    let mut outgoing = vec![vec![false; size]; blocks.len()];
-    let mut pending = BlockWorklist::new(blocks.len(), (0..blocks.len()).rev());
-    let mut budget = MAX_SOLVER_WORK;
-    let mut reads = Vec::new();
-    while let Some(index) = pending.pop() {
-        let block = &blocks[index];
-        budget = budget.checked_sub(size * (block.instructions.len() + predecessors[index].len() + 1))?;
-        let mut live = outgoing[index].clone();
-        live_before(block, locals, &copies[index], &mut live, &mut reads, |_| {});
-        for &predecessor in &predecessors[index] {
-            let mut changed = false;
-            for (previous, required) in outgoing[predecessor].iter_mut().zip(&live) {
-                changed |= *required && !*previous;
-                *previous |= *required;
-            }
-            if changed {
-                pending.push(predecessor);
-            }
-        }
-    }
-    Some(outgoing)
-}
-
-fn live_before(
-    block: &IrBlock,
-    locals: &Locals,
-    copies: &[Option<usize>],
-    live: &mut [bool],
-    reads: &mut Vec<usize>,
-    mut erase: impl FnMut(usize),
-) {
-    if let IrTerminator::Return(Some(IrOperand::Var(var))) | IrTerminator::Branch { cond: IrOperand::Var(var), .. } = &block.terminator
-        && let Some(slot) = locals.index(var)
-    {
-        live[slot] = true;
-    }
-    for (position, instruction) in block.instructions.iter().enumerate().rev() {
-        // A removable copy makes its input live only when its result is live.
-        if copies.get(position).is_some_and(|dest| dest.is_some_and(|slot| !live[slot])) {
-            erase(position);
-            continue;
-        }
-        visit_instruction_variable_accesses(instruction, |var, write| {
-            if let Some(slot) = locals.index(var) {
-                if write {
-                    live[slot] = false;
-                } else {
-                    reads.push(slot);
-                }
-            }
-            Ok::<_, Infallible>(())
-        })
-        .unwrap();
-        for slot in reads.drain(..) {
-            live[slot] = true;
-        }
-    }
 }
 
 struct Locals {

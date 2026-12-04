@@ -122,6 +122,58 @@ fn compile_checked(source: &str, diagnostics: cellscript::CompilerDiagnostics) -
 }
 
 #[test]
+fn dead_literal_writes_keep_lexical_borrow_positions_and_optional_defaults() {
+    use cellscript::EntryWitnessArg as Arg;
+    use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
+
+    for conditional in [false, true] {
+        let write = if conditional { "if read { observed = view.values[index]; }" } else { "observed = view.values[index];" };
+        let compiled = compile_checked(
+            &format!(
+                "module captured_borrow_value;
+                 collections Work {{ limits {{ bytes: 512, allocations: 4 }}, values: Vec<u128> {{ items: 2 }}, }}
+                 action inspect(witness read: bool, witness index: u64, witness expected: u128) {{
+                     let mut work = Work::new();
+                     work.values.push(18446744073709551617);
+                     let mut observed = 0 as u128;
+                     borrow work as view {{ {write} }}
+                     work.drop();
+                     require observed == expected;
+                 }}"
+            ),
+            cellscript::CompilerDiagnostics::default(),
+        );
+        let record = compiled.verified_lowering_record.as_ref().unwrap();
+        let entry = record.typed_semantics.entries.iter().find(|entry| entry.name == "inspect").unwrap();
+        let observed = entry.locals.iter().find(|local| local.name == "observed").unwrap().id;
+        assert_eq!(
+            entry
+                .blocks
+                .iter()
+                .flat_map(|block| &block.operations)
+                .any(|op| op.opcode == "load-const" && op.destinations == [observed]),
+            conditional
+        );
+        let [borrow] = entry.borrows.as_slice() else { panic!("expected one lexical loan") };
+        if !conditional {
+            let start = entry.blocks.iter().find(|block| block.id == borrow.start_block).unwrap();
+            assert!(matches!(
+                start.operations[borrow.start_operation as usize].detail,
+                TypedSemanticOperationDetail::AllocatedValue { operation: Operation::Get, .. }
+            ));
+            assert_eq!(borrow.end_block, Some(borrow.start_block));
+            assert_eq!(borrow.end_operation, Some(borrow.start_operation + 2));
+        }
+        for (read, index, expected, exit) in [(true, 0, 18446744073709551617, 0), (true, 1, 0, 21), (true, 0, 0, 5)] {
+            assert_eq!(execute_compiled(&compiled, &[Arg::Bool(read), Arg::U64(index), Arg::U128(expected)]).exit_code, exit);
+        }
+        if conditional {
+            assert_eq!(execute_compiled(&compiled, &[Arg::Bool(false), Arg::U64(1), Arg::U128(0)]).exit_code, 0);
+        }
+    }
+}
+
+#[test]
 fn checked_u128_negation_preserves_literal_and_variable_failures() {
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for body in [
