@@ -12,8 +12,11 @@ use crate::ir::{
     BlockId, IrBlock, IrBody, IrBorrowRegion, IrCallTarget, IrInstruction, IrItem, IrModule, IrOperand, IrTerminator, IrType, IrVar,
 };
 
+mod allocations;
+use allocations::ScopedOwners;
+
 // Each remaining choice can multiply the number of paths. Limit additional
-// scalar instructions and terminators before copying a region.
+// instructions and terminators before copying a region.
 const MAX_DUPLICATED_STEPS: usize = 128;
 
 struct CallSignature {
@@ -125,8 +128,12 @@ impl FreshIds {
     }
 
     fn snapshot(&mut self, source: &IrVar) -> Option<IrVar> {
+        Some(IrVar { id: self.local()?, name: source.name.clone(), ty: source.ty.clone() })
+    }
+
+    fn local(&mut self) -> Option<usize> {
         self.locals = self.locals.checked_add(1)?;
-        Some(IrVar { id: self.locals, name: source.name.clone(), ty: source.ty.clone() })
+        Some(self.locals)
     }
 }
 
@@ -136,11 +143,19 @@ pub(super) struct ProductRewrite<'a> {
     pub(super) branches: HashMap<BlockId, IrBlock>,
     pub(super) insertions: HashMap<BlockId, Vec<BlockId>>,
     pub(super) borrows: HashMap<usize, Vec<IrBorrowRegion>>,
+    pub(super) replays_allocations: bool,
 }
 
 impl<'a> ProductRewrite<'a> {
     pub(super) fn new(ids: &'a mut FreshIds) -> Self {
-        Self { ids, steps: 0, branches: HashMap::new(), insertions: HashMap::new(), borrows: HashMap::new() }
+        Self {
+            ids,
+            steps: 0,
+            branches: HashMap::new(),
+            insertions: HashMap::new(),
+            borrows: HashMap::new(),
+            replays_allocations: false,
+        }
     }
 
     fn extend<'b>(&mut self, inputs: Vec<PartialPath<'b>>, choice: Choice<'b>) -> Option<Vec<PartialPath<'b>>> {
@@ -149,6 +164,7 @@ impl<'a> ProductRewrite<'a> {
         if self.steps > MAX_DUPLICATED_STEPS {
             return None;
         }
+        self.replays_allocations |= !choice.owners.is_empty();
         let mut outputs = Vec::new();
         for (index, mut path) in inputs.into_iter().enumerate() {
             // The original outer value captured this payload before evaluating
@@ -176,8 +192,10 @@ impl<'a> ProductRewrite<'a> {
                 };
                 ids.insert(template, id);
             }
+            let owners = if index == 0 { HashMap::new() } else { choice.owners.fresh_locals(self.ids)? };
             for &(key, loan) in &choice.borrows {
                 let mut relocated = loan.clone();
+                allocations::remap_loan(&mut relocated, &owners);
                 let prefix = |id| if id == choice.root { path.prefix.len() } else { 0 };
                 relocated.start_block = *ids.get(&loan.start_block)?;
                 relocated.start_instruction = loan.start_instruction.checked_add(prefix(loan.start_block))?;
@@ -189,10 +207,13 @@ impl<'a> ProductRewrite<'a> {
             for child in &choice.paths {
                 let mut values = path.values.clone();
                 values.push((choice.field, child.value.clone()));
-                outputs.push(PartialPath { exit: ids[&child.exit], prefix: child.prefix.clone(), values });
+                let mut prefix = child.prefix.clone();
+                allocations::remap_instructions(&mut prefix, &owners);
+                outputs.push(PartialPath { exit: ids[&child.exit], prefix, values });
             }
             for &source in &choice.blocks {
                 let mut block = source.clone();
+                allocations::remap_instructions(&mut block.instructions, &owners);
                 if block.id == choice.root {
                     block.instructions.splice(..0, std::mem::take(&mut path.prefix));
                 }
@@ -227,6 +248,7 @@ struct Choice<'a> {
     paths: Vec<ConstructorPath<'a>>,
     writes: HashSet<usize>,
     borrows: Vec<(usize, &'a IrBorrowRegion)>,
+    owners: ScopedOwners,
 }
 
 impl<'a> Choice<'a> {
@@ -277,11 +299,10 @@ impl<'a> Choice<'a> {
                 borrows.push((key, loan));
             }
         }
-        let writes = local_writes(
-            blocks.iter().flat_map(|block| &block.instructions).chain(paths.iter().flat_map(|path| &path.prefix)),
-            analysis.calls,
-        )?;
-        Some(Self { field, root, blocks, paths, writes, borrows })
+        let instructions = || blocks.iter().flat_map(|block| &block.instructions).chain(paths.iter().flat_map(|path| &path.prefix));
+        let owners = ScopedOwners::trace(root, &blocks, &paths, instructions(), &borrows, analysis)?;
+        let writes = local_writes(instructions(), analysis.calls, &owners)?;
+        Some(Self { field, root, blocks, paths, writes, borrows, owners })
     }
 
     fn steps(&self) -> usize {
@@ -358,10 +379,15 @@ impl<'a> ConstructorTrace<'a, '_> {
     }
 }
 
-fn local_writes<'a>(instructions: impl Iterator<Item = &'a IrInstruction>, calls: &Calls) -> Option<HashSet<usize>> {
+fn local_writes<'a>(
+    instructions: impl Iterator<Item = &'a IrInstruction>,
+    calls: &Calls,
+    owners: &ScopedOwners,
+) -> Option<HashSet<usize>> {
     let mut writes = HashSet::new();
     for instruction in instructions {
         match instruction {
+            IrInstruction::Move { dest, src: IrOperand::Var(source) } if owners.is_transfer(dest, source) => {}
             IrInstruction::Move { dest, src: IrOperand::Var(reference) }
                 if matches!(dest.ty, IrType::Ref(_)) && dest.ty == reference.ty && calls.argument(&dest.ty) => {}
             IrInstruction::LoadConst { .. }
@@ -383,6 +409,7 @@ fn local_writes<'a>(instructions: impl Iterator<Item = &'a IrInstruction>, calls
                 if calls.owned_value(&dest.ty) && calls.argument(&arr.ty()) && scalar(&idx.ty()) => {}
             IrInstruction::Call { .. } if calls.admits(instruction) => {}
             IrInstruction::AllocatedValue(op) if calls.admits_allocated_member(op) => {}
+            IrInstruction::AllocatedValue(op) if owners.is_lifetime_boundary(op) => {}
             _ => return None,
         }
         visit_instruction_variable_accesses(instruction, |value, written| {

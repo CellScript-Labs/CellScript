@@ -2287,6 +2287,121 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
 }
 
 #[test]
+fn constructor_dispatch_replays_scoped_collection_lifetimes() {
+    use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
+
+    let temporary = |owner: &str, view: &str| {
+        format!(
+            "let mut {owner} = Work::new();
+             if populated {{ {owner}.values.push(1); }}
+             let mut selected = false;
+             borrow {owner} as {view} {{ selected = ({view}.values[0] == 1) && right; }}"
+        )
+    };
+    let left = temporary("left_work", "left_view");
+    let right = temporary("right_work", "right_view");
+    let scoped = temporary("scratch", "view");
+    let case = Case {
+        name: "constructor_dispatch_scoped_collection_lifetimes",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 2 }, }
+                       private enum Side { A(u128), B(u128), }
+                       private enum Plan { Pair(Side, Side), Keep(u128), }",
+        parameters: "witness build: bool, witness left: bool, witness right: bool, witness populated: bool,
+                     witness initial: u128, witness divisor: u128, witness amount: u128, witness expected: u128",
+        helper: "",
+        inline: &format!(
+            "let result = if build {{
+                 if left {{
+                     let a = initial / divisor;
+                     {left}
+                     if selected {{ left_work.drop(); a + amount }} else {{ left_work.drop(); (a ^ amount) + 1 }}
+                 }} else {{
+                     {right}
+                     if selected {{ right_work.drop(); initial ^ amount }} else {{ right_work.drop(); initial + 1 }}
+                 }}
+             }} else {{ initial }};
+             require result == expected;"
+        ),
+        abstraction: &format!(
+            "let plan = if build {{
+                 Plan::Pair(
+                     if left {{ Side::A(initial / divisor) }} else {{ Side::B(initial) }},
+                     {{ {scoped}
+                        if selected {{ scratch.drop(); Side::A(amount) }} else {{ scratch.drop(); Side::B(amount) }}
+                     }},
+                 )
+             }} else {{ Plan::Keep(initial) }};
+             let result = match plan {{
+                 Plan::Pair(Side::A(a), Side::A(b)) => a + b,
+                 Plan::Pair(Side::A(a), Side::B(b)) => (a ^ b) + 1,
+                 Plan::Pair(Side::B(a), Side::A(b)) => a ^ b,
+                 Plan::Pair(Side::B(a), Side::B(_)) => a + 1,
+                 Plan::Keep(a) => a,
+             }};
+             require result == expected;"
+        ),
+        inputs: [
+            (true, true, true, true, 2, 26, 0),
+            (true, true, false, true, 2, 19, 0),
+            (true, false, true, true, 0, 46, 0),
+            (true, false, false, true, 0, 41, 0),
+            (false, true, true, false, 0, 40, 0),
+            (true, true, true, false, 0, 0, DIVISION),
+            (true, true, true, false, 2, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+            (true, false, true, false, 0, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+        ]
+        .into_iter()
+        .map(|(build, left, right, populated, divisor, expected, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(build),
+                Arg::Bool(left),
+                Arg::Bool(right),
+                Arg::Bool(populated),
+                Arg::U128(40),
+                Arg::U128(divisor),
+                Arg::U128(6),
+                Arg::U128(expected),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 6);
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let d = &fused.verified_lowering_record.as_ref().unwrap().typed_semantics;
+    let entry = d.entries.iter().find(|entry| entry.name == "verify").unwrap();
+    let operations = || entry.blocks.iter().flat_map(|block| &block.operations);
+    let constructors = operations()
+        .filter(|op| matches!(op.detail, TypedSemanticOperationDetail::AllocatedValue { operation: Operation::New, .. }))
+        .map(|op| op.destinations[0])
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(constructors.len(), 2);
+    assert_eq!(
+        operations()
+            .filter(|op| matches!(op.detail, TypedSemanticOperationDetail::AllocatedValue { operation: Operation::Drop, .. }))
+            .count(),
+        4
+    );
+    assert_eq!(entry.borrows.len(), 2);
+    assert_ne!(entry.borrows[0].root, entry.borrows[1].root);
+    assert_ne!(entry.borrows[0].binding, entry.borrows[1].binding);
+
+    let before = observe(&ordinary, &case.inputs, "materialized enum with scoped collection");
+    let after = observe(&fused, &case.inputs, "fused enum with scoped collection");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert!(after.text_bytes <= direct.text_bytes);
+    assert!(after.success_cycles.iter().zip(&direct.success_cycles).all(|(after, direct)| after <= direct));
+    println!(
+        "scoped collection: enum {} bytes {:?} cycles, materialized {} bytes {:?} cycles, handwritten {} bytes {:?} cycles",
+        after.text_bytes, after.success_cycles, before.text_bytes, before.success_cycles, direct.text_bytes, direct.success_cycles,
+    );
+}
+
+#[test]
 fn repeated_constructor_dispatch_with_borrows_fits_the_serialized_checker_budget() {
     const SITES: u128 = 24;
     let mut parameters = String::from("witness value: u128");

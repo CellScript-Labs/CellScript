@@ -71,7 +71,10 @@ can feed a payload from caller-owned storage. Fusion can run inside a lexical
 borrow while preserving its original boundaries. When a choice contains a
 complete borrow region, each copy of that choice preserves the borrow's start
 and end around the same operations. The choice can also write to an existing
-collection after the borrow ends. Each executed path preserves the member
+collection after the borrow ends. A collection created and dropped within
+the choice can be replayed when its handles stay inside the choice and every
+path to a constructor closes its lifetime. Each copy gets distinct owner
+slots and matching lexical aliases. Each executed path preserves the member
 operations and their checks in source order. The compiler then compacts the
 surviving local slots.
 A helper without a declared result can replay its checks and observations
@@ -193,7 +196,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v285 with
+incoming status check. The native artifact cache uses generation v286 with
 this lowering, exact-result storage and its entry-scoped layout evidence.
 
 ### CKB-VM measurements
@@ -374,6 +377,15 @@ uses 63,960 `.text` bytes with the fused match. The explicit scalar branches
 take 41,342 cycles and use 67,880 bytes. Materializing the enums took 81,189
 cycles and used 81,936 bytes. The paired regression also tests a write to the
 new element, the order of the read and writes, and full or empty collections.
+
+In a six-site case with a temporary vector in each later choice, the enum
+form takes 44,549 CKB-VM cycles and uses 81,520 `.text` bytes. The hand-written
+branches take 45,868 cycles and use 85,252 bytes. Before replaying the closed
+collection lifetimes, the enum form took 83,510 cycles and used 90,584 bytes.
+The typed records contain zero enum constructors after fusion, down from 36.
+The paired regression also checks borrowing the temporary itself, dropping
+it on both selected branches, bypassing its creation, and preserving the
+priority of division and collection bounds failures.
 
 At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
 uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar

@@ -151,6 +151,7 @@ struct Rewrite {
     replacements: HashMap<BlockId, IrBlock>,
     insertions: HashMap<BlockId, Vec<BlockId>>,
     borrows: HashMap<usize, Vec<IrBorrowRegion>>,
+    replays_allocations: bool,
 }
 
 fn fuse_body(
@@ -176,6 +177,7 @@ fn fuse_body(
         rewrite.remove_locals.extend(plan.remove_locals);
         rewrite.replacements.extend(plan.replacements);
         rewrite.borrows.extend(plan.borrows);
+        rewrite.replays_allocations |= plan.replays_allocations;
         for (anchor, ids) in plan.insertions {
             rewrite.insertions.entry(anchor).or_default().extend(ids);
         }
@@ -205,7 +207,7 @@ fn fuse_body(
         }
     }
     body.source_bindings.retain(|binding| !rewrite.remove_locals.contains(&binding.value.id));
-    if relocated_borrows {
+    if relocated_borrows || rewrite.replays_allocations {
         compact_replayed_locals(body, params);
     } else {
         compact_scalar_locals(body, params);
@@ -625,6 +627,7 @@ fn plan<'a>(
     plan.replacements.extend(trace.product.branches);
     plan.insertions = trace.product.insertions;
     plan.borrows = trace.product.borrows;
+    plan.replays_allocations = trace.product.replays_allocations;
     if !discarded.confined_to_region(analysis)
         || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id) || trace.intermediate.contains(id))
     {
