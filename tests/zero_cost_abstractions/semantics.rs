@@ -1427,17 +1427,68 @@ fn repeated_scalar_branches_match_handwritten_control_flow() {
     let compiled = compile_case(&case, true, CompilerDiagnostics::default());
     assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes);
 
-    // The relay receives a value across a join where this analysis has no
-    // proof. That missing proof also reaches the nested call's parameter.
     let guarded_body = abstraction.replacen("adjust(value, mask1)", "relay(first, mask1)", 1);
+    let inline_body = inline.replacen(
+        "if value < mask1 { value ^ mask1 } else { (value | mask1) + 1 }",
+        "if first < mask1 { first ^ mask1 } else { (first | mask1) + 1 }",
+        1,
+    );
+    let prefix = "let first = if value == expected { value } else { value ^ 0 };";
     let guarded = Case {
         name: "shared_wide_branch_with_ordinary_parameter",
         helper: &format!("{helper} private fn relay(value: u128, mask: u128) -> u128 {{ adjust(value, mask) }}"),
-        abstraction: &format!("let first = if value == expected {{ value }} else {{ value ^ 0 }}; {guarded_body}"),
+        inline: &format!("{prefix} {inline_body}"),
+        abstraction: &format!("{prefix} {guarded_body}"),
         ..case
     };
-    check_pair(&guarded, "adjust", SITES, SITES, false);
+    check_pair(&guarded, "adjust", 0, SITES, true);
     assert_calls(&compile_case(&guarded, true, CompilerDiagnostics::default()), "relay", 0);
+
+    // The two paths initialize the same local with distinct high and low limbs.
+    let prefix = "let first = if choose { value } else { alternate };";
+    let distinct = Case {
+        name: "shared_wide_branch_with_distinct_incoming_values",
+        parameters: &format!("{parameters}, witness choose: bool, witness alternate: u128"),
+        inline: &format!("{prefix} {inline_body}"),
+        abstraction: &format!("{prefix} {guarded_body}"),
+        inputs: guarded
+            .inputs
+            .iter()
+            .flat_map(|input| {
+                [false, true].map(|choose| {
+                    let mut arguments = input.arguments.clone();
+                    let Arg::U128(selected) = arguments[0] else { unreachable!() };
+                    let other = selected ^ ((1 << 113) | 3);
+                    let alternate = if choose {
+                        other
+                    } else {
+                        arguments[0] = Arg::U128(other);
+                        selected
+                    };
+                    arguments.extend([Arg::Bool(choose), Arg::U128(alternate)]);
+                    Input { arguments, exit_code: input.exit_code }
+                })
+            })
+            .collect(),
+        ..guarded
+    };
+    check_pair(&distinct, "adjust", 0, SITES, true);
+
+    // Only the selected edge evaluates the checked initializer.
+    let prefix = "let first = if choose { value } else { alternate + 1 };";
+    let successful = &guarded.inputs[0];
+    let mut success = successful.arguments.clone();
+    success.extend([Arg::Bool(true), Arg::U128(u128::MAX)]);
+    let mut rejected = success.clone();
+    rejected[SITES + 2] = Arg::Bool(false);
+    let checked_choice = Case {
+        name: "shared_wide_branch_with_checked_initializer",
+        inline: &format!("{prefix} {inline_body}"),
+        abstraction: &format!("{prefix} {guarded_body}"),
+        inputs: vec![Input { arguments: success, exit_code: 0 }, Input { arguments: rejected, exit_code: OVERFLOW }],
+        ..distinct
+    };
+    check_pair(&checked_choice, "adjust", 0, SITES, true);
 }
 
 #[test]

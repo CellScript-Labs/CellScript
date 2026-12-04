@@ -30,14 +30,16 @@ call site when its reachable body, including the expanded scalar callees, fits
 16 instructions and terminators. Tail forwarding of parameters or literals
 shares the terminal body's cost. Replay emits a loop body and its backedge
 once per call site and gives each call its own local state. The compiler
-requires proof that every wide argument at each call site is already readable. A fixed entry
-witness, an already materialized scalar, or the result of another proven
-scalar helper can supply that proof. The compiler follows ordinary parameter
-forwarding across the resolved call graph and checks wide locals across a
-compact body's incoming control-flow edges. Short straight-line native scalar
-programs can use the same allowance. Replay
-preserves argument snapshots, control-flow entry and the order of checked
-arithmetic.
+requires proof that every wide argument at each call site is already readable.
+A fixed entry witness, an already materialized scalar, or the result of another
+proven scalar helper can supply that proof. The compiler follows ordinary
+parameter forwarding across the resolved call graph. At a control-flow join
+it requires initialized storage on every reachable incoming edge and carries
+forward the parameter requirements from all those edges. The incoming values
+can differ. A work limit bounds this analysis, with block-local proofs available
+after the limit. Short straight-line native scalar programs can use the same
+allowance. Replay preserves argument snapshots, control-flow entry and the
+order of checked arithmetic.
 Small scalar helpers can read fields of fixed records passed by value or
 shared reference. Eligible records can contain fixed arrays, tuples, nested
 fixed records and fixed payload enums with no linear payloads. The call-site
@@ -314,6 +316,8 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 calls to increment then divide a `u128` | 5,116 | 118,059 |
 | 24 calls to adjust a `u64` shift count and compare the wide result | 8,484 | 11,510 and 11,630 |
 | 24 calls to a wide branch that selects an XOR or checked increment | 11,528 | 15,464 and 15,304 |
+| 24 calls to the wide branch after selecting an initialized value | 11,952 | 15,659 and 15,499 |
+| 24 calls to the wide branch after selecting between distinct wide inputs | 11,988 | 15,999, 15,926, 15,839 and 15,766 |
 | 24 calls to XOR, divide and increment a `u64` | 4,856 | 10,190 per accepted input |
 | Checked subtraction with both literal limbs above `i64::MAX` | 1,136 | 3,972 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
@@ -354,6 +358,13 @@ between the loop and arithmetic leaves those costs the same.
 Passing a borrowed fixed record through two wrappers to a shared loop uses
 2,852 `.text` bytes and 5,910, 6,300 and 5,760 cycles. The source with direct
 calls uses 3,020 bytes and 6,221, 6,611 and 5,941 cycles.
+
+The two wide-input joins match their respective hand-written branches in
+both cycles and executable size. Before the storage proof crossed the join,
+the first case retained 24 calls and used 4,560 `.text` bytes. It took 21,861
+and 21,711 cycles. The regression exercises both incoming edges with distinct
+high and low limbs, assertion and overflow paths, and an overflowing initializer
+on the edge that evaluates it.
 
 Adding an unused fixed byte array, nested record, or fixed payload enum to
 the record in the 24-site XOR and checked increment case produces the same

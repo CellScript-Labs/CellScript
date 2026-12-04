@@ -71,17 +71,23 @@ pub(super) fn shared_scalar_limits<'a>(
 // A value carries the caller's parameter indices that must already be
 // readable. An empty list is unconditional proof and a missing entry is unknown.
 type StorageInput<'a> = (&'a str, usize);
+type ReadableStorage = HashMap<usize, BTreeSet<usize>>;
+
+// Cap propagation work in large callers. Exhaustion falls back to proofs
+// established within each block.
+const MAX_STORAGE_FLOW_WORK: usize = 1 << 18;
 
 fn unvalidated_inputs<'a>(
     module: &'a IrModule,
     functions: &BTreeMap<&'a str, &'a IrFunction>,
     call_counts: &HashMap<&str, usize>,
-    candidates: &HashMap<&str, CompactScalarBody<'_>>,
+    candidates: &HashMap<&'a str, CompactScalarBody<'a>>,
     layouts: &FixedNominalLayouts,
 ) -> HashSet<StorageInput<'a>> {
     let implicit_roots = validity_call_targets(module);
     let mut unvalidated = HashSet::new();
     let mut dependents = HashMap::<StorageInput<'a>, Vec<StorageInput<'a>>>::new();
+    let storage = StorageFlow { functions, candidates, layouts };
     for item in &module.items {
         let (body, params, caller, entry) = match item {
             IrItem::Function(function) => (&function.body, &function.params, function.name.as_str(), false),
@@ -122,86 +128,39 @@ fn unvalidated_inputs<'a>(
                     return None;
                 }
                 if stable.contains(&param.binding.id) && entry_is_witness_only && readonly_witness_u128(param) {
-                    Some((param.binding.id, Vec::new()))
+                    Some((param.binding.id, BTreeSet::new()))
                 } else if stable.contains(&param.binding.id) && explicit_only && param.source == ParamSource::Default {
-                    Some((param.binding.id, vec![index]))
+                    Some((param.binding.id, BTreeSet::from([index])))
                 } else {
                     unvalidated.insert((caller, index));
                     None
                 }
             })
             .collect::<HashMap<_, _>>();
-        if !call_targets(body).any(|name| functions.contains_key(name)) {
+        if !call_targets(body).any(|name| {
+            functions.get(name).is_some_and(|function| function.params.iter().any(|param| needs_storage_proof(&param.ty, layouts)))
+        }) {
             continue;
         }
-        let compact = candidates.get(caller).filter(|candidate| body.blocks.len() > 1 && !candidate.callees.is_empty());
-        let block_inputs = compact.map(|_| compact_block_inputs(body, initial.keys().copied().collect(), layouts));
-        let storage_params = params
-            .iter()
-            .enumerate()
-            .filter_map(|(index, param)| needs_storage_proof(&param.ty, layouts).then_some(index))
-            .collect::<Vec<_>>();
+        let block_inputs = storage.block_inputs(body, &initial);
         for block in &body.blocks {
-            let mut proven = initial.clone();
-            if let Some(inputs) = block_inputs.as_ref().and_then(|inputs| inputs.get(&block.id)) {
-                for &id in inputs {
-                    proven.entry(id).or_insert_with(|| storage_params.clone());
+            let mut proven = match &block_inputs {
+                Some(inputs) => {
+                    let Some(input) = inputs.get(&block.id) else { continue };
+                    input.clone()
                 }
-            }
+                None => initial.clone(),
+            };
             for instruction in &block.instructions {
-                let mut fresh = materialized_destination(instruction, layouts).map(|dest| (dest.id, Vec::new()));
-                if let Some((dest, source)) = projected_storage(instruction, layouts)
-                    && let IrOperand::Var(source) = source
-                    && let Some(evidence) = proven.get(&source.id)
-                {
-                    fresh = Some((dest.id, evidence.clone()));
-                }
-                if let IrInstruction::Call { dest, func: IrCallTarget::Function(name), args } = instruction
-                    && let Some(function) = functions.get(name.as_str())
-                {
-                    let mut result_inputs = Some(HashSet::new());
-                    for (index, param) in
-                        function.params.iter().enumerate().filter(|(_, param)| needs_storage_proof(&param.ty, layouts))
-                    {
-                        let input = (name.as_str(), index);
-                        let evidence = match args.get(index) {
-                            Some(IrOperand::Const(value)) if value.ty() == param.ty && literal_has_fixed_storage(value) => {
-                                Some(&[][..])
-                            }
-                            Some(IrOperand::Var(var)) if var.ty == param.ty => proven.get(&var.id).map(Vec::as_slice),
-                            _ => None,
-                        };
-                        if let Some(evidence) = evidence {
-                            for &dependency in evidence {
-                                dependents.entry((caller, dependency)).or_default().push(input);
-                            }
-                            if let Some(result_inputs) = &mut result_inputs {
-                                result_inputs.extend(evidence.iter().copied());
-                            }
-                        } else {
-                            unvalidated.insert(input);
-                            result_inputs = None;
+                storage.transfer(instruction, &mut proven, |input, evidence| {
+                    if let Some(evidence) = evidence {
+                        for &dependency in evidence {
+                            dependents.entry((caller, dependency)).or_default().push(input);
                         }
+                    } else {
+                        unvalidated.insert(input);
                     }
-                    if let Some(dest) = dest.as_ref().filter(|dest| dest.ty == IrType::U128)
-                        && candidates.contains_key(name.as_str())
-                        && let Some(result_inputs) = result_inputs
-                    {
-                        // This compact region's result is readable with or
-                        // without replay as long as all its inputs are readable.
-                        fresh = Some((dest.id, result_inputs.into_iter().collect()));
-                    }
-                }
-                visit_instruction_variable_accesses(instruction, |var, written| {
-                    if written && needs_storage_proof(&var.ty, layouts) {
-                        proven.remove(&var.id);
-                    }
-                    Ok::<_, Infallible>(())
-                })
-                .unwrap();
-                if let Some((id, evidence)) = fresh {
-                    proven.insert(id, evidence);
-                }
+                });
             }
         }
     }
@@ -267,68 +226,129 @@ fn projected_storage<'a>(instruction: &'a IrInstruction, layouts: &FixedNominalL
     }
 }
 
-// Compact bodies have only scalar producers or summarized scalar callees.
-// A loop-carried local is readable at entry only if every incoming edge has
-// already defined it. The first block also has the ordinary parameter edge.
-fn compact_block_inputs(body: &IrBody, parameters: HashSet<usize>, layouts: &FixedNominalLayouts) -> HashMap<BlockId, HashSet<usize>> {
-    let reachable = effective_reachable_blocks(body);
-    let blocks = body.blocks.iter().filter(|block| reachable.contains(&block.id)).collect::<Vec<_>>();
-    let all = parameters
-        .iter()
-        .copied()
-        .chain(
-            blocks
-                .iter()
-                .flat_map(|block| &block.instructions)
-                .filter_map(value_destination)
-                .filter(|dest| needs_storage_proof(&dest.ty, layouts))
-                .map(|dest| dest.id),
-        )
-        .collect::<HashSet<_>>();
-    let mut inputs = blocks.iter().map(|block| (block.id, all.clone())).collect::<HashMap<_, _>>();
-    if let Some(entry) = blocks.first() {
-        inputs.insert(entry.id, parameters);
-    }
-    loop {
-        let mut changed = false;
-        for block in &blocks {
-            let mut output = inputs[&block.id].clone();
-            for instruction in &block.instructions {
-                let Some(dest) = value_destination(instruction).filter(|dest| needs_storage_proof(&dest.ty, layouts)) else {
-                    continue;
+struct StorageFlow<'m, 'a> {
+    functions: &'m BTreeMap<&'a str, &'a IrFunction>,
+    candidates: &'m HashMap<&'a str, CompactScalarBody<'a>>,
+    layouts: &'m FixedNominalLayouts,
+}
+
+impl<'a> StorageFlow<'_, 'a> {
+    fn transfer(
+        &self,
+        instruction: &IrInstruction,
+        proven: &mut ReadableStorage,
+        mut check_input: impl FnMut(StorageInput<'a>, Option<&BTreeSet<usize>>),
+    ) {
+        let mut fresh = materialized_destination(instruction, self.layouts).map(|dest| (dest.id, BTreeSet::new()));
+        if let Some((dest, IrOperand::Var(source))) = projected_storage(instruction, self.layouts)
+            && let Some(evidence) = proven.get(&source.id)
+        {
+            fresh = Some((dest.id, evidence.clone()));
+        }
+        if let IrInstruction::Call { dest, func: IrCallTarget::Function(name), args } = instruction
+            && let Some((&name, function)) = self.functions.get_key_value(name.as_str())
+        {
+            let empty = BTreeSet::new();
+            let mut result_inputs = Some(BTreeSet::new());
+            for (index, param) in function.params.iter().enumerate().filter(|(_, param)| needs_storage_proof(&param.ty, self.layouts))
+            {
+                let evidence = match args.get(index) {
+                    Some(IrOperand::Const(value)) if value.ty() == param.ty && literal_has_fixed_storage(value) => Some(&empty),
+                    Some(IrOperand::Var(var)) if var.ty == param.ty => proven.get(&var.id),
+                    _ => None,
                 };
-                let readable = match instruction {
-                    IrInstruction::Call { args, .. } => args
-                        .iter()
-                        .all(|arg| !matches!(arg, IrOperand::Var(var) if needs_storage_proof(&var.ty, layouts) && !output.contains(&var.id))),
-                    _ => materialized_destination(instruction, layouts).is_some()
-                        || matches!(projected_storage(instruction, layouts), Some((_, IrOperand::Var(source))) if output.contains(&source.id)),
-                };
-                if readable {
-                    output.insert(dest.id);
+                check_input((name, index), evidence);
+                if let Some(evidence) = evidence {
+                    if let Some(result_inputs) = &mut result_inputs {
+                        result_inputs.extend(evidence.iter().copied());
+                    }
                 } else {
-                    output.remove(&dest.id);
+                    result_inputs = None;
                 }
             }
+            if let Some(dest) = dest.as_ref().filter(|dest| dest.ty == IrType::U128)
+                && self.candidates.contains_key(name)
+                && let Some(result_inputs) = result_inputs
+            {
+                // A compact region initializes its result on every returning
+                // path when its required inputs are readable.
+                fresh = Some((dest.id, result_inputs));
+            }
+        }
+        visit_instruction_variable_accesses(instruction, |var, written| {
+            if written {
+                proven.remove(&var.id);
+            }
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+        if let Some((id, evidence)) = fresh {
+            proven.insert(id, evidence);
+        }
+    }
+
+    fn block_inputs(&self, body: &IrBody, initial: &ReadableStorage) -> Option<HashMap<BlockId, ReadableStorage>> {
+        let [entry, _, ..] = body.blocks.as_slice() else { return None };
+        let blocks = body.blocks.iter().map(|block| (block.id, block)).collect::<HashMap<_, _>>();
+        let mut inputs = HashMap::from([(entry.id, initial.clone())]);
+        let mut pending = VecDeque::from([entry.id]);
+        let mut queued = HashSet::from([entry.id]);
+        let mut budget = MAX_STORAGE_FLOW_WORK;
+        while let Some(id) = pending.pop_front() {
+            queued.remove(&id);
+            let block = blocks[&id];
+            if block.runtime_error.is_some() {
+                continue;
+            }
+            let mut output = inputs[&id].clone();
+            budget = budget.checked_sub(block.instructions.len() + 1)?;
+            for instruction in &block.instructions {
+                self.transfer(instruction, &mut output, |_, _| {});
+            }
             let successors = match &block.terminator {
+                IrTerminator::Return(_) => [None, None],
                 IrTerminator::Jump(target) => [Some(*target), None],
                 IrTerminator::Branch { cond: IrOperand::Const(IrConst::Bool(test)), then_block, else_block } => {
                     [Some(if *test { *then_block } else { *else_block }), None]
                 }
                 IrTerminator::Branch { then_block, else_block, .. } => [Some(*then_block), Some(*else_block)],
-                IrTerminator::Return(_) => [None, None],
             };
             for successor in successors.into_iter().flatten() {
-                let incoming = inputs.get_mut(&successor).expect("reachable successor in compact body");
-                let previous = incoming.len();
-                incoming.retain(|id| output.contains(id));
-                changed |= incoming.len() != previous;
+                budget = budget.checked_sub(output.values().map(|dependencies| dependencies.len() + 1).sum())?;
+                let changed = match inputs.entry(successor) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(output.clone());
+                        true
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        budget = budget.checked_sub(entry.get().len())?;
+                        join_readable_storage(entry.get_mut(), &output)
+                    }
+                };
+                if changed && queued.insert(successor) {
+                    pending.push_back(successor);
+                }
             }
         }
-        if !changed {
-            return inputs;
-        }
+        Some(inputs)
     }
+}
+
+// Every reachable predecessor must initialize the local. Each predecessor's
+// parameter requirements still apply, even if the stored values differ.
+fn join_readable_storage(incoming: &mut ReadableStorage, output: &ReadableStorage) -> bool {
+    let mut changed = false;
+    incoming.retain(|id, dependencies| {
+        let Some(incoming_dependencies) = output.get(id) else {
+            changed = true;
+            return false;
+        };
+        let before = dependencies.len();
+        dependencies.extend(incoming_dependencies);
+        changed |= dependencies.len() != before;
+        true
+    });
+    changed
 }
 
 fn compact_scalar_body<'a>(
@@ -898,5 +918,20 @@ fn remap(instruction: &IrInstruction, locals: &HashMap<usize, IrVar>, bind: &imp
             field_index: *field_index,
         },
         _ => unreachable!("checked by value_destination"),
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+
+    #[test]
+    fn storage_join_requires_all_incoming_edges_and_parameter_proofs() {
+        let mut incoming = ReadableStorage::from([(1, BTreeSet::from([0])), (2, BTreeSet::new()), (3, BTreeSet::new())]);
+        let other = ReadableStorage::from([(1, BTreeSet::from([1])), (3, BTreeSet::from([2])), (4, BTreeSet::new())]);
+
+        assert!(join_readable_storage(&mut incoming, &other));
+        assert_eq!(incoming, ReadableStorage::from([(1, BTreeSet::from([0, 1])), (3, BTreeSet::from([2]))]));
+        assert!(!join_readable_storage(&mut incoming, &other));
     }
 }
