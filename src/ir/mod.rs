@@ -21,6 +21,7 @@ use scalar_types::scalar;
 mod tail_values;
 
 mod aggregate_expressions;
+mod branch_threading;
 mod branches;
 mod cell_operations;
 mod cell_patterns;

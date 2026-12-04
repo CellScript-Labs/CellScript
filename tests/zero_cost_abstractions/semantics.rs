@@ -3223,6 +3223,14 @@ fn constructor_dispatch_shares_stable_payloads_with_distinct_mutable_reads() {
             .any(|op| { op.opcode == "move" && op.destinations == capture.destinations && op.operands[0].local == Some(payload.id) }),
         "the path-specific constructor read updates the shared capture"
     );
+    let enabled = entry.params.iter().find(|parameter| parameter.name == "enabled").unwrap().binding_id;
+    let tests_of_enabled = entry
+        .blocks
+        .iter()
+        .flat_map(|block| &block.operations)
+        .filter(|op| op.opcode == "branch-condition" && op.operands[0].local == Some(enabled))
+        .count();
+    assert_eq!(tests_of_enabled, 1, "the constructor's decision also routes both match consumers");
     let optimized = observe(&fused, &case.inputs, "shared stable payload and mutable reads");
     let direct = measure(&case, false, standard);
     assert_eq!(optimized.exit_codes, direct.exit_codes);
