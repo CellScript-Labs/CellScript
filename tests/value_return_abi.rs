@@ -357,15 +357,19 @@ fn mutable_wide_parameters_keep_the_callers_values() {
     let source = r#"module mutable_wide_arguments;
 struct Pair { left: u128, right: u128, }
 fn bump_number(mut value: u128) -> u128 { value += 1; return value; }
+fn left_of(value: Pair) -> u128 { value.left }
 fn bump_pair(mut value: Pair) -> Pair {
+    let before = value;
+    let before_left = left_of(value);
     value.left += 1;
     value.right += 2;
+    if left_of(value) == before_left { return before; }
     return value;
 }
 action verify(witness input: Pair) {
 
-    let before = input;
-    let changed = bump_pair(input);
+    let before = new Pair { left: input.left, right: input.right, };
+    let changed = bump_pair(before);
     let number = bump_number(input.left);
     require (input.left == 11) && (input.right == 23);
     require (before.left == 11) && (before.right == 23);

@@ -116,7 +116,7 @@ impl IrGenerator<'_> {
                         return lowered;
                     };
                     active = next;
-                    let mut operand = lowered.operand;
+                    let operand = lowered.operand;
                     // A later argument can reassign a local before the call
                     // reads its slot. Capture the current by-value argument
                     // before lowering the next one. A scalar forwarding plan
@@ -127,7 +127,8 @@ impl IrGenerator<'_> {
                         && !self.forwarding_discards_scalar_argument(&func, index)
                     {
                         let snapshot = self.materialize_owned_operand("argument_value", operand, self.block_mut(blocks, active));
-                        operand = IrOperand::Var(snapshot);
+                        args.push(InlineArgument::Owned(snapshot));
+                        continue;
                     }
                     args.push(InlineArgument::Value(operand));
                 }

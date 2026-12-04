@@ -637,6 +637,108 @@ fn inlined_wrappers_preserve_fixed_record_results_of_retained_calls() {
 }
 
 #[test]
+fn mutable_record_parameters_match_caller_owned_values() {
+    let case = Case {
+        name: "mutable_record_parameter",
+        declarations: "private struct Balance { left: u64, right: u64, }",
+        parameters: "witness original: u64, witness fee: u64, witness expected: u64",
+        helper: "private fn adjust(mut balance: Balance, amount: u64) -> Balance {
+                     balance.left += amount;
+                     balance
+                 }",
+        inline: "let initial = new Balance { left: original, right: 9, };
+                 let mut changed = initial; changed.left += fee;
+                 require changed.left == expected; require changed.right == 9;
+                 require initial.left == original;",
+        abstraction: "let initial = new Balance { left: original, right: 9, };
+                      let changed = adjust(initial, fee);
+                      require changed.left == expected; require changed.right == 9;
+                      require initial.left == original;",
+        inputs: [(11, 3, 14, 0), (0, u64::MAX, u64::MAX, 0), (11, 3, 15, ASSERTION), (u64::MAX, 1, 0, 0)]
+            .into_iter()
+            .map(|(original, fee, expected, exit_code)| Input {
+                arguments: vec![Arg::U64(original), Arg::U64(fee), Arg::U64(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let baseline = measure(&case, true, CompilerDiagnostics::default().without(OptimizationPass::Inlining));
+    println!("{} retained call {} bytes {:?} cycles", case.name, baseline.text_bytes, baseline.success_cycles);
+    check_pair(&case, "adjust", 0, 1, true);
+}
+
+#[test]
+fn mutable_record_arguments_capture_before_later_reassignment() {
+    let case = Case {
+        name: "mutable_record_argument_order",
+        declarations: "private struct Balance<T: fixed_value> { left: T, right: [u64; 2], }",
+        parameters:
+            "witness original: u128, witness overwritten: u128, witness fee: u128, witness apply: bool, witness expected: u128",
+        helper: "private fn adjust(mut balance: Balance<u128>, amount: u128, apply: bool) -> Balance<u128> {
+                     if apply { balance.left += amount; balance.right[1] += 1; }
+                     balance
+                 }",
+        inline: "let mut initial = new Balance<u128> { left: original, right: [8, 9], };
+                 let mut changed = initial;
+                 initial.left = overwritten;
+                 if apply { changed.left += fee; changed.right[1] += 1; }
+                 let right = if apply { 10 } else { 9 };
+                 require changed.left == expected; require changed.right[0] == 8; require changed.right[1] == right;
+                 require initial.left == overwritten; require initial.right[1] == 9;",
+        abstraction: "let mut initial = new Balance<u128> { left: original, right: [8, 9], };
+                      let changed = adjust(initial, { initial.left = overwritten; fee }, apply);
+                      let right = if apply { 10 } else { 9 };
+                      require changed.left == expected; require changed.right[0] == 8; require changed.right[1] == right;
+                      require initial.left == overwritten; require initial.right[1] == 9;",
+        inputs: [
+            (11, 17, 3, true, 14, 0),
+            (u128::MAX, 7, 1, false, u128::MAX, 0),
+            (11, 17, 3, true, 15, ASSERTION),
+            (u128::MAX, 7, 1, true, 0, OVERFLOW),
+        ]
+        .into_iter()
+        .map(|(original, overwritten, fee, apply, expected, exit_code)| Input {
+            arguments: vec![Arg::U128(original), Arg::U128(overwritten), Arg::U128(fee), Arg::Bool(apply), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "adjust", 0, 1, true);
+}
+
+#[test]
+fn mutable_array_and_tuple_parameters_match_local_updates() {
+    let case = Case {
+        name: "mutable_array_and_tuple_parameters",
+        declarations: "",
+        parameters: "witness value: u64, witness step: u64, witness expected: u64",
+        helper: "private fn adjust(mut numbers: [u64; 2], mut pair: (u64, u64), step: u64) -> u64 {
+                     numbers[0] += step;
+                     pair.1 += step;
+                     numbers[0] + pair.1
+                 }",
+        inline: "let original: [u64; 2] = [value, 11]; let pair = (value, 7);
+                 let mut numbers = original; let mut adjusted = pair;
+                 numbers[0] += step; adjusted.1 += step;
+                 require numbers[0] + adjusted.1 == expected;
+                 require original[0] == value; require original[1] == 11;
+                 require pair.0 == value; require pair.1 == 7;",
+        abstraction: "let original: [u64; 2] = [value, 11]; let pair = (value, 7);
+                      require adjust(original, pair, step) == expected;
+                      require original[0] == value; require original[1] == 11;
+                      require pair.0 == value; require pair.1 == 7;",
+        inputs: [(15, 2, 26, 0), (4, 0, 11, 0), (15, 2, 27, ASSERTION)]
+            .into_iter()
+            .map(|(value, step, expected, exit_code)| Input {
+                arguments: vec![Arg::U64(value), Arg::U64(step), Arg::U64(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "adjust", 0, 1, true);
+}
+
+#[test]
 fn inlined_wrappers_preserve_wide_tuple_results_of_retained_calls() {
     let result = "(u128, u128, u64, u64, u64, u64, u64, u64, u64)";
     let checks = "let other = settle(100, 2, count);

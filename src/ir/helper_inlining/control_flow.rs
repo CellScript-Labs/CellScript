@@ -7,6 +7,7 @@ pub(super) struct InlineControlFlow {
     blocks: Vec<IrBlock>,
     parameters: Vec<IrParam>,
     locals: BTreeMap<usize, IrVar>,
+    mutable_locals: HashSet<usize>,
     cast_sources: HashSet<usize>,
     expanded_calls: HashSet<(BlockId, usize)>,
     call_aliases: HashSet<usize>,
@@ -28,6 +29,8 @@ impl InlineControlFlow {
         let reachable = effective_reachable_blocks(body);
         let parameters = &function.params;
         let mut locals = BTreeMap::new();
+        let mut mutable_locals = parameters.iter().filter(|param| param.is_mut).map(|param| param.binding.id).collect::<HashSet<_>>();
+        let mut written = HashSet::new();
         let mut blocks = Vec::new();
         let mut cast_sources = HashSet::new();
         let mut expanded_calls = HashSet::new();
@@ -58,6 +61,9 @@ impl InlineControlFlow {
                     return None;
                 }
                 let dest = value_destination(instruction)?;
+                if !written.insert(dest.id) {
+                    mutable_locals.insert(dest.id);
+                }
                 if let IrInstruction::Call { func: IrCallTarget::Function(target), args, .. } = instruction
                     && helpers.nested_call(target, dest, args, records, &mut cost, limit)? == CallInlining::Expand
                 {
@@ -116,7 +122,17 @@ impl InlineControlFlow {
         }
         cost.add_steps(cast_sources.len(), limit)?;
         (returns > 0).then_some((
-            Self { blocks, parameters: parameters.clone(), locals, cast_sources, expanded_calls, call_aliases, returns, reenters },
+            Self {
+                blocks,
+                parameters: parameters.clone(),
+                locals,
+                mutable_locals,
+                cast_sources,
+                expanded_calls,
+                call_aliases,
+                returns,
+                reenters,
+            },
             cost,
         ))
     }
@@ -145,23 +161,32 @@ impl IrGenerator<'_> {
         plan: &InlineControlFlow,
         result: &IrType,
         args: &[IrOperand],
+        owned_arguments: &[usize],
         active: BlockId,
         blocks: &mut Vec<IrBlock>,
     ) -> (IrOperand, BlockId) {
         let mut local_values =
             plan.locals.iter().map(|(id, var)| (*id, self.new_var(&var.name, var.ty.clone()))).collect::<HashMap<_, _>>();
         let mut parameters = HashMap::new();
-        for (param, argument) in plan.parameters.iter().zip(args) {
+        for (index, (param, argument)) in plan.parameters.iter().zip(args).enumerate() {
             let id = param.binding.id;
             // The typed narrowing proof binds the tested local to the move
             // in the success block, including when the caller supplied a literal.
             if param.is_mut || (plan.cast_sources.contains(&id) && matches!(argument, IrOperand::Const(_))) {
-                let local = self.materialize_owned_operand(&param.name, argument.clone(), self.block_mut(blocks, active));
+                let local = if owned_arguments.contains(&index)
+                    && let IrOperand::Var(value) = argument
+                {
+                    value.clone()
+                } else {
+                    self.materialize_owned_operand(&param.name, argument.clone(), self.block_mut(blocks, active))
+                };
                 local_values.insert(id, local);
             } else {
                 parameters.insert(id, argument);
             }
         }
+        let mutable_locals = plan.mutable_locals.iter().map(|id| local_values[id].id).collect::<Vec<_>>();
+        self.mutable_local_ids.extend(mutable_locals.iter().copied());
         let bind = |operand: &IrOperand, locals: &HashMap<usize, IrVar>| match operand {
             IrOperand::Var(var) => {
                 parameters.get(&var.id).map_or_else(|| IrOperand::Var(locals[&var.id].clone()), |value| (*value).clone())
@@ -190,7 +215,7 @@ impl IrGenerator<'_> {
                     let callee = self.inline_helpers.0[target].clone();
                     let arguments = args.iter().map(|arg| bind(arg, &local_values)).collect::<Vec<_>>();
                     let first_callee_local = self.var_counter;
-                    let (value, continuation) = self.replay_inline_helper(&callee, &arguments, active, blocks);
+                    let (value, continuation) = self.replay_inline_helper(&callee, &arguments, &[], active, blocks);
                     active = continuation;
                     if let IrOperand::Var(var) = &value
                         && var.id >= first_callee_local
@@ -252,6 +277,14 @@ impl IrGenerator<'_> {
                     }
                 }
             };
+        }
+        // These locals are private to the replay. The caller can keep its
+        // result without copying it again, but pre-mutation projections and
+        // preservation facts no longer describe that result.
+        for id in mutable_locals {
+            self.mutable_local_ids.remove(&id);
+            self.invalidate_local_value_projections(id);
+            self.record_update_copied_fields.remove(&id);
         }
         returned
     }

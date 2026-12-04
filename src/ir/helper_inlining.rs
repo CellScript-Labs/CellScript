@@ -18,6 +18,8 @@ pub(super) struct InlineHelpers(HashMap<String, InlineHelper>);
 
 pub(super) enum InlineArgument {
     Value(IrOperand),
+    /// Private caller storage whose identity cannot be observed after the call.
+    Owned(IrVar),
     Borrow(IrVar),
 }
 
@@ -25,6 +27,7 @@ impl InlineArgument {
     fn ty(&self) -> IrType {
         match self {
             Self::Value(operand) => operand.ty(),
+            Self::Owned(value) => value.ty.clone(),
             Self::Borrow(owner) => IrType::Ref(Box::new(owner.ty.clone())),
         }
     }
@@ -62,7 +65,7 @@ impl InlineCost {
 #[derive(Clone)]
 enum InlineBody {
     Value { steps: Vec<InlineStep>, output: InlineOperand },
-    ControlFlow(InlineControlFlow),
+    ControlFlow(Box<InlineControlFlow>),
 }
 
 #[derive(Clone)]
@@ -238,7 +241,7 @@ impl InlineHelpers {
             || !function.body.zk_origins.is_empty()
             || !(value_type(&result, records) || matches!(result, IrType::WitnessBytes(_)))
             || function.params.iter().any(|param| {
-                (param.is_mut && !scalar(&param.ty))
+                (param.is_mut && !value_type(&param.ty, records))
                     || param.is_ref
                     || param.is_read_ref
                     || param.source != ParamSource::Default
@@ -252,7 +255,7 @@ impl InlineHelpers {
             [block] if function.params.iter().all(|param| !param.is_mut) => block,
             _ => {
                 let (control_flow, cost) = InlineControlFlow::plan(function, records, &result, self, limit)?;
-                return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(control_flow), cost });
+                return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(Box::new(control_flow)), cost });
             }
         };
         let IrTerminator::Return(Some(returned)) = &block.terminator else { return None };
@@ -508,6 +511,7 @@ impl IrGenerator<'_> {
         args.into_iter()
             .map(|arg| match arg {
                 InlineArgument::Value(operand) => operand,
+                InlineArgument::Owned(value) => IrOperand::Var(value),
                 InlineArgument::Borrow(owner) => self.materialize_argument_reference(owner, block),
             })
             .collect()
@@ -550,14 +554,20 @@ impl IrGenerator<'_> {
         {
             return None;
         }
+        let mut owned_arguments = Vec::new();
         let operands = args
             .iter()
-            .map(|argument| match argument {
+            .enumerate()
+            .map(|(index, argument)| match argument {
                 InlineArgument::Value(operand) => operand.clone(),
+                InlineArgument::Owned(value) => {
+                    owned_arguments.push(index);
+                    IrOperand::Var(value.clone())
+                }
                 InlineArgument::Borrow(owner) => IrOperand::Var(owner.clone()),
             })
             .collect::<Vec<_>>();
-        let (operand, active) = self.replay_inline_helper(&helper, &operands, active, blocks);
+        let (operand, active) = self.replay_inline_helper(&helper, &operands, &owned_arguments, active, blocks);
         // The ordinary calling convention returns an owned value. Preserve
         // it if replay forwards a local the caller can change later.
         let operand = if matches!(&operand, IrOperand::Var(var) if self.mutable_local_ids.contains(&var.id)) {
@@ -572,12 +582,15 @@ impl IrGenerator<'_> {
         &mut self,
         plan: &InlineHelper,
         args: &[IrOperand],
+        owned_arguments: &[usize],
         mut active: BlockId,
         blocks: &mut Vec<IrBlock>,
     ) -> (IrOperand, BlockId) {
         let (steps, output) = match &plan.body {
             InlineBody::Value { steps, output } => (steps, output),
-            InlineBody::ControlFlow(body) => return self.replay_inline_control_flow(body, &plan.result, args, active, blocks),
+            InlineBody::ControlFlow(body) => {
+                return self.replay_inline_control_flow(body, &plan.result, args, owned_arguments, active, blocks);
+            }
         };
         let mut results = Vec::with_capacity(steps.len());
         for step in steps {
@@ -600,7 +613,7 @@ impl IrGenerator<'_> {
                 InlineOperation::InlineCall { target, arguments } => {
                     let callee = self.inline_helpers.0[target].clone();
                     let arguments = arguments.iter().map(bind).collect::<Vec<_>>();
-                    let (result, continuation) = self.replay_inline_helper(&callee, &arguments, active, blocks);
+                    let (result, continuation) = self.replay_inline_helper(&callee, &arguments, &[], active, blocks);
                     active = continuation;
                     result
                 }

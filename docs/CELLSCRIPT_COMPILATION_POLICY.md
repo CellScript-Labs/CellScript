@@ -37,11 +37,13 @@ Both ordinary and inlined calls evaluate their arguments in source order. They
 capture a by-value argument from a mutable local when a later argument may
 reassign it. A binary expression captures its mutable left operand when its
 right operand may reassign it. These rules also apply inside other arguments.
-Inlined mutable scalar parameters receive their own storage, and a value
-returned by an inlined function survives subsequent assignments. Evaluation
-still reports a trap in an argument whose value the helper discards. When a
-scalar forwarding helper discards a value, the compiler can skip its snapshot
-while preserving evaluation of the argument.
+Inlined mutable parameters of supported fixed value types receive their own
+storage. When an earlier argument needed a snapshot before a later argument
+could reassign the original, the mutable parameter can take that storage
+directly. The caller's original and the returned value keep separate lifetimes.
+Evaluation still reports a trap in an argument whose value the helper discards.
+When a scalar forwarding helper discards a value, the compiler can skip its
+snapshot while preserving evaluation of the argument.
 
 The compiler can project a read-only borrow directly from a fixed value whose
 storage stays stable through argument evaluation. By-value fixed records
@@ -60,7 +62,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts,
 duplicated bodies beyond the expansion budget, or deeply nested replay. The
-native artifact cache uses generation v249 with this lowering.
+native artifact cache uses generation v250 with this lowering.
 
 ### CKB-VM measurements
 
@@ -110,11 +112,12 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Repeated checked helper | 2,376 | 5,325 |
 | Helper calling a checked branch | 2,804 | 5,063 and 5,060 |
 | Loop with local accumulation | 1,304 | 3,958, 4,066, and 4,012 |
-| Mutable `u128` value parameter | 3,892 | 6,075 |
 | Generic and arithmetic helpers across linked packages | 3,924 | 6,032 |
 | Borrowed record with checked wide division | 3,160 | 10,360 |
 | Conditional witness read | 1,328 | 3,661 and 4,234 |
 | Fixed record passed by value from a mutable local | 1,668 | 5,091 |
+| Mutable record value parameter | 1,872 | 5,157 |
+| Mutable array and tuple parameters | 2,428 | 6,314 |
 | 144 checked additions in a single-use helper | 78,196 | 53,624 |
 | Single-use branch with 144 checked additions | 78,748 | 53,899 and 23,939 |
 | Two wrappers around a shared loop | 3,740 | 5,981 and 7,823 |
@@ -122,6 +125,15 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Branch passing a borrowed record through two wrappers | 4,576 | 7,062, 8,904, and 7,056 |
 | Wrapper returning the fixed record from a shared callee | 5,492 | 11,619 and 9,831 |
 | Wrapper returning the nine-field fixed tuple from a shared callee | 5,812 | 14,652 and 12,864 |
+
+The mutable record helper with its ordinary call frame uses 1,984 bytes and
+5,232 cycles. The mutable `u128` parameter now uses 3,680 bytes and 5,933 cycles,
+compared with 3,892 bytes and 6,075 cycles for the hand-written body. When a later
+argument overwrites the source of a mutable generic record parameter, moving the
+snapshot into the parameter uses 4,396 bytes and 12,578 and 9,576 cycles. The
+hand-written snapshot uses 4,428 bytes and 12,795 and 9,793 cycles. The test
+also checks the conditional update of an array field, preservation of the
+caller's later assignment, and overflow on the selected update path.
 
 The single-use straight-line helper previously used 78,392 bytes and required
 53,773 cycles. Both large helper cases preserve assertion and overflow failures.
