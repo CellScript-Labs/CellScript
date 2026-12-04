@@ -1,4 +1,4 @@
-//! Retain scalar initialization on the constructor's original control flow.
+//! Retain initializers and collection lifetimes on the original producer graph.
 
 use super::*;
 
@@ -11,14 +11,33 @@ struct Capture {
 pub(super) struct Evaluation {
     pub(super) blocks: HashMap<BlockId, Vec<IrInstruction>>,
     pub(super) renamed: HashSet<usize>,
+    pub(super) retains_collections: bool,
     captures: Vec<Capture>,
     modified: HashSet<usize>,
 }
 
 impl Evaluation {
     pub(super) fn new(blocks: HashMap<BlockId, Vec<IrInstruction>>, analysis: &Analysis<'_>, sites: &Sites<'_>) -> Option<Self> {
+        let collection_types = blocks
+            .values()
+            .flatten()
+            .filter_map(|instruction| match instruction {
+                IrInstruction::AllocatedValue(op) => Some(op.declaration.name.as_str()),
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
+        let retains_collections = !collection_types.is_empty();
         let mut modified = HashSet::new();
         for instruction in blocks.values().flatten() {
+            match instruction {
+                IrInstruction::AllocatedValue(op) if op.dest.as_ref().is_none_or(|dest| !scalar(&dest.ty)) => continue,
+                IrInstruction::Move { dest, src: IrOperand::Var(source) }
+                    if dest.ty == source.ty && matches!(&dest.ty, IrType::Named(name) if collection_types.contains(name.as_str())) =>
+                {
+                    continue;
+                }
+                _ => {}
+            }
             let (dest, _) = scalar_result(instruction)?;
             if !scalar(&dest.ty) || sites.address_taken.contains(&dest.id) {
                 return None;
@@ -27,7 +46,33 @@ impl Evaluation {
                 modified.insert(dest.id);
             }
         }
-        Some(Self { blocks, renamed: HashSet::new(), captures: Vec::new(), modified })
+        Some(Self { blocks, renamed: HashSet::new(), retains_collections, captures: Vec::new(), modified })
+    }
+
+    pub(super) fn preserves_borrows(&self, analysis: &Analysis<'_>, traced: &HashSet<BlockId>, entry: &IrBlock) -> Option<bool> {
+        let mut retains = false;
+        let retained_prefix = |id| {
+            if id == entry.id {
+                entry.instructions.len()
+            } else {
+                self.blocks.get(&id).map_or(0, Vec::len)
+            }
+        };
+        for loan in analysis.borrow_regions {
+            let starts_inside = traced.contains(&loan.start_block);
+            let ends_inside = loan.end_block.is_some_and(|id| traced.contains(&id));
+            if starts_inside != ends_inside {
+                return None;
+            }
+            if starts_inside {
+                let end = loan.end_block?;
+                if loan.start_instruction > retained_prefix(loan.start_block) || loan.end_instruction? > retained_prefix(end) {
+                    return None;
+                }
+                retains = true;
+            }
+        }
+        Some(retains)
     }
 
     pub(super) fn modifies(&self, operand: &IrOperand) -> bool {
@@ -64,31 +109,43 @@ impl Evaluation {
         for block in order {
             let instructions = self.blocks.get_mut(&block)?;
             let mut transport = Vec::new();
+            let mut entry_operands = HashMap::<usize, IrOperand>::new();
             for instruction in instructions.iter() {
-                let (source, preferred) = scalar_result(instruction)?;
+                let Some((source, preferred)) = scalar_result(instruction) else { continue };
+                let candidate = preferred
+                    .map(|value| match value {
+                        IrOperand::Var(local) => entry_operands.get(&local.id).unwrap_or(value),
+                        _ => value,
+                    })
+                    .filter(|value| {
+                        value.ty() == source.ty
+                            && !matches!(value, IrOperand::Var(var) if self.modified.contains(&var.id))
+                            && entry.analysis.scalar_payload(value)
+                            && entry.available(value)
+                    })
+                    .cloned();
+                if !self.modified.contains(&source.id)
+                    && let Some(value) = &candidate
+                {
+                    entry_operands.insert(source.id, value.clone());
+                }
                 if !payloads.contains(&source.id) {
                     continue;
                 }
-                // An inactive initializer leaves a defined slot. When it
-                // starts from a stable input, that input can also serve other
-                // alternatives that carry the original value.
-                let fallback = match preferred {
-                    Some(value)
-                        if value.ty() == source.ty
-                            && !matches!(value, IrOperand::Var(var) if self.modified.contains(&var.id))
-                            && entry.analysis.scalar_payload(value)
-                            && entry.available(value) =>
-                    {
-                        value.clone()
-                    }
-                    _ => IrOperand::Const(zero(&source.ty)?),
+                // A chain of initializers may start from a stable input.
+                // Its slot can supply that input on paths that skip the chain.
+                let fallback = match candidate {
+                    Some(value) => value,
+                    None => IrOperand::Const(zero(&source.ty)?),
                 };
                 let slot = reserve(&mut self.captures, block, source, fallback, alternatives, prefix, ids)?;
                 transport.push(IrInstruction::Move { dest: slot, src: IrOperand::Var(source.clone()) });
             }
             for move_result in transport {
                 instructions.push(move_result);
-                forward_arm_result(entry.analysis, instructions, &mut self.renamed);
+                if !entry.analysis.borrow_anchors.contains(&block) {
+                    forward_arm_result(entry.analysis, instructions, &mut self.renamed);
+                }
             }
         }
         Some(())
@@ -176,6 +233,7 @@ impl Capture {
 
 fn scalar_result(instruction: &IrInstruction) -> Option<(&IrVar, Option<&IrOperand>)> {
     match instruction {
+        IrInstruction::AllocatedValue(op) => op.dest.as_ref().filter(|dest| scalar(&dest.ty)).map(|dest| (dest, None)),
         IrInstruction::LoadConst { dest, .. } => Some((dest, None)),
         IrInstruction::Binary { dest, left, .. } => Some((dest, Some(left))),
         IrInstruction::Move { dest, src } | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, operand: src } => {
@@ -233,6 +291,7 @@ impl Producer<'_, '_> {
         };
         let instructions = self.instructions.remove(&id).unwrap_or_default();
         let target = if instructions.is_empty()
+            && !self.analysis.borrow_anchors.contains(&id)
             && let IrTerminator::Jump(target) = terminator
         {
             target

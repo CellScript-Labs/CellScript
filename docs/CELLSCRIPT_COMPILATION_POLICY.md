@@ -99,7 +99,11 @@ to unaliased scalar locals stay on their original edges and run in source
 order. When these locals feed the eliminated enum, initialized scalar slots
 make the captured results available at the matches. Mutually exclusive
 initializers can share a slot when they use the same fallback value.
-Initializers that can run together keep distinct slots.
+Initializers that can run together keep distinct slots. A conditional product
+can also retain a collection initializer. Its operations keep their original
+blocks and owner slots, and any complete lexical loan keeps both of its
+positions within the retained prefix. Both matches reuse the captured scalar
+result.
 A later choice may keep an ordinary call that takes fixed
 values by value or through shared
 references. The call still runs once on the selected path, and a wide return
@@ -414,6 +418,15 @@ to 10,887 cycles, with 4,132 `.text` bytes. The hand-written version takes
 6,176 to 10,964 cycles and uses 4,244 bytes. Regressions cover a second write
 between matches, two reads of the same selector around a write, and two
 fields that capture a wide payload before and after it changes.
+
+A temporary allocated collection in one of the initializers retains one
+construction, push, read, and drop across the two matches. In the case with
+an explicit borrowed read, fusion erases all six enum constructors and uses
+7,660 `.text` bytes, down from 16,544. The hand-written version uses 7,744
+bytes. The bypass takes 7,205 cycles and the borrowed read takes 13,815,
+compared with 7,224 and 13,873 for the hand-written version. Regressions
+preserve the loan and check both that division failure precedes an invalid
+collection index and that bypassing the initializer skips both operations.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar

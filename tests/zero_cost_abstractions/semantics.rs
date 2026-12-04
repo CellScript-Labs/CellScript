@@ -3121,6 +3121,134 @@ fn constructor_dispatch_captures_mutable_selectors_at_each_decision() {
 }
 
 #[test]
+fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matches() {
+    use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
+
+    for (name, adjustment, borrows) in [
+        ("conditional_owned_collection", "let adjustment = temp.values[index];", 0),
+        (
+            "conditional_borrowed_collection",
+            "let mut adjustment = 0 as u64; borrow temp as view { adjustment = view.values[index]; }",
+            1,
+        ),
+    ] {
+        let initializer = format!(
+            "let quotient = base / divisor;
+             let mut temp = Work::new();
+             temp.values.push(1);
+             {adjustment}
+             temp.drop();
+             quotient + (adjustment as u128)"
+        );
+        let case = Case {
+            name,
+            declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 2 }, }
+                           private enum Mode { Add(u128), Xor(u128), }
+                           private enum Offset { Use(u128), Keep(u128), }
+                           private enum Plan { Pair(Mode, Offset), Bypass(u128), }",
+            parameters: "witness enabled: bool, witness add: bool, witness use_offset: bool, witness value: u128,
+                         witness step: u128, witness expected: u128, witness final_base: u128, witness divisor: u128,
+                         witness index: u64",
+            helper: "",
+            inline: &format!(
+                "let mut base = value;
+                 let saved = if enabled && add {{ {initializer} }} else {{ base }};
+                 let first = if enabled && use_offset {{ if add {{ saved + step }} else {{ saved ^ step }} }} else {{ saved }};
+                 base = value + step;
+                 let second = if enabled && use_offset {{ if add {{ saved ^ step }} else {{ saved + step }} }} else {{ saved }};
+                 require (first ^ second) == expected;
+                 require base == final_base;"
+            ),
+            abstraction: &format!(
+                "let mut base = value;
+                 let plan = if enabled {{ Plan::Pair(
+                     if add {{ Mode::Add({{ {initializer} }}) }} else {{ Mode::Xor(base) }},
+                     if use_offset {{ Offset::Use(step) }} else {{ Offset::Keep(step) }},
+                 ) }} else {{ Plan::Bypass(base) }};
+                 let first = match plan {{
+                     Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                     Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                     Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                     Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                     Plan::Bypass(x) => x,
+                 }};
+                 base = value + step;
+                 let alias = plan;
+                 let second = match alias {{
+                     Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                     Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                     Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                     Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                     Plan::Bypass(x) => x,
+                 }};
+                 require (first ^ second) == expected;
+                 require base == final_base;"
+            ),
+            inputs: [
+                (false, true, true, 0, 1, 0, 0),
+                (true, false, true, 0, 1, 4, 0),
+                (true, true, true, 2, 0, 12, 0),
+                (true, true, false, 2, 0, 0, 0),
+                (true, true, true, 0, 1, 0, DIVISION),
+                (true, true, true, 2, 1, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+                (true, true, false, 2, 1, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+                (true, true, true, 2, 0, 13, ASSERTION),
+            ]
+            .into_iter()
+            .map(|(enabled, add, use_offset, divisor, index, expected, exit_code)| Input {
+                arguments: vec![
+                    Arg::Bool(enabled),
+                    Arg::Bool(add),
+                    Arg::Bool(use_offset),
+                    Arg::U128(42),
+                    Arg::U128(3),
+                    Arg::U128(expected),
+                    Arg::U128(45),
+                    Arg::U128(divisor),
+                    Arg::U64(index),
+                ],
+                exit_code,
+            })
+            .collect(),
+        };
+        let original = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+        let fused = compile_case(&case, true, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&original), 6);
+        assert_eq!(enum_constructor_count(&fused), 0, "{name}");
+        for result in [&original, &fused] {
+            let entries = &result.verified_lowering_record.as_ref().unwrap().typed_semantics.entries;
+            let entry = entries.iter().find(|entry| entry.name == "verify").unwrap();
+            assert_eq!(entry.borrows.len(), borrows);
+            let operations = entry
+                .blocks
+                .iter()
+                .flat_map(|block| &block.operations)
+                .filter_map(|operation| {
+                    if let TypedSemanticOperationDetail::AllocatedValue { operation, .. } = &operation.detail {
+                        Some(*operation)
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(operations, [Operation::New, Operation::Push, Operation::Get, Operation::Drop]);
+        }
+
+        let original = observe(&original, &case.inputs, "materialized conditional collection");
+        let fused = observe(&fused, &case.inputs, name);
+        let direct = measure(&case, false, CompilerDiagnostics::default());
+        assert_eq!(original.exit_codes, direct.exit_codes);
+        assert_eq!(fused.exit_codes, direct.exit_codes);
+        println!(
+            "{name} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+            fused.text_bytes, fused.success_cycles, direct.text_bytes, direct.success_cycles
+        );
+        assert!(fused.text_bytes <= direct.text_bytes, "{name}");
+        assert!(fused.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, explicit)| actual <= explicit), "{name}");
+    }
+}
+
+#[test]
 fn constructor_dispatch_correlates_only_the_same_captured_selector() {
     let abstracted = "let mut mode = add;
                       let choice = if mode { Mode::Add(value) } else { Mode::Xor(value) };

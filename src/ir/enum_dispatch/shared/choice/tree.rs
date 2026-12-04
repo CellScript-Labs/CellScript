@@ -13,7 +13,12 @@ pub(super) struct Tree<'a> {
 }
 
 impl<'a> Tree<'a> {
-    pub(super) fn find(analysis: &Analysis<'a>, leaves: impl IntoIterator<Item = BlockId>, join: BlockId) -> Option<Self> {
+    pub(super) fn find(
+        analysis: &Analysis<'a>,
+        leaves: impl IntoIterator<Item = BlockId>,
+        join: BlockId,
+        retains_borrows: bool,
+    ) -> Option<Self> {
         let mut pending = leaves.into_iter().collect::<Vec<_>>();
         let mut nodes = pending.iter().map(|&id| (id, Node::Leaf)).collect::<HashMap<_, _>>();
         if nodes.len() != pending.len() || pending.len() < 2 {
@@ -33,7 +38,8 @@ impl<'a> Tree<'a> {
                 || nodes.contains_key(parent)
                 || cond.ty() != IrType::Bool
                 || block.runtime_error.is_some()
-                || analysis.anchors_metadata(*parent)
+                || analysis.protected.contains(parent)
+                || (!retains_borrows && analysis.borrow_anchors.contains(parent))
                 || children.iter().any(|id| analysis.predecessors(*id) != [*parent])
             {
                 return None;

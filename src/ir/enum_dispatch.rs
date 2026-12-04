@@ -415,8 +415,15 @@ impl<'a> ConstructorTrace<'a, '_> {
         let mut paths = Vec::new();
         for &producer in incoming {
             let block = *self.analysis.blocks.get(&producer)?;
+            // Deferred products retain the producer graph and check its
+            // original loan positions before erasing constructor transport.
+            let pinned = if defer_inputs {
+                Some(producer) == self.analysis.entry || self.analysis.protected.contains(&producer)
+            } else {
+                self.analysis.pinned(producer)
+            };
             if !self.visited.insert(producer)
-                || self.analysis.pinned(producer)
+                || pinned
                 || block.runtime_error.is_some()
                 || !matches!(block.terminator, IrTerminator::Jump(target) if target == destination)
             {

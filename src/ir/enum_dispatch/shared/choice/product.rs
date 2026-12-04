@@ -171,7 +171,7 @@ fn trace_inputs<'a>(
             return None;
         }
         let forwards = trace.intermediate;
-        let tree = Tree::find(analysis, paths.iter().map(|path| path.exit), join)?;
+        let tree = Tree::find(analysis, paths.iter().map(|path| path.exit), join, false)?;
         if tree.blocks().chain(forwards.iter().copied()).any(|id| !anchors.insert(id)) {
             return None;
         }

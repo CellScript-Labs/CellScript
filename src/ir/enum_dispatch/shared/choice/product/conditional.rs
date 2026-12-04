@@ -42,6 +42,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
     let blocks = trace.blocks;
     let mut evaluation = Evaluation::new(trace.initializers, analysis, sites)?;
     let mut producer = (*analysis.blocks[&entry]).clone();
+    let retains_borrows = evaluation.preserves_borrows(analysis, &blocks, &producer)?;
     let region = walk_back(analysis, heads.iter().map(|(head, _)| head.block), Some(entry));
     let mut captures = EntryCaptures {
         analysis,
@@ -92,7 +93,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         cases.push((predicate, value));
     }
 
-    let has_evaluation = !evaluation.blocks.is_empty();
+    let has_evaluation = retains_borrows || !evaluation.blocks.is_empty();
     let join_snapshots = captures.join_snapshots;
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
@@ -136,6 +137,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
             let join = rewrite.replacements.entry(root.block).or_insert_with(|| (*analysis.blocks[&root.block]).clone());
             join.instructions.splice(..0, join_snapshots);
         }
+        rewrite.replays_allocations |= evaluation.retains_collections || retains_borrows;
         evaluation.install(analysis, &blocks, producer, root.block, &mut rewrite)?;
     } else {
         if entry_routes_match {
@@ -236,7 +238,7 @@ impl<'a> Trace<'a, '_> {
         if !nested && !has_inputs {
             return None;
         }
-        let tree = Tree::find(self.analysis, leaves.iter().map(|leaf| leaf.0), join)?;
+        let tree = Tree::find(self.analysis, leaves.iter().map(|leaf| leaf.0), join, true)?;
         for branch in tree.branches() {
             if !self.add(branch.id) {
                 return None;

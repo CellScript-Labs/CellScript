@@ -53,7 +53,7 @@ pub(super) fn plan<'a>(
         if !trace.product.branches.is_empty() || paths.len() + trace.intermediate.len() != trace.visited.len() {
             return None;
         }
-        let tree = Tree::find(analysis, paths.iter().map(|path| path.exit), join.id)?;
+        let tree = Tree::find(analysis, paths.iter().map(|path| path.exit), join.id, false)?;
         Some((paths, tree))
     });
     let Some((mut paths, tree)) = simple else {
