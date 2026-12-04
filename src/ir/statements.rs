@@ -16,7 +16,14 @@ impl IrGenerator<'_> {
         return_type: Option<&IrType>,
         tail_expr_returns: bool,
     ) -> Option<BlockId> {
-        for (index, stmt) in stmts.iter().enumerate() {
+        let mut index = 0;
+        let mut last_uses = None;
+        while let Some(stmt) = stmts.get(index) {
+            if let Some(chain) = self.repeated_scalar_calls(stmts, index, vars, &mut last_uses) {
+                index += chain.count;
+                current = self.lower_repeated_scalar_calls(chain, current, blocks, vars)?;
+                continue;
+            }
             if tail_expr_returns && index + 1 == stmts.len() {
                 if let Stmt::Expr(expr) = stmt {
                     let lowered = if let Some(return_type) = return_type {
@@ -35,6 +42,7 @@ impl IrGenerator<'_> {
             }
             let next = self.lower_stmt(stmt, current, blocks, vars, return_type)?;
             current = next;
+            index += 1;
         }
 
         Some(current)

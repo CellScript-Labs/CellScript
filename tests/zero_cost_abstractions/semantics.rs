@@ -1505,8 +1505,8 @@ fn repeated_wide_helpers_replay_after_collection_reads_under_reborrow() {
     let mut inline = format!("{setup} let read_value = nested.values[index]; first = {}; }} }} {finish}", choice("read_value"));
     let mut tail = String::new();
     for (name, dest) in [("first", "second"), ("second", "third"), ("third", "last")] {
-        writeln!(inline, "let {dest} = {};", choice(name)).unwrap();
-        writeln!(tail, "let {dest} = adjust({name}, mask);").unwrap();
+        writeln!(inline, "let {dest}: u128 = {};", choice(name)).unwrap();
+        writeln!(tail, "let {dest}: u128 = adjust({name}, mask);").unwrap();
     }
     let claim = "require (last ^ quotient) == expected;";
     inline.push_str(claim);
@@ -1536,6 +1536,7 @@ fn repeated_wide_helpers_replay_after_collection_reads_under_reborrow() {
                 (wide, mask, 3, 1, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
                 (wide, mask, 0, 1, 0, DIVISION),
                 (u128::MAX, mask, 3, 0, 0, OVERFLOW),
+                (u128::MAX - 3, 0, 3, 0, 0, OVERFLOW),
             ]
             .into_iter()
             .map(|(input, mask, divisor, index, expected, exit_code)| Input {
@@ -1545,6 +1546,22 @@ fn repeated_wide_helpers_replay_after_collection_reads_under_reborrow() {
             .collect(),
         };
         check_pair(&case, "adjust", 0, 4, true);
+        let has_loop = |case: &Case<'_>| {
+            let compiled = compile_case(case, true, CompilerDiagnostics::default());
+            let record = compiled.verified_lowering_record.as_ref().unwrap();
+            record.typed_semantics.entries.iter().flat_map(|entry| &entry.locals).any(|local| local.name == "remaining_calls")
+        };
+        assert!(has_loop(&case), "the calls after the reborrow should share one loop body");
+
+        if name == "wide_helper_after_borrowed_call" {
+            let retained = (wide | mask) + 1;
+            let assertion = format!(" require second == {retained};");
+            let inline = format!("{inline}{assertion}");
+            let abstraction = format!("{abstraction}{assertion}");
+            let keep_snapshot = Case { inline: &inline, abstraction: &abstraction, ..case };
+            assert!(!has_loop(&keep_snapshot), "the intermediate snapshot is still used after the chain");
+            check_pair(&keep_snapshot, "adjust", 0, 4, true);
+        }
     }
 }
 

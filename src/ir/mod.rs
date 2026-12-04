@@ -16,6 +16,7 @@ mod call_lowering;
 mod constant_values;
 mod expressions;
 mod projections;
+mod repeated_calls;
 mod scalar_types;
 use scalar_types::scalar;
 mod tail_values;

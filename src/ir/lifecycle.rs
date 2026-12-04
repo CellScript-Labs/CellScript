@@ -38,7 +38,9 @@ impl IrGenerator<'_> {
                 return None;
             }
         };
-        let success_block = self.lower_stmts(&kernel, current, blocks, vars, return_type, false)?;
+        // Lifecycle kernels share bindings with the rest of the entry.
+        let success_block =
+            kernel.iter().try_fold(current, |active, stmt| self.lower_stmt(stmt, active, blocks, vars, return_type))?;
         let pool = if let LifecycleStmt::Pool(pool) = source {
             let local = |name: &String| before.get(name).or_else(|| vars.get(name)).map(|var| var.id);
             Some(IrPoolAccounting {

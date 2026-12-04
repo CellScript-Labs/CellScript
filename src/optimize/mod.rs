@@ -1122,7 +1122,7 @@ fn walk_expr_children_for_calls(expr: &Expr, names: &mut Vec<String>) {
     }
 }
 
-fn collect_used_names_from_stmt(stmt: &Stmt, names: &mut HashSet<String>) {
+pub(crate) fn collect_used_names_from_stmt(stmt: &Stmt, names: &mut HashSet<String>) {
     match stmt {
         Stmt::Lifecycle(value) => {
             names.extend(value.input_bindings().iter().chain(value.output_bindings()).cloned());
@@ -1281,8 +1281,16 @@ fn collect_names_by_walking_expr(expr: &Expr, names: &mut HashSet<String>) {
                 collect_names_by_walking_expr(expr, names);
             }
         }
-        Expr::Preserve(_) => {}
-        Expr::Integer(_) | Expr::Bool(_) | Expr::String(_) | Expr::ByteString(_) | Expr::StdlibCall(_) => {}
+        Expr::Preserve(preserve) => {
+            names.insert(preserve.input_name.clone());
+            names.insert(preserve.output_name.clone());
+        }
+        Expr::StdlibCall(call) => {
+            for arg in &call.args {
+                collect_names_by_walking_expr(arg, names);
+            }
+        }
+        Expr::Integer(_) | Expr::Bool(_) | Expr::String(_) | Expr::ByteString(_) => {}
     }
 }
 

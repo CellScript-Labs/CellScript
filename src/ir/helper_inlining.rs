@@ -19,6 +19,7 @@ use replay::InlineInvocation;
 // A body used once can move into its caller without duplicating its code.
 // Budget copies across multiple sites. Replay uses a heap continuation stack.
 const MAX_DUPLICATED_STEPS: usize = 16;
+const MIN_WIDE_CHAIN_BODY_STEPS: usize = 7;
 
 #[derive(Clone, Default)]
 pub(super) struct InlineHelpers(HashMap<String, Arc<InlineHelper>>);
@@ -45,6 +46,7 @@ struct InlineHelper {
     result: IrType,
     body: InlineBody,
     cost: InlineCost,
+    shared_wide_chain: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -270,11 +272,21 @@ impl InlineHelpers {
                 1 => usize::MAX,
                 sites => (MAX_DUPLICATED_STEPS / sites).max(compact_scalar_limits.get(name).copied().unwrap_or_default()),
             };
-            if let Some(plan) = plans.plan(functions[name], &values, &allocated_owners, limit, inline_owned_arenas) {
+            if let Some(mut plan) = plans.plan(functions[name], &values, &allocated_owners, limit, inline_owned_arenas) {
+                plan.shared_wide_chain = compact_scalar_limits.contains_key(name)
+                    && plan.result == IrType::U128
+                    && matches!(plan.body, InlineBody::ControlFlow(_))
+                    && plan.cost.steps >= MIN_WIDE_CHAIN_BODY_STEPS
+                    && plan.parameters.iter().all(scalar);
                 plans.0.insert(name.to_string(), Arc::new(plan));
             }
         }
         plans
+    }
+
+    pub(super) fn repeated_wide_parameters(&self, name: &str) -> Option<&[IrType]> {
+        let plan = self.0.get(name)?;
+        plan.shared_wide_chain.then_some(plan.parameters.as_slice())
     }
 
     fn call_plan(&self, target: &str, result: &IrType, args: &[IrOperand]) -> Option<&InlineHelper> {
@@ -348,7 +360,13 @@ impl InlineHelpers {
             _ => {
                 let types = control_flow::InlineTypes { records, allocated_owners, owns_arena };
                 let (control_flow, cost) = InlineControlFlow::plan(function, types, &result, self, limit)?;
-                return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(Box::new(control_flow)), cost });
+                return Some(InlineHelper {
+                    parameters,
+                    result,
+                    body: InlineBody::ControlFlow(Box::new(control_flow)),
+                    cost,
+                    shared_wide_chain: false,
+                });
             }
         };
         let IrTerminator::Return(returned) = &block.terminator else { return None };
@@ -359,7 +377,7 @@ impl InlineHelpers {
         if borrows.is_empty()
             && let Some((body, cost)) = self.plan_forward(block, returned.as_ref(), &function.params, records, limit)
         {
-            return Some(InlineHelper { parameters, result, body, cost });
+            return Some(InlineHelper { parameters, result, body, cost, shared_wide_chain: false });
         }
         let mut values = function
             .params
@@ -474,7 +492,7 @@ impl InlineHelpers {
         {
             return None;
         }
-        Some(InlineHelper { parameters, result, body, cost })
+        Some(InlineHelper { parameters, result, body, cost, shared_wide_chain: false })
     }
 
     fn plan_forward(
