@@ -159,7 +159,7 @@ impl InlineHelpers {
             || !function.body.borrow_regions.is_empty()
             || !function.body.trusted_external_calls.is_empty()
             || !function.body.zk_origins.is_empty()
-            || !value_type(&result, records)
+            || !(value_type(&result, records) || matches!(result, IrType::WitnessBytes(_)))
             || function.params.iter().any(|param| {
                 (param.is_mut && !scalar(&param.ty))
                     || param.is_ref

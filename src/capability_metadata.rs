@@ -176,7 +176,7 @@ fn capability_identity_condition(identity: &ir::IrIdentityPolicy) -> Option<Stri
     metadata_identity_policy(identity).map(|policy| format!("identity({policy})"))
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RuntimeViewProvenance {
     pub(super) resolved_source: String,
     pub(super) index: CkbRuntimeScalarProvenanceMetadata,

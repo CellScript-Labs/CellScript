@@ -164,7 +164,7 @@ fn checker_binds_bounded_witness_read_metadata_to_its_typed_helper_operands() {
         )
         .unwrap_err();
         assert_eq!(error.code, CheckerRejectionCode::V2410MetadataBindingMismatch);
-        assert!(error.to_string().contains("differ from typed helper operations"), "{error}");
+        assert!(error.to_string().contains("differ from typed operations"), "{error}");
     }
 
     let mut changed = valid.clone();
@@ -172,6 +172,84 @@ fn checker_binds_bounded_witness_read_metadata_to_its_typed_helper_operands() {
     changed.metadata["actions"][0]["ckb_runtime_accesses"].as_array_mut().unwrap().push(access);
     changed.rebind_sidecars();
     assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+}
+
+#[test]
+fn checker_rejects_a_single_coordinate_claim_for_a_joined_witness_read() {
+    let valid = Fixture::from_source(
+        "module witness_join_evidence;
+         action inspect(witness absolute: bool) {
+             let input = witness::bounded_raw(source::input(0), 64);
+             let grouped = witness::bounded_raw(source::group_input(0), 64);
+             let selected = if absolute { input } else { grouped };
+             require witness::byte(selected, 0) != 0;
+         }",
+    );
+    let mut single_coordinate = valid.clone();
+    let mut omitted = valid;
+    for pointer in ["/runtime/ckb_runtime_accesses", "/actions/0/ckb_runtime_accesses"] {
+        let accesses = single_coordinate.metadata.pointer_mut(pointer).and_then(Value::as_array_mut).unwrap();
+        let access = accesses.iter_mut().find(|access| access["operation"] == "witness-bounded-raw-u8").unwrap();
+        assert_eq!(access["provenance"]["source"]["resolved_source"], "SourceView");
+        access["provenance"]["source"]["resolved_source"] = Value::from("Input");
+        access["provenance"]["index"] = serde_json::json!({"kind": "static", "value": 0, "max_inclusive": u32::MAX});
+
+        let accesses = omitted.metadata.pointer_mut(pointer).and_then(Value::as_array_mut).unwrap();
+        let count = accesses.len();
+        accesses.retain(|access| access["operation"] != "witness-bounded-raw-u8");
+        assert_eq!(accesses.len() + 1, count);
+    }
+    for mut changed in [single_coordinate, omitted] {
+        changed.rebind_sidecars();
+        let error = check_bundle_values(
+            &changed.artifact,
+            &changed.metadata,
+            &changed.record,
+            &changed.source_map,
+            &CheckerBudgets::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, CheckerRejectionCode::V2410MetadataBindingMismatch);
+        assert!(error.message.contains("differ from typed operations"), "{error}");
+    }
+}
+
+#[test]
+fn checker_distinguishes_witness_coordinates_captured_before_and_after_index_reassignment() {
+    let valid = Fixture::from_source_with_diagnostics(
+        "module reassigned_witness_index;
+         action inspect(witness first_index: u64, witness take_first: bool) {
+             let mut index = first_index;
+             let first = witness::bounded_raw(source::input(index), 64);
+             index = first_index + 1;
+             let last = witness::bounded_raw(source::input(index), 64);
+             let view = if take_first { first } else { last };
+             require view.size != 0;
+         }",
+        CompilerDiagnostics::without_optimizations(),
+    );
+    let concrete = valid.metadata["runtime"]["transaction_view_handles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|handle| handle["handle_type"] == "WitnessBytesView<raw,64>" && handle["provenance"]["index"]["kind"] == "dynamic")
+        .expect("constructor retains a concrete source with a runtime index");
+    let mut claimed = valid.clone();
+    for pointer in ["/runtime/ckb_runtime_accesses", "/actions/0/ckb_runtime_accesses"] {
+        let access = claimed
+            .metadata
+            .pointer_mut(pointer)
+            .and_then(Value::as_array_mut)
+            .unwrap()
+            .iter_mut()
+            .find(|access| access["operation"] == "witness-bounded-raw-size")
+            .unwrap();
+        assert_eq!(access["provenance"]["source"]["resolved_source"], "SourceView");
+        access["provenance"]["source"]["resolved_source"] = Value::from("Input");
+        access["provenance"]["index"] = concrete["provenance"]["index"].clone();
+    }
+    claimed.rebind_sidecars();
+    assert_code(&claimed, CheckerRejectionCode::V2410MetadataBindingMismatch);
 }
 
 #[test]

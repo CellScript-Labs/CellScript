@@ -39,16 +39,17 @@ Wrappers around supported read-only runtime operations can be erased while
 retaining the operations, their inferred effects, and their failure behavior.
 Typed transaction views retain their source and index when their helpers are
 inlined. A bounded witness parameter carries the caller's source and index
-through an ordinary call. The artifact checker binds each helper read to the
-typed view operand, owner, byte limit, and read offset. Canonical Cell-data
+through an ordinary call or return in one machine word. A read after a branch
+selects the coordinate carried by the joined view. The artifact checker binds
+each read to its typed operand, owner, byte limit, and offset and checks any
+concrete coordinate in the metadata. Canonical Cell-data
 comparison loops select their specialized runtime operation before inlining,
 so erasing the helper preserves the fused comparison.
 
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
-or for bodies beyond the expansion budget. Witness views selected from
-different coordinates at a control-flow join need further provenance support.
-The native artifact cache uses generation v244 with this lowering.
+or for bodies beyond the expansion budget. The native artifact cache uses
+generation v245 with this lowering.
 
 ### CKB-VM measurements
 
@@ -111,7 +112,11 @@ cycles as its hand-written equivalent. A dynamic 64-bit read forwarded through
 two helpers matches the hand-written 2,200 bytes and 6,195 cycles. Both versions
 reject an out-of-range offset with the same error. The suite also executes
 absolute and group witness reads through the same helper with distinct input
-coordinates.
+coordinates. A branch selecting between absolute and group coordinates uses
+2,420 `.text` bytes and 5,483 and 5,500 cycles. Selecting between two absolute
+indices uses 2,388 bytes and 5,475 and 5,472 cycles. Both match the hand-written
+versions whether the helper reads the view or returns it to the caller. Wrong
+expected bytes and out-of-range reads retain the same exit codes.
 
 The baseline is `a655859e7`. Both builds use the locked dependencies, Rust
 1.97.1, `ckb-testtool` 1.1.1 and `ckb-vm` 0.24.14. Run the two checkouts with

@@ -46,7 +46,7 @@ fn validate_entry_cells(typed: &TypedSemanticRecord) -> Result<(), CheckerError>
 
 pub(super) fn validate_typed_semantics(
     record: &VerifiedLoweringRecord,
-    mut witness_reads: Vec<WitnessParameterRead>,
+    witness_reads: Vec<CheckedWitnessRead>,
 ) -> Result<(), CheckerError> {
     let typed = &record.typed_semantics;
     if typed.schema != TYPED_SEMANTICS_SCHEMA
@@ -76,7 +76,7 @@ pub(super) fn validate_typed_semantics(
     let typed_types = typed.types.iter().map(|ty| (ty.name.as_str(), ty)).collect::<BTreeMap<_, _>>();
     let typed_entries_by_name = typed.entries.iter().map(|entry| (entry.name.as_str(), entry)).collect::<BTreeMap<_, _>>();
     let allocated_owner_types = crate::allocated_values::owner_types(typed);
-    let mut inferred = crate::effect_facts::check::infer_checked_effects(typed)?;
+    let inferred = crate::effect_facts::check::infer_checked_effects(typed)?;
     let called_targets = typed
         .entries
         .iter()
@@ -337,10 +337,31 @@ pub(super) fn validate_typed_semantics(
             }
         }
     }
-    witness_reads.sort_unstable();
-    inferred.witness_parameter_reads.sort_unstable();
-    if witness_reads != inferred.witness_parameter_reads {
-        return Err(metadata_binding_error("bounded witness parameter reads differ from typed helper operations"));
+    validate_witness_reads(witness_reads, inferred.witness_reads)
+}
+
+fn validate_witness_reads(declared: Vec<CheckedWitnessRead>, proved: Vec<CheckedWitnessRead>) -> Result<(), CheckerError> {
+    let mismatch = || metadata_binding_error("bounded witness reads differ from typed operations");
+    let mut remaining = BTreeMap::<WitnessRead, usize>::new();
+    let mut concrete = BTreeMap::<(WitnessRead, WitnessCoordinate), usize>::new();
+    for CheckedWitnessRead { read, coordinate } in proved {
+        *remaining.entry(read.clone()).or_default() += 1;
+        if coordinate != WitnessCoordinate::Descriptor {
+            *concrete.entry((read, coordinate)).or_default() += 1;
+        }
+    }
+    for CheckedWitnessRead { read, coordinate } in declared {
+        let count = remaining.get_mut(&read).ok_or_else(mismatch)?;
+        *count = count.checked_sub(1).ok_or_else(mismatch)?;
+        // A descriptor-relative declaration is also valid for a read with a
+        // unique coordinate. A concrete declaration must name that coordinate.
+        if coordinate != WitnessCoordinate::Descriptor {
+            let count = concrete.get_mut(&(read, coordinate)).ok_or_else(mismatch)?;
+            *count = count.checked_sub(1).ok_or_else(mismatch)?;
+        }
+    }
+    if remaining.into_values().any(|count| count != 0) {
+        return Err(mismatch());
     }
     Ok(())
 }

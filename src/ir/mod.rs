@@ -581,11 +581,11 @@ pub enum IrType {
 }
 
 impl IrType {
-    /// Structured views and stack vectors retain their pointer/length helper
-    /// transport. This does not grant packed layout or Cell ownership.
+    /// Structured memory views and stack vectors retain pointer/length
+    /// transport. Bounded witness views carry one encoded source coordinate.
     pub(crate) fn has_structured_span_abi(&self) -> bool {
         match self {
-            Self::Context(_) | Self::Vector(_) | Self::Nested(_) | Self::Bounded(_) | Self::Opening(_) | Self::WitnessBytes(_) => true,
+            Self::Context(_) | Self::Vector(_) | Self::Nested(_) | Self::Bounded(_) | Self::Opening(_) => true,
             Self::Ref(inner) | Self::MutRef(inner) => inner.has_structured_span_abi(),
             _ => false,
         }

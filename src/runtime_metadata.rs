@@ -16,7 +16,7 @@ use super::{
     CkbSigningMessageDomainMetadata, MetadataTypeLayouts, TargetProfile, TransactionViewHandleMetadata,
     CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT, CKB_SIGHASH_ALL_ZERO_LOCK_CONTRACT,
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 pub(super) fn module_fail_closed_runtime_features(
     ir: &ir::IrModule,
@@ -215,19 +215,7 @@ pub(super) fn borrow_region_metadata(ir: &ir::IrModule) -> Vec<BorrowRegionMetad
 }
 
 pub(super) fn runtime_view_provenance_by_var(params: &[ir::IrParam], body: &ir::IrBody) -> HashMap<usize, RuntimeViewProvenance> {
-    let mut values = params
-        .iter()
-        .filter(|param| matches!(&param.ty, ir::IrType::WitnessBytes(_)))
-        .map(|param| {
-            (
-                param.binding.id,
-                RuntimeViewProvenance {
-                    resolved_source: "SourceView".to_string(),
-                    index: runtime_scalar_dynamic(format!("{}.index", param.name), Some(u64::from(u32::MAX))),
-                },
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let mut values = HashMap::new();
     for block in &body.blocks {
         for instruction in &block.instructions {
             match instruction {
@@ -290,7 +278,102 @@ pub(super) fn runtime_view_provenance_by_var(params: &[ir::IrParam], body: &ir::
             }
         }
     }
+    values.extend(bounded_witness_view_provenance(params, body));
     values
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct WitnessViewOrigin {
+    provenance: RuntimeViewProvenance,
+    index_definition: Option<usize>,
+}
+
+fn bounded_witness_view_provenance(params: &[ir::IrParam], body: &ir::IrBody) -> HashMap<usize, RuntimeViewProvenance> {
+    let witness = |ty: &ir::IrType| matches!(ty, ir::IrType::WitnessBytes(_));
+    let instructions = || body.blocks.iter().flat_map(|block| &block.instructions);
+    if !params.iter().any(|param| witness(&param.ty))
+        && !instructions().any(|instruction| {
+            matches!(instruction, ir::IrInstruction::Move { dest, .. } | ir::IrInstruction::Call { dest: Some(dest), .. } if witness(&dest.ty))
+        })
+    {
+        return HashMap::new();
+    }
+
+    // Follow source constructors through descriptor copies, including copies
+    // of their encoded u64 values. A local with differing definitions can
+    // only advertise the coordinate carried by that local at runtime.
+    let mut values = HashMap::<usize, WitnessViewOrigin>::new();
+    let mut copies = HashMap::<usize, Vec<&ir::IrVar>>::new();
+    let mut pending = VecDeque::new();
+    let mut witness_ids = Vec::new();
+    let symbolic = |var: &ir::IrVar| WitnessViewOrigin {
+        provenance: RuntimeViewProvenance {
+            resolved_source: "SourceView".to_string(),
+            index: runtime_scalar_dynamic(format!("{}.index", var.name), Some(u64::from(u32::MAX))),
+        },
+        index_definition: None,
+    };
+    let assign = |var: &ir::IrVar,
+                  coordinate: WitnessViewOrigin,
+                  values: &mut HashMap<usize, WitnessViewOrigin>,
+                  pending: &mut VecDeque<usize>| {
+        use std::collections::hash_map::Entry;
+        match values.entry(var.id) {
+            Entry::Vacant(slot) => {
+                slot.insert(coordinate);
+                pending.push_back(var.id);
+            }
+            Entry::Occupied(mut slot) if slot.get().provenance.resolved_source != "SourceView" && *slot.get() != coordinate => {
+                slot.insert(symbolic(var));
+                pending.push_back(var.id);
+            }
+            _ => {}
+        }
+    };
+    for param in params {
+        if matches!(param.ty, ir::IrType::Context(_) | ir::IrType::WitnessBytes(_)) {
+            assign(&param.binding, symbolic(&param.binding), &mut values, &mut pending);
+            if witness(&param.ty) {
+                witness_ids.push(param.binding.id);
+            }
+        }
+    }
+    for (definition, instruction) in instructions().enumerate() {
+        match instruction {
+            ir::IrInstruction::Call { dest: Some(dest), func, args } => {
+                if let Some(source) = runtime_source_for_constructor(func) {
+                    let index = runtime_scalar_from_operand(args.first(), Some(u64::from(u32::MAX)));
+                    // A mutable index name can denote different runtime values
+                    // at two constructors even when their metadata names agree.
+                    let index_definition = (index.kind == "dynamic").then_some(definition);
+                    let origin = WitnessViewOrigin {
+                        provenance: RuntimeViewProvenance { resolved_source: source.to_string(), index },
+                        index_definition,
+                    };
+                    assign(dest, origin, &mut values, &mut pending);
+                } else if matches!(dest.ty, ir::IrType::Context(_) | ir::IrType::WitnessBytes(_)) {
+                    assign(dest, symbolic(dest), &mut values, &mut pending);
+                }
+                if witness(&dest.ty) {
+                    witness_ids.push(dest.id);
+                }
+            }
+            ir::IrInstruction::Move { dest, src: ir::IrOperand::Var(src) } => {
+                copies.entry(src.id).or_default().push(dest);
+                if witness(&dest.ty) {
+                    witness_ids.push(dest.id);
+                }
+            }
+            _ => {}
+        }
+    }
+    while let Some(source) = pending.pop_front() {
+        let coordinate = values[&source].clone();
+        for dest in copies.get(&source).into_iter().flatten() {
+            assign(dest, coordinate.clone(), &mut values, &mut pending);
+        }
+    }
+    witness_ids.into_iter().filter_map(|id| values.remove(&id).map(|origin| (id, origin.provenance))).collect()
 }
 
 pub(super) fn runtime_source_for_constructor(target: &ir::IrCallTarget) -> Option<&'static str> {
@@ -369,9 +452,9 @@ fn body_transaction_view_handles(
                 ),
                 _ => continue,
             };
-            let source = explicit_source.or(inherited_source).or(runtime_source).unwrap_or_else(|| "Derived".to_string());
-            sources.insert(dest.id, source.clone());
+            let mut source = explicit_source.or(inherited_source).or(runtime_source).unwrap_or_else(|| "Derived".to_string());
             let Some(handle_type) = transaction_view_handle_type(&dest.ty) else {
+                sources.insert(dest.id, source);
                 continue;
             };
             let runtime_provenance = source_values.get(&dest.id);
@@ -379,11 +462,17 @@ fn body_transaction_view_handles(
                 runtime_provenance.map(|provenance| provenance.resolved_source.clone()).unwrap_or_else(|| source.clone());
             let index = runtime_provenance.map(|provenance| provenance.index.clone()).unwrap_or_else(runtime_scalar_not_applicable);
             let witness_view = ir::witness_bytes_view_parts(&dest.ty);
-            if witness_view.is_some() && resolved_source == "SourceView" {
-                // The helper receives a forwarded parameter. Its reads are
-                // bound to the typed helper operations.
-                continue;
+            if witness_view.is_some() {
+                if resolved_source == "SourceView" {
+                    // The reads bind their runtime descriptor in typed lowering.
+                    sources.insert(dest.id, resolved_source);
+                    continue;
+                }
+                if source != "WitnessArgs/Input" || resolved_source != "Input" {
+                    source.clone_from(&resolved_source);
+                }
             }
+            sources.insert(dest.id, source.clone());
             handles.push(TransactionViewHandleMetadata {
                 scope_kind: scope_kind.to_string(),
                 scope_name: scope_name.to_string(),

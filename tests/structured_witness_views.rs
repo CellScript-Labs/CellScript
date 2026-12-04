@@ -78,6 +78,113 @@ fn bounded_witness_helper_preserves_absolute_and_group_coordinates() {
 }
 
 #[test]
+fn bounded_witness_joins_match_handwritten_cost_and_failures() {
+    use cellscript::runtime_errors::CellScriptRuntimeError;
+    use cellscript::{EntryWitnessArg, OptimizationPass};
+
+    let read_inside_helper = "private fn join_views(left: WitnessBytesView<output_type, 64>, right: WitnessBytesView<output_type, 64>,
+                                  left_branch: bool, offset: u64) -> u64 {
+        let selected = if left_branch { left } else { right };
+        witness::byte(selected, offset)
+    }";
+    let return_the_view = "private fn join_views(left: WitnessBytesView<output_type, 64>, right: WitnessBytesView<output_type, 64>,
+                                                 left_branch: bool) -> WitnessBytesView<output_type, 64> {
+        if left_branch { left } else { right }
+    }";
+    for right_source in ["source::group_input(0)", "source::input(1)"] {
+        let compile = |declaration: &str, read: &str, diagnostics| {
+            let source = format!(
+                "module witness_coordinate_join;
+                 {declaration}
+                 public action inspect(witness left_branch: bool, witness offset: u64, witness expected: u64) {{
+                     let left = witness::bounded_output_type(source::input(0), 64);
+                     let right = witness::bounded_output_type({right_source}, 64);
+                     {read}
+                     require byte == expected;
+                 }}"
+            );
+            let result = cellscript::compile_with_executable_surface_policy(
+                &source,
+                CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap_or_else(|error| panic!("{right_source}/{diagnostics}/{read}: {error}"));
+            result.validate().unwrap();
+            result
+        };
+        let execute = |result: &cellscript::CompileResult| {
+            let size = cellscript_artifact_checker::parse_elf(&result.artifact_bytes, 1_000_000).unwrap().text.size;
+            let mut cycles = Vec::new();
+            for (left, offset, expected, exit) in [
+                (true, 0, 42, 0),
+                (false, 0, 91, 0),
+                (true, 0, 91, CellScriptRuntimeError::AssertionFailed as i64),
+                (false, 0, 42, CellScriptRuntimeError::AssertionFailed as i64),
+                (false, 1, 0, CellScriptRuntimeError::BoundsCheckFailed as i64),
+            ] {
+                let payload = result.metadata.actions[0]
+                    .entry_witness_args(&[EntryWitnessArg::Bool(left), EntryWitnessArg::U64(offset), EntryWitnessArg::U64(expected)])
+                    .unwrap();
+                let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 1);
+                fixture.current_type_script_input_indices = vec![1];
+                fixture.witnesses = [42, 91]
+                    .into_iter()
+                    .map(|byte| {
+                        packed::WitnessArgs::new_builder()
+                            .input_type(Some(Bytes::copy_from_slice(&payload)).pack())
+                            .output_type(Some(Bytes::from(vec![byte])).pack())
+                            .build()
+                            .as_bytes()
+                    })
+                    .collect();
+                let result = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+                assert_eq!(result.exit_code, exit, "{right_source}: {left}/{offset}/{expected}: {result:?}");
+                if exit == 0 {
+                    cycles.push(result.cycles);
+                }
+            }
+            (size, cycles)
+        };
+        let handwritten = compile(
+            "",
+            "let selected = if left_branch { left } else { right }; let byte = witness::byte(selected, offset);",
+            CompilerDiagnostics::default(),
+        );
+        let (expected_size, expected_cycles) = execute(&handwritten);
+        for (helper, read) in [
+            (read_inside_helper, "let byte = join_views(left, right, left_branch, offset);"),
+            (return_the_view, "let selected = join_views(left, right, left_branch); let byte = witness::byte(selected, offset);"),
+        ] {
+            for diagnostics in [
+                CompilerDiagnostics::default(),
+                CompilerDiagnostics::default().without(OptimizationPass::Inlining),
+                CompilerDiagnostics::default().without(OptimizationPass::DeadCode),
+                CompilerDiagnostics::without_optimizations(),
+            ] {
+                let abstracted = compile(helper, read, diagnostics);
+                let has_call_frame = abstracted.metadata.functions.iter().any(|function| function.name == "join_views");
+                assert_eq!(has_call_frame, !diagnostics.is_standard(), "{read}/{diagnostics}");
+                let access = abstracted
+                    .metadata
+                    .runtime
+                    .ckb_runtime_accesses
+                    .iter()
+                    .find(|access| access.operation == "witness-bounded-output_type-u8")
+                    .unwrap();
+                assert_eq!(access.provenance.source.resolved_source, "SourceView");
+                assert_eq!(access.provenance.index.kind, "dynamic");
+                let (size, cycles) = execute(&abstracted);
+                if diagnostics.is_standard() {
+                    println!("{right_source}/{read}: {size} bytes and {cycles:?} cycles (handwritten {expected_size} bytes and {expected_cycles:?} cycles)");
+                    assert!(size <= expected_size);
+                    assert!(cycles.iter().zip(&expected_cycles).all(|(actual, expected)| actual <= expected));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn structured_witness_arguments_reject_wrong_roles_extents_and_owner_conversion() {
     for ty in [
         "WitnessBytesView<u64, 64>",

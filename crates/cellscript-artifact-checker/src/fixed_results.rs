@@ -103,7 +103,9 @@ pub(crate) fn parameter_word_width(record: &VerifiedLoweringRecord, entry: &Type
                                 .map(|candidate| candidate.source_id)
                 })
         });
-    if temporal {
+    let bounded_witness = crate::view_types::parse_witness_bytes_view_type(ty, crate::view_types::WitnessViewSyntax::TrimArguments)
+        .is_some_and(|view| view.maximum <= 65_536);
+    if temporal || bounded_witness {
         1
     } else if nominal {
         2 + 2 * u32::from(type_hash)

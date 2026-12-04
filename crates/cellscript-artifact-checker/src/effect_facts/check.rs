@@ -18,6 +18,7 @@ struct Value {
     sources: BTreeSet<Source>,
     kinds: BTreeSet<Source>,
     integers: BTreeSet<u64>,
+    witness_coordinate: Option<ReachedWitnessCoordinate>,
     plain: bool,
 }
 impl Value {
@@ -28,23 +29,27 @@ impl Value {
         Self {
             sources: BTreeSet::from([source]),
             kinds: if matches!(source, Source::Parameter { .. }) { BTreeSet::new() } else { BTreeSet::from([source]) },
+            witness_coordinate: is_witness_source(source).then_some(ReachedWitnessCoordinate::DESCRIPTOR),
             ..Self::default()
         }
     }
     fn constant(constant: &TypedSemanticConstant) -> Self {
-        let integer = match constant {
-            TypedSemanticConstant::U8(x)
-            | TypedSemanticConstant::U16(x)
-            | TypedSemanticConstant::U32(x)
-            | TypedSemanticConstant::U64(x) => x.parse().ok(),
-            _ => None,
-        };
+        let integer = unsigned_constant(constant);
         Self { integers: integer.into_iter().collect(), plain: true, ..Self::default() }
     }
     fn join(&mut self, other: &Self) -> Result<(), CheckerError> {
         self.sources.extend(&other.sources);
         self.kinds.extend(&other.kinds);
         self.integers.extend(&other.integers);
+        if let Some(coordinate) = &other.witness_coordinate {
+            if let Some(current) = &mut self.witness_coordinate {
+                if current != coordinate {
+                    *current = ReachedWitnessCoordinate::DESCRIPTOR;
+                }
+            } else {
+                self.witness_coordinate = Some(coordinate.clone());
+            }
+        }
         self.plain |= other.plain;
         if self.sources.len() > 4096 || self.integers.len() > 4096 {
             return Err(reject("effect provenance alternatives exceed their bound"));
@@ -70,7 +75,19 @@ impl Value {
                 }
             }
         }
+        result.witness_coordinate =
+            result.sources.iter().copied().any(is_witness_source).then_some(ReachedWitnessCoordinate::DESCRIPTOR);
         Ok(result)
+    }
+}
+
+fn unsigned_constant(constant: &TypedSemanticConstant) -> Option<u64> {
+    match constant {
+        TypedSemanticConstant::U8(value)
+        | TypedSemanticConstant::U16(value)
+        | TypedSemanticConstant::U32(value)
+        | TypedSemanticConstant::U64(value) => value.parse().ok(),
+        _ => None,
     }
 }
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -103,37 +120,70 @@ impl Environment {
 struct Contract {
     facts: EffectFacts,
     returned: Value,
-    witness_parameter_reads: BTreeMap<(u32, u32), WitnessParameterRead>,
+    witness_reads: BTreeMap<(u32, u32), CheckedWitnessRead>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum WitnessReadOffset {
-    WholeView,
+pub(crate) enum WitnessOperand {
     Static(u64),
     Binding(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct WitnessParameterRead {
-    pub(crate) helper: String,
+pub(crate) struct WitnessRead {
+    pub(crate) entry: String,
     pub(crate) operation: String,
     pub(crate) binding: String,
     pub(crate) maximum: u64,
-    pub(crate) offset: WitnessReadOffset,
+    pub(crate) offset: Option<WitnessOperand>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum WitnessCoordinate {
+    Concrete { source: String, index: WitnessOperand },
+    Descriptor,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ReachedWitnessCoordinate {
+    coordinate: WitnessCoordinate,
+    index_definition: Option<(u32, u32)>,
+}
+
+impl ReachedWitnessCoordinate {
+    const DESCRIPTOR: Self = Self { coordinate: WitnessCoordinate::Descriptor, index_definition: None };
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CheckedWitnessRead {
+    pub(crate) read: WitnessRead,
+    pub(crate) coordinate: WitnessCoordinate,
 }
 
 #[derive(Debug)]
 pub(crate) struct CheckedEffects<'a> {
     pub(crate) facts: BTreeMap<&'a str, EffectFacts>,
-    pub(crate) witness_parameter_reads: Vec<WitnessParameterRead>,
+    pub(crate) witness_reads: Vec<CheckedWitnessRead>,
 }
 
-fn witness_parameter_read(
+fn operand_binding<'a>(operand: &TypedSemanticOperand, names: &BTreeMap<u32, &'a str>) -> Option<&'a str> {
+    operand.local.and_then(|id| names.get(&id).copied())
+}
+
+fn witness_operand(operand: &TypedSemanticOperand, names: &BTreeMap<u32, &str>) -> Option<WitnessOperand> {
+    if let Some(value) = operand.constant.as_ref().and_then(unsigned_constant) {
+        Some(WitnessOperand::Static(value))
+    } else {
+        operand_binding(operand, names).map(|binding| WitnessOperand::Binding(binding.to_string()))
+    }
+}
+
+fn witness_read(
     entry: &TypedSemanticEntry,
     operation: &TypedSemanticOperation,
     helper: RuntimeHelper,
     names: &BTreeMap<u32, &str>,
-) -> Result<Option<WitnessParameterRead>, CheckerError> {
+) -> Result<Option<WitnessRead>, CheckerError> {
     use RuntimeHelper as H;
     let suffix = match helper {
         H::CkbWitnessBoundedSize => "size",
@@ -144,35 +194,40 @@ fn witness_parameter_read(
         _ => return Ok(None),
     };
     let operand = |index: usize| operation.operands.get(index).ok_or_else(|| reject("bounded witness operand is absent"));
-    let constant =
-        |operand: &TypedSemanticOperand| operand.constant.as_ref().and_then(|value| Value::constant(value).integers.pop_first());
-    let binding = |operand: &TypedSemanticOperand| {
-        operand.local.and_then(|id| names.get(&id).copied()).ok_or_else(|| reject("bounded witness operand has no local binding"))
-    };
+    let constant = |operand: &TypedSemanticOperand| operand.constant.as_ref().and_then(unsigned_constant);
     let view = operand(0)?;
     let ty = parse_witness_bytes_view_type(&view.ty, WitnessViewSyntax::TrimArguments)
         .filter(|ty| ty.maximum <= 65_536)
-        .ok_or_else(|| reject("bounded witness parameter read has no typed view"))?;
-    if entry.kind != "helper" || constant(operand(1)?) != Some(ty.owner.tag()) || constant(operand(2)?) != Some(ty.maximum) {
-        return Err(reject("bounded witness read does not match its helper's typed view owner and maximum"));
+        .ok_or_else(|| reject("bounded witness read has no typed view"))?;
+    if constant(operand(1)?) != Some(ty.owner.tag()) || constant(operand(2)?) != Some(ty.maximum) {
+        return Err(reject("bounded witness read differs from its typed view owner or maximum"));
     }
     let offset = if matches!(suffix, "size" | "blake2b") {
-        WitnessReadOffset::WholeView
+        None
     } else {
-        let value = operand(3)?;
-        if let Some(value) = constant(value) {
-            WitnessReadOffset::Static(value)
-        } else {
-            WitnessReadOffset::Binding(binding(value)?.to_string())
-        }
+        Some(witness_operand(operand(3)?, names).ok_or_else(|| reject("bounded witness offset has no typed operand"))?)
     };
-    Ok(Some(WitnessParameterRead {
-        helper: entry.name.clone(),
+    Ok(Some(WitnessRead {
+        entry: entry.id.clone(),
         operation: format!("witness-bounded-{}-{suffix}", ty.owner.as_str()),
-        binding: binding(view)?.to_string(),
+        binding: operand_binding(view, names).ok_or_else(|| reject("bounded witness view has no local binding"))?.to_string(),
         maximum: ty.maximum,
         offset,
     }))
+}
+
+fn witness_source_constructor(helper: RuntimeHelper) -> Option<&'static str> {
+    match helper {
+        RuntimeHelper::CkbSourceInput => Some("Input"),
+        RuntimeHelper::CkbSourceOutput => Some("Output"),
+        RuntimeHelper::CkbSourceGroupInput => Some("GroupInput"),
+        RuntimeHelper::CkbSourceGroupOutput => Some("GroupOutput"),
+        _ => None,
+    }
+}
+
+fn is_witness_source(source: Source) -> bool {
+    matches!(source, Source::Input | Source::Output | Source::GroupInput | Source::GroupOutput | Source::Parameter { .. })
 }
 fn source(source: CellBindingSource) -> Source {
     match source {
@@ -398,13 +453,17 @@ fn evaluate(
                             if call.runtime_failure != helper.failure() {
                                 return Err(reject("runtime deferred failure was forged"));
                             }
-                            if strict
-                                && args
-                                    .first()
-                                    .is_some_and(|arg| arg.sources.iter().any(|source| matches!(source, Source::Parameter { .. })))
-                                && let Some(read) = witness_parameter_read(entry, operation, helper, &names)?
-                            {
-                                contract.witness_parameter_reads.insert((id, operation.index), read);
+                            if strict && let Some(read) = witness_read(entry, operation, helper, &names)? {
+                                let view = arg(0)?;
+                                if view.plain
+                                    || view.sources.is_empty()
+                                    || view.sources.iter().copied().any(|source| !is_witness_source(source))
+                                {
+                                    return Err(reject("bounded witness read has no checked input or output coordinate"));
+                                }
+                                let coordinate =
+                                    view.witness_coordinate.map_or(WitnessCoordinate::Descriptor, |source| source.coordinate);
+                                contract.witness_reads.insert((id, operation.index), CheckedWitnessRead { read, coordinate });
                             }
                             match helper.fact_contract() {
                                 RuntimeEffectContract::Available(template) => {
@@ -442,6 +501,12 @@ fn evaluate(
                                     output = match template.result_sources(&bound) {
                                         Ok(Some(sources)) => {
                                             let mut value = Value { sources: sources.iter().copied().collect(), ..Value::default() };
+                                            value.witness_coordinate = value
+                                                .sources
+                                                .iter()
+                                                .copied()
+                                                .any(is_witness_source)
+                                                .then_some(ReachedWitnessCoordinate::DESCRIPTOR);
                                             for source in &value.sources {
                                                 if !matches!(source, Source::Parameter { .. }) {
                                                     value.kinds.insert(*source);
@@ -449,6 +514,18 @@ fn evaluate(
                                             }
                                             if let super::runtime::SourceResult::Argument(index) = template.result {
                                                 value.kinds = args[usize::from(index)].kinds.clone();
+                                                value.witness_coordinate = args[usize::from(index)].witness_coordinate.clone();
+                                            }
+                                            if let Some(source) = witness_source_constructor(helper)
+                                                && let Some(index) =
+                                                    operation.operands.first().and_then(|operand| witness_operand(operand, &names))
+                                            {
+                                                let index_definition =
+                                                    matches!(index, WitnessOperand::Binding(_)).then_some((id, operation.index));
+                                                value.witness_coordinate = Some(ReachedWitnessCoordinate {
+                                                    coordinate: WitnessCoordinate::Concrete { source: source.to_string(), index },
+                                                    index_definition,
+                                                });
                                             }
                                             value
                                         }
@@ -630,19 +707,16 @@ pub(crate) fn infer_checked_effects(record: &TypedSemanticRecord) -> Result<Chec
             break;
         }
     }
-    let mut witness_parameter_reads = Vec::new();
+    let mut witness_reads = Vec::new();
     for entry in &record.entries {
         let reconstructed = evaluate(record, entry, &contracts, true, &mut work)?;
         let fixed_point = &contracts[entry.name.as_str()];
         if reconstructed.facts != fixed_point.facts || reconstructed.returned != fixed_point.returned {
             return Err(reject("effect reconstruction did not converge exactly"));
         }
-        witness_parameter_reads.extend(reconstructed.witness_parameter_reads.into_values());
+        witness_reads.extend(reconstructed.witness_reads.into_values());
     }
-    Ok(CheckedEffects {
-        facts: contracts.into_iter().map(|(name, contract)| (name, contract.facts)).collect(),
-        witness_parameter_reads,
-    })
+    Ok(CheckedEffects { facts: contracts.into_iter().map(|(name, contract)| (name, contract.facts)).collect(), witness_reads })
 }
 
 #[cfg(test)]
