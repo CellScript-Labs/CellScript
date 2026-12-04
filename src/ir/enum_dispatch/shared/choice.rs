@@ -1,53 +1,21 @@
-//! Preserve a binary choice and its scalar captures across all matches.
+//! Preserve a local choice and its scalar captures across all matches.
 
 use super::*;
 
-struct Choice<'a> {
-    edges: [&'a IrBlock; 2],
-    join: &'a IrBlock,
-    condition: &'a IrOperand,
-    root: &'a IrVar,
-}
-
-impl<'a> Choice<'a> {
-    fn find(analysis: &Analysis<'a>, branch: &'a IrBlock) -> Option<Self> {
-        let IrTerminator::Branch { cond, then_block, else_block } = &branch.terminator else { return None };
-        if cond.ty() != IrType::Bool
-            || then_block == else_block
-            || branch.runtime_error.is_some()
-            || analysis.anchors_metadata(branch.id)
-        {
-            return None;
-        }
-        let edges = [*analysis.blocks.get(then_block)?, *analysis.blocks.get(else_block)?];
-        let [left, right] = edges;
-        let IrTerminator::Jump(join_id) = left.terminator else { return None };
-        let join = *analysis.blocks.get(&join_id)?;
-        let IrInstruction::Move { dest: root, .. } = left.instructions.last()? else { return None };
-        if join.id == branch.id
-            || analysis.pinned(join.id)
-            || join.runtime_error.is_some()
-            || !matches!(&root.ty, IrType::Named(_))
-            || analysis.writes.get(&root.id) != Some(&2)
-            || !matches!(right.terminator, IrTerminator::Jump(target) if target == join.id)
-            || edges.iter().any(|edge| analysis.predecessors(edge.id) != [branch.id])
-            || analysis.predecessors(join.id).len() != 2
-        {
-            return None;
-        }
-        Some(Self { edges, join, condition: cond, root })
-    }
-}
+mod tree;
+use tree::Tree;
 
 pub(super) fn plan<'a>(
     analysis: &Analysis<'a>,
     layouts: &'a HashMap<String, IrEnumLayout>,
     ids: &mut FreshIds,
     sites: &Sites<'a>,
-    branch: &'a IrBlock,
+    root: Site<'a>,
 ) -> Option<Rewrite> {
-    let choice = Choice::find(analysis, branch)?;
-    let root = Site { block: choice.join.id, index: 0, value: choice.root };
+    let join = *analysis.blocks.get(&root.block)?;
+    if analysis.pinned(join.id) || join.runtime_error.is_some() || analysis.predecessors(join.id).len() < 2 {
+        return None;
+    }
     let group = follow_copies(sites, root);
     let heads = match_sites(sites, &group);
     if heads.len() < 2
@@ -58,8 +26,8 @@ pub(super) fn plan<'a>(
     let mut discarded = Discarded::default();
     let mut dominated = HashMap::new();
     let mut available = |before: Site<'a>, after: Site<'a>| {
-        // The joined binding is defined on both incoming edges, before
-        // the first instruction in the join block.
+        // Both a direct and a forwarded leaf define the joined binding
+        // before the first instruction in the join block.
         (before.value.id == root.value.id && before.block == after.block) || precedes(analysis, before, after, &mut dominated)
     };
     let mut aliases = HashSet::new();
@@ -79,24 +47,22 @@ pub(super) fn plan<'a>(
         intermediate: HashSet::new(),
         product: ProductRewrite::new(ids),
     };
-    let mut paths: [ConstructorPath<'a>; 2] = trace.trace(root.block, root.value, &mut discarded)?.try_into().ok()?;
-    if !trace.intermediate.is_empty() || trace.visited.len() != 2 {
+    let mut paths = trace.trace(root.block, root.value, &mut discarded)?;
+    if !trace.product.branches.is_empty() || paths.len() + trace.intermediate.len() != trace.visited.len() {
         return None;
     }
-    if paths[0].exit != choice.edges[0].id {
-        paths.swap(0, 1);
-    }
-    if paths.each_ref().map(|path| path.exit) != choice.edges.map(|edge| edge.id) {
+    let forwards = trace.intermediate;
+    let tree = Tree::find(analysis, &paths, join.id)?;
+    let rank = tree.blocks().enumerate().map(|(index, id)| (id, index)).collect::<HashMap<_, _>>();
+    if forwards.iter().any(|id| rank.contains_key(id)) {
         return None;
     }
-    let before_heads = walk_back(analysis, heads.iter().map(|(head, _)| head.block), Some(branch.id));
-    let mut producer = branch.clone();
-    let mut captured = HashMap::new();
-    let mut condition = choice.condition.clone();
-    capture(&mut condition, sites, &before_heads, &mut captured, &mut producer.instructions, ids)?;
-    promote_payloads(&mut paths, sites, &before_heads, &mut captured, &mut producer.instructions, ids, root.value)?;
-    let values = paths.each_ref().map(|path| &path.value);
-    let anchors = HashSet::from([branch.id, choice.edges[0].id, choice.edges[1].id, root.block]);
+    paths.sort_by_key(|path| rank[&path.exit]);
+    let region = walk_back(analysis, heads.iter().map(|(head, _)| head.block), Some(tree.entry));
+    let mut decisions = prepare_decisions(&tree, analysis, sites, &region, &mut paths, ids)?;
+    let Decisions { conditions, ref mut branches, ref mut entry_captures, .. } = decisions;
+    promote_payloads(&mut paths, sites, &region, entry_captures, &mut branches.first_mut()?.instructions, ids, &tree)?;
+    let anchors = tree.blocks().chain(forwards.iter().copied()).chain([root.block]).collect::<HashSet<_>>();
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
     let mut count = 0;
@@ -108,22 +74,27 @@ pub(super) fn plan<'a>(
         if analysis.anchors_metadata(head.block) || !available(binding, head) {
             return None;
         }
-        let (route, selected) = route_match(analysis, layouts, head, &condition, values, &anchors, &mut discarded)?;
-        rewrite.merge(route, &mut changed)?;
+        let (mut route, destinations) = route_match(analysis, layouts, head, &paths, &anchors, &mut discarded)?;
+        let block = analysis.blocks[&head.block];
+        let prefix = &block.instructions[..head.index];
         if head.block == root.block
-            && rewrite.replacements[&root.block]
-                .instructions
-                .iter()
-                .all(|step| matches!(step, IrInstruction::Move { dest, .. } if aliases.contains(&dest.id)))
+            && prefix.iter().all(|step| matches!(step, IrInstruction::Move { dest, .. } if aliases.contains(&dest.id)))
         {
-            first_arms = Some(selected);
+            first_arms = Some(destinations);
+            changed.insert(head.block);
+        } else {
+            let replay =
+                IrBlock { id: head.block, instructions: prefix.to_vec(), terminator: block.terminator.clone(), runtime_error: None };
+            tree.replay(replay, &destinations, &conditions, ids, &mut route)?;
         }
+        rewrite.merge(route, &mut changed)?;
         count += 1;
     }
     if count < 2 || !discarded.confined_to_region(analysis) || !rewrite.remove_blocks.is_disjoint(&anchors) {
         return None;
     }
-    install_choice(&choice, producer, paths, first_arms, &mut rewrite)?;
+    install_choice(&tree, join, decisions.branches, paths, first_arms, &mut rewrite)?;
+    rewrite.remove_blocks.extend(forwards);
     for &(copy, _) in group.iter().skip(1) {
         if !rewrite.remove_blocks.contains(&copy.block) {
             rewrite.replacements.entry(copy.block).or_insert_with(|| (*analysis.blocks[&copy.block]).clone());
@@ -133,12 +104,87 @@ pub(super) fn plan<'a>(
         remove_copies(&mut block.instructions, &aliases);
     }
     fold_scalar_joins(analysis, &mut rewrite);
+    rewrite.remove_locals.extend(decisions.removed);
     rewrite.remove_locals.extend(discarded.writes.into_keys());
     Some(rewrite)
 }
 
+struct Decisions {
+    branches: Vec<IrBlock>,
+    conditions: HashMap<BlockId, IrOperand>,
+    entry_captures: HashMap<usize, IrVar>,
+    removed: HashSet<usize>,
+}
+
+fn prepare_decisions(
+    tree: &Tree<'_>,
+    analysis: &Analysis<'_>,
+    sites: &Sites<'_>,
+    region: &HashSet<BlockId>,
+    paths: &mut [ConstructorPath<'_>],
+    ids: &mut FreshIds,
+) -> Option<Decisions> {
+    let mut originals = tree.branches();
+    let mut entry = originals.next()?.clone();
+    let IrTerminator::Branch { cond, .. } = &mut entry.terminator else { return None };
+    let mut entry_captures = HashMap::new();
+    capture(cond, sites, region, &mut entry_captures, &mut entry.instructions, ids)?;
+    let mut conditions = HashMap::from([(entry.id, cond.clone())]);
+    let mut branches = Vec::new();
+    let mut defaults = HashMap::<BlockId, Vec<IrInstruction>>::new();
+    let mut removed = HashSet::new();
+    let inside = tree.blocks().filter(|&id| id != entry.id).collect::<HashSet<_>>();
+    for original in originals {
+        let mut branch = original.clone();
+        let IrTerminator::Branch { cond, .. } = &mut branch.terminator else { return None };
+        if may_change(sites, region, cond)
+            && let IrOperand::Var(source) = cond
+        {
+            if !sites.address_taken.contains(&source.id) && !written_in(sites, source, |id| inside.contains(&id)) {
+                // No work between the entry and this test can change the
+                // operand, so an entry snapshot can serve other tests too.
+                products::snapshot(source, &mut entry_captures, &mut entry.instructions, ids)?;
+            } else {
+                products::snapshot(source, &mut HashMap::new(), &mut branch.instructions, ids)?;
+                forward_arm_result(analysis, &mut branch.instructions, &mut removed);
+                // Later matches enter this test only if the original tree
+                // visited it. Define its slot on the bypassing edges too so
+                // the merged typed CFG has a definition on every path.
+                for id in tree.outside_roots(branch.id) {
+                    defaults
+                        .entry(id)
+                        .or_default()
+                        .push(IrInstruction::Move { dest: source.clone(), src: IrOperand::Const(IrConst::Bool(false)) });
+                }
+            }
+        }
+        conditions.insert(branch.id, cond.clone());
+        branches.push(branch);
+    }
+    for branch in &mut branches {
+        if let Some(prefix) = defaults.remove(&branch.id) {
+            branch.instructions.extend(prefix);
+        }
+    }
+    for path in paths {
+        if let Some(prefix) = defaults.remove(&path.exit) {
+            path.prefix.extend(prefix);
+        }
+    }
+    if !defaults.is_empty() {
+        return None;
+    }
+    branches.insert(0, entry);
+    Some(Decisions { branches, conditions, entry_captures, removed })
+}
+
 fn written_in(sites: &Sites<'_>, source: &IrVar, contains: impl Fn(BlockId) -> bool) -> bool {
     sites.writes.get(&source.id).is_some_and(|writes| writes.iter().any(|&(block, _)| contains(block)))
+}
+
+fn may_change(sites: &Sites<'_>, region: &HashSet<BlockId>, operand: &IrOperand) -> bool {
+    matches!(operand, IrOperand::Var(source)
+        if sites.address_taken.contains(&source.id) || written_in(sites, source, |block| region.contains(&block)))
 }
 
 fn capture(
@@ -149,8 +195,8 @@ fn capture(
     prefix: &mut Vec<IrInstruction>,
     ids: &mut FreshIds,
 ) -> Option<()> {
-    if let IrOperand::Var(source) = value
-        && (sites.address_taken.contains(&source.id) || written_in(sites, source, |block| region.contains(&block)))
+    if may_change(sites, region, value)
+        && let IrOperand::Var(source) = value
     {
         products::snapshot(source, captured, prefix, ids)?;
     }
@@ -158,56 +204,62 @@ fn capture(
 }
 
 fn promote_payloads(
-    paths: &mut [ConstructorPath<'_>; 2],
+    paths: &mut [ConstructorPath<'_>],
     sites: &Sites<'_>,
     region: &HashSet<BlockId>,
     captured: &mut HashMap<usize, IrVar>,
     prefix: &mut Vec<IrInstruction>,
     ids: &mut FreshIds,
-    root: &IrVar,
+    tree: &Tree<'_>,
 ) -> Option<()> {
-    let [left, right] = paths;
-    let edges = [left.exit, right.exit];
-    let has_initializers = !left.prefix.is_empty() || !right.prefix.is_empty();
-    let distinct_variants = left.value.variant.tag != right.value.variant.tag;
-    let direct = |field: &Field<'_>| match field {
-        Field::Scalar(IrOperand::Var(source)) => {
-            !sites.address_taken.contains(&source.id) && !written_in(sites, source, |block| region.contains(&block))
+    let alternatives = tree.blocks().filter(|&id| id != tree.entry).collect::<HashSet<_>>();
+    let has_initializers =
+        paths.iter().any(|path| !path.prefix.is_empty()) || tree.branches().skip(1).any(|branch| !branch.instructions.is_empty());
+    let path_count = paths.len();
+    let fields = paths.iter().map(|path| path.value.fields.len()).max()?;
+    for index in 0..fields {
+        let mut entries = Vec::new();
+        let mut per_variant = HashMap::new();
+        let mut forward_directly = true;
+        for path in paths.iter_mut() {
+            match path.value.fields.get_mut(index) {
+                Some(Field::Scalar(operand)) => {
+                    let variant = path.value.variant.tag;
+                    let previous = per_variant.entry(variant).or_insert_with(|| operand.clone());
+                    forward_directly &= !may_change(sites, region, operand) && *previous == *operand;
+                    entries.push((operand, &mut path.prefix));
+                }
+                Some(_) => return None,
+                None => continue,
+            }
         }
-        Field::Scalar(IrOperand::Const(_)) => true,
-        _ => false,
-    };
-    let paired = left.value.fields.len().min(right.value.fields.len());
-    if !left.value.fields[paired..].iter().chain(&right.value.fields[paired..]).all(direct) {
-        return None;
-    }
-    for (left_field, right_field) in left.value.fields.iter_mut().zip(&mut right.value.fields) {
-        let keep_distinct = distinct_variants && direct(left_field) && direct(right_field);
-        let (Field::Scalar(left_value), Field::Scalar(right_value)) = (left_field, right_field) else { return None };
-        if keep_distinct && left_value != right_value {
-            // These operands already live long enough to read in the
-            // selected arm, even when their types are different.
+        if forward_directly {
             continue;
         }
-        if left_value.ty() != right_value.ty() {
+        if entries.len() != path_count {
             return None;
         }
-        let shared = left_value == right_value
-            && !matches!(left_value, IrOperand::Var(source) if written_in(sites, source, |block| edges.contains(&block))
+        let mut value = entries.first()?.0.clone();
+        if entries.iter().any(|(operand, _)| operand.ty() != value.ty()) {
+            return None;
+        }
+        let shared = entries.iter().all(|(operand, _)| **operand == value)
+            && !matches!(&value, IrOperand::Var(source) if written_in(sites, source, |block| alternatives.contains(&block))
                 || (has_initializers && sites.address_taken.contains(&source.id)));
-        let mut value = left_value.clone();
         if shared {
             capture(&mut value, sites, region, captured, prefix, ids)?;
         } else {
-            // A branch-specific initializer still runs and captures its
-            // value before either arm of a match can execute.
-            let slot = IrVar { id: ids.local()?, name: root.name.clone(), ty: value.ty() };
-            left.prefix.push(IrInstruction::Move { dest: slot.clone(), src: left_value.clone() });
-            right.prefix.push(IrInstruction::Move { dest: slot.clone(), src: right_value.clone() });
+            // Share one scalar storage location across all edges while
+            // evaluating each initializer at its original point.
+            let slot = IrVar { id: ids.local()?, name: "enum_payload".to_owned(), ty: value.ty() };
+            for (operand, prefix) in &mut entries {
+                prefix.push(IrInstruction::Move { dest: slot.clone(), src: (**operand).clone() });
+            }
             value = IrOperand::Var(slot);
         }
-        *left_value = value.clone();
-        *right_value = value;
+        for (operand, _) in entries {
+            *operand = value.clone();
+        }
     }
     Some(())
 }
@@ -216,99 +268,124 @@ fn route_match<'a>(
     analysis: &Analysis<'a>,
     layouts: &HashMap<String, IrEnumLayout>,
     site: Site<'a>,
-    condition: &IrOperand,
-    values: [&KnownEnum<'a>; 2],
+    paths: &[ConstructorPath<'a>],
     anchors: &HashSet<BlockId>,
     discarded: &mut Discarded,
-) -> Option<(Rewrite, [BlockId; 2])> {
+) -> Option<(Rewrite, HashMap<BlockId, BlockId>)> {
     let head = analysis.blocks[&site.block];
     let dispatch =
         Dispatch { head, checks: &head.instructions[site.index..], root: site.value, retains_head: true, allow_unselected: true };
     let mut rewrite = Rewrite::default();
     let arms = dispatch.inspect(analysis, &mut rewrite.remove_blocks, discarded)?;
-    let selected = [selected_arm(&arms, site.value, values[0], layouts)?, selected_arm(&arms, site.value, values[1], layouts)?];
-    if selected.iter().any(|arm| anchors.contains(arm)) {
-        return None;
-    }
-    let unused = arms.iter().map(|arm| arm.body).filter(|arm| !selected.contains(arm));
-    discard_unselected_arms(analysis, unused, anchors, &mut rewrite.remove_blocks, discarded)?;
-    rewrite.remove_blocks.remove(&head.id);
-    let mut destinations = selected;
-    if analysis.layout_order[&selected[0]] > analysis.layout_order[&selected[1]] {
-        // Inspection proved these entrances had no predecessors outside
-        // the rewritten checks. Match source order can now give way to
-        // the same fallthrough as the original Boolean choice.
-        destinations.swap(0, 1);
-    }
-    for ((original, id), value) in selected.into_iter().zip(destinations).zip(values) {
-        let original = analysis.blocks[&original];
+    let mut ordered = Vec::new();
+    let mut projections = HashMap::new();
+    let mut selected = Vec::new();
+    for path in paths {
+        let arm = selected_arm(&arms, site.value, &path.value, layouts)?;
+        if anchors.contains(&arm) {
+            return None;
+        }
+        let original = analysis.blocks[&arm];
         if original.runtime_error.is_some() {
             return None;
         }
-        let (prefix, fields) = projected_payloads(original, site.value, value, layouts)?;
-        if rewrite.replacements.contains_key(&id) {
-            // Both variants can use a shared wildcard arm.
-            if projected_payloads(original, site.value, values[0], layouts)? != (prefix, fields) {
-                return None;
+        let fields = projected_payloads(original, site.value, &path.value, layouts)?;
+        match projections.entry(arm) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                ordered.push(arm);
+                entry.insert(fields);
             }
+            // A shared arm must see the same scalar operands on every path.
+            std::collections::hash_map::Entry::Occupied(entry) if *entry.get() != fields => return None,
+            _ => {}
+        }
+        selected.push((path.exit, arm));
+    }
+    let unused = arms.iter().map(|arm| arm.body).filter(|arm| !projections.contains_key(arm));
+    discard_unselected_arms(analysis, unused, anchors, &mut rewrite.remove_blocks, discarded)?;
+    rewrite.remove_blocks.remove(&head.id);
+    let mut transfers = HashMap::new();
+    let mut representatives = HashMap::new();
+    let mut kept = Vec::new();
+    for original in ordered {
+        let (prefix, fields) = projections.remove(&original)?;
+        let mut arm = (*analysis.blocks[&original]).clone();
+        drop_payload_projections(&mut arm, prefix, discarded);
+        forward_payloads(analysis, &mut arm, fields, &mut rewrite.remove_locals);
+        let target = match (arm.instructions.as_slice(), &arm.terminator) {
+            ([IrInstruction::Move { dest, src }], IrTerminator::Jump(next)) if scalar(&dest.ty) => {
+                *transfers.entry((dest.id, src.clone(), *next)).or_insert(arm.id)
+            }
+            _ => arm.id,
+        };
+        representatives.insert(original, target);
+        if target == arm.id {
+            kept.push(arm);
         } else {
-            let mut arm = original.clone();
-            arm.id = id;
-            drop_payload_projections(&mut arm, prefix, discarded);
-            forward_payloads(analysis, &mut arm, fields, &mut rewrite.remove_locals);
-            rewrite.replacements.insert(id, arm);
+            rewrite.remove_blocks.insert(original);
         }
     }
-    let [then_block, else_block] = destinations;
-    let terminator = if then_block == else_block {
-        IrTerminator::Jump(then_block)
-    } else {
-        IrTerminator::Branch { cond: condition.clone(), then_block, else_block }
-    };
-    rewrite.replacements.insert(
-        head.id,
-        IrBlock { id: head.id, instructions: head.instructions[..site.index].to_vec(), terminator, runtime_error: None },
-    );
-    Some((rewrite, destinations))
+    let mut slots = kept.iter().map(|arm| arm.id).collect::<Vec<_>>();
+    slots.sort_by_key(|id| analysis.layout_order[id]);
+    let mapping = kept.iter().map(|arm| arm.id).zip(slots).collect::<HashMap<_, _>>();
+    for mut arm in kept {
+        // The original checks owned every entrance. Emit the remaining
+        // arms in producer branch order even when patterns were reordered.
+        arm.id = mapping[&arm.id];
+        rewrite.replacements.insert(arm.id, arm);
+    }
+    Some((rewrite, selected.into_iter().map(|(leaf, arm)| (leaf, mapping[&representatives[&arm]])).collect()))
 }
 
 fn install_choice(
-    choice: &Choice<'_>,
-    mut producer: IrBlock,
-    paths: [ConstructorPath<'_>; 2],
-    first_arms: Option<[BlockId; 2]>,
+    tree: &Tree<'_>,
+    join: &IrBlock,
+    mut branches: Vec<IrBlock>,
+    paths: Vec<ConstructorPath<'_>>,
+    first_arms: Option<HashMap<BlockId, BlockId>>,
     rewrite: &mut Rewrite,
 ) -> Option<()> {
-    if rewrite.replacements.contains_key(&producer.id) || paths.iter().any(|path| rewrite.replacements.contains_key(&path.exit)) {
+    if tree.blocks().any(|id| rewrite.replacements.contains_key(&id)) {
         return None;
     }
-    let join = choice.join.id;
-    if paths.iter().all(|path| path.prefix.is_empty()) {
-        // With no edge-local work the condition already branches to the
-        // first useful continuation. Keep its capture in the header.
-        let continuation = rewrite.replacements.remove(&join).unwrap_or_else(|| choice.join.clone());
+    let mut arm_counts = HashMap::<_, usize>::new();
+    let mut skip_leaves = HashMap::new();
+    if let Some(destinations) = &first_arms {
+        rewrite.remove_blocks.insert(join.id);
+        for &arm in destinations.values() {
+            *arm_counts.entry(arm).or_default() += 1;
+        }
+    } else if paths.iter().all(|path| path.prefix.is_empty()) && branches.iter().skip(1).all(|branch| branch.instructions.is_empty()) {
+        // An unused choice with no edge-local work can go straight to the
+        // join. The original decisions remain available for later matches.
+        let mut producer = branches.remove(0);
+        let continuation = rewrite.replacements.remove(&join.id).unwrap_or_else(|| join.clone());
         producer.instructions.extend(continuation.instructions);
         producer.terminator = continuation.terminator;
-        producer.runtime_error = continuation.runtime_error;
-        rewrite.remove_blocks.extend(paths.map(|path| path.exit));
-        rewrite.remove_blocks.insert(join);
-    } else {
-        // Reuse the original branch for a match immediately after the
-        // construction. Otherwise preserve the shared continuation.
-        let targets = if let Some(arms) = first_arms {
-            rewrite.replacements.remove(&join)?;
-            rewrite.remove_blocks.insert(join);
-            arms
-        } else {
-            [join; 2]
-        };
-        for (path, target) in paths.into_iter().zip(targets) {
-            rewrite.replacements.insert(
-                path.exit,
-                IrBlock { id: path.exit, instructions: path.prefix, terminator: IrTerminator::Jump(target), runtime_error: None },
-            );
-        }
+        rewrite.remove_blocks.extend(tree.blocks().filter(|&id| id != producer.id));
+        rewrite.remove_blocks.insert(join.id);
+        rewrite.replacements.insert(producer.id, producer);
+        return Some(());
     }
-    rewrite.replacements.insert(producer.id, producer);
+    for path in paths {
+        let target = first_arms.as_ref().map_or(join.id, |arms| arms[&path.exit]);
+        let mut leaf =
+            IrBlock { id: path.exit, instructions: path.prefix, terminator: IrTerminator::Jump(target), runtime_error: None };
+        if arm_counts.get(&target) == Some(&1) {
+            let arm = rewrite.replacements.remove(&target)?;
+            rewrite.remove_blocks.insert(target);
+            leaf.instructions.extend(arm.instructions);
+            leaf.terminator = arm.terminator;
+        } else if leaf.instructions.is_empty() {
+            skip_leaves.insert(leaf.id, target);
+            rewrite.remove_blocks.insert(leaf.id);
+            continue;
+        }
+        rewrite.replacements.insert(leaf.id, leaf);
+    }
+    for mut branch in branches {
+        tree.redirect_leaves(&mut branch, &skip_leaves);
+        rewrite.replacements.insert(branch.id, branch);
+    }
     Some(())
 }

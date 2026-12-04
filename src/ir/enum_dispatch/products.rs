@@ -130,7 +130,7 @@ impl FreshIds {
         }
     }
 
-    fn block(&mut self) -> Option<BlockId> {
+    pub(super) fn block(&mut self) -> Option<BlockId> {
         self.blocks = self.blocks.checked_add(1)?;
         Some(BlockId(self.blocks))
     }

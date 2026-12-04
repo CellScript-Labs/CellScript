@@ -76,11 +76,12 @@ rewrite, and both fields retain the value captured by its initializer. A known
 local enum can also feed several match sites. The compiler proves that its
 construction reaches each site, accounts for every use before erasing the
 storage, and shares the original scalar snapshot across the matches when an
-intervening write can change the source. A binary branch can also carry its
-original Boolean choice and scalar payloads across several matches. The
-compiler forwards stable payloads to their selected arms, preserves
-branch-local initializers, and reuses the original branch for a match that
-immediately follows the construction. A later choice may keep an ordinary call
+intervening write can change the source. A nested conditional can also
+carry its original Boolean choices and scalar payloads across several
+matches. The compiler forwards stable payloads to their selected arms,
+keeps checked initializers on their original paths, and routes the first
+match directly from the constructor branches when the match immediately
+follows construction. Later matches reuse the captured decisions. A later choice may keep an ordinary call
 that takes fixed values by value or through shared
 references. The call still runs once on the selected path, and a wide return
 can feed a payload from caller-owned storage. Fusion can run inside a lexical
@@ -452,6 +453,14 @@ bytes and took 7,710 and 7,944 cycles. The optimized typed record contains
 zero enum constructors. Regressions also check a reassigned selector,
 variants with distinct scalar payload layouts, and checked initializers
 that run only on their selected branch.
+
+For a three-variant nested choice read by two matches, the enum form uses
+3,544 `.text` bytes and takes 5,884, 5,894, and 5,672 CKB-VM cycles. The
+hand-written conditionals use 3,592 bytes and take 5,896, 5,928, and
+5,706 cycles. The materialized version used 5,700 bytes and took 8,105,
+8,790, and 9,027 cycles. A four-leaf regression checks a nested division
+that executes only on its selected path, an intervening selector write,
+and shared arms whose result needs no later test of that selector.
 
 At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
 uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar

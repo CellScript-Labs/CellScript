@@ -14,7 +14,7 @@ struct Site<'a> {
 
 struct Sites<'a> {
     packs: Vec<Site<'a>>,
-    branches: Vec<&'a IrBlock>,
+    joins: Vec<Site<'a>>,
     copies: HashMap<usize, Vec<Site<'a>>>,
     heads: HashMap<usize, Vec<Site<'a>>>,
     writes: HashMap<usize, Vec<(BlockId, usize)>>,
@@ -26,7 +26,7 @@ impl<'a> Sites<'a> {
     fn collect(analysis: &Analysis<'a>) -> Self {
         let mut sites = Self {
             packs: Vec::new(),
-            branches: Vec::new(),
+            joins: Vec::new(),
             copies: HashMap::new(),
             heads: HashMap::new(),
             writes: HashMap::new(),
@@ -34,6 +34,7 @@ impl<'a> Sites<'a> {
             order: HashMap::new(),
         };
         let mut pending = analysis.entry.into_iter().collect::<Vec<_>>();
+        let mut joins = HashSet::new();
         while let Some(id) = pending.pop() {
             let next = sites.order.len();
             if sites.order.contains_key(&id) {
@@ -41,8 +42,13 @@ impl<'a> Sites<'a> {
             }
             sites.order.insert(id, next);
             let block = analysis.blocks[&id];
-            if matches!(block.terminator, IrTerminator::Branch { .. }) {
-                sites.branches.push(block);
+            if let IrTerminator::Jump(target) = block.terminator
+                && let Some(IrInstruction::Move { dest, .. }) = block.instructions.last()
+                && matches!(dest.ty, IrType::Named(_))
+                && analysis.writes.get(&dest.id).is_some_and(|&writes| writes > 1)
+                && joins.insert((target, dest.id))
+            {
+                sites.joins.push(Site { block: target, index: 0, value: dest });
             }
             if let Some((prelude, [IrInstruction::EnumTag { operand: IrOperand::Var(value), .. }, ..])) = dispatch_checks(block)
                 && !(prelude.is_empty() && continues_dispatch(analysis, id, value))
@@ -106,9 +112,9 @@ pub(super) fn plan_groups<'a>(
             rewrite.merge(plan, changed);
         }
     }
-    for &branch in &sites.branches {
-        if !changed.contains(&branch.id)
-            && let Some(plan) = choice::plan(analysis, layouts, ids, &sites, branch)
+    for &join in &sites.joins {
+        if !changed.contains(&join.block)
+            && let Some(plan) = choice::plan(analysis, layouts, ids, &sites, join)
         {
             rewrite.merge(plan, changed);
         }

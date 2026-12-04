@@ -2628,6 +2628,151 @@ fn constructor_dispatch_shares_a_runtime_choice_and_captured_payload_across_matc
 }
 
 #[test]
+fn constructor_dispatch_shares_a_nested_runtime_choice_across_matches() {
+    let case = Case {
+        name: "nested_runtime_choice_across_matches",
+        declarations: "private enum Plan { Add(u128), Flip(u128), Keep(u128), }",
+        parameters: "witness primary: bool, witness secondary: bool, witness value: u128, witness step: u128,
+                     witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = value;
+                 let saved = base;
+                 let first = if primary { saved + step } else { if secondary { saved ^ step } else { saved } };
+                 base = value + step;
+                 let second = if primary { saved ^ step } else { if secondary { saved + step } else { saved } };
+                 require (first ^ second) == expected;
+                 require base == final_base;",
+        abstraction: "let mut base = value;
+                      let pack = if primary { Plan::Add(base) } else {
+                          if secondary { Plan::Flip(base) } else { Plan::Keep(base) }
+                      };
+                      let first = match pack {
+                          Plan::Add(x) => x + step, Plan::Flip(x) => x ^ step, Plan::Keep(x) => x,
+                      };
+                      base = value + step;
+                      let second = match pack {
+                          Plan::Keep(x) => x, Plan::Add(x) => x ^ step, Plan::Flip(x) => x + step,
+                      };
+                      require (first ^ second) == expected;
+                      require base == final_base;",
+        inputs: [
+            (true, false, 42, 3, 4, 45, 0),
+            (true, true, 42, 3, 4, 45, 0),
+            (false, true, 42, 3, 4, 45, 0),
+            (false, false, 42, 3, 0, 45, 0),
+            (true, false, u128::MAX, 1, 0, 0, OVERFLOW),
+            (false, true, u128::MAX, 1, 0, 0, OVERFLOW),
+            (false, false, 42, 3, 1, 45, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(primary, secondary, value, step, expected, final_base, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(primary),
+                Arg::Bool(secondary),
+                Arg::U128(value),
+                Arg::U128(step),
+                Arg::U128(expected),
+                Arg::U128(final_base),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 3);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized three-way choice");
+    let after = observe(&fused, &case.inputs, "shared three-way choice");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert!(after.text_bytes <= direct.text_bytes, "{} > {}", after.text_bytes, direct.text_bytes);
+    assert!(
+        after.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, reference)| actual <= reference),
+        "{:?} > {:?}",
+        after.success_cycles,
+        direct.success_cycles
+    );
+}
+
+#[test]
+fn constructor_dispatch_reuses_checked_nested_decisions_after_a_selector_write() {
+    let case = Case {
+        name: "checked_nested_runtime_choice",
+        declarations: "private enum Plan { Add(u128), Flip(u128), Step(u128), Keep(u128), }",
+        parameters: "witness primary: bool, witness alternate: bool, witness value: u128, witness step: u128,
+                     witness divisor: u128, witness expected: u128",
+        helper: "",
+        inline: "let mut mode = alternate;
+                 let saved = mode;
+                 let small = if primary { (value / divisor) == 0 } else { false };
+                 let first = if primary { if small { value + step } else { value ^ step } } else {
+                     if saved { value + step } else { value }
+                 };
+                 mode = !alternate;
+                 let second = if primary { if small { value ^ step } else { value } } else { value };
+                 require (first ^ second) == expected;
+                 require mode != alternate;",
+        abstraction: "let mut mode = alternate;
+                      let pack = if primary {
+                          if (value / divisor) == 0 { Plan::Add(value) } else { Plan::Flip(value) }
+                      } else {
+                          if mode { Plan::Step(value) } else { Plan::Keep(value) }
+                      };
+                      let first = match pack {
+                          Plan::Add(x) => x + step, Plan::Flip(x) => x ^ step,
+                          Plan::Step(x) => x + step, Plan::Keep(x) => x,
+                      };
+                      mode = !alternate;
+                      let alias = pack;
+                      let second = match alias {
+                          Plan::Add(x) => x ^ step, Plan::Flip(x) => x, Plan::Step(x) => x, Plan::Keep(x) => x,
+                      };
+                      require (first ^ second) == expected;
+                      require mode != alternate;",
+        inputs: [
+            (true, false, 42, 3, 99, 4, 0),
+            (true, true, 42, 3, 3, 3, 0),
+            (false, true, 42, 3, 0, 7, 0),
+            (false, false, 42, 3, 0, 0, 0),
+            (true, true, u128::MAX, 1, 0, 0, DIVISION),
+            (false, true, u128::MAX, 1, 0, 0, OVERFLOW),
+            (false, false, 42, 3, 0, 1, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(primary, alternate, value, step, divisor, expected, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(primary),
+                Arg::Bool(alternate),
+                Arg::U128(value),
+                Arg::U128(step),
+                Arg::U128(divisor),
+                Arg::U128(expected),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 4);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized checked nested choice");
+    let after = observe(&fused, &case.inputs, "shared checked nested choice");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert!(after.text_bytes <= direct.text_bytes, "{} > {}", after.text_bytes, direct.text_bytes);
+    assert!(
+        after.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, reference)| actual <= reference),
+        "{:?} > {:?}",
+        after.success_cycles,
+        direct.success_cycles
+    );
+}
+
+#[test]
 fn constructor_dispatch_keeps_the_original_choice_with_distinct_payload_layouts() {
     let case = Case {
         name: "runtime_choice_distinct_payloads",
