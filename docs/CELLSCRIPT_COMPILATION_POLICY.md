@@ -25,13 +25,15 @@ caller regardless of its body length. The compiler budgets duplicated bodies
 and uses an explicit continuation stack to inline acyclic call chains. The
 public interface records source declarations, and the checked artifact records
 the emitted bodies.
-A shared scalar helper with an acyclic branch can replay at each call site
+A shared scalar helper with a branch or loop can replay at each call site
 when its reachable body fits 16 instructions and terminators and consists of
-scalar operations. This allowance requires proof that every wide argument at
-each call site is already readable. A fixed entry witness, a local value
-already materialized by a scalar operation, or the result of another proven
-scalar branch can supply that proof. The replay preserves branch entry,
-argument snapshots and the checked arithmetic in each arm.
+scalar operations. Replay emits the loop body and its backedge once per call
+site and gives each call its own local state. This allowance requires proof
+that every wide argument at each call site is already readable. A fixed entry
+witness, an already materialized scalar, or the result of another proven
+scalar helper can supply that proof. Short straight-line native scalar
+programs can use the same allowance. Replay preserves argument snapshots,
+control-flow entry and the order of checked arithmetic.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -141,7 +143,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v269 with
+incoming status check. The native artifact cache uses generation v270 with
 this lowering.
 
 ### CKB-VM measurements
@@ -233,6 +235,7 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 calls to increment then divide a `u128` | 5,116 | 118,059 |
 | 24 calls to adjust a `u64` shift count and compare the wide result | 8,484 | 11,510 and 11,630 |
 | 24 calls to a wide branch that selects an XOR or checked increment | 11,528 | 15,464 and 15,304 |
+| 24 calls to XOR, divide and increment a `u64` | 4,856 | 10,190 per accepted input |
 | Checked subtraction with both literal limbs above `i64::MAX` | 1,136 | 3,972 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |
@@ -255,6 +258,13 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Branch and argument evaluation through nested helpers without results | 1,460 | 4,318 and 4,275 |
 | 24 call sites forwarding to a discarded runtime witness count | 1,432 | 29,167 |
 | 24 shared calls to a resultless division check after wrapper removal | 1,496 | 5,379 |
+
+For 24 calls to a loop that applies an XOR and checked increment, the shared
+helper compiles to 9,476 `.text` bytes. The explicit loops use 12,404 bytes.
+With zero, one and three rounds at each call site, the helper takes 13,496,
+15,644 and 19,940 CKB-VM cycles. The explicit loops take 14,814, 17,228 and
+22,056 cycles. Rejected inputs cover assertion failure and overflow, and zero
+rounds preserve an input that would overflow on the first iteration.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

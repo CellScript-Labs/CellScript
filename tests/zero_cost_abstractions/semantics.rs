@@ -1440,6 +1440,115 @@ fn repeated_scalar_branches_match_handwritten_control_flow() {
 }
 
 #[test]
+fn repeated_scalar_loops_keep_independent_state_and_checked_results() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u128, witness count: u64, witness expected: u128".to_string();
+    let mut inline = String::new();
+    let mut abstraction = String::new();
+    let mut previous = "value".to_string();
+    for index in 1..=SITES {
+        let mask = format!("mask{index}");
+        let next = format!("n{index}");
+        write!(parameters, ", witness {mask}: u128").unwrap();
+        writeln!(
+            inline,
+            "let {next} = {{
+            let mut state = {previous}; let mut rounds = count;
+            while rounds != 0 {{ state = (state ^ {mask}) + 1; rounds = rounds - 1; }}
+            state
+        }};"
+        )
+        .unwrap();
+        writeln!(abstraction, "let {next} = adjust({previous}, {mask}, count);").unwrap();
+        previous = next;
+    }
+    writeln!(inline, "require {previous} == expected;").unwrap();
+    writeln!(abstraction, "require {previous} == expected;").unwrap();
+    let masks = [0].into_iter().chain((1..SITES).map(|index| (1u128 << (72 + index)) | index as u128)).collect::<Vec<_>>();
+    let wide = (1u128 << 119) | 17;
+    let case = Case {
+        name: "shared_wide_loop",
+        declarations: "",
+        parameters: &parameters,
+        helper: "private fn adjust(value: u128, mask: u128, count: u64) -> u128 {
+                     let mut state = value; let mut rounds = count;
+                     while rounds != 0 { state = (state ^ mask) + 1; rounds = rounds - 1; }
+                     state
+                 }",
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs: [(wide, 0, false), (wide, 1, false), (wide, 3, false), (wide, 3, true), (u128::MAX, 0, false), (u128::MAX, 1, false)]
+            .into_iter()
+            .map(|(value, count, wrong)| {
+                let result =
+                    masks.iter().try_fold(value, |value, &mask| (0..count).try_fold(value, |state, _| (state ^ mask).checked_add(1)));
+                let (expected, exit_code) = match result {
+                    Some(expected) if !wrong => (expected, 0),
+                    Some(expected) => (expected ^ 1, ASSERTION),
+                    None => (0, OVERFLOW),
+                };
+                Input {
+                    arguments: [Arg::U128(value), Arg::U64(count), Arg::U128(expected)]
+                        .into_iter()
+                        .chain(masks.iter().copied().map(Arg::U128))
+                        .collect(),
+                    exit_code,
+                }
+            })
+            .collect(),
+    };
+    check_pair(&case, "adjust", 0, SITES, true);
+}
+
+#[test]
+fn repeated_native_scalar_programs_match_handwritten_arithmetic() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u64, witness divisor: u64, witness expected: u64".to_string();
+    let mut inline = String::new();
+    let mut abstraction = String::new();
+    let mut previous = "value".to_string();
+    for index in 1..=SITES {
+        let mask = format!("mask{index}");
+        let next = format!("n{index}");
+        write!(parameters, ", witness {mask}: u64").unwrap();
+        writeln!(inline, "let {next} = (({previous} ^ {mask}) / divisor) + 1;").unwrap();
+        writeln!(abstraction, "let {next} = adjust({previous}, {mask}, divisor);").unwrap();
+        previous = next;
+    }
+    writeln!(inline, "require {previous} == expected;").unwrap();
+    writeln!(abstraction, "require {previous} == expected;").unwrap();
+    let masks = (1..=SITES).map(|index| (1u64 << index) | index as u64).collect::<Vec<_>>();
+    let case = Case {
+        name: "shared_native_scalar_program",
+        declarations: "",
+        parameters: &parameters,
+        helper: "private fn adjust(value: u64, mask: u64, divisor: u64) -> u64 {
+                     let mixed = value ^ mask; (mixed / divisor) + 1
+                 }",
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs: [(u64::MAX, 1, false), (42, 2, false), (42, 2, true), (42, 0, false)]
+            .into_iter()
+            .map(|(value, divisor, wrong)| {
+                let result = masks
+                    .iter()
+                    .try_fold(value, |value, &mask| (value ^ mask).checked_div(divisor).map(|quotient| quotient.wrapping_add(1)));
+                let (expected, exit_code) = match result {
+                    Some(expected) if !wrong => (expected, 0),
+                    Some(expected) => (expected ^ 1, ASSERTION),
+                    None => (0, DIVISION),
+                };
+                Input {
+                    arguments: [value, divisor, expected].into_iter().chain(masks.iter().copied()).map(Arg::U64).collect(),
+                    exit_code,
+                }
+            })
+            .collect(),
+    };
+    check_pair(&case, "adjust", 0, SITES, true);
+}
+
+#[test]
 fn wide_comparison_helpers_match_handwritten_unsigned_ordering() {
     const SITES: usize = 24;
     let mut parameters = "witness value: u128".to_string();

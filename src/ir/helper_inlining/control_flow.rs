@@ -96,8 +96,7 @@ fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {
     let reachable = effective_reachable_blocks(body);
     let mut steps = 0;
     let mut has_branch = false;
-    let mut successors = HashMap::new();
-    let mut incoming = reachable.iter().map(|&id| (id, 0usize)).collect::<HashMap<_, _>>();
+    let mut uses_wide = function.return_type == Some(IrType::U128) || function.params.iter().any(|param| param.ty == IrType::U128);
     for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
         steps += block.instructions.len() + 1;
         if steps > MAX_SHARED_SCALAR_STEPS || block.runtime_error.is_some() {
@@ -110,7 +109,11 @@ fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {
                     | IrInstruction::Move { .. }
                     | IrInstruction::Binary { .. }
                     | IrInstruction::Unary { op: UnaryOp::Neg | UnaryOp::Not, .. }
-            ) || visit_instruction_types(instruction, |ty| scalar(ty).then_some(()).ok_or(())).is_err()
+            ) || visit_instruction_types(instruction, |ty| {
+                uses_wide |= *ty == IrType::U128;
+                scalar(ty).then_some(()).ok_or(())
+            })
+            .is_err()
             {
                 return None;
             }
@@ -120,38 +123,12 @@ fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {
                 return None;
             }
         }
-        let edges = match &block.terminator {
-            IrTerminator::Jump(target) => [Some(*target), None],
-            IrTerminator::Branch { cond: IrOperand::Const(IrConst::Bool(value)), then_block, else_block } => {
-                [Some(if *value { *then_block } else { *else_block }), None]
-            }
-            IrTerminator::Branch { then_block, else_block, .. } => {
-                has_branch = true;
-                [Some(*then_block), Some(*else_block)]
-            }
-            IrTerminator::Return(_) => [None, None],
-        };
-        for target in edges.into_iter().flatten() {
-            *incoming.get_mut(&target)? += 1;
-        }
-        successors.insert(block.id, edges);
+        has_branch |=
+            matches!(&block.terminator, IrTerminator::Branch { cond, .. } if !matches!(cond, IrOperand::Const(IrConst::Bool(_))));
     }
-    if !has_branch {
-        return None;
-    }
-    let mut ready = incoming.iter().filter_map(|(&id, &count)| (count == 0).then_some(id)).collect::<Vec<_>>();
-    let mut visited = 0;
-    while let Some(id) = ready.pop() {
-        visited += 1;
-        for target in successors[&id].into_iter().flatten() {
-            let count = incoming.get_mut(&target)?;
-            *count -= 1;
-            if *count == 0 {
-                ready.push(target);
-            }
-        }
-    }
-    (visited == reachable.len()).then_some(steps)
+    // CFG replay copies the loop body and its backedge once. Straight-line
+    // wide bodies and single native operations use their existing cost paths.
+    (has_branch || (reachable.len() == 1 && !uses_wide && steps > 2)).then_some(steps)
 }
 
 pub(super) struct InlineTypes<'a> {
