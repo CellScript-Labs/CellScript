@@ -40,7 +40,7 @@ pub(crate) fn is_sub(word: u32, rd: u32, rs1: u32, rs2: u32) -> bool {
         && (word >> 20) & 0x1f == rs2
 }
 
-pub(super) fn is_add(word: u32, rd: u32, rs1: u32, rs2: u32) -> bool {
+pub(crate) fn is_add(word: u32, rd: u32, rs1: u32, rs2: u32) -> bool {
     word & 0x7f == 0x33
         && (word >> 25) & 0x7f == 0
         && (word >> 12) & 0x7 == 0

@@ -7,10 +7,10 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 mod isa;
-use isa::{is_add, is_and, is_bgeu, is_bltu, is_lui, is_mul, is_sb, is_srli, is_sw};
 pub(crate) use isa::{
-    is_addi, is_auipc, is_beq, is_bne, is_jal_zero, is_jalr_call, is_lbu, is_ld, is_or, is_sd, is_slli, is_sltu, is_sub,
+    is_add, is_addi, is_auipc, is_beq, is_bne, is_jal_zero, is_jalr_call, is_lbu, is_ld, is_or, is_sd, is_slli, is_sltu, is_sub,
 };
+use isa::{is_and, is_bgeu, is_bltu, is_lui, is_mul, is_sb, is_srli, is_sw};
 
 mod source_map;
 #[cfg(test)]

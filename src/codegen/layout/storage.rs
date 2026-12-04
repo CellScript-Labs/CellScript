@@ -165,6 +165,10 @@ impl FunctionStoragePlan {
         Ok(())
     }
 
+    pub(in crate::codegen) fn fixed_buffer_offset(&self, local: usize, width: usize) -> Option<usize> {
+        self.fixed_byte_local_offsets.get(&local).copied().filter(|_| self.fixed_buffer_widths.get(&local) == Some(&width))
+    }
+
     pub(in crate::codegen) fn record_fixed_buffer(&mut self, local: usize, offset: usize, width: usize) -> Result<()> {
         checked_end(offset, width)?;
         if !offset.is_multiple_of(8) {

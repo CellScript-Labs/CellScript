@@ -702,17 +702,13 @@ impl CodeGenerator {
                         ) && args.is_empty()
                             && dest.ty == IrType::Hash =>
                     {
-                        self.cell_buffer_size_offsets.insert(dest.id, next_cell_slot);
-                        self.cell_buffer_offsets.insert(dest.id, next_cell_slot + 8);
-                        next_cell_slot += 8 + align_up(self.cell_buffer_capacity(dest.id), 8);
+                        self.reserve_exact_result(dest, args, &mut next_cell_slot)?;
                     }
                     IrInstruction::Call { dest: Some(dest), func, args }
                         if func.runtime_helper().is_some_and(|helper| crate::ir::is_ckb_sighash_all_result(helper, &dest.ty))
                             && args.len() == 4 =>
                     {
-                        self.cell_buffer_size_offsets.insert(dest.id, next_cell_slot);
-                        self.cell_buffer_offsets.insert(dest.id, next_cell_slot + 8);
-                        next_cell_slot += 8 + align_up(self.cell_buffer_capacity(dest.id), 8);
+                        self.reserve_exact_result(dest, args, &mut next_cell_slot)?;
                     }
                     IrInstruction::Call { dest: Some(dest), func, args }
                         if matches!(
@@ -748,9 +744,7 @@ impl CodeGenerator {
                                     .runtime_helper()
                                     .is_some_and(|helper| crate::ir::is_ckb_script_hash_property_result(helper, &dest.ty))) =>
                     {
-                        self.cell_buffer_size_offsets.insert(dest.id, next_cell_slot);
-                        self.cell_buffer_offsets.insert(dest.id, next_cell_slot + 8);
-                        next_cell_slot += 8 + align_up(self.cell_buffer_capacity(dest.id), 8);
+                        self.reserve_exact_result(dest, args, &mut next_cell_slot)?;
                     }
                     IrInstruction::Call { dest: Some(dest), func, args }
                         if matches!(
@@ -765,9 +759,7 @@ impl CodeGenerator {
                                 .runtime_helper()
                                 .is_some_and(|helper| crate::ir::is_raw_bytes32_runtime_result(helper, &dest.ty)) =>
                     {
-                        self.cell_buffer_size_offsets.insert(dest.id, next_cell_slot);
-                        self.cell_buffer_offsets.insert(dest.id, next_cell_slot + 8);
-                        next_cell_slot += 8 + align_up(self.cell_buffer_capacity(dest.id), 8);
+                        self.reserve_exact_result(dest, args, &mut next_cell_slot)?;
                     }
                     IrInstruction::Call { dest: Some(dest), func, args }
                         if ((matches!(
@@ -805,11 +797,7 @@ impl CodeGenerator {
                                     .runtime_helper()
                                     .is_some_and(|helper| crate::ir::is_raw_bytes32_runtime_result(helper, &dest.ty))) =>
                     {
-                        self.cell_buffer_size_offsets.insert(dest.id, next_cell_slot);
-                        self.cell_buffer_offsets.insert(dest.id, next_cell_slot + 8);
-                        // A digest needs a length word and 32 bytes, not a full
-                        // runtime Cell buffer. Preserve all legacy allocations.
-                        next_cell_slot += 40;
+                        self.reserve_exact_result(dest, args, &mut next_cell_slot)?;
                     }
                     _ => {}
                 }
@@ -960,6 +948,32 @@ impl CodeGenerator {
             scratch_bytes: RUNTIME_SCRATCH_SIZE,
             outgoing_bytes,
         })?;
+        Ok(())
+    }
+
+    fn reserve_exact_result(&mut self, dest: &IrVar, args: &[IrOperand], next: &mut usize) -> Result<()> {
+        const RESULT_BYTES: usize = 32;
+        let local = dest.id;
+        if self.cell_buffer_offsets.contains_key(&local) {
+            return Ok(());
+        }
+        self.cell_buffer_size_offsets.insert(local, *next);
+        *next += 8;
+        // Typed Cell-view hash properties own a single checked extent that
+        // includes both the size word and the digest.
+        let property = matches!(&dest.ty, IrType::Named(name) if name == crate::ir::CKB_SCRIPT_HASH_TYPE)
+            || matches!(args, [IrOperand::Var(source)] if matches!(&source.ty,
+                IrType::Context(crate::ast::ContextView::Input(_) | crate::ast::ContextView::Output(_))));
+        let owned_buffer = self.storage.fixed_buffer_offset(local, RESULT_BYTES).filter(|_| !property);
+        let offset = if let Some(offset) = owned_buffer {
+            offset
+        } else {
+            let offset = *next;
+            self.storage.record_owned_value_buffer(local, offset, RESULT_BYTES)?;
+            *next += RESULT_BYTES;
+            offset
+        };
+        self.cell_buffer_offsets.insert(local, offset);
         Ok(())
     }
 

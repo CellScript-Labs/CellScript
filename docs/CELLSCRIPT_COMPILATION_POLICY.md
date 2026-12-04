@@ -154,6 +154,16 @@ concrete coordinate in the metadata. Canonical Cell-data
 comparison loops select their specialized runtime operation before inlining,
 so erasing the helper preserves the fused comparison.
 
+Exact 32-byte runtime reads and digests use a 32-byte destination and a
+separate length word. A helper can write directly into the local's existing
+fixed-value storage. Typed Cell-view hash properties keep their checked contiguous
+length and digest extent. The document issuance and retirement fixture's inlined
+entry frame drops from 3,008 to 1,920 bytes. The two-pool fixture's inlined lock
+frame drops from 6,784 to 3,008 bytes. For an external scalar entry with a larger
+owned frame, the checker follows the bounded constant instructions that form the
+adjustment and stack addresses. It verifies the linkage saves, the frame pointer
+and every incoming scalar spill against the decoded frame.
+
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
 or duplicated bodies beyond the expansion budget. Consecutive checked `u128`
@@ -183,8 +193,8 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v284 with
-this lowering and its entry-scoped layout and ProofPlan evidence.
+incoming status check. The native artifact cache uses generation v285 with
+this lowering, exact-result storage and its entry-scoped layout evidence.
 
 ### CKB-VM measurements
 

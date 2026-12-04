@@ -42,13 +42,15 @@ fn exact_witness_frames_preserve_copies_and_reject_other_field_widths() {
         let count = width.min(32);
         expected[..count].copy_from_slice(&payload[..count]);
         let literal = expected.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+        expected[0] ^= 0xff;
+        let other = expected.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
         let source = format!(
             r#"module exact_witness_stack;
 action inspect() -> u64 {{
     let first = witness::lock_exact32(source::input(0));
-    let second = witness::lock_exact32(source::input(0));
+    let second = witness::lock_exact32(source::input(1));
     require first == b"{literal}";
-    require second == first;
+    require second == b"{other}";
     return 0;
 }}"#
         );
@@ -57,6 +59,10 @@ action inspect() -> u64 {{
             witness.extend_from_slice(&word.to_le_bytes());
         }
         witness.extend_from_slice(&payload);
+        let mut other_witness = witness.clone();
+        if let Some(first_payload_byte) = other_witness.get_mut(20) {
+            *first_payload_byte ^= 0xff;
+        }
         for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
             let compiled = compile_with_executable_surface_policy(
                 &source,
@@ -78,12 +84,12 @@ action inspect() -> u64 {{
                 .find(|entry| entry.name == "__ckb_witness_lock_exact32")
                 .unwrap();
             assert_eq!(entry.frame_size_bytes % 16, 0);
-            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
-            fixture.witnesses = vec![witness.clone().into()];
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 1);
+            fixture.witnesses = vec![witness.clone().into(), other_witness.clone().into()];
             assert_eq!(ckb_script_runner::execute_cellscript_script(&compiled.artifact_bytes, &fixture).exit_code == 0, width == 32);
             let mut malformed = witness.clone();
             malformed[8..12].copy_from_slice(&15u32.to_le_bytes());
-            fixture.witnesses = vec![malformed.into()];
+            fixture.witnesses = vec![malformed.into(), other_witness.clone().into()];
             assert_ne!(ckb_script_runner::execute_cellscript_script(&compiled.artifact_bytes, &fixture).exit_code, 0);
         }
     }

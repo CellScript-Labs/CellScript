@@ -39,8 +39,12 @@ fn single_entry_fixture(lock: bool, witness: bool, diagnostics: cellscript::Comp
     } else {
         format!("public action verify({param}) {{  require {predicate}; }}")
     };
+    single_entry_source_fixture(&format!("module single_codec;\n{body}\n"), diagnostics)
+}
+
+fn single_entry_source_fixture(source: &str, diagnostics: cellscript::CompilerDiagnostics) -> Fixture {
     let result = cellscript::compile(
-        &format!("module single_codec;\n{body}\n"),
+        source,
         CompileOptions {
             source_contracts: true,
             target_profile: Some("ckb".into()),
@@ -57,6 +61,31 @@ fn single_entry_fixture(lock: bool, witness: bool, diagnostics: cellscript::Comp
         record: result.verified_lowering_record.unwrap(),
         source_map: result.source_artifact_map.unwrap(),
     }
+}
+
+#[test]
+fn single_entry_codec_proves_large_frame_reception_and_binds_argument_spills() {
+    let fixture = single_entry_source_fixture(
+        "module wide_scalar_reception;
+         private collections Work { limits { bytes: 4096, allocations: 4 }, values: Vec<u64> { items: 4 }, }
+         public action verify(witness value: u64, witness expected: u64) {
+             let mut work = Work::new();
+             work.values.push(value);
+             require work.values[0] == expected;
+             work.drop();
+         }",
+        cellscript::CompilerDiagnostics::without_optimizations(),
+    );
+    fixed_external_codec(&fixture).unwrap();
+    let entry = fixture.record.entries.iter().find(|entry| entry.name == "verify").unwrap();
+    assert!(entry.frame_size_bytes > 2047);
+    let prologue = fixture.record.blocks.iter().find(|block| block.id == entry.entry_block).unwrap().range;
+    let elf = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+    let spill = elf.instructions.iter().find(|word| prologue.contains(word.address) && word.word == 0x00a13023).unwrap();
+    let mut changed = fixture.clone();
+    changed.replace_machine_word(spill.address, spill.word | (1 << 20));
+    let error = fixed_external_codec(&changed).unwrap_err();
+    assert!(error.message.contains("actual ABI register spill"), "{error}");
 }
 
 #[test]
