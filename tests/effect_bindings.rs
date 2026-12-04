@@ -297,8 +297,6 @@ fn runtime_looking_source_labels_keep_local_proof_and_checker_contracts() {
         "__ckb_cell_data_bytes32",
         "__ckb_require_cell_lock_args32",
     ] {
-        // A mutable local keeps the ordinary call present through optimization,
-        // so the checker sees the source label and its typed-local contract.
         let source = format!(
             "module ordinary_contracts;\nfn {name}(value: u64) -> u64 {{ let mut result = value; return result; }}\naction run() -> u64 {{  return {name}(7); }}"
         );
@@ -323,11 +321,15 @@ fn runtime_looking_source_labels_keep_local_proof_and_checker_contracts() {
                 .flat_map(|entry| &entry.blocks)
                 .flat_map(|block| &block.operations)
                 .filter_map(|operation| operation.call.as_ref())
-                .find(|call| call.target == name)
-                .unwrap_or_else(|| panic!("ordinary call {name} must survive optimization"));
-            assert_eq!(call.contract, "typed-local");
-            assert_eq!(call.params, ["u64"]);
-            assert_eq!(call.return_type, "u64");
+                .find(|call| call.target == name);
+            if diagnostics.is_standard() {
+                assert!(call.is_none(), "the ordinary {name} helper must be erased");
+            } else {
+                let call = call.expect("the diagnostic build must retain the ordinary call");
+                assert_eq!(call.contract, "typed-local");
+                assert_eq!(call.params, ["u64"]);
+                assert_eq!(call.return_type, "u64");
+            }
             let fixture = ckb_script_runner::build_simple_fixture(ckb_testtool::bytes::Bytes::new(), 1, 1);
             assert_eq!(
                 ckb_script_runner::execute_cellscript_script(&compiled.artifact_bytes, &fixture).exit_code,

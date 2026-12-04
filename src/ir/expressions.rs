@@ -1,4 +1,5 @@
 use super::call_target::IrCallTarget;
+use super::helper_inlining::InlineArgument;
 use super::{BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrType, IrTypeKind, IrVar, LoweredExpr};
 use crate::ast::{BinaryExpr, BinaryOp, Expr};
 use crate::error::Span;
@@ -99,6 +100,12 @@ impl IrGenerator<'_> {
                 let mut active = current;
                 let mut args = Vec::with_capacity(call.args.len());
                 for (index, arg) in call.args.iter().enumerate() {
+                    if let Some(argument) =
+                        self.inline_borrowed_argument(&func, index, arg, vars, || call.args[index + 1..].iter().any(may_change_local))
+                    {
+                        args.push(argument);
+                        continue;
+                    }
                     let expected_type = param_types.as_ref().and_then(|params| params.get(index));
                     let lowered = if let Some(expected_ty) = expected_type {
                         self.lower_expr_with_expected_type(arg, expected_ty, active, blocks, vars)
@@ -120,7 +127,7 @@ impl IrGenerator<'_> {
                         let snapshot = self.materialize_owned_operand("argument_value", operand, self.block_mut(blocks, active));
                         operand = IrOperand::Var(snapshot);
                     }
-                    args.push(operand);
+                    args.push(InlineArgument::Value(operand));
                 }
                 match self.call_return_type(source_func, &func) {
                     Some(Some(return_type)) => {
@@ -128,6 +135,7 @@ impl IrGenerator<'_> {
                             return inlined;
                         }
                         let dest = self.new_var("call_tmp", return_type);
+                        let args = self.materialize_call_arguments(args, &mut blocks[active.0]);
                         self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
                             dest: Some(dest.clone()),
                             func: IrCallTarget::Function(func),
@@ -136,6 +144,7 @@ impl IrGenerator<'_> {
                         LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) }
                     }
                     Some(None) => {
+                        let args = self.materialize_call_arguments(args, &mut blocks[active.0]);
                         self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
                             dest: None,
                             func: IrCallTarget::Function(func),

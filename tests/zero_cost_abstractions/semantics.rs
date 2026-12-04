@@ -27,6 +27,12 @@ fn check_pair(case: &Case<'_>, target: &str, standard_calls: usize, ordinary_cal
         assert_calls(&result, target, calls);
         let observed = observe(&result, &case.inputs, &format!("{} ({diagnostics})", case.name));
         assert_eq!(observed.exit_codes, plain.exit_codes, "{} ({diagnostics})", case.name);
+        if diagnostics.is_standard() {
+            println!(
+                "{} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+                case.name, observed.text_bytes, observed.success_cycles, plain.text_bytes, plain.success_cycles
+            );
+        }
         if verify_cost && diagnostics.is_standard() {
             assert!(
                 observed.text_bytes <= plain.text_bytes,
@@ -41,10 +47,6 @@ fn check_pair(case: &Case<'_>, target: &str, standard_calls: usize, ordinary_cal
                 case.name,
                 plain.success_cycles,
                 observed.success_cycles
-            );
-            println!(
-                "{} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
-                case.name, observed.text_bytes, observed.success_cycles, plain.text_bytes, plain.success_cycles
             );
         }
     }
@@ -489,7 +491,7 @@ fn mutable_scalar_parameters_are_local_to_the_inlined_body() {
 }
 
 #[test]
-fn ineligible_helpers_keep_calls_and_observable_checks() {
+fn predicates_context_reads_and_mutable_value_results_erase_their_calls() {
     let guard = Case {
         name: "helper_with_predicate",
         declarations: "",
@@ -516,10 +518,10 @@ fn ineligible_helpers_keep_calls_and_observable_checks() {
             .map(|(value, count, exit_code)| Input { arguments: vec![Arg::U64(value), Arg::U64(count)], exit_code })
             .collect(),
     };
-    check_pair(&observation, "guarded", 1, 1, false);
+    check_pair(&observation, "guarded", 0, 1, true);
 
     let mutable_record = Case {
-        name: "mutable_record_fallback",
+        name: "mutable_record_snapshot",
         declarations: "private struct Pair<T: fixed_value> { left: T, right: T, }",
         parameters: "witness value: u64, witness changed: u64",
         helper: "private fn keep(x: Pair<u64>) -> Pair<u64> { let saved = x; return saved; }",
@@ -529,11 +531,47 @@ fn ineligible_helpers_keep_calls_and_observable_checks() {
                       pair.right = changed; require saved.right == value; require pair.right == changed;",
         inputs: vec![Input { arguments: vec![Arg::U64(17), Arg::U64(65)], exit_code: 0 }],
     };
-    check_pair(&mutable_record, "keep", 1, 1, false);
+    check_pair(&mutable_record, "keep", 0, 1, true);
 }
 
 #[test]
-fn borrowed_read_retains_its_call_and_boolean_record_forwarding_erases_it() {
+fn inlined_context_reads_keep_their_typed_effect_and_checked_failure() {
+    let case = Case {
+        name: "conditional_witness_size",
+        declarations: "",
+        parameters: "witness inspect: bool, witness index: u64, witness expected: bool",
+        helper: "public fn present(inspect: bool, index: u64) -> bool {
+                     if inspect { witness::size(source::input(index)) > 0 } else { false }
+                 }",
+        inline: "let actual = if inspect { witness::size(source::input(index)) > 0 } else { false };
+                 require actual == expected;",
+        abstraction: "let actual = present(inspect, index); require actual == expected;",
+        inputs: [
+            (false, 1, false, 0),
+            (true, 0, true, 0),
+            (true, 0, false, ASSERTION),
+            (true, 1, true, CellScriptRuntimeError::SyscallFailed as i64),
+        ]
+        .into_iter()
+        .map(|(inspect, index, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(inspect), Arg::U64(index), Arg::Bool(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "present", 0, 1, true);
+    let erased = compile_case(&case, true, CompilerDiagnostics::default());
+    let called = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::Inlining));
+    let plain = compile_case(&case, false, CompilerDiagnostics::default());
+    let effects = &erased.metadata.actions[0].effects;
+    assert!(!effects.is_empty());
+    assert_eq!(effects, &called.metadata.actions[0].effects);
+    assert_eq!(effects, &plain.metadata.actions[0].effects);
+    assert_eq!(erased.metadata.interface_hash, called.metadata.interface_hash);
+}
+
+#[test]
+fn borrowed_reads_and_boolean_record_forwarding_erase_their_calls() {
     let borrowed = Case {
         name: "borrowed_argument",
         declarations: "struct Value { number: u64, }",
@@ -543,7 +581,7 @@ fn borrowed_read_retains_its_call_and_boolean_record_forwarding_erases_it() {
         abstraction: "let record = new Value { number: value, }; require keep(&record, 0) == expected;",
         inputs: scalar_inputs(),
     };
-    check_pair(&borrowed, "keep", 1, 1, false);
+    check_pair(&borrowed, "keep", 0, 1, true);
 
     let other_record = Case {
         name: "record_with_boolean_field",
@@ -558,6 +596,70 @@ fn borrowed_read_retains_its_call_and_boolean_record_forwarding_erases_it() {
             .collect(),
     };
     check_pair(&other_record, "keep", 0, 1, true);
+}
+
+#[test]
+fn borrowed_projections_compose_with_wide_checked_arithmetic_and_independent_arguments() {
+    let case = Case {
+        name: "borrowed_wide_projection",
+        declarations: "private struct Value<T: fixed_value> { payload: T, }",
+        parameters: "witness before: u128, witness after: u128, witness divisor: u128, witness expected: u128",
+        helper: "private fn payload(value: &Value<u128>) -> u128 { value.payload }
+                 private fn ratio(value: &Value<u128>, divisor: u128) -> u128 { payload(value) / divisor }",
+        inline: "let mut current = before; let value = new Value<u128> { payload: current, };
+                 current = after; let computed = value.payload / divisor;
+                 require current == after; require computed == expected;",
+        abstraction: "let mut current = before; let value = new Value<u128> { payload: current, };
+                      let computed = ratio(&value, { current = after; divisor });
+                      require current == after; require computed == expected;",
+        inputs: [(1 << 80, 0, 2, 1 << 79, 0), (1 << 80, u128::MAX, 2, 1 << 80, ASSERTION), (1 << 80, u128::MAX, 0, 0, DIVISION)]
+            .into_iter()
+            .map(|(before, after, divisor, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(before), Arg::U128(after), Arg::U128(divisor), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "ratio", 0, 1, true);
+    assert_calls(&compile_case(&case, true, CompilerDiagnostics::default()), "payload", 0);
+}
+
+#[test]
+fn reference_locals_and_scalar_dereferences_erase_their_calls() {
+    let local = Case {
+        name: "borrowed_local",
+        declarations: "private struct Value { payload: u64, }",
+        parameters: "witness value: u64, witness expected: u64",
+        helper: "private fn read(record: &Value) -> u64 { record.payload }",
+        inline: "let data = new Value { payload: value, }; let reference = &data; require reference.payload == expected;",
+        abstraction: "let data = new Value { payload: value, }; let reference = &data; require read(reference) == expected;",
+        inputs: scalar_inputs(),
+    };
+    check_pair(&local, "read", 0, 1, true);
+
+    let scalar = Case {
+        name: "borrowed_scalar_deref",
+        declarations: "",
+        parameters: "witness value: u64, witness expected: u64",
+        helper: "private fn read(value: &u64) -> u64 { *value }",
+        inline: "require value == expected;",
+        abstraction: "require read(&value) == expected;",
+        inputs: scalar_inputs(),
+    };
+    check_pair(&scalar, "read", 0, 1, true);
+
+    let mutable = Case {
+        name: "borrowed_mutable_owner",
+        declarations: "private struct Value { payload: u64, }",
+        parameters: "witness value: u64, witness changed: u64",
+        helper: "private fn read(record: &Value, marker: u64) -> u64 { let _ = marker; return record.payload; }",
+        inline: "let mut data = new Value { payload: value, }; let saved = data.payload;
+                 data.payload = changed; require saved == value; require data.payload == changed;",
+        abstraction: "let mut data = new Value { payload: value, }; let saved = read(&data, 0);
+                      data.payload = changed; require saved == value; require data.payload == changed;",
+        inputs: vec![Input { arguments: vec![Arg::U64(17), Arg::U64(65)], exit_code: 0 }],
+    };
+    check_pair(&mutable, "read", 0, 1, true);
 }
 
 #[test]

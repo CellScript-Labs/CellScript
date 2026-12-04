@@ -15,9 +15,6 @@ pub(super) struct InlineControlFlow {
 impl InlineControlFlow {
     pub(super) fn plan(function: &IrFunction, records: &HashSet<&str>, result: &IrType) -> Option<(Self, usize)> {
         let body = &function.body;
-        if !body.borrow_regions.is_empty() || !body.trusted_external_calls.is_empty() || !body.zk_origins.is_empty() {
-            return None;
-        }
 
         let entry = body.blocks.first()?.id;
         let reachable = effective_reachable_blocks(body);
@@ -29,10 +26,11 @@ impl InlineControlFlow {
         let mut returns = 0;
         let mut reenters = false;
         let mut visit = |var: &IrVar| {
-            if !value_type(&var.ty, records) {
+            let parameter = parameters.iter().any(|param| param.binding.id == var.id);
+            if !value_type(&var.ty, records) && !(parameter && matches!(&var.ty, IrType::Ref(_))) {
                 return Err(());
             }
-            if !parameters.iter().any(|param| param.binding.id == var.id) {
+            if !parameter {
                 locals.entry(var.id).or_insert_with(|| var.clone());
             }
             Ok(())
@@ -43,6 +41,14 @@ impl InlineControlFlow {
                 return None;
             }
             for instruction in &block.instructions {
+                if !reference_uses_are_read_only(instruction) {
+                    return None;
+                }
+                if let IrInstruction::Call { func: IrCallTarget::Runtime(helper), args, .. } = instruction
+                    && !inline_runtime_call(*helper, args, records)
+                {
+                    return None;
+                }
                 let dest = value_destination(instruction)?;
                 if let IrInstruction::Move { src: IrOperand::Var(source), .. } = instruction
                     && checked_cast_maximum(&source.ty, &dest.ty).is_some()
@@ -96,11 +102,12 @@ fn value_destination(instruction: &IrInstruction) -> Option<&IrVar> {
         IrInstruction::LoadConst { dest, .. }
         | IrInstruction::Move { dest, .. }
         | IrInstruction::Binary { dest, .. }
-        | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, .. }
+        | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not | UnaryOp::Deref, .. }
         | IrInstruction::FieldAccess { dest, .. }
         | IrInstruction::Tuple { dest, .. }
         | IrInstruction::EnumConstruct { dest, .. }
         | IrInstruction::EnumTag { dest, .. }
+        | IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Runtime(_), .. }
         | IrInstruction::EnumPayload { dest, .. } => Some(dest),
         IrInstruction::Index { dest, arr, .. } if matches!(arr.ty(), IrType::Array(_, _)) => Some(dest),
         _ => None,
@@ -189,7 +196,14 @@ fn remap(instruction: &IrInstruction, locals: &HashMap<usize, IrVar>, bind: &imp
         IrInstruction::LoadConst { value, .. } => IrInstruction::LoadConst { dest, value: value.clone() },
         IrInstruction::Move { src, .. } => IrInstruction::Move { dest, src: bind(src) },
         IrInstruction::Binary { op, left, right, .. } => IrInstruction::Binary { dest, op: *op, left: bind(left), right: bind(right) },
-        IrInstruction::Unary { op, operand, .. } => IrInstruction::Unary { dest, op: *op, operand: bind(operand) },
+        IrInstruction::Unary { op, operand, .. } => {
+            let operand = bind(operand);
+            if *op == UnaryOp::Deref && operand.ty() == dest.ty {
+                IrInstruction::Move { dest, src: operand }
+            } else {
+                IrInstruction::Unary { dest, op: *op, operand }
+            }
+        }
         IrInstruction::FieldAccess { obj, field, .. } => IrInstruction::FieldAccess { dest, obj: bind(obj), field: field.clone() },
         IrInstruction::Index { arr, idx, .. } => IrInstruction::Index { dest, arr: bind(arr), idx: bind(idx) },
         IrInstruction::Tuple { fields, .. } => IrInstruction::Tuple { dest, fields: fields.iter().map(bind).collect() },
@@ -209,6 +223,9 @@ fn remap(instruction: &IrInstruction, locals: &HashMap<usize, IrVar>, bind: &imp
             variant: variant.clone(),
             field_index: *field_index,
         },
+        IrInstruction::Call { func, args, .. } => {
+            IrInstruction::Call { dest: Some(dest), func: func.clone(), args: args.iter().map(bind).collect() }
+        }
         _ => unreachable!("checked by value_destination"),
     }
 }

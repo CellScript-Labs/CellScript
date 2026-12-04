@@ -32,11 +32,16 @@ Inlined mutable scalar parameters receive their own storage, and a value
 returned by an inlined function survives subsequent assignments. Evaluation
 still reports a trap in an argument whose value the helper discards.
 
-The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Borrowed
-parameters, mutable aggregate arguments, observable transaction operations,
-and function bodies beyond the supported operations or expansion budget can
-retain runtime call boundaries. The native artifact cache uses generation
-v240 with this lowering.
+The compiler can project a read-only borrow directly from a fixed value whose
+storage stays stable through argument evaluation. By-value fixed records
+preserve their snapshot when the caller changes the original after the call.
+Wrappers around supported read-only runtime operations can be erased while
+retaining the operations, their inferred effects, and their failure behavior.
+
+The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
+remain for mutable references, runtime operations outside the admitted effect
+and type contracts, or bodies beyond the expansion budget. The native artifact
+cache uses generation v241 with this lowering.
 
 ### CKB-VM measurements
 
@@ -75,6 +80,14 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Loop with local accumulation | 1,304 | 3,958, 4,066, and 4,012 |
 | Mutable `u128` value parameter | 3,892 | 6,075 |
 | Generic and arithmetic helpers across linked packages | 3,924 | 6,032 |
+| Borrowed record with checked wide division | 3,160 | 10,360 |
+| Conditional witness read | 1,328 | 3,661 and 4,234 |
+| Fixed record passed by value from a mutable local | 1,668 | 5,091 |
+
+Compared with `772ef5dea`, a read-only record borrow drops from 1,380 bytes and
+3,997 cycles to 1,168 bytes and 3,859 cycles. A witness-count wrapper drops
+from 1,356 bytes and 4,890 cycles to 1,280 bytes and 4,838 cycles. Both now match
+their hand-written equivalents.
 
 The baseline is `a655859e7`. Both builds use the locked dependencies, Rust
 1.97.1, `ckb-testtool` 1.1.1 and `ckb-vm` 0.24.14. Run the two checkouts with
@@ -101,7 +114,8 @@ ELFs executed in CKB-VM.
 | --- | --- |
 | Checked `u128` operations | Addition, subtraction, multiplication, division and remainder are compared with Rust checked arithmetic and hand-written CellScript. Inputs reach both limbs and test overflow, underflow, division by zero, wrong expected values and discarded results. |
 | Value capture and control flow | The suite exercises reassignment between arguments, left operand capture, short-circuiting, both outcomes of a checked branch, zero and multiple loop iterations, and mutable scalar parameters. |
-| Inline admission and fallback | Checked lowering records verify call erasure for local, exported, and imported value functions, including resolved generic specializations and repeated calls. Borrowed and mutable aggregate arguments and context reads exercise the retained call path. |
+| Inline admission | Checked lowering records verify call erasure for local, exported, and imported functions, including generic specializations, read-only borrowed projections, and value snapshots of mutable records. |
+| Transaction context | Witness count and conditional witness size retain their runtime reads. The tests compare effect facts, exported interface hashes, successful cycles, assertion failures, and out-of-range syscall failures. |
 | Entry selection and pass controls | A Lock script executes with both the standard strategy and inlining disabled. The arithmetic and call-boundary cases also exercise dead-code elimination disabled and all optional passes disabled. |
 
 ```bash

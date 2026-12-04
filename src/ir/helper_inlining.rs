@@ -1,6 +1,8 @@
 //! Replay small checked value programs after their operands are evaluated.
 
 use super::*;
+use cellscript_artifact_checker::effect_facts::runtime::RuntimeEffectContract;
+use cellscript_artifact_checker::runtime_contract::{RuntimeAvailability, RuntimeReturnAbi};
 
 mod control_flow;
 use control_flow::InlineControlFlow;
@@ -10,6 +12,20 @@ const MAX_INLINE_STEPS: usize = 16;
 
 #[derive(Clone, Default)]
 pub(super) struct InlineHelpers(HashMap<String, InlineHelper>);
+
+pub(super) enum InlineArgument {
+    Value(IrOperand),
+    Borrow(IrVar),
+}
+
+impl InlineArgument {
+    fn ty(&self) -> IrType {
+        match self {
+            Self::Value(operand) => operand.ty(),
+            Self::Borrow(owner) => IrType::Ref(Box::new(owner.ty.clone())),
+        }
+    }
+}
 
 #[derive(Clone)]
 struct InlineHelper {
@@ -54,6 +70,7 @@ enum InlineOperation {
     Move(InlineOperand),
     Binary { op: BinaryOp, left: InlineOperand, right: InlineOperand },
     Unary { op: UnaryOp, operand: InlineOperand },
+    Deref(InlineOperand),
     Field { object: InlineOperand, field: String },
     Index { array: InlineOperand, index: InlineOperand },
     Tuple(Vec<InlineOperand>),
@@ -61,6 +78,7 @@ enum InlineOperation {
     EnumTag { owner: String, operand: InlineOperand },
     EnumPayload { owner: String, operand: InlineOperand, variant: String, field_index: usize },
     Call { target: String, arguments: Vec<InlineOperand> },
+    RuntimeCall { helper: RuntimeHelper, arguments: Vec<InlineOperand> },
 }
 
 impl InlineHelpers {
@@ -126,14 +144,17 @@ impl InlineHelpers {
     fn plan(&self, function: &IrFunction, records: &HashSet<&str>) -> Option<InlineHelper> {
         let result = function.return_type.as_ref()?.clone();
         if !function.body.enforced_claims.is_empty()
-            || function.effects != EffectFacts::empty()
+            || !function.effects.allows_observation()
+            || !function.body.borrow_regions.is_empty()
+            || !function.body.trusted_external_calls.is_empty()
+            || !function.body.zk_origins.is_empty()
             || !value_type(&result, records)
             || function.params.iter().any(|param| {
                 (param.is_mut && !scalar(&param.ty))
                     || param.is_ref
                     || param.is_read_ref
                     || param.source != ParamSource::Default
-                    || !value_type(&param.ty, records)
+                    || !value_type(&param.ty, records) && !matches!(&param.ty, IrType::Ref(inner) if value_type(inner, records))
             })
         {
             return None;
@@ -159,6 +180,9 @@ impl InlineHelpers {
         let mut steps = Vec::new();
         let mut expanded_steps = 0;
         for instruction in &block.instructions {
+            if !reference_uses_are_read_only(instruction) {
+                return None;
+            }
             let read = |operand: &IrOperand| match operand {
                 IrOperand::Var(var) => values.get(&var.id).cloned(),
                 IrOperand::Const(value) => Some(InlineOperand::Const(value.clone())),
@@ -172,6 +196,7 @@ impl InlineHelpers {
                 IrInstruction::Unary { dest, op: op @ (UnaryOp::Neg | UnaryOp::Not), operand } => {
                     (dest, InlineOperation::Unary { op: *op, operand: read(operand)? })
                 }
+                IrInstruction::Unary { dest, op: UnaryOp::Deref, operand } => (dest, InlineOperation::Deref(read(operand)?)),
                 IrInstruction::FieldAccess { dest, obj, field } => {
                     (dest, InlineOperation::Field { object: read(obj)?, field: field.clone() })
                 }
@@ -217,6 +242,11 @@ impl InlineHelpers {
                             arguments: args.iter().map(read).collect::<Option<Vec<_>>>()?,
                         },
                     )
+                }
+                IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Runtime(helper), args }
+                    if inline_runtime_call(*helper, args, records) =>
+                {
+                    (dest, InlineOperation::RuntimeCall { helper: *helper, arguments: args.iter().map(read).collect::<Option<_>>()? })
                 }
                 _ => return None,
             };
@@ -310,6 +340,31 @@ fn scalar(ty: &IrType) -> bool {
     matches!(ty, IrType::U8 | IrType::U16 | IrType::U32 | IrType::I32 | IrType::U64 | IrType::U128 | IrType::Bool)
 }
 
+// Reference parameters can be substituted with their immutable owner only
+// when the typed program observes the value. A resolved call checks the same
+// rule transitively through its admitted callee plan.
+fn reference_uses_are_read_only(instruction: &IrInstruction) -> bool {
+    matches!(
+        instruction,
+        IrInstruction::FieldAccess { .. }
+            | IrInstruction::Unary { op: UnaryOp::Deref, .. }
+            | IrInstruction::Call { func: IrCallTarget::Function(_), .. }
+    ) || visit_instruction_variables(instruction, |var| match var.ty {
+        IrType::Ref(_) | IrType::MutRef(_) => Err(()),
+        _ => Ok(()),
+    })
+    .is_ok()
+}
+
+// Keep the actual runtime invocation and its failure ABI. This only removes
+// the ordinary helper frame around an operation with a closed value result.
+fn inline_runtime_call(helper: RuntimeHelper, args: &[IrOperand], records: &HashSet<&str>) -> bool {
+    helper.availability() == RuntimeAvailability::Implemented
+        && !matches!(helper.return_abi(), RuntimeReturnAbi::NoReturn | RuntimeReturnAbi::Void)
+        && matches!(helper.fact_contract(), RuntimeEffectContract::Available(template) if template.processes.is_empty())
+        && args.iter().all(|operand| value_type(&operand.ty(), records))
+}
+
 fn value_type(ty: &IrType, records: &HashSet<&str>) -> bool {
     match ty {
         IrType::Unit | IrType::Address | IrType::Hash => true,
@@ -321,26 +376,77 @@ fn value_type(ty: &IrType, records: &HashSet<&str>) -> bool {
 }
 
 impl IrGenerator<'_> {
+    pub(super) fn inline_borrowed_argument(
+        &self,
+        function: &str,
+        index: usize,
+        argument: &Expr,
+        vars: &HashMap<String, IrVar>,
+        later_arguments_can_write: impl FnOnce() -> bool,
+    ) -> Option<InlineArgument> {
+        let plan = self.inline_helpers.0.get(function)?;
+        let IrType::Ref(inner) = plan.parameters.get(index)? else { return None };
+        let Expr::Unary(unary) = argument else { return None };
+        let (UnaryOp::Ref, Expr::Identifier(name)) = (unary.op, unary.expr.as_ref()) else { return None };
+        let owner = vars.get(name)?;
+        if owner.ty != **inner {
+            return None;
+        }
+        // An immutable owner remains stable during argument evaluation. For
+        // a mutable owner, preserve the reference evaluation point unless
+        // the remaining arguments cannot write and replay returns a scalar.
+        if self.mutable_local_ids.contains(&owner.id) && (!scalar(&plan.result) || later_arguments_can_write()) {
+            return None;
+        }
+        Some(InlineArgument::Borrow(owner.clone()))
+    }
+
+    pub(super) fn materialize_call_arguments(&mut self, args: Vec<InlineArgument>, block: &mut IrBlock) -> Vec<IrOperand> {
+        args.into_iter()
+            .map(|arg| match arg {
+                InlineArgument::Value(operand) => operand,
+                InlineArgument::Borrow(owner) => {
+                    let dest = self.new_var("argument_reference", IrType::Ref(Box::new(owner.ty.clone())));
+                    block.instructions.push(IrInstruction::Unary {
+                        dest: dest.clone(),
+                        op: UnaryOp::Ref,
+                        operand: IrOperand::Var(owner),
+                    });
+                    IrOperand::Var(dest)
+                }
+            })
+            .collect()
+    }
+
     pub(super) fn inline_helper_call(
         &mut self,
         function: &str,
         result: &IrType,
-        args: &[IrOperand],
+        args: &[InlineArgument],
         active: BlockId,
         blocks: &mut Vec<IrBlock>,
     ) -> Option<LoweredExpr> {
         let helper = self.inline_helpers.0.get(function)?.clone();
         if &helper.result != result
             || helper.parameters.len() != args.len()
-            || helper.parameters.iter().zip(args).any(|(ty, operand)| *ty != self.operand_type(operand))
-            || args
-                .iter()
-                .any(|operand| matches!(operand, IrOperand::Var(var) if self.mutable_local_ids.contains(&var.id) && !scalar(&var.ty)))
+            || helper.parameters.iter().zip(args).any(|(ty, argument)| *ty != argument.ty())
+            || !scalar(result)
+                && args
+                    .iter()
+                    .any(|argument| matches!(argument, InlineArgument::Value(operand) if matches!(operand.ty(), IrType::Ref(_))))
         {
             return None;
         }
-        let (operand, active) = self.replay_inline_helper(&helper, args, active, blocks);
-        // An alias of a mutable scalar is a value result of the call.
+        let operands = args
+            .iter()
+            .map(|argument| match argument {
+                InlineArgument::Value(operand) => operand.clone(),
+                InlineArgument::Borrow(owner) => IrOperand::Var(owner.clone()),
+            })
+            .collect::<Vec<_>>();
+        let (operand, active) = self.replay_inline_helper(&helper, &operands, active, blocks);
+        // The ordinary calling convention returns an owned value. Preserve
+        // it if replay forwards a local the caller can change later.
         let operand = if matches!(&operand, IrOperand::Var(var) if self.mutable_local_ids.contains(&var.id)) {
             IrOperand::Var(self.materialize_owned_operand("inline_result", operand, self.block_mut(blocks, active)))
         } else {
@@ -385,9 +491,19 @@ impl IrGenerator<'_> {
                     active = continuation;
                     result
                 }
+                InlineOperation::RuntimeCall { helper, arguments } => {
+                    let dest = self.new_var("inline_runtime_value", step.ty.clone());
+                    self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
+                        dest: Some(dest.clone()),
+                        func: IrCallTarget::Runtime(*helper),
+                        args: arguments.iter().map(bind).collect(),
+                    });
+                    IrOperand::Var(dest)
+                }
                 InlineOperation::Field { object, field } => {
                     let object = bind(object);
                     if let IrOperand::Var(base) = &object
+                        && !self.is_mutable_value_aggregate(base)
                         && let Some(projected) = self.aggregate_fields.get(&base.id).and_then(|fields| fields.get(field))
                         && projected.ty == step.ty
                         && self.aggregate_field_read_dominates(projected.id)
@@ -422,9 +538,24 @@ impl IrGenerator<'_> {
                     });
                     IrOperand::Var(dest)
                 }
+                InlineOperation::Deref(operand) => {
+                    let operand = bind(operand);
+                    if operand.ty() == step.ty {
+                        operand
+                    } else {
+                        let dest = self.new_var("inline_deref", step.ty.clone());
+                        self.block_mut(blocks, active).instructions.push(IrInstruction::Unary {
+                            dest: dest.clone(),
+                            op: UnaryOp::Deref,
+                            operand,
+                        });
+                        IrOperand::Var(dest)
+                    }
+                }
                 InlineOperation::Index { array, index } => {
                     let (arr, idx) = (bind(array), bind(index));
                     if let IrOperand::Var(base) = &arr
+                        && !self.is_mutable_value_aggregate(base)
                         && let Some(index) = const_usize_operand(&idx)
                         && let Some(value) = self.aggregate_elements.get(&base.id).and_then(|elements| elements.get(index))
                         && self.aggregate_field_read_dominates(value.id)
@@ -481,8 +612,8 @@ impl IrGenerator<'_> {
 
     fn remember_inline_aggregate(&mut self, aggregate: &IrVar, fields: &[IrOperand]) {
         let variables = fields.iter().map(|field| match field {
-            IrOperand::Var(var) => Some(var.clone()),
-            IrOperand::Const(_) => None,
+            IrOperand::Var(var) if !self.mutable_local_ids.contains(&var.id) => Some(var.clone()),
+            _ => None,
         });
         match &aggregate.ty {
             IrType::Array(_, _) => {
