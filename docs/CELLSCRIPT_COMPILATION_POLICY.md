@@ -102,8 +102,11 @@ initializers can share a slot when they use the same fallback value.
 Initializers that can run together keep distinct slots. A conditional product
 can also retain a collection initializer. Its operations keep their original
 blocks and owner slots, and any complete lexical loan keeps both of its
-positions within the retained prefix. Both matches reuse the captured scalar
-result.
+positions within the retained prefix. Branches that prepare the same
+constructor can converge before construction. Each such region has one
+entry, and its paths reach that constructor or a retained terminal failure.
+The producer keeps the original branches and operations. Match replay uses
+the selected constructor and captured scalar result.
 A later choice may keep an ordinary call that takes fixed
 values by value or through shared
 references. The call still runs once on the selected path, and a wide return
@@ -427,6 +430,16 @@ bytes. The bypass takes 7,205 cycles and the borrowed read takes 13,815,
 compared with 7,224 and 13,873 for the hand-written version. Regressions
 preserve the loan and check both that division failure precedes an invalid
 collection index and that bypassing the initializer skips both operations.
+
+When the loan contains a branch that selects one of two reads before
+converging at the constructor, fusion still erases all six enum constructors
+and retains both loan endpoints. It uses 8,176 `.text` bytes, down from
+17,296. Hand-written code uses 8,256 bytes. The branch with the largest
+previous overhead takes 13,708 cycles, down from 26,483. The corresponding
+hand-written branch takes 13,745 cycles. Adding a checked narrowing conversion
+to the borrowed index preserves its terminal error path. All six constructors
+still disappear. The narrowing and read take 13,975 cycles on the selected
+success path, compared with 14,033 in the hand-written version.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar

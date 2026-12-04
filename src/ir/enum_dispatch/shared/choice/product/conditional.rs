@@ -26,6 +26,7 @@ struct Trace<'a, 'b> {
     discarded: &'b mut Discarded,
     blocks: HashSet<BlockId>,
     initializers: HashMap<BlockId, Vec<IrInstruction>>,
+    preparation: HashSet<BlockId>,
 }
 
 pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
@@ -37,7 +38,15 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
     matches: ChoiceMatches<'a>,
 ) -> Option<Rewrite> {
     let ChoiceMatches { heads, group, aliases, mut discarded } = matches;
-    let mut trace = Trace { analysis, layouts, ids, discarded: &mut discarded, blocks: HashSet::new(), initializers: HashMap::new() };
+    let mut trace = Trace {
+        analysis,
+        layouts,
+        ids,
+        discarded: &mut discarded,
+        blocks: HashSet::new(),
+        initializers: HashMap::new(),
+        preparation: HashSet::new(),
+    };
     let Choice { entry, alternatives } = trace.choice(root.block, root.value, false)?;
     let blocks = trace.blocks;
     let mut evaluation = Evaluation::new(trace.initializers, analysis, sites)?;
@@ -52,7 +61,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         snapshots: HashMap::new(),
         dominated: HashMap::new(),
     };
-    evaluation.prepare(&alternatives, &mut captures, &mut producer.instructions, ids)?;
+    evaluation.prepare(&alternatives, &trace.preparation, &mut captures, &mut producer.instructions, ids)?;
     let mut captures = Captures::new(captures, &blocks);
     let mut conditions = Vec::new();
     let mut selectors = HashMap::new();
@@ -238,6 +247,10 @@ impl<'a> Trace<'a, '_> {
         if !nested && !has_inputs {
             return None;
         }
+        let entries = self.preparation_entries(leaves.iter().map(|leaf| leaf.0), join)?;
+        for leaf in &mut leaves {
+            leaf.0 = entries[&leaf.0];
+        }
         let tree = Tree::find(self.analysis, leaves.iter().map(|leaf| leaf.0), join, true)?;
         for branch in tree.branches() {
             if !self.add(branch.id) {
@@ -283,7 +296,71 @@ impl<'a> Trace<'a, '_> {
         Some(Choice { entry: tree.entry, alternatives })
     }
 
+    fn preparation_entries(&mut self, leaves: impl Iterator<Item = BlockId>, join: BlockId) -> Option<HashMap<BlockId, BlockId>> {
+        let mut pending = leaves.collect::<Vec<_>>();
+        let mut labels = pending.iter().map(|&leaf| (leaf, leaf)).collect::<HashMap<_, _>>();
+        if labels.len() != pending.len() {
+            return None;
+        }
+        let mut new_blocks = Vec::new();
+        while let Some(child) = pending.pop() {
+            let label = labels[&child];
+            for &id in self.analysis.predecessors(child) {
+                if id == join || labels.contains_key(&id) || self.blocks.contains(&id) {
+                    continue;
+                }
+                let block = self.analysis.blocks.get(&id)?;
+                if block.runtime_error.is_some()
+                    || self.analysis.protected.contains(&id)
+                    || targets(&block.terminator)
+                        .into_iter()
+                        .flatten()
+                        .any(|next| labels.get(&next) != Some(&label) && !standalone_failure(self.analysis, next))
+                {
+                    continue;
+                }
+                if self.blocks.len() + new_blocks.len() >= products::MAX_DUPLICATED_STEPS {
+                    return None;
+                }
+                // Every successor either leads to the same constructor or
+                // terminates in a retained failure. The branch still runs
+                // in the original evaluation graph.
+                labels.insert(id, label);
+                new_blocks.push(id);
+                pending.push(id);
+            }
+        }
+        let mut entries = HashMap::new();
+        for (&id, &label) in &labels {
+            let predecessors = self.analysis.predecessors(id);
+            if (predecessors.is_empty() || predecessors.iter().any(|parent| labels.get(parent) != Some(&label)))
+                && entries.insert(label, id).is_some()
+            {
+                return None;
+            }
+        }
+        if labels.values().any(|label| !entries.contains_key(label)) {
+            return None;
+        }
+        for id in new_blocks {
+            self.add(id).then_some(())?;
+            self.preparation.insert(id);
+            let instructions = &self.analysis.blocks[&id].instructions;
+            if !instructions.is_empty() {
+                self.initializers.insert(id, instructions.clone());
+            }
+        }
+        Some(entries)
+    }
+
     fn add(&mut self, block: BlockId) -> bool {
         self.blocks.len() < products::MAX_DUPLICATED_STEPS && self.blocks.insert(block)
     }
+}
+
+fn standalone_failure(analysis: &Analysis<'_>, id: BlockId) -> bool {
+    !analysis.anchors_metadata(id)
+        && analysis.blocks.get(&id).is_some_and(|block| {
+            block.runtime_error.is_some() && block.instructions.is_empty() && matches!(block.terminator, IrTerminator::Return(_))
+        })
 }

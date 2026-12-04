@@ -82,6 +82,7 @@ impl Evaluation {
     pub(super) fn prepare(
         &mut self,
         alternatives: &[Alternative<'_>],
+        preparation: &HashSet<BlockId>,
         entry: &mut EntryCaptures<'_, '_>,
         prefix: &mut Vec<IrInstruction>,
         ids: &mut FreshIds,
@@ -106,10 +107,10 @@ impl Evaluation {
 
         let mut order = self.blocks.keys().copied().collect::<Vec<_>>();
         order.sort_by_key(|id| entry.analysis.layout_order[id]);
+        let mut entry_operands = HashMap::<usize, IrOperand>::new();
         for block in order {
             let instructions = self.blocks.get_mut(&block)?;
             let mut transport = Vec::new();
-            let mut entry_operands = HashMap::<usize, IrOperand>::new();
             for instruction in instructions.iter() {
                 let Some((source, preferred)) = scalar_result(instruction) else { continue };
                 let candidate = preferred
@@ -129,7 +130,10 @@ impl Evaluation {
                 {
                     entry_operands.insert(source.id, value.clone());
                 }
-                if !payloads.contains(&source.id) {
+                // Internal preparation paths need not execute together.
+                // A result read at the constructor can still be captured
+                // there, after all the original paths have finished.
+                if preparation.contains(&block) || !payloads.contains(&source.id) {
                     continue;
                 }
                 // A chain of initializers may start from a stable input.
@@ -273,8 +277,10 @@ impl Producer<'_, '_> {
         if let Some(&target) = self.destinations.get(&id) {
             return Some(target);
         }
+        if !self.traced.contains(&id) {
+            return standalone_failure(self.analysis, id).then_some(id);
+        }
         self.remaining = self.remaining.checked_sub(1)?;
-        self.traced.contains(&id).then_some(())?;
         let block = self.analysis.blocks.get(&id)?;
         let terminator = match &block.terminator {
             IrTerminator::Jump(target) => IrTerminator::Jump(self.target(*target)?),

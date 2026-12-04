@@ -3124,12 +3124,39 @@ fn constructor_dispatch_captures_mutable_selectors_at_each_decision() {
 fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matches() {
     use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
 
-    for (name, adjustment, borrows) in [
-        ("conditional_owned_collection", "let adjustment = temp.values[index];", 0),
+    for (name, adjustment, borrows, branching, narrowing) in [
+        ("conditional_owned_collection", "let adjustment = temp.values[index];", 0, false, false),
         (
             "conditional_borrowed_collection",
             "let mut adjustment = 0 as u64; borrow temp as view { adjustment = view.values[index]; }",
             1,
+            false,
+            false,
+        ),
+        (
+            "conditional_collection_with_branch_in_loan",
+            "let mut adjustment = 0 as u64;
+             borrow temp as view {
+                 if use_offset { adjustment = view.values[index]; } else { adjustment = view.values[0]; }
+             }",
+            1,
+            true,
+            false,
+        ),
+        (
+            "conditional_collection_with_failing_preparation_edge",
+            "let mut adjustment = 0 as u64;
+             borrow temp as view {
+                 if use_offset {
+                     let narrow = index as u8;
+                     adjustment = view.values[narrow as u64];
+                 } else {
+                     adjustment = view.values[0];
+                 }
+             }",
+            1,
+            true,
+            true,
         ),
     ] {
         let initializer = format!(
@@ -3191,7 +3218,20 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                 (true, true, false, 2, 0, 0, 0),
                 (true, true, true, 0, 1, 0, DIVISION),
                 (true, true, true, 2, 1, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
-                (true, true, false, 2, 1, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+                (
+                    true,
+                    true,
+                    true,
+                    2,
+                    256,
+                    0,
+                    if narrowing {
+                        CellScriptRuntimeError::NumericOrDiscriminantInvalid as i64
+                    } else {
+                        CellScriptRuntimeError::CollectionBoundsInvalid as i64
+                    },
+                ),
+                (true, true, false, 2, 1, 0, if branching { 0 } else { CellScriptRuntimeError::CollectionBoundsInvalid as i64 }),
                 (true, true, true, 2, 0, 13, ASSERTION),
             ]
             .into_iter()
@@ -3231,7 +3271,12 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                     }
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(operations, [Operation::New, Operation::Push, Operation::Get, Operation::Drop]);
+            let mut expected = vec![Operation::New, Operation::Push, Operation::Get];
+            if branching {
+                expected.push(Operation::Get);
+            }
+            expected.push(Operation::Drop);
+            assert_eq!(operations, expected);
         }
 
         let original = observe(&original, &case.inputs, "materialized conditional collection");
