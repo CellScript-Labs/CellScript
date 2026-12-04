@@ -867,6 +867,54 @@ fn u128_bitwise_add_and_shift_on_dynamic_schema_fields_execute_in_ckb_vm() {
 }
 
 #[test]
+fn u128_witness_word_loads_use_only_the_checked_extent() {
+    use cellscript::{compile_with_executable_surface_policy, CompileOptions, ExecutableSurfacePolicy};
+
+    let value = 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210u128;
+    let mask = 0xf135_6487_adcb_10fe_8000_0002_0000_0001u128;
+    let expected = value ^ mask;
+    for prefix in 1..8 {
+        let minimum_suffix = 8 - prefix;
+        for suffix in [minimum_suffix - 1, minimum_suffix] {
+            let params = (0..prefix)
+                .map(|i| format!("witness prefix{i}: u8"))
+                .chain(std::iter::once("witness value: u128".to_owned()))
+                .chain((0..suffix).map(|i| format!("witness suffix{i}: u8")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let source = format!(
+                "module witness_u128_extent; action verify({params}) {{ let actual = value ^ {mask}; require actual == {expected}; }}"
+            );
+            let asm = compile_with_executable_surface_policy(
+                &source,
+                CompileOptions { target: Some("riscv64-asm".into()), ..Default::default() },
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap();
+            let assembly = std::str::from_utf8(&asm.artifact_bytes).unwrap();
+            let third_word = format!("ld t6, {}(t4)", 16 - prefix);
+            assert_eq!(assembly.contains(&third_word), suffix == minimum_suffix, "prefix {prefix}, suffix {suffix}");
+
+            let elf = compile_cellscript_source_to_elf(&source, "verify", None);
+            let execute = |data: Vec<u8>| {
+                let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+                fixture.witnesses = vec![canonical_multisig_v2_witness(Bytes::from(data)).as_bytes()];
+                execute_cellscript_script(&elf, &fixture).exit_code
+            };
+            for surrounding in [0x39, 0xe6] {
+                let mut payload = b"CSARGv1\0".to_vec();
+                payload.extend(std::iter::repeat_n(surrounding, prefix));
+                payload.extend(value.to_le_bytes());
+                payload.extend(std::iter::repeat_n(!surrounding, suffix));
+                assert_eq!(execute(payload.clone()), 0, "prefix {prefix}, suffix {suffix}, surrounding {surrounding}");
+                payload.pop();
+                assert_eq!(execute(payload), 25, "truncated payload with prefix {prefix} and suffix {suffix}");
+            }
+        }
+    }
+}
+
+#[test]
 fn scalar_shift_width_and_i32_signedness_execute_in_ckb_vm() {
     let elf = compile_cellscript_source_to_elf(SCALAR_SHIFT_ENTRY, "verify", None);
     let result = execute_scalar_shift(&elf, 0xf000_000f, -16, 4, 0x0000_00f0, 0x0f00_0000, -1);

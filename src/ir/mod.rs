@@ -56,7 +56,7 @@ mod type_text;
 mod type_visit;
 pub(crate) use type_visit::visit_instruction_variables;
 mod u128_storage;
-pub(crate) use u128_storage::{exclude_written_u128_locals, owned_u128_locals, readonly_witness_u128};
+pub(crate) use u128_storage::{owned_u128_locals, readonly_witness_u128, visit_written_u128_locals};
 mod validate;
 pub use generic_contract::{IrGenericContract, IrGenericDeclaration, IrGenericKind, IrGenericParameter, IrGenericValueParameter};
 pub use nested::NestedViewType;

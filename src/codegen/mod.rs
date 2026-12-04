@@ -813,8 +813,8 @@ pub struct CodeGenerator {
     u128_value_offsets: HashMap<usize, usize>,
     /// Locals whose definitions all write their own wide value buffer.
     owned_u128_locals: HashSet<usize>,
-    /// Validated aligned u128 parameters supplied by the generated entry codecs.
-    aligned_witness_u128_params: HashMap<String, HashSet<usize>>,
+    /// Byte displacement from the first of the validated aligned witness words.
+    witness_u128_displacements: HashMap<String, HashMap<usize, usize>>,
     share_u128_division: bool,
     /// Deduplicated immutable byte constants emitted into .rodata.
     const_data_labels: HashMap<Vec<u8>, String>,
@@ -1036,7 +1036,7 @@ impl CodeGenerator {
             prelude_fixed_byte_constants: HashMap::new(),
             u128_value_offsets: HashMap::new(),
             owned_u128_locals: HashSet::new(),
-            aligned_witness_u128_params: HashMap::new(),
+            witness_u128_displacements: HashMap::new(),
             share_u128_division: false,
             const_data_labels: HashMap::new(),
             const_data_entries: Vec::new(),
@@ -1281,7 +1281,7 @@ impl CodeGenerator {
                     .map_err(|error| with_codegen_code(error, crate::error::DiagnosticCode::E2101))?;
             }
         }
-        self.aligned_witness_u128_params.retain(|target, _| !ordinary_callees.contains(target.as_str()));
+        self.witness_u128_displacements.retain(|target, _| !ordinary_callees.contains(target.as_str()));
 
         for item in &ir.items {
             if let IrItem::Action(action) = item {

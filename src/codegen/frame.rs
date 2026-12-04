@@ -258,9 +258,12 @@ impl CodeGenerator {
 
     pub(super) fn prepare_function_layout(&mut self, body: &IrBody, params: &[IrParam]) -> Result<()> {
         if let Some(name) = &self.current_function
-            && let Some(aligned) = self.aligned_witness_u128_params.get_mut(name)
+            && let Some(displacements) = self.witness_u128_displacements.get_mut(name)
+            && !displacements.is_empty()
         {
-            crate::ir::exclude_written_u128_locals(body, aligned);
+            crate::ir::visit_written_u128_locals(body, |id| {
+                displacements.remove(&id);
+            });
         }
         self.checked_scalar_values = super::scalar_values::covers_body(body, params);
         self.cell_bindings.clone_from(&body.cell_bindings);
@@ -1836,12 +1839,24 @@ impl CodeGenerator {
             self.emit_stack_load_with_avoid(high_reg, offset + 8, &[low_reg, "t0", "t1"]);
             return true;
         }
-        if let Some(var_id) = self.aligned_entry_witness_u128(&source) {
-            // The wrapper checked this exact extent before passing its
-            // pointer across the entry ABI. Keep other operands live.
+        if let Some((var_id, displacement)) = self.entry_witness_u128_words(&source) {
+            // The wrapper proved these aligned words readable. Keep the
+            // other operand live and reuse the base after the last load.
             self.emit_stack_load_with_avoid(base_reg, self.scalar_slot_offset(var_id), &[low_reg, high_reg, "t0", "t1"]);
-            self.emit_load(LoadOp::Double, low_reg, base_reg, 0);
-            self.emit_load(LoadOp::Double, high_reg, base_reg, 8);
+            let displacement = displacement as i64;
+            self.emit_load(LoadOp::Double, low_reg, base_reg, -displacement);
+            self.emit_load(LoadOp::Double, high_reg, base_reg, 8 - displacement);
+            if displacement != 0 {
+                self.emit_load(LoadOp::Double, scratch_reg, base_reg, 16 - displacement);
+                let low_bits = displacement * 8;
+                let high_bits = 64 - low_bits;
+                self.emit(format!("srli {low_reg}, {low_reg}, {low_bits}"));
+                self.emit(format!("slli {base_reg}, {high_reg}, {high_bits}"));
+                self.emit(format!("or {low_reg}, {low_reg}, {base_reg}"));
+                self.emit(format!("srli {high_reg}, {high_reg}, {low_bits}"));
+                self.emit(format!("slli {scratch_reg}, {scratch_reg}, {high_bits}"));
+                self.emit(format!("or {high_reg}, {high_reg}, {scratch_reg}"));
+            }
             return true;
         }
         if let ExpectedFixedByteSource::Const(bytes) = &source
@@ -1874,7 +1889,7 @@ impl CodeGenerator {
         self.expected_u128_source(operand).is_some_and(|source| {
             matches!(source, ExpectedFixedByteSource::Const(_))
                 || self.aligned_u128_slot(&source).is_some()
-                || self.aligned_entry_witness_u128(&source).is_some()
+                || self.entry_witness_u128_words(&source).is_some()
         })
     }
 
@@ -1915,14 +1930,15 @@ impl CodeGenerator {
         self.u128_value_offsets.get(var_id).copied().filter(|offset| offset.is_multiple_of(8))
     }
 
-    fn aligned_entry_witness_u128(&self, source: &ExpectedFixedByteSource) -> Option<usize> {
+    fn entry_witness_u128_words(&self, source: &ExpectedFixedByteSource) -> Option<(usize, usize)> {
         let (ExpectedFixedByteSource::ParamBytes { var_id, width: 16, .. }
         | ExpectedFixedByteSource::PointerBytes { var_id, width: 16 }) = source
         else {
             return None;
         };
         let name = self.current_function.as_ref()?;
-        self.aligned_witness_u128_params.get(name)?.contains(var_id).then_some(*var_id)
+        let displacement = self.witness_u128_displacements.get(name)?.get(var_id)?;
+        Some((*var_id, *displacement))
     }
 
     pub(super) fn operand_is_u128_like(&self, operand: &IrOperand) -> bool {

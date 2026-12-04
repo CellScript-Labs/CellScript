@@ -24,10 +24,16 @@ pub(crate) fn exclude_written_u128_locals(body: &IrBody, locals: &mut HashSet<us
     if locals.is_empty() {
         return;
     }
+    visit_written_u128_locals(body, |id| {
+        locals.remove(&id);
+    });
+}
+
+pub(crate) fn visit_written_u128_locals(body: &IrBody, mut visit: impl FnMut(usize)) {
     for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
         visit_instruction_variable_accesses(instruction, |var, written| {
             if written && var.ty == IrType::U128 {
-                locals.remove(&var.id);
+                visit(var.id);
             }
             Ok::<_, Infallible>(())
         })
