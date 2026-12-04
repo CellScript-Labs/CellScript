@@ -1251,7 +1251,7 @@ impl CodeGenerator {
         let unused_descriptors = if self.options.diagnostics.enabled(crate::OptimizationPass::Inlining)
             && self.options.diagnostics.enabled(crate::OptimizationPass::DeadCode)
         {
-            let records = crate::ir::scalar_record_fields(ir);
+            let records = crate::ir::fixed_record_fields(ir);
             if !records.is_empty() && crate::ir::scalar_only_module(ir) {
                 records
             } else {

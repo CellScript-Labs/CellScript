@@ -2,6 +2,7 @@
 
 use super::replay::ReplayProgress;
 use super::*;
+use crate::ir::aggregate_storage::{fixed_aggregate_value, literal_has_fixed_storage};
 use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
 use crate::ir::u128_storage::{materialized_u128_destination, readonly_witness_u128};
 use lexical_borrow::BorrowReplay;
@@ -26,7 +27,7 @@ pub(super) fn shared_scalar_limits<'a>(
     if !call_counts.values().any(|&calls| calls > 1) {
         return HashMap::new();
     }
-    let records = crate::ir::aggregate_storage::scalar_record_fields(module).into_keys().collect::<HashSet<_>>();
+    let records = crate::ir::fixed_record_fields(module).into_keys().collect::<HashSet<_>>();
     let mut candidates = HashMap::new();
     for &name in planning_order {
         if let Some(body) = compact_scalar_body(functions[name], &candidates, &records) {
@@ -164,7 +165,9 @@ fn unvalidated_inputs<'a>(
                     {
                         let input = (name.as_str(), index);
                         let evidence = match args.get(index) {
-                            Some(IrOperand::Const(IrConst::U128(_))) => Some(&[][..]),
+                            Some(IrOperand::Const(value)) if value.ty() == param.ty && literal_has_fixed_storage(value) => {
+                                Some(&[][..])
+                            }
                             Some(IrOperand::Var(var)) if var.ty == param.ty => proven.get(&var.id).map(Vec::as_slice),
                             _ => None,
                         };
@@ -218,12 +221,12 @@ fn fixed_record(ty: &IrType, records: &HashSet<&str>) -> bool {
 }
 
 fn needs_storage_proof(ty: &IrType, records: &HashSet<&str>) -> bool {
-    *ty == IrType::U128 || fixed_record(ty, records)
+    *ty == IrType::U128 || fixed_record(ty, records) || fixed_aggregate_value(ty)
 }
 
 fn materialized_destination<'a>(instruction: &'a IrInstruction, records: &HashSet<&str>) -> Option<&'a IrVar> {
     if let IrInstruction::Tuple { dest, .. } = instruction
-        && matches!(&dest.ty, IrType::Named(name) if records.contains(name.as_str()))
+        && (matches!(&dest.ty, IrType::Named(name) if records.contains(name.as_str())) || fixed_aggregate_value(&dest.ty))
     {
         return Some(dest);
     }
@@ -232,14 +235,27 @@ fn materialized_destination<'a>(instruction: &'a IrInstruction, records: &HashSe
 
 fn projected_storage<'a>(instruction: &'a IrInstruction, records: &HashSet<&str>) -> Option<(&'a IrVar, &'a IrOperand)> {
     match instruction {
-        IrInstruction::Move { dest, src } if fixed_record(&dest.ty, records) && dest.ty == src.ty() => Some((dest, src)),
+        IrInstruction::Move { dest, src }
+            if (fixed_record(&dest.ty, records) || fixed_aggregate_value(&dest.ty)) && dest.ty == src.ty() =>
+        {
+            Some((dest, src))
+        }
         IrInstruction::Unary { dest, op: UnaryOp::Ref, operand }
             if matches!(&dest.ty, IrType::Ref(inner) if **inner == operand.ty()) && fixed_record(&dest.ty, records) =>
         {
             Some((dest, operand))
         }
-        IrInstruction::FieldAccess { dest, obj, .. } if dest.ty == IrType::U128 && fixed_record(&obj.ty(), records) => {
+        IrInstruction::FieldAccess { dest, obj, .. }
+            if needs_storage_proof(&dest.ty, records) && (fixed_record(&obj.ty(), records) || fixed_aggregate_value(&obj.ty())) =>
+        {
             Some((dest, obj))
+        }
+        IrInstruction::Index { dest, arr, .. }
+            if needs_storage_proof(&dest.ty, records)
+                && matches!(arr.ty(), IrType::Array(_, _))
+                && fixed_aggregate_value(&arr.ty()) =>
+        {
+            Some((dest, arr))
         }
         _ => None,
     }
@@ -323,7 +339,7 @@ fn compact_scalar_body<'a>(
         || !body.zk_origins.is_empty()
         || !function.return_type.as_ref().is_some_and(scalar)
         || function.params.iter().any(|param| {
-            !(scalar(&param.ty) || fixed_record(&param.ty, records))
+            !(scalar(&param.ty) || fixed_record(&param.ty, records) || fixed_aggregate_value(&param.ty))
                 || param.is_mut
                 || param.is_ref
                 || param.is_read_ref
@@ -355,7 +371,7 @@ fn compact_scalar_body<'a>(
         for instruction in &block.instructions {
             visit_instruction_types(instruction, |ty| {
                 uses_wide |= *ty == IrType::U128;
-                (scalar(ty) || fixed_record(ty, records)).then_some(()).ok_or(())
+                (scalar(ty) || fixed_record(ty, records) || fixed_aggregate_value(ty)).then_some(()).ok_or(())
             })
             .ok()?;
             if let IrInstruction::Call { func: IrCallTarget::Function(name), dest: Some(_), .. } = instruction {
@@ -369,8 +385,15 @@ fn compact_scalar_body<'a>(
                 continue;
             }
             if let IrInstruction::FieldAccess { dest, obj, .. } = instruction
-                && scalar(&dest.ty)
-                && fixed_record(&obj.ty(), records)
+                && (scalar(&dest.ty) || fixed_record(&dest.ty, records) || fixed_aggregate_value(&dest.ty))
+                && (fixed_record(&obj.ty(), records) || fixed_aggregate_value(&obj.ty()))
+            {
+                has_projection = true;
+                continue;
+            }
+            if let IrInstruction::Index { arr, .. } = instruction
+                && matches!(arr.ty(), IrType::Array(_, _))
+                && fixed_aggregate_value(&arr.ty())
             {
                 has_projection = true;
                 continue;

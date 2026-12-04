@@ -1692,18 +1692,61 @@ fn shared_fixed_record_projections_match_handwritten_scalar_values() {
     assert_eq!(observed.exit_codes, baseline.exit_codes);
     assert_eq!(observed.text_bytes, baseline.text_bytes);
     assert_eq!(observed.success_cycles, baseline.success_cycles);
+
+    let flattened = compile_case(&flat_case, false, CompilerDiagnostics::default());
+    let nested = Case {
+        name: "shared_record_with_unused_nested_storage",
+        declarations: "private struct Tag { raw: [u8; 8], stamp: u64, }
+                       private struct Quote { value: u128, delta: u128, tag: Tag, }",
+        helper: "private fn adjust(record: &Quote) -> u128 { (record.value ^ record.delta) + 1 }",
+        inline: &fields.replace(", };", ", tag: new Tag { raw: b\"abcdefgh\", stamp: 7, }, };"),
+        abstraction: &calls.replace(", };", ", tag: new Tag { raw: b\"abcdefgh\", stamp: 7, }, };"),
+        ..flat_case
+    };
+    check_pair(&nested, "adjust", 0, SITES, true);
+    let standard = compile_case(&nested, true, CompilerDiagnostics::default());
+    assert!(standard.artifact_bytes == flattened.artifact_bytes);
+}
+
+#[test]
+fn shared_record_index_keeps_bounds_checks() {
+    let case = Case {
+        name: "shared_record_index",
+        declarations: "private struct Quote { tag: [u8; 8], }",
+        parameters: "witness first: u64, witness last: u64, witness expected: u64",
+        helper: "private fn select(record: &Quote, index: u64) -> u64 { record.tag[index] as u64 }",
+        inline: "let left = new Quote { tag: b\"abcdefgh\", }; let right = new Quote { tag: b\"ihgfedcb\", };
+                 require (left.tag[first] as u64) + (right.tag[last] as u64) == expected;",
+        abstraction: "let left = new Quote { tag: b\"abcdefgh\", }; let right = new Quote { tag: b\"ihgfedcb\", };
+                      require select(&left, first) + select(&right, last) == expected;",
+        inputs: [
+            (0, 7, 195, 0),
+            (7, 0, 209, 0),
+            (1, 5, 197, ASSERTION),
+            (8, 0, 0, CellScriptRuntimeError::BoundsCheckFailed as i64),
+            (0, u64::MAX, 0, CellScriptRuntimeError::BoundsCheckFailed as i64),
+        ]
+        .into_iter()
+        .map(|(first, last, expected, exit_code)| Input {
+            arguments: vec![Arg::U64(first), Arg::U64(last), Arg::U64(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "select", 0, 2, true);
 }
 
 #[test]
 fn removed_record_storage_preserves_initializer_failures_and_scalar_snapshots() {
     let case = Case {
         name: "record_projection_preserves_initializer_failure",
-        declarations: "private struct Quote { value: u128, delta: u128, }",
+        declarations: "private struct Details { data: (u128, u64), }
+                       private struct Quote { value: u128, details: Details, }",
         parameters: "witness value: u128, witness changed: u128, witness divisor: u128",
         helper: "",
-        inline: "let projected = new Quote { value: value, delta: value / divisor, };
+        inline: "let projected = new Quote { value: value, details: new Details { data: (value / divisor, 7), }, };
                  let mut current = value;
-                 let snapshot = new Quote { value: current, delta: value, };
+                 let snapshot = new Quote { value: current, details: new Details { data: (value, 7), }, };
                  current = changed;
                  require projected.value == snapshot.value;
                  require current == changed;",
@@ -2098,15 +2141,13 @@ fn inlined_wrappers_preserve_validated_and_retained_reference_arguments() {
 
     let retained = Case {
         name: "retained_borrowed_call",
-        declarations: &case.declarations.replace("value: u128, }", "value: u128, marker: [u8; 2], }"),
-        inline: &case
-            .inline
-            .replace("value: value, }", "value: value, marker: b\"xy\", }")
-            .replace("value: 9, }", "value: 9, marker: b\"xy\", }"),
-        abstraction: &case
-            .abstraction
-            .replace("value: value, }", "value: value, marker: b\"xy\", }")
-            .replace("value: 9, }", "value: 9, marker: b\"xy\", }"),
+        declarations: &case.declarations.replace(
+            "let mut index = 0;",
+            "if count == 101 { return 101; } if count == 102 { return 102; }
+             if count == 103 { return 103; } if count == 104 { return 104; }
+             if count == 105 { return 105; } if count == 106 { return 106; }
+             let mut index = 0;",
+        ),
         ..case
     };
     check_pair(&retained, "quoted", 0, 1, true);

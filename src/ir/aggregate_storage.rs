@@ -10,8 +10,8 @@ use super::{
 };
 use crate::ast::UnaryOp;
 
-pub(crate) fn scalar_record_fields(module: &IrModule) -> HashMap<&str, Vec<IrType>> {
-    module
+pub(crate) fn fixed_record_fields(module: &IrModule) -> HashMap<&str, Vec<IrType>> {
+    let declarations = module
         .items
         .iter()
         .filter_map(|item| match item {
@@ -22,14 +22,50 @@ pub(crate) fn scalar_record_fields(module: &IrModule) -> HashMap<&str, Vec<IrTyp
         .filter(|definition| {
             definition.kind == IrTypeKind::Struct
                 && definition.validity_predicates.is_empty()
-                && definition.fields.iter().all(|field| field.fixed_size.is_some() && scalar(&field.ty))
+                && definition.fields.iter().all(|field| field.fixed_size.is_some())
         })
-        .map(|definition| (definition.name.as_str(), definition.fields.iter().map(|field| field.ty.clone()).collect()))
-        .collect()
+        .collect::<Vec<_>>();
+    let mut layouts = HashMap::new();
+    loop {
+        let previous = layouts.len();
+        for declaration in &declarations {
+            if !layouts.contains_key(declaration.name.as_str())
+                && declaration.fields.iter().all(|field| {
+                    intrinsic_packed_value(&field.ty)
+                        || matches!(&field.ty, IrType::Named(name) if layouts.contains_key(name.as_str()))
+                })
+            {
+                layouts.insert(declaration.name.as_str(), declaration.fields.iter().map(|field| field.ty.clone()).collect());
+            }
+        }
+        if layouts.len() == previous {
+            return layouts;
+        }
+    }
 }
 
-pub(super) fn eliminate_dead_scalar_records(module: &mut IrModule) {
-    let layouts = scalar_record_fields(module).into_iter().map(|(name, fields)| (name.to_owned(), fields)).collect::<HashMap<_, _>>();
+fn intrinsic_packed_value(ty: &IrType) -> bool {
+    match ty {
+        IrType::Array(element, _) => intrinsic_packed_value(element),
+        IrType::Tuple(fields) => fields.iter().all(intrinsic_packed_value),
+        IrType::Unit | IrType::Address | IrType::Hash => true,
+        _ => scalar(ty),
+    }
+}
+
+pub(super) fn fixed_aggregate_value(ty: &IrType) -> bool {
+    matches!(ty, IrType::Array(_, _) | IrType::Tuple(_)) && intrinsic_packed_value(ty) && super::fixed_layout_width(ty).is_some()
+}
+
+pub(super) fn literal_has_fixed_storage(value: &super::IrConst) -> bool {
+    match value {
+        super::IrConst::Array(bytes) => bytes.iter().all(|byte| matches!(byte, super::IrConst::U8(_))),
+        _ => true,
+    }
+}
+
+pub(super) fn eliminate_dead_record_storage(module: &mut IrModule) {
+    let layouts = fixed_record_fields(module).into_iter().map(|(name, fields)| (name.to_owned(), fields)).collect::<HashMap<_, _>>();
     if layouts.is_empty() {
         return;
     }
@@ -56,11 +92,11 @@ pub(super) fn eliminate_dead_scalar_records(module: &mut IrModule) {
             IrItem::Function(function) => (&mut function.body, &function.params, false),
             _ => continue,
         };
-        prune_dead_scalar_records(body, params, witness_entry, &layouts);
+        prune_dead_record_storage(body, params, witness_entry, &layouts);
     }
 }
 
-fn prune_dead_scalar_records(body: &mut IrBody, params: &[IrParam], witness_entry: bool, layouts: &HashMap<String, Vec<IrType>>) {
+fn prune_dead_record_storage(body: &mut IrBody, params: &[IrParam], witness_entry: bool, layouts: &HashMap<String, Vec<IrType>>) {
     if !body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| {
         matches!(instruction, IrInstruction::Tuple { dest, .. } if matches!(&dest.ty, IrType::Named(name) if layouts.contains_key(name)))
     }) {
@@ -107,37 +143,29 @@ fn prune_dead_scalar_records(body: &mut IrBody, params: &[IrParam], witness_entr
         .map(|param| param.binding.id)
         .collect::<HashSet<_>>();
     exclude_written_u128_locals(body, &mut witnesses);
-    let mut erased = HashSet::new();
+    let storage = removable_storage(body, &witnesses, &writes, &borrowed, &retained, layouts);
+    let mut erased = dead_storage(body, &storage, &mut reads);
+    if erased.is_empty() {
+        return;
+    }
     let mut positions = HashMap::new();
     for block in &mut body.blocks {
         let mut proven = witnesses.clone();
-        let mut packs = HashSet::new();
         let mut packed_sources = HashSet::new();
         let mut snapshots = HashMap::new();
         let mut binary_reads = HashMap::<usize, (usize, usize)>::new();
         for (position, instruction) in block.instructions.iter().enumerate() {
             match instruction {
-                IrInstruction::Tuple { dest, fields }
-                    if !reads.contains_key(&dest.id)
-                        && !retained.contains(&dest.id)
-                        && writes.get(&dest.id) == Some(&1)
-                        && matches!(&dest.ty, IrType::Named(name) if layouts.get(name).is_some_and(|types| {
-                            fields.len() == types.len() && fields.iter().zip(types).all(|(field, ty)| {
-                                field.ty() == *ty && !matches!(field, IrOperand::Var(var) if var.ty == IrType::U128 && !proven.contains(&var.id))
-                            })
-                        })) =>
-                {
-                    packs.insert(position);
-                    erased.insert(dest.id);
+                IrInstruction::Tuple { dest, fields } if erased.contains(&dest.id) => {
                     packed_sources.extend(fields.iter().filter_map(|field| match field {
                         IrOperand::Var(var) => Some(var.id),
                         IrOperand::Const(_) => None,
                     }));
                 }
                 IrInstruction::Move { dest, src: IrOperand::Var(source) }
-                    if dest.ty == IrType::U128
+                    if scalar(&dest.ty)
                         && source.ty == dest.ty
-                        && proven.contains(&source.id)
+                        && (dest.ty != IrType::U128 || proven.contains(&source.id))
                         && [dest.id, source.id]
                             .into_iter()
                             .all(|id| writes.get(&id) == Some(&1) && !borrowed.contains(&id) && !retained.contains(&id)) =>
@@ -160,9 +188,6 @@ fn prune_dead_scalar_records(body: &mut IrBody, params: &[IrParam], witness_entr
                 proven.insert(dest.id);
             }
         }
-        if packs.is_empty() {
-            continue;
-        }
         snapshots.retain(|id, (position, source)| {
             packed_sources.contains(&source.id)
                 && binary_reads.get(id).is_some_and(|(first, count)| first > position && reads.get(id) == Some(count))
@@ -170,9 +195,8 @@ fn prune_dead_scalar_records(body: &mut IrBody, params: &[IrParam], witness_entr
         let mut remapped = Vec::with_capacity(block.instructions.len() + 1);
         let mut kept = 0;
         block.instructions.retain_mut(|instruction| {
-            let position = remapped.len();
             remapped.push(kept);
-            if packs.contains(&position) {
+            if storage_destination(instruction).is_some_and(|dest| erased.contains(&dest.id)) {
                 return false;
             }
             if let IrInstruction::Move { dest, .. } = instruction
@@ -201,6 +225,109 @@ fn prune_dead_scalar_records(body: &mut IrBody, params: &[IrParam], witness_entr
     if !erased.is_empty() {
         compact_scalar_locals(body, params);
     }
+}
+
+type StorageDefinitions = HashMap<usize, (BlockId, usize)>;
+
+fn storage_destination(instruction: &IrInstruction) -> Option<&IrVar> {
+    match instruction {
+        IrInstruction::Tuple { dest, .. } | IrInstruction::Move { dest, .. } | IrInstruction::LoadConst { dest, .. } => Some(dest),
+        _ => None,
+    }
+}
+
+fn tuple_matches(ty: &IrType, fields: &[IrOperand], layouts: &HashMap<String, Vec<IrType>>) -> bool {
+    let all_match = |types: &[IrType]| types.len() == fields.len() && fields.iter().zip(types).all(|(field, ty)| field.ty() == *ty);
+    match ty {
+        IrType::Named(name) => layouts.get(name).is_some_and(|types| all_match(types)),
+        IrType::Tuple(types) if fixed_aggregate_value(ty) => all_match(types),
+        IrType::Array(element, length) if fixed_aggregate_value(ty) => {
+            fields.len() == *length && fields.iter().all(|field| field.ty() == **element)
+        }
+        _ => false,
+    }
+}
+
+fn removable_storage(
+    body: &IrBody,
+    witnesses: &HashSet<usize>,
+    writes: &HashMap<usize, usize>,
+    borrowed: &HashSet<usize>,
+    retained: &HashSet<usize>,
+    layouts: &HashMap<String, Vec<IrType>>,
+) -> StorageDefinitions {
+    let mut definitions = HashMap::new();
+    for block in &body.blocks {
+        let mut proven = witnesses.clone();
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            let readable = |operand: &IrOperand| match operand {
+                IrOperand::Var(var) => (scalar(&var.ty) && var.ty != IrType::U128) || proven.contains(&var.id),
+                IrOperand::Const(value) => literal_has_fixed_storage(value),
+            };
+            let safe = match instruction {
+                IrInstruction::Tuple { dest, fields } => tuple_matches(&dest.ty, fields, layouts) && fields.iter().all(readable),
+                IrInstruction::Move { dest, src } => {
+                    dest.ty == src.ty()
+                        && (intrinsic_packed_value(&dest.ty) || matches!(&dest.ty, IrType::Named(name) if layouts.contains_key(name)))
+                        && readable(src)
+                }
+                IrInstruction::LoadConst { dest, value } => dest.ty == value.ty() && literal_has_fixed_storage(value),
+                _ => false,
+            };
+            if safe
+                && let Some(dest) = storage_destination(instruction)
+                && writes.get(&dest.id) == Some(&1)
+                && !borrowed.contains(&dest.id)
+                && !retained.contains(&dest.id)
+            {
+                proven.insert(dest.id);
+                definitions.insert(dest.id, (block.id, index));
+            }
+            if let Some(dest) = materialized_u128_destination(instruction)
+                && writes.get(&dest.id) == Some(&1)
+                && !borrowed.contains(&dest.id)
+            {
+                proven.insert(dest.id);
+            }
+        }
+    }
+    definitions
+}
+
+// Erasing the last record pack can make field snapshots and the packs of
+// nested fields unused. Walk those dependencies without deleting evaluation.
+fn dead_storage(body: &IrBody, definitions: &StorageDefinitions, reads: &mut HashMap<usize, usize>) -> HashSet<usize> {
+    let blocks = body.blocks.iter().map(|block| (block.id, block)).collect::<HashMap<_, _>>();
+    let mut pending = definitions
+        .iter()
+        .filter_map(|(&id, &(block, index))| (!reads.contains_key(&id)).then_some((id, &blocks[&block].instructions[index])))
+        .collect::<Vec<_>>();
+    if !pending
+        .iter()
+        .any(|(_, instruction)| matches!(instruction, IrInstruction::Tuple { dest, .. } if matches!(dest.ty, IrType::Named(_))))
+    {
+        return HashSet::new();
+    }
+    let mut erased = HashSet::new();
+    while let Some((id, instruction)) = pending.pop() {
+        if !erased.insert(id) {
+            continue;
+        }
+        visit_instruction_variable_accesses(instruction, |var, written| {
+            if !written {
+                let count = reads.get_mut(&var.id).expect("record storage operand has a recorded read");
+                *count -= 1;
+                if *count == 0
+                    && let Some(&(block, index)) = definitions.get(&var.id)
+                {
+                    pending.push((var.id, &blocks[&block].instructions[index]));
+                }
+            }
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    }
+    erased
 }
 
 // The wide-value ABI maps source locals to distinct slots. Compact the IR

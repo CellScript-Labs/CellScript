@@ -74,6 +74,10 @@ const WIDE_COMPARE_LAYOUTS: [(&str, usize, &str); 4] = [
 const PROJECTED_WIDE_RECORD_LAYOUT: (&str, usize, &str) =
     ("wide_record_return/default", 1944, "73e1539a1aafeea7662979913a3ec88eacc86519d962779b2bfea852dd12ed91");
 
+// Follow unused storage dependencies after removing the record pack.
+const PRUNED_RECORD_STORAGE_LAYOUT: (&str, usize, &str) =
+    ("wide_record_return/default", 1896, "23aafe6a02a0e2693f7c3c25a21134d93ffb2d765c604ec62d218c6375ff0c76");
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -176,10 +180,11 @@ fn ordinary_source_layout_matches_frozen_baseline() {
         entry["elf_bytes"] = json!(bytes);
         entry["elf_sha256"] = json!(sha256);
     }
-    let (name, bytes, sha256) = PROJECTED_WIDE_RECORD_LAYOUT;
-    let entry = cases.get_mut(name).unwrap();
-    assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap());
-    entry["elf_bytes"] = json!(bytes);
-    entry["elf_sha256"] = json!(sha256);
+    for (name, bytes, sha256) in [PROJECTED_WIDE_RECORD_LAYOUT, PRUNED_RECORD_STORAGE_LAYOUT] {
+        let entry = cases.get_mut(name).unwrap();
+        assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap());
+        entry["elf_bytes"] = json!(bytes);
+        entry["elf_sha256"] = json!(sha256);
+    }
     assert_eq!(actual, expected, "ordinary layout diverged from the recorded ELF or checker expectations");
 }
