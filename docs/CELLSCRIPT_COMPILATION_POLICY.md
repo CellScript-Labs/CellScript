@@ -105,8 +105,11 @@ blocks and owner slots, and any complete lexical loan keeps both of its
 positions within the retained prefix. Branches that prepare the same
 constructor can converge before construction. Each such region has one
 entry, and its paths reach that constructor or a retained terminal failure.
-The producer keeps the original branches and operations. Match replay uses
-the selected constructor and captured scalar result.
+The producer keeps the original branches and operations. An explicit
+`require` retains its condition, direct successor IDs, and failure
+binding. Its success block can lose dead constructor transport while
+keeping the same entry. Match replay uses the selected constructor and
+captured scalar result.
 A later choice may keep an ordinary call that takes fixed
 values by value or through shared
 references. The call still runs once on the selected path, and a wide return
@@ -439,7 +442,13 @@ previous overhead takes 13,708 cycles, down from 26,483. The corresponding
 hand-written branch takes 13,745 cycles. Adding a checked narrowing conversion
 to the borrowed index preserves its terminal error path. All six constructors
 still disappear. The narrowing and read take 13,975 cycles on the selected
-success path, compared with 14,033 in the hand-written version.
+success path, compared with 14,033 in the hand-written version. A
+`require` inside the borrowed arm also keeps its original checked-runtime
+claim binding and erases all six constructors. In that case the artifact
+uses 8,204 `.text` bytes and takes 13,719 cycles on the local alternate
+read, compared with 8,284 bytes and 13,756 cycles for hand-written code.
+The same claim binding is preserved when a successful `require` directly
+precedes the enum construction.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar

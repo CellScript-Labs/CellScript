@@ -3124,14 +3124,21 @@ fn constructor_dispatch_captures_mutable_selectors_at_each_decision() {
 fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matches() {
     use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
 
-    for (name, adjustment, borrows, branching, narrowing) in [
-        ("conditional_owned_collection", "let adjustment = temp.values[index];", 0, false, false),
+    enum GuardPlacement {
+        None,
+        BeforeRead,
+        BeforePack,
+    }
+
+    for (name, adjustment, borrows, branching, narrowing, guard) in [
+        ("conditional_owned_collection", "let adjustment = temp.values[index];", 0, false, false, GuardPlacement::None),
         (
             "conditional_borrowed_collection",
             "let mut adjustment = 0 as u64; borrow temp as view { adjustment = view.values[index]; }",
             1,
             false,
             false,
+            GuardPlacement::None,
         ),
         (
             "conditional_collection_with_branch_in_loan",
@@ -3142,6 +3149,7 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
             1,
             true,
             false,
+            GuardPlacement::None,
         ),
         (
             "conditional_collection_with_failing_preparation_edge",
@@ -3157,14 +3165,41 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
             1,
             true,
             true,
+            GuardPlacement::None,
+        ),
+        (
+            "conditional_collection_with_require_in_loan",
+            "let mut adjustment = 0 as u64;
+             borrow temp as view {
+                 if use_offset { require index < 2; adjustment = view.values[index]; } else { adjustment = view.values[0]; }
+             }",
+            1,
+            true,
+            false,
+            GuardPlacement::BeforeRead,
+        ),
+        (
+            "conditional_collection_with_require_before_pack",
+            "let mut adjustment = 0 as u64;
+             borrow temp as view {
+                 if use_offset { adjustment = view.values[index]; } else { adjustment = view.values[0]; }
+             }",
+            1,
+            true,
+            false,
+            GuardPlacement::BeforePack,
         ),
     ] {
+        let read_guard = matches!(guard, GuardPlacement::BeforeRead);
+        let pack_guard = matches!(guard, GuardPlacement::BeforePack);
+        let before_pack = if pack_guard { "require index < 2;" } else { "" };
         let initializer = format!(
             "let quotient = base / divisor;
              let mut temp = Work::new();
              temp.values.push(1);
              {adjustment}
              temp.drop();
+             {before_pack}
              quotient + (adjustment as u128)"
         );
         let case = Case {
@@ -3217,6 +3252,7 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                 (true, true, true, 2, 0, 12, 0),
                 (true, true, false, 2, 0, 0, 0),
                 (true, true, true, 0, 1, 0, DIVISION),
+                (true, true, true, 0, 256, 0, DIVISION),
                 (true, true, true, 2, 1, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
                 (
                     true,
@@ -3227,11 +3263,28 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
                     0,
                     if narrowing {
                         CellScriptRuntimeError::NumericOrDiscriminantInvalid as i64
+                    } else if read_guard {
+                        ASSERTION
                     } else {
                         CellScriptRuntimeError::CollectionBoundsInvalid as i64
                     },
                 ),
                 (true, true, false, 2, 1, 0, if branching { 0 } else { CellScriptRuntimeError::CollectionBoundsInvalid as i64 }),
+                (
+                    true,
+                    true,
+                    false,
+                    2,
+                    256,
+                    0,
+                    if pack_guard {
+                        ASSERTION
+                    } else if branching {
+                        0
+                    } else {
+                        CellScriptRuntimeError::CollectionBoundsInvalid as i64
+                    },
+                ),
                 (true, true, true, 2, 0, 13, ASSERTION),
             ]
             .into_iter()
@@ -3255,6 +3308,13 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
         let fused = compile_case(&case, true, CompilerDiagnostics::default());
         assert_eq!(enum_constructor_count(&original), 6);
         assert_eq!(enum_constructor_count(&fused), 0, "{name}");
+        if read_guard || pack_guard {
+            let original_claims = &original.verified_lowering_record.as_ref().unwrap().typed_semantics.foundation.claims;
+            let fused_claims = &fused.verified_lowering_record.as_ref().unwrap().typed_semantics.foundation.claims;
+            let original_guard = original_claims.iter().find(|claim| claim.statement == "require index < 2").unwrap();
+            let fused_guard = fused_claims.iter().find(|claim| claim.statement == "require index < 2").unwrap();
+            assert_eq!(original_guard, fused_guard, "{name} claim binding");
+        }
         for result in [&original, &fused] {
             let entries = &result.verified_lowering_record.as_ref().unwrap().typed_semantics.entries;
             let entry = entries.iter().find(|entry| entry.name == "verify").unwrap();

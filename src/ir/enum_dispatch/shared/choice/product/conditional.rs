@@ -311,7 +311,7 @@ impl<'a> Trace<'a, '_> {
                 }
                 let block = self.analysis.blocks.get(&id)?;
                 if block.runtime_error.is_some()
-                    || self.analysis.protected.contains(&id)
+                    || self.analysis.lifecycle_blocks.contains(&id)
                     || targets(&block.terminator)
                         .into_iter()
                         .flatten()
@@ -359,7 +359,8 @@ impl<'a> Trace<'a, '_> {
 }
 
 fn standalone_failure(analysis: &Analysis<'_>, id: BlockId) -> bool {
-    !analysis.anchors_metadata(id)
+    !analysis.lifecycle_blocks.contains(&id)
+        && !analysis.borrow_anchors.contains(&id)
         && analysis.blocks.get(&id).is_some_and(|block| {
             block.runtime_error.is_some() && block.instructions.is_empty() && matches!(block.terminator, IrTerminator::Return(_))
         })

@@ -43,7 +43,7 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule, expected_effects:
         .collect::<HashSet<_>>();
     let mut originals = Vec::new();
     for (index, item) in module.items.iter_mut().enumerate() {
-        let (body, params, witness, mut protected) = match item {
+        let (body, params, witness, lifecycle_blocks) = match item {
             IrItem::Action(action) => {
                 let anchors = lifecycle_anchors(action).collect::<HashSet<_>>();
                 (&mut action.body, &action.params, !called.contains(&action.name), anchors)
@@ -55,12 +55,8 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule, expected_effects:
         if !body.zk_origins.is_empty() || !body.blocks.iter().any(|block| dispatch_checks(block).is_some()) {
             continue;
         }
-        protected.extend(body.enforced_claims.iter().flat_map(|claim| {
-            [claim.condition_block, claim.success_block, claim.failure_block]
-                .into_iter()
-                .chain(claim.following_conditions.iter().copied())
-        }));
-        let context = FusionContext { params, witness, layouts: &module.enum_layouts, protected: &protected, calls: &calls };
+        let context =
+            FusionContext { params, witness, layouts: &module.enum_layouts, lifecycle_blocks: &lifecycle_blocks, calls: &calls };
         fuse_body(body, &context, false);
         if let Some(original) = fuse_body(body, &context, true) {
             originals.push((index, original));
@@ -97,19 +93,32 @@ struct Analysis<'a> {
     borrow_bindings: HashSet<usize>,
     borrow_anchors: HashSet<BlockId>,
     borrow_regions: &'a [IrBorrowRegion],
-    protected: &'a HashSet<BlockId>,
+    protected: HashSet<BlockId>,
+    lifecycle_blocks: &'a HashSet<BlockId>,
+    claim_blocks: HashSet<BlockId>,
+    claim_checks: HashSet<BlockId>,
     entry: Option<BlockId>,
     calls: &'a Calls,
 }
 
 impl<'a> Analysis<'a> {
-    fn new(body: &'a IrBody, params: &[IrParam], witness: bool, protected: &'a HashSet<BlockId>, calls: &'a Calls) -> Self {
+    fn new(body: &'a IrBody, params: &[IrParam], witness: bool, lifecycle_blocks: &'a HashSet<BlockId>, calls: &'a Calls) -> Self {
         let mut witnesses = params
             .iter()
             .filter(|param| witness && readonly_witness_u128(param) && body.cell_binding_for_local(param.binding.id).is_none())
             .map(|param| param.binding.id)
             .collect();
         exclude_written_u128_locals(body, &mut witnesses);
+        let claim_checks = body
+            .enforced_claims
+            .iter()
+            .flat_map(|claim| {
+                [claim.condition_block, claim.failure_block].into_iter().chain(claim.following_conditions.iter().copied())
+            })
+            .collect::<HashSet<_>>();
+        let mut claim_blocks = claim_checks.clone();
+        claim_blocks.extend(body.enforced_claims.iter().map(|claim| claim.success_block));
+        let protected = lifecycle_blocks.union(&claim_blocks).copied().collect();
         let mut result = Self {
             blocks: body.blocks.iter().map(|block| (block.id, block)).collect(),
             layout_order: body.blocks.iter().enumerate().map(|(index, block)| (block.id, index)).collect(),
@@ -126,6 +135,9 @@ impl<'a> Analysis<'a> {
                 .collect(),
             borrow_regions: &body.borrow_regions,
             protected,
+            lifecycle_blocks,
+            claim_blocks,
+            claim_checks,
             entry: body.blocks.first().map(|block| block.id),
             calls,
         };
@@ -210,7 +222,7 @@ struct FusionContext<'a> {
     params: &'a [IrParam],
     witness: bool,
     layouts: &'a HashMap<String, IrEnumLayout>,
-    protected: &'a HashSet<BlockId>,
+    lifecycle_blocks: &'a HashSet<BlockId>,
     calls: &'a Calls,
 }
 
@@ -218,7 +230,7 @@ fn fuse_body(body: &mut IrBody, context: &FusionContext<'_>, allow_unselected: b
     if !body.blocks.iter().any(|block| dispatch_checks(block).is_some()) {
         return None;
     }
-    let analysis = Analysis::new(body, context.params, context.witness, context.protected, context.calls);
+    let analysis = Analysis::new(body, context.params, context.witness, context.lifecycle_blocks, context.calls);
     let mut ids = FreshIds::new(body, &analysis);
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
@@ -418,7 +430,9 @@ impl<'a> ConstructorTrace<'a, '_> {
             // Deferred products retain the producer graph and check its
             // original loan positions before erasing constructor transport.
             let pinned = if defer_inputs {
-                Some(producer) == self.analysis.entry || self.analysis.protected.contains(&producer)
+                Some(producer) == self.analysis.entry
+                    || self.analysis.lifecycle_blocks.contains(&producer)
+                    || self.analysis.claim_checks.contains(&producer)
             } else {
                 self.analysis.pinned(producer)
             };

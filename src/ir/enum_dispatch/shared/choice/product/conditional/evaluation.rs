@@ -109,6 +109,9 @@ impl Evaluation {
         order.sort_by_key(|id| entry.analysis.layout_order[id]);
         let mut entry_operands = HashMap::<usize, IrOperand>::new();
         for block in order {
+            if entry.analysis.claim_checks.contains(&block) {
+                continue;
+            }
             let instructions = self.blocks.get_mut(&block)?;
             let mut transport = Vec::new();
             for instruction in instructions.iter() {
@@ -147,7 +150,7 @@ impl Evaluation {
             }
             for move_result in transport {
                 instructions.push(move_result);
-                if !entry.analysis.borrow_anchors.contains(&block) {
+                if !entry.analysis.borrow_anchors.contains(&block) && !entry.analysis.claim_blocks.contains(&block) {
                     forward_arm_result(entry.analysis, instructions, &mut self.renamed);
                 }
             }
@@ -179,9 +182,17 @@ impl Evaluation {
         join: BlockId,
         rewrite: &mut Rewrite,
     ) -> Option<()> {
+        // A retained claim keeps its instruction positions and its direct
+        // edges. Keep the successor IDs even when a successor is an empty jump.
+        let claim_successors = analysis
+            .claim_blocks
+            .intersection(traced)
+            .flat_map(|id| targets(&analysis.blocks[id].terminator).into_iter().flatten())
+            .collect();
         let mut producer = Producer {
             analysis,
             traced,
+            claim_successors,
             join,
             instructions: &mut self.blocks,
             remaining: traced.len(),
@@ -262,6 +273,7 @@ pub(super) fn zero(ty: &IrType) -> Option<IrConst> {
 struct Producer<'a, 'b> {
     analysis: &'b Analysis<'a>,
     traced: &'b HashSet<BlockId>,
+    claim_successors: HashSet<BlockId>,
     join: BlockId,
     instructions: &'b mut HashMap<BlockId, Vec<IrInstruction>>,
     remaining: usize,
@@ -282,12 +294,13 @@ impl Producer<'_, '_> {
         }
         self.remaining = self.remaining.checked_sub(1)?;
         let block = self.analysis.blocks.get(&id)?;
+        let claim = self.analysis.claim_blocks.contains(&id);
         let terminator = match &block.terminator {
             IrTerminator::Jump(target) => IrTerminator::Jump(self.target(*target)?),
             IrTerminator::Branch { cond, then_block, else_block } => {
                 let then_block = self.target(*then_block)?;
                 let else_block = self.target(*else_block)?;
-                if then_block == else_block {
+                if !claim && then_block == else_block {
                     IrTerminator::Jump(then_block)
                 } else {
                     IrTerminator::Branch { cond: cond.clone(), then_block, else_block }
@@ -296,7 +309,14 @@ impl Producer<'_, '_> {
             _ => return None,
         };
         let instructions = self.instructions.remove(&id).unwrap_or_default();
+        if (claim && targets(&terminator) != targets(&block.terminator))
+            || (self.analysis.claim_checks.contains(&id) && instructions.len() != block.instructions.len())
+        {
+            return None;
+        }
         let target = if instructions.is_empty()
+            && !claim
+            && !self.claim_successors.contains(&id)
             && !self.analysis.borrow_anchors.contains(&id)
             && let IrTerminator::Jump(target) = terminator
         {
