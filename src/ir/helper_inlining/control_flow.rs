@@ -2,7 +2,6 @@
 
 use super::*;
 
-#[derive(Clone)]
 pub(super) struct InlineControlFlow {
     blocks: Vec<IrBlock>,
     parameters: Vec<IrParam>,

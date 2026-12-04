@@ -28,6 +28,12 @@ An eligible wrapper can inline while keeping an ordinary call in its body.
 The retained call follows the original argument and result ABI. A stable
 borrow passed through an inlined wrapper can form its reference on the path
 that executes the retained call.
+When a wrapper tail-calls another helper with only parameters and typed
+constants, the compiler composes the argument mappings before emitting code.
+The length of that forwarding chain does not increase replay depth. Caller
+arguments still evaluate in source order, even when the terminal function
+drops or reuses a value. An
+owned snapshot can move to its final parameter if that is its only use.
 Ordinary helpers returning fixed tuples with more than eight fields and more
 than eight encoded bytes copy the packed tuple into caller-owned storage. The
 standalone checker derives the tuple extent from its typed declaration and
@@ -62,7 +68,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts,
 duplicated bodies beyond the expansion budget, or deeply nested replay. The
-native artifact cache uses generation v250 with this lowering.
+native artifact cache uses generation v251 with this lowering.
 
 ### CKB-VM measurements
 
@@ -125,6 +131,15 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Branch passing a borrowed record through two wrappers | 4,576 | 7,062, 8,904, and 7,056 |
 | Wrapper returning the fixed record from a shared callee | 5,492 | 11,619 and 9,831 |
 | Wrapper returning the nine-field fixed tuple from a shared callee | 5,812 | 14,652 and 12,864 |
+| 161 forwarding helpers that swap checked `u128` arguments | 1,896 | 4,749 |
+| 24 call sites forwarding a constant to a shared checked helper | 13,948 | 19,260 |
+| Forwarded record used by both a mutable and an immutable parameter | 2,568 | 6,703 |
+
+The 161 forwarding helpers produce a byte-identical ELF to the explicit
+subtraction. The 24-site case retains exactly 24 calls to the shared helper
+and erases both forwarding functions. Duplicating a forwarded record keeps
+the original snapshot visible to the immutable parameter and preserves a
+division failure in an argument the terminal function drops.
 
 The mutable record helper with its ordinary call frame uses 1,984 bytes and
 5,232 cycles. The mutable `u128` parameter now uses 3,680 bytes and 5,933 cycles,

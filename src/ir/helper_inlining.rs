@@ -4,6 +4,7 @@ use super::*;
 use cellscript_artifact_checker::effect_facts::runtime::RuntimeEffectContract;
 use cellscript_artifact_checker::runtime_contract::{RuntimeAvailability, RuntimeReturnAbi};
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 mod control_flow;
 use control_flow::InlineControlFlow;
@@ -14,7 +15,7 @@ const MAX_INLINE_DEPTH: usize = 128;
 const MAX_DUPLICATED_STEPS: usize = 16;
 
 #[derive(Clone, Default)]
-pub(super) struct InlineHelpers(HashMap<String, InlineHelper>);
+pub(super) struct InlineHelpers(HashMap<String, Arc<InlineHelper>>);
 
 pub(super) enum InlineArgument {
     Value(IrOperand),
@@ -33,7 +34,6 @@ impl InlineArgument {
     }
 }
 
-#[derive(Clone)]
 struct InlineHelper {
     parameters: Vec<IrType>,
     result: IrType,
@@ -62,10 +62,50 @@ impl InlineCost {
     }
 }
 
-#[derive(Clone)]
 enum InlineBody {
     Value { steps: Vec<InlineStep>, output: InlineOperand },
     ControlFlow(Box<InlineControlFlow>),
+    Forward(InlineForward),
+}
+
+/// A tail call whose arguments are only parameter uses or typed constants.
+/// The route already points to its terminal callable.
+struct InlineForward {
+    target: String,
+    parameter_types: Vec<IrType>,
+    arguments: Vec<ForwardArgument>,
+    replay: bool,
+}
+
+#[derive(Clone)]
+enum ForwardArgument {
+    Parameter(usize),
+    Const(IrConst),
+}
+
+impl ForwardArgument {
+    fn substitute(&self, arguments: &[Self]) -> Self {
+        match self {
+            Self::Parameter(index) => arguments[*index].clone(),
+            Self::Const(_) => self.clone(),
+        }
+    }
+
+    fn bind(&self, arguments: &[IrOperand]) -> IrOperand {
+        match self {
+            Self::Parameter(index) => arguments[*index].clone(),
+            Self::Const(value) => IrOperand::Const(value.clone()),
+        }
+    }
+}
+
+impl From<ForwardArgument> for InlineOperand {
+    fn from(argument: ForwardArgument) -> Self {
+        match argument {
+            ForwardArgument::Parameter(index) => Self::Parameter(index),
+            ForwardArgument::Const(value) => Self::Const(value),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -85,13 +125,11 @@ impl InlineOperand {
     }
 }
 
-#[derive(Clone)]
 struct InlineStep {
     ty: IrType,
     operation: InlineOperation,
 }
 
-#[derive(Clone)]
 enum InlineOperation {
     LoadConst(IrConst),
     Move(InlineOperand),
@@ -187,7 +225,7 @@ impl InlineHelpers {
                 sites => MAX_DUPLICATED_STEPS / sites,
             };
             if let Some(plan) = plans.plan(functions[name], &values, limit) {
-                plans.0.insert(name.to_string(), plan);
+                plans.0.insert(name.to_string(), Arc::new(plan));
             }
             for caller in callers.remove(name).into_iter().flatten() {
                 let remaining = outstanding.get_mut(caller).expect("typed call has a caller");
@@ -205,7 +243,7 @@ impl InlineHelpers {
         (dest.ty == plan.result
             && args.len() == plan.parameters.len()
             && args.iter().zip(&plan.parameters).all(|(argument, ty)| argument.ty() == *ty))
-        .then_some(plan)
+        .then_some(plan.as_ref())
     }
 
     fn nested_call(
@@ -261,6 +299,9 @@ impl InlineHelpers {
         let IrTerminator::Return(Some(returned)) = &block.terminator else { return None };
         if block.runtime_error.is_some() || returned.ty() != result {
             return None;
+        }
+        if let Some((body, cost)) = self.plan_forward(block, returned, &function.params, limit) {
+            return Some(InlineHelper { parameters, result, body, cost });
         }
         let mut values = function
             .params
@@ -352,6 +393,61 @@ impl InlineHelpers {
             IrOperand::Var(var) => values.get(&var.id)?.clone(),
         };
         Some(InlineHelper { parameters, result, body: InlineBody::Value { steps, output }, cost })
+    }
+
+    fn plan_forward(
+        &self,
+        block: &IrBlock,
+        returned: &IrOperand,
+        parameters: &[IrParam],
+        limit: usize,
+    ) -> Option<(InlineBody, InlineCost)> {
+        let [IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(called), args }] = block.instructions.as_slice()
+        else {
+            return None;
+        };
+        if !matches!(returned, IrOperand::Var(value) if value.id == dest.id) {
+            return None;
+        }
+        let mut arguments = args
+            .iter()
+            .map(|arg| match arg {
+                IrOperand::Const(value) => Some(ForwardArgument::Const(value.clone())),
+                IrOperand::Var(value) => {
+                    parameters.iter().position(|param| param.binding.id == value.id).map(ForwardArgument::Parameter)
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+
+        let (target, parameter_types, terminal) = match self.call_plan(called, dest, args) {
+            Some(InlineHelper { body: InlineBody::Forward(forward), .. }) => {
+                arguments = forward.arguments.iter().map(|argument| argument.substitute(&arguments)).collect();
+                let terminal = forward.replay.then(|| self.0[&forward.target].as_ref());
+                (forward.target.clone(), forward.parameter_types.clone(), terminal)
+            }
+            terminal => (called.clone(), args.iter().map(IrOperand::ty).collect(), terminal),
+        };
+        if let Some(terminal) = terminal.filter(|plan| plan.cost.steps <= limit) {
+            if let InlineBody::Value { steps, output } = &terminal.body
+                && steps.is_empty()
+            {
+                // Preserve the existing dead-argument handling for scalar
+                // functions that eventually just return an input or literal.
+                let output = match output {
+                    InlineOperand::Parameter(index) => arguments[*index].clone().into(),
+                    InlineOperand::Const(_) => output.clone(),
+                    InlineOperand::Result(_) => unreachable!("a zero-step plan has no intermediate results"),
+                };
+                return Some((InlineBody::Value { steps: Vec::new(), output }, terminal.cost));
+            }
+            return Some((InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: true }), terminal.cost));
+        }
+        // This substitutes one ordinary call for another. Even at a heavily
+        // shared site, it does not duplicate the pointed-to body.
+        Some((
+            InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: false }),
+            InlineCost { steps: 1, depth: 0 },
+        ))
     }
 
     pub(super) fn prune(&self, module: &mut IrModule) -> Vec<String> {
@@ -477,8 +573,15 @@ impl IrGenerator<'_> {
         self.inline_helpers.0.get(function).is_some_and(|plan| {
             scalar(&plan.result)
                 && plan.parameters.iter().all(scalar)
-                && matches!(&plan.body, InlineBody::Value { steps, output }
-                    if steps.is_empty() && !matches!(output, InlineOperand::Parameter(used) if *used == index))
+                && match &plan.body {
+                    InlineBody::Value { steps, output } => {
+                        steps.is_empty() && !matches!(output, InlineOperand::Parameter(used) if *used == index)
+                    }
+                    InlineBody::Forward(forward) => {
+                        !forward.arguments.iter().any(|arg| matches!(arg, ForwardArgument::Parameter(used) if *used == index))
+                    }
+                    InlineBody::ControlFlow(_) => false,
+                }
         })
     }
 
@@ -590,6 +693,9 @@ impl IrGenerator<'_> {
             InlineBody::Value { steps, output } => (steps, output),
             InlineBody::ControlFlow(body) => {
                 return self.replay_inline_control_flow(body, &plan.result, args, owned_arguments, active, blocks);
+            }
+            InlineBody::Forward(forward) => {
+                return self.replay_forward(forward, &plan.result, args, owned_arguments, active, blocks);
             }
         };
         let mut results = Vec::with_capacity(steps.len());
@@ -741,6 +847,50 @@ impl IrGenerator<'_> {
             results.push(result);
         }
         (output.bind(args, &results), active)
+    }
+
+    fn replay_forward(
+        &mut self,
+        forward: &InlineForward,
+        result: &IrType,
+        args: &[IrOperand],
+        owned_arguments: &[usize],
+        active: BlockId,
+        blocks: &mut Vec<IrBlock>,
+    ) -> (IrOperand, BlockId) {
+        let arguments = forward.arguments.iter().map(|argument| argument.bind(args));
+        if forward.replay {
+            // An owned snapshot can move into a mutable parameter only if
+            // no other parameter will still observe that same snapshot.
+            let mut uses = vec![0; args.len()];
+            for argument in &forward.arguments {
+                if let ForwardArgument::Parameter(index) = argument {
+                    uses[*index] += 1;
+                }
+            }
+            let owned = forward
+                .arguments
+                .iter()
+                .enumerate()
+                .filter_map(|(index, argument)| match argument {
+                    ForwardArgument::Parameter(source) if uses[*source] == 1 && owned_arguments.contains(source) => Some(index),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let callee = self.inline_helpers.0[&forward.target].clone();
+            return self.replay_inline_helper(&callee, &arguments.collect::<Vec<_>>(), &owned, active, blocks);
+        }
+
+        let block = self.block_mut(blocks, active);
+        let args =
+            arguments.zip(&forward.parameter_types).map(|(value, ty)| self.materialize_retained_argument(value, ty, block)).collect();
+        let dest = self.new_var("call_tmp", result.clone());
+        block.instructions.push(IrInstruction::Call {
+            dest: Some(dest.clone()),
+            func: IrCallTarget::Function(forward.target.clone()),
+            args,
+        });
+        (IrOperand::Var(dest), active)
     }
 
     fn remember_inline_aggregate(&mut self, aggregate: &IrVar, fields: &[IrOperand]) {

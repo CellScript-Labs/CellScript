@@ -1,5 +1,7 @@
 //! Behavioral and checked-call coverage for typed helper inlining.
 
+use std::fmt::Write;
+
 use super::*;
 
 fn assert_calls(result: &CompileResult, target: &str, count: usize) {
@@ -770,6 +772,100 @@ fn inlined_wrappers_preserve_wide_tuple_results_of_retained_calls() {
     };
     check_pair(&case, "quote", 0, 1, true);
     assert_calls(&compile_case(&case, true, CompilerDiagnostics::default()), "settle", 2);
+}
+
+#[test]
+fn deep_forwarding_chains_compose_checked_calls_and_argument_permutations() {
+    let mut helpers = String::from("private fn layer0(left: u128, right: u128) -> u128 { left - right }\n");
+    for level in 1..=161 {
+        writeln!(
+            helpers,
+            "private fn layer{level}(left: u128, right: u128) -> u128 {{ layer{}(left: right, right: left) }}",
+            level - 1
+        )
+        .unwrap();
+    }
+    let case = Case {
+        name: "deep_forwarding_chain",
+        declarations: "",
+        parameters: "witness left: u128, witness right: u128, witness expected: u128",
+        helper: &helpers,
+        inline: "require right - left == expected;",
+        abstraction: "require layer161(left: left, right: right) == expected;",
+        inputs: [(10, 15, 5, 0), (0, u128::MAX, u128::MAX, 0), (10, 15, 6, ASSERTION), (1, 0, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(left, right, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(left), Arg::U128(right), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "layer0", 0, 1, true);
+    let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    assert!(standard.verified_lowering_record.as_ref().unwrap().typed_semantics.entries.iter().all(|entry| entry.kind != "helper"));
+    assert_eq!(standard.artifact_bytes, compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes);
+}
+
+#[test]
+fn heavily_shared_forwarders_call_one_retained_helper_per_site() {
+    const SITES: usize = 24;
+    let inline = "require compute(value, 3) == expected;".repeat(SITES);
+    let abstraction = "require quote(value) == expected;".repeat(SITES);
+    let case = Case {
+        name: "shared_forwarding_sites",
+        declarations: "private fn compute(value: u128, extra: u128) -> u128 { value + extra }",
+        parameters: "witness value: u128, witness expected: u128",
+        helper: "private fn add_fee(value: u128) -> u128 { compute(value, 3) }
+                 private fn quote(value: u128) -> u128 { add_fee(value) }",
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs: [(8, 11, 0), (0, 3, 0), (8, 12, ASSERTION), (u128::MAX, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(value, expected, exit_code)| Input { arguments: vec![Arg::U128(value), Arg::U128(expected)], exit_code })
+            .collect(),
+    };
+    check_pair(&case, "quote", 0, SITES, true);
+    let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&standard, "add_fee", 0);
+    assert_calls(&standard, "compute", SITES);
+}
+
+#[test]
+fn forwarding_does_not_transfer_a_snapshot_shared_between_parameters() {
+    let case = Case {
+        name: "shared_forwarded_snapshot",
+        declarations: "private struct Balance { left: u64, right: u64, }",
+        parameters: "witness original: u64, witness changed: u64, witness amount: u64, witness divisor: u64, witness expected: u64",
+        helper: "private fn settle(mut update: Balance, saved: Balance, amount: u64) -> u64 {
+                     update.left += amount;
+                     update.left + saved.left
+                 }
+                 private fn relay(value: Balance, unused: u64, amount: u64) -> u64 { settle(value, value, amount) }
+                 private fn quote(unused: u64, saved: Balance, amount: u64) -> u64 { relay(saved, unused, amount) }",
+        inline: "let mut input = new Balance { left: original, right: 9, };
+                 let _ = 42 / divisor;
+                 let saved = input;
+                 input.left = changed;
+                 let mut update = saved;
+                 update.left += amount;
+                 require update.left + saved.left == expected;
+                 require input.left == changed;
+                 require input.right == 9;",
+        abstraction: "let mut input = new Balance { left: original, right: 9, };
+                      let actual = quote(42 / divisor, input, { input.left = changed; amount });
+                      require actual == expected;
+                      require input.left == changed;
+                      require input.right == 9;",
+        inputs: [(11, 7, 3, 2, 25, 0), (11, 7, 3, 0, 25, DIVISION), (11, 7, 3, 2, 28, ASSERTION)]
+            .into_iter()
+            .map(|(original, changed, amount, divisor, expected, exit_code)| Input {
+                arguments: vec![Arg::U64(original), Arg::U64(changed), Arg::U64(amount), Arg::U64(divisor), Arg::U64(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "quote", 0, 1, true);
+    assert_calls(&compile_case(&case, true, CompilerDiagnostics::default()), "settle", 0);
 }
 
 #[test]
