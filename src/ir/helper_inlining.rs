@@ -6,10 +6,12 @@ use cellscript_artifact_checker::runtime_contract::{RuntimeAvailability, Runtime
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+mod checked_adjustments;
 mod control_flow;
 mod lexical_borrow;
 mod replay;
 mod scalar_cost;
+pub(super) use checked_adjustments::fuse_checked_adjustments;
 use control_flow::InlineControlFlow;
 use lexical_borrow::InlineBorrows;
 use replay::InlineInvocation;
@@ -543,10 +545,13 @@ impl InlineHelpers {
         ))
     }
 
-    pub(super) fn prune(&self, module: &mut IrModule) -> Vec<String> {
-        if self.0.is_empty() || !module.items.iter().any(|item| matches!(item, IrItem::Action(_) | IrItem::Lock(_))) {
+    pub(super) fn prune(&self, module: &mut IrModule, fused: &HashSet<String>) -> Vec<String> {
+        if (self.0.is_empty() && fused.is_empty())
+            || !module.items.iter().any(|item| matches!(item, IrItem::Action(_) | IrItem::Lock(_)))
+        {
             return Vec::new();
         }
+        let can_erase = |name: &str| self.0.contains_key(name) || fused.contains(name);
         let mut validity_calls = HashSet::new();
         let definitions = module.items.iter().filter_map(|item| match item {
             IrItem::TypeDef(definition) => Some(definition),
@@ -570,7 +575,7 @@ impl InlineHelpers {
         let mut functions = HashMap::new();
         for item in &module.items {
             if let IrItem::Function(function) = item
-                && self.0.contains_key(&function.name)
+                && can_erase(&function.name)
             {
                 functions.insert(function.name.as_str(), &function.body);
             } else if let Some(body) = callable_body(item) {
@@ -587,7 +592,7 @@ impl InlineHelpers {
         }
         let mut erased = Vec::new();
         module.items.retain(|item| match item {
-            IrItem::Function(function) if self.0.contains_key(&function.name) && !used.contains(&function.name) => {
+            IrItem::Function(function) if can_erase(&function.name) && !used.contains(&function.name) => {
                 erased.push(function.name.clone());
                 false
             }

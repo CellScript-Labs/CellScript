@@ -699,6 +699,145 @@ fn reusable_wide_helper_erases_both_calls() {
 }
 
 #[test]
+fn repeated_checked_wide_calls_fuse_without_expanding_the_kernel() {
+    const STEPS: u128 = 24;
+    let addition_inputs =
+        [(0, STEPS, 0), (u128::MAX - STEPS, u128::MAX, 0), (0, STEPS - 1, ASSERTION), (u128::MAX - STEPS + 1, 0, OVERFLOW)];
+    for (name, sign, helper, leading_argument, inputs) in [
+        ("shared_checked_additions", "+", "private fn adjust(value: u128) -> u128 { value + 1 }", "", addition_inputs),
+        (
+            "shared_checked_additions_with_literal_arguments",
+            "+",
+            "private fn adjust(amount: u128, value: u128) -> u128 { amount + value }",
+            "1, ",
+            addition_inputs,
+        ),
+        (
+            "shared_checked_subtractions",
+            "-",
+            "private fn adjust(value: u128) -> u128 { value - 1 }",
+            "",
+            [(STEPS, 0, 0), (u128::MAX, u128::MAX - STEPS, 0), (STEPS, 1, ASSERTION), (STEPS - 1, 0, OVERFLOW)],
+        ),
+    ] {
+        let body = |step: &dyn Fn(&str) -> String| {
+            let mut source = String::new();
+            let mut previous = "value".to_string();
+            for index in 0..STEPS {
+                let local = format!("n{index}");
+                writeln!(source, "let {local} = {};", step(&previous)).unwrap();
+                previous = local;
+            }
+            writeln!(source, "require {previous} == expected;").unwrap();
+            source
+        };
+        let inline = body(&|value| format!("{value} {sign} 1"));
+        let abstraction = body(&|value| format!("adjust({leading_argument}{value})"));
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: "witness value: u128, witness expected: u128",
+            helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: inputs
+                .into_iter()
+                .map(|(value, expected, exit_code)| Input { arguments: vec![Arg::U128(value), Arg::U128(expected)], exit_code })
+                .collect(),
+        };
+        check_pair(&case, "adjust", 0, STEPS as usize, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        let typed = &compiled.verified_lowering_record.as_ref().unwrap().typed_semantics;
+        let adjustments = typed
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.blocks)
+            .flat_map(|block| &block.operations)
+            .filter(|op| {
+                matches!(&op.detail,
+                cellscript_artifact_checker::TypedSemanticOperationDetail::BinaryOperator { operator }
+                    if operator == "add" || operator == "sub")
+            })
+            .count();
+        assert_eq!(adjustments, 1, "{name}");
+    }
+}
+
+#[test]
+fn checked_adjustment_fusion_keeps_observed_values_and_intermediate_failures() {
+    let case = Case {
+        name: "checked_adjustment_observations",
+        declarations: "",
+        parameters: "witness value: u128, witness observed: u128, witness expected: u128",
+        helper: "private fn increase(amount: u128, value: u128) -> u128 { amount + value }
+                 private fn decrease(value: u128) -> u128 { value - 4 }",
+        inline: "let first = value + 4; let second = first + 1; let third = second - 4;
+                 require first == observed; require third == expected;",
+        abstraction: "let first = increase(4, value); let second = increase(1, first);
+                      let third = decrease(second); require first == observed; require third == expected;",
+        inputs: [(3, 7, 4, 0), (3, 8, 4, ASSERTION), (u128::MAX - 4, 0, 0, OVERFLOW), (u128::MAX, 0, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(value, observed, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(value), Arg::U128(observed), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "increase", 0, 2, true);
+    let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+    let typed = &compiled.verified_lowering_record.as_ref().unwrap().typed_semantics;
+    let adjustments = typed
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.blocks)
+        .flat_map(|block| &block.operations)
+        .filter(|op| {
+            matches!(&op.detail,
+            cellscript_artifact_checker::TypedSemanticOperationDetail::BinaryOperator { operator }
+                if operator == "add" || operator == "sub")
+        })
+        .count();
+    assert_eq!(adjustments, 3);
+
+    let overflowing_literals = Case {
+        name: "checked_adjustments_with_unrepresentable_total",
+        inline: "let first = value + 0xffffffffffffffffffffffffffffffff;
+                 let second = first + 1; require second == expected;",
+        abstraction: "let first = increase(0xffffffffffffffffffffffffffffffff, value);
+                      let second = increase(1, first); require second == expected;",
+        inputs: [0, 1, u128::MAX]
+            .into_iter()
+            .map(|value| Input { arguments: vec![Arg::U128(value), Arg::U128(0), Arg::U128(0)], exit_code: OVERFLOW })
+            .collect(),
+        ..case
+    };
+    check_pair(&overflowing_literals, "increase", 0, 2, true);
+}
+
+#[test]
+fn checked_adjustment_fusion_remaps_the_end_of_a_lexical_loan() {
+    let case = Case {
+        name: "checked_adjustments_during_collection_borrow",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u128> { items: 4 }, }",
+        parameters: "witness value: u128, witness expected: u128",
+        helper: "private fn increase(value: u128) -> u128 { value + 1 }",
+        inline: "let mut work = Work::new(); work.values.push(value);
+                 let mut result: u128 = 0;
+                 borrow work as view { let fetched = view.values[0]; let step = fetched + 1; result = step + 1; }
+                 work.values.push(result); work.drop(); require result == expected;",
+        abstraction: "let mut work = Work::new(); work.values.push(value);
+                      let mut result: u128 = 0;
+                      borrow work as view { let fetched = view.values[0]; result = increase(increase(fetched)); }
+                      work.values.push(result); work.drop(); require result == expected;",
+        inputs: [(0, 2, 0), (u128::MAX - 2, u128::MAX, 0), (0, 3, ASSERTION), (u128::MAX - 1, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(value, expected, exit_code)| Input { arguments: vec![Arg::U128(value), Arg::U128(expected)], exit_code })
+            .collect(),
+    };
+    check_pair(&case, "increase", 0, 2, true);
+}
+
+#[test]
 fn ordinary_helper_visibility_does_not_add_a_machine_call() {
     for (name, helper) in [
         ("public_helper", "public fn keep(x: u64) -> u64 { let saved = x; return saved; }"),

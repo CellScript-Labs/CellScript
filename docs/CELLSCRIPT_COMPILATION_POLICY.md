@@ -97,8 +97,13 @@ so erasing the helper preserves the fused comparison.
 
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
-or duplicated bodies beyond the expansion budget. The native artifact cache
-uses generation v260 with this lowering.
+or duplicated bodies beyond the expansion budget. Consecutive checked `u128`
+adjustments in the same direction can combine into one check when each removed
+result feeds only the next step and the sum of the literal adjustments fits
+in `u128`. This also applies to calls to a helper containing just the checked
+operation. The rewrite preserves intermediate observations and stops at
+lexical borrow boundaries, intervening operations and changes of direction.
+The native artifact cache uses generation v261 with this lowering.
 
 ### CKB-VM measurements
 
@@ -163,7 +168,9 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Wrapper returning the nine-field fixed tuple from a shared callee | 5,628 | 14,560 and 12,772 |
 | 161 forwarding helpers that swap checked `u128` arguments | 1,896 | 4,749 |
 | 161 single-use helpers that each add one `u64` | 3,064 | 4,856 |
-| 161 single-use helpers that each add one checked `u128` | 57,404 | 38,928 |
+| 161 single-use helpers that each add one checked `u128` | 1,764 | 4,388 |
+| 24 calls to one checked `u128` increment helper | 1,692 | 4,352 |
+| 24 calls to one checked `u128` decrement helper | 1,692 | 4,353 |
 | Checked subtraction with both literal limbs above `i64::MAX` | 1,748 | 4,381 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |
@@ -200,9 +207,10 @@ and the conditional test executes both the addition and the bypass paths.
 In the `u128` case, the previous build with a retained call used 84,144 bytes
 and 52,343 cycles for the input `7`. Expanding the whole chain with byte-wise
 literal loads used 87,028 bytes and 53,740 cycles. Loading literals as two
-immediates brings both the expanded and hand-written versions to 57,404 bytes
-and 38,928 cycles. Subtracting a literal with both high bits set also tests
-underflow and incorrect expected values.
+immediates brought both versions to 57,404 bytes and 38,928 cycles. Combining
+the consecutive additions leaves one checked addition in both versions, using
+1,764 bytes and 4,388 cycles. The shared increment and decrement tests also
+exercise overflow, underflow and incorrect expected values.
 The separate shared `u64` increment test previously retained all 161 calls
 and used 3,128 bytes and 9,220 cycles. The operation now replaces each call
 and produces a byte-identical ELF to the hand-written additions.

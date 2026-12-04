@@ -2721,7 +2721,8 @@ pub(crate) fn generate_optimized(
             generator.lower_diagnostics(ast).map_err(collapse_ir_errors)?
         }
     };
-    let erased = helpers.prune(&mut ir);
+    let fused = helper_inlining::fuse_checked_adjustments(&mut ir);
+    let erased = helpers.prune(&mut ir, &fused);
     crate::effects::populate(&mut ir)?;
     Ok((ir, erased))
 }
