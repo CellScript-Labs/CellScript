@@ -327,6 +327,7 @@ pub(super) fn validate_block_abi(
                     ".Lallocated_borrowed_",
                     ".Lallocated_args_",
                     ".Lallocated_scalar_",
+                    ".Lchecked_array_range_",
                     ".Lallocated_branch_",
                     ".Lallocated_return_",
                     ".Lallocated_call_",

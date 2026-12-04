@@ -1,4 +1,5 @@
 pub mod allocated_values;
+mod array_index_machine;
 mod bindings;
 pub mod bounded_nested;
 mod cell_data_view;

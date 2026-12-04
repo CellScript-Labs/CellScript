@@ -791,6 +791,7 @@ pub struct CodeGenerator {
     /// Boolean temporaries consumed only by their defining block terminator.
     /// These can lower directly to a branch without a stack round trip.
     branch_only_vars: BTreeSet<usize>,
+    bounded_index_heads: HashSet<BlockId>,
     /// Fixed-byte parameter pointer slots backed by a separate ABI length word.
     fixed_byte_param_size_offsets: HashMap<usize, usize>,
     /// Fixed-width aggregate pointer slots backed by ABI bytes, keyed by IR variable id.
@@ -1025,6 +1026,7 @@ impl CodeGenerator {
             local_schema_value_widths: HashMap::new(),
             stack_vector_argument_buffers: BTreeMap::new(),
             branch_only_vars: BTreeSet::new(),
+            bounded_index_heads: HashSet::new(),
             fixed_byte_param_size_offsets: HashMap::new(),
             aggregate_pointer_sources: HashMap::new(),
             tuple_call_return_vars: HashMap::new(),
@@ -2970,7 +2972,7 @@ impl CodeGenerator {
             } else {
                 None
             };
-            self.generate_instruction(instruction)?;
+            self.generate_instruction(instruction, index == 0 && self.bounded_index_heads.contains(&block.id))?;
             if let Some(marker) = scalar_marker {
                 self.emit_label(&format!("{marker}_end"));
             }
@@ -3082,7 +3084,7 @@ impl CodeGenerator {
         Ok(true)
     }
 
-    fn generate_instruction(&mut self, instruction: &IrInstruction) -> Result<()> {
+    fn generate_instruction(&mut self, instruction: &IrInstruction, bounded_index: bool) -> Result<()> {
         match instruction {
             IrInstruction::LoadConst { dest, value } => {
                 self.emit_load_const(dest, value)?;
@@ -3103,7 +3105,7 @@ impl CodeGenerator {
                 self.emit_field_access(dest, obj, field)?;
             }
             IrInstruction::Index { dest, arr, idx } => {
-                self.emit_index(dest, arr, idx)?;
+                self.emit_index(dest, arr, idx, bounded_index)?;
             }
             IrInstruction::Length { dest, operand } => {
                 self.emit_length(dest, operand)?;

@@ -311,6 +311,7 @@ pub fn check_bundle_values(
     wide_arithmetic::validate_shared_divider(record, &elf, artifact)?;
     let terminal_sink = crate::failure::validate_verifier_failures(record, &elf)?;
     validate_stack_discipline(record, &elf, terminal_sink)?;
+    crate::array_index_machine::validate(record, &elf)?;
     crate::fixed_results::validate(record, &elf)?;
     validate_syscalls(record, &elf)?;
     validate_script_hash_machine_contract(record, &elf)?;

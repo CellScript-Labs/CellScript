@@ -82,6 +82,8 @@ mod allocated_sorted_inputs;
 
 #[path = "artifact_checker/allocated_wide_transport.rs"]
 mod allocated_wide_transport;
+#[path = "artifact_checker/array_index_range.rs"]
+mod array_index_range;
 
 #[path = "artifact_checker/cell_data_results.rs"]
 mod cell_data_results;

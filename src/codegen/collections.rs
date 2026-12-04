@@ -1,7 +1,84 @@
 use super::*;
 
 impl CodeGenerator {
-    pub(super) fn emit_index(&mut self, dest: &IrVar, arr: &IrOperand, idx: &IrOperand) -> Result<()> {
+    pub(super) fn bounded_index_heads_for(&self, body: &IrBody, params: &[IrParam]) -> HashSet<BlockId> {
+        if !self.options.diagnostics.enabled(crate::OptimizationPass::BranchFusion) {
+            return HashSet::new();
+        }
+        let witness_arrays = params
+            .iter()
+            .filter(|param| param.source == ParamSource::Witness && crate::ir::readonly_witness_u128_array_width(param).is_some())
+            .map(|param| param.binding.id)
+            .collect::<HashSet<_>>();
+        if witness_arrays.is_empty() {
+            return HashSet::new();
+        }
+        let mut predecessors = HashMap::<BlockId, Vec<&IrBlock>>::new();
+        for source in &body.blocks {
+            match &source.terminator {
+                IrTerminator::Jump(next) => predecessors.entry(*next).or_default().push(source),
+                IrTerminator::Branch { then_block, else_block, .. } => {
+                    predecessors.entry(*then_block).or_default().push(source);
+                    predecessors.entry(*else_block).or_default().push(source);
+                }
+                IrTerminator::Return(_) => {}
+            }
+        }
+        body.blocks
+            .iter()
+            .skip(1)
+            .filter_map(|head| {
+                let Some(IrInstruction::Index { dest, arr: IrOperand::Var(array), idx: IrOperand::Var(index) }) =
+                    head.instructions.first()
+                else {
+                    return None;
+                };
+                let IrType::Array(inner, length) = &array.ty else { return None };
+                if **inner != IrType::U128
+                    || index.ty != IrType::U64
+                    || dest.ty != IrType::U128
+                    || !(1..=2047).contains(length)
+                    || head.runtime_error.is_some()
+                    || !witness_arrays.contains(&array.id)
+                    || !self.fixed_byte_param_size_offsets.contains_key(&array.id)
+                    || [array, index, dest].into_iter().any(|var| var.id > 255 || self.scalar_slot_offset(var.id) != var.id * 8)
+                {
+                    return None;
+                }
+                let all_bounded = predecessors.get(&head.id)?.iter().all(|source| {
+                    if source.runtime_error.is_some() {
+                        return false;
+                    }
+                    match (source.instructions.last(), &source.terminator) {
+                        (Some(IrInstruction::LoadConst { dest, value: IrConst::U64(start) }), IrTerminator::Jump(_)) => {
+                            dest.id == index.id && *start < *length as u64
+                        }
+                        (
+                            Some(
+                                instruction @ IrInstruction::Binary {
+                                    op: BinaryOp::Lt,
+                                    left: IrOperand::Var(cursor),
+                                    right: IrOperand::Const(IrConst::U64(end)),
+                                    ..
+                                },
+                            ),
+                            IrTerminator::Branch { then_block, else_block, .. },
+                        ) => {
+                            *then_block == head.id
+                                && *else_block != head.id
+                                && cursor.id == index.id
+                                && (1..=*length as u64).contains(end)
+                                && self.can_fuse_branch(instruction, &source.terminator)
+                        }
+                        _ => false,
+                    }
+                });
+                all_bounded.then_some(head.id)
+            })
+            .collect()
+    }
+
+    pub(super) fn emit_index(&mut self, dest: &IrVar, arr: &IrOperand, idx: &IrOperand, bounded: bool) -> Result<()> {
         if self.emit_nested_index(dest, arr, idx) {
             return Ok(());
         }
@@ -20,7 +97,7 @@ impl CodeGenerator {
         if self.emit_stack_collection_index(dest, arr, idx) {
             return Ok(());
         }
-        if self.emit_dynamic_index_access(dest, arr, idx) {
+        if self.emit_dynamic_index_access(dest, arr, idx, bounded) {
             return Ok(());
         }
 
@@ -285,7 +362,7 @@ impl CodeGenerator {
     /// Dynamic index access: compute element offset from array type layout.
     /// Handles cases where the index is not a constant or the array is not in
     /// aggregate_pointer_sources, but the element size is still statically known.
-    fn emit_dynamic_index_access(&mut self, dest: &IrVar, arr: &IrOperand, idx: &IrOperand) -> bool {
+    fn emit_dynamic_index_access(&mut self, dest: &IrVar, arr: &IrOperand, idx: &IrOperand, bounded: bool) -> bool {
         let IrOperand::Var(arr_var) = arr else {
             return false;
         };
@@ -299,11 +376,21 @@ impl CodeGenerator {
             return false;
         };
 
+        let size_offset = self.fixed_byte_param_size_offsets.get(&arr_var.id).copied();
+        let bounded = bounded
+            && size_offset.is_some_and(|size| {
+                self.dominant_schema_exact_sizes.get(&size) != Some(&total_width)
+                    && self.block_schema_exact_sizes.get(&size) != Some(&total_width)
+            });
+        if bounded {
+            let marker = self.fresh_label("checked_array_range");
+            self.emit_label(&marker);
+        }
         self.emit("# index access");
         self.emit(format!("# cellscript abi: dynamic index element_size={}", element_width));
 
         // Bounds check: if we have a size offset, verify total data is large enough
-        if let Some(size_offset) = self.fixed_byte_param_size_offsets.get(&arr_var.id).copied() {
+        if let Some(size_offset) = size_offset {
             self.emit_loaded_schema_exact_size_check(size_offset, total_width, "dynamic index aggregate");
         }
 
@@ -321,31 +408,34 @@ impl CodeGenerator {
             self.emit_stack_load("t4", self.scalar_slot_offset(arr_var.id));
         }
 
-        // Load index value into t1
-        match idx {
-            IrOperand::Var(v) => self.emit_stack_load("t1", self.scalar_slot_offset(v.id)),
-            IrOperand::Const(IrConst::U8(n)) => self.emit(format!("li t1, {}", n)),
-            IrOperand::Const(IrConst::U16(n)) => self.emit(format!("li t1, {}", n)),
-            IrOperand::Const(IrConst::U32(n)) => self.emit(format!("li t1, {}", n)),
-            IrOperand::Const(IrConst::U64(n)) => self.emit(format!("li t1, {}", n)),
-            _ => self.emit("li t1, 0"),
-        }
+        if bounded {
+            // Each admitted edge leaves the checked cursor in t0. The
+            // retained extent gate and base load preserve that register.
+            debug_assert_eq!(element_width, 16);
+            self.emit("slli t1, t0, 4");
+        } else {
+            match idx {
+                IrOperand::Var(v) => self.emit_stack_load("t1", self.scalar_slot_offset(v.id)),
+                IrOperand::Const(IrConst::U8(n)) => self.emit(format!("li t1, {}", n)),
+                IrOperand::Const(IrConst::U16(n)) => self.emit(format!("li t1, {}", n)),
+                IrOperand::Const(IrConst::U32(n)) => self.emit(format!("li t1, {}", n)),
+                IrOperand::Const(IrConst::U64(n)) => self.emit(format!("li t1, {}", n)),
+                _ => self.emit("li t1, 0"),
+            }
+            // Indexes are unsigned, including when the high bit is set.
+            let bounds_ok = self.fresh_label("idx_bounds_ok");
+            self.emit(format!("li t2, {}", len));
+            self.emit(format!("bltu t1, t2, {}", bounds_ok));
+            self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
+            self.emit_label(&bounds_ok);
 
-        // Indexes are unsigned: high-bit u64 values must not compare as
-        // negative and escape the upper bound before pointer arithmetic.
-        let bounds_ok = self.fresh_label("idx_bounds_ok");
-        self.emit(format!("li t2, {}", len));
-        self.emit(format!("bltu t1, t2, {}", bounds_ok));
-        self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
-        self.emit_label(&bounds_ok);
-
-        // Compute offset = index * element_width
-        match element_width {
-            1 => {}
-            width if width.is_power_of_two() => self.emit(format!("slli t1, t1, {}", width.trailing_zeros())),
-            width => {
-                self.emit(format!("li t2, {}", width));
-                self.emit("mul t1, t1, t2");
+            match element_width {
+                1 => {}
+                width if width.is_power_of_two() => self.emit(format!("slli t1, t1, {}", width.trailing_zeros())),
+                width => {
+                    self.emit(format!("li t2, {}", width));
+                    self.emit("mul t1, t1, t2");
+                }
             }
         }
 

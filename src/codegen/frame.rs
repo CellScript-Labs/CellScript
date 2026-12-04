@@ -931,6 +931,7 @@ impl CodeGenerator {
         }
         let unaligned = crate::ir::checked_fixed_size(next_cell_slot.checked_add(RUNTIME_EXPR_TEMP_SIZE + RUNTIME_SCRATCH_SIZE + 16))?;
         self.storage.frame_size = crate::ir::checked_fixed_size(unaligned.checked_add(15).map(|size| size & !15))?;
+        self.bounded_index_heads = self.bounded_index_heads_for(body, params);
         let outgoing_bytes = body
             .blocks
             .iter()

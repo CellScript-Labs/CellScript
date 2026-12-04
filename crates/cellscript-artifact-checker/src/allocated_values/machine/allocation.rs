@@ -426,6 +426,7 @@ pub(super) fn validate(
             if label.starts_with(borrowed::PREFIX)
                 || label.starts_with(arguments::PREFIX)
                 || label.starts_with(crate::scalar_machine::PREFIX)
+                || label.starts_with(crate::array_index_machine::MARKER)
                 || label.starts_with(".Lallocated_call_")
                 || label.starts_with(".Lallocated_branch_")
                 || label.starts_with(".Lallocated_return_")
