@@ -22,8 +22,9 @@ fixed arrays, tuples, records, enums, and nested control flow.
 Generic specializations and functions linked from other modules and packages
 use their resolved bodies. A helper with one static call site can move into its
 caller regardless of its body length. The compiler budgets duplicated bodies
-and bounds the nesting depth of inlined calls. The public interface records
-source declarations, and the checked artifact records the emitted bodies.
+and uses an explicit continuation stack to inline acyclic call chains. The
+public interface records source declarations, and the checked artifact records
+the emitted bodies.
 An eligible wrapper can inline while keeping an ordinary call in its body.
 The retained call follows the original argument and result ABI. A stable
 borrow passed through an inlined wrapper can form its reference on the path
@@ -66,9 +67,9 @@ comparison loops select their specialized runtime operation before inlining,
 so erasing the helper preserves the fused comparison.
 
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
-remain for runtime operations outside the admitted effect and type contracts,
-duplicated bodies beyond the expansion budget, or deeply nested replay. The
-native artifact cache uses generation v251 with this lowering.
+remain for runtime operations outside the admitted effect and type contracts
+or duplicated bodies beyond the expansion budget. The native artifact cache
+uses generation v252 with this lowering.
 
 ### CKB-VM measurements
 
@@ -132,6 +133,9 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Wrapper returning the fixed record from a shared callee | 5,492 | 11,619 and 9,831 |
 | Wrapper returning the nine-field fixed tuple from a shared callee | 5,812 | 14,652 and 12,864 |
 | 161 forwarding helpers that swap checked `u128` arguments | 1,896 | 4,749 |
+| 161 single-use helpers that each add one `u64` | 3,064 | 4,856 |
+| 161 single-use helpers that each add one checked `u128` | 87,028 | 53,740 |
+| 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 24 call sites forwarding a constant to a shared checked helper | 13,948 | 19,260 |
 | Forwarded record used by both a mutable and an immutable parameter | 2,568 | 6,703 |
 
@@ -140,6 +144,14 @@ subtraction. The 24-site case retains exactly 24 calls to the shared helper
 and erases both forwarding functions. Duplicating a forwarded record keeps
 the original snapshot visible to the immutable parameter and preserves a
 division failure in an argument the terminal function drops.
+
+The `u64` addition chain previously retained one machine call, used 3,128
+bytes and took 4,900 cycles. All three single-use chains now erase every
+ordinary call in the standard build. The `u128` test also exercises overflow,
+and the conditional test executes both the addition and the bypass paths.
+In the `u128` case, the previous build with a retained call used 84,144 bytes
+and 52,343 cycles for the input `7`. The fully expanded build matches the
+hand-written sequence at 87,028 bytes and 53,740 cycles.
 
 The mutable record helper with its ordinary call frame uses 1,984 bytes and
 5,232 cycles. The mutable `u128` parameter now uses 3,680 bytes and 5,933 cycles,

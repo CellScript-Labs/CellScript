@@ -807,6 +807,75 @@ fn deep_forwarding_chains_compose_checked_calls_and_argument_permutations() {
 }
 
 #[test]
+fn deep_arithmetic_and_control_flow_replay_without_an_ordinary_call() {
+    const LAYERS: usize = 161;
+    for (name, ty, conditional) in [
+        ("deep_scalar_arithmetic", "u64", false),
+        ("deep_checked_arithmetic", "u128", false),
+        ("deep_conditional_arithmetic", "u64", true),
+    ] {
+        let guard = if conditional { ", advance: bool" } else { "" };
+        let guard_argument = if conditional { ", advance" } else { "" };
+        let step = |value: &str| {
+            if conditional {
+                format!("if advance {{ {value} + 1 }} else {{ {value} }}")
+            } else {
+                format!("{value} + 1")
+            }
+        };
+        let mut helpers = format!("private fn layer0(value: {ty}{guard}) -> {ty} {{ let next = {}; next }}\n", step("value"));
+        let mut direct = format!("let step0 = {};\n", step("value"));
+        for index in 1..LAYERS {
+            let previous = index - 1;
+            writeln!(
+                helpers,
+                "private fn layer{index}(value: {ty}{guard}) -> {ty} {{ let prior = layer{previous}(value{guard_argument}); let next = {}; next }}",
+                step("prior"),
+            )
+            .unwrap();
+            writeln!(direct, "let step{index} = {};", step(&format!("step{previous}"))).unwrap();
+        }
+        let last = LAYERS - 1;
+        writeln!(direct, "require step{last} == expected;").unwrap();
+        let witness_guard = if conditional { ", witness advance: bool" } else { "" };
+        let wide = ty == "u128";
+        let arg = |value: u128| if wide { Arg::U128(value) } else { Arg::U64(u64::try_from(value).unwrap()) };
+        let mut inputs = vec![(7, 7 + LAYERS as u128, true, 0), (7, 1, true, ASSERTION)];
+        if wide {
+            inputs.push((u128::MAX - LAYERS as u128, u128::MAX, true, 0));
+            inputs.push((u128::MAX, 0, true, OVERFLOW));
+        } else if conditional {
+            inputs.push((u64::MAX as u128, u64::MAX as u128, false, 0));
+        }
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: &format!("witness value: {ty}, witness expected: {ty}{witness_guard}"),
+            helper: &helpers,
+            inline: &direct,
+            abstraction: &format!("require layer{last}(value{guard_argument}) == expected;"),
+            inputs: inputs
+                .into_iter()
+                .map(|(value, expected, advance, exit_code)| Input {
+                    arguments: [arg(value), arg(expected)].into_iter().chain(conditional.then_some(Arg::Bool(advance))).collect(),
+                    exit_code,
+                })
+                .collect(),
+        };
+        check_pair(&case, "layer0", 0, 1, true);
+        let artifact = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(artifact
+            .verified_lowering_record
+            .as_ref()
+            .unwrap()
+            .typed_semantics
+            .entries
+            .iter()
+            .all(|entry| entry.kind != "helper"));
+    }
+}
+
+#[test]
 fn heavily_shared_forwarders_call_one_retained_helper_per_site() {
     const SITES: usize = 24;
     let inline = "require compute(value, 3) == expected;".repeat(SITES);

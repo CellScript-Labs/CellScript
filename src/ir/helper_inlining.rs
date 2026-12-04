@@ -7,11 +7,12 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 mod control_flow;
+mod replay;
 use control_flow::InlineControlFlow;
+use replay::InlineInvocation;
 
 // A body used once can move into its caller without duplicating its code.
-// Budget copies across multiple sites and bound recursive replay separately.
-const MAX_INLINE_DEPTH: usize = 128;
+// Budget copies across multiple sites. Replay uses a heap continuation stack.
 const MAX_DUPLICATED_STEPS: usize = 16;
 
 #[derive(Clone, Default)]
@@ -44,21 +45,12 @@ struct InlineHelper {
 #[derive(Clone, Copy, Default)]
 struct InlineCost {
     steps: usize,
-    depth: usize,
 }
 
 impl InlineCost {
     fn add_steps(&mut self, steps: usize, limit: usize) -> Option<()> {
         self.steps = self.steps.checked_add(steps)?;
         (self.steps <= limit).then_some(())
-    }
-
-    fn include(&mut self, callee: Self, limit: usize) -> Option<()> {
-        self.depth = self.depth.max(callee.depth + 1);
-        if self.depth > MAX_INLINE_DEPTH {
-            return None;
-        }
-        self.add_steps(callee.steps, limit)
     }
 }
 
@@ -257,7 +249,7 @@ impl InlineHelpers {
     ) -> Option<CallInlining> {
         let mut expanded = *cost;
         if let Some(callee) = self.call_plan(target, dest, args)
-            && expanded.include(callee.cost, limit).is_some()
+            && expanded.add_steps(callee.cost.steps, limit).is_some()
         {
             *cost = expanded;
             return Some(CallInlining::Expand);
@@ -444,10 +436,7 @@ impl InlineHelpers {
         }
         // This substitutes one ordinary call for another. Even at a heavily
         // shared site, it does not duplicate the pointed-to body.
-        Some((
-            InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: false }),
-            InlineCost { steps: 1, depth: 0 },
-        ))
+        Some((InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: false }), InlineCost { steps: 1 }))
     }
 
     pub(super) fn prune(&self, module: &mut IrModule) -> Vec<String> {
@@ -670,7 +659,8 @@ impl IrGenerator<'_> {
                 InlineArgument::Borrow(owner) => IrOperand::Var(owner.clone()),
             })
             .collect::<Vec<_>>();
-        let (operand, active) = self.replay_inline_helper(&helper, &operands, &owned_arguments, active, blocks);
+        let invocation = InlineInvocation { plan: helper, arguments: operands, owned_arguments };
+        let (operand, active) = self.replay_inline_helper(invocation, active, blocks);
         // The ordinary calling convention returns an owned value. Preserve
         // it if replay forwards a local the caller can change later.
         let operand = if matches!(&operand, IrOperand::Var(var) if self.mutable_local_ids.contains(&var.id)) {
@@ -679,218 +669,6 @@ impl IrGenerator<'_> {
             operand
         };
         Some(LoweredExpr { operand, current: Some(active) })
-    }
-
-    fn replay_inline_helper(
-        &mut self,
-        plan: &InlineHelper,
-        args: &[IrOperand],
-        owned_arguments: &[usize],
-        mut active: BlockId,
-        blocks: &mut Vec<IrBlock>,
-    ) -> (IrOperand, BlockId) {
-        let (steps, output) = match &plan.body {
-            InlineBody::Value { steps, output } => (steps, output),
-            InlineBody::ControlFlow(body) => {
-                return self.replay_inline_control_flow(body, &plan.result, args, owned_arguments, active, blocks);
-            }
-            InlineBody::Forward(forward) => {
-                return self.replay_forward(forward, &plan.result, args, owned_arguments, active, blocks);
-            }
-        };
-        let mut results = Vec::with_capacity(steps.len());
-        for step in steps {
-            let bind = |operand: &InlineOperand| operand.bind(args, &results);
-            let result = match &step.operation {
-                InlineOperation::LoadConst(value) => {
-                    let dest = self.new_var("inline_constant", step.ty.clone());
-                    self.block_mut(blocks, active)
-                        .instructions
-                        .push(IrInstruction::LoadConst { dest: dest.clone(), value: value.clone() });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::Move(value) => {
-                    let value = bind(value);
-                    let dest = self.new_var("inline_value", step.ty.clone());
-                    self.copy_aggregate_metadata(&value, dest.id);
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::Move { dest: dest.clone(), src: value });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::InlineCall { target, arguments } => {
-                    let callee = self.inline_helpers.0[target].clone();
-                    let arguments = arguments.iter().map(bind).collect::<Vec<_>>();
-                    let (result, continuation) = self.replay_inline_helper(&callee, &arguments, &[], active, blocks);
-                    active = continuation;
-                    result
-                }
-                InlineOperation::RetainedCall { target, arguments } => {
-                    let name = if matches!(target, IrCallTarget::Runtime(_)) { "inline_runtime_value" } else { "call_tmp" };
-                    let args = arguments
-                        .iter()
-                        .map(|(argument, original_type)| {
-                            self.materialize_retained_argument(bind(argument), original_type, self.block_mut(blocks, active))
-                        })
-                        .collect();
-                    let dest = self.new_var(name, step.ty.clone());
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
-                        dest: Some(dest.clone()),
-                        func: target.clone(),
-                        args,
-                    });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::Field { object, field } => {
-                    let object = bind(object);
-                    if let IrOperand::Var(base) = &object
-                        && !self.is_mutable_value_aggregate(base)
-                        && let Some(projected) = self.aggregate_fields.get(&base.id).and_then(|fields| fields.get(field))
-                        && projected.ty == step.ty
-                        && self.aggregate_field_read_dominates(projected.id)
-                    {
-                        IrOperand::Var(projected.clone())
-                    } else {
-                        let dest = self.new_var("inline_field", step.ty.clone());
-                        self.block_mut(blocks, active).instructions.push(IrInstruction::FieldAccess {
-                            dest: dest.clone(),
-                            obj: object,
-                            field: field.clone(),
-                        });
-                        IrOperand::Var(dest)
-                    }
-                }
-                InlineOperation::Binary { op, left, right } => {
-                    let dest = self.new_var("inline_result", step.ty.clone());
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::Binary {
-                        dest: dest.clone(),
-                        op: *op,
-                        left: bind(left),
-                        right: bind(right),
-                    });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::Unary { op, operand } => {
-                    let dest = self.new_var("inline_result", step.ty.clone());
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::Unary {
-                        dest: dest.clone(),
-                        op: *op,
-                        operand: bind(operand),
-                    });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::Deref(operand) => {
-                    let operand = bind(operand);
-                    if operand.ty() == step.ty {
-                        operand
-                    } else {
-                        let dest = self.new_var("inline_deref", step.ty.clone());
-                        self.block_mut(blocks, active).instructions.push(IrInstruction::Unary {
-                            dest: dest.clone(),
-                            op: UnaryOp::Deref,
-                            operand,
-                        });
-                        IrOperand::Var(dest)
-                    }
-                }
-                InlineOperation::Index { array, index } => {
-                    let (arr, idx) = (bind(array), bind(index));
-                    if let IrOperand::Var(base) = &arr
-                        && !self.is_mutable_value_aggregate(base)
-                        && let Some(index) = const_usize_operand(&idx)
-                        && let Some(value) = self.aggregate_elements.get(&base.id).and_then(|elements| elements.get(index))
-                        && self.aggregate_field_read_dominates(value.id)
-                    {
-                        results.push(IrOperand::Var(value.clone()));
-                        continue;
-                    }
-                    let dest = self.new_var("inline_element", step.ty.clone());
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::Index { dest: dest.clone(), arr, idx });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::Tuple(fields) => {
-                    let fields = fields.iter().map(bind).collect::<Vec<_>>();
-                    let dest = self.new_var("inline_aggregate", step.ty.clone());
-                    self.remember_inline_aggregate(&dest, &fields);
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::Tuple { dest: dest.clone(), fields });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::EnumConstruct { owner, variant, fields } => {
-                    let dest = self.new_var("inline_enum", step.ty.clone());
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::EnumConstruct {
-                        dest: dest.clone(),
-                        enum_name: owner.clone(),
-                        variant: variant.clone(),
-                        fields: fields.iter().map(bind).collect(),
-                    });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::EnumTag { owner, operand } => {
-                    let dest = self.new_var("inline_tag", step.ty.clone());
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::EnumTag {
-                        dest: dest.clone(),
-                        operand: bind(operand),
-                        enum_name: owner.clone(),
-                    });
-                    IrOperand::Var(dest)
-                }
-                InlineOperation::EnumPayload { owner, operand, variant, field_index } => {
-                    let dest = self.new_var("inline_payload", step.ty.clone());
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::EnumPayload {
-                        dest: dest.clone(),
-                        operand: bind(operand),
-                        enum_name: owner.clone(),
-                        variant: variant.clone(),
-                        field_index: *field_index,
-                    });
-                    IrOperand::Var(dest)
-                }
-            };
-            results.push(result);
-        }
-        (output.bind(args, &results), active)
-    }
-
-    fn replay_forward(
-        &mut self,
-        forward: &InlineForward,
-        result: &IrType,
-        args: &[IrOperand],
-        owned_arguments: &[usize],
-        active: BlockId,
-        blocks: &mut Vec<IrBlock>,
-    ) -> (IrOperand, BlockId) {
-        let arguments = forward.arguments.iter().map(|argument| argument.bind(args));
-        if forward.replay {
-            // An owned snapshot can move into a mutable parameter only if
-            // no other parameter will still observe that same snapshot.
-            let mut uses = vec![0; args.len()];
-            for argument in &forward.arguments {
-                if let ForwardArgument::Parameter(index) = argument {
-                    uses[*index] += 1;
-                }
-            }
-            let owned = forward
-                .arguments
-                .iter()
-                .enumerate()
-                .filter_map(|(index, argument)| match argument {
-                    ForwardArgument::Parameter(source) if uses[*source] == 1 && owned_arguments.contains(source) => Some(index),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            let callee = self.inline_helpers.0[&forward.target].clone();
-            return self.replay_inline_helper(&callee, &arguments.collect::<Vec<_>>(), &owned, active, blocks);
-        }
-
-        let block = self.block_mut(blocks, active);
-        let args =
-            arguments.zip(&forward.parameter_types).map(|(value, ty)| self.materialize_retained_argument(value, ty, block)).collect();
-        let dest = self.new_var("call_tmp", result.clone());
-        block.instructions.push(IrInstruction::Call {
-            dest: Some(dest.clone()),
-            func: IrCallTarget::Function(forward.target.clone()),
-            args,
-        });
-        (IrOperand::Var(dest), active)
     }
 
     fn remember_inline_aggregate(&mut self, aggregate: &IrVar, fields: &[IrOperand]) {

@@ -1,5 +1,6 @@
 //! Inline value-only control flow into the caller's existing continuation.
 
+use super::replay::ReplayProgress;
 use super::*;
 
 pub(super) struct InlineControlFlow {
@@ -154,117 +155,176 @@ fn value_destination(instruction: &IrInstruction) -> Option<&IrVar> {
     }
 }
 
-impl IrGenerator<'_> {
-    pub(super) fn replay_inline_control_flow(
-        &mut self,
-        plan: &InlineControlFlow,
-        result: &IrType,
-        args: &[IrOperand],
-        owned_arguments: &[usize],
-        active: BlockId,
+/// A suspended CFG replay owns its variable map and its unresolved exits.
+/// The caller resumes at the block returned by its nested replay.
+pub(super) struct ControlFlowReplay {
+    helper: Arc<InlineHelper>,
+    parameters: HashMap<usize, IrOperand>,
+    locals: HashMap<usize, IrVar>,
+    mutable_locals: Vec<usize>,
+    entry: BlockId,
+    mapped: HashMap<BlockId, BlockId>,
+    exits: Vec<(BlockId, usize)>,
+    block_index: usize,
+    next_instruction: usize,
+    pending_call: Option<(usize, usize)>,
+}
+
+impl ControlFlowReplay {
+    pub(super) fn new(
+        generator: &mut IrGenerator<'_>,
+        invocation: InlineInvocation,
+        active: &mut BlockId,
         blocks: &mut Vec<IrBlock>,
-    ) -> (IrOperand, BlockId) {
-        let mut local_values =
-            plan.locals.iter().map(|(id, var)| (*id, self.new_var(&var.name, var.ty.clone()))).collect::<HashMap<_, _>>();
+    ) -> Self {
+        let InlineBody::ControlFlow(plan) = &invocation.plan.body else { unreachable!("CFG replay owns a control-flow plan") };
+        let mut locals =
+            plan.locals.iter().map(|(id, var)| (*id, generator.new_var(&var.name, var.ty.clone()))).collect::<HashMap<_, _>>();
         let mut parameters = HashMap::new();
-        for (index, (param, argument)) in plan.parameters.iter().zip(args).enumerate() {
+        for (index, (param, argument)) in plan.parameters.iter().zip(invocation.arguments).enumerate() {
             let id = param.binding.id;
             // The typed narrowing proof binds the tested local to the move
             // in the success block, including when the caller supplied a literal.
             if param.is_mut || (plan.cast_sources.contains(&id) && matches!(argument, IrOperand::Const(_))) {
-                let local = if owned_arguments.contains(&index)
-                    && let IrOperand::Var(value) = argument
+                let local = if invocation.owned_arguments.contains(&index)
+                    && let IrOperand::Var(value) = &argument
                 {
                     value.clone()
                 } else {
-                    self.materialize_owned_operand(&param.name, argument.clone(), self.block_mut(blocks, active))
+                    generator.materialize_owned_operand(&param.name, argument, generator.block_mut(blocks, *active))
                 };
-                local_values.insert(id, local);
+                locals.insert(id, local);
             } else {
                 parameters.insert(id, argument);
             }
         }
-        let mutable_locals = plan.mutable_locals.iter().map(|id| local_values[id].id).collect::<Vec<_>>();
-        self.mutable_local_ids.extend(mutable_locals.iter().copied());
-        let bind = |operand: &IrOperand, locals: &HashMap<usize, IrVar>| match operand {
+        let mutable_locals = plan.mutable_locals.iter().map(|id| locals[id].id).collect::<Vec<_>>();
+        generator.mutable_local_ids.extend(mutable_locals.iter().copied());
+        if plan.reenters {
+            let entry = generator.push_block(blocks);
+            generator.block_mut(blocks, *active).terminator = IrTerminator::Jump(entry);
+            *active = entry;
+        }
+        let exits = Vec::with_capacity(plan.blocks.len());
+        Self {
+            helper: invocation.plan,
+            parameters,
+            locals,
+            mutable_locals,
+            entry: *active,
+            mapped: HashMap::new(),
+            exits,
+            block_index: 0,
+            next_instruction: 0,
+            pending_call: None,
+        }
+    }
+
+    fn bind(&self, operand: &IrOperand) -> IrOperand {
+        match operand {
             IrOperand::Var(var) => {
-                parameters.get(&var.id).map_or_else(|| IrOperand::Var(locals[&var.id].clone()), |value| (*value).clone())
+                self.parameters.get(&var.id).cloned().unwrap_or_else(|| IrOperand::Var(self.locals[&var.id].clone()))
             }
             IrOperand::Const(value) => IrOperand::Const(value.clone()),
-        };
+        }
+    }
 
-        let entry = if plan.reenters {
-            let entry = self.push_block(blocks);
-            self.block_mut(blocks, active).terminator = IrTerminator::Jump(entry);
-            entry
-        } else {
-            active
-        };
-        let mut mapped = HashMap::new();
-        let mut exits = Vec::with_capacity(plan.blocks.len());
-        // Lay out nested continuations adjacent to the instructions that call
-        // them. Resolve the enclosing branches after allocating their targets.
-        for (index, original) in plan.blocks.iter().enumerate() {
-            let mut active = if index == 0 { entry } else { self.push_block(blocks) };
-            mapped.insert(original.id, active);
-            for (index, instruction) in original.instructions.iter().enumerate() {
-                if let IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args } = instruction
-                    && plan.expanded_calls.contains(&(original.id, index))
-                {
-                    let callee = self.inline_helpers.0[target].clone();
-                    let arguments = args.iter().map(|arg| bind(arg, &local_values)).collect::<Vec<_>>();
-                    let first_callee_local = self.var_counter;
-                    let (value, continuation) = self.replay_inline_helper(&callee, &arguments, &[], active, blocks);
-                    active = continuation;
-                    if let IrOperand::Var(var) = &value
-                        && var.id >= first_callee_local
-                        && plan.call_aliases.contains(&dest.id)
+    pub(super) fn resume(
+        &mut self,
+        generator: &mut IrGenerator<'_>,
+        active: &mut BlockId,
+        blocks: &mut Vec<IrBlock>,
+    ) -> ReplayProgress {
+        let InlineBody::ControlFlow(plan) = &self.helper.body else { unreachable!("CFG replay owns a control-flow plan") };
+        // Lay out nested continuations next to their call sites. Resolve
+        // the enclosing branches only after allocating their targets.
+        while let Some(original) = plan.blocks.get(self.block_index) {
+            if self.next_instruction == 0 {
+                *active = if self.block_index == 0 { self.entry } else { generator.push_block(blocks) };
+                self.mapped.insert(original.id, *active);
+            }
+            while let Some(instruction) = original.instructions.get(self.next_instruction) {
+                let index = self.next_instruction;
+                self.next_instruction += 1;
+                match instruction {
+                    IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args }
+                        if plan.expanded_calls.contains(&(original.id, index)) =>
                     {
-                        local_values.insert(dest.id, var.clone());
-                        continue;
+                        self.pending_call = Some((dest.id, generator.var_counter));
+                        return ReplayProgress::Invoke(InlineInvocation {
+                            plan: generator.inline_helpers.0[target].clone(),
+                            arguments: args.iter().map(|arg| self.bind(arg)).collect(),
+                            owned_arguments: Vec::new(),
+                        });
                     }
-                    self.block_mut(blocks, active)
+                    IrInstruction::Call { dest: Some(dest), func, args } => {
+                        let arguments = args
+                            .iter()
+                            .map(|arg| {
+                                generator.materialize_retained_argument(
+                                    self.bind(arg),
+                                    &arg.ty(),
+                                    generator.block_mut(blocks, *active),
+                                )
+                            })
+                            .collect();
+                        generator.block_mut(blocks, *active).instructions.push(IrInstruction::Call {
+                            dest: Some(self.locals[&dest.id].clone()),
+                            func: func.clone(),
+                            args: arguments,
+                        });
+                    }
+                    _ => generator
+                        .block_mut(blocks, *active)
                         .instructions
-                        .push(IrInstruction::Move { dest: local_values[&dest.id].clone(), src: value });
-                } else if let IrInstruction::Call { dest: Some(dest), func, args } = instruction {
-                    let arguments = args
-                        .iter()
-                        .map(|arg| {
-                            self.materialize_retained_argument(bind(arg, &local_values), &arg.ty(), self.block_mut(blocks, active))
-                        })
-                        .collect();
-                    self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
-                        dest: Some(local_values[&dest.id].clone()),
-                        func: func.clone(),
-                        args: arguments,
-                    });
-                } else {
-                    self.block_mut(blocks, active)
-                        .instructions
-                        .push(remap(instruction, &local_values, &|operand| bind(operand, &local_values)));
+                        .push(remap(instruction, &self.locals, &|operand| self.bind(operand))),
                 }
             }
-            let block = self.block_mut(blocks, active);
-            block.runtime_error = original.runtime_error;
-            if block.runtime_error.is_none() {
-                exits.push((active, &original.terminator));
+            generator.block_mut(blocks, *active).runtime_error = original.runtime_error;
+            if original.runtime_error.is_none() {
+                self.exits.push((*active, self.block_index));
             }
+            self.block_index += 1;
+            self.next_instruction = 0;
         }
-        let join = (plan.returns > 1).then(|| self.push_block(blocks));
-        let output = join.filter(|_| *result != IrType::Unit).map(|_| self.new_var("inline_return", result.clone()));
-        let mut returned = (output.clone().map_or(IrOperand::Const(IrConst::Unit), IrOperand::Var), join.unwrap_or(entry));
+        let (value, continuation) = self.finish(generator, blocks);
+        *active = continuation;
+        ReplayProgress::Return(value)
+    }
 
-        for (id, terminator) in exits {
-            let block = self.block_mut(blocks, id);
-            block.terminator = match terminator {
-                IrTerminator::Jump(target) => IrTerminator::Jump(mapped[target]),
+    pub(super) fn accept(&mut self, generator: &IrGenerator<'_>, value: IrOperand, active: BlockId, blocks: &mut [IrBlock]) {
+        let (dest, first_callee_local) = self.pending_call.take().expect("CFG replay suspended at a call");
+        let InlineBody::ControlFlow(plan) = &self.helper.body else { unreachable!("CFG replay owns a control-flow plan") };
+        if let IrOperand::Var(var) = &value
+            && var.id >= first_callee_local
+            && plan.call_aliases.contains(&dest)
+        {
+            self.locals.insert(dest, var.clone());
+        } else {
+            generator
+                .block_mut(blocks, active)
+                .instructions
+                .push(IrInstruction::Move { dest: self.locals[&dest].clone(), src: value });
+        }
+    }
+
+    fn finish(&mut self, generator: &mut IrGenerator<'_>, blocks: &mut Vec<IrBlock>) -> (IrOperand, BlockId) {
+        let InlineBody::ControlFlow(plan) = &self.helper.body else { unreachable!("CFG replay owns a control-flow plan") };
+        let result = &self.helper.result;
+        let join = (plan.returns > 1).then(|| generator.push_block(blocks));
+        let output = join.filter(|_| *result != IrType::Unit).map(|_| generator.new_var("inline_return", result.clone()));
+        let mut returned = (output.clone().map_or(IrOperand::Const(IrConst::Unit), IrOperand::Var), join.unwrap_or(self.entry));
+        for &(id, index) in &self.exits {
+            let block = generator.block_mut(blocks, id);
+            block.terminator = match &plan.blocks[index].terminator {
+                IrTerminator::Jump(target) => IrTerminator::Jump(self.mapped[target]),
                 IrTerminator::Branch { cond, then_block, else_block } => IrTerminator::Branch {
-                    cond: bind(cond, &local_values),
-                    then_block: mapped[then_block],
-                    else_block: mapped[else_block],
+                    cond: self.bind(cond),
+                    then_block: self.mapped[then_block],
+                    else_block: self.mapped[else_block],
                 },
                 IrTerminator::Return(value) => {
-                    let value = value.as_ref().map_or(IrOperand::Const(IrConst::Unit), |operand| bind(operand, &local_values));
+                    let value = value.as_ref().map_or(IrOperand::Const(IrConst::Unit), |operand| self.bind(operand));
                     if let Some(join) = join {
                         if let Some(dest) = &output {
                             block.instructions.push(IrInstruction::Move { dest: dest.clone(), src: value });
@@ -277,13 +337,12 @@ impl IrGenerator<'_> {
                 }
             };
         }
-        // These locals are private to the replay. The caller can keep its
-        // result without copying it again, but pre-mutation projections and
-        // preservation facts no longer describe that result.
-        for id in mutable_locals {
-            self.mutable_local_ids.remove(&id);
-            self.invalidate_local_value_projections(id);
-            self.record_update_copied_fields.remove(&id);
+        // The caller can keep the result, but facts from before a private
+        // local's mutation no longer describe it.
+        for id in self.mutable_locals.drain(..) {
+            generator.mutable_local_ids.remove(&id);
+            generator.invalidate_local_value_projections(id);
+            generator.record_update_copied_fields.remove(&id);
         }
         returned
     }
