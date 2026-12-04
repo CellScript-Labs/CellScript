@@ -1,15 +1,10 @@
-//! Lower single wide operations and combine consecutive checked unsigned adjustments.
+//! Replay straight-line wide integer programs and combine checked unsigned adjustments.
 
 use super::*;
 use crate::ir::type_visit::visit_instruction_variable_accesses;
 use crate::ir::u128_storage::{materialized_u128_destination, narrow_unsigned, readonly_witness_integer, u128_pair_result_type};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-
-enum KernelOperand {
-    Parameter(usize),
-    Literal(IrConst),
-}
 
 #[derive(Clone, Copy)]
 enum Operand<'a> {
@@ -18,33 +13,10 @@ enum Operand<'a> {
 }
 
 impl Operand<'_> {
-    fn into_ir(self) -> IrOperand {
-        match self {
-            Self::Local(var) => IrOperand::Var(var.clone()),
-            Self::Literal(value) => IrOperand::Const(value.clone()),
-        }
-    }
-
     fn ty(self) -> IrType {
         match self {
             Self::Local(var) => var.ty.clone(),
             Self::Literal(value) => value.ty(),
-        }
-    }
-}
-
-impl KernelOperand {
-    fn in_definition(value: &IrOperand, parameters: &[IrParam]) -> Option<Self> {
-        match operand(value)? {
-            Operand::Local(var) => parameters.iter().position(|param| param.binding.id == var.id).map(Self::Parameter),
-            Operand::Literal(value) => Some(Self::Literal(value.clone())),
-        }
-    }
-
-    fn in_call<'a>(&'a self, arguments: &'a [IrOperand]) -> Option<Operand<'a>> {
-        match self {
-            Self::Parameter(index) => operand(arguments.get(*index)?),
-            Self::Literal(value) => Some(Operand::Literal(value)),
         }
     }
 }
@@ -59,60 +31,129 @@ fn operand(value: &IrOperand) -> Option<Operand<'_>> {
     }
 }
 
-fn result_type(op: BinaryOp, left: Operand<'_>, right: Operand<'_>) -> Option<IrType> {
-    if left.ty() != IrType::U128 {
+fn call_operand<'a>(value: &'a InlineOperand, args: &'a [IrOperand]) -> Option<Operand<'a>> {
+    match value {
+        InlineOperand::Parameter(index) => operand(args.get(*index)?),
+        InlineOperand::Const(value) => Some(Operand::Literal(value)),
+        _ => None,
+    }
+}
+
+fn binary_result_type(op: BinaryOp, left: IrType, right: IrType) -> Option<IrType> {
+    if left == IrType::Bool {
+        return (right == left && matches!(op, BinaryOp::Eq | BinaryOp::Ne)).then_some(IrType::Bool);
+    }
+    if !integer(&left) {
         return None;
     }
-    let right = right.ty();
     if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
-        return narrow_unsigned(&right).then_some(IrType::U128);
+        return narrow_unsigned(&right).then_some(left);
     }
-    if right == IrType::U128 {
-        u128_pair_result_type(op)
-    } else {
-        None
+    if right != left {
+        return None;
     }
+    u128_pair_result_type(op).map(|result| if result == IrType::U128 { left } else { result })
 }
 
-struct WideKernel {
+fn integer(ty: &IrType) -> bool {
+    *ty == IrType::U128 || narrow_unsigned(ty)
+}
+
+fn scalar_value(ty: &IrType) -> bool {
+    *ty == IrType::Bool || integer(ty)
+}
+
+struct WideOperation {
     op: BinaryOp,
-    left: KernelOperand,
-    right: KernelOperand,
-    parameters: usize,
+    left: InlineOperand,
+    right: InlineOperand,
+    result: IrType,
 }
 
-impl WideKernel {
+struct WideProgram {
+    parameters: Vec<IrType>,
+    operations: Vec<WideOperation>,
+    output: usize,
+}
+
+impl WideProgram {
     fn identify(function: &IrFunction) -> Option<Self> {
         let [block] = function.body.blocks.as_slice() else { return None };
-        let [IrInstruction::Binary { dest, op, left, right }] = block.instructions.as_slice() else { return None };
         let IrTerminator::Return(Some(IrOperand::Var(result))) = &block.terminator else { return None };
         if block.runtime_error.is_some()
-            || result_type(*op, operand(left)?, operand(right)?).as_ref() != Some(&dest.ty)
-            || result.id != dest.id
-            || function.return_type.as_ref() != Some(&dest.ty)
+            || block.instructions.len() > MAX_DUPLICATED_STEPS
+            || function.return_type.as_ref() != Some(&result.ty)
             || !function.effects.is_empty()
             || !function.body.borrow_regions.is_empty()
             || !function.body.enforced_claims.is_empty()
             || !function.body.trusted_external_calls.is_empty()
             || !function.body.zk_origins.is_empty()
-            || function
-                .params
-                .iter()
-                .any(|param| param.is_mut || param.is_ref || param.is_read_ref || param.source != ParamSource::Default)
+            || function.params.iter().any(|param| {
+                !integer(&param.ty) || param.is_mut || param.is_ref || param.is_read_ref || param.source != ParamSource::Default
+            })
         {
             return None;
         }
-        let left = KernelOperand::in_definition(left, &function.params)?;
-        let right = KernelOperand::in_definition(right, &function.params)?;
-        // The kernel must read every argument.
-        match (&left, &right, function.params.len()) {
-            (KernelOperand::Parameter(0), KernelOperand::Parameter(1), 2)
-            | (KernelOperand::Parameter(1), KernelOperand::Parameter(0), 2)
-            | (KernelOperand::Parameter(0), KernelOperand::Literal(_), 1)
-            | (KernelOperand::Literal(_), KernelOperand::Parameter(0), 1) => {
-                Some(Self { op: *op, left, right, parameters: function.params.len() })
+        let mut operands = function
+            .params
+            .iter()
+            .enumerate()
+            .map(|(index, param)| (param.binding.id, InlineOperand::Parameter(index)))
+            .collect::<HashMap<_, _>>();
+        let mut operations = Vec::new();
+        let mut has_wide_operation = false;
+        for instruction in &block.instructions {
+            let read = |value: &IrOperand| match value {
+                IrOperand::Var(var) => operands.get(&var.id).cloned(),
+                IrOperand::Const(value) => Some(InlineOperand::Const(value.clone())),
+            };
+            let (dest, value) = match instruction {
+                IrInstruction::Binary { dest, op, left, right }
+                    if binary_result_type(*op, left.ty(), right.ty()).as_ref() == Some(&dest.ty) =>
+                {
+                    has_wide_operation |= left.ty() == IrType::U128;
+                    let index = operations.len();
+                    operations.push(WideOperation { op: *op, left: read(left)?, right: read(right)?, result: dest.ty.clone() });
+                    (dest, InlineOperand::Result(index))
+                }
+                IrInstruction::Move { dest, src } if scalar_value(&dest.ty) && dest.ty == src.ty() => (dest, read(src)?),
+                IrInstruction::LoadConst { dest, value } if scalar_value(&dest.ty) && dest.ty == value.ty() => {
+                    (dest, InlineOperand::Const(value.clone()))
+                }
+                _ => return None,
+            };
+            if operands.insert(dest.id, value).is_some() {
+                return None;
             }
-            _ => None,
+        }
+        let InlineOperand::Result(output) = operands.get(&result.id)? else { return None };
+        has_wide_operation.then(|| Self {
+            parameters: function.params.iter().map(|param| param.ty.clone()).collect(),
+            operations,
+            output: *output,
+        })
+    }
+
+    fn matches_call(&self, args: &[IrOperand], dest: &IrVar) -> bool {
+        dest.ty == self.operations[self.output].result
+            && args.len() == self.parameters.len()
+            && args.iter().zip(&self.parameters).all(|(arg, ty)| arg.ty() == *ty)
+    }
+
+    fn expand(&self, args: &[IrOperand], dest: &IrVar, next_local: &mut usize, output: &mut Vec<IrInstruction>) {
+        let mut results = Vec::with_capacity(self.operations.len());
+        for (index, operation) in self.operations.iter().enumerate() {
+            let result = if index == self.output {
+                dest.clone()
+            } else {
+                let id = *next_local;
+                *next_local += 1;
+                IrVar { id, name: "inline_result".into(), ty: operation.result.clone() }
+            };
+            let left = operation.left.bind(args, &results, &[]);
+            let right = operation.right.bind(args, &results, &[]);
+            output.push(IrInstruction::Binary { dest: result.clone(), op: operation.op, left, right });
+            results.push(IrOperand::Var(result));
         }
     }
 }
@@ -159,19 +200,28 @@ impl<'a> Step<'a> {
     }
 }
 
-fn step<'a>(instruction: &'a IrInstruction, kernels: &'a HashMap<String, WideKernel>) -> Option<Step<'a>> {
+fn step<'a>(instruction: &'a IrInstruction, programs: &'a HashMap<String, WideProgram>) -> Option<Step<'a>> {
     let (dest, op, left, right, helper) = match instruction {
         IrInstruction::Binary { dest, op, left, right } => (dest, *op, operand(left)?, operand(right)?, None),
         IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(name), args } => {
-            let kernel = kernels.get(name)?;
-            if args.len() != kernel.parameters {
+            let program = programs.get(name)?;
+            let [operation] = program.operations.as_slice() else { return None };
+            if !program.matches_call(args, dest)
+                || !matches!(
+                    (&operation.left, &operation.right, args.len()),
+                    (InlineOperand::Parameter(0), InlineOperand::Parameter(1), 2)
+                        | (InlineOperand::Parameter(1), InlineOperand::Parameter(0), 2)
+                        | (InlineOperand::Parameter(0), InlineOperand::Const(_), 1)
+                        | (InlineOperand::Const(_), InlineOperand::Parameter(0), 1)
+                )
+            {
                 return None;
             }
-            (dest, kernel.op, kernel.left.in_call(args)?, kernel.right.in_call(args)?, Some(name.as_str()))
+            (dest, operation.op, call_operand(&operation.left, args)?, call_operand(&operation.right, args)?, Some(name.as_str()))
         }
         _ => return None,
     };
-    if result_type(op, left, right).as_ref() != Some(&dest.ty) {
+    if dest.ty != IrType::U128 || binary_result_type(op, left.ty(), right.ty()).as_ref() != Some(&dest.ty) {
         return None;
     }
     Some(Step { op, left, right, dest, helper })
@@ -239,11 +289,11 @@ impl<'a> Amounts<'a> {
 }
 
 pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<String> {
-    let kernels = module
+    let programs = module
         .items
         .iter()
         .filter_map(|item| match item {
-            IrItem::Function(function) => WideKernel::identify(function).map(|kernel| (function.name.clone(), kernel)),
+            IrItem::Function(function) => WideProgram::identify(function).map(|program| (function.name.clone(), program)),
             _ => None,
         })
         .collect::<HashMap<_, _>>();
@@ -256,7 +306,7 @@ pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<
             IrItem::Lock(lock) => (&mut lock.body, &lock.params, !called.contains(&lock.name)),
             _ => continue,
         };
-        fuse_body(body, params, witness_entry_only, &kernels, &mut fused_helpers);
+        fuse_body(body, params, witness_entry_only, &programs, &mut fused_helpers);
     }
     fused_helpers
 }
@@ -265,10 +315,13 @@ fn fuse_body(
     body: &mut IrBody,
     params: &[IrParam],
     witness_entry_only: bool,
-    kernels: &HashMap<String, WideKernel>,
+    programs: &HashMap<String, WideProgram>,
     fused_helpers: &mut HashSet<String>,
 ) {
-    if !body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| step(instruction, kernels).is_some()) {
+    if !body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| {
+        step(instruction, programs).is_some()
+            || matches!(instruction, IrInstruction::Call { func: IrCallTarget::Function(name), .. } if programs.contains_key(name))
+    }) {
         return;
     }
     let mut mentions = HashMap::<usize, usize>::new();
@@ -278,7 +331,7 @@ fn fuse_body(
         for instruction in &block.instructions {
             visit_instruction_variable_accesses(instruction, |var, written| {
                 *mentions.entry(var.id).or_default() += 1;
-                if written && (var.ty == IrType::U128 || narrow_unsigned(&var.ty)) {
+                if written && integer(&var.ty) {
                     *writes.entry(var.id).or_default() += 1;
                 }
                 Ok::<_, Infallible>(())
@@ -286,7 +339,7 @@ fn fuse_body(
             .unwrap();
             if let IrInstruction::Unary { op: UnaryOp::Ref, operand: IrOperand::Var(var), .. }
             | IrInstruction::StoreVar { src: IrOperand::Var(var), .. } = instruction
-                && (var.ty == IrType::U128 || narrow_unsigned(&var.ty))
+                && integer(&var.ty)
             {
                 aliased.insert(var.id);
             }
@@ -332,11 +385,11 @@ fn fuse_body(
         let mut replacements = Vec::new();
         let mut start = 0;
         while start < original.len() {
-            let Some(first) = step(&original[start], kernels).filter(|step| matches!(step.op, BinaryOp::Add | BinaryOp::Sub)) else {
+            let Some(first) = step(&original[start], programs).filter(|step| matches!(step.op, BinaryOp::Add | BinaryOp::Sub)) else {
                 start += 1;
                 continue;
             };
-            let Some(second) = original.get(start + 1).and_then(|instruction| step(instruction, kernels)) else {
+            let Some(second) = original.get(start + 1).and_then(|instruction| step(instruction, programs)) else {
                 start += 1;
                 continue;
             };
@@ -360,7 +413,7 @@ fn fuse_body(
             }
             let mut dest = first.dest;
             let mut steps = vec![first];
-            while let Some(next) = original.get(start + steps.len()).and_then(|instruction| step(instruction, kernels)) {
+            while let Some(next) = original.get(start + steps.len()).and_then(|instruction| step(instruction, programs)) {
                 if next.op != first.op
                     || mentions.get(&dest.id) != Some(&2)
                     || boundaries.get(&block.id).is_some_and(|boundaries| boundaries.contains(&(start + steps.len())))
@@ -412,16 +465,7 @@ fn fuse_body(
         remapped.insert(block.id, positions);
         block.instructions = instructions;
     }
-    for region in &mut body.borrow_regions {
-        if let Some(positions) = remapped.get(&region.start_block) {
-            region.start_instruction = positions[region.start_instruction];
-        }
-        if let (Some(block), Some(end)) = (region.end_block, &mut region.end_instruction)
-            && let Some(positions) = remapped.get(&block)
-        {
-            *end = positions[*end];
-        }
-    }
+    remap_borrow_positions(body, &remapped);
     body.source_bindings.retain(|binding| !erased_locals.contains(&binding.value.id));
     // The entry codec validates fixed-width witness values before entering
     // the body. An ordinary caller does not confer this guarantee.
@@ -431,26 +475,55 @@ fn fuse_body(
             witness_entry_only
                 && readonly_witness_integer(param)
                 && writes.get(&param.binding.id) == Some(&1)
+                && !aliased.contains(&param.binding.id)
                 && body.cell_binding_for_local(param.binding.id).is_none()
         })
         .map(|param| param.binding.id)
         .collect::<HashSet<_>>();
+    let mut next_local = mentions
+        .keys()
+        .copied()
+        .chain(params.iter().map(|param| param.binding.id))
+        .chain(body.source_bindings.iter().map(|binding| binding.value.id))
+        .chain(body.materialized_branches.iter().map(|branch| branch.result))
+        .max()
+        .map_or(0, |id| id + 1);
+    remapped.clear();
     for block in &mut body.blocks {
+        if !block.instructions.iter().any(|instruction| {
+            matches!(instruction, IrInstruction::Call { func: IrCallTarget::Function(name), .. } if programs.contains_key(name))
+        }) {
+            continue;
+        }
         let mut materialized = initial.clone();
-        for instruction in &mut block.instructions {
-            if let Some(Step { op, left, right, dest, helper: Some(helper) }) = step(instruction, kernels)
-                && [left, right].iter().all(|operand| match operand {
-                    Operand::Local(var) => materialized.contains(&var.id),
-                    Operand::Literal(_) => true,
+        let original = std::mem::take(&mut block.instructions);
+        let mut instructions = Vec::with_capacity(original.len());
+        let mut positions = Vec::with_capacity(original.len() + 1);
+        for instruction in original {
+            positions.push(instructions.len());
+            if let IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(name), args } = &instruction
+                && let Some(program) = programs.get(name)
+                && program.matches_call(args, dest)
+                && args.iter().all(|arg| match arg {
+                    IrOperand::Var(var) => materialized.contains(&var.id),
+                    IrOperand::Const(_) => true,
                 })
             {
-                // All variable inputs have an established extent. Replay at
-                // the call site without moving input validation.
-                fused_helpers.insert(helper.to_owned());
-                *instruction = IrInstruction::Binary { dest: dest.clone(), op, left: left.into_ir(), right: right.into_ir() };
+                // The original input reads cannot fail here. Preserve the
+                // order of every arithmetic check inside the ordinary call.
+                fused_helpers.insert(name.clone());
+                program.expand(args, dest, &mut next_local, &mut instructions);
+                if integer(&dest.ty) && writes.get(&dest.id) == Some(&1) && !aliased.contains(&dest.id) {
+                    materialized.insert(dest.id);
+                }
+                continue;
             }
-            let stored = materialized_u128_destination(instruction).or(match &*instruction {
-                IrInstruction::LoadConst { dest, .. } | IrInstruction::Move { dest, .. } if narrow_unsigned(&dest.ty) => Some(dest),
+            let stored = materialized_u128_destination(&instruction).or(match &instruction {
+                IrInstruction::LoadConst { dest, .. } | IrInstruction::Move { dest, .. } | IrInstruction::Binary { dest, .. }
+                    if narrow_unsigned(&dest.ty) =>
+                {
+                    Some(dest)
+                }
                 _ => None,
             });
             if let Some(dest) = stored
@@ -459,6 +532,26 @@ fn fuse_body(
             {
                 materialized.insert(dest.id);
             }
+            instructions.push(instruction);
+        }
+        if positions.len() != instructions.len() {
+            positions.push(instructions.len());
+            remapped.insert(block.id, positions);
+        }
+        block.instructions = instructions;
+    }
+    remap_borrow_positions(body, &remapped);
+}
+
+fn remap_borrow_positions(body: &mut IrBody, remapped: &HashMap<BlockId, Vec<usize>>) {
+    for region in &mut body.borrow_regions {
+        if let Some(positions) = remapped.get(&region.start_block) {
+            region.start_instruction = positions[region.start_instruction];
+        }
+        if let (Some(block), Some(end)) = (region.end_block, &mut region.end_instruction)
+            && let Some(positions) = remapped.get(&block)
+        {
+            *end = positions[*end];
         }
     }
 }

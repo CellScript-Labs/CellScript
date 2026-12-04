@@ -119,18 +119,22 @@ The compiler can sum amounts with equal repetition counts before scaling
 them, then apply the total in one checked adjustment. It rewrites the run
 when this eliminates at least two checked operations. Each partial sum,
 product, and final adjustment keeps the original overflow or underflow exit
-code. A helper containing a single wide arithmetic, bitwise, comparison
-or shift operation can lower directly at each call site when every operand
-is a literal, an already materialized local or a fixed read-only witness
-parameter validated by the entry codec. Shifts accept an unsigned count
-of type `u8`, `u16`, `u32` or `u64` and keep the runtime range check.
+code. A straight-line helper of up to 16 IR instructions containing wide
+arithmetic, bitwise, comparison or shift operations can lower directly at
+each call site when every argument is a literal, an already materialized
+local or a fixed read-only witness parameter validated by the entry codec. The compiler
+substitutes immutable copies and emits each operation in program order,
+including checked operations whose result is unused. Shifts accept an
+unsigned count of type `u8`, `u16`, `u32` or `u64` and keep the runtime range
+check. Calls with inputs that may still require validation keep the call
+boundary under this rewrite.
 
 With three or more wide quotient or remainder sites in an artifact,
 hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v267 with
+incoming status check. The native artifact cache uses generation v268 with
 this lowering.
 
 ### CKB-VM measurements
@@ -218,6 +222,9 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 calls to wide right-shift helpers with `u16` counts | 4,920 | 6,972, 6,852, 6,849, and 6,849 |
 | 24 calls to wide left-shift helpers with `u32` counts | 5,496 | 8,136, 8,016, 8,013, and 8,013 |
 | 24 calls to wide right-shift helpers with `u64` counts | 6,648 | 10,464, 10,344, 10,341, and 10,341 |
+| 24 calls to XOR then increment a `u128` | 4,608 | 12,436 |
+| 24 calls to increment then divide a `u128` | 5,116 | 118,059 |
+| 24 calls to adjust a `u64` shift count and compare the wide result | 8,484 | 11,510 and 11,630 |
 | Checked subtraction with both literal limbs above `i64::MAX` | 1,136 | 3,972 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |
@@ -337,7 +344,7 @@ ELFs executed in CKB-VM.
 
 | Boundary | Evidence |
 | --- | --- |
-| Checked `u128` operations | Addition, subtraction, multiplication, division and remainder are compared with Rust checked arithmetic and hand-written CellScript. Inputs reach both limbs and test overflow, underflow, division by zero, wrong expected values and discarded results. |
+| Checked `u128` operations | Addition, subtraction, multiplication, division and remainder are compared with Rust checked arithmetic and hand-written CellScript. Inputs reach both limbs and test overflow, underflow, division by zero, wrong expected values and discarded results. Composed helpers also test overflow before division by zero and range checks after narrow count operations. |
 | Value capture and control flow | The suite exercises reassignment between arguments, left operand capture, short-circuiting, both outcomes of a checked branch, zero and multiple loop iterations, and mutable scalar parameters. |
 | Inline admission | Checked lowering records verify call erasure for local, exported, and imported functions, including generic specializations, read-only borrowed projections, and value snapshots of mutable records. |
 | Transaction context | Witness count, conditional witness size, bounded witness parameters, and typed `InputView` parameters retain their runtime reads. The tests compare effect facts, exported interface hashes, successful cycles, assertion failures, and out-of-range failures. |

@@ -1258,6 +1258,114 @@ fn wide_bitwise_helpers_match_handwritten_operations_on_both_limbs() {
 }
 
 #[test]
+fn repeated_wide_programs_match_handwritten_values_and_trap_order() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u128, witness expected: u128".to_string();
+    for index in 1..=SITES {
+        write!(parameters, ", witness mask{index}: u128").unwrap();
+    }
+    let body = |expression: &dyn Fn(&str, &str) -> String| {
+        let mut body = String::new();
+        let mut previous = "value".to_string();
+        for index in 1..=SITES {
+            let next = format!("n{index}");
+            writeln!(body, "let {next} = {};", expression(&previous, &format!("mask{index}"))).unwrap();
+            previous = next;
+        }
+        writeln!(body, "require {previous} == expected;").unwrap();
+        body
+    };
+    let masks = (1..=SITES).map(|index| (1u128 << index) | (1u128 << (index + 64))).collect::<Vec<_>>();
+    let wide = (1 << 119) | (1 << 75) | 17;
+    let abstraction = body(&|value, mask| format!("apply({value}, {mask})"));
+    let inputs = |cases: Vec<(u128, Vec<u128>, u128, i64)>| {
+        cases
+            .into_iter()
+            .map(|(value, masks, expected, exit_code)| Input {
+                arguments: [value, expected].into_iter().chain(masks).map(Arg::U128).collect(),
+                exit_code,
+            })
+            .collect()
+    };
+
+    let incremented = masks.iter().fold(wide, |value, mask| (value ^ mask) + 1);
+    let increment = Case {
+        name: "wide_xor_then_increment",
+        declarations: "",
+        parameters: &parameters,
+        helper: "private fn apply(value: u128, mask: u128) -> u128 { let toggled = value ^ mask; toggled + 1 }",
+        inline: &body(&|value, mask| format!("({value} ^ {mask}) + 1")),
+        abstraction: &abstraction,
+        inputs: inputs(vec![
+            (wide, masks.clone(), incremented, 0),
+            (wide, masks.clone(), incremented ^ 1, ASSERTION),
+            (u128::MAX ^ masks[0], masks.clone(), 0, OVERFLOW),
+        ]),
+    };
+    check_pair(&increment, "apply", 0, SITES, true);
+
+    // If both operations can fail, the checked add still traps before the division.
+    let divisors = vec![2; SITES];
+    let mut zero_last = divisors.clone();
+    zero_last[SITES - 1] = 0;
+    let zero_first = [0].into_iter().chain(std::iter::repeat_n(2, SITES - 1)).collect::<Vec<_>>();
+    let quotient = divisors.iter().fold(wide, |value, divisor| (value + 1) / divisor);
+    let divide = Case {
+        name: "wide_increment_then_divide",
+        declarations: "",
+        parameters: &parameters,
+        helper: "private fn apply(value: u128, divisor: u128) -> u128 { (value + 1) / divisor }",
+        inline: &body(&|value, divisor| format!("({value} + 1) / {divisor}")),
+        abstraction: &abstraction,
+        inputs: inputs(vec![
+            (wide, divisors, quotient, 0),
+            (u128::MAX, zero_first.clone(), 0, OVERFLOW),
+            (wide, zero_first, 0, DIVISION),
+            (wide, zero_last, 0, DIVISION),
+        ]),
+    };
+    check_pair(&divide, "apply", 0, SITES, true);
+}
+
+#[test]
+fn repeated_wide_predicates_replay_narrow_inputs_and_keep_range_checks() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u128, witness expected: u128".to_string();
+    let mut inline = String::new();
+    let mut abstraction = String::new();
+    for index in 1..=SITES {
+        write!(parameters, ", witness count{index}: u64").unwrap();
+        writeln!(inline, "require (value >> (count{index} ^ 1)) == expected;").unwrap();
+        writeln!(abstraction, "require matches_after_shift(value, count{index}, expected);").unwrap();
+    }
+    let wide = (1u128 << 126) | (1u128 << 100) | 17;
+    let case = Case {
+        name: "repeated_wide_predicate_with_narrow_count",
+        declarations: "",
+        parameters: &parameters,
+        helper: "private fn matches_after_shift(value: u128, count: u64, expected: u128) -> bool {
+                     let amount = count ^ 1;
+                     (value >> amount) == expected
+                 }",
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs: [
+            (1, wide, 0),
+            (65, wide >> 64, 0),
+            (65, (wide >> 64) ^ 1, ASSERTION),
+            (129, 0, CellScriptRuntimeError::ShiftAmountInvalid as i64),
+        ]
+        .into_iter()
+        .map(|(count, expected, exit_code)| Input {
+            arguments: [Arg::U128(wide), Arg::U128(expected)].into_iter().chain(std::iter::repeat_n(Arg::U64(count), SITES)).collect(),
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "matches_after_shift", 0, SITES, true);
+}
+
+#[test]
 fn wide_comparison_helpers_match_handwritten_unsigned_ordering() {
     const SITES: usize = 24;
     let mut parameters = "witness value: u128".to_string();
