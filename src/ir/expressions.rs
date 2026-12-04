@@ -119,10 +119,12 @@ impl IrGenerator<'_> {
                     let mut operand = lowered.operand;
                     // A later argument can reassign a local before the call
                     // reads its slot. Capture the current by-value argument
-                    // here, before lowering the next one.
+                    // before lowering the next one. A scalar forwarding plan
+                    // may discard the value after the argument is evaluated.
                     if later_arguments_can_write
                         && expected_type.is_some_and(|ty| !matches!(ty, IrType::Ref(_) | IrType::MutRef(_)))
                         && matches!(&operand, IrOperand::Var(var) if self.mutable_local_ids.contains(&var.id))
+                        && !self.forwarding_discards_scalar_argument(&func, index)
                     {
                         let snapshot = self.materialize_owned_operand("argument_value", operand, self.block_mut(blocks, active));
                         operand = IrOperand::Var(snapshot);

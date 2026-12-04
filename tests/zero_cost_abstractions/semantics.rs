@@ -272,7 +272,7 @@ fn forwarding_preserves_nested_argument_order_and_short_circuit() {
             .map(|replace| Input { arguments: vec![Arg::U64(7), Arg::U64(17), Arg::Bool(replace)], exit_code: 0 })
             .collect(),
     };
-    check_pair(&ordered, "select_middle", 0, 1, false);
+    check_pair(&ordered, "select_middle", 0, 1, true);
 
     let short_circuit = Case {
         name: "conditional_argument_trap",
@@ -312,7 +312,7 @@ fn mutable_binary_operands_inside_and_outside_calls_use_the_original_value() {
             .map(|(expected, exit_code)| Input { arguments: vec![Arg::U64(17), Arg::U64(65), Arg::U64(expected)], exit_code })
             .collect(),
     };
-    check_pair(&scalar, "keep", 0, 1, false);
+    check_pair(&scalar, "keep", 0, 1, true);
 
     let wide = Case {
         name: "nested_wide_snapshot",
@@ -332,7 +332,7 @@ fn mutable_binary_operands_inside_and_outside_calls_use_the_original_value() {
             })
             .collect(),
     };
-    check_pair(&wide, "keep", 0, 1, false);
+    check_pair(&wide, "keep", 0, 1, true);
 }
 
 #[test]
@@ -439,6 +439,48 @@ fn checked_branches_and_loop_helpers_compile_like_handwritten_control_flow() {
 }
 
 #[test]
+fn single_use_helpers_match_handwritten_large_bodies() {
+    const TERMS: u128 = 144;
+    let statements = (1..=TERMS).map(|index| format!("let sum_{index} = sum_{} + amount;\n", index - 1)).collect::<String>();
+    for branched in [false, true] {
+        let body = format!("let sum_0 = seed;\n{statements}");
+        let (result, name) = if branched {
+            (format!("if enabled {{ {body} sum_{TERMS} }} else {{ seed }}"), "large_single_use_branch")
+        } else {
+            (format!("{{ {body} sum_{TERMS} }}"), "large_single_use_value")
+        };
+        let used_parameters = if branched { "enabled: bool, " } else { "" };
+        let used_arguments = if branched { "enabled, " } else { "" };
+        let witness_enabled = if branched { "witness enabled: bool, " } else { "" };
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: &format!("{witness_enabled}witness seed: u128, witness amount: u128, witness expected: u128"),
+            helper: &format!("private fn total({used_parameters}seed: u128, amount: u128) -> u128 {{ {result} }}"),
+            inline: &format!("let answer = {result}; require answer == expected;"),
+            abstraction: &format!("let answer = total({used_arguments}seed, amount); require answer == expected;"),
+            inputs: [
+                (true, 7, 3, 7 + TERMS * 3, 0),
+                (true, 7, 3, 7 + TERMS * 3 + 1, ASSERTION),
+                (true, u128::MAX - 40, 1, 0, OVERFLOW),
+                (false, u128::MAX, 1, u128::MAX, if branched { 0 } else { OVERFLOW }),
+            ]
+            .into_iter()
+            .map(|(enabled, seed, amount, expected, exit_code)| Input {
+                arguments: branched
+                    .then_some(Arg::Bool(enabled))
+                    .into_iter()
+                    .chain([Arg::U128(seed), Arg::U128(amount), Arg::U128(expected)])
+                    .collect(),
+                exit_code,
+            })
+            .collect(),
+        };
+        check_pair(&case, "total", 0, 1, true);
+    }
+}
+
+#[test]
 fn inlined_early_returns_skip_unselected_checked_arithmetic() {
     let case = Case {
         name: "helper_early_returns",
@@ -504,7 +546,7 @@ fn predicates_context_reads_and_mutable_value_results_erase_their_calls() {
             .map(|(value, expected, exit_code)| Input { arguments: vec![Arg::U64(value), Arg::U64(expected)], exit_code })
             .collect(),
     };
-    check_pair(&guard, "guarded", 0, 1, false);
+    check_pair(&guard, "guarded", 0, 1, true);
 
     let observation = Case {
         name: "helper_with_context_read",

@@ -20,9 +20,10 @@ standard compiler strategy also erases eligible ordinary function calls using
 their validated, concrete IR. It can replay checked arithmetic, booleans,
 fixed arrays, tuples, records, enums, and nested control flow.
 Generic specializations and functions linked from other modules and packages
-use their resolved bodies. The compiler budgets expansion more tightly when
-it would duplicate a body at several sites. The public interface records source
-declarations, and the checked artifact records the callable bodies the compiler emits.
+use their resolved bodies. A helper with one static call site can move into its
+caller regardless of its body length. The compiler budgets duplicated bodies
+and bounds the nesting depth of inlined calls. The public interface records
+source declarations, and the checked artifact records the emitted bodies.
 
 Both ordinary and inlined calls evaluate their arguments in source order. They
 capture a by-value argument from a mutable local when a later argument may
@@ -30,7 +31,9 @@ reassign it. A binary expression captures its mutable left operand when its
 right operand may reassign it. These rules also apply inside other arguments.
 Inlined mutable scalar parameters receive their own storage, and a value
 returned by an inlined function survives subsequent assignments. Evaluation
-still reports a trap in an argument whose value the helper discards.
+still reports a trap in an argument whose value the helper discards. When a
+scalar forwarding helper discards a value, the compiler can skip its snapshot
+while preserving evaluation of the argument.
 
 The compiler can project a read-only borrow directly from a fixed value whose
 storage stays stable through argument evaluation. By-value fixed records
@@ -47,9 +50,9 @@ comparison loops select their specialized runtime operation before inlining,
 so erasing the helper preserves the fused comparison.
 
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
-remain for runtime operations outside the admitted effect and type contracts
-or for bodies beyond the expansion budget. The native artifact cache uses
-generation v245 with this lowering.
+remain for runtime operations outside the admitted effect and type contracts,
+duplicated bodies beyond the expansion budget, or deeply nested replay. The
+native artifact cache uses generation v246 with this lowering.
 
 ### CKB-VM measurements
 
@@ -91,6 +94,14 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Borrowed record with checked wide division | 3,160 | 10,360 |
 | Conditional witness read | 1,328 | 3,661 and 4,234 |
 | Fixed record passed by value from a mutable local | 1,668 | 5,091 |
+| 144 checked additions in a single-use helper | 78,196 | 53,624 |
+| Single-use branch with 144 checked additions | 78,748 | 53,899 and 23,939 |
+
+The single-use straight-line helper previously used 78,392 bytes and required
+53,773 cycles. Both large helper cases preserve assertion and overflow failures.
+Scalar argument forwarding with intervening assignment now matches the
+hand-written 1,256 bytes and 3,824 and 3,830 cycles. It previously used 1,264
+bytes and 3,830 and 3,836 cycles.
 
 Compared with `772ef5dea`, a read-only record borrow drops from 1,380 bytes and
 3,997 cycles to 1,168 bytes and 3,859 cycles. A witness-count wrapper drops

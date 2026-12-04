@@ -19,7 +19,8 @@ impl InlineControlFlow {
         records: &HashSet<&str>,
         result: &IrType,
         helpers: &InlineHelpers,
-    ) -> Option<(Self, usize)> {
+        limit: usize,
+    ) -> Option<(Self, InlineCost)> {
         let body = &function.body;
 
         let entry = body.blocks.first()?.id;
@@ -29,7 +30,8 @@ impl InlineControlFlow {
         let mut blocks = Vec::new();
         let mut cast_sources = HashSet::new();
         let mut call_aliases = HashSet::new();
-        let mut steps = parameters.iter().filter(|param| param.is_mut).count();
+        let mut cost = InlineCost::default();
+        cost.add_steps(parameters.iter().filter(|param| param.is_mut).count(), limit)?;
         let mut returns = 0;
         let mut reenters = false;
         let visit = |var: &IrVar, locals: &mut BTreeMap<usize, IrVar>| {
@@ -43,10 +45,7 @@ impl InlineControlFlow {
             Ok(())
         };
         for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
-            steps += block.instructions.len() + 1;
-            if steps > MAX_INLINE_STEPS {
-                return None;
-            }
+            cost.add_steps(block.instructions.len() + 1, limit)?;
             for instruction in &block.instructions {
                 if !reference_uses_are_read_only(instruction) {
                     return None;
@@ -58,7 +57,7 @@ impl InlineControlFlow {
                 }
                 let dest = value_destination(instruction)?;
                 if let IrInstruction::Call { func: IrCallTarget::Function(target), args, .. } = instruction {
-                    steps += helpers.call_plan(target, dest, args)?.expanded_steps;
+                    cost.include(helpers.call_plan(target, dest, args)?.cost, limit)?;
                     // Substitute a call result only when it is a local with
                     // a single definition and no use before this instruction
                     // in the replay order.
@@ -111,9 +110,9 @@ impl InlineControlFlow {
             }
             blocks.push(block);
         }
-        steps += cast_sources.len();
-        (returns > 0 && steps <= MAX_INLINE_STEPS)
-            .then_some((Self { blocks, parameters: parameters.clone(), locals, cast_sources, call_aliases, returns, reenters }, steps))
+        cost.add_steps(cast_sources.len(), limit)?;
+        (returns > 0)
+            .then_some((Self { blocks, parameters: parameters.clone(), locals, cast_sources, call_aliases, returns, reenters }, cost))
     }
 }
 

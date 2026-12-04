@@ -12,6 +12,10 @@ coordinates across branches, ordinary calls, returns, and inlined helpers.
 The standalone checker binds each witness read to its typed operands and
 checks concrete coordinate claims.
 
+Single-use helpers can inline large checked bodies without the duplicate-body
+budget. Scalar forwarding keeps argument evaluation in source order and
+skips snapshots of values the helper discards.
+
 Authoring-v14 short-circuits infix and block Boolean expressions from left to
 right. It uses separate requirements and explicit match-arm values, shares
 record-rest patterns across `let` and `match`, and resolves qualified generic

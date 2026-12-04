@@ -1,4 +1,4 @@
-//! Replay small checked value programs after their operands are evaluated.
+//! Replay checked value programs after their operands are evaluated.
 
 use super::*;
 use cellscript_artifact_checker::effect_facts::runtime::RuntimeEffectContract;
@@ -7,9 +7,9 @@ use cellscript_artifact_checker::runtime_contract::{RuntimeAvailability, Runtime
 mod control_flow;
 use control_flow::InlineControlFlow;
 
-// A body used once can move into its caller without duplication. Charge
-// repeated sites a smaller budget, including their recursively expanded bodies.
-const MAX_INLINE_STEPS: usize = 128;
+// A body used once can move into its caller without duplicating its code.
+// Budget copies across multiple sites and bound recursive replay separately.
+const MAX_INLINE_DEPTH: usize = 128;
 const MAX_DUPLICATED_STEPS: usize = 16;
 
 #[derive(Clone, Default)]
@@ -34,7 +34,28 @@ struct InlineHelper {
     parameters: Vec<IrType>,
     result: IrType,
     body: InlineBody,
-    expanded_steps: usize,
+    cost: InlineCost,
+}
+
+#[derive(Clone, Copy, Default)]
+struct InlineCost {
+    steps: usize,
+    depth: usize,
+}
+
+impl InlineCost {
+    fn add_steps(&mut self, steps: usize, limit: usize) -> Option<()> {
+        self.steps = self.steps.checked_add(steps)?;
+        (self.steps <= limit).then_some(())
+    }
+
+    fn include(&mut self, callee: Self, limit: usize) -> Option<()> {
+        self.depth = self.depth.max(callee.depth + 1);
+        if self.depth > MAX_INLINE_DEPTH {
+            return None;
+        }
+        self.add_steps(callee.steps, limit)
+    }
 }
 
 #[derive(Clone)]
@@ -121,19 +142,19 @@ impl InlineHelpers {
             }
         }
         let mut plans = Self::default();
-        for _ in 0..=MAX_INLINE_STEPS {
+        for _ in 0..=MAX_INLINE_DEPTH {
             let previous_count = plans.0.len();
             for item in &source.items {
                 let IrItem::Function(function) = item else { continue };
                 if plans.0.contains_key(&function.name) {
                     continue;
                 }
-                let Some(plan) = plans.plan(function, &values) else { continue };
-                let sites = call_counts.get(function.name.as_str()).copied().unwrap_or_default();
-                if plan.expanded_steps == 0
-                    || sites == 1
-                    || (sites > 1 && plan.expanded_steps.saturating_mul(sites) <= MAX_DUPLICATED_STEPS)
-                {
+                let limit = match call_counts.get(function.name.as_str()).copied().unwrap_or_default() {
+                    0 => 0,
+                    1 => usize::MAX,
+                    sites => MAX_DUPLICATED_STEPS / sites,
+                };
+                if let Some(plan) = plans.plan(function, &values, limit) {
                     plans.0.insert(function.name.clone(), plan);
                 }
             }
@@ -152,7 +173,7 @@ impl InlineHelpers {
         .then_some(plan)
     }
 
-    fn plan(&self, function: &IrFunction, records: &HashSet<&str>) -> Option<InlineHelper> {
+    fn plan(&self, function: &IrFunction, records: &HashSet<&str>, limit: usize) -> Option<InlineHelper> {
         let result = function.return_type.as_ref()?.clone();
         if !function.body.enforced_claims.is_empty()
             || !function.effects.allows_observation()
@@ -174,8 +195,8 @@ impl InlineHelpers {
         let block = match function.body.blocks.as_slice() {
             [block] if function.params.iter().all(|param| !param.is_mut) => block,
             _ => {
-                let (control_flow, expanded_steps) = InlineControlFlow::plan(function, records, &result, self)?;
-                return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(control_flow), expanded_steps });
+                let (control_flow, cost) = InlineControlFlow::plan(function, records, &result, self, limit)?;
+                return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(control_flow), cost });
             }
         };
         let IrTerminator::Return(Some(returned)) = &block.terminator else { return None };
@@ -189,8 +210,9 @@ impl InlineHelpers {
             .map(|(index, param)| (param.binding.id, InlineOperand::Parameter(index)))
             .collect::<HashMap<_, _>>();
         let mut steps = Vec::new();
-        let mut expanded_steps = 0;
+        let mut cost = InlineCost::default();
         for instruction in &block.instructions {
+            cost.add_steps(1, limit)?;
             if !reference_uses_are_read_only(instruction) {
                 return None;
             }
@@ -239,7 +261,7 @@ impl InlineHelpers {
                 ),
                 IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(target), args } => {
                     let callee = self.call_plan(target, dest, args)?;
-                    expanded_steps += callee.expanded_steps;
+                    cost.include(callee.cost, limit)?;
                     (
                         dest,
                         InlineOperation::Call {
@@ -255,11 +277,7 @@ impl InlineHelpers {
                 }
                 _ => return None,
             };
-            expanded_steps += 1;
-            if expanded_steps > MAX_INLINE_STEPS
-                || !replay_type(&dest.ty, records)
-                || values.insert(dest.id, InlineOperand::Result(steps.len())).is_some()
-            {
+            if !replay_type(&dest.ty, records) || values.insert(dest.id, InlineOperand::Result(steps.len())).is_some() {
                 return None;
             }
             steps.push(InlineStep { ty: dest.ty.clone(), operation });
@@ -268,7 +286,7 @@ impl InlineHelpers {
             IrOperand::Const(value) => InlineOperand::Const(value.clone()),
             IrOperand::Var(var) => values.get(&var.id)?.clone(),
         };
-        Some(InlineHelper { parameters, result, body: InlineBody::Value { steps, output }, expanded_steps })
+        Some(InlineHelper { parameters, result, body: InlineBody::Value { steps, output }, cost })
     }
 
     pub(super) fn prune(&self, module: &mut IrModule) -> Vec<String> {
@@ -387,6 +405,15 @@ fn value_type(ty: &IrType, records: &HashSet<&str>) -> bool {
 }
 
 impl IrGenerator<'_> {
+    pub(super) fn forwarding_discards_scalar_argument(&self, function: &str, index: usize) -> bool {
+        self.inline_helpers.0.get(function).is_some_and(|plan| {
+            scalar(&plan.result)
+                && plan.parameters.iter().all(scalar)
+                && matches!(&plan.body, InlineBody::Value { steps, output }
+                    if steps.is_empty() && !matches!(output, InlineOperand::Parameter(used) if *used == index))
+        })
+    }
+
     pub(super) fn inline_borrowed_argument(
         &self,
         function: &str,
