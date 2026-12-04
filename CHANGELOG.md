@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The standard compiler strategy erases eligible typed helper calls after
+resolving their concrete bodies, including linked functions and generic
+specializations. Checked ELF and CKB-VM comparisons cover compositions of
+helpers, wide arithmetic, fixed-layout values, branches, and loops.
+
 Authoring-v14 short-circuits infix and block Boolean expressions from left to
 right. It uses separate requirements and explicit match-arm values, shares
 record-rest patterns across `let` and `match`, and resolves qualified generic

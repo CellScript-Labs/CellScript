@@ -10,7 +10,7 @@
       "checked_projection_sha256": "b9e80ad0cec029105c95f7234d9e06ca455346e0a16e5dd3b2a31472da93c55b",
       "declared_interface_hash": "f9d44f5a67c0cf81645614fb4eae68739cbddc262956cd2fe6648db8b987cd4b",
       "edition": "2027",
-      "elf_sha256": "957f6020132bdc43be29a6680c6932ae81a01e0b379b81163a48ecf265e5c27f",
+      "elf_sha256": "59bf1987ffb93f5a2544fcbc2f417a172e3b3f1700ecdb06119ef2f047be7b6c",
       "instantiations": [
         {
           "cell_backed_layout_rejected": true,
@@ -67,53 +67,6 @@
           "template": "Mixed",
           "type_arguments": [
             "()"
-          ],
-          "value_ability_registry_version": 1,
-          "version": 2
-        },
-        {
-          "cell_backed_layout_rejected": false,
-          "concrete_name": "identity__mono__753634",
-          "constraints_verified": true,
-          "declaration": {
-            "kind": "function",
-            "params": [
-              {
-                "mutable": false,
-                "name": "value",
-                "reference": false,
-                "source": "default",
-                "ty": "T"
-              }
-            ],
-            "return_type": "T"
-          },
-          "fixed_layout_required": false,
-          "identity": "identity_empty::identity<u64>",
-          "identity_includes_phantom_arguments": true,
-          "kind": "function",
-          "lowered_names": [
-            "identity__mono__753634"
-          ],
-          "module": "identity_empty",
-          "parameters": [
-            {
-              "constraints": [
-                "copy",
-                "drop",
-                "store",
-                "fixed",
-                "serializable",
-                "non_linear"
-              ],
-              "name": "T",
-              "phantom": false
-            }
-          ],
-          "schema": "cellscript-generic-instantiation-v2",
-          "template": "identity",
-          "type_arguments": [
-            "u64"
           ],
           "value_ability_registry_version": 1,
           "version": 2
@@ -254,7 +207,7 @@
       "checked_projection_sha256": "90a30d0a7605d2e54fc5060a3c6475ab0f741f82bb1bca4e9293fbe01cada11a",
       "declared_interface_hash": "c010514997bcb42419d0959d1fafdcbea959ebe21b3f128ab76f2e4daafc747a",
       "edition": "2027",
-      "elf_sha256": "780505ecf55df4584d03f530060badeafc4434ee7b84c260540e9257ca3524e2",
+      "elf_sha256": "1d843876c9a7aa0cf8e308894399e4c130b235dcf253d902980b26d190858d42",
       "instantiations": [
         {
           "cell_backed_layout_rejected": true,
@@ -354,53 +307,6 @@
           "template": "Box",
           "type_arguments": [
             "Box<(u64,[u8;2])>"
-          ],
-          "value_ability_registry_version": 1,
-          "version": 2
-        },
-        {
-          "cell_backed_layout_rejected": false,
-          "concrete_name": "identity__mono__426f783c426f783c287536342c5b75383b325d293e3e",
-          "constraints_verified": true,
-          "declaration": {
-            "kind": "function",
-            "params": [
-              {
-                "mutable": false,
-                "name": "value",
-                "reference": false,
-                "source": "default",
-                "ty": "T"
-              }
-            ],
-            "return_type": "T"
-          },
-          "fixed_layout_required": false,
-          "identity": "identity_nested::identity<Box<Box<(u64,[u8;2])>>>",
-          "identity_includes_phantom_arguments": true,
-          "kind": "function",
-          "lowered_names": [
-            "identity__mono__426f783c426f783c287536342c5b75383b325d293e3e"
-          ],
-          "module": "identity_nested",
-          "parameters": [
-            {
-              "constraints": [
-                "copy",
-                "drop",
-                "store",
-                "fixed",
-                "serializable",
-                "non_linear"
-              ],
-              "name": "T",
-              "phantom": false
-            }
-          ],
-          "schema": "cellscript-generic-instantiation-v2",
-          "template": "identity",
-          "type_arguments": [
-            "Box<Box<(u64,[u8;2])>>"
           ],
           "value_ability_registry_version": 1,
           "version": 2

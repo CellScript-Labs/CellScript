@@ -183,7 +183,7 @@ fn parser_and_formatter_preserve_full_action_bodies_and_declarations() {
 }
 
 #[test]
-fn read_qualifier_and_generic_instantiations_are_not_lost() {
+fn read_qualifier_and_generic_source_declarations_are_not_lost() {
     let [_, read] = compile_pair(READ_HELPER, ExecutableSurfacePolicy::AllowFailClosed);
     let cellscript::ast::Item::Action(action) = read.ast.items.last().unwrap() else { panic!("inspect action") };
     assert!(action.params[0].is_read_ref);
@@ -194,7 +194,15 @@ fn read_qualifier_and_generic_instantiations_are_not_lost() {
 
     let [_, generic] = compile_pair(GENERICS, ExecutableSurfacePolicy::AllowFailClosed);
     assert!(generic.metadata.generic_instantiations.iter().any(|item| item.kind == "struct" && item.template == "Pair"));
-    assert!(generic.metadata.generic_instantiations.iter().any(|item| item.kind == "function" && item.template == "first"));
+    assert!(!generic.metadata.generic_instantiations.iter().any(|item| item.kind == "function" && item.template == "first"));
+    let checked_source = compile_with_executable_surface_policy(
+        GENERICS,
+        CompileOptions { source_contracts: true, ..options(EDITION) },
+        ExecutableSurfacePolicy::AllowFailClosed,
+    )
+    .unwrap();
+    let declarations = &checked_source.metadata.typed_semantics.generic_declarations.as_ref().unwrap().declarations;
+    assert!(declarations.iter().any(|item| item.kind == "function" && item.name == "first"));
     assert!(generic.metadata.enum_layouts.iter().any(|layout| layout.variants.iter().any(|variant| variant.name == "Some")));
 }
 

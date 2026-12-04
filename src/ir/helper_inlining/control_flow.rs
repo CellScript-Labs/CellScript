@@ -1,0 +1,214 @@
+//! Inline value-only control flow into the caller's existing continuation.
+
+use super::*;
+
+#[derive(Clone)]
+pub(super) struct InlineControlFlow {
+    blocks: Vec<IrBlock>,
+    parameters: Vec<IrParam>,
+    locals: BTreeMap<usize, IrVar>,
+    cast_sources: HashSet<usize>,
+    returns: usize,
+    reenters: bool,
+}
+
+impl InlineControlFlow {
+    pub(super) fn plan(function: &IrFunction, records: &HashSet<&str>, result: &IrType) -> Option<(Self, usize)> {
+        let body = &function.body;
+        if !body.borrow_regions.is_empty() || !body.trusted_external_calls.is_empty() || !body.zk_origins.is_empty() {
+            return None;
+        }
+
+        let entry = body.blocks.first()?.id;
+        let reachable = effective_reachable_blocks(body);
+        let parameters = &function.params;
+        let mut locals = BTreeMap::new();
+        let mut blocks = Vec::new();
+        let mut cast_sources = HashSet::new();
+        let mut steps = parameters.iter().filter(|param| param.is_mut).count();
+        let mut returns = 0;
+        let mut reenters = false;
+        let mut visit = |var: &IrVar| {
+            if !value_type(&var.ty, records) {
+                return Err(());
+            }
+            if !parameters.iter().any(|param| param.binding.id == var.id) {
+                locals.entry(var.id).or_insert_with(|| var.clone());
+            }
+            Ok(())
+        };
+        for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
+            steps += block.instructions.len() + 1;
+            if steps > MAX_INLINE_STEPS {
+                return None;
+            }
+            for instruction in &block.instructions {
+                let dest = value_destination(instruction)?;
+                if let IrInstruction::Move { src: IrOperand::Var(source), .. } = instruction
+                    && checked_cast_maximum(&source.ty, &dest.ty).is_some()
+                    && parameters.iter().any(|param| param.binding.id == source.id && !param.is_mut)
+                {
+                    cast_sources.insert(source.id);
+                }
+                if parameters.iter().any(|param| param.binding.id == dest.id && !param.is_mut) {
+                    return None;
+                }
+                visit_instruction_variables(instruction, &mut visit).ok()?;
+            }
+            let mut block = block.clone();
+            if block.runtime_error.is_some() {
+                block.terminator = IrTerminator::Return(None);
+            } else {
+                if let IrTerminator::Branch { cond: IrOperand::Const(IrConst::Bool(value)), then_block, else_block } =
+                    &block.terminator
+                {
+                    block.terminator = IrTerminator::Jump(if *value { *then_block } else { *else_block });
+                }
+                match &block.terminator {
+                    IrTerminator::Jump(target) => reenters |= *target == entry,
+                    IrTerminator::Branch { cond, then_block, else_block } => {
+                        reenters |= *then_block == entry || *else_block == entry;
+                        if let IrOperand::Var(var) = cond {
+                            visit(var).ok()?;
+                        }
+                    }
+                    IrTerminator::Return(value) => {
+                        if value.as_ref().map_or(IrType::Unit, IrOperand::ty) != *result {
+                            return None;
+                        }
+                        if let Some(IrOperand::Var(var)) = value {
+                            visit(var).ok()?;
+                        }
+                        returns += 1;
+                    }
+                }
+            }
+            blocks.push(block);
+        }
+        steps += cast_sources.len();
+        (returns > 0 && steps <= MAX_INLINE_STEPS)
+            .then_some((Self { blocks, parameters: parameters.clone(), locals, cast_sources, returns, reenters }, steps))
+    }
+}
+
+fn value_destination(instruction: &IrInstruction) -> Option<&IrVar> {
+    match instruction {
+        IrInstruction::LoadConst { dest, .. }
+        | IrInstruction::Move { dest, .. }
+        | IrInstruction::Binary { dest, .. }
+        | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, .. }
+        | IrInstruction::FieldAccess { dest, .. }
+        | IrInstruction::Tuple { dest, .. }
+        | IrInstruction::EnumConstruct { dest, .. }
+        | IrInstruction::EnumTag { dest, .. }
+        | IrInstruction::EnumPayload { dest, .. } => Some(dest),
+        IrInstruction::Index { dest, arr, .. } if matches!(arr.ty(), IrType::Array(_, _)) => Some(dest),
+        _ => None,
+    }
+}
+
+impl IrGenerator<'_> {
+    pub(super) fn replay_inline_control_flow(
+        &mut self,
+        plan: &InlineControlFlow,
+        result: &IrType,
+        args: &[IrOperand],
+        active: BlockId,
+        blocks: &mut Vec<IrBlock>,
+    ) -> (IrOperand, BlockId) {
+        let mut local_values =
+            plan.locals.iter().map(|(id, var)| (*id, self.new_var(&var.name, var.ty.clone()))).collect::<HashMap<_, _>>();
+        let mut parameters = HashMap::new();
+        for (param, argument) in plan.parameters.iter().zip(args) {
+            let id = param.binding.id;
+            // The typed narrowing proof binds the tested local to the move
+            // in the success block, including when the caller supplied a literal.
+            if param.is_mut || (plan.cast_sources.contains(&id) && matches!(argument, IrOperand::Const(_))) {
+                let local = self.materialize_owned_operand(&param.name, argument.clone(), self.block_mut(blocks, active));
+                local_values.insert(id, local);
+            } else {
+                parameters.insert(id, argument);
+            }
+        }
+        let bind = |operand: &IrOperand| match operand {
+            IrOperand::Var(var) => {
+                parameters.get(&var.id).map_or_else(|| IrOperand::Var(local_values[&var.id].clone()), |value| (*value).clone())
+            }
+            IrOperand::Const(value) => IrOperand::Const(value.clone()),
+        };
+
+        let entry = if plan.reenters {
+            let entry = self.push_block(blocks);
+            self.block_mut(blocks, active).terminator = IrTerminator::Jump(entry);
+            entry
+        } else {
+            active
+        };
+        let mut mapped = HashMap::from([(plan.blocks[0].id, entry)]);
+        for block in &plan.blocks[1..] {
+            mapped.insert(block.id, self.push_block(blocks));
+        }
+        let join = (plan.returns > 1).then(|| self.push_block(blocks));
+        let output = join.filter(|_| *result != IrType::Unit).map(|_| self.new_var("inline_return", result.clone()));
+        let mut returned = (output.clone().map_or(IrOperand::Const(IrConst::Unit), IrOperand::Var), join.unwrap_or(entry));
+
+        for original in &plan.blocks {
+            let id = mapped[&original.id];
+            let block = self.block_mut(blocks, id);
+            block.instructions.extend(original.instructions.iter().map(|instruction| remap(instruction, &local_values, &bind)));
+            block.runtime_error = original.runtime_error;
+            if block.runtime_error.is_some() {
+                continue;
+            }
+            block.terminator = match &original.terminator {
+                IrTerminator::Jump(target) => IrTerminator::Jump(mapped[target]),
+                IrTerminator::Branch { cond, then_block, else_block } => {
+                    IrTerminator::Branch { cond: bind(cond), then_block: mapped[then_block], else_block: mapped[else_block] }
+                }
+                IrTerminator::Return(value) => {
+                    let value = value.as_ref().map_or(IrOperand::Const(IrConst::Unit), &bind);
+                    if let Some(join) = join {
+                        if let Some(dest) = &output {
+                            block.instructions.push(IrInstruction::Move { dest: dest.clone(), src: value });
+                        }
+                        IrTerminator::Jump(join)
+                    } else {
+                        returned = (value, id);
+                        continue;
+                    }
+                }
+            };
+        }
+        returned
+    }
+}
+
+fn remap(instruction: &IrInstruction, locals: &HashMap<usize, IrVar>, bind: &impl Fn(&IrOperand) -> IrOperand) -> IrInstruction {
+    let dest = locals[&value_destination(instruction).expect("admitted inline instruction").id].clone();
+    match instruction {
+        IrInstruction::LoadConst { value, .. } => IrInstruction::LoadConst { dest, value: value.clone() },
+        IrInstruction::Move { src, .. } => IrInstruction::Move { dest, src: bind(src) },
+        IrInstruction::Binary { op, left, right, .. } => IrInstruction::Binary { dest, op: *op, left: bind(left), right: bind(right) },
+        IrInstruction::Unary { op, operand, .. } => IrInstruction::Unary { dest, op: *op, operand: bind(operand) },
+        IrInstruction::FieldAccess { obj, field, .. } => IrInstruction::FieldAccess { dest, obj: bind(obj), field: field.clone() },
+        IrInstruction::Index { arr, idx, .. } => IrInstruction::Index { dest, arr: bind(arr), idx: bind(idx) },
+        IrInstruction::Tuple { fields, .. } => IrInstruction::Tuple { dest, fields: fields.iter().map(bind).collect() },
+        IrInstruction::EnumConstruct { enum_name, variant, fields, .. } => IrInstruction::EnumConstruct {
+            dest,
+            enum_name: enum_name.clone(),
+            variant: variant.clone(),
+            fields: fields.iter().map(bind).collect(),
+        },
+        IrInstruction::EnumTag { operand, enum_name, .. } => {
+            IrInstruction::EnumTag { dest, operand: bind(operand), enum_name: enum_name.clone() }
+        }
+        IrInstruction::EnumPayload { operand, enum_name, variant, field_index, .. } => IrInstruction::EnumPayload {
+            dest,
+            operand: bind(operand),
+            enum_name: enum_name.clone(),
+            variant: variant.clone(),
+            field_index: *field_index,
+        },
+        _ => unreachable!("checked by value_destination"),
+    }
+}

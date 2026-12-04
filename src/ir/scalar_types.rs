@@ -6,9 +6,9 @@ use crate::ast::{BinaryOp, CastExpr, Expr, UnaryOp};
 use crate::runtime_errors::CellScriptRuntimeError;
 use std::collections::HashMap;
 
-impl IrGenerator<'_> {
-    pub(super) fn const_type(&self, value: &IrConst) -> IrType {
-        match value {
+impl IrConst {
+    pub(super) fn ty(&self) -> IrType {
+        match self {
             IrConst::U8(_) => IrType::U8,
             IrConst::U16(_) => IrType::U16,
             IrConst::U32(_) => IrType::U32,
@@ -20,6 +20,21 @@ impl IrGenerator<'_> {
             IrConst::Hash(_) => IrType::Hash,
             IrConst::Array(items) => IrType::Array(Box::new(IrType::U8), items.len()),
         }
+    }
+}
+
+impl IrOperand {
+    pub(super) fn ty(&self) -> IrType {
+        match self {
+            Self::Var(var) => var.ty.clone(),
+            Self::Const(value) => value.ty(),
+        }
+    }
+}
+
+impl IrGenerator<'_> {
+    pub(super) fn const_type(&self, value: &IrConst) -> IrType {
+        value.ty()
     }
 
     pub(super) fn default_integer_const(value: u128) -> IrConst {

@@ -1286,7 +1286,14 @@ resource Token has store {
 
     #[test]
     fn compile_normalizes_same_module_qualified_helper_calls() {
-        let result = compile(QUALIFIED_ACTION_CALLS_FN_PROGRAM, CompileOptions::default()).unwrap();
+        let result = compile(
+            QUALIFIED_ACTION_CALLS_FN_PROGRAM,
+            CompileOptions {
+                diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let asm = String::from_utf8(result.artifact_bytes).unwrap();
 
         assert!(asm.contains("call add_one"), "qualified helper call was not normalized:\n{}", asm);

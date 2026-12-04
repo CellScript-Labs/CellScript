@@ -28,10 +28,157 @@ fn check_pair(case: &Case<'_>, target: &str, standard_calls: usize, ordinary_cal
         let observed = observe(&result, &case.inputs, &format!("{} ({diagnostics})", case.name));
         assert_eq!(observed.exit_codes, plain.exit_codes, "{} ({diagnostics})", case.name);
         if verify_cost && diagnostics.is_standard() {
-            assert!(observed.text_bytes <= plain.text_bytes, "{}: .text grew", case.name);
-            assert!(observed.success_cycles.iter().zip(&plain.success_cycles).all(|(a, b)| a <= b), "{}: cycles grew", case.name);
+            assert!(
+                observed.text_bytes <= plain.text_bytes,
+                "{}: .text grew from {} to {}",
+                case.name,
+                plain.text_bytes,
+                observed.text_bytes
+            );
+            assert!(
+                observed.success_cycles.iter().zip(&plain.success_cycles).all(|(a, b)| a <= b),
+                "{}: cycles grew from {:?} to {:?}",
+                case.name,
+                plain.success_cycles,
+                observed.success_cycles
+            );
+            println!(
+                "{} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+                case.name, observed.text_bytes, observed.success_cycles, plain.text_bytes, plain.success_cycles
+            );
         }
     }
+}
+
+#[test]
+fn settlement_abstractions_generate_handwritten_elf() {
+    let case = Case {
+        name: "settlement_arithmetic",
+        declarations: "private struct Settlement<T: fixed_value> { debit: T, remaining: T, }",
+        parameters: "witness balance: u128, witness amount: u128, witness fee: u128,
+                     witness minimum_remaining: u128, witness expected_debit: u128",
+        helper: "private fn total(amount: u128, fee: u128) -> u128 { amount + fee }
+                 private fn remainder(balance: u128, debit: u128) -> u128 { balance - debit }
+                 private fn retain<T: fixed_value>(value: T) -> T { value }",
+        inline: "let debit = amount + fee;
+                 let settlement = new Settlement<u128> { debit: debit, remaining: balance - debit, };
+                 require settlement.debit == expected_debit;
+                 require settlement.remaining >= minimum_remaining;",
+        abstraction: "let debit = total(amount: amount, fee: fee);
+                      let settlement = retain::<Settlement<u128>>(new Settlement<u128> {
+                          debit: debit, remaining: remainder(balance: balance, debit: debit),
+                      });
+                      require settlement.debit == expected_debit;
+                      require settlement.remaining >= minimum_remaining;",
+        inputs: [
+            (100, 89, 1, 10, 90, 0),
+            (100, 89, 1, 11, 90, ASSERTION),
+            (100, 89, 1, 10, 89, ASSERTION),
+            (1 << 80, (1 << 80) - 2, 1, 1, (1 << 80) - 1, 0),
+            (89, 89, 1, 0, 90, OVERFLOW),
+            (u128::MAX, u128::MAX, 1, 0, 0, OVERFLOW),
+        ]
+        .into_iter()
+        .map(|(balance, amount, fee, minimum_remaining, expected_debit, exit_code)| Input {
+            arguments: vec![
+                Arg::U128(balance),
+                Arg::U128(amount),
+                Arg::U128(fee),
+                Arg::U128(minimum_remaining),
+                Arg::U128(expected_debit),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let standard = CompilerDiagnostics::default();
+    let abstracted = compile_case(&case, true, standard);
+    let (specialization, _) = abstracted.ast.specializations.iter().find(|(_, origin)| origin.template.name == "retain").unwrap();
+    for helper in ["total", "remainder", specialization] {
+        assert_calls(&abstracted, helper, 0);
+    }
+    let direct = compile_case(&case, false, standard);
+    assert!(abstracted.artifact_bytes == direct.artifact_bytes, "settlement ELF differs from the hand-written version");
+    let direct = observe(&direct, &case.inputs, "hand-written settlement");
+    let abstracted = observe(&abstracted, &case.inputs, "abstracted settlement");
+    assert_eq!(abstracted.exit_codes, direct.exit_codes);
+    assert_eq!(abstracted.success_cycles, direct.success_cycles);
+    println!("{}", serde_json::json!({ "case": case.name, "inline": direct, "abstraction": abstracted }));
+}
+
+#[test]
+fn checked_helper_chains_compile_like_handwritten_arithmetic() {
+    let case = Case {
+        name: "checked_helper_chain",
+        declarations: "",
+        parameters: "witness balance: u128, witness amount: u128, witness fee: u128, witness expected: u128",
+        helper: "private fn charge(amount: u128, fee: u128) -> u128 { amount + fee }
+                 private fn remaining(balance: u128, amount: u128, fee: u128) -> u128 {
+                     let debit = charge(amount, fee);
+                     balance - debit
+                 }",
+        inline: "let debit = amount + fee; let answer = balance - debit; require answer == expected;",
+        abstraction: "let answer = remaining(balance: balance, amount: amount, fee: fee); require answer == expected;",
+        inputs: [
+            (100, 43, 7, 50, 0),
+            (100, 43, 7, 51, ASSERTION),
+            ((1 << 80) + 1, 1 << 80, 0, 1, 0),
+            (43, 43, 1, 0, OVERFLOW),
+            (u128::MAX, u128::MAX, 1, 0, OVERFLOW),
+        ]
+        .into_iter()
+        .map(|(balance, amount, fee, expected, exit_code)| Input {
+            arguments: vec![Arg::U128(balance), Arg::U128(amount), Arg::U128(fee), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "remaining", 0, 1, true);
+    let lowered = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&lowered, "charge", 0);
+}
+
+#[test]
+fn fixed_tuple_helpers_compile_like_handwritten_projections() {
+    let case = Case {
+        name: "fixed_tuple_abstraction",
+        declarations: "",
+        parameters: "witness value: u64, witness expected: u64",
+        helper: "private fn select(pair: (u64, u64)) -> u64 { let (_, right) = pair; return right; }",
+        inline: "let pair = (9, value); let (_, right) = pair; require right == expected;",
+        abstraction: "require select((9, value)) == expected;",
+        inputs: scalar_inputs(),
+    };
+    check_pair(&case, "select", 0, 1, true);
+}
+
+#[test]
+fn fixed_array_and_enum_helpers_compile_like_handwritten_values() {
+    let array = Case {
+        name: "fixed_array_abstraction",
+        declarations: "",
+        parameters: "witness value: u64, witness expected: u64",
+        helper: "private fn select(values: [u64; 2]) -> u64 { values[1] }",
+        inline: "let values: [u64; 2] = [9, value]; require values[1] == expected;",
+        abstraction: "require select([9, value]) == expected;",
+        inputs: scalar_inputs(),
+    };
+    check_pair(&array, "select", 0, 1, true);
+
+    let tagged = Case {
+        name: "tagged_value_abstraction",
+        declarations: "private enum Value { None, Number(u64), }",
+        parameters: "witness value: u64, witness expected: u64",
+        helper: "private fn wrap(value: u64) -> Value { Value::Number(value) }",
+        inline: "let wrapped = Value::Number(value);
+                 let observed = match wrapped { Value::Number(number) => number, Value::None => 0, };
+                 require observed == expected;",
+        abstraction: "let wrapped = wrap(value);
+                      let observed = match wrapped { Value::Number(number) => number, Value::None => 0, };
+                      require observed == expected;",
+        inputs: scalar_inputs(),
+    };
+    check_pair(&tagged, "wrap", 0, 1, true);
 }
 
 #[test]
@@ -187,7 +334,7 @@ fn mutable_binary_operands_inside_and_outside_calls_use_the_original_value() {
 }
 
 #[test]
-fn reusable_wide_helper_keeps_both_calls() {
+fn reusable_wide_helper_erases_both_calls() {
     let case = Case {
         name: "shared_wide_helper",
         declarations: "",
@@ -208,16 +355,14 @@ fn reusable_wide_helper_keeps_both_calls() {
         })
         .collect(),
     };
-    check_pair(&case, "sum", 2, 2, false);
+    check_pair(&case, "sum", 0, 2, true);
 }
 
 #[test]
-fn ineligible_helpers_keep_calls_and_observable_checks() {
+fn ordinary_helper_visibility_does_not_add_a_machine_call() {
     for (name, helper) in [
         ("public_helper", "public fn keep(x: u64) -> u64 { let saved = x; return saved; }"),
         ("package_helper", "public(package) fn keep(x: u64) -> u64 { let saved = x; return saved; }"),
-        ("mutable_parameter", "private fn keep(mut x: u64) -> u64 { let saved = x; return saved; }"),
-        ("branched_body", "private fn keep(x: u64) -> u64 { if x == 0 { let saved = x; return saved; } return x; }"),
     ] {
         let case = Case {
             name,
@@ -228,9 +373,123 @@ fn ineligible_helpers_keep_calls_and_observable_checks() {
             abstraction: "require keep(value) == expected;",
             inputs: scalar_inputs(),
         };
-        check_pair(&case, "keep", 1, 1, false);
+        check_pair(&case, "keep", 0, 1, true);
+        let standard = compile_case(&case, true, CompilerDiagnostics::default());
+        let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::Inlining));
+        assert_eq!(standard.metadata.interface_hash, ordinary.metadata.interface_hash);
     }
+}
 
+#[test]
+fn checked_branches_and_loop_helpers_compile_like_handwritten_control_flow() {
+    let branch = Case {
+        name: "helper_branch",
+        declarations: "",
+        parameters: "witness take_left: bool, witness left: u128, witness right: u128, witness expected: u128",
+        helper: "private fn choose(take_left: bool, left: u128, right: u128) -> u128 {
+                     if take_left { left + 1 } else { right + 2 }
+                 }
+                 private fn check(take_left: bool, left: u128, right: u128, expected: u128) -> bool {
+                     choose(take_left, left, right) == expected
+                 }",
+        inline: "let value = if take_left { left + 1 } else { right + 2 }; require value == expected;",
+        abstraction: "require check(take_left, left, right, expected);",
+        inputs: [
+            (true, 1 << 80, u128::MAX, (1 << 80) + 1, 0),
+            (false, u128::MAX, 1 << 81, (1 << 81) + 2, 0),
+            (true, u128::MAX, 2, 0, OVERFLOW),
+            (false, 1, u128::MAX, 0, OVERFLOW),
+            (false, 1, 3, 4, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(take_left, left, right, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(take_left), Arg::U128(left), Arg::U128(right), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&branch, "check", 0, 1, true);
+    assert_calls(&compile_case(&branch, true, CompilerDiagnostics::default()), "choose", 0);
+
+    let loop_case = Case {
+        name: "helper_loop",
+        declarations: "",
+        parameters: "witness seed: u64, witness count: u64, witness expected: u64",
+        helper: "private fn accumulate(seed: u64, count: u64) -> u64 {
+                     let mut index: u64 = 0;
+                     let mut total = seed;
+                     while index < count { total = total + index; index = index + 1; }
+                     total
+                 }",
+        inline: "let mut index: u64 = 0; let mut total = seed;
+                 while index < count { total = total + index; index = index + 1; }
+                 require total == expected;",
+        abstraction: "let value = accumulate(seed, count); require value == expected;",
+        inputs: [(u64::MAX, 0, u64::MAX, 0), (17, 4, 23, 0), (17, 4, 22, ASSERTION), (u64::MAX, 2, 0, 0)]
+            .into_iter()
+            .map(|(seed, count, expected, exit_code)| Input {
+                arguments: vec![Arg::U64(seed), Arg::U64(count), Arg::U64(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&loop_case, "accumulate", 0, 1, true);
+}
+
+#[test]
+fn inlined_early_returns_skip_unselected_checked_arithmetic() {
+    let case = Case {
+        name: "helper_early_returns",
+        declarations: "",
+        parameters: "witness allowed: bool, witness first: bool, witness value: u128, witness expected: u128",
+        helper: "private fn choose(allowed: bool, first: bool, value: u128) -> u128 {
+                     if !allowed { return 0; }
+                     if first { return value + 1; }
+                     return value;
+                 }",
+        inline: "let chosen = if !allowed { 0 as u128 } else { if first { value + 1 } else { value } }; require chosen == expected;",
+        abstraction: "let chosen = choose(allowed, first, value); require chosen == expected;",
+        inputs: [
+            (true, false, u128::MAX, u128::MAX, 0),
+            (true, true, 2, 3, 0),
+            (true, true, u128::MAX, 0, OVERFLOW),
+            (false, true, u128::MAX, 0, 0),
+            (true, false, 2, 3, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(allowed, first, value, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(allowed), Arg::Bool(first), Arg::U128(value), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "choose", 0, 1, true);
+}
+
+#[test]
+fn mutable_scalar_parameters_are_local_to_the_inlined_body() {
+    let mutable_parameter = Case {
+        name: "mutable_parameter",
+        declarations: "",
+        parameters: "witness value: u128, witness increment: u128, witness expected: u128",
+        helper: "private fn advance(mut x: u128, amount: u128) -> u128 { x = x + amount; return x; }",
+        inline: "let mut original = value; let answer = { let mut local = original; local = local + increment; local };
+                 require answer == expected; require original == value; original = increment; require answer == expected;",
+        abstraction: "let mut original = value; let answer = advance(original, increment);
+                      require answer == expected; require original == value; original = increment; require answer == expected;",
+        inputs: [((1 << 80), 5, (1 << 80) + 5, 0), (17, 4, 22, ASSERTION), (u128::MAX, 1, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(value, increment, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(value), Arg::U128(increment), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&mutable_parameter, "advance", 0, 1, true);
+}
+
+#[test]
+fn ineligible_helpers_keep_calls_and_observable_checks() {
     let guard = Case {
         name: "helper_with_predicate",
         declarations: "",
@@ -243,7 +502,7 @@ fn ineligible_helpers_keep_calls_and_observable_checks() {
             .map(|(value, expected, exit_code)| Input { arguments: vec![Arg::U64(value), Arg::U64(expected)], exit_code })
             .collect(),
     };
-    check_pair(&guard, "guarded", 1, 1, false);
+    check_pair(&guard, "guarded", 0, 1, false);
 
     let observation = Case {
         name: "helper_with_context_read",
@@ -274,7 +533,7 @@ fn ineligible_helpers_keep_calls_and_observable_checks() {
 }
 
 #[test]
-fn borrowed_and_non_admitted_fixed_values_keep_their_existing_call_transport() {
+fn borrowed_read_retains_its_call_and_boolean_record_forwarding_erases_it() {
     let borrowed = Case {
         name: "borrowed_argument",
         declarations: "struct Value { number: u64, }",
@@ -298,7 +557,7 @@ fn borrowed_and_non_admitted_fixed_values_keep_their_existing_call_transport() {
             .map(|(value, expected, exit_code)| Input { arguments: vec![Arg::Bool(value), Arg::Bool(expected)], exit_code })
             .collect(),
     };
-    check_pair(&other_record, "keep", 1, 1, false);
+    check_pair(&other_record, "keep", 0, 1, true);
 }
 
 #[test]
@@ -357,13 +616,27 @@ fn optimization_cannot_erase_source_errors_in_unused_helpers() {
 }
 
 #[test]
-fn package_resolution_keeps_imported_calls_distinct_from_private_helpers() {
+fn package_resolution_erases_distinct_imported_and_private_helpers() {
     let package = tempfile::tempdir().unwrap();
-    let root = package.path();
-    std::fs::create_dir(root.join("src")).unwrap();
+    let root = package.path().join("app");
+    let dependency = package.path().join("arithmetic");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(dependency.join("src")).unwrap();
     std::fs::write(
         root.join("Cell.toml"),
-        "[package]\nname = \"inline_modules\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.33.0-alpha.2\"\nentry = \"src/main.cell\"\n",
+        "[package]\nname = \"inline_modules\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.33.0-alpha.2\"\nentry = \"src/main.cell\"\n[dependencies]\narithmetic = { path = \"../arithmetic\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dependency.join("Cell.toml"),
+        "[package]\nname = \"arithmetic\"\nversion = \"0.1.0\"\nedition = \"2027\"\ncellscript_version = \">=0.33.0-alpha.2\"\nentry = \"src/main.cell\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dependency.join("src/main.cell"),
+        "module wide_arithmetic;
+         private fn increment(value: u128) -> u128 { value + 1 }
+         public fn normalize(value: u128) -> u128 { let next = increment(value); next - 1 }",
     )
     .unwrap();
     std::fs::write(
@@ -377,6 +650,7 @@ fn package_resolution_keeps_imported_calls_distinct_from_private_helpers() {
         root.join("src/main.cell"),
         "module caller;
          use library::keep as imported;
+         use wide_arithmetic::normalize;
          private fn keep(a: u128) -> u128 { let saved = a; return saved; }
          action verify(witness original: u128, witness changed: u128, witness expected: u128) {
              let local = caller::keep(a: original);
@@ -384,31 +658,69 @@ fn package_resolution_keeps_imported_calls_distinct_from_private_helpers() {
              let remote = imported(x, { x = changed; 0 });
              let generic = library::identity::<u128>(remote);
              require local == expected;
-             require generic == expected;
+             require normalize(generic) == expected;
              require x == changed;
          }",
     )
     .unwrap();
-    let lock = std::process::Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(root).args(["lock", "--json"]).output().unwrap();
+    let lock = std::process::Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(&root).args(["lock", "--json"]).output().unwrap();
     assert!(lock.status.success(), "{}", String::from_utf8_lossy(&lock.stdout));
-    let path = camino::Utf8Path::from_path(root).unwrap();
-    let result = cellscript::compile_path_with_executable_surface_policy(
-        path,
-        CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, ..Default::default() },
-        None,
-        ExecutableSurfacePolicy::DenyFailClosed,
-    )
-    .unwrap();
-    result.validate().unwrap();
-    assert_calls(&result, "keep", 0);
-    let callables = &result.verified_lowering_record.as_ref().unwrap().typed_semantics.entries;
+    let path = camino::Utf8Path::from_path(&root).unwrap();
+    let compile = |diagnostics| {
+        let result = cellscript::compile_path_with_executable_surface_policy(
+            path,
+            CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, diagnostics, ..Default::default() },
+            None,
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        result
+    };
+    let standard = compile(CompilerDiagnostics::default());
+    let ordinary = compile(CompilerDiagnostics::default().without(OptimizationPass::Inlining));
+    assert_eq!(standard.metadata.interface_hash, ordinary.metadata.interface_hash);
+    let callables = &ordinary.verified_lowering_record.as_ref().unwrap().typed_semantics.entries;
     let owner = format!("__cellscript.ext.{}.", hex::encode("library"));
-    assert_calls(&result, &format!("{owner}keep"), 1);
     let generic = callables.iter().find(|entry| entry.name.starts_with(&format!("{owner}identity"))).unwrap();
-    assert_calls(&result, &generic.name, 1);
+    let arithmetic = format!("__cellscript.ext.{}.", hex::encode("wide_arithmetic"));
+    for target in
+        ["keep", &format!("{owner}keep"), &generic.name, &format!("{arithmetic}normalize"), &format!("{arithmetic}increment")]
+    {
+        assert_calls(&standard, target, 0);
+        assert_calls(&ordinary, target, 1);
+    }
     let inputs = [
         Input { arguments: vec![Arg::U128(1 << 80), Arg::U128(65), Arg::U128(1 << 80)], exit_code: 0 },
         Input { arguments: vec![Arg::U128(1 << 80), Arg::U128(65), Arg::U128(65)], exit_code: ASSERTION },
+        Input { arguments: vec![Arg::U128(u128::MAX), Arg::U128(65), Arg::U128(u128::MAX)], exit_code: OVERFLOW },
     ];
-    observe(&result, &inputs, "package imports");
+    let plain = compile_with_executable_surface_policy(
+        "module caller;
+         action verify(witness original: u128, witness changed: u128, witness expected: u128) {
+             let local = original;
+             let mut x = original;
+             let remote = x;
+             x = changed;
+             require local == expected;
+             let next = remote + 1;
+             require next - 1 == expected;
+             require x == changed;
+         }",
+        CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, ..Default::default() },
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    plain.validate().unwrap();
+    let optimized = observe(&standard, &inputs, "package imports");
+    let called = observe(&ordinary, &inputs, "package imports with calls");
+    let plain = observe(&plain, &inputs, "handwritten package");
+    assert!(optimized.text_bytes < called.text_bytes);
+    assert!(optimized.success_cycles[0] < called.success_cycles[0]);
+    assert!(optimized.text_bytes <= plain.text_bytes);
+    assert!(optimized.success_cycles[0] <= plain.success_cycles[0]);
+    println!(
+        "linked_package {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+        optimized.text_bytes, optimized.success_cycles, plain.text_bytes, plain.success_cycles
+    );
 }

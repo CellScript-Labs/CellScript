@@ -13,25 +13,30 @@ byte equality lowering, repeated exact-read hot-cache selection, immediate stack
 reload elimination and scalar branch fusion. Required validation, overflow
 checks, failure propagation and memory boundaries remain mandatory.
 
-## Typed private helper inlining
+## Zero-cost abstractions
 
-Artifact compilation can lower a call to a private helper in the same module
-without a machine call. Eligibility comes from the validated concrete body,
-including resolved generic specializations. A helper can forward a `u64`, a
-`u128`, or an immutable fixed record with those field types. A helper with a
-single call site can also return one checked `u128` operation over its parameters.
-The caller evaluates every argument in source order before the rewrite. Both
-ordinary and inlined calls capture a by-value argument from a mutable local
-before evaluating later arguments. Binary expressions also capture a mutable
-left operand when the right operand may reassign it, including expressions
-nested inside arguments. An inlined scalar result keeps its value across
-subsequent assignments. A trapping argument still fails even if the helper
-discards its result.
+Named argument labels and named array bounds resolve at compile time. The
+standard compiler strategy also erases eligible ordinary function calls using
+their validated, concrete IR. It can replay checked arithmetic, booleans,
+fixed arrays, tuples, records, enums, and bounded amounts of control flow.
+Generic specializations and functions linked from other modules and packages
+use their resolved bodies. Several call sites can expand within the same size
+budget. The public interface records source declarations, and the checked
+artifact records the callable bodies the compiler emits.
 
-The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Shared
-wide arithmetic, calls across module boundaries, and value shapes outside the
-admitted set keep their call boundaries. The native artifact cache uses
-generation v239 with this lowering.
+Both ordinary and inlined calls evaluate their arguments in source order. A
+by-value argument from a mutable local is captured before evaluating later
+arguments. A binary expression captures its mutable left operand when its
+right operand may reassign it. These rules also apply inside other arguments.
+Inlined mutable scalar parameters receive their own storage, and a value
+returned by an inlined function survives subsequent assignments. Evaluation
+still reports a trap in an argument whose value the helper discards.
+
+The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Borrowed
+parameters, mutable aggregate arguments, observable transaction operations,
+and function bodies beyond the supported operations or expansion budget can
+retain runtime call boundaries. The native artifact cache uses generation
+v240 with this lowering.
 
 ### CKB-VM measurements
 
@@ -58,6 +63,19 @@ Eight current ELF hashes match the hand-written artifacts. The evaluation order
 case generates a smaller `.text` section and takes seven fewer cycles. The
 regression checks enforce the hand-written size and cycle bounds for each pair.
 
+The settlement case combines named arguments, a generic fixed-layout record,
+and checked `u128` arithmetic. It produces a byte-identical ELF with a
+3,356-byte `.text` section. The two accepted inputs take 6,643 and 6,647 CKB-VM
+cycles in both versions. Four rejected inputs exercise value checks and overflow.
+
+| Composition | `.text` bytes in both builds | CKB-VM cycles per accepted input in both builds |
+| --- | ---: | --- |
+| Repeated checked helper | 2,376 | 5,325 |
+| Helper calling a checked branch | 2,804 | 5,063 and 5,060 |
+| Loop with local accumulation | 1,304 | 3,958, 4,066, and 4,012 |
+| Mutable `u128` value parameter | 3,892 | 6,075 |
+| Generic and arithmetic helpers across linked packages | 3,924 | 6,032 |
+
 The baseline is `a655859e7`. Both builds use the locked dependencies, Rust
 1.97.1, `ckb-testtool` 1.1.1 and `ckb-vm` 0.24.14. Run the two checkouts with
 separate Cargo target directories.
@@ -82,8 +100,8 @@ ELFs executed in CKB-VM.
 | Boundary | Evidence |
 | --- | --- |
 | Checked `u128` operations | Addition, subtraction, multiplication, division and remainder are compared with Rust checked arithmetic and hand-written CellScript. Inputs reach both limbs and test overflow, underflow, division by zero, wrong expected values and discarded results. |
-| Value capture and control flow | `u64`, `u128` and fixed records cover reassignment between arguments. Nested arithmetic and comparison expressions capture their left operands. Multiple argument slots, short-circuit skips and both branches of a mixed-width specialized record are exercised. |
-| Inline admission and fallback | Checked lowering records verify removed private calls and retained public, package-visible, imported, borrowed, mutable-record, shared-arithmetic and multiblock calls. Context reads and source errors remain observable. |
+| Value capture and control flow | The suite exercises reassignment between arguments, left operand capture, short-circuiting, both outcomes of a checked branch, zero and multiple loop iterations, and mutable scalar parameters. |
+| Inline admission and fallback | Checked lowering records verify call erasure for local, exported, and imported value functions, including resolved generic specializations and repeated calls. Borrowed and mutable aggregate arguments and context reads exercise the retained call path. |
 | Entry selection and pass controls | A Lock script executes with both the standard strategy and inlining disabled. The arithmetic and call-boundary cases also exercise dead-code elimination disabled and all optional passes disabled. |
 
 ```bash

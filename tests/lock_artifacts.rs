@@ -20,14 +20,27 @@ fn options() -> CompileOptions {
 }
 
 #[test]
-fn named_lock_artifacts_select_one_lock_and_its_helper_closure() {
+fn named_lock_artifacts_select_one_lock_and_inline_its_pure_helper() {
     let declaration = ArtifactDeclaration::single_lock_group("vault-lock", "unlock");
     let result = compile_artifact(SOURCE, options(), declaration.clone(), ExecutableSurfacePolicy::DenyFailClosed).unwrap();
     result.validate().unwrap();
     assert!(result.metadata.actions.is_empty());
     assert_eq!(result.metadata.locks.len(), 1);
     assert_eq!(result.metadata.locks[0].name, "unlock");
-    assert!(result.metadata.functions.iter().any(|helper| helper.name == "permitted"));
+    assert!(!result.metadata.functions.iter().any(|helper| helper.name == "permitted"));
+    let ordinary = compile_artifact(
+        SOURCE,
+        CompileOptions {
+            diagnostics: cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
+            ..options()
+        },
+        declaration.clone(),
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    ordinary.validate().unwrap();
+    assert!(ordinary.metadata.functions.iter().any(|helper| helper.name == "permitted"));
+    assert_eq!(result.metadata.interface_hash, ordinary.metadata.interface_hash);
     let foundation = &result.metadata.typed_semantics.foundation;
     assert_eq!(
         (&*foundation.entry_contract.script_role, &*foundation.entry_contract.trigger, &*foundation.entry_contract.exact_entry),

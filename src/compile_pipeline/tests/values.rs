@@ -2401,7 +2401,14 @@ action nested(witness a: u64, witness b: u64, witness c: u64, witness d: u64, wi
 }
 "#;
 
-        let result = compile(program, CompileOptions::default()).unwrap();
+        let result = compile(
+            program,
+            CompileOptions {
+                diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let asm = String::from_utf8(result.artifact_bytes).unwrap();
         assert!(asm.contains("# cellscript entry abi: stage stack arg8 at pre-call sp-16"), "entry stack arg was not staged:\n{asm}");
         assert_eq!(
@@ -2742,7 +2749,14 @@ action spend(witness amount: u64, witness enabled: bool) {
         }
 }
 "#;
-        let result = compile(source, CompileOptions::default()).unwrap();
+        let result = compile(
+            source,
+            CompileOptions {
+                diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let layout = result.metadata.enum_layouts.iter().find(|layout| layout.name == "Limit").expect("Limit enum metadata");
         assert_eq!(layout.layout, "packed-tagged-union-v1");
         assert_eq!(layout.abi, "fixed-bytes-pointer-v1+register-pair-return-v1");
@@ -2879,7 +2893,15 @@ action verify() -> u64 {
         return choose_first(pair.left, pair.right);
 }
 "#;
-        let result = compile(source, CompileOptions { target: Some("riscv64-elf".to_string()), ..CompileOptions::default() }).unwrap();
+        let result = compile(
+            source,
+            CompileOptions {
+                target: Some("riscv64-elf".to_string()),
+                diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert_eq!(&result.artifact_bytes[..4], b"\x7fELF");
         assert!(result.metadata.generic_instantiations.iter().any(|entry| {
             entry.kind == "struct"
@@ -3053,7 +3075,14 @@ action verify() -> u64 {
         };
 }
 "#;
-        let result = compile(source, CompileOptions::default()).unwrap();
+        let result = compile(
+            source,
+            CompileOptions {
+                diagnostics: crate::CompilerDiagnostics::default().without(crate::OptimizationPass::Inlining),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert!(result.metadata.generic_instantiations.iter().any(|entry| entry.identity == "generics::prelude::Option<u64>"));
         assert!(result.metadata.generic_instantiations.iter().any(|entry| entry.identity == "generics::prelude::duplicate<u64>"));
     }

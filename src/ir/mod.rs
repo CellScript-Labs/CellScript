@@ -2128,10 +2128,7 @@ impl<'scope> IrGenerator<'scope> {
     }
 
     fn operand_type(&self, operand: &IrOperand) -> IrType {
-        match operand {
-            IrOperand::Var(var) => var.ty.clone(),
-            IrOperand::Const(value) => self.const_type(value),
-        }
+        operand.ty()
     }
 
     fn lower_match_pattern_operand(&mut self, pattern: &str, span: Span) -> Option<IrOperand> {
@@ -2673,8 +2670,12 @@ pub fn generate(ast: &Module) -> Result<IrModule> {
     generator.generate(ast)
 }
 
-pub(crate) fn generate_optimized(ast: &Module, resolver: Option<(&ModuleResolver, &str)>, source: &IrModule) -> Result<IrModule> {
-    let helpers = helper_inlining::InlineHelpers::collect(ast, source);
+pub(crate) fn generate_optimized(
+    ast: &Module,
+    resolver: Option<(&ModuleResolver, &str)>,
+    source: &IrModule,
+) -> Result<(IrModule, Vec<String>)> {
+    let helpers = helper_inlining::InlineHelpers::collect(source);
     let mut ir = match resolver {
         Some((resolver, module_name)) => {
             generate_with_resolver_diagnostics_inner(ast, resolver, module_name, true, &helpers).map_err(collapse_ir_errors)?
@@ -2686,9 +2687,9 @@ pub(crate) fn generate_optimized(ast: &Module, resolver: Option<(&ModuleResolver
             generator.lower_diagnostics(ast).map_err(collapse_ir_errors)?
         }
     };
-    helpers.prune(&mut ir);
+    let erased = helpers.prune(&mut ir);
     crate::effects::populate(&mut ir)?;
-    Ok(ir)
+    Ok((ir, erased))
 }
 
 pub fn generate_diagnostics(ast: &Module) -> std::result::Result<IrModule, Vec<CompileError>> {

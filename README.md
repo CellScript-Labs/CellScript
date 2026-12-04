@@ -30,6 +30,12 @@ Source and public wire contracts have explicit versions separate from internal
 call, frame and machine-layout decisions; the checker validates actual machine
 behavior independently.
 
+CellScript supports zero-cost abstractions for named arguments, constant
+bounds, and eligible typed helper functions. In the CKB-VM regression suite,
+a settlement calculation using named calls, generic fixed-layout records, and
+checked `u128` arithmetic produces the same ELF bytes and takes the same cycles
+as the hand-written form. See the [compilation policy](docs/CELLSCRIPT_COMPILATION_POLICY.md#zero-cost-abstractions).
+
 Edition 2027 is the sole source contract. Its current source semantics are
 `cellscript-source-semantics-2027-0.33-authoring-v14`. The explicit authoring
 rules were introduced in [issue #106](https://github.com/CellScript-Labs/CellScript/issues/106).

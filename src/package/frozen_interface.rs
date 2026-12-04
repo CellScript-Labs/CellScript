@@ -178,18 +178,20 @@ pub fn compile_module(
             scope.clone(),
             ExecutableSurfacePolicy::DenyFailClosed,
         )?;
-        if crate::interface::build_with_resolver(&project.entry().ast, &compiled.metadata, Some(&project.resolver))?
-            != compiled.metadata.public_interface
-        {
-            return Err(invalid("checked public interface differs from the frozen package source"));
-        }
-        let (_, ir) = crate::prepare_compile_ir(
+        let prepared = crate::prepare_compile_ir(
             &project.entry().ast,
             &options,
             Some((&project.resolver, &project.entry().ast.name)),
             scope.as_ref(),
             manifest.deploy.ckb.as_ref().map_or(&[], |ckb| ckb.trusted_external_verifiers.as_slice()),
         )?;
+        let profile = crate::TargetProfile::from_options(&options, Some(&manifest.build))?;
+        let source_metadata =
+            prepared.metadata(&project.entry().ast, Some(&project.resolver), compiled.artifact_format, profile, &options)?;
+        if source_metadata.public_interface != compiled.metadata.public_interface {
+            return Err(invalid("checked public interface differs from the frozen package source"));
+        }
+        let ir = prepared.ir;
         let typed = &compiled.metadata.typed_semantics;
         // Wire records sort declaration identities, while source declarations
         // retain source order. Compare the same canonical representation;

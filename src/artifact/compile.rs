@@ -153,11 +153,9 @@ fn metadata_from_ast(
     let target_profile = crate::TargetProfile::from_options(options, build)?;
     target_profile.ensure_compile_supported()?;
     let artifact_format = crate::ArtifactFormat::from_target(crate::resolve_target(options, build))?;
-    let (_optimized_ast, ir) =
-        crate::prepare_compile_ir(ast, options, resolver, scope, trusted_external_verifiers.unwrap_or_default())?;
-    let mut metadata =
-        crate::compile_metadata_from_ir(&ir, artifact_format, target_profile, options.edition, options.primitive_compat.as_deref());
-    crate::bind_public_interface(&mut metadata, ast, resolver.map(|(resolver, _)| resolver))?;
+    let prepared = crate::prepare_compile_ir(ast, options, resolver, scope, trusted_external_verifiers.unwrap_or_default())?;
+    let mut metadata = prepared.metadata(ast, resolver.map(|(resolver, _)| resolver), artifact_format, target_profile, options)?;
+    let ir = prepared.ir;
     crate::apply_trusted_external_verifiers(&mut metadata, &ir, trusted_external_verifiers.unwrap_or_default())?;
     crate::bind_typed_semantics(&mut metadata, &ir, ast, resolver.map(|(resolver, _)| resolver), options.source_contracts)?;
     // Executable-surface policy intentionally does not reject metadata-only
