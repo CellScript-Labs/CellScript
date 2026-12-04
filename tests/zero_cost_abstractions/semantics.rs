@@ -3236,6 +3236,98 @@ fn constructor_dispatch_shares_stable_payloads_with_distinct_mutable_reads() {
     assert_eq!(optimized.exit_codes, direct.exit_codes);
     assert!(optimized.text_bytes <= direct.text_bytes);
     assert!(optimized.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, reference)| actual <= reference));
+
+    let carry_values = |body: &str| {
+        let (kernel, _) = body.split_once("require first == expected_first;").unwrap();
+        let kernel = kernel.replace(" value", " current").replace("(value)", "(current)");
+        format!(
+            "let mut current = value;
+             let mut previous = value;
+             let mut checksum = 0 as u128;
+             for iteration in 0..rounds {{
+                 if iteration == skip {{ continue; }}
+                 let saved = current;
+                 current = current + step;
+                 {kernel}
+                 checksum = checksum ^ (current ^ previous) ^ first ^ second;
+                 previous = saved;
+                 if iteration == stop {{ break; }}
+             }}
+             require checksum == expected_first;
+             require current == expected_second;"
+        )
+    };
+    let carried = Case {
+        name: "mutable_payloads_carried_across_loop",
+        parameters: &format!("{}, witness rounds: u64, witness skip: u64, witness stop: u64", case.parameters),
+        inline: &carry_values(case.inline),
+        abstraction: &carry_values(case.abstraction),
+        inputs: [
+            (wide, 0, 0, 99, 99, 0),
+            (wide, 2, 1, 99, 99, 0),
+            (wide, 2, 3, 99, 99, 0),
+            (wide, 2, 4, 1, 99, 0),
+            (wide, 2, 4, 99, 1, 0),
+            (wide, 2, 4, 1, 99, ASSERTION),
+            (wide, 0, 3, 0, 99, DIVISION),
+            (u128::MAX, 0, 3, 0, 99, OVERFLOW),
+        ]
+        .into_iter()
+        .map(|(value, divisor, rounds, skip, stop, exit_code)| {
+            let mut current = value;
+            let mut previous = value;
+            let mut checksum = 0;
+            if matches!(exit_code, 0 | ASSERTION) {
+                for iteration in 0..rounds {
+                    if iteration == skip {
+                        continue;
+                    }
+                    let saved = current;
+                    current += 3;
+                    let base = current / divisor;
+                    let offset = base + 3;
+                    checksum ^= (current ^ previous) ^ (base + offset) ^ (base ^ offset);
+                    previous = saved;
+                    if iteration == stop {
+                        break;
+                    }
+                }
+                if exit_code == ASSERTION {
+                    checksum ^= 1 << 92;
+                }
+            }
+            Input {
+                arguments: vec![
+                    Arg::Bool(true),
+                    Arg::Bool(true),
+                    Arg::Bool(true),
+                    Arg::U128(value),
+                    Arg::U128(3),
+                    Arg::U128(checksum),
+                    Arg::U128(current),
+                    Arg::U128(divisor),
+                    Arg::U64(rounds),
+                    Arg::U64(skip),
+                    Arg::U64(stop),
+                ],
+                exit_code,
+            }
+        })
+        .collect(),
+        ..case
+    };
+    let fused = compile_case(&carried, true, standard);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let optimized = observe(&fused, &carried.inputs, "distinct mutable payloads across iterations");
+    let direct = measure(&carried, false, standard);
+    assert_eq!(optimized.exit_codes, direct.exit_codes);
+    assert!(optimized.text_bytes <= direct.text_bytes, "{} > {}", optimized.text_bytes, direct.text_bytes);
+    assert!(
+        optimized.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, reference)| actual <= reference),
+        "{:?} > {:?}",
+        optimized.success_cycles,
+        direct.success_cycles
+    );
 }
 
 #[test]
@@ -3719,8 +3811,19 @@ fn constructor_dispatch_keeps_ordinary_calls_in_converging_initializers() {
                     block
                         .operations
                         .iter()
-                        .filter(|op| op.call.as_ref().is_some_and(|call| call.target == "prepare"))
-                        .map(|op| (block.id, op.index))
+                        .enumerate()
+                        .filter(|(_, op)| op.call.as_ref().is_some_and(|call| call.target == "prepare"))
+                        .map(|(index, _)| {
+                            // A dead copy can change the operation index. Keep
+                            // the call in its block with the same checked and
+                            // aggregate preparation in the same order.
+                            let preparation = block.operations[..index]
+                                .iter()
+                                .filter(|prior| prior.opcode != "move")
+                                .map(|prior| (prior.opcode.clone(), prior.detail.clone()))
+                                .collect::<Vec<_>>();
+                            (block.id, preparation)
+                        })
                 })
                 .collect::<Vec<_>>()
         };

@@ -1,123 +1,64 @@
 //! Eliminate scalar copies using equality at joins and liveness on the CFG.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 
-use super::condition_fusion::{local_rewrite_anchors, AcyclicGraph};
+use super::condition_fusion::{local_rewrite_anchors, ControlFlowGraph};
 use super::type_visit::visit_instruction_variable_accesses;
 use super::u128_storage::{exclude_written_u128_locals, materialized_u128_destination, owned_u128_locals, readonly_witness_u128};
-use super::{scalar, BlockId, IrBody, IrInstruction, IrOperand, IrParam, IrTerminator, IrType, IrVar};
+use super::{scalar, BlockId, IrBlock, IrBody, IrInstruction, IrOperand, IrParam, IrTerminator, IrType, IrVar};
 use crate::ast::{ParamSource, UnaryOp};
 
 const MAX_FACT_WORK: usize = 262_144;
 type Values = Vec<Option<usize>>;
 
+const MAX_SOLVER_WORK: usize = MAX_FACT_WORK * 8;
+
 pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], witness_entry: bool, lifecycle: &HashSet<BlockId>) {
     let Some(locals) = Locals::collect(body, params, witness_entry) else { return };
-    let Some(AcyclicGraph { edges, order, .. }) = AcyclicGraph::new(&body.blocks) else { return };
-    let protected = local_rewrite_anchors(body, lifecycle);
-    let size = locals.vars.len();
-    let mut incoming: Vec<Option<Values>> = vec![None; body.blocks.len()];
-    let mut initial = vec![None; size];
+    let ControlFlowGraph { edges, .. } = ControlFlowGraph::new(&body.blocks);
+    let mut initial = vec![None; locals.vars.len()];
     for param in params.iter().filter_map(|param| locals.index(&param.binding)) {
         initial[param] = Some(param);
     }
-    incoming[0] = Some(initial);
+    let Some(incoming) = reaching_values(&body.blocks, &edges, &locals, initial) else { return };
+    let protected = local_rewrite_anchors(body, lifecycle);
     let mut blocks = body.blocks.clone();
-    let mut erasable = vec![Vec::new(); blocks.len()];
-    let mut version = size;
-    for &index in &order {
-        let Some(mut values) = incoming[index].take() else { continue };
-        let block = &mut blocks[index];
-        let rewrite = !protected.contains(&block.id) && block.runtime_error.is_none();
-        for instruction in &mut block.instructions {
-            if rewrite {
-                let (destination, operands) = match instruction {
-                    IrInstruction::Move { dest, src }
-                    | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, operand: src } => {
-                        (Some(dest.id), [Some(src), None])
-                    }
-                    IrInstruction::Binary { dest, left, right, .. } => (Some(dest.id), [Some(left), Some(right)]),
-                    _ => (None, [None, None]),
-                };
-                for operand in operands.into_iter().flatten() {
-                    locals.reuse(operand, &values, destination);
-                }
-            }
-            version += 1;
-            let result = locals.result(instruction, &values, version);
-            erasable[index].push(rewrite && result.is_some() && matches!(instruction, IrInstruction::Move { .. }));
-            visit_instruction_variable_accesses(instruction, |var, write| {
-                if write && let Some(slot) = locals.index(var) {
-                    values[slot] = None;
-                }
-                Ok::<_, Infallible>(())
-            })
-            .unwrap();
-            if let Some((slot, value)) = result {
-                values[slot] = Some(value);
-            }
+    let mut copies = vec![Vec::new(); blocks.len()];
+    for (index, (block, values)) in blocks.iter_mut().zip(incoming).enumerate() {
+        let Some(mut values) = values else { continue };
+        if protected.contains(&block.id) || block.runtime_error.is_some() {
+            continue;
         }
-        for successor in edges[index].into_iter().flatten() {
-            if let Some(previous) = &mut incoming[successor] {
-                intersect(previous, &values);
-            } else {
-                incoming[successor] = Some(values.clone());
+        for (position, instruction) in block.instructions.iter_mut().enumerate() {
+            let (destination, operands) = match instruction {
+                IrInstruction::Move { dest, src } | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, operand: src } => {
+                    (Some(dest.id), [Some(src), None])
+                }
+                IrInstruction::Binary { dest, left, right, .. } => (Some(dest.id), [Some(left), Some(right)]),
+                _ => (None, [None, None]),
+            };
+            for operand in operands.into_iter().flatten() {
+                locals.reuse(operand, &values, destination);
             }
+            let result = locals.transfer(instruction, &mut values, locals.vars.len() + position);
+            copies[index].push(if matches!(instruction, IrInstruction::Move { .. }) { result } else { None });
         }
     }
 
-    let mut live_in = vec![vec![false; size]; blocks.len()];
+    let Some(outgoing) = live_exits(&blocks, &edges, &copies, &locals) else { return };
     let mut reads = Vec::new();
     let mut changed = false;
-    for &index in order.iter().rev() {
-        let mut live = vec![false; size];
-        for successor in edges[index].into_iter().flatten() {
-            for (bit, successor_bit) in live.iter_mut().zip(&live_in[successor]) {
-                *bit |= successor_bit;
-            }
+    for ((block, mut live), copies) in blocks.iter_mut().zip(outgoing).zip(copies) {
+        if copies.is_empty() {
+            continue;
         }
-        let block = &mut blocks[index];
-        if let IrTerminator::Return(Some(IrOperand::Var(var))) | IrTerminator::Branch { cond: IrOperand::Var(var), .. } =
-            &block.terminator
-            && let Some(slot) = locals.index(var)
-        {
-            live[slot] = true;
-        }
-        for (position, instruction) in block.instructions.iter().enumerate().rev() {
-            if erasable[index].get(position) == Some(&true)
-                && let IrInstruction::Move { dest, .. } = instruction
-                && !live[locals.index(dest).expect("tracked copy destination")]
-            {
-                changed = true;
-                continue;
-            }
-            if let Some(erase) = erasable[index].get_mut(position) {
-                *erase = false;
-            }
-            visit_instruction_variable_accesses(instruction, |var, write| {
-                if let Some(slot) = locals.index(var) {
-                    if write {
-                        live[slot] = false;
-                    } else {
-                        reads.push(slot);
-                    }
-                }
-                Ok::<_, Infallible>(())
-            })
-            .unwrap();
-            for slot in reads.drain(..) {
-                live[slot] = true;
-            }
-        }
-        live_in[index] = live;
-        if !erasable[index].is_empty() {
-            let mut position = 0;
-            block.instructions.retain(|_| {
-                let keep = !erasable[index][position];
-                position += 1;
-                keep
-            });
+        let mut erase = vec![false; copies.len()];
+        live_before(block, &locals, &copies, &mut live, &mut reads, |position| erase[position] = true);
+        if erase.contains(&true) {
+            changed = true;
+            let mut erase = erase.into_iter();
+            block.instructions.retain(|_| !erase.next().expect("one entry per instruction"));
         }
     }
     if changed {
@@ -125,12 +66,154 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
     }
 }
 
+fn reaching_values(blocks: &[IrBlock], edges: &[[Option<usize>; 2]], locals: &Locals, initial: Values) -> Option<Vec<Option<Values>>> {
+    let size = initial.len();
+    let mut incoming = vec![None; blocks.len()];
+    let mut pending = Worklist::new(blocks.len(), [0]);
+    let mut budget = MAX_SOLVER_WORK;
+    incoming[0] = Some(initial);
+    while let Some(index) = pending.pop() {
+        let block = &blocks[index];
+        budget = budget.checked_sub(size * (block.instructions.len() + 3))?;
+        let mut output = incoming[index].as_ref()?.clone();
+        for (position, instruction) in block.instructions.iter().enumerate() {
+            // Incoming labels are canonical slot indices. A result written
+            // here gets a fresh class even when this block is revisited.
+            locals.transfer(instruction, &mut output, size + position);
+        }
+        canonicalize(&mut output);
+        for successor in edges[index].into_iter().flatten() {
+            let changed = if let Some(previous) = &mut incoming[successor] {
+                intersect(previous, &output)
+            } else {
+                incoming[successor] = Some(output.clone());
+                true
+            };
+            if changed {
+                pending.push(successor);
+            }
+        }
+    }
+    Some(incoming)
+}
+
+fn canonicalize(values: &mut [Option<usize>]) {
+    let mut classes = HashMap::new();
+    for (slot, value) in values.iter_mut().enumerate() {
+        *value = value.map(|label| *classes.entry(label).or_insert(slot));
+    }
+}
+
 // Two locals remain equal when they belong to the same class on every
 // predecessor. The class labels can differ between predecessors.
-fn intersect(previous: &mut [Option<usize>], incoming: &[Option<usize>]) {
+fn intersect(previous: &mut [Option<usize>], incoming: &[Option<usize>]) -> bool {
     let mut classes = HashMap::new();
+    let mut changed = false;
     for (slot, (left, right)) in previous.iter_mut().zip(incoming).enumerate() {
-        *left = left.zip(*right).map(|pair| *classes.entry(pair).or_insert(slot));
+        let common = left.zip(*right).map(|pair| *classes.entry(pair).or_insert(slot));
+        changed |= *left != common;
+        *left = common;
+    }
+    changed
+}
+
+fn live_exits(
+    blocks: &[IrBlock],
+    edges: &[[Option<usize>; 2]],
+    copies: &[Vec<Option<usize>>],
+    locals: &Locals,
+) -> Option<Vec<Vec<bool>>> {
+    let size = locals.vars.len();
+    let mut predecessors = vec![Vec::new(); blocks.len()];
+    for (index, successors) in edges.iter().enumerate() {
+        for successor in successors.iter().flatten() {
+            predecessors[*successor].push(index);
+        }
+    }
+    let mut outgoing = vec![vec![false; size]; blocks.len()];
+    let mut pending = Worklist::new(blocks.len(), (0..blocks.len()).rev());
+    let mut budget = MAX_SOLVER_WORK;
+    let mut reads = Vec::new();
+    while let Some(index) = pending.pop() {
+        let block = &blocks[index];
+        budget = budget.checked_sub(size * (block.instructions.len() + predecessors[index].len() + 1))?;
+        let mut live = outgoing[index].clone();
+        live_before(block, locals, &copies[index], &mut live, &mut reads, |_| {});
+        for &predecessor in &predecessors[index] {
+            let mut changed = false;
+            for (previous, required) in outgoing[predecessor].iter_mut().zip(&live) {
+                changed |= *required && !*previous;
+                *previous |= *required;
+            }
+            if changed {
+                pending.push(predecessor);
+            }
+        }
+    }
+    Some(outgoing)
+}
+
+fn live_before(
+    block: &IrBlock,
+    locals: &Locals,
+    copies: &[Option<usize>],
+    live: &mut [bool],
+    reads: &mut Vec<usize>,
+    mut erase: impl FnMut(usize),
+) {
+    if let IrTerminator::Return(Some(IrOperand::Var(var))) | IrTerminator::Branch { cond: IrOperand::Var(var), .. } = &block.terminator
+        && let Some(slot) = locals.index(var)
+    {
+        live[slot] = true;
+    }
+    for (position, instruction) in block.instructions.iter().enumerate().rev() {
+        // A removable copy makes its input live only when its result is live.
+        if copies.get(position).is_some_and(|dest| dest.is_some_and(|slot| !live[slot])) {
+            erase(position);
+            continue;
+        }
+        visit_instruction_variable_accesses(instruction, |var, write| {
+            if let Some(slot) = locals.index(var) {
+                if write {
+                    live[slot] = false;
+                } else {
+                    reads.push(slot);
+                }
+            }
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+        for slot in reads.drain(..) {
+            live[slot] = true;
+        }
+    }
+}
+
+struct Worklist {
+    pending: VecDeque<usize>,
+    queued: Vec<bool>,
+}
+
+impl Worklist {
+    fn new(size: usize, initial: impl IntoIterator<Item = usize>) -> Self {
+        let mut work = Self { pending: VecDeque::new(), queued: vec![false; size] };
+        for index in initial {
+            work.push(index);
+        }
+        work
+    }
+
+    fn push(&mut self, index: usize) {
+        if !self.queued[index] {
+            self.pending.push_back(index);
+            self.queued[index] = true;
+        }
+    }
+
+    fn pop(&mut self) -> Option<usize> {
+        let index = self.pending.pop_front()?;
+        self.queued[index] = false;
+        Some(index)
     }
 }
 
@@ -206,6 +289,23 @@ impl Locals {
         }) && candidate.id != var.id
         {
             *operand = IrOperand::Var(candidate.clone());
+        }
+    }
+
+    fn transfer(&self, instruction: &IrInstruction, values: &mut [Option<usize>], fresh: usize) -> Option<usize> {
+        let result = self.result(instruction, values, fresh);
+        visit_instruction_variable_accesses(instruction, |var, write| {
+            if write && let Some(slot) = self.index(var) {
+                values[slot] = None;
+            }
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+        if let Some((slot, value)) = result {
+            values[slot] = Some(value);
+            Some(slot)
+        } else {
+            None
         }
     }
 

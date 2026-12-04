@@ -169,6 +169,19 @@ pub(super) fn targets(term: &IrTerminator) -> [Option<BlockId>; 2] {
     }
 }
 
+pub(super) struct ControlFlowGraph {
+    pub(super) indices: HashMap<BlockId, usize>,
+    pub(super) edges: Vec<[Option<usize>; 2]>,
+}
+
+impl ControlFlowGraph {
+    pub(super) fn new(blocks: &[IrBlock]) -> Self {
+        let indices = blocks.iter().enumerate().map(|(index, block)| (block.id, index)).collect::<HashMap<_, _>>();
+        let edges = blocks.iter().map(|block| targets(&block.terminator).map(|id| id.map(|id| indices[&id]))).collect();
+        Self { indices, edges }
+    }
+}
+
 pub(super) struct AcyclicGraph {
     pub(super) indices: HashMap<BlockId, usize>,
     pub(super) edges: Vec<[Option<usize>; 2]>,
@@ -177,8 +190,7 @@ pub(super) struct AcyclicGraph {
 
 impl AcyclicGraph {
     pub(super) fn new(blocks: &[IrBlock]) -> Option<Self> {
-        let indices = blocks.iter().enumerate().map(|(index, block)| (block.id, index)).collect::<HashMap<_, _>>();
-        let edges = blocks.iter().map(|block| targets(&block.terminator).map(|id| id.map(|id| indices[&id]))).collect::<Vec<_>>();
+        let ControlFlowGraph { indices, edges } = ControlFlowGraph::new(blocks);
         let mut predecessors = vec![0; edges.len()];
         for &target in edges.iter().flatten().flatten() {
             predecessors[target] += 1;
