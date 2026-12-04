@@ -2174,7 +2174,7 @@ action batch(input collection_before: Collection, witness recipients: Vec<Addres
         .unwrap();
         let asm = String::from_utf8(result.artifact_bytes).unwrap();
 
-        assert!(asm.contains("# cellscript abi: u128 compare high limb first"));
+        assert!(asm.contains("# cellscript abi: u128 compare both limbs"));
         let max_value_body = asm
             .split(".global max_value")
             .nth(1)

@@ -5,11 +5,19 @@ use std::{collections::HashSet, convert::Infallible};
 use super::{type_visit::visit_instruction_variable_accesses, BinaryOp, IrBody, IrInstruction, IrParam, IrType, IrVar, ParamSource};
 
 pub(crate) fn readonly_witness_u128(param: &IrParam) -> bool {
-    param.ty == IrType::U128
+    param.ty == IrType::U128 && readonly_witness_integer(param)
+}
+
+pub(super) fn readonly_witness_integer(param: &IrParam) -> bool {
+    (param.ty == IrType::U128 || narrow_unsigned(&param.ty))
         && matches!(param.source, ParamSource::Default | ParamSource::Witness)
         && !param.is_mut
         && !param.is_ref
         && !param.is_read_ref
+}
+
+pub(super) fn narrow_unsigned(ty: &IrType) -> bool {
+    matches!(ty, IrType::U8 | IrType::U16 | IrType::U32 | IrType::U64)
 }
 
 pub(crate) fn exclude_written_u128_locals(body: &IrBody, locals: &mut HashSet<usize>) {
@@ -27,11 +35,27 @@ pub(crate) fn exclude_written_u128_locals(body: &IrBody, locals: &mut HashSet<us
     }
 }
 
+pub(super) fn u128_pair_result_type(op: BinaryOp) -> Option<IrType> {
+    match op {
+        BinaryOp::Add
+        | BinaryOp::Sub
+        | BinaryOp::Mul
+        | BinaryOp::Div
+        | BinaryOp::Mod
+        | BinaryOp::BitAnd
+        | BinaryOp::BitOr
+        | BinaryOp::BitXor => Some(IrType::U128),
+        BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => Some(IrType::Bool),
+        BinaryOp::Shl | BinaryOp::Shr | BinaryOp::And | BinaryOp::Or => None,
+    }
+}
+
 pub(crate) fn materialized_u128_destination(instruction: &IrInstruction) -> Option<&IrVar> {
     let dest = match instruction {
-        IrInstruction::LoadConst { dest, .. }
-        | IrInstruction::Move { dest, .. }
-        | IrInstruction::Binary { dest, op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. } => {
+        IrInstruction::LoadConst { dest, .. } | IrInstruction::Move { dest, .. } => dest,
+        IrInstruction::Binary { dest, op, .. }
+            if u128_pair_result_type(*op) == Some(IrType::U128) || matches!(op, BinaryOp::Shl | BinaryOp::Shr) =>
+        {
             dest
         }
         _ => return None,

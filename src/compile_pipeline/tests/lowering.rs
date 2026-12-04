@@ -833,7 +833,7 @@ action issue(witness old_cell: OutPoint, witness digest: Hash,  output issued: R
         let asm = String::from_utf8(result.artifact_bytes.clone()).unwrap();
 
         assert!(
-            asm.contains("# cellscript abi: u128 compare high limb first"),
+            asm.contains("# cellscript abi: u128 compare both limbs"),
             "u128 equality should compare high and low 64-bit limbs:\n{}",
             asm
         );

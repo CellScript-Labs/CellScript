@@ -62,6 +62,13 @@ const WITNESS_WIDE_LAYOUTS: [(&str, usize, &str); 3] = [
     ("wide_record_return/unoptimized", 3872, "3f4775ac1818b4f317e4747b4cb3365a4b48ef87ce47f3dac350be83b250e2fc"),
 ];
 
+const WIDE_COMPARE_LAYOUTS: [(&str, usize, &str); 4] = [
+    ("document_product_sum_relation/default", 3528, "998d6e2594e64a45d1390aa05c03e53f37b2d540ffa9cb84cee4f0b92c3bfd0c"),
+    ("document_product_sum_relation/unoptimized", 4440, "d2baf063ee4019c0bcb9041fb042fddf69e895c4c7e429adfa4b2114c9ccc0e9"),
+    ("wide_record_return/default", 2032, "eaa6da66c2856dd299ebc0ac25c38be7b277ff82fe8010d4f0e415ec89367a83"),
+    ("wide_record_return/unoptimized", 3824, "4b01ddf517eddf2e9a23b144c3acc76f00a6ab6757278d6fe1158b7a09d2ac95"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -152,6 +159,15 @@ fn ordinary_source_layout_matches_frozen_baseline() {
     for (name, bytes, sha256) in WITNESS_WIDE_LAYOUTS {
         let entry = cases.get_mut(name).unwrap();
         assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap(), "decoded witness limbs should reduce {name}");
+        entry["elf_bytes"] = json!(bytes);
+        entry["elf_sha256"] = json!(sha256);
+    }
+    for (name, bytes, sha256) in WIDE_COMPARE_LAYOUTS {
+        let entry = cases.get_mut(name).unwrap();
+        assert!(
+            u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap(),
+            "straight-line wide comparisons should reduce {name}"
+        );
         entry["elf_bytes"] = json!(bytes);
         entry["elf_sha256"] = json!(sha256);
     }

@@ -1199,6 +1199,193 @@ fn shared_wide_division_and_remainder_preserve_checked_witness_calls() {
 }
 
 #[test]
+fn wide_bitwise_helpers_match_handwritten_operations_on_both_limbs() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u128, witness expected: u128".to_string();
+    for index in 1..=SITES {
+        write!(parameters, ", witness mask{index}: u128").unwrap();
+    }
+    for (name, operator, apply) in [
+        ("wide_bitwise_and", "&", (|left, right| left & right) as fn(u128, u128) -> u128),
+        ("wide_bitwise_or", "|", |left, right| left | right),
+        ("wide_bitwise_xor", "^", |left, right| left ^ right),
+    ] {
+        let mut inline = String::new();
+        let mut abstraction = String::new();
+        let mut value = "value".to_string();
+        for index in 1..=SITES {
+            let next = format!("n{index}");
+            writeln!(inline, "let {next} = {value} {operator} mask{index};").unwrap();
+            writeln!(abstraction, "let {next} = apply({value}, mask{index});").unwrap();
+            value = next;
+        }
+        writeln!(inline, "require {value} == expected;").unwrap();
+        writeln!(abstraction, "require {value} == expected;").unwrap();
+        let helper = format!("private fn apply(value: u128, mask: u128) -> u128 {{ value {operator} mask }}");
+        let masks = (1..=SITES)
+            .map(|index| {
+                let bits = (1u128 << index) | (1u128 << (index + 64));
+                if operator == "&" {
+                    !bits
+                } else {
+                    bits
+                }
+            })
+            .collect::<Vec<_>>();
+        let wide = (1 << 119) | (1 << 75) | 17;
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: &parameters,
+            helper: &helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: [(wide, false), (u128::MAX, false), (0, false), (wide, true)]
+                .into_iter()
+                .map(|(value, wrong)| {
+                    let expected = masks.iter().copied().fold(value, apply) ^ u128::from(wrong);
+                    Input {
+                        arguments: [value, expected].into_iter().chain(masks.iter().copied()).map(Arg::U128).collect(),
+                        exit_code: if wrong { ASSERTION } else { 0 },
+                    }
+                })
+                .collect(),
+        };
+        check_pair(&case, "apply", 0, SITES, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes, "{name}");
+    }
+}
+
+#[test]
+fn wide_comparison_helpers_match_handwritten_unsigned_ordering() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u128".to_string();
+    for index in 1..=SITES {
+        write!(parameters, ", witness other{index}: u128").unwrap();
+    }
+    parameters.push_str(", witness expected: bool");
+    let same_high = 1 << 111;
+    for (name, operator, compare) in [
+        ("wide_eq", "==", (|left, right| left == right) as fn(u128, u128) -> bool),
+        ("wide_ne", "!=", |left, right| left != right),
+        ("wide_lt", "<", |left, right| left < right),
+        ("wide_le", "<=", |left, right| left <= right),
+        ("wide_gt", ">", |left, right| left > right),
+        ("wide_ge", ">=", |left, right| left >= right),
+    ] {
+        let mut inline = String::new();
+        let mut abstraction = String::new();
+        for index in 1..=SITES {
+            writeln!(inline, "require (value {operator} other{index}) == expected;").unwrap();
+            writeln!(abstraction, "require compare(value, other{index}) == expected;").unwrap();
+        }
+        let helper = format!("private fn compare(value: u128, other: u128) -> bool {{ value {operator} other }}");
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: &parameters,
+            helper: &helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: [
+                (u128::MAX, same_high, false),
+                (same_high, u128::MAX, false),
+                (1 << 64, u128::from(u64::MAX), false),
+                (u128::from(u64::MAX), 1 << 64, false),
+                (same_high + 7, same_high + 9, false),
+                (same_high + 9, same_high + 7, false),
+                (same_high + 7, same_high + 7, false),
+                (same_high + 7, same_high + 9, true),
+            ]
+            .into_iter()
+            .map(|(value, other, wrong)| Input {
+                arguments: std::iter::once(Arg::U128(value))
+                    .chain(std::iter::repeat_n(Arg::U128(other), SITES))
+                    .chain([Arg::Bool(compare(value, other) ^ wrong)])
+                    .collect(),
+                exit_code: if wrong { ASSERTION } else { 0 },
+            })
+            .collect(),
+        };
+        check_pair(&case, "compare", 0, SITES, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes, "{name}");
+    }
+}
+
+#[test]
+fn wide_shift_helpers_match_handwritten_mixed_width_operations() {
+    const SITES: usize = 24;
+    let wide = (1u128 << 126) | (1u128 << 100) | 17;
+    for (name, operator, ty, argument, shift) in [
+        (
+            "wide_left_shift_u8",
+            "<<",
+            "u8",
+            (|value| Arg::U8(value as u8)) as fn(u64) -> Arg,
+            u128::checked_shl as fn(u128, u32) -> Option<u128>,
+        ),
+        ("wide_right_shift_u16", ">>", "u16", |value| Arg::U16(value as u16), u128::checked_shr),
+        ("wide_left_shift_u32", "<<", "u32", |value| Arg::U32(value as u32), u128::checked_shl),
+        ("wide_right_shift_u64", ">>", "u64", Arg::U64, u128::checked_shr),
+    ] {
+        let mut parameters = "witness value: u128, witness expected: u128".to_string();
+        let mut inline = String::new();
+        let mut abstraction = String::new();
+        let mut previous = "value".to_string();
+        for index in 1..=SITES {
+            write!(parameters, ", witness count{index}: {ty}").unwrap();
+            let next = format!("n{index}");
+            writeln!(inline, "let {next} = {previous} {operator} count{index};").unwrap();
+            writeln!(abstraction, "let {next} = shift({previous}, count{index});").unwrap();
+            previous = next;
+        }
+        writeln!(inline, "require {previous} == expected;").unwrap();
+        writeln!(abstraction, "require {previous} == expected;").unwrap();
+        let helper = format!("private fn shift(value: u128, count: {ty}) -> u128 {{ value {operator} count }}");
+        let boundary = |amount| [amount].into_iter().chain(std::iter::repeat_n(0, SITES - 1)).collect::<Vec<_>>();
+        let varied = [1, 2, 0].into_iter().cycle().take(SITES).collect::<Vec<_>>();
+        let mut invalid_last = varied.clone();
+        invalid_last[SITES - 1] = if ty == "u64" { u64::MAX } else { 128 };
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: &parameters,
+            helper: &helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: [
+                (varied.clone(), false),
+                (boundary(63), false),
+                (boundary(64), false),
+                (boundary(127), false),
+                (varied, true),
+                (boundary(128), false),
+                (invalid_last, false),
+            ]
+            .into_iter()
+            .map(|(amounts, wrong)| {
+                let result = amounts.iter().copied().try_fold(wide, |value, amount| shift(value, u32::try_from(amount).ok()?));
+                let (expected, exit_code) = match result {
+                    Some(expected) if wrong => (expected ^ 1, ASSERTION),
+                    Some(expected) => (expected, 0),
+                    None => (0, CellScriptRuntimeError::ShiftAmountInvalid as i64),
+                };
+                Input {
+                    arguments: [Arg::U128(wide), Arg::U128(expected)].into_iter().chain(amounts.into_iter().map(argument)).collect(),
+                    exit_code,
+                }
+            })
+            .collect(),
+        };
+        check_pair(&case, "shift", 0, SITES, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes, "{name}");
+    }
+}
+
+#[test]
 fn repeated_dynamic_adjustments_keep_parameter_loads_and_distinct_amounts() {
     for (name, setup, left, first, second) in [
         ("dynamic_adjustments_from_witnesses", "", "value", "amount", "amount"),

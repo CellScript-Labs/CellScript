@@ -541,46 +541,31 @@ impl CodeGenerator {
         if !self.emit_u128_binary_operand_limbs(left, right, "u128 compare") {
             return;
         }
-        self.emit("# cellscript abi: u128 compare high limb first");
-        let high_lt = self.fresh_label("u128_compare_high_lt");
-        let high_gt = self.fresh_label("u128_compare_high_gt");
-        let same_high = self.fresh_label("u128_compare_same_high");
-        let done = self.fresh_label("u128_compare_done");
-        self.emit("sltu t4, t1, t3");
-        self.emit(format!("bnez t4, {}", high_lt));
-        self.emit("sltu t4, t3, t1");
-        self.emit(format!("bnez t4, {}", high_gt));
-        self.emit_label(&same_high);
+        self.emit("# cellscript abi: u128 compare both limbs");
         match op {
-            BinaryOp::Eq => {
-                self.emit("sub t4, t0, t2");
-                self.emit("seqz t0, t4");
+            BinaryOp::Eq | BinaryOp::Ne => {
+                self.emit("xor t4, t0, t2");
+                self.emit("xor t5, t1, t3");
+                self.emit("or t0, t4, t5");
+                self.emit(if op == BinaryOp::Eq { "seqz t0, t0" } else { "snez t0, t0" });
             }
-            BinaryOp::Ne => {
-                self.emit("sub t4, t0, t2");
-                self.emit("snez t0, t4");
-            }
-            BinaryOp::Lt => self.emit("sltu t0, t0, t2"),
-            BinaryOp::Le => {
-                self.emit("sltu t0, t2, t0");
-                self.emit("xori t0, t0, 1");
-            }
-            BinaryOp::Gt => self.emit("sltu t0, t2, t0"),
-            BinaryOp::Ge => {
-                self.emit("sltu t0, t0, t2");
-                self.emit("xori t0, t0, 1");
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                let (low_left, high_left, low_right, high_right) =
+                    if matches!(op, BinaryOp::Le | BinaryOp::Gt) { ("t2", "t3", "t0", "t1") } else { ("t0", "t1", "t2", "t3") };
+                // Unsigned less-than is the borrow out of a full-width
+                // subtraction. A low borrow changes the result only when
+                // the high subtraction is zero.
+                self.emit(format!("sltu t4, {low_left}, {low_right}"));
+                self.emit(format!("sub t5, {high_left}, {high_right}"));
+                self.emit(format!("sltu t6, {high_left}, {high_right}"));
+                self.emit("sltu t5, t5, t4");
+                self.emit("or t0, t6, t5");
+                if matches!(op, BinaryOp::Le | BinaryOp::Ge) {
+                    self.emit("xori t0, t0, 1");
+                }
             }
             _ => unreachable!("u128 compare only"),
         }
-        self.emit(format!("j {}", done));
-        self.emit_label(&high_lt);
-        let high_lt_value = matches!(op, BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le);
-        self.emit(format!("li t0, {}", u8::from(high_lt_value)));
-        self.emit(format!("j {}", done));
-        self.emit_label(&high_gt);
-        let high_gt_value = matches!(op, BinaryOp::Ne | BinaryOp::Gt | BinaryOp::Ge);
-        self.emit(format!("li t0, {}", u8::from(high_gt_value)));
-        self.emit_label(&done);
         self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
     }
 

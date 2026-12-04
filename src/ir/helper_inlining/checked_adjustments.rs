@@ -1,28 +1,34 @@
-//! Lower checked wide arithmetic calls and combine consecutive unsigned adjustments.
+//! Lower single wide operations and combine consecutive checked unsigned adjustments.
 
 use super::*;
 use crate::ir::type_visit::visit_instruction_variable_accesses;
-use crate::ir::u128_storage::materialized_u128_destination;
+use crate::ir::u128_storage::{materialized_u128_destination, narrow_unsigned, readonly_witness_integer, u128_pair_result_type};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
-#[derive(Clone, Copy)]
 enum KernelOperand {
     Parameter(usize),
-    Literal(u128),
+    Literal(IrConst),
 }
 
 #[derive(Clone, Copy)]
 enum Operand<'a> {
     Local(&'a IrVar),
-    Literal(u128),
+    Literal(&'a IrConst),
 }
 
 impl Operand<'_> {
     fn into_ir(self) -> IrOperand {
         match self {
             Self::Local(var) => IrOperand::Var(var.clone()),
-            Self::Literal(value) => IrOperand::Const(IrConst::U128(value)),
+            Self::Literal(value) => IrOperand::Const(value.clone()),
+        }
+    }
+
+    fn ty(self) -> IrType {
+        match self {
+            Self::Local(var) => var.ty.clone(),
+            Self::Literal(value) => value.ty(),
         }
     }
 }
@@ -31,13 +37,13 @@ impl KernelOperand {
     fn in_definition(value: &IrOperand, parameters: &[IrParam]) -> Option<Self> {
         match operand(value)? {
             Operand::Local(var) => parameters.iter().position(|param| param.binding.id == var.id).map(Self::Parameter),
-            Operand::Literal(value) => Some(Self::Literal(value)),
+            Operand::Literal(value) => Some(Self::Literal(value.clone())),
         }
     }
 
-    fn in_call(self, arguments: &[IrOperand]) -> Option<Operand<'_>> {
+    fn in_call<'a>(&'a self, arguments: &'a [IrOperand]) -> Option<Operand<'a>> {
         match self {
-            Self::Parameter(index) => operand(arguments.get(index)?),
+            Self::Parameter(index) => operand(arguments.get(*index)?),
             Self::Literal(value) => Some(Operand::Literal(value)),
         }
     }
@@ -45,44 +51,61 @@ impl KernelOperand {
 
 fn operand(value: &IrOperand) -> Option<Operand<'_>> {
     match value {
-        IrOperand::Var(var) if var.ty == IrType::U128 => Some(Operand::Local(var)),
-        IrOperand::Const(IrConst::U128(value)) => Some(Operand::Literal(*value)),
+        IrOperand::Var(var) if var.ty == IrType::U128 || narrow_unsigned(&var.ty) => Some(Operand::Local(var)),
+        IrOperand::Const(value @ (IrConst::U8(_) | IrConst::U16(_) | IrConst::U32(_) | IrConst::U64(_) | IrConst::U128(_))) => {
+            Some(Operand::Literal(value))
+        }
         _ => None,
     }
 }
 
-struct CheckedKernel {
+fn result_type(op: BinaryOp, left: Operand<'_>, right: Operand<'_>) -> Option<IrType> {
+    if left.ty() != IrType::U128 {
+        return None;
+    }
+    let right = right.ty();
+    if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
+        return narrow_unsigned(&right).then_some(IrType::U128);
+    }
+    if right == IrType::U128 {
+        u128_pair_result_type(op)
+    } else {
+        None
+    }
+}
+
+struct WideKernel {
     op: BinaryOp,
     left: KernelOperand,
     right: KernelOperand,
     parameters: usize,
 }
 
-impl CheckedKernel {
+impl WideKernel {
     fn identify(function: &IrFunction) -> Option<Self> {
         let [block] = function.body.blocks.as_slice() else { return None };
         let [IrInstruction::Binary { dest, op, left, right }] = block.instructions.as_slice() else { return None };
         let IrTerminator::Return(Some(IrOperand::Var(result))) = &block.terminator else { return None };
         if block.runtime_error.is_some()
-            || !checked_operator(*op)
-            || dest.ty != IrType::U128
+            || result_type(*op, operand(left)?, operand(right)?).as_ref() != Some(&dest.ty)
             || result.id != dest.id
-            || function.return_type != Some(IrType::U128)
+            || function.return_type.as_ref() != Some(&dest.ty)
             || !function.effects.is_empty()
             || !function.body.borrow_regions.is_empty()
             || !function.body.enforced_claims.is_empty()
             || !function.body.trusted_external_calls.is_empty()
             || !function.body.zk_origins.is_empty()
-            || function.params.iter().any(|param| {
-                param.ty != IrType::U128 || param.is_mut || param.is_ref || param.is_read_ref || param.source != ParamSource::Default
-            })
+            || function
+                .params
+                .iter()
+                .any(|param| param.is_mut || param.is_ref || param.is_read_ref || param.source != ParamSource::Default)
         {
             return None;
         }
         let left = KernelOperand::in_definition(left, &function.params)?;
         let right = KernelOperand::in_definition(right, &function.params)?;
         // The kernel must read every argument.
-        match (left, right, function.params.len()) {
+        match (&left, &right, function.params.len()) {
             (KernelOperand::Parameter(0), KernelOperand::Parameter(1), 2)
             | (KernelOperand::Parameter(1), KernelOperand::Parameter(0), 2)
             | (KernelOperand::Parameter(0), KernelOperand::Literal(_), 1)
@@ -136,7 +159,7 @@ impl<'a> Step<'a> {
     }
 }
 
-fn step<'a>(instruction: &'a IrInstruction, kernels: &HashMap<String, CheckedKernel>) -> Option<Step<'a>> {
+fn step<'a>(instruction: &'a IrInstruction, kernels: &'a HashMap<String, WideKernel>) -> Option<Step<'a>> {
     let (dest, op, left, right, helper) = match instruction {
         IrInstruction::Binary { dest, op, left, right } => (dest, *op, operand(left)?, operand(right)?, None),
         IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(name), args } => {
@@ -148,14 +171,10 @@ fn step<'a>(instruction: &'a IrInstruction, kernels: &HashMap<String, CheckedKer
         }
         _ => return None,
     };
-    if dest.ty != IrType::U128 || !checked_operator(op) {
+    if result_type(op, left, right).as_ref() != Some(&dest.ty) {
         return None;
     }
     Some(Step { op, left, right, dest, helper })
-}
-
-fn checked_operator(op: BinaryOp) -> bool {
-    matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod)
 }
 
 #[derive(Default)]
@@ -167,7 +186,8 @@ struct Amounts<'a> {
 impl<'a> Amounts<'a> {
     fn push(&mut self, amount: Operand<'a>) -> Option<()> {
         match amount {
-            Operand::Literal(value) => self.literal = self.literal.checked_add(value)?,
+            Operand::Literal(IrConst::U128(value)) => self.literal = self.literal.checked_add(*value)?,
+            Operand::Literal(_) => return None,
             Operand::Local(var) => self.uses.entry(var.id).or_insert((var, 0)).1 += 1,
         }
         Some(())
@@ -223,7 +243,7 @@ pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<
         .items
         .iter()
         .filter_map(|item| match item {
-            IrItem::Function(function) => CheckedKernel::identify(function).map(|kernel| (function.name.clone(), kernel)),
+            IrItem::Function(function) => WideKernel::identify(function).map(|kernel| (function.name.clone(), kernel)),
             _ => None,
         })
         .collect::<HashMap<_, _>>();
@@ -245,7 +265,7 @@ fn fuse_body(
     body: &mut IrBody,
     params: &[IrParam],
     witness_entry_only: bool,
-    kernels: &HashMap<String, CheckedKernel>,
+    kernels: &HashMap<String, WideKernel>,
     fused_helpers: &mut HashSet<String>,
 ) {
     if !body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| step(instruction, kernels).is_some()) {
@@ -258,7 +278,7 @@ fn fuse_body(
         for instruction in &block.instructions {
             visit_instruction_variable_accesses(instruction, |var, written| {
                 *mentions.entry(var.id).or_default() += 1;
-                if written && var.ty == IrType::U128 {
+                if written && (var.ty == IrType::U128 || narrow_unsigned(&var.ty)) {
                     *writes.entry(var.id).or_default() += 1;
                 }
                 Ok::<_, Infallible>(())
@@ -266,7 +286,7 @@ fn fuse_body(
             .unwrap();
             if let IrInstruction::Unary { op: UnaryOp::Ref, operand: IrOperand::Var(var), .. }
             | IrInstruction::StoreVar { src: IrOperand::Var(var), .. } = instruction
-                && var.ty == IrType::U128
+                && (var.ty == IrType::U128 || narrow_unsigned(&var.ty))
             {
                 aliased.insert(var.id);
             }
@@ -403,13 +423,13 @@ fn fuse_body(
         }
     }
     body.source_bindings.retain(|binding| !erased_locals.contains(&binding.value.id));
-    // A witness-only entry validates the fixed extent of each u128 before
-    // entering the body. An ordinary caller does not confer this guarantee.
+    // The entry codec validates fixed-width witness values before entering
+    // the body. An ordinary caller does not confer this guarantee.
     let initial = params
         .iter()
         .filter(|param| {
             witness_entry_only
-                && readonly_witness_u128(param)
+                && readonly_witness_integer(param)
                 && writes.get(&param.binding.id) == Some(&1)
                 && body.cell_binding_for_local(param.binding.id).is_none()
         })
@@ -429,7 +449,11 @@ fn fuse_body(
                 fused_helpers.insert(helper.to_owned());
                 *instruction = IrInstruction::Binary { dest: dest.clone(), op, left: left.into_ir(), right: right.into_ir() };
             }
-            if let Some(dest) = materialized_u128_destination(instruction)
+            let stored = materialized_u128_destination(instruction).or(match &*instruction {
+                IrInstruction::LoadConst { dest, .. } | IrInstruction::Move { dest, .. } if narrow_unsigned(&dest.ty) => Some(dest),
+                _ => None,
+            });
+            if let Some(dest) = stored
                 && writes.get(&dest.id) == Some(&1)
                 && !aliased.contains(&dest.id)
             {
