@@ -1301,3 +1301,28 @@ fn u128_u64_arithmetic_checks_carry_overflow_and_underflow_in_ckb_vm() {
     let underflow = execute_u128_u64_arithmetic(&sub_elf, 0, 1, 0);
     assert_eq!(underflow.exit_code, 49, "u128 - u64 underflow must fail closed: {:?}", underflow.captured_debug);
 }
+
+#[test]
+fn u128_literal_delta_checks_carry_and_borrow_across_immediate_widths() {
+    for delta in [0, 1, 2047, 2048, u128::from(u64::MAX), 1u128 << 64] {
+        for subtract in [false, true] {
+            let expression = if subtract { format!("wide - {delta}") } else { format!("{delta} + wide") };
+            let source = format!(
+                "module literal_delta;
+                 action verify(witness wide: u128, witness divisor: u64, witness expected: u128) {{
+                     let _ = 1 / divisor;
+                     require {expression} == expected;
+                 }}"
+            );
+            let elf = compile_cellscript_source_to_elf(&source, "verify", None);
+            for wide in [delta.saturating_sub(1), delta, u128::from(u64::MAX), 1 << 64, u128::MAX - delta, u128::MAX] {
+                let expected = if subtract { wide.checked_sub(delta) } else { wide.checked_add(delta) };
+                let result = execute_u128_u64_arithmetic(&elf, wide, 1, expected.unwrap_or(0));
+                assert_eq!(result.exit_code, if expected.is_some() { 0 } else { 49 }, "{expression}, wide={wide}");
+            }
+            let failure_input = if subtract { 0 } else { u128::MAX };
+            let result = execute_u128_u64_arithmetic(&elf, failure_input, 0, 0);
+            assert_eq!(result.exit_code, 20, "division must fail before {expression}");
+        }
+    }
+}

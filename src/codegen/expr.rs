@@ -296,23 +296,30 @@ impl CodeGenerator {
         if dest.ty != IrType::U128 || !matches!(op, BinaryOp::Add | BinaryOp::Sub) {
             return false;
         }
-        let Some(dest_offset) = self.storage.fixed_byte_local_offsets.get(&dest.id).copied() else {
+        let Some(dest_offset) = self.u128_value_offsets.get(&dest.id).copied() else {
             return false;
         };
 
-        let (wide_operand, delta_operand) = match op {
-            BinaryOp::Add if self.operand_is_u128(left) => (left, right),
-            BinaryOp::Add if self.operand_is_u128(right) => (right, left),
-            BinaryOp::Sub if self.operand_is_u128(left) => (left, right),
-            _ => return false,
+        let delta_source = |operand: &IrOperand| match operand {
+            IrOperand::Const(value) => Some(PreludeU64OperandSource::Const(u64::try_from(Self::const_as_u128(value)?).ok()?)),
+            _ => self.prelude_u64_operand_source(operand),
         };
-        if self.expected_fixed_byte_source(wide_operand, 16).is_none() {
+        let (wide_operand, delta) = if self.operand_is_u128(left)
+            && let Some(delta) = delta_source(right)
+        {
+            (left, delta)
+        } else if op == BinaryOp::Add
+            && self.operand_is_u128(right)
+            && let Some(delta) = delta_source(left)
+        {
+            (right, delta)
+        } else {
+            return false;
+        };
+
+        if self.expected_u128_source(wide_operand).is_none() {
             return false;
         }
-        let Some(delta) = self.prelude_u64_operand_source(delta_operand) else {
-            return false;
-        };
-
         match op {
             BinaryOp::Add => self.emit("# cellscript abi: u128 add with carry"),
             BinaryOp::Sub => self.emit("# cellscript abi: u128 sub with borrow"),
@@ -321,22 +328,39 @@ impl CodeGenerator {
         if !self.emit_u128_operand_limbs("t0", "t3", "t2", "t4", wide_operand, "u128 arithmetic wide operand") {
             return true;
         }
-        let wide_low_offset = self.runtime_expr_temp_offset(0);
-        let wide_high_offset = self.runtime_expr_temp_offset(1);
-        self.emit_stack_store("t0", wide_low_offset);
-        self.emit_stack_store("t3", wide_high_offset);
-        self.emit_prelude_u64_operand_source_to_t1(&delta);
-        self.emit_stack_load("t0", wide_low_offset);
-        self.emit_stack_load("t3", wide_high_offset);
-        let overflow_label = self.fresh_label("u128_arithmetic_overflow");
-        let done_label = self.fresh_label("u128_arithmetic_done");
+        // Constants cannot clobber the loaded limbs or introduce a failure.
+        // A small addend fits addi. Subtraction also compares the unchanged
+        // low word with the delta, so keep its operand in a register.
+        let immediate = match delta {
+            PreludeU64OperandSource::Const(delta @ 0..=2047) if op == BinaryOp::Add => Some(delta),
+            PreludeU64OperandSource::Const(delta) => {
+                self.emit(format!("li t1, {delta}"));
+                None
+            }
+            _ => {
+                let wide_low_offset = self.runtime_expr_temp_offset(0);
+                let wide_high_offset = self.runtime_expr_temp_offset(1);
+                self.emit_stack_store("t0", wide_low_offset);
+                self.emit_stack_store("t3", wide_high_offset);
+                self.emit_prelude_u64_operand_source_to_t1(&delta);
+                self.emit_stack_load("t0", wide_low_offset);
+                self.emit_stack_load("t3", wide_high_offset);
+                None
+            }
+        };
+        let failure = CellScriptRuntimeError::AggregateAmountMismatch;
+        let shared_failure = self.shared_failure_label(failure);
+        let overflow_label = shared_failure.clone().unwrap_or_else(|| self.fresh_label("u128_arithmetic_overflow"));
         match op {
             BinaryOp::Add => {
-                self.emit("add t5, t0, t1");
+                if let Some(delta) = immediate {
+                    self.emit_add_immediate("t5", "t0", delta);
+                } else {
+                    self.emit("add t5, t0, t1");
+                }
                 self.emit("sltu t2, t5, t0");
                 self.emit("add t6, t3, t2");
-                self.emit("sltu a6, t6, t3");
-                self.emit(format!("bnez a6, {}", overflow_label));
+                self.emit(format!("bltu t6, t3, {overflow_label}"));
             }
             BinaryOp::Sub => {
                 self.emit("sub t5, t0, t1");
@@ -346,14 +370,16 @@ impl CodeGenerator {
             }
             _ => unreachable!("guarded u128 binary op"),
         }
-        self.emit_stack_store("t5", dest_offset);
+        self.emit_stack_store_with_avoid("t5", dest_offset, &["t6"]);
         self.emit_stack_store("t6", dest_offset + 8);
-        self.emit_sp_addi("t0", dest_offset);
-        self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
-        self.emit(format!("j {}", done_label));
-        self.emit_label(&overflow_label);
-        self.emit_fail(CellScriptRuntimeError::AggregateAmountMismatch);
-        self.emit_label(&done_label);
+        self.emit_store_u128_pointer_for_var(dest.id, dest_offset);
+        if shared_failure.is_none() {
+            let done_label = self.fresh_label("u128_arithmetic_done");
+            self.emit(format!("j {done_label}"));
+            self.emit_label(&overflow_label);
+            self.emit_fail(failure);
+            self.emit_label(&done_label);
+        }
         true
     }
 

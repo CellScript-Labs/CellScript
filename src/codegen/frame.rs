@@ -40,12 +40,17 @@ impl CodeGenerator {
     }
 
     pub(super) fn emit_fail(&mut self, error: CellScriptRuntimeError) {
-        if let Some(function) = self.current_function.clone() {
-            self.fail_handler_codes.insert(error);
-            self.emit(format!("j .L{}_fail_{}", function, error.code()));
+        if let Some(label) = self.shared_failure_label(error) {
+            self.emit(format!("j {label}"));
             return;
         }
         self.emit_process_failure(error);
+    }
+
+    pub(super) fn shared_failure_label(&mut self, error: CellScriptRuntimeError) -> Option<String> {
+        let function = self.current_function.as_ref()?;
+        self.fail_handler_codes.insert(error);
+        Some(format!(".L{function}_fail_{}", error.code()))
     }
 
     /// Terminate the VM process even inside a value-returning helper. Returning
