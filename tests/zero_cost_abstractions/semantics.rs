@@ -1986,6 +1986,145 @@ fn constructor_dispatch_preserves_order_and_snapshots_across_independent_choices
 }
 
 #[test]
+fn constructor_dispatch_preserves_retained_scalar_calls_and_wide_results() {
+    let case = Case {
+        name: "constructor_dispatch_retained_scalar_call",
+        declarations: "private enum Side { A(u128), B(u128), }
+                       private enum Plan { Pair(Side, Side), Keep(u128), }
+                       private fn prepare(value: u128, divisor: u128, rounds: u64) -> u128 {
+                           let mut result = value / divisor;
+                           let mut index: u64 = 0;
+                           while index < rounds {
+                               if (index & 1) == 0 { result = result + 1; } else { result = result ^ 1; }
+                               if (index & 2) == 0 { result = result ^ 3; } else { result = result + 1; }
+                               index = index + 1;
+                           }
+                           result
+                       }",
+        parameters: "witness build: bool, witness left: bool, witness right: bool, witness initial: u128,
+                     witness left_divisor: u128, witness right_divisor: u128, witness replacement: u128,
+                     witness rounds: u64, witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = initial;
+                 let result = if build {
+                     let x = if left { base / left_divisor } else { base };
+                     base = replacement;
+                     let y = if right { prepare(replacement, right_divisor, rounds) }
+                             else { prepare(initial, right_divisor, rounds) };
+                     if left { if right { x + y } else { (x ^ y) + 1 } } else { if right { x ^ y } else { x + 1 } }
+                 } else { base };
+                 require result == expected; require base == final_base;",
+        abstraction: "let mut base = initial;
+                      let plan = if build {
+                          Plan::Pair(
+                              if left { Side::A(base / left_divisor) } else { Side::B(base) },
+                              if right { base = replacement; Side::A(prepare(replacement, right_divisor, rounds)) }
+                              else { base = replacement; Side::B(prepare(initial, right_divisor, rounds)) },
+                          )
+                      } else { Plan::Keep(base) };
+                      let result = match plan {
+                          Plan::Pair(Side::A(x), Side::A(y)) => x + y,
+                          Plan::Pair(Side::A(x), Side::B(y)) => (x ^ y) + 1,
+                          Plan::Pair(Side::B(x), Side::A(y)) => x ^ y,
+                          Plan::Pair(Side::B(x), Side::B(_)) => x + 1,
+                          Plan::Keep(x) => x,
+                      };
+                      require result == expected; require base == final_base;",
+        inputs: [
+            (false, true, true, 40, 0, 0, u128::MAX, 1, 40, 40, 0),
+            (true, true, true, 40, 2, 2, 6, 0, 23, 6, 0),
+            (true, true, true, 40, 2, 2, 6, 1, 27, 6, 0),
+            (true, true, false, 40, 2, 2, 6, 0, 1, 6, 0),
+            (true, false, true, 40, 0, 2, 6, 0, 43, 6, 0),
+            (true, false, false, 40, 0, 2, 6, 0, 41, 6, 0),
+            (true, true, true, 40, 0, 1, u128::MAX, 1, 0, 0, DIVISION),
+            (true, true, true, 40, 2, 1, u128::MAX, 1, 0, 0, OVERFLOW),
+            (true, false, false, 40, 0, 0, 6, 0, 0, 0, DIVISION),
+        ]
+        .into_iter()
+        .map(|(build, left, right, initial, left_divisor, right_divisor, replacement, rounds, expected, final_base, exit_code)| {
+            Input {
+                arguments: vec![
+                    Arg::Bool(build),
+                    Arg::Bool(left),
+                    Arg::Bool(right),
+                    Arg::U128(initial),
+                    Arg::U128(left_divisor),
+                    Arg::U128(right_divisor),
+                    Arg::U128(replacement),
+                    Arg::U64(rounds),
+                    Arg::U128(expected),
+                    Arg::U128(final_base),
+                ],
+                exit_code,
+            }
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 6);
+    assert_calls(&ordinary, "prepare", 2);
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    assert_calls(&fused, "prepare", 4);
+
+    let semantics = &fused.verified_lowering_record.as_ref().unwrap().typed_semantics;
+    let entry = semantics.entries.iter().find(|entry| entry.name == "verify").unwrap();
+    let mut pending = vec![(entry.entry_block, 0)];
+    let mut visited = std::collections::HashSet::new();
+    let mut terminal_counts = std::collections::BTreeSet::new();
+    while let Some((id, calls)) = pending.pop() {
+        if !visited.insert((id, calls)) {
+            continue;
+        }
+        let block = entry.blocks.iter().find(|block| block.id == id).unwrap();
+        let calls = calls + block.operations.iter().filter(|op| op.call.as_ref().is_some_and(|call| call.target == "prepare")).count();
+        assert!(calls <= 1);
+        if block.successors.is_empty() {
+            terminal_counts.insert(calls);
+        }
+        pending.extend(block.successors.iter().map(|successor| (*successor, calls)));
+    }
+    assert_eq!(terminal_counts.into_iter().collect::<Vec<_>>(), [0, 1]);
+
+    let before = observe(&ordinary, &case.inputs, "materialized enum with scalar calls");
+    let after = observe(&fused, &case.inputs, "fused enum with scalar calls");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert!(after.text_bytes < before.text_bytes);
+    assert!(after.success_cycles.iter().zip(&before.success_cycles).all(|(fused, ordinary)| fused < ordinary));
+    let pack_arguments = |body: &str| {
+        let mut packaged = body.to_owned();
+        for value in ["replacement", "initial"] {
+            packaged = packaged.replace(
+                &format!("prepare({value}, right_divisor, rounds)"),
+                &format!("prepare(new Setup {{ value: {value}, divisor: right_divisor, rounds: rounds, }})"),
+            );
+        }
+        packaged
+    };
+    let owned = Case {
+        name: "constructor_dispatch_retained_owned_call",
+        declarations: &case.declarations.replace(
+            "private fn prepare(value: u128, divisor: u128, rounds: u64) -> u128 {",
+            "private struct Setup { value: u128, divisor: u128, rounds: u64, }
+             private fn prepare(setup: Setup) -> u128 {
+                 let value = setup.value; let divisor = setup.divisor; let rounds = setup.rounds;",
+        ),
+        inline: &pack_arguments(case.inline),
+        abstraction: &pack_arguments(case.abstraction),
+        ..case
+    };
+    let fused = compile_case(&owned, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    assert_calls(&fused, "prepare", 4);
+    let optimized = observe(&fused, &owned.inputs, "fused enum with retained owned argument calls");
+    let direct = measure(&owned, false, CompilerDiagnostics::default());
+    assert_eq!(optimized.exit_codes, direct.exit_codes);
+}
+
+#[test]
 fn constructor_dispatch_threads_a_later_choice_with_three_variants() {
     let case = Case {
         name: "constructor_dispatch_three_later_variants",

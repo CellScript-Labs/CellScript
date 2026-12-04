@@ -62,7 +62,10 @@ including checked arithmetic that can fail before the match.
 Independent nested enum choices can feed the same outer constructor. The
 compiler routes their combinations through the original decisions in source
 order. It limits duplicated scalar work and preserves a first payload's
-snapshot when evaluating a later choice writes its source.
+snapshot when evaluating a later choice writes its source. A later choice may
+keep an ordinary call with a scalar or fixed by-value signature. The call
+still runs once on the selected path, and a wide return can feed a payload
+from caller-owned storage.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -172,7 +175,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v278 with
+incoming status check. The native artifact cache uses generation v279 with
 this lowering.
 
 ### CKB-VM measurements
@@ -329,6 +332,11 @@ With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar
 branches take 26,928 cycles and use 48,952 `.text` bytes. Materializing both
 choices took 211,317 cycles and used 209,168 `.text` bytes.
+
+When the later choice calls an ordinary helper, the fused enum match takes
+45,549 cycles and uses 70,292 `.text` bytes across the same 24 sites. The
+explicit scalar branches take 46,747 cycles and use 73,464 `.text` bytes.
+The original tagged form took 225,503 cycles and used 222,492 `.text` bytes.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

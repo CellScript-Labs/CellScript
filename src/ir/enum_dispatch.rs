@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use super::aggregate_storage::compact_scalar_locals;
 use super::condition_fusion::{lifecycle_anchors, targets};
 use super::type_visit::visit_instruction_variable_accesses;
-use super::u128_storage::{exclude_written_u128_locals, owned_u128_locals, readonly_witness_u128};
+use super::u128_storage::{exclude_written_u128_locals, owned_u128_locals_with, readonly_witness_u128};
 use super::{
     scalar, BinaryOp, BlockId, IrBlock, IrBody, IrConst, IrEnumLayout, IrInstruction, IrItem, IrModule, IrOperand, IrParam,
     IrTerminator, IrType, IrVar,
@@ -15,12 +15,13 @@ use crate::ast::UnaryOp;
 use crate::runtime_errors::CellScriptRuntimeError;
 
 mod products;
-use products::{FreshIds, ProductRewrite};
+use products::{FreshIds, OwnedCalls, ProductRewrite};
 
 pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
     if !module.enum_layouts.values().any(IrEnumLayout::has_payload) {
         return;
     }
+    let owned_calls = OwnedCalls::collect(module);
     let called = module
         .items
         .iter()
@@ -59,7 +60,7 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
                 .chain(claim.following_conditions.iter().copied())
         }));
         protected.extend(body.blocks.first().map(|block| block.id));
-        fuse_body(body, params, witness, &module.enum_layouts, &protected);
+        fuse_body(body, params, witness, &module.enum_layouts, &protected, &owned_calls);
     }
 }
 
@@ -70,10 +71,11 @@ struct Analysis<'a> {
     writes: HashMap<usize, usize>,
     readable_wide: HashSet<usize>,
     protected: &'a HashSet<BlockId>,
+    owned_calls: &'a OwnedCalls,
 }
 
 impl<'a> Analysis<'a> {
-    fn new(body: &'a IrBody, params: &[IrParam], witness: bool, protected: &'a HashSet<BlockId>) -> Self {
+    fn new(body: &'a IrBody, params: &[IrParam], witness: bool, protected: &'a HashSet<BlockId>, owned_calls: &'a OwnedCalls) -> Self {
         let mut witnesses = params
             .iter()
             .filter(|param| witness && readonly_witness_u128(param) && body.cell_binding_for_local(param.binding.id).is_none())
@@ -85,8 +87,9 @@ impl<'a> Analysis<'a> {
             incoming: HashMap::new(),
             reads: HashMap::new(),
             writes: params.iter().map(|param| (param.binding.id, 1)).collect(),
-            readable_wide: owned_u128_locals(body, params),
+            readable_wide: owned_u128_locals_with(body, params, |instruction| owned_calls.wide_destination(instruction)),
             protected,
+            owned_calls,
         };
         result.readable_wide.extend(witnesses);
         for block in &body.blocks {
@@ -142,8 +145,9 @@ fn fuse_body(
     witness: bool,
     layouts: &HashMap<String, IrEnumLayout>,
     protected: &HashSet<BlockId>,
+    owned_calls: &OwnedCalls,
 ) {
-    let analysis = Analysis::new(body, params, witness, protected);
+    let analysis = Analysis::new(body, params, witness, protected, owned_calls);
     let mut ids = FreshIds::new(body, &analysis);
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();

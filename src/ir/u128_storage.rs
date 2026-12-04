@@ -64,10 +64,18 @@ pub(crate) fn materialized_u128_destination(instruction: &IrInstruction) -> Opti
 }
 
 pub(crate) fn owned_u128_locals(body: &IrBody, params: &[IrParam]) -> HashSet<usize> {
+    owned_u128_locals_with(body, params, |_| None)
+}
+
+pub(super) fn owned_u128_locals_with(
+    body: &IrBody,
+    params: &[IrParam],
+    additional: impl for<'a> Fn(&'a IrInstruction) -> Option<&'a IrVar>,
+) -> HashSet<usize> {
     let mut owned = HashSet::new();
     let mut other = params.iter().filter(|param| param.ty == IrType::U128).map(|param| param.binding.id).collect::<HashSet<_>>();
     for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
-        if let Some(dest) = materialized_u128_destination(instruction) {
+        if let Some(dest) = materialized_u128_destination(instruction).or_else(|| additional(instruction)) {
             owned.insert(dest.id);
         } else {
             visit_instruction_variable_accesses(instruction, |var, written| {

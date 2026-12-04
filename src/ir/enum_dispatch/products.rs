@@ -4,13 +4,74 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{scalar, targets, Analysis, ConstructorPath, ConstructorTrace, Discarded, Field, KnownEnum};
-use crate::ast::UnaryOp;
-use crate::ir::type_visit::visit_instruction_variable_accesses;
-use crate::ir::{BlockId, IrBlock, IrBody, IrInstruction, IrOperand, IrTerminator, IrVar};
+use crate::ast::{ParamSource, UnaryOp};
+use crate::ir::aggregate_storage::{fixed_aggregate_value, fixed_nominal_layouts, FixedNominalLayouts};
+use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
+use crate::ir::{BlockId, IrBlock, IrBody, IrCallTarget, IrInstruction, IrItem, IrModule, IrOperand, IrTerminator, IrType, IrVar};
 
 // Each remaining choice can multiply the number of paths. Limit additional
 // scalar instructions and terminators before copying a region.
 const MAX_DUPLICATED_STEPS: usize = 128;
+
+struct OwnedSignature {
+    params: Vec<IrType>,
+    result: IrType,
+}
+
+pub(super) struct OwnedCalls {
+    signatures: HashMap<String, OwnedSignature>,
+    layouts: FixedNominalLayouts,
+}
+
+impl OwnedCalls {
+    pub(super) fn collect(module: &IrModule) -> Self {
+        let mut calls = Self { signatures: HashMap::new(), layouts: fixed_nominal_layouts(module) };
+        calls.signatures = module
+            .items
+            .iter()
+            .filter_map(|item| {
+                let IrItem::Function(function) = item else { return None };
+                let result = function.return_type.as_ref().unwrap_or(&IrType::Unit);
+                if !calls.owned_value(result)
+                    || function.params.iter().any(|param| {
+                        !calls.owned_value(&param.ty)
+                            || param.source != ParamSource::Default
+                            || param.is_ref
+                            || param.is_read_ref
+                            || function.body.cell_binding_for_local(param.binding.id).is_some()
+                    })
+                {
+                    return None;
+                }
+                let params = function.params.iter().map(|param| param.ty.clone()).collect();
+                Some((function.name.clone(), OwnedSignature { params, result: result.clone() }))
+            })
+            .collect();
+        calls
+    }
+
+    fn owned_value(&self, ty: &IrType) -> bool {
+        scalar(ty)
+            || matches!(ty, IrType::Unit | IrType::Hash | IrType::Address)
+            || fixed_aggregate_value(ty)
+            || self.layouts.contains(ty)
+    }
+
+    fn admits(&self, instruction: &IrInstruction) -> bool {
+        let IrInstruction::Call { dest, func: IrCallTarget::Function(target), args } = instruction else { return false };
+        self.signatures.get(target).is_some_and(|signature| {
+            signature.params.len() == args.len()
+                && signature.params.iter().zip(args).all(|(ty, value)| *ty == value.ty())
+                && dest.as_ref().is_none_or(|dest| dest.ty == signature.result)
+        })
+    }
+
+    pub(super) fn wide_destination<'a>(&self, instruction: &'a IrInstruction) -> Option<&'a IrVar> {
+        let IrInstruction::Call { dest: Some(dest), .. } = instruction else { return None };
+        // Ordinary u128 calls receive both limbs into caller-owned storage.
+        (dest.ty == IrType::U128 && self.admits(instruction)).then_some(dest)
+    }
+}
 
 pub(super) struct FreshIds {
     blocks: usize,
@@ -163,8 +224,10 @@ impl<'a> Choice<'a> {
             visited.insert(parent.id);
             blocks.push(parent);
         }
-        let writes =
-            scalar_writes(blocks.iter().flat_map(|block| &block.instructions).chain(paths.iter().flat_map(|path| &path.prefix)))?;
+        let writes = local_writes(
+            blocks.iter().flat_map(|block| &block.instructions).chain(paths.iter().flat_map(|path| &path.prefix)),
+            analysis.owned_calls,
+        )?;
         Some(Self { field, root: *frontier.first()?, blocks, paths, writes })
     }
 
@@ -219,28 +282,32 @@ impl<'a> ConstructorTrace<'a, '_> {
     }
 }
 
-fn scalar_writes<'a>(instructions: impl Iterator<Item = &'a IrInstruction>) -> Option<HashSet<usize>> {
+fn local_writes<'a>(instructions: impl Iterator<Item = &'a IrInstruction>, calls: &OwnedCalls) -> Option<HashSet<usize>> {
     let mut writes = HashSet::new();
     for instruction in instructions {
-        if !matches!(
-            instruction,
+        match instruction {
             IrInstruction::LoadConst { .. }
-                | IrInstruction::Move { .. }
-                | IrInstruction::Binary { .. }
-                | IrInstruction::Unary { op: UnaryOp::Neg | UnaryOp::Not, .. }
-        ) {
-            return None;
+            | IrInstruction::Move { .. }
+            | IrInstruction::Binary { .. }
+            | IrInstruction::Tuple { .. }
+            | IrInstruction::EnumConstruct { .. }
+            | IrInstruction::FieldAccess { .. }
+            | IrInstruction::Index { .. }
+            | IrInstruction::Unary { op: UnaryOp::Neg | UnaryOp::Not, .. }
+            | IrInstruction::EnumTag { .. }
+            | IrInstruction::EnumPayload { .. } => {
+                visit_instruction_types(instruction, |ty| calls.owned_value(ty).then_some(()).ok_or(())).ok()?;
+            }
+            IrInstruction::Call { .. } if calls.admits(instruction) => {}
+            _ => return None,
         }
         visit_instruction_variable_accesses(instruction, |value, written| {
-            if !scalar(&value.ty) {
-                return Err(());
-            }
             if written {
                 writes.insert(value.id);
             }
-            Ok(())
+            Ok::<_, std::convert::Infallible>(())
         })
-        .ok()?;
+        .unwrap();
     }
     Some(writes)
 }
