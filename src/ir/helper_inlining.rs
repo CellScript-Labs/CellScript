@@ -553,26 +553,8 @@ impl InlineHelpers {
             return Vec::new();
         }
         let can_erase = |name: &str| self.0.contains_key(name) || fused.contains(name);
-        let mut validity_calls = HashSet::new();
-        let definitions = module.items.iter().filter_map(|item| match item {
-            IrItem::TypeDef(definition) => Some(definition),
-            _ => None,
-        });
-        for definition in definitions.chain(&module.external_type_defs) {
-            for predicate in &definition.validity_predicates {
-                collect_call_names_from_expr(&predicate.expression, &mut validity_calls);
-            }
-        }
-        let local_prefix = format!("{}::", module.name);
-        let mut pending = validity_calls
-            .iter()
-            .map(|name| {
-                module
-                    .source_callable_targets
-                    .get(name)
-                    .map_or_else(|| name.strip_prefix(&local_prefix).unwrap_or(name), String::as_str)
-            })
-            .collect::<Vec<_>>();
+        let validity_calls = validity_call_targets(module);
+        let mut pending = validity_calls.iter().map(String::as_str).collect::<Vec<_>>();
         let mut functions = HashMap::new();
         for item in &module.items {
             if let IrItem::Function(function) = item
@@ -601,6 +583,31 @@ impl InlineHelpers {
         });
         erased
     }
+}
+
+fn validity_call_targets(module: &IrModule) -> HashSet<String> {
+    let mut calls = HashSet::new();
+    let definitions = module.items.iter().filter_map(|item| match item {
+        IrItem::TypeDef(definition) => Some(definition),
+        _ => None,
+    });
+    for definition in definitions.chain(&module.external_type_defs) {
+        for predicate in &definition.validity_predicates {
+            collect_call_names_from_expr(&predicate.expression, &mut calls);
+        }
+    }
+    let local_prefix = format!("{}::", module.name);
+    calls
+        .into_iter()
+        .map(|name| {
+            module
+                .source_callable_targets
+                .get(&name)
+                .map(String::as_str)
+                .unwrap_or_else(|| name.strip_prefix(&local_prefix).unwrap_or(&name))
+                .to_owned()
+        })
+        .collect()
 }
 
 fn callable_body(item: &IrItem) -> Option<&IrBody> {

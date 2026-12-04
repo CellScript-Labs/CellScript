@@ -1427,12 +1427,13 @@ fn repeated_scalar_branches_match_handwritten_control_flow() {
     let compiled = compile_case(&case, true, CompilerDiagnostics::default());
     assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes);
 
-    // The ordinary caller supplies a wide parameter whose extent is not
-    // proven by this rewrite. The additional shared budget is unavailable.
+    // The relay receives a value across a join where this analysis has no
+    // proof. That missing proof also reaches the nested call's parameter.
+    let guarded_body = abstraction.replacen("adjust(value, mask1)", "relay(first, mask1)", 1);
     let guarded = Case {
         name: "shared_wide_branch_with_ordinary_parameter",
         helper: &format!("{helper} private fn relay(value: u128, mask: u128) -> u128 {{ adjust(value, mask) }}"),
-        abstraction: &abstraction.replacen("adjust(", "relay(", 1),
+        abstraction: &format!("let first = if value == expected {{ value }} else {{ value ^ 0 }}; {guarded_body}"),
         ..case
     };
     check_pair(&guarded, "adjust", SITES, SITES, false);
@@ -1883,7 +1884,7 @@ fn checked_branches_and_loop_helpers_compile_like_handwritten_control_flow() {
 }
 
 #[test]
-fn helper_frames_disappear_around_a_retained_shared_call() {
+fn helper_frames_disappear_across_validated_loop_arguments() {
     let total = "private fn total(seed: u128, count: u64) -> u128 {
                      let mut index = 0;
                      let mut sum = seed;
@@ -1892,9 +1893,9 @@ fn helper_frames_disappear_around_a_retained_shared_call() {
                  }";
     for branched in [false, true] {
         let (name, body) = if branched {
-            ("retained_shared_call_branch", "if enabled { total(seed, count) + 3 } else { 17 as u128 }")
+            ("validated_shared_loop_branch", "if enabled { total(seed, count) + 3 } else { 17 as u128 }")
         } else {
-            ("retained_shared_call_value", "total(seed, count) + 3")
+            ("validated_shared_loop_value", "total(seed, count) + 3")
         };
         let extra = if branched { "enabled: bool, " } else { "" };
         let enabled = if branched { "enabled, " } else { "" };
@@ -1934,7 +1935,7 @@ fn helper_frames_disappear_around_a_retained_shared_call() {
         check_pair(&case, "quoted", 0, 1, true);
         let standard = compile_case(&case, true, CompilerDiagnostics::default());
         assert_calls(&standard, "wrapped", 0);
-        assert_calls(&standard, "total", 2);
+        assert_calls(&standard, "total", 0);
     }
 }
 

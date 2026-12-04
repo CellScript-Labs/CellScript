@@ -26,40 +26,102 @@ pub(super) fn shared_scalar_limits<'a>(
     if candidates.keys().all(|name| functions[name].params.iter().all(|param| param.ty != IrType::U128)) {
         return candidates;
     }
+    let unvalidated = unvalidated_wide_inputs(module, functions, call_counts, &candidates);
+    candidates
+        .into_iter()
+        .filter(|(name, _)| {
+            functions[name]
+                .params
+                .iter()
+                .enumerate()
+                .all(|(index, param)| param.ty != IrType::U128 || !unvalidated.contains(&(*name, index)))
+        })
+        .collect()
+}
+
+// A value carries the caller's wide parameter indices that must already be
+// readable. An empty list is unconditional proof and a missing entry is unknown.
+type WideInput<'a> = (&'a str, usize);
+
+fn unvalidated_wide_inputs<'a>(
+    module: &'a IrModule,
+    functions: &BTreeMap<&'a str, &'a IrFunction>,
+    call_counts: &HashMap<&str, usize>,
+    candidates: &HashMap<&str, usize>,
+) -> HashSet<WideInput<'a>> {
+    let implicit_roots = validity_call_targets(module);
     let mut unvalidated = HashSet::new();
+    let mut dependents = HashMap::<WideInput<'a>, Vec<WideInput<'a>>>::new();
     for item in &module.items {
-        let (body, witness_params) = match item {
-            IrItem::Function(function) => (&function.body, None),
-            IrItem::Action(action) => (&action.body, (!call_counts.contains_key(action.name.as_str())).then_some(&action.params)),
-            IrItem::Lock(lock) => (&lock.body, (!call_counts.contains_key(lock.name.as_str())).then_some(&lock.params)),
+        let (body, params, caller, entry) = match item {
+            IrItem::Function(function) => (&function.body, &function.params, function.name.as_str(), false),
+            IrItem::Action(action) => (&action.body, &action.params, action.name.as_str(), true),
+            IrItem::Lock(lock) => (&lock.body, &lock.params, lock.name.as_str(), true),
             _ => continue,
         };
-        if !call_targets(body).any(|name| candidates.contains_key(name)) {
-            continue;
-        }
-        let mut witnesses = witness_params
-            .into_iter()
-            .flatten()
+        let mut stable = params
+            .iter()
             .filter(|param| readonly_witness_u128(param) && body.cell_binding_for_local(param.binding.id).is_none())
             .map(|param| param.binding.id)
             .collect::<HashSet<_>>();
-        exclude_written_u128_locals(body, &mut witnesses);
+        exclude_written_u128_locals(body, &mut stable);
+        let entry_is_witness_only = entry && !call_counts.contains_key(caller);
+        // Validity predicates can call outside the explicit ordinary IR edges.
+        let explicit_only = !entry && !implicit_roots.contains(caller) && call_counts.contains_key(caller);
+        let initial = params
+            .iter()
+            .enumerate()
+            .filter_map(|(index, param)| {
+                if param.ty != IrType::U128 {
+                    return None;
+                }
+                if stable.contains(&param.binding.id) && entry_is_witness_only {
+                    Some((param.binding.id, Vec::new()))
+                } else if stable.contains(&param.binding.id) && explicit_only && param.source == ParamSource::Default {
+                    Some((param.binding.id, vec![index]))
+                } else {
+                    unvalidated.insert((caller, index));
+                    None
+                }
+            })
+            .collect::<HashMap<_, _>>();
+        if !call_targets(body).any(|name| functions.contains_key(name)) {
+            continue;
+        }
         for block in &body.blocks {
-            let mut proven = witnesses.clone();
+            let mut proven = initial.clone();
             for instruction in &block.instructions {
-                let mut fresh = materialized_u128_destination(instruction);
+                let mut fresh = materialized_u128_destination(instruction).map(|dest| (dest.id, Vec::new()));
                 if let IrInstruction::Call { dest, func: IrCallTarget::Function(name), args } = instruction
-                    && candidates.contains_key(name.as_str())
+                    && let Some(function) = functions.get(name.as_str())
                 {
-                    if args
-                        .iter()
-                        .any(|argument| matches!(argument, IrOperand::Var(var) if var.ty == IrType::U128 && !proven.contains(&var.id)))
+                    let mut result_inputs = Some(HashSet::new());
+                    for (index, param) in function.params.iter().enumerate().filter(|(_, param)| param.ty == IrType::U128) {
+                        let input = (name.as_str(), index);
+                        let evidence = match args.get(index) {
+                            Some(IrOperand::Const(IrConst::U128(_))) => Some(&[][..]),
+                            Some(IrOperand::Var(var)) if var.ty == param.ty => proven.get(&var.id).map(Vec::as_slice),
+                            _ => None,
+                        };
+                        if let Some(evidence) = evidence {
+                            for &dependency in evidence {
+                                dependents.entry((caller, dependency)).or_default().push(input);
+                            }
+                            if let Some(result_inputs) = &mut result_inputs {
+                                result_inputs.extend(evidence.iter().copied());
+                            }
+                        } else {
+                            unvalidated.insert(input);
+                            result_inputs = None;
+                        }
+                    }
+                    if let Some(dest) = dest.as_ref().filter(|dest| dest.ty == IrType::U128)
+                        && candidates.contains_key(name.as_str())
+                        && let Some(result_inputs) = result_inputs
                     {
-                        unvalidated.insert(name.as_str());
-                    } else {
-                        // Every wide input of this scalar region is already
-                        // readable. Its result is readable with or without replay.
-                        fresh = dest.as_ref().filter(|dest| dest.ty == IrType::U128);
+                        // This compact region's result is readable with or
+                        // without replay as long as all its inputs are readable.
+                        fresh = Some((dest.id, result_inputs.into_iter().collect()));
                     }
                 }
                 visit_instruction_variable_accesses(instruction, |var, written| {
@@ -69,13 +131,17 @@ pub(super) fn shared_scalar_limits<'a>(
                     Ok::<_, Infallible>(())
                 })
                 .unwrap();
-                if let Some(dest) = fresh {
-                    proven.insert(dest.id);
+                if let Some((id, evidence)) = fresh {
+                    proven.insert(id, evidence);
                 }
             }
         }
     }
-    candidates.into_iter().filter(|(name, _)| !unvalidated.contains(name)).collect()
+    let mut pending = unvalidated.iter().copied().collect::<Vec<_>>();
+    while let Some(input) = pending.pop() {
+        pending.extend(dependents.remove(&input).into_iter().flatten().filter(|dependent| unvalidated.insert(*dependent)));
+    }
+    unvalidated
 }
 
 fn compact_scalar_steps(function: &IrFunction) -> Option<usize> {

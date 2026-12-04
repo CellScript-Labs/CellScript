@@ -31,9 +31,11 @@ scalar operations. Replay emits the loop body and its backedge once per call
 site and gives each call its own local state. This allowance requires proof
 that every wide argument at each call site is already readable. A fixed entry
 witness, an already materialized scalar, or the result of another proven
-scalar helper can supply that proof. Short straight-line native scalar
-programs can use the same allowance. Replay preserves argument snapshots,
-control-flow entry and the order of checked arithmetic.
+scalar helper can supply that proof. The compiler follows ordinary parameter
+forwarding across the resolved call graph, including multiple callers. Short
+straight-line native scalar programs can use the same allowance. Replay
+preserves argument snapshots, control-flow entry and the order of checked
+arithmetic.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -143,7 +145,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v270 with
+incoming status check. The native artifact cache uses generation v271 with
 this lowering.
 
 ### CKB-VM measurements
@@ -202,8 +204,7 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Mutable array and tuple parameters | 2,428 | 6,314 |
 | 144 checked additions in a single-use helper | 17,116 | 13,657 |
 | Single-use branch with 144 checked additions | 53,672 | 36,862 and 17,588 |
-| Two wrappers around a shared loop | 2,136 | 5,105 and 5,495 |
-| Branch selecting a shared loop through two wrappers | 2,724 | 5,464, 5,854, and 5,403 |
+| Two wrappers around a shared loop with validated inputs | 1,732 | 4,665 and 5,055 |
 | Branch passing a borrowed record through two wrappers | 3,020 | 6,221, 6,611, and 5,941 |
 | Wrapper returning the fixed record from a shared callee | 3,488 | 9,292 and 8,440 |
 | Wrapper returning the nine-field fixed tuple from a shared callee | 3,808 | 12,325 and 11,473 |
@@ -264,7 +265,10 @@ helper compiles to 9,476 `.text` bytes. The explicit loops use 12,404 bytes.
 With zero, one and three rounds at each call site, the helper takes 13,496,
 15,644 and 19,940 CKB-VM cycles. The explicit loops take 14,814, 17,228 and
 22,056 cycles. Rejected inputs cover assertion failure and overflow, and zero
-rounds preserve an input that would overflow on the first iteration.
+rounds preserve an input that would overflow on the first iteration. An entry
+branch that selects a shared loop through two wrappers uses 2,504 bytes and
+5,144, 5,534 and 5,203 cycles. The direct branch uses 2,508 bytes and 5,146,
+5,536 and 5,208 cycles.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers
