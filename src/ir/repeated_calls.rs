@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{BinaryOp, BindingPattern, CallExpr, Expr, LetStmt, Stmt};
+use crate::ast::{BinaryOp, BindingPattern, CallExpr, Expr, IndexExpr, LetStmt, Stmt};
 use crate::optimize::collect_used_names_from_stmt;
 
 use super::condition_fusion::targets;
@@ -17,8 +17,25 @@ pub(super) struct RepeatedCalls<'a> {
     call: &'a CallExpr,
     carried: usize,
     initial: IrOperand,
+    indexed: Option<IndexedArgument<'a>>,
     last: &'a LetStmt,
     destination: &'a str,
+}
+
+struct IndexedArgument<'a> {
+    parameter: usize,
+    expression: &'a IndexExpr,
+    array: &'a str,
+    first: usize,
+    length: usize,
+}
+
+impl IndexedArgument<'_> {
+    fn matches(&self, argument: &Expr, position: usize) -> bool {
+        let Expr::Index(index) = argument else { return false };
+        let Some(value) = self.first.checked_add(position) else { return false };
+        value < self.length && constant_array_index(index) == Some((self.array, value))
+    }
 }
 
 struct Step<'a> {
@@ -65,10 +82,20 @@ impl IrGenerator<'_> {
         if signature.get(carried)? != &IrType::U128 {
             return None;
         }
-        for (arg, ty) in first.call.args.iter().zip(signature) {
+        let mut indexed = None;
+        for (parameter, (arg, ty)) in first.call.args.iter().zip(signature).enumerate() {
             match arg {
                 Expr::Identifier(name) if vars.get(name).is_some_and(|var| &var.ty == ty) => {}
                 Expr::Bool(_) | Expr::Integer(_) => {}
+                Expr::Index(expression) if *ty == IrType::U128 && parameter != carried && indexed.is_none() => {
+                    let (array, first) = constant_array_index(expression)?;
+                    let var = vars.get(array)?;
+                    let IrType::Array(_, length) = var.ty else { return None };
+                    if !self.witness_wide_array_ids.contains(&var.id) || first >= length {
+                        return None;
+                    }
+                    indexed = Some(IndexedArgument { parameter, expression, array, first, length });
+                }
                 _ => return None,
             }
         }
@@ -92,12 +119,16 @@ impl IrGenerator<'_> {
                 || step.binding.ty.as_ref().is_some_and(|ty| self.convert_type(ty) != IrType::U128)
                 || last_uses.get(last.name) != Some(&(index + position))
                 || !matches!(&step.call.args[carried], Expr::Identifier(name) if name == last.name)
-                || call
-                    .args
-                    .iter()
-                    .zip(&step.call.args)
-                    .enumerate()
-                    .any(|(parameter, (left, right))| parameter != carried && !same_scalar_argument(left, right))
+                || call.args.iter().zip(&step.call.args).enumerate().any(|(parameter, (left, right))| {
+                    if parameter == carried {
+                        return false;
+                    }
+                    if let Some(index) = indexed.as_ref().filter(|index| index.parameter == parameter) {
+                        !index.matches(right, position)
+                    } else {
+                        !same_scalar_argument(left, right)
+                    }
+                })
             {
                 break;
             }
@@ -109,6 +140,7 @@ impl IrGenerator<'_> {
             call,
             carried,
             initial,
+            indexed,
             last: last.binding,
             destination: last.name,
         })
@@ -135,6 +167,21 @@ impl IrGenerator<'_> {
         body_vars.insert(chain.destination.to_owned(), accumulated.clone());
         let mut call = chain.call.clone();
         call.args[chain.carried] = Expr::Identifier(chain.destination.to_owned());
+        if let Some(indexed) = chain.indexed {
+            let index = self.new_var("argument_index", IrType::U64);
+            // The statically checked index run is [first, first + count).
+            self.block_mut(blocks, repeat).instructions.push(IrInstruction::Binary {
+                dest: index.clone(),
+                op: BinaryOp::Sub,
+                left: IrOperand::Const(IrConst::U64((indexed.first + chain.count) as u64)),
+                right: IrOperand::Var(remaining.clone()),
+            });
+            let key = "\0argument_index".to_owned();
+            body_vars.insert(key.clone(), index);
+            let mut expression = indexed.expression.clone();
+            expression.index = Box::new(Expr::Identifier(key));
+            call.args[indexed.parameter] = Expr::Index(expression);
+        }
         let first_result = self.var_counter;
         let lowered = self.lower_expr(&Expr::Call(call), repeat, blocks, &mut body_vars);
         self.mutable_local_ids.remove(&accumulated.id);
@@ -168,6 +215,11 @@ impl IrGenerator<'_> {
         self.record_source_pattern(&chain.last.pattern, chain.last.span, vars);
         Some(next)
     }
+}
+
+fn constant_array_index(index: &IndexExpr) -> Option<(&str, usize)> {
+    let (Expr::Identifier(name), Expr::Integer(value)) = (index.expr.as_ref(), index.index.as_ref()) else { return None };
+    Some((name, usize::try_from(*value).ok()?))
 }
 
 // Return edges can write the accumulator once the callee has finished using

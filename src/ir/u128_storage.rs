@@ -1,19 +1,33 @@
 //! Fixed-width producers that write both limbs into their local value buffer.
 
-use std::{collections::HashSet, convert::Infallible};
+use std::{
+    collections::{HashMap, HashSet},
+    convert::Infallible,
+};
 
-use super::{type_visit::visit_instruction_variable_accesses, BinaryOp, IrBody, IrInstruction, IrParam, IrType, IrVar, ParamSource};
+use super::{
+    type_visit::visit_instruction_variable_accesses, BinaryOp, IrBody, IrInstruction, IrOperand, IrParam, IrType, IrVar, ParamSource,
+    UnaryOp,
+};
 
 pub(crate) fn readonly_witness_u128(param: &IrParam) -> bool {
     param.ty == IrType::U128 && readonly_witness_integer(param)
 }
 
 pub(super) fn readonly_witness_integer(param: &IrParam) -> bool {
-    (param.ty == IrType::U128 || narrow_unsigned(&param.ty))
-        && matches!(param.source, ParamSource::Default | ParamSource::Witness)
-        && !param.is_mut
-        && !param.is_ref
-        && !param.is_read_ref
+    (param.ty == IrType::U128 || narrow_unsigned(&param.ty)) && readonly_witness_parameter(param)
+}
+
+fn readonly_witness_parameter(param: &IrParam) -> bool {
+    matches!(param.source, ParamSource::Default | ParamSource::Witness) && !param.is_mut && !param.is_ref && !param.is_read_ref
+}
+
+pub(crate) fn readonly_witness_u128_array_width(param: &IrParam) -> Option<usize> {
+    let IrType::Array(inner, count) = &param.ty else { return None };
+    if **inner != IrType::U128 || *count == 0 || !readonly_witness_parameter(param) {
+        return None;
+    }
+    count.checked_mul(16)
 }
 
 pub(super) fn narrow_unsigned(ty: &IrType) -> bool {
@@ -39,6 +53,63 @@ pub(crate) fn visit_written_u128_locals(body: &IrBody, mut visit: impl FnMut(usi
         })
         .unwrap();
     }
+}
+
+/// An indexed element has the same word displacement as its array. Only
+/// parameter storage proved by the entry wrapper is eligible, and every
+/// definition of a result must preserve the displacement.
+pub(crate) fn extend_witness_index_displacements(body: &IrBody, params: &[IrParam], displacements: &mut HashMap<usize, usize>) {
+    let mut arrays = params
+        .iter()
+        .filter(|param| readonly_witness_u128_array_width(param).is_some())
+        .filter_map(|param| displacements.get(&param.binding.id).map(|&displacement| (param.binding.id, displacement)))
+        .collect::<HashMap<_, _>>();
+    if arrays.is_empty() {
+        return;
+    }
+    let instructions = || body.blocks.iter().flat_map(|block| &block.instructions);
+    let mut address_taken = body.borrow_regions.iter().map(|region| region.view_binding.id).collect::<HashSet<_>>();
+    for instruction in instructions() {
+        match instruction {
+            IrInstruction::StoreVar { .. } | IrInstruction::LoadVar { .. } => return,
+            IrInstruction::Unary { op: UnaryOp::Ref, operand: IrOperand::Var(var), .. } => {
+                address_taken.insert(var.id);
+                arrays.remove(&var.id);
+            }
+            _ => {}
+        }
+        visit_instruction_variable_accesses(instruction, |var, written| {
+            if written {
+                arrays.remove(&var.id);
+            }
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    }
+    let mut results = HashMap::<usize, Option<usize>>::new();
+    for instruction in instructions() {
+        let index = match instruction {
+            IrInstruction::Index { dest, arr: IrOperand::Var(array), .. } => {
+                arrays.get(&array.id).map(|&displacement| (dest.id, displacement))
+            }
+            _ => None,
+        };
+        visit_instruction_variable_accesses(instruction, |var, written| {
+            if written && var.ty == IrType::U128 {
+                let displacement = index.filter(|&(id, _)| id == var.id).map(|(_, displacement)| displacement);
+                let result = results.entry(var.id).or_insert(displacement);
+                if *result != displacement {
+                    *result = None;
+                }
+            }
+            Ok::<_, Infallible>(())
+        })
+        .unwrap();
+    }
+    let parameter_ids = params.iter().map(|param| param.binding.id).collect::<HashSet<_>>();
+    displacements.extend(results.into_iter().filter_map(|(id, displacement)| {
+        displacement.filter(|_| !parameter_ids.contains(&id) && !address_taken.contains(&id)).map(|value| (id, value))
+    }));
 }
 
 pub(super) fn u128_pair_result_type(op: BinaryOp) -> Option<IrType> {

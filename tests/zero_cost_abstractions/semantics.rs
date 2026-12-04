@@ -1091,6 +1091,70 @@ fn wide_witness_helper_calls_match_handwritten_arithmetic_and_reject_bad_payload
 }
 
 #[test]
+fn indexed_wide_witness_arrays_use_the_validated_word_span() {
+    let values = [(1u128 << 126) | 0x1234, (1u128 << 105) | 0x57, (1u128 << 96) | (1u128 << 62) | 0xa1];
+    let bytes = values.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<_>>();
+    let key = (1u128 << 120) | 0x42;
+    let body = "let selected = values[index]; require (key ^ selected) == expected;";
+    for (name, prefix, tail, displacement) in [
+        ("aligned_wide_array", false, false, Some(0)),
+        ("packed_wide_array_with_following_word", true, true, Some(1)),
+        ("packed_wide_array_at_payload_end", true, false, None),
+    ] {
+        let mut params = "witness index: u64, witness key: u128, witness expected: u128, ".to_string();
+        if prefix {
+            params.push_str("witness padding: u8, ");
+        }
+        params.push_str("witness values: [u128; 3]");
+        if tail {
+            params.push_str(", witness following: u64");
+        }
+        let args = |index: u64, expected: u128| {
+            let mut args = vec![Arg::U64(index), Arg::U128(key), Arg::U128(expected)];
+            if prefix {
+                args.push(Arg::U8(0xf7));
+            }
+            args.push(Arg::Bytes(bytes.clone()));
+            if tail {
+                args.push(Arg::U64(0xfedc_ba98_7654_3210));
+            }
+            args
+        };
+        let mut inputs = values
+            .iter()
+            .enumerate()
+            .map(|(index, value)| Input { arguments: args(index as u64, key ^ value), exit_code: 0 })
+            .collect::<Vec<_>>();
+        for index in [3, u64::MAX] {
+            inputs.push(Input { arguments: args(index, 0), exit_code: CellScriptRuntimeError::BoundsCheckFailed as i64 });
+        }
+        let case = Case { name, declarations: "", parameters: &params, helper: "", inline: body, abstraction: body, inputs };
+        let elf = compile_case(&case, false, CompilerDiagnostics::default());
+        observe(&elf, &case.inputs, name);
+        let asm = compile_with_executable_surface_policy(
+            &format!("module {name}; action verify({params}) {{ {body} }}"),
+            CompileOptions { target: Some("riscv64-asm".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        let asm = std::str::from_utf8(&asm.artifact_bytes).unwrap().split_once("\nverify:\n").unwrap().1;
+        if let Some(displacement) = displacement {
+            assert!(asm.contains(&format!("ld t2, {}(t5)", -displacement)), "{name}");
+            assert!(!asm.contains("lbu t6, 0(t5)"), "{name}");
+        } else {
+            assert!(asm.contains("lbu t6, 0(t5)"), "{name}");
+        }
+        let mut truncated = elf.metadata.actions[0].entry_witness_args(&args(0, key ^ values[0])).unwrap();
+        truncated.pop();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses =
+            vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(truncated)).pack()).build().as_bytes()];
+        let executed = ckb_script_runner::execute_cellscript_script(&elf.artifact_bytes, &fixture);
+        assert_eq!(executed.exit_code, CellScriptRuntimeError::EntryWitnessAbiInvalid as i64, "{name}");
+    }
+}
+
+#[test]
 fn wide_witness_multiplication_helpers_match_independent_checked_products() {
     const STEPS: usize = 24;
     let factors = (1..=STEPS as u128).collect::<Vec<_>>();
@@ -1489,6 +1553,67 @@ fn repeated_scalar_branches_match_handwritten_control_flow() {
         ..distinct
     };
     check_pair(&checked_choice, "adjust", 0, SITES, true);
+}
+
+#[test]
+fn repeated_wide_helpers_share_contiguous_witness_array_reads() {
+    let masks = [7u128, (1 << 95) | 3, (1 << 117) | 1, (1 << 94) | 5, (1 << 116) | 7, (1 << 93) | 9, 0, 11];
+    let bytes = masks.iter().flat_map(|mask| mask.to_le_bytes()).collect::<Vec<_>>();
+    for (name, order, shares_loop) in
+        [("contiguous_wide_masks", [1, 2, 3, 4, 5, 6], true), ("reordered_wide_masks", [1, 3, 2, 4, 6, 5], false)]
+    {
+        let mut inline = String::new();
+        let mut abstraction = String::new();
+        let mut current = "seed".to_owned();
+        for (site, index) in order.into_iter().enumerate() {
+            let next = format!("v{site}");
+            writeln!(inline, "let mask{site} = masks[{index}];").unwrap();
+            writeln!(
+                inline,
+                "let {next} = if {current} < mask{site} {{ {current} ^ mask{site} }} else {{ ({current} | mask{site}) + 1 }};"
+            )
+            .unwrap();
+            writeln!(abstraction, "let {next} = adjust({current}, masks[{index}]);").unwrap();
+            current = next;
+        }
+        writeln!(inline, "require {current} == expected;").unwrap();
+        writeln!(abstraction, "require {current} == expected;").unwrap();
+        let inputs = [((1 << 109) | 17, false), ((1 << 109) | 17, true), (u128::MAX, false), (0, false)]
+            .into_iter()
+            .map(|(seed, wrong)| {
+                let result = order.into_iter().try_fold(seed, |value, index| {
+                    let mask = masks[index];
+                    if value < mask {
+                        Some(value ^ mask)
+                    } else {
+                        (value | mask).checked_add(1)
+                    }
+                });
+                let (expected, exit_code) = match result {
+                    Some(value) if wrong => (value ^ 1, ASSERTION),
+                    Some(value) => (value, 0),
+                    None => (0, OVERFLOW),
+                };
+                Input { arguments: vec![Arg::U128(seed), Arg::U128(expected), Arg::Bytes(bytes.clone())], exit_code }
+            })
+            .collect();
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: "witness seed: u128, witness expected: u128, witness masks: [u128; 8]",
+            helper: "private fn adjust(value: u128, mask: u128) -> u128 {
+                         if value < mask { value ^ mask } else { (value | mask) + 1 }
+                     }",
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs,
+        };
+        check_pair(&case, "adjust", 0, 6, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        let record = compiled.verified_lowering_record.as_ref().unwrap();
+        let shared = record.typed_semantics.entries.iter().flat_map(|entry| &entry.locals).any(|local| local.name == "argument_index");
+        assert_eq!(shared, shares_loop, "{name}");
+    }
 }
 
 #[test]

@@ -5,7 +5,7 @@ use super::*;
 use crate::ir::aggregate_storage::{fixed_aggregate_value, literal_has_fixed_storage, FixedNominalLayouts};
 use crate::ir::allocated::AllocatedOperation;
 use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
-use crate::ir::u128_storage::{materialized_u128_destination, readonly_witness_u128};
+use crate::ir::u128_storage::{materialized_u128_destination, readonly_witness_u128, readonly_witness_u128_array_width};
 use lexical_borrow::BorrowReplay;
 use std::convert::Infallible;
 
@@ -127,7 +127,10 @@ fn unvalidated_inputs<'a>(
                 if !needs_storage_proof(&param.ty, layouts) {
                     return None;
                 }
-                if stable.contains(&param.binding.id) && entry_is_witness_only && readonly_witness_u128(param) {
+                if stable.contains(&param.binding.id)
+                    && entry_is_witness_only
+                    && (readonly_witness_u128(param) || readonly_witness_u128_array_width(param).is_some())
+                {
                     Some((param.binding.id, BTreeSet::new()))
                 } else if stable.contains(&param.binding.id) && explicit_only && param.source == ParamSource::Default {
                     Some((param.binding.id, BTreeSet::from([index])))

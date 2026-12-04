@@ -264,6 +264,7 @@ impl CodeGenerator {
             crate::ir::visit_written_u128_locals(body, |id| {
                 displacements.remove(&id);
             });
+            crate::ir::extend_witness_index_displacements(body, params, displacements);
         }
         self.checked_scalar_values = super::scalar_values::covers_body(body, params);
         self.cell_bindings.clone_from(&body.cell_bindings);

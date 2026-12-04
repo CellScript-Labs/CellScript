@@ -202,7 +202,8 @@ impl CodeGenerator {
             // The header supplies the leading bytes, and the entire last word
             // must be present in the checked prefix even when its high bytes
             // belong to the next argument.
-            if arg.width == 16 && readonly_witness_u128(param) && align_up(offset + 16, 8) <= end {
+            let wide_width = if readonly_witness_u128(param) { Some(16) } else { crate::ir::readonly_witness_u128_array_width(param) };
+            if wide_width == Some(arg.width) && align_up(offset + arg.width, 8) <= end {
                 displacements.insert(param.binding.id, offset % 8);
             }
             offset += arg.width;

@@ -59,7 +59,10 @@ mod type_text;
 mod type_visit;
 pub(crate) use type_visit::visit_instruction_variables;
 mod u128_storage;
-pub(crate) use u128_storage::{owned_u128_locals, readonly_witness_u128, visit_written_u128_locals};
+pub(crate) use u128_storage::{
+    extend_witness_index_displacements, owned_u128_locals, readonly_witness_u128, readonly_witness_u128_array_width,
+    visit_written_u128_locals,
+};
 mod validate;
 pub use generic_contract::{IrGenericContract, IrGenericDeclaration, IrGenericKind, IrGenericParameter, IrGenericValueParameter};
 pub use nested::NestedViewType;
@@ -1418,6 +1421,7 @@ pub struct IrGenerator<'a> {
     mutated_fields: HashMap<usize, BTreeSet<String>>,
     mutated_field_transitions: HashMap<usize, BTreeMap<String, MutateFieldTransition>>,
     transition_param_ids: HashSet<usize>,
+    witness_wide_array_ids: HashSet<usize>,
     transition_coverable_value_ids: HashSet<usize>,
     type_fields: HashMap<String, HashMap<String, IrType>>,
     type_field_order: HashMap<String, Vec<String>>,
@@ -1693,6 +1697,7 @@ impl<'scope> IrGenerator<'scope> {
             mutated_fields: HashMap::new(),
             mutated_field_transitions: HashMap::new(),
             transition_param_ids: HashSet::new(),
+            witness_wide_array_ids: HashSet::new(),
             transition_coverable_value_ids: HashSet::new(),
             type_fields: HashMap::new(),
             type_field_order: HashMap::new(),
@@ -2084,6 +2089,11 @@ impl<'scope> IrGenerator<'scope> {
         }
         self.mutable_local_ids.extend(ir_params.iter().filter(|param| param.is_mut).map(|param| param.binding.id));
         self.transition_param_ids = ir_params.iter().map(|param| param.binding.id).collect();
+        self.witness_wide_array_ids = ir_params
+            .iter()
+            .filter(|param| param.source == ParamSource::Witness && readonly_witness_u128_array_width(param).is_some())
+            .map(|param| param.binding.id)
+            .collect();
         let mut blocks = Vec::new();
         let entry = self.push_block(&mut blocks);
         let tail_expr_returns = return_type.is_some();
@@ -2115,6 +2125,7 @@ impl<'scope> IrGenerator<'scope> {
         let trusted_external_calls = std::mem::take(&mut self.trusted_external_calls);
         let enforced_claims = std::mem::take(&mut self.enforced_claims);
         self.transition_param_ids.clear();
+        self.witness_wide_array_ids.clear();
         self.transition_coverable_value_ids.clear();
 
         (
