@@ -764,6 +764,140 @@ fn repeated_checked_wide_calls_fuse_without_expanding_the_kernel() {
 }
 
 #[test]
+fn repeated_checked_adjustments_by_one_dynamic_amount_match_handwritten_arithmetic() {
+    const STEPS: u128 = 24;
+    let amount = (1 << 80) + 3;
+    let total = amount * STEPS;
+    for (name, sign, helper, inputs) in [
+        (
+            "shared_dynamic_checked_additions",
+            "+",
+            "private fn adjust(amount: u128, value: u128) -> u128 { amount + value }",
+            [
+                (5, amount, total + 5, 0),
+                (u128::MAX - total, amount, u128::MAX, 0),
+                (u128::MAX, 0, u128::MAX, 0),
+                (5, amount, total + 4, ASSERTION),
+                (u128::MAX - total + 1, amount, 0, OVERFLOW),
+                (0, u128::MAX / STEPS + 1, 0, OVERFLOW),
+            ],
+        ),
+        (
+            "shared_dynamic_checked_subtractions",
+            "-",
+            "private fn adjust(value: u128, amount: u128) -> u128 { value - amount }",
+            [
+                (total + 5, amount, 5, 0),
+                (total, amount, 0, 0),
+                (u128::MAX, 0, u128::MAX, 0),
+                (total + 5, amount, 4, ASSERTION),
+                (total - 1, amount, 0, OVERFLOW),
+                (u128::MAX, u128::MAX / STEPS + 1, 0, OVERFLOW),
+            ],
+        ),
+    ] {
+        let body = |step: &dyn Fn(&str) -> String| {
+            let mut source = "let mut start: u128 = value; let mut delta: u128 = amount;\n".to_string();
+            let mut previous = "start".to_string();
+            for index in 0..STEPS {
+                let local = format!("n{index}");
+                writeln!(source, "let {local} = {};", step(&previous)).unwrap();
+                previous = local;
+            }
+            writeln!(source, "require {previous} == expected;").unwrap();
+            source
+        };
+        let inline = body(&|value| format!("{value} {sign} delta"));
+        let abstraction =
+            body(&|value| if sign == "+" { format!("adjust(delta, {value})") } else { format!("adjust({value}, delta)") });
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: "witness value: u128, witness amount: u128, witness expected: u128",
+            helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: inputs
+                .into_iter()
+                .map(|(value, amount, expected, exit_code)| Input {
+                    arguments: vec![Arg::U128(value), Arg::U128(amount), Arg::U128(expected)],
+                    exit_code,
+                })
+                .collect(),
+        };
+        check_pair(&case, "adjust", 0, STEPS as usize, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes, "{name}");
+        let typed = &compiled.verified_lowering_record.as_ref().unwrap().typed_semantics;
+        let operators = typed
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.blocks)
+            .flat_map(|block| &block.operations)
+            .filter_map(|op| match &op.detail {
+                cellscript_artifact_checker::TypedSemanticOperationDetail::BinaryOperator { operator } => Some(operator.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(operators, ["mul", if sign == "+" { "add" } else { "sub" }, "eq"], "{name}");
+    }
+}
+
+#[test]
+fn repeated_dynamic_adjustments_keep_parameter_loads_and_distinct_amounts() {
+    for (name, setup, left, first, second) in [
+        ("dynamic_adjustments_from_witnesses", "", "value", "amount", "amount"),
+        (
+            "dynamic_adjustments_with_distinct_amounts",
+            "let mut start: u128 = value; let mut delta: u128 = amount; let mut other: u128 = amount + 1;",
+            "start",
+            "delta",
+            "other",
+        ),
+    ] {
+        let body = |step: &dyn Fn(&str, &str) -> String| {
+            let mut source = setup.to_string();
+            let mut previous = left.to_string();
+            for (index, amount) in [first, second, first, second].into_iter().enumerate() {
+                let local = format!("n{index}");
+                writeln!(source, "let {local} = {};", step(&previous, amount)).unwrap();
+                previous = local;
+            }
+            writeln!(source, "require {previous} == expected;").unwrap();
+            source
+        };
+        let inline = body(&|value, amount| format!("{value} + {amount}"));
+        let abstraction = body(&|value, amount| format!("adjust({value}, {amount})"));
+        let offset = if first == second { 0 } else { 2 };
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: "witness value: u128, witness amount: u128, witness expected: u128",
+            helper: "private fn adjust(value: u128, amount: u128) -> u128 { value + amount }",
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: [(5, 7, 33 + offset, 0), (5, 7, 32 + offset, ASSERTION), (u128::MAX, 7, 0, OVERFLOW)]
+                .into_iter()
+                .map(|(value, amount, expected, exit_code)| Input {
+                    arguments: vec![Arg::U128(value), Arg::U128(amount), Arg::U128(expected)],
+                    exit_code,
+                })
+                .collect(),
+        };
+        check_pair(&case, "adjust", 0, 4, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        let typed = &compiled.verified_lowering_record.as_ref().unwrap().typed_semantics;
+        assert!(
+            !typed.entries.iter().flat_map(|entry| &entry.blocks).flat_map(|block| &block.operations).any(|op| {
+                matches!(&op.detail, cellscript_artifact_checker::TypedSemanticOperationDetail::BinaryOperator { operator }
+                    if operator == "mul")
+            }),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn checked_adjustment_fusion_keeps_observed_values_and_intermediate_failures() {
     let case = Case {
         name: "checked_adjustment_observations",

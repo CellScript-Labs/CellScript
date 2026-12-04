@@ -4,12 +4,13 @@ use super::{ast_type_to_ir, IrInstruction, IrOperand, IrType, IrVar};
 
 enum Node<'a> {
     Type(&'a IrType),
-    Variable(&'a IrVar),
+    Operand(&'a IrVar),
+    Destination(&'a IrVar),
 }
 
 fn operand<E>(value: &IrOperand, visit: &mut impl FnMut(Node<'_>) -> Result<(), E>) -> Result<(), E> {
     if let IrOperand::Var(value) = value {
-        visit(Node::Variable(value))?;
+        visit(Node::Operand(value))?;
     }
     Ok(())
 }
@@ -21,7 +22,7 @@ pub(crate) fn visit_instruction_types<E>(
     visit_instruction(instruction, |node| {
         visit(match node {
             Node::Type(ty) => ty,
-            Node::Variable(var) => &var.ty,
+            Node::Operand(var) | Node::Destination(var) => &var.ty,
         })
     })
 }
@@ -30,8 +31,16 @@ pub(crate) fn visit_instruction_variables<E>(
     instruction: &IrInstruction,
     mut visit: impl FnMut(&IrVar) -> Result<(), E>,
 ) -> Result<(), E> {
+    visit_instruction_variable_accesses(instruction, |var, _| visit(var))
+}
+
+pub(super) fn visit_instruction_variable_accesses<E>(
+    instruction: &IrInstruction,
+    mut visit: impl FnMut(&IrVar, bool) -> Result<(), E>,
+) -> Result<(), E> {
     visit_instruction(instruction, |node| match node {
-        Node::Variable(var) => visit(var),
+        Node::Operand(var) => visit(var, false),
+        Node::Destination(var) => visit(var, true),
         Node::Type(_) => Ok(()),
     })
 }
@@ -41,7 +50,7 @@ fn visit_instruction<E>(instruction: &IrInstruction, mut visit: impl FnMut(Node<
     match instruction {
         AllocatedValue(operation) => {
             if let Some(dest) = &operation.dest {
-                visit(Node::Variable(dest))?;
+                visit(Node::Destination(dest))?;
             }
             for value in operation.owner.iter().chain(&operation.args) {
                 operand(value, &mut visit)?;
@@ -57,10 +66,10 @@ fn visit_instruction<E>(instruction: &IrInstruction, mut visit: impl FnMut(Node<
                 }
             }
         }
-        LoadConst { dest, .. } | LoadVar { dest, .. } => visit(Node::Variable(dest))?,
+        LoadConst { dest, .. } | LoadVar { dest, .. } => visit(Node::Destination(dest))?,
         StoreVar { src, .. } => operand(src, &mut visit)?,
         Binary { dest, left, right, .. } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(left, &mut visit)?;
             operand(right, &mut visit)?;
         }
@@ -71,32 +80,32 @@ fn visit_instruction<E>(instruction: &IrInstruction, mut visit: impl FnMut(Node<
         | Move { dest, src: value }
         | Settle { dest, operand: value }
         | Claim { dest, receipt: value } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(value, &mut visit)?;
         }
         Index { dest, arr, idx } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(arr, &mut visit)?;
             operand(idx, &mut visit)?;
         }
         CollectionNew { dest, ty, capacity } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             visit(Node::Type(ty))?;
             if let Some(value) = capacity {
                 operand(value, &mut visit)?;
             }
         }
         CollectionCapacity { dest, collection } | CollectionPop { dest, collection } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(collection, &mut visit)?;
         }
         CollectionContains { dest, collection, value } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(collection, &mut visit)?;
             operand(value, &mut visit)?;
         }
         CollectionRemove { dest, collection, index } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(collection, &mut visit)?;
             operand(index, &mut visit)?;
         }
@@ -118,14 +127,14 @@ fn visit_instruction<E>(instruction: &IrInstruction, mut visit: impl FnMut(Node<
             operand(value, &mut visit)?;
         }
         BoundedCellLoad { dest, found, index, element_type, .. } => {
-            visit(Node::Variable(dest))?;
-            visit(Node::Variable(found))?;
+            visit(Node::Destination(dest))?;
+            visit(Node::Destination(found))?;
             visit(Node::Type(&IrType::Named(element_type.clone())))?;
             operand(index, &mut visit)?;
         }
         BoundedPlanLoad { dest, found, plan, index, element_type, .. } => {
-            visit(Node::Variable(dest))?;
-            visit(Node::Variable(found))?;
+            visit(Node::Destination(dest))?;
+            visit(Node::Destination(found))?;
             visit(Node::Type(&IrType::Named(element_type.clone())))?;
             operand(plan, &mut visit)?;
             operand(index, &mut visit)?;
@@ -143,14 +152,14 @@ fn visit_instruction<E>(instruction: &IrInstruction, mut visit: impl FnMut(Node<
         BoundedOutputEnd { index } => operand(index, &mut visit)?,
         VerifyExactCellRoles { dest, contract } => {
             if let Some(dest) = dest {
-                visit(Node::Variable(dest))?;
+                visit(Node::Destination(dest))?;
             }
             for role in &contract.roles {
                 visit(Node::Type(&IrType::Named(role.type_name.clone())))?;
             }
         }
         ReadExactCellRole { dest, selection, index, .. } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(selection, &mut visit)?;
             if let Some(value) = index {
                 operand(value, &mut visit)?;
@@ -158,42 +167,42 @@ fn visit_instruction<E>(instruction: &IrInstruction, mut visit: impl FnMut(Node<
         }
         Call { dest, args, .. } => {
             if let Some(dest) = dest {
-                visit(Node::Variable(dest))?;
+                visit(Node::Destination(dest))?;
             }
             for value in args {
                 operand(value, &mut visit)?;
             }
         }
         ReadRef { dest, ty } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             visit(Node::Type(&IrType::Named(ty.clone())))?;
         }
         Tuple { dest, fields } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             for value in fields {
                 operand(value, &mut visit)?;
             }
         }
         EnumConstruct { dest, enum_name, fields, .. } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             visit(Node::Type(&IrType::Named(enum_name.clone())))?;
             for value in fields {
                 operand(value, &mut visit)?;
             }
         }
         EnumTag { dest, operand: value, enum_name } | EnumPayload { dest, operand: value, enum_name, .. } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             visit(Node::Type(&IrType::Named(enum_name.clone())))?;
             operand(value, &mut visit)?;
         }
         Consume { operand: value } | Destroy { operand: value, .. } => operand(value, &mut visit)?,
         Transfer { dest, operand: value, to } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(value, &mut visit)?;
             operand(to, &mut visit)?;
         }
         Create { dest, pattern } | CreateUnique { dest, pattern, .. } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             visit(Node::Type(&IrType::Named(pattern.ty.clone())))?;
             for (_, value) in &pattern.fields {
                 operand(value, &mut visit)?;
@@ -203,7 +212,7 @@ fn visit_instruction<E>(instruction: &IrInstruction, mut visit: impl FnMut(Node<
             }
         }
         ReplaceUnique { dest, operand: value, pattern, .. } => {
-            visit(Node::Variable(dest))?;
+            visit(Node::Destination(dest))?;
             operand(value, &mut visit)?;
             visit(Node::Type(&IrType::Named(pattern.ty.clone())))?;
             for (_, value) in &pattern.fields {

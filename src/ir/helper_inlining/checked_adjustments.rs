@@ -1,6 +1,7 @@
 //! Combine consecutive checked unsigned adjustments without duplicating a helper.
 
 use super::*;
+use crate::ir::type_visit::visit_instruction_variable_accesses;
 use std::convert::Infallible;
 
 #[derive(Clone, Copy)]
@@ -9,6 +10,7 @@ enum KernelOperand {
     Literal(u128),
 }
 
+#[derive(Clone, Copy)]
 enum Operand<'a> {
     Local(&'a IrVar),
     Literal(u128),
@@ -68,8 +70,7 @@ impl CheckedKernel {
         }
         let left = KernelOperand::in_definition(left, &function.params)?;
         let right = KernelOperand::in_definition(right, &function.params)?;
-        // The kernel must read every argument. At a replacement site exactly
-        // one operand will be a literal and the other a checked u128 value.
+        // The kernel must read every argument.
         match (left, right, function.params.len()) {
             (KernelOperand::Parameter(0), KernelOperand::Parameter(1), 2)
             | (KernelOperand::Parameter(1), KernelOperand::Parameter(0), 2)
@@ -82,15 +83,44 @@ impl CheckedKernel {
     }
 }
 
-struct Adjustment<'a> {
+#[derive(Clone, Copy)]
+struct Step<'a> {
     op: BinaryOp,
-    input: &'a IrVar,
-    amount: u128,
+    left: Operand<'a>,
+    right: Operand<'a>,
     dest: &'a IrVar,
     helper: Option<&'a str>,
 }
 
-fn adjustment<'a>(instruction: &'a IrInstruction, kernels: &HashMap<String, CheckedKernel>) -> Option<Adjustment<'a>> {
+impl<'a> Step<'a> {
+    fn after(self, previous: &IrVar) -> Option<Operand<'a>> {
+        match (self.left, self.right) {
+            (Operand::Local(left), right) if left.id == previous.id => Some(right),
+            (left, Operand::Local(right)) if self.op == BinaryOp::Add && right.id == previous.id => Some(left),
+            _ => None,
+        }
+    }
+
+    fn initial_operands(self, following: Self) -> Option<(&'a IrVar, Operand<'a>)> {
+        match (self.left, self.right) {
+            (Operand::Local(input), amount @ Operand::Literal(_)) => Some((input, amount)),
+            (amount @ Operand::Literal(_), Operand::Local(input)) if self.op == BinaryOp::Add => Some((input, amount)),
+            (Operand::Local(left), Operand::Local(right)) => {
+                let amount @ Operand::Local(repeated) = following.after(self.dest)? else { return None };
+                if right.id == repeated.id {
+                    Some((left, amount))
+                } else if self.op == BinaryOp::Add && left.id == repeated.id {
+                    Some((right, amount))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+fn step<'a>(instruction: &'a IrInstruction, kernels: &HashMap<String, CheckedKernel>) -> Option<Step<'a>> {
     let (dest, op, left, right, helper) = match instruction {
         IrInstruction::Binary { dest, op, left, right } => (dest, *op, operand(left)?, operand(right)?, None),
         IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(name), args } => {
@@ -102,15 +132,18 @@ fn adjustment<'a>(instruction: &'a IrInstruction, kernels: &HashMap<String, Chec
         }
         _ => return None,
     };
-    if dest.ty != IrType::U128 {
+    if dest.ty != IrType::U128 || !matches!(op, BinaryOp::Add | BinaryOp::Sub) {
         return None;
     }
-    let (input, amount) = match (op, left, right) {
-        (BinaryOp::Add | BinaryOp::Sub, Operand::Local(input), Operand::Literal(amount))
-        | (BinaryOp::Add, Operand::Literal(amount), Operand::Local(input)) => (input, amount),
-        _ => return None,
-    };
-    Some(Adjustment { op, input, amount, dest, helper })
+    Some(Step { op, left, right, dest, helper })
+}
+
+fn accumulate<'a>(amount: Operand<'a>, next: Operand<'a>) -> Option<Operand<'a>> {
+    match (amount, next) {
+        (Operand::Literal(amount), Operand::Literal(next)) => amount.checked_add(next).map(Operand::Literal),
+        (Operand::Local(amount), Operand::Local(next)) if amount.id == next.id => Some(Operand::Local(amount)),
+        _ => None,
+    }
 }
 
 pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<String> {
@@ -124,31 +157,44 @@ pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<
         .collect::<HashMap<_, _>>();
     let mut fused_helpers = HashSet::new();
     for item in &mut module.items {
-        let body = match item {
-            IrItem::Function(function) => &mut function.body,
-            IrItem::Action(action) => &mut action.body,
-            IrItem::Lock(lock) => &mut lock.body,
+        let (body, params) = match item {
+            IrItem::Function(function) => (&mut function.body, &function.params),
+            IrItem::Action(action) => (&mut action.body, &action.params),
+            IrItem::Lock(lock) => (&mut lock.body, &lock.params),
             _ => continue,
         };
-        fuse_body(body, &kernels, &mut fused_helpers);
+        fuse_body(body, params, &kernels, &mut fused_helpers);
     }
     fused_helpers
 }
 
-fn fuse_body(body: &mut IrBody, kernels: &HashMap<String, CheckedKernel>, fused_helpers: &mut HashSet<String>) {
-    if !body.blocks.iter().any(|block| {
-        block.instructions.windows(2).any(|pair| pair.iter().all(|instruction| adjustment(instruction, kernels).is_some()))
-    }) {
+fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, CheckedKernel>, fused_helpers: &mut HashSet<String>) {
+    if !body
+        .blocks
+        .iter()
+        .any(|block| block.instructions.windows(2).any(|pair| pair.iter().all(|instruction| step(instruction, kernels).is_some())))
+    {
         return;
     }
     let mut mentions = HashMap::<usize, usize>::new();
+    let mut writes = params.iter().map(|param| (param.binding.id, 1)).collect::<HashMap<_, usize>>();
+    let mut aliased = HashSet::new();
     for block in &body.blocks {
         for instruction in &block.instructions {
-            visit_instruction_variables(instruction, |var| {
+            visit_instruction_variable_accesses(instruction, |var, written| {
                 *mentions.entry(var.id).or_default() += 1;
+                if written && var.ty == IrType::U128 {
+                    *writes.entry(var.id).or_default() += 1;
+                }
                 Ok::<_, Infallible>(())
             })
             .unwrap();
+            if let IrInstruction::Unary { op: UnaryOp::Ref, operand: IrOperand::Var(var), .. }
+            | IrInstruction::StoreVar { src: IrOperand::Var(var), .. } = instruction
+                && var.ty == IrType::U128
+            {
+                aliased.insert(var.id);
+            }
         }
         if let IrTerminator::Return(Some(IrOperand::Var(var))) | IrTerminator::Branch { cond: IrOperand::Var(var), .. } =
             &block.terminator
@@ -176,53 +222,85 @@ fn fuse_body(body: &mut IrBody, kernels: &HashMap<String, CheckedKernel>, fused_
     let mut erased_locals = HashSet::new();
     for block in &mut body.blocks {
         let original = &block.instructions;
+        let materialized = original
+            .iter()
+            .enumerate()
+            .filter_map(|(position, instruction)| match instruction {
+                IrInstruction::Move { dest, .. } | IrInstruction::LoadConst { dest, .. }
+                    if dest.ty == IrType::U128 && writes.get(&dest.id) == Some(&1) && !aliased.contains(&dest.id) =>
+                {
+                    Some((dest.id, position))
+                }
+                _ => None,
+            })
+            .collect::<HashMap<_, _>>();
         let mut replacements = Vec::new();
         let mut start = 0;
         while start < original.len() {
-            let Some(first) = adjustment(&original[start], kernels) else {
+            let Some(first) = step(&original[start], kernels) else {
                 start += 1;
                 continue;
             };
-            let mut amount = first.amount;
+            let Some(second) = original.get(start + 1).and_then(|instruction| step(instruction, kernels)) else {
+                start += 1;
+                continue;
+            };
+            let Some((input, mut amount)) = first.initial_operands(second) else {
+                start += 1;
+                continue;
+            };
+            // A dynamic product can trap before the combined add/sub reads
+            // the initial value. Require both inputs to have already been
+            // copied into owned wide storage, with no intervening writes.
+            if let Operand::Local(repeated) = amount
+                && ![input, repeated].iter().all(|var| materialized.get(&var.id).is_some_and(|position| *position < start))
+            {
+                start += 1;
+                continue;
+            }
             let mut dest = first.dest;
-            let mut end = start + 1;
-            while let Some(next) = original.get(end).and_then(|instruction| adjustment(instruction, kernels)) {
+            let mut steps = vec![first];
+            while let Some(next) = original.get(start + steps.len()).and_then(|instruction| step(instruction, kernels)) {
                 if next.op != first.op
-                    || next.input.id != dest.id
                     || mentions.get(&dest.id) != Some(&2)
-                    || boundaries.get(&block.id).is_some_and(|boundaries| boundaries.contains(&end))
+                    || boundaries.get(&block.id).is_some_and(|boundaries| boundaries.contains(&(start + steps.len())))
                 {
                     break;
                 }
-                let Some(total) = amount.checked_add(next.amount) else { break };
-                // Both unsigned operands move the value monotonically. If
-                // their sum fits a limb pair, the last check fails exactly
-                // when at least one of the original checked steps fails.
-                if end == start + 1
-                    && let Some(name) = first.helper
-                {
-                    fused_helpers.insert(name.to_string());
-                }
-                if let Some(name) = next.helper {
-                    fused_helpers.insert(name.to_string());
-                }
-                erased_locals.insert(dest.id);
+                let Some(total) = next.after(dest).and_then(|next| accumulate(amount, next)) else { break };
                 amount = total;
                 dest = next.dest;
-                end += 1;
+                steps.push(next);
             }
-            if end > start + 1 {
-                replacements.push((
-                    start,
-                    end,
-                    IrInstruction::Binary {
-                        dest: dest.clone(),
-                        op: first.op,
-                        left: IrOperand::Var(first.input.clone()),
-                        right: IrOperand::Const(IrConst::U128(amount)),
-                    },
-                ));
+            // Leave short dynamic runs as adds/subs. Scaling adds another
+            // checked operation, and needs an extra pair of wide operands.
+            let minimum = if matches!(amount, Operand::Local(_)) { 4 } else { 2 };
+            if steps.len() < minimum {
+                start += 1;
+                continue;
             }
+            fused_helpers.extend(steps.iter().filter_map(|step| step.helper).map(str::to_owned));
+            erased_locals.extend(steps[..steps.len() - 1].iter().map(|step| step.dest.id));
+            let end = start + steps.len();
+            let (scale, right) = match amount {
+                Operand::Literal(value) => (None, IrOperand::Const(IrConst::U128(value))),
+                Operand::Local(value) => {
+                    // An unsigned product outside u128 necessarily implies
+                    // overflow or underflow in the original monotone run.
+                    // Both checks carry AggregateAmountMismatch.
+                    let mut total = first.dest.clone();
+                    total.name = "checked_adjustment_total".to_string();
+                    let scale = IrInstruction::Binary {
+                        dest: total.clone(),
+                        op: BinaryOp::Mul,
+                        left: IrOperand::Var(value.clone()),
+                        right: IrOperand::Const(IrConst::U128(steps.len() as u128)),
+                    };
+                    (Some(scale), IrOperand::Var(total))
+                }
+            };
+            let adjustment = IrInstruction::Binary { dest: dest.clone(), op: first.op, left: IrOperand::Var(input.clone()), right };
+            replacements.push((start, end, scale, adjustment));
             start = end;
         }
         if replacements.is_empty() {
@@ -238,9 +316,10 @@ fn fuse_body(body: &mut IrBody, kernels: &HashMap<String, CheckedKernel>, fused_
             if position < skip_until {
                 continue;
             }
-            if replacements.peek().is_some_and(|(start, _, _)| *start == position) {
-                let (_, end, replacement) = replacements.next().expect("peeked replacement");
+            if replacements.peek().is_some_and(|(start, ..)| *start == position) {
+                let (_, end, scale, replacement) = replacements.next().expect("peeked replacement");
                 skip_until = end;
+                instructions.extend(scale);
                 instructions.push(replacement);
             } else {
                 instructions.push(instruction);

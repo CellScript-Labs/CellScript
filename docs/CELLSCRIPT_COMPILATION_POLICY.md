@@ -103,7 +103,11 @@ result feeds only the next step and the sum of the literal adjustments fits
 in `u128`. This also applies to calls to a helper containing just the checked
 operation. The rewrite preserves intermediate observations and stops at
 lexical borrow boundaries, intervening operations and changes of direction.
-The native artifact cache uses generation v261 with this lowering.
+Four or more consecutive uses of the same dynamic amount can combine into
+a checked multiplication and one adjustment when both initial operands are
+already materialized in owned, single-assignment storage in the same block.
+The product and the adjustment keep the original overflow or underflow exit
+code. The native artifact cache uses generation v262 with this lowering.
 
 ### CKB-VM measurements
 
@@ -171,6 +175,8 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 161 single-use helpers that each add one checked `u128` | 1,764 | 4,388 |
 | 24 calls to one checked `u128` increment helper | 1,692 | 4,352 |
 | 24 calls to one checked `u128` decrement helper | 1,692 | 4,353 |
+| 24 calls to add the same dynamic `u128` amount | 2,636 | 5,266, 5,266, and 5,263 |
+| 24 calls to subtract the same dynamic `u128` amount | 2,636 | 5,267, 5,267, and 5,264 |
 | Checked subtraction with both literal limbs above `i64::MAX` | 1,748 | 4,381 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
 | 161 calls to one `u64` increment helper | 3,064 | 4,856 |
