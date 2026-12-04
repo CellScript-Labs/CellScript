@@ -571,6 +571,27 @@ fn inlined_context_reads_keep_their_typed_effect_and_checked_failure() {
 }
 
 #[test]
+fn typed_context_views_preserve_provenance_without_a_helper_frame() {
+    let input_view = Case {
+        name: "typed_input_view_abstraction",
+        declarations: "resource Coin has store { amount: u64, }",
+        parameters: "witness index: u64, witness expected: u64",
+        helper: "private fn capacity(view: InputView<Coin>) -> u64 { view.capacity }",
+        inline: "let view = ckb::input::<Coin>(index); require view.capacity == expected;",
+        abstraction: "let view = ckb::input::<Coin>(index); require capacity(view) == expected;",
+        inputs: [(0, 100_000_000_000, 0), (0, 0, ASSERTION), (1, 0, CellScriptRuntimeError::CkbSourceViewInvalid as i64)]
+            .into_iter()
+            .map(|(index, expected, exit_code)| Input { arguments: vec![Arg::U64(index), Arg::U64(expected)], exit_code })
+            .collect(),
+    };
+    check_pair(&input_view, "capacity", 0, 1, true);
+    let standard = compile_case(&input_view, true, CompilerDiagnostics::default());
+    let ordinary = compile_case(&input_view, true, CompilerDiagnostics::default().without(OptimizationPass::Inlining));
+    assert_eq!(standard.metadata.actions[0].effects, ordinary.metadata.actions[0].effects);
+    assert_eq!(standard.metadata.interface_hash, ordinary.metadata.interface_hash);
+}
+
+#[test]
 fn borrowed_reads_and_boolean_record_forwarding_erase_their_calls() {
     let borrowed = Case {
         name: "borrowed_argument",

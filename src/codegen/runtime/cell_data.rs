@@ -384,7 +384,10 @@ impl CodeGenerator {
         self.emit_label(&chunk_ready);
         self.emit_stack_store("t1", CHUNK);
 
-        self.emit_stack_store("t1", LOAD_LENGTH_A);
+        // LOAD_CELL_DATA copies at most the remaining bytes. Give it the
+        // fixed buffer capacity so the machine checker can bound both writes.
+        self.emit(format!("li t0, {CAPACITY}"));
+        self.emit_stack_store("t0", LOAD_LENGTH_A);
         self.emit_sp_addi("a0", BUFFER_A);
         self.emit_sp_addi("a1", LOAD_LENGTH_A);
         self.emit_stack_load("a2", OFFSET);
@@ -401,7 +404,8 @@ impl CodeGenerator {
         self.emit_stack_load("t1", CHUNK);
         self.emit(format!("bltu t0, t1, {failed}"));
 
-        self.emit_stack_store("t1", LOAD_LENGTH_B);
+        self.emit(format!("li t0, {CAPACITY}"));
+        self.emit_stack_store("t0", LOAD_LENGTH_B);
         self.emit_sp_addi("a0", BUFFER_B);
         self.emit_sp_addi("a1", LOAD_LENGTH_B);
         self.emit_stack_load("a2", OFFSET);

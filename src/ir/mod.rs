@@ -62,7 +62,7 @@ mod policy;
 pub(crate) use lock_policy::bind_single_lock_entry;
 mod value_aggregates;
 pub use bindings::{IrCellBinding, IrCellBindingRole, IrCellMembership, IrCellSource};
-pub(crate) use optimize::{optimize_exact_cell_data_equality, optimize_source_byte_equality};
+pub(crate) use optimize::optimize_runtime_operations;
 pub(crate) use policy::{bind_artifact_policy, bind_single_entry_cells};
 
 /// CKB temporal domains use exact `u64` wire bits and occupy one machine word.
@@ -2674,8 +2674,19 @@ pub(crate) fn generate_optimized(
     ast: &Module,
     resolver: Option<(&ModuleResolver, &str)>,
     source: &IrModule,
+    diagnostics: crate::CompilerDiagnostics,
 ) -> Result<(IrModule, Vec<String>)> {
-    let helpers = helper_inlining::InlineHelpers::collect(source);
+    let helpers = if diagnostics.enabled(crate::OptimizationPass::ExactCellEquality)
+        || diagnostics.enabled(crate::OptimizationPass::SourceByteEquality)
+    {
+        // These patterns are recognized inside standalone helpers. Preserve
+        // their specialized runtime operations when replay erases the frame.
+        let mut planning = source.clone();
+        optimize_runtime_operations(&mut planning, diagnostics);
+        helper_inlining::InlineHelpers::collect(&planning)
+    } else {
+        helper_inlining::InlineHelpers::collect(source)
+    };
     let mut ir = match resolver {
         Some((resolver, module_name)) => {
             generate_with_resolver_diagnostics_inner(ast, resolver, module_name, true, &helpers).map_err(collapse_ir_errors)?

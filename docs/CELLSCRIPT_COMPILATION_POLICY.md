@@ -37,11 +37,14 @@ storage stays stable through argument evaluation. By-value fixed records
 preserve their snapshot when the caller changes the original after the call.
 Wrappers around supported read-only runtime operations can be erased while
 retaining the operations, their inferred effects, and their failure behavior.
+Typed transaction views retain their source and index when their helpers are
+inlined. Canonical Cell-data comparison loops select their specialized runtime
+operation before inlining, so erasing the helper preserves the fused comparison.
 
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for mutable references, runtime operations outside the admitted effect
 and type contracts, or bodies beyond the expansion budget. The native artifact
-cache uses generation v242 with this lowering.
+cache uses generation v243 with this lowering.
 
 ### CKB-VM measurements
 
@@ -93,6 +96,11 @@ A loop calling a checked branch uses 3,380 bytes of `.text` and 5,224, 6,406,
 and 6,404 cycles across three accepted inputs. The hand-written loop uses
 3,388 bytes and 5,229, 6,420, and 6,409 cycles. Both variants reject overflow,
 underflow, and an incorrect expected value with the same exit codes.
+
+An `InputView` capacity helper generates the hand-written 1,360-byte `.text`
+section and takes 4,357 cycles. The build that retains the helper frame uses
+1,424 bytes and 4,402 cycles. Both reject an invalid input coordinate with the
+same runtime error.
 
 The baseline is `a655859e7`. Both builds use the locked dependencies, Rust
 1.97.1, `ckb-testtool` 1.1.1 and `ckb-vm` 0.24.14. Run the two checkouts with

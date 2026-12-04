@@ -165,7 +165,7 @@ impl InlineHelpers {
                     || param.is_ref
                     || param.is_read_ref
                     || param.source != ParamSource::Default
-                    || !value_type(&param.ty, records) && !matches!(&param.ty, IrType::Ref(inner) if value_type(inner, records))
+                    || !replay_type(&param.ty, records) && !matches!(&param.ty, IrType::Ref(inner) if value_type(inner, records))
             })
         {
             return None;
@@ -257,7 +257,7 @@ impl InlineHelpers {
             };
             expanded_steps += 1;
             if expanded_steps > MAX_INLINE_STEPS
-                || !value_type(&dest.ty, records)
+                || !replay_type(&dest.ty, records)
                 || values.insert(dest.id, InlineOperand::Result(steps.len())).is_some()
             {
                 return None;
@@ -367,7 +367,13 @@ fn inline_runtime_call(helper: RuntimeHelper, args: &[IrOperand], records: &Hash
     helper.availability() == RuntimeAvailability::Implemented
         && !matches!(helper.return_abi(), RuntimeReturnAbi::NoReturn | RuntimeReturnAbi::Void)
         && matches!(helper.fact_contract(), RuntimeEffectContract::Available(template) if template.processes.is_empty())
-        && args.iter().all(|operand| value_type(&operand.ty(), records))
+        && args.iter().all(|operand| replay_type(&operand.ty(), records))
+}
+
+fn replay_type(ty: &IrType, records: &HashSet<&str>) -> bool {
+    // Read-only descriptors can flow between admitted operations. Their
+    // pointer transport does not make them fields of an owned fixed value.
+    value_type(ty, records) || matches!(ty, IrType::Context(_))
 }
 
 fn value_type(ty: &IrType, records: &HashSet<&str>) -> bool {

@@ -9,11 +9,20 @@ pub(crate) const SOURCE_BYTES_EQUAL_HELPER: &str = "__ckb_source_bytes_equal";
 pub(crate) const SOURCE_BYTES_EQUAL_MEMORY_HELPER: &str = "__ckb_source_bytes_equal_memory";
 pub(crate) const SOURCE_BYTES_ZERO_HELPER: &str = "__ckb_source_bytes_zero";
 
+pub(crate) fn optimize_runtime_operations(module: &mut IrModule, diagnostics: crate::CompilerDiagnostics) {
+    if diagnostics.enabled(crate::OptimizationPass::ExactCellEquality) {
+        optimize_exact_cell_data_equality(module);
+    }
+    if diagnostics.enabled(crate::OptimizationPass::SourceByteEquality) {
+        optimize_source_byte_equality(module);
+    }
+}
+
 /// Replace the canonical exact Cell-data byte-comparison loop with one
 /// semantically equivalent runtime operation. The matcher deliberately uses
 /// only typed IR structure: callable names and source spelling are irrelevant,
 /// and near-miss loops retain their original lowering.
-pub(crate) fn optimize_exact_cell_data_equality(module: &mut IrModule) {
+fn optimize_exact_cell_data_equality(module: &mut IrModule) {
     for item in &mut module.items {
         let IrItem::Function(function) = item else {
             continue;
@@ -30,7 +39,7 @@ pub(crate) fn optimize_exact_cell_data_equality(module: &mut IrModule) {
 /// pattern, not a callable-name convention: the loop must start at zero,
 /// compare exactly one byte from each source at affine `base + index`
 /// offsets, return false at the first mismatch, and return true on completion.
-pub(crate) fn optimize_source_byte_equality(module: &mut IrModule) {
+fn optimize_source_byte_equality(module: &mut IrModule) {
     for item in &mut module.items {
         let IrItem::Function(function) = item else {
             continue;

@@ -34,7 +34,7 @@ impl InlineControlFlow {
         let mut reenters = false;
         let visit = |var: &IrVar, locals: &mut BTreeMap<usize, IrVar>| {
             let parameter = parameters.iter().any(|param| param.binding.id == var.id);
-            if !value_type(&var.ty, records) && !(parameter && matches!(&var.ty, IrType::Ref(_))) {
+            if !replay_type(&var.ty, records) && !(parameter && matches!(&var.ty, IrType::Ref(_))) {
                 return Err(());
             }
             if !parameter {

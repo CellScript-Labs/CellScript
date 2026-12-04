@@ -123,21 +123,35 @@ fn context_unparameterized_sources_keep_their_roles_through_calls() {
     execute(SOURCES, false);
 }
 
-#[test]
-fn context_representation_matches_current_bytes_and_declared_identity() {
+fn context_representation_observation() -> serde_json::Value {
     use sha2::{Digest, Sha256};
-    let cases: serde_json::Value = serde_json::from_str(include_str!("fixtures/context_view_identity_current.json")).unwrap();
-    for case in cases["cases"].as_array().unwrap() {
+    let mut observation: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/context_view_identity_current.json")).unwrap();
+    for case in observation["cases"].as_array_mut().unwrap() {
         let result = cellscript::compile(
             case["source"].as_str().unwrap(),
             CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
         )
         .unwrap();
         result.validate().unwrap();
-        assert_eq!(hex::encode(Sha256::digest(&result.artifact_bytes)), case["elf_sha256"].as_str().unwrap());
-        assert_eq!(result.metadata.interface_hash, case["interface_hash"].as_str().unwrap());
-        assert_eq!(result.metadata.typed_semantics_hash, case["typed_semantics_hash"].as_str().unwrap());
+        case["elf_sha256"] = hex::encode(Sha256::digest(&result.artifact_bytes)).into();
+        case["interface_hash"] = result.metadata.interface_hash.into();
+        case["typed_semantics_hash"] = result.metadata.typed_semantics_hash.into();
     }
+    observation
+}
+
+#[test]
+fn context_representation_matches_current_bytes_and_declared_identity() {
+    let expected: serde_json::Value = serde_json::from_str(include_str!("fixtures/context_view_identity_current.json")).unwrap();
+    assert_eq!(context_representation_observation(), expected);
+}
+
+#[test]
+#[ignore = "explicit context-view evidence export; does not update tracked fixtures"]
+fn export_context_representation_observation() {
+    let output = std::env::var_os("CELLSCRIPT_CONTEXT_IDENTITY_OUTPUT").expect("set explicit output path");
+    std::fs::write(output, serde_json::to_string_pretty(&context_representation_observation()).unwrap() + "\n").unwrap();
 }
 
 #[test]

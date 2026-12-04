@@ -88,7 +88,7 @@ pub(super) fn prepare_compile_ir(
     // 4. Generate IR
     let mut inline_declarations = None;
     let ir = if options.diagnostics.enabled(OptimizationPass::Inlining) && options.diagnostics.enabled(OptimizationPass::DeadCode) {
-        let (optimized, erased) = ir::generate_optimized(lowering_ast, resolver, &source_ir)?;
+        let (optimized, erased) = ir::generate_optimized(lowering_ast, resolver, &source_ir, options.diagnostics)?;
         let exported = erased
             .into_iter()
             .filter(|name| {
@@ -111,12 +111,7 @@ pub(super) fn prepare_compile_ir(
     // Artifact selection resolves physical source/group bindings. Reconstruct
     // those facts before representation-only IR optimization.
     let scoped_facts = effects::populate(&mut ir)?;
-    if options.diagnostics.enabled(OptimizationPass::ExactCellEquality) {
-        ir::optimize_exact_cell_data_equality(&mut ir);
-    }
-    if options.diagnostics.enabled(OptimizationPass::SourceByteEquality) {
-        ir::optimize_source_byte_equality(&mut ir);
-    }
+    ir::optimize_runtime_operations(&mut ir, options.diagnostics);
     let optimized_facts = effects::infer_ir(&ir)?;
     for item in &ir.items {
         let name = match item {

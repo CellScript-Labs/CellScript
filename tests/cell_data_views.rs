@@ -326,9 +326,16 @@ fn data_predicates_compose_through_typed_read_only_helpers() {
                     .filter(|read| read.operation == "typed-cell-data")
                     .collect::<Vec<_>>();
                 assert!(!reads.is_empty());
-                assert!(reads
-                    .iter()
-                    .all(|read| read.source == "SourceView" && read.provenance.index.max_inclusive == Some(u64::from(u32::MAX))));
+                assert!(reads.iter().all(|read| read.provenance.index.max_inclusive == Some(u64::from(u32::MAX))));
+                if diagnostics.is_standard() {
+                    let input = if group { "GroupInput" } else { "Input" };
+                    let output = if group { "GroupOutput" } else { "Output" };
+                    assert!(reads.iter().any(|read| read.source == input && read.provenance.index.value == Some(u64::from(!group))));
+                    assert!(reads.iter().any(|read| read.source == output && read.provenance.index.value == Some(0)));
+                    assert!(reads.iter().all(|read| read.source == input || read.source == output));
+                } else {
+                    assert!(reads.iter().all(|read| read.source == "SourceView"));
+                }
                 let mut data = 42u64.to_le_bytes().to_vec();
                 data.extend_from_slice(&[0xab; 32]);
                 for case in 0..4 {
@@ -367,6 +374,56 @@ fn data_predicates_compose_through_typed_read_only_helpers() {
             }
         }
     }
+}
+
+#[test]
+fn exact_byte_comparison_stays_fused_when_the_helper_frame_is_erased() {
+    let source = r#"
+module fused_cell_comparison;
+resource Bytes has store { value: u64, }
+
+private fn same_data(a: InputView<Bytes>, b: OutputView<Bytes>) -> bool {
+    let length = ckb::cell_data_size(a);
+    if length != ckb::cell_data_size(b) { return false; }
+    let mut index = 0;
+    while index < length {
+        if ckb::cell_data_u8(a, index) != ckb::cell_data_u8(b, index) { return false; }
+        index += 1;
+    }
+    return true;
+}
+
+action verify() {
+    require same_data(ckb::input::<Bytes>(0), ckb::output::<Bytes>(0));
+}
+"#;
+    let mut cycles = Vec::new();
+    for diagnostics in [
+        cellscript::CompilerDiagnostics::default(),
+        cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
+    ] {
+        let result =
+            compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap();
+        result.validate().unwrap();
+        let entries = &result.verified_lowering_record.as_ref().unwrap().typed_semantics.entries;
+        let calls =
+            entries.iter().flat_map(|entry| &entry.blocks).flat_map(|block| &block.operations).filter_map(|op| op.call.as_ref());
+        assert!(calls.clone().any(|call| call.target == "__ckb_cell_data_equal"));
+        assert_eq!(calls.clone().any(|call| call.target == "same_data"), !diagnostics.is_standard());
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        let data = vec![0x12; 513];
+        fixture.inputs[0].data = data.clone().into();
+        fixture.outputs[0].data = data.clone().into();
+        let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+        assert_eq!(execution.exit_code, 0);
+        cycles.push(execution.cycles);
+        let mut modified = data;
+        modified[512] ^= 1;
+        fixture.outputs[0].data = modified.into();
+        let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+        assert_eq!(execution.exit_code, 5);
+    }
+    assert!(cycles[0] < cycles[1], "the inlined comparison must remove call overhead: {cycles:?}");
 }
 
 #[test]
@@ -454,7 +511,7 @@ fn data_views_reject_mutation_escape_and_unsupported_layouts() {
         SOURCE.replace("let data = input.data;", "let mut data = input.data;"),
         SOURCE.replace("return 0", "return alias").replace("inspect() -> u64", "inspect() -> CellDataView<Token>"),
         SOURCE.replace("let alias = data;", "let alias = [data];"),
-        SOURCE.replace("require alias.id == 7;", "require alias == data;"),
+        SOURCE.replace("require alias.id == 7;", "require alias < data;"),
         SOURCE.replace("let alias = data;", "let alias = data;\ndata.id = 8;"),
         SOURCE.replace("id: u8", "id: bool"),
         SOURCE.replace("id: u8", "id: i32"),
