@@ -100,12 +100,13 @@ impl IrGenerator<'_> {
                     let frame = ControlFlowReplay::new(self, invocation, active, blocks);
                     return OpenReplay::Frame(ReplayFrame::ControlFlow(Box::new(frame)));
                 }
-                InlineBody::Forward(forward) if forward.replay => {
-                    let arguments = forward.arguments.iter().map(|argument| argument.bind(&invocation.arguments)).collect();
-                    let owned_arguments = forward.forwarded_owners(invocation.arguments.len(), &invocation.owned_arguments);
-                    invocation = InlineInvocation { plan: self.inline_helpers.0[&forward.target].clone(), arguments, owned_arguments };
-                }
                 InlineBody::Forward(forward) => {
+                    if let Some(target) = forward.replay_target() {
+                        let arguments = forward.arguments.iter().map(|argument| argument.bind(&invocation.arguments)).collect();
+                        let owned_arguments = forward.forwarded_owners(invocation.arguments.len(), &invocation.owned_arguments);
+                        invocation = InlineInvocation { plan: self.inline_helpers.0[target].clone(), arguments, owned_arguments };
+                        continue;
+                    }
                     let block = self.block_mut(blocks, *active);
                     let args = forward
                         .arguments
@@ -113,12 +114,9 @@ impl IrGenerator<'_> {
                         .zip(&forward.parameter_types)
                         .map(|(argument, ty)| self.materialize_retained_argument(argument.bind(&invocation.arguments), ty, block))
                         .collect();
-                    let dest = self.new_var("call_tmp", invocation.plan.result.clone());
-                    block.instructions.push(IrInstruction::Call {
-                        dest: Some(dest.clone()),
-                        func: IrCallTarget::Function(forward.target.clone()),
-                        args,
-                    });
+                    let name = if forward.target.runtime_helper().is_some() { "inline_runtime_value" } else { "call_tmp" };
+                    let dest = self.new_var(name, invocation.plan.result.clone());
+                    block.instructions.push(IrInstruction::Call { dest: Some(dest.clone()), func: forward.target.clone(), args });
                     return OpenReplay::Immediate(IrOperand::Var(dest));
                 }
             }

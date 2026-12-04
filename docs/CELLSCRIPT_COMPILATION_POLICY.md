@@ -33,8 +33,14 @@ When a wrapper tail-calls another helper with only parameters and typed
 constants, the compiler composes the argument mappings before emitting code.
 The length of that forwarding chain does not increase replay depth. Caller
 arguments still evaluate in source order, even when the terminal function
-drops or reuses a value. An
-owned snapshot can move to its final parameter if that is its only use.
+drops or reuses a value. An owned snapshot can move to its final parameter if
+that is its only use. The same rewrite can forward directly to an admitted
+runtime operation while preserving its effect record and failure handling.
+For a one-operation register-scalar body, the compiler estimates the words
+for operand loading and the operation, including any required normalization.
+When those fit within the argument loads and the two-word local call sequence,
+the compiler can replay the operation at every site regardless of how many
+times it appears. The cost calculation includes any composed argument mapping.
 Ordinary helpers returning fixed tuples with more than eight fields and more
 than eight encoded bytes copy the packed tuple into caller-owned storage. The
 standalone checker derives the tuple extent from its typed declaration and
@@ -69,7 +75,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
 or duplicated bodies beyond the expansion budget. The native artifact cache
-uses generation v252 with this lowering.
+uses generation v253 with this lowering.
 
 ### CKB-VM measurements
 
@@ -136,7 +142,11 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 161 single-use helpers that each add one `u64` | 3,064 | 4,856 |
 | 161 single-use helpers that each add one checked `u128` | 87,028 | 53,740 |
 | 161 single-use helpers that each branch around `u64` addition | 7,588 | 7,944 and 6,817 |
+| 161 calls to one `u64` increment helper | 3,064 | 4,856 |
+| 161 calls forwarding a literal to a `u64` XOR helper | 3,064 | 4,856 |
+| 161 calls to a Boolean negation helper | 2,252 | 4,196 |
 | 24 call sites forwarding a constant to a shared checked helper | 13,948 | 19,260 |
+| 24 call sites forwarding to the runtime witness count | 1,984 | 29,512 |
 | Forwarded record used by both a mutable and an immutable parameter | 2,568 | 6,703 |
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
@@ -152,6 +162,9 @@ and the conditional test executes both the addition and the bypass paths.
 In the `u128` case, the previous build with a retained call used 84,144 bytes
 and 52,343 cycles for the input `7`. The fully expanded build matches the
 hand-written sequence at 87,028 bytes and 53,740 cycles.
+The separate shared `u64` increment test previously retained all 161 calls
+and used 3,128 bytes and 9,220 cycles. The operation now replaces each call
+and produces a byte-identical ELF to the hand-written additions.
 
 The mutable record helper with its ordinary call frame uses 1,984 bytes and
 5,232 cycles. The mutable `u128` parameter now uses 3,680 bytes and 5,933 cycles,

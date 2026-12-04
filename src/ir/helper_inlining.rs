@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 mod control_flow;
 mod replay;
+mod scalar_cost;
 use control_flow::InlineControlFlow;
 use replay::InlineInvocation;
 
@@ -63,10 +64,16 @@ enum InlineBody {
 /// A tail call whose arguments are only parameter uses or typed constants.
 /// The route already points to its terminal callable.
 struct InlineForward {
-    target: String,
+    target: IrCallTarget,
     parameter_types: Vec<IrType>,
     arguments: Vec<ForwardArgument>,
     replay: bool,
+}
+
+impl InlineForward {
+    fn replay_target(&self) -> Option<&str> {
+        self.replay.then(|| self.target.function_symbol().expect("only ordinary functions have inline plans"))
+    }
 }
 
 #[derive(Clone)]
@@ -292,7 +299,7 @@ impl InlineHelpers {
         if block.runtime_error.is_some() || returned.ty() != result {
             return None;
         }
-        if let Some((body, cost)) = self.plan_forward(block, returned, &function.params, limit) {
+        if let Some((body, cost)) = self.plan_forward(block, returned, &function.params, records, limit) {
             return Some(InlineHelper { parameters, result, body, cost });
         }
         let mut values = function
@@ -303,8 +310,11 @@ impl InlineHelpers {
             .collect::<HashMap<_, _>>();
         let mut steps = Vec::new();
         let mut cost = InlineCost::default();
+        // A one-operation scalar leaf can replace the call setup even when
+        // the aggregate expansion quota is zero.
+        let inspection_limit = if block.instructions.len() == 1 { limit.max(1) } else { limit };
         for instruction in &block.instructions {
-            cost.add_steps(1, limit)?;
+            cost.add_steps(1, inspection_limit)?;
             if !reference_uses_are_read_only(instruction) {
                 return None;
             }
@@ -384,7 +394,11 @@ impl InlineHelpers {
             IrOperand::Const(value) => InlineOperand::Const(value.clone()),
             IrOperand::Var(var) => values.get(&var.id)?.clone(),
         };
-        Some(InlineHelper { parameters, result, body: InlineBody::Value { steps, output }, cost })
+        let body = InlineBody::Value { steps, output };
+        if cost.steps > limit && !scalar_cost::fits_call_site(&function.params, &body, None) {
+            return None;
+        }
+        Some(InlineHelper { parameters, result, body, cost })
     }
 
     fn plan_forward(
@@ -392,10 +406,10 @@ impl InlineHelpers {
         block: &IrBlock,
         returned: &IrOperand,
         parameters: &[IrParam],
+        records: &HashSet<&str>,
         limit: usize,
     ) -> Option<(InlineBody, InlineCost)> {
-        let [IrInstruction::Call { dest: Some(dest), func: IrCallTarget::Function(called), args }] = block.instructions.as_slice()
-        else {
+        let [IrInstruction::Call { dest: Some(dest), func, args }] = block.instructions.as_slice() else {
             return None;
         };
         if !matches!(returned, IrOperand::Var(value) if value.id == dest.id) {
@@ -411,15 +425,22 @@ impl InlineHelpers {
             })
             .collect::<Option<Vec<_>>>()?;
 
-        let (target, parameter_types, terminal) = match self.call_plan(called, dest, args) {
+        let callee = match func {
+            IrCallTarget::Function(called) => self.call_plan(called, dest, args),
+            IrCallTarget::Runtime(helper) if inline_runtime_call(*helper, args, records) => None,
+            _ => return None,
+        };
+        let (target, parameter_types, terminal) = match callee {
             Some(InlineHelper { body: InlineBody::Forward(forward), .. }) => {
                 arguments = forward.arguments.iter().map(|argument| argument.substitute(&arguments)).collect();
-                let terminal = forward.replay.then(|| self.0[&forward.target].as_ref());
+                let terminal = forward.replay_target().map(|target| self.0[target].as_ref());
                 (forward.target.clone(), forward.parameter_types.clone(), terminal)
             }
-            terminal => (called.clone(), args.iter().map(IrOperand::ty).collect(), terminal),
+            terminal => (func.clone(), args.iter().map(IrOperand::ty).collect(), terminal),
         };
-        if let Some(terminal) = terminal.filter(|plan| plan.cost.steps <= limit) {
+        if let Some(terminal) =
+            terminal.filter(|plan| plan.cost.steps <= limit || scalar_cost::fits_call_site(parameters, &plan.body, Some(&arguments)))
+        {
             if let InlineBody::Value { steps, output } = &terminal.body
                 && steps.is_empty()
             {

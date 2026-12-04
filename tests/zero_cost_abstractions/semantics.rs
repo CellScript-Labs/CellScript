@@ -876,6 +876,107 @@ fn deep_arithmetic_and_control_flow_replay_without_an_ordinary_call() {
 }
 
 #[test]
+fn shared_native_scalar_kernels_replace_the_call_sequence_at_every_site() {
+    const SITES: usize = 161;
+    for (name, declarations, helper, ty, expression, inputs) in [
+        (
+            "shared_scalar_increment",
+            "",
+            "private fn operation(value: u64) -> u64 { let result = value + 1; result }",
+            "u64",
+            "VALUE + 1",
+            vec![
+                Input { arguments: vec![Arg::U64(7), Arg::U64(168)], exit_code: 0 },
+                Input { arguments: vec![Arg::U64(u64::MAX), Arg::U64(160)], exit_code: 0 },
+                Input { arguments: vec![Arg::U64(7), Arg::U64(169)], exit_code: ASSERTION },
+            ],
+        ),
+        (
+            "shared_forwarding_scalar_kernel",
+            "private fn mask(value: u64, key: u64) -> u64 { value ^ key }",
+            "private fn operation(value: u64) -> u64 { let result = mask(value: value, key: 1); result }",
+            "u64",
+            "VALUE ^ 1",
+            vec![
+                Input { arguments: vec![Arg::U64(12), Arg::U64(13)], exit_code: 0 },
+                Input { arguments: vec![Arg::U64(u64::MAX), Arg::U64(u64::MAX - 1)], exit_code: 0 },
+                Input { arguments: vec![Arg::U64(12), Arg::U64(12)], exit_code: ASSERTION },
+            ],
+        ),
+        (
+            "shared_scalar_negation",
+            "",
+            "private fn operation(value: bool) -> bool { let result = !value; result }",
+            "bool",
+            "!VALUE",
+            vec![
+                Input { arguments: vec![Arg::Bool(false), Arg::Bool(true)], exit_code: 0 },
+                Input { arguments: vec![Arg::Bool(true), Arg::Bool(false)], exit_code: 0 },
+                Input { arguments: vec![Arg::Bool(true), Arg::Bool(true)], exit_code: ASSERTION },
+            ],
+        ),
+    ] {
+        let mut inline = String::new();
+        let mut abstraction = String::new();
+        let mut previous = "value".to_string();
+        for index in 0..SITES {
+            let direct = expression.replace("VALUE", &previous);
+            writeln!(inline, "let step{index} = {direct};").unwrap();
+            writeln!(abstraction, "let step{index} = operation({previous});").unwrap();
+            previous = format!("step{index}");
+        }
+        let check = format!("require {previous} == expected;");
+        inline.push_str(&check);
+        abstraction.push_str(&check);
+        let case = Case {
+            name,
+            declarations,
+            parameters: &format!("witness value: {ty}, witness expected: {ty}"),
+            helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs,
+        };
+        check_pair(&case, "operation", 0, SITES, true);
+        let standard = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(standard
+            .verified_lowering_record
+            .as_ref()
+            .unwrap()
+            .typed_semantics
+            .entries
+            .iter()
+            .all(|entry| entry.kind != "helper"));
+        assert_eq!(standard.artifact_bytes, compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes);
+    }
+}
+
+#[test]
+fn shared_wrappers_forward_directly_to_checked_runtime_operations() {
+    const SITES: usize = 24;
+    let inline = "require witness::count() == expected;".repeat(SITES);
+    let abstraction = "require count() == expected;".repeat(SITES);
+    let case = Case {
+        name: "shared_runtime_forwarding",
+        declarations: "",
+        parameters: "witness expected: u64",
+        helper: "private fn observed() -> u64 { witness::count() }
+                 private fn count() -> u64 { observed() }",
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs: vec![
+            Input { arguments: vec![Arg::U64(1)], exit_code: 0 },
+            Input { arguments: vec![Arg::U64(2)], exit_code: ASSERTION },
+        ],
+    };
+    check_pair(&case, "count", 0, SITES, true);
+    let standard = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_calls(&standard, "observed", 0);
+    let direct = compile_case(&case, false, CompilerDiagnostics::default());
+    assert_eq!(standard.metadata.actions[0].effects, direct.metadata.actions[0].effects);
+}
+
+#[test]
 fn heavily_shared_forwarders_call_one_retained_helper_per_site() {
     const SITES: usize = 24;
     let inline = "require compute(value, 3) == expected;".repeat(SITES);
