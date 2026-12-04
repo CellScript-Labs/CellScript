@@ -181,8 +181,8 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v282 with
-this lowering.
+incoming status check. The native artifact cache uses generation v283 with
+this lowering and its entry-scoped ProofPlan links.
 
 ### CKB-VM measurements
 
@@ -362,8 +362,15 @@ uses 63,960 `.text` bytes with the fused match. The explicit scalar branches
 take 41,342 cycles and use 67,880 bytes. Materializing the enums took 81,189
 cycles and used 81,936 bytes. The paired regression also tests a write to the
 new element, the order of the read and writes, and full or empty collections.
-At 24 sites, the multi-block read-only borrow case exhausts the independent
-checker's nested memory-effect state budget for both source forms.
+
+At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
+uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar
+branches take 84,279 cycles and use 118,444 bytes. The independent checker
+consumes the machine CFG in address order and retires old states once pending
+paths can no longer return to them. It retains merge states in backward-edge
+ranges for loop convergence. Entry-wide ProofPlan links appear once per
+entry. The enum and scalar lowering records use 2,637,681 and 2,723,571 bytes
+respectively, within the same 4 MiB production limit.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

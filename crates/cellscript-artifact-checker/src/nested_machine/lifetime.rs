@@ -2,7 +2,6 @@
 //! Cell roots enter only through independently checked load/codec summaries.
 use super::*;
 use crate::checker::is_nested_source_type;
-use std::collections::VecDeque;
 
 mod copies;
 mod hash_reads;
@@ -608,19 +607,25 @@ impl Proof<'_> {
         let initial = seed.map_or_else(|| State::new(frame, result, params, &fixed), |seed| State::seed(seed, result, params, &fixed));
         self.charge(initial.cells())?;
         let mut states = BTreeMap::from([(start, initial)]);
-        let mut pending = VecDeque::from([start]);
+        let mut pending = BTreeSet::from([start]);
         let checkpoints = self.checkpoints(owner, start)?;
+        let backward_ranges = self.backward_ranges(owner);
         let mut steps = 0usize;
-        while let Some(pc) = pending.pop_front() {
-            // Only branch targets and summarized-range exits can merge
-            // independent predecessors. Consume straight-line states after
-            // use; loop targets retain their must/may facts until convergence.
-            let retained = checkpoints.contains(&pc);
-            let Some(mut state) = (if retained { states.get(&pc).cloned() } else { states.remove(&pc) }) else {
-                // A repeated queue item was already processed with its latest
-                // incoming state. No independent predecessor can enter here.
-                continue;
-            };
+        while let Some(pc) = pending.pop_first() {
+            let backward_start = backward_ranges.range(..=pc).next_back().filter(|(_, end)| pc <= **end).map(|(start, _)| *start);
+            let frontier = backward_start.unwrap_or(pc);
+            // The earliest pending address is above these states, and no
+            // backward edge crosses the frontier. Every later transfer stays
+            // above the retired prefix, including after a loop backedge.
+            while states.first_key_value().is_some_and(|(address, _)| *address < frontier) {
+                let (_, retired) = states.pop_first().unwrap();
+                self.resident_cells -= retired.cells();
+            }
+            // Outside backward ranges, a join has all predecessors before it
+            // runs. Within a range, join targets keep facts for later visits.
+            let retained = backward_start.is_some() && checkpoints.contains(&pc);
+            let mut state = (if retained { states.get(&pc).cloned() } else { states.remove(&pc) })
+                .ok_or_else(|| invalid("missing pending lifetime state"))?;
             let transient_cells = if retained { 0 } else { state.cells() };
             steps += 1;
             self.total_steps += 1;
@@ -1402,11 +1407,14 @@ impl Proof<'_> {
                         self.owner(successor)
                     )));
                 }
+                if successor <= pc && self.targets.get(&pc) != Some(&successor) {
+                    return Err(invalid("backward lifetime transfer does not follow a decoded edge"));
+                }
                 match states.get_mut(&successor) {
                     Some(previous) => {
                         let old_cells = previous.cells();
                         if previous.merge(&state) {
-                            pending.push_back(successor);
+                            pending.insert(successor);
                         }
                         let new_cells = previous.cells();
                         if new_cells > old_cells {
@@ -1421,7 +1429,7 @@ impl Proof<'_> {
                         }
                         self.charge(state.cells())?;
                         states.insert(successor, state.clone());
-                        pending.push_back(successor);
+                        pending.insert(successor);
                     }
                 }
             }
@@ -1433,9 +1441,9 @@ impl Proof<'_> {
         Ok(())
     }
 
-    /// Every non-fallthrough successor is retained, including exits of checked
-    /// summaries. Guard recognition only locates those exits here; the actual
-    /// transfer still proves its incoming frame, bounds and protected storage.
+    /// Non-fallthrough successors can join multiple incoming states, including
+    /// exits of checked summaries. Guard recognition only locates those exits;
+    /// the transfer still proves its incoming frame, bounds and protected slots.
     fn checkpoints(&self, owner: &str, start: u64) -> Result<BTreeSet<u64>, CheckerError> {
         let mut points = BTreeSet::from([start]);
         points.extend(self.targets.values().copied().filter(|pc| self.owner(*pc) == Some(owner)));
@@ -1468,6 +1476,28 @@ impl Proof<'_> {
             }
         }
         Ok(points)
+    }
+
+    fn backward_ranges(&self, owner: &str) -> BTreeMap<u64, u64> {
+        let mut edges = self
+            .targets
+            .iter()
+            .filter_map(|(&from, &to)| {
+                (to <= from && self.owner(from) == Some(owner) && self.owner(to) == Some(owner)).then_some((to, from))
+            })
+            .collect::<Vec<_>>();
+        edges.sort_unstable();
+        let mut ranges = Vec::<(u64, u64)>::new();
+        for (start, end) in edges {
+            if let Some((_, last_end)) = ranges.last_mut()
+                && start <= *last_end
+            {
+                *last_end = (*last_end).max(end);
+            } else {
+                ranges.push((start, end));
+            }
+        }
+        ranges.into_iter().collect()
     }
 
     /// Check the complete spill/address/guard/store/restore sequence atomically.

@@ -78,6 +78,10 @@ source spans and lowering blocks to those final instruction ranges. All four
 files bind the same source, resolved compatibility profile, semantic layers,
 and artifact.
 
+Entry-wide ProofPlan obligations appear on the owning lowering entry. Block
+and source-map links describe obligations localized to those ranges. Scenario
+coverage can use the entry's ProofPlan links when a mapped range has none.
+
 Inspect the semantic projection directly:
 
 ```bash

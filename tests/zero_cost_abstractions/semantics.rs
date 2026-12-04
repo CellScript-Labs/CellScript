@@ -2287,6 +2287,137 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
 }
 
 #[test]
+fn repeated_constructor_dispatch_with_borrows_fits_the_serialized_checker_budget() {
+    const SITES: u128 = 24;
+    let mut parameters = String::from("witness value: u128");
+    let prefix = "let mut work = Work::new(); work.values.push(1); let n0 = value;";
+    let mut abstraction = prefix.to_owned();
+    let mut inline = prefix.to_owned();
+    for site in 1..=SITES {
+        write!(parameters, ", witness d{site}: u128").unwrap();
+        let previous = format!("n{}", site - 1);
+        let setup = format!("let settings = new Settings {{ value: d{site} & 255, rounds: d{site} & 3, }};");
+        let selector = "{ let mut ready = false; borrow work as view {
+                              let reading = view.values[0];
+                              ready = ((prepare(&settings) & 2) == 0) && (reading == 1);
+                          } ready }";
+        write!(
+            abstraction,
+            "let n{site} = {{ {setup}
+                let choice = if (d{site} & 4) == 0 {{
+                    Plan::Pair(if (d{site} & 1) == 0 {{ Side::A({previous}) }} else {{ Side::B({previous}) }},
+                               if {selector} {{ Side::A(d{site}) }} else {{ Side::B(d{site}) }})
+                }} else {{ Plan::Keep({previous}) }};
+                match choice {{
+                    Plan::Pair(Side::A(x), Side::A(y)) => x + y,
+                    Plan::Pair(Side::A(x), Side::B(y)) => (x ^ y) + 1,
+                    Plan::Pair(Side::B(x), Side::A(y)) => x ^ y,
+                    Plan::Pair(Side::B(x), Side::B(_)) => x + 1,
+                    Plan::Keep(x) => x,
+                }}
+            }};"
+        )
+        .unwrap();
+        write!(
+            inline,
+            "let n{site} = {{ {setup}
+                if (d{site} & 4) != 0 {{ {previous} }} else if (d{site} & 1) == 0 {{
+                    if {selector} {{ {previous} + d{site} }} else {{ ({previous} ^ d{site}) + 1 }}
+                }} else {{
+                    if {selector} {{ {previous} ^ d{site} }} else {{ {previous} + 1 }}
+                }}
+            }};"
+        )
+        .unwrap();
+    }
+    parameters.push_str(", witness expected: u128");
+    for body in [&mut abstraction, &mut inline] {
+        write!(body, "require n{SITES} == expected; work.drop();").unwrap();
+    }
+
+    let initial = (1 << 105) + 17;
+    let inputs = [(0, 0), (11, 0), (0, ASSERTION)]
+        .into_iter()
+        .map(|(shift, exit_code)| {
+            let amounts = (1..=SITES).map(|index| index + shift);
+            let expected = amounts.clone().fold(initial, |total, amount| {
+                if amount & 4 != 0 {
+                    return total;
+                }
+                let value = amount & 255;
+                let answer = (0..(amount & 3)).fold(value, |answer, index| {
+                    let bias = (index ^ value) & 7;
+                    let answer = if index & 1 == 0 { (answer + bias) ^ 5 } else { (answer ^ bias) + 1 };
+                    let answer = (answer ^ 3) + 2;
+                    if index & 2 == 0 {
+                        answer ^ 7
+                    } else {
+                        answer + 1
+                    }
+                });
+                match (amount & 1, answer & 2) {
+                    (0, 0) => total + amount,
+                    (0, _) => (total ^ amount) + 1,
+                    (_, 0) => total ^ amount,
+                    _ => total + 1,
+                }
+            });
+            let arguments = std::iter::once(Arg::U128(initial))
+                .chain(amounts.map(Arg::U128))
+                .chain([Arg::U128(expected + u128::from(exit_code != 0))])
+                .collect();
+            Input { arguments, exit_code }
+        })
+        .collect();
+    let case = Case {
+        name: "repeated_constructor_dispatch_with_borrows",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 }, }
+                       private enum Side { A(u128), B(u128), }
+                       private enum Plan { Pair(Side, Side), Keep(u128), }
+                       private struct Settings { value: u128, rounds: u128, }
+                       private fn prepare(settings: &Settings) -> u128 {
+                           let value = settings.value; let rounds = settings.rounds;
+                           let mut answer = value;
+                           let mut index: u128 = 0;
+                           while index < rounds {
+                               let bias = (index ^ value) & 7;
+                               if (index & 1) == 0 { answer = (answer + bias) ^ 5; } else { answer = (answer ^ bias) + 1; }
+                               answer = (answer ^ 3) + 2;
+                               if (index & 2) == 0 { answer = answer ^ 7; } else { answer = answer + 1; }
+                               index = index + 1;
+                           }
+                           answer
+                       }",
+        parameters: &parameters,
+        helper: "",
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs,
+    };
+    let compile = |abstracted| {
+        let result = compile_case(&case, abstracted, CompilerDiagnostics::default());
+        let record = result.verified_lowering_record.as_ref().unwrap();
+        let entry = record.entries.iter().find(|entry| entry.name == "verify").unwrap();
+        assert_eq!(entry.proof_ids.len() as u128, 2 * SITES);
+        cellscript_artifact_checker::check_bundle(
+            &result.artifact_bytes,
+            &serde_json::to_vec(&result.metadata).unwrap(),
+            &serde_json::to_vec(record).unwrap(),
+            &serde_json::to_vec(result.source_artifact_map.as_ref().unwrap()).unwrap(),
+            &cellscript_artifact_checker::CheckerBudgets::default(),
+        )
+        .unwrap();
+        result
+    };
+    let fused = compile(true);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let optimized = observe(&fused, &case.inputs, "repeated fused enum matches with borrows");
+    let direct = observe(&compile(false), &case.inputs, "repeated explicit scalar branches with borrows");
+    assert!(optimized.text_bytes <= direct.text_bytes);
+    assert!(optimized.success_cycles.iter().zip(&direct.success_cycles).all(|(optimized, direct)| optimized <= direct));
+}
+
+#[test]
 fn constructor_dispatch_threads_a_later_choice_with_three_variants() {
     let case = Case {
         name: "constructor_dispatch_three_later_variants",

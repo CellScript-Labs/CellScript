@@ -708,6 +708,7 @@ fn coverage_report(result: &CompileResult, scenario: &Scenario, backend: TestBac
         .map(|block| block.id.clone())
         .collect::<Vec<_>>();
     let entry_block = entry_record.map(|entry| entry.entry_block.clone());
+    let proofs = entry_record.map(|entry| entry.proof_ids.clone()).unwrap_or_default();
     let intervals = source_map
         .intervals
         .iter()
@@ -719,12 +720,11 @@ fn coverage_report(result: &CompileResult, scenario: &Scenario, backend: TestBac
                 "source_end": interval.source_end,
                 "block_id": interval.block_id,
                 "machine_range": interval.machine_range,
-                "proof_ids": interval.proof_ids,
+                "proof_ids": if interval.proof_ids.is_empty() { &proofs } else { &interval.proof_ids },
                 "runtime_error_codes": interval.runtime_error_codes
             })
         })
         .collect::<Vec<_>>();
-    let proofs = entry_record.map(|entry| entry.proof_ids.clone()).unwrap_or_default();
     let runtime_errors = record
         .runtime_error_exits
         .iter()

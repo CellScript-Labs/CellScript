@@ -97,12 +97,12 @@ pub(crate) fn build_verified_artifact_boundary(
     let mut entries = build_entries(metadata, &frame_sizes, &owners)?;
     let owner_ids = entries.iter().map(|entry| (entry.name.clone(), entry.id.clone())).collect::<BTreeMap<_, _>>();
     let entry_proofs = build_proof_records(metadata, &owner_ids);
-    let proof_ids_by_entry = entry_proofs.iter().fold(BTreeMap::<String, Vec<String>>::new(), |mut map, proof| {
+    let mut proof_ids_by_entry = entry_proofs.iter().fold(BTreeMap::<String, Vec<String>>::new(), |mut map, proof| {
         map.entry(proof.entry_id.clone()).or_default().push(proof.id.clone());
         map
     });
     for entry in &mut entries {
-        entry.proof_ids = proof_ids_by_entry.get(&entry.id).cloned().unwrap_or_default();
+        entry.proof_ids = proof_ids_by_entry.remove(&entry.id).unwrap_or_default();
     }
 
     let mut labels_by_address = BTreeMap::<u64, Vec<&str>>::new();
@@ -121,7 +121,6 @@ pub(crate) fn build_verified_artifact_boundary(
         let range = MachineRange { start: machine.start, end: machine.end };
         let machine_bytes = elf.bytes_for_range(artifact, range).map_err(|error| boundary_error(error.to_string()))?;
         let frame_size_bytes = frame_sizes.get(owner_name).copied().unwrap_or(0);
-        let proof_ids = proof_ids_by_entry.get(&owner_entry).cloned().unwrap_or_default();
         // Several source/verification boundaries may name the same byte. A
         // nested-read completion must not hide the following typed CFG label.
         // An empty fallthrough block can share that address too; the last typed
@@ -249,7 +248,9 @@ pub(crate) fn build_verified_artifact_boundary(
             stack_slots: Vec::new(),
             scratch_register_avoid: Vec::new(),
             capabilities: Vec::new(),
-            proof_ids,
+            // Entry obligations already have an owner. Block links are for
+            // obligations with an independently known block location.
+            proof_ids: Vec::new(),
         });
     }
 
