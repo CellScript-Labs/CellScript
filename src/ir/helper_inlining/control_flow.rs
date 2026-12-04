@@ -2,7 +2,7 @@
 
 use super::replay::ReplayProgress;
 use super::*;
-use crate::ir::aggregate_storage::{fixed_aggregate_value, literal_has_fixed_storage};
+use crate::ir::aggregate_storage::{fixed_aggregate_value, literal_has_fixed_storage, FixedNominalLayouts};
 use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
 use crate::ir::u128_storage::{materialized_u128_destination, readonly_witness_u128};
 use lexical_borrow::BorrowReplay;
@@ -27,10 +27,10 @@ pub(super) fn shared_scalar_limits<'a>(
     if !call_counts.values().any(|&calls| calls > 1) {
         return HashMap::new();
     }
-    let records = crate::ir::fixed_record_fields(module).into_keys().collect::<HashSet<_>>();
+    let layouts = crate::ir::fixed_nominal_layouts(module);
     let mut candidates = HashMap::new();
     for &name in planning_order {
-        if let Some(body) = compact_scalar_body(functions[name], &candidates, &records) {
+        if let Some(body) = compact_scalar_body(functions[name], &candidates, &layouts) {
             candidates.insert(name, body);
         }
     }
@@ -39,10 +39,10 @@ pub(super) fn shared_scalar_limits<'a>(
         return HashMap::new();
     }
     let unvalidated =
-        if candidates.keys().all(|name| functions[name].params.iter().all(|param| !needs_storage_proof(&param.ty, &records))) {
+        if candidates.keys().all(|name| functions[name].params.iter().all(|param| !needs_storage_proof(&param.ty, &layouts))) {
             HashSet::new()
         } else {
-            unvalidated_inputs(module, functions, call_counts, &candidates, &records)
+            unvalidated_inputs(module, functions, call_counts, &candidates, &layouts)
         };
     let mut eligible = HashSet::new();
     for &name in planning_order {
@@ -52,7 +52,7 @@ pub(super) fn shared_scalar_limits<'a>(
                 .params
                 .iter()
                 .enumerate()
-                .all(|(index, param)| !needs_storage_proof(&param.ty, &records) || !unvalidated.contains(&(name, index)))
+                .all(|(index, param)| !needs_storage_proof(&param.ty, &layouts) || !unvalidated.contains(&(name, index)))
         {
             eligible.insert(name);
         }
@@ -77,7 +77,7 @@ fn unvalidated_inputs<'a>(
     functions: &BTreeMap<&'a str, &'a IrFunction>,
     call_counts: &HashMap<&str, usize>,
     candidates: &HashMap<&str, CompactScalarBody<'_>>,
-    records: &HashSet<&str>,
+    layouts: &FixedNominalLayouts,
 ) -> HashSet<StorageInput<'a>> {
     let implicit_roots = validity_call_targets(module);
     let mut unvalidated = HashSet::new();
@@ -92,7 +92,7 @@ fn unvalidated_inputs<'a>(
         let mut stable = params
             .iter()
             .filter(|param| {
-                needs_storage_proof(&param.ty, records)
+                needs_storage_proof(&param.ty, layouts)
                     && !param.is_mut
                     && !param.is_ref
                     && !param.is_read_ref
@@ -118,7 +118,7 @@ fn unvalidated_inputs<'a>(
             .iter()
             .enumerate()
             .filter_map(|(index, param)| {
-                if !needs_storage_proof(&param.ty, records) {
+                if !needs_storage_proof(&param.ty, layouts) {
                     return None;
                 }
                 if stable.contains(&param.binding.id) && entry_is_witness_only && readonly_witness_u128(param) {
@@ -135,11 +135,11 @@ fn unvalidated_inputs<'a>(
             continue;
         }
         let compact = candidates.get(caller).filter(|candidate| body.blocks.len() > 1 && !candidate.callees.is_empty());
-        let block_inputs = compact.map(|_| compact_block_inputs(body, initial.keys().copied().collect(), records));
+        let block_inputs = compact.map(|_| compact_block_inputs(body, initial.keys().copied().collect(), layouts));
         let storage_params = params
             .iter()
             .enumerate()
-            .filter_map(|(index, param)| needs_storage_proof(&param.ty, records).then_some(index))
+            .filter_map(|(index, param)| needs_storage_proof(&param.ty, layouts).then_some(index))
             .collect::<Vec<_>>();
         for block in &body.blocks {
             let mut proven = initial.clone();
@@ -149,8 +149,8 @@ fn unvalidated_inputs<'a>(
                 }
             }
             for instruction in &block.instructions {
-                let mut fresh = materialized_destination(instruction, records).map(|dest| (dest.id, Vec::new()));
-                if let Some((dest, source)) = projected_storage(instruction, records)
+                let mut fresh = materialized_destination(instruction, layouts).map(|dest| (dest.id, Vec::new()));
+                if let Some((dest, source)) = projected_storage(instruction, layouts)
                     && let IrOperand::Var(source) = source
                     && let Some(evidence) = proven.get(&source.id)
                 {
@@ -161,7 +161,7 @@ fn unvalidated_inputs<'a>(
                 {
                     let mut result_inputs = Some(HashSet::new());
                     for (index, param) in
-                        function.params.iter().enumerate().filter(|(_, param)| needs_storage_proof(&param.ty, records))
+                        function.params.iter().enumerate().filter(|(_, param)| needs_storage_proof(&param.ty, layouts))
                     {
                         let input = (name.as_str(), index);
                         let evidence = match args.get(index) {
@@ -193,7 +193,7 @@ fn unvalidated_inputs<'a>(
                     }
                 }
                 visit_instruction_variable_accesses(instruction, |var, written| {
-                    if written && needs_storage_proof(&var.ty, records) {
+                    if written && needs_storage_proof(&var.ty, layouts) {
                         proven.remove(&var.id);
                     }
                     Ok::<_, Infallible>(())
@@ -212,50 +212,56 @@ fn unvalidated_inputs<'a>(
     unvalidated
 }
 
-fn fixed_record(ty: &IrType, records: &HashSet<&str>) -> bool {
+fn fixed_nominal(ty: &IrType, layouts: &FixedNominalLayouts) -> bool {
     let owned = match ty {
         IrType::Ref(inner) => inner.as_ref(),
         _ => ty,
     };
-    matches!(owned, IrType::Named(name) if records.contains(name.as_str()))
+    layouts.contains(owned)
 }
 
-fn needs_storage_proof(ty: &IrType, records: &HashSet<&str>) -> bool {
-    *ty == IrType::U128 || fixed_record(ty, records) || fixed_aggregate_value(ty)
+fn needs_storage_proof(ty: &IrType, layouts: &FixedNominalLayouts) -> bool {
+    *ty == IrType::U128 || fixed_nominal(ty, layouts) || fixed_aggregate_value(ty)
 }
 
-fn materialized_destination<'a>(instruction: &'a IrInstruction, records: &HashSet<&str>) -> Option<&'a IrVar> {
-    if let IrInstruction::Tuple { dest, .. } = instruction
-        && (matches!(&dest.ty, IrType::Named(name) if records.contains(name.as_str())) || fixed_aggregate_value(&dest.ty))
-    {
-        return Some(dest);
+fn materialized_destination<'a>(instruction: &'a IrInstruction, layouts: &FixedNominalLayouts) -> Option<&'a IrVar> {
+    match instruction {
+        IrInstruction::Tuple { dest, .. } if layouts.contains(&dest.ty) || fixed_aggregate_value(&dest.ty) => Some(dest),
+        IrInstruction::EnumConstruct { dest, enum_name, .. } if matches!(&dest.ty, IrType::Named(name) if name == enum_name && layouts.enums.contains(name)) => {
+            Some(dest)
+        }
+        _ => materialized_u128_destination(instruction),
     }
-    materialized_u128_destination(instruction)
 }
 
-fn projected_storage<'a>(instruction: &'a IrInstruction, records: &HashSet<&str>) -> Option<(&'a IrVar, &'a IrOperand)> {
+fn projected_storage<'a>(instruction: &'a IrInstruction, layouts: &FixedNominalLayouts) -> Option<(&'a IrVar, &'a IrOperand)> {
     match instruction {
         IrInstruction::Move { dest, src }
-            if (fixed_record(&dest.ty, records) || fixed_aggregate_value(&dest.ty)) && dest.ty == src.ty() =>
+            if (fixed_nominal(&dest.ty, layouts) || fixed_aggregate_value(&dest.ty)) && dest.ty == src.ty() =>
         {
             Some((dest, src))
         }
         IrInstruction::Unary { dest, op: UnaryOp::Ref, operand }
-            if matches!(&dest.ty, IrType::Ref(inner) if **inner == operand.ty()) && fixed_record(&dest.ty, records) =>
+            if matches!(&dest.ty, IrType::Ref(inner) if **inner == operand.ty()) && fixed_nominal(&dest.ty, layouts) =>
         {
             Some((dest, operand))
         }
         IrInstruction::FieldAccess { dest, obj, .. }
-            if needs_storage_proof(&dest.ty, records) && (fixed_record(&obj.ty(), records) || fixed_aggregate_value(&obj.ty())) =>
+            if needs_storage_proof(&dest.ty, layouts) && (fixed_nominal(&obj.ty(), layouts) || fixed_aggregate_value(&obj.ty())) =>
         {
             Some((dest, obj))
         }
         IrInstruction::Index { dest, arr, .. }
-            if needs_storage_proof(&dest.ty, records)
+            if needs_storage_proof(&dest.ty, layouts)
                 && matches!(arr.ty(), IrType::Array(_, _))
                 && fixed_aggregate_value(&arr.ty()) =>
         {
             Some((dest, arr))
+        }
+        IrInstruction::EnumPayload { dest, operand, enum_name, .. }
+            if needs_storage_proof(&dest.ty, layouts) && layouts.enums.contains(enum_name) =>
+        {
+            Some((dest, operand))
         }
         _ => None,
     }
@@ -264,7 +270,7 @@ fn projected_storage<'a>(instruction: &'a IrInstruction, records: &HashSet<&str>
 // Compact bodies have only scalar producers or summarized scalar callees.
 // A loop-carried local is readable at entry only if every incoming edge has
 // already defined it. The first block also has the ordinary parameter edge.
-fn compact_block_inputs(body: &IrBody, parameters: HashSet<usize>, records: &HashSet<&str>) -> HashMap<BlockId, HashSet<usize>> {
+fn compact_block_inputs(body: &IrBody, parameters: HashSet<usize>, layouts: &FixedNominalLayouts) -> HashMap<BlockId, HashSet<usize>> {
     let reachable = effective_reachable_blocks(body);
     let blocks = body.blocks.iter().filter(|block| reachable.contains(&block.id)).collect::<Vec<_>>();
     let all = parameters
@@ -275,7 +281,7 @@ fn compact_block_inputs(body: &IrBody, parameters: HashSet<usize>, records: &Has
                 .iter()
                 .flat_map(|block| &block.instructions)
                 .filter_map(value_destination)
-                .filter(|dest| needs_storage_proof(&dest.ty, records))
+                .filter(|dest| needs_storage_proof(&dest.ty, layouts))
                 .map(|dest| dest.id),
         )
         .collect::<HashSet<_>>();
@@ -288,15 +294,15 @@ fn compact_block_inputs(body: &IrBody, parameters: HashSet<usize>, records: &Has
         for block in &blocks {
             let mut output = inputs[&block.id].clone();
             for instruction in &block.instructions {
-                let Some(dest) = value_destination(instruction).filter(|dest| needs_storage_proof(&dest.ty, records)) else {
+                let Some(dest) = value_destination(instruction).filter(|dest| needs_storage_proof(&dest.ty, layouts)) else {
                     continue;
                 };
                 let readable = match instruction {
                     IrInstruction::Call { args, .. } => args
                         .iter()
-                        .all(|arg| !matches!(arg, IrOperand::Var(var) if needs_storage_proof(&var.ty, records) && !output.contains(&var.id))),
-                    _ => materialized_destination(instruction, records).is_some()
-                        || matches!(projected_storage(instruction, records), Some((_, IrOperand::Var(source))) if output.contains(&source.id)),
+                        .all(|arg| !matches!(arg, IrOperand::Var(var) if needs_storage_proof(&var.ty, layouts) && !output.contains(&var.id))),
+                    _ => materialized_destination(instruction, layouts).is_some()
+                        || matches!(projected_storage(instruction, layouts), Some((_, IrOperand::Var(source))) if output.contains(&source.id)),
                 };
                 if readable {
                     output.insert(dest.id);
@@ -328,7 +334,7 @@ fn compact_block_inputs(body: &IrBody, parameters: HashSet<usize>, records: &Has
 fn compact_scalar_body<'a>(
     function: &'a IrFunction,
     candidates: &HashMap<&str, CompactScalarBody<'_>>,
-    records: &HashSet<&str>,
+    layouts: &FixedNominalLayouts,
 ) -> Option<CompactScalarBody<'a>> {
     let body = &function.body;
     if body.blocks.len() > MAX_SHARED_SCALAR_STEPS
@@ -339,7 +345,7 @@ fn compact_scalar_body<'a>(
         || !body.zk_origins.is_empty()
         || !function.return_type.as_ref().is_some_and(scalar)
         || function.params.iter().any(|param| {
-            !(scalar(&param.ty) || fixed_record(&param.ty, records) || fixed_aggregate_value(&param.ty))
+            !(scalar(&param.ty) || fixed_nominal(&param.ty, layouts) || fixed_aggregate_value(&param.ty))
                 || param.is_mut
                 || param.is_ref
                 || param.is_read_ref
@@ -365,13 +371,13 @@ fn compact_scalar_body<'a>(
     let mut uses_wide = function.return_type == Some(IrType::U128) || function.params.iter().any(|param| param.ty == IrType::U128);
     for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
         steps += block.instructions.len() + 1;
-        if steps > MAX_SHARED_SCALAR_STEPS || block.runtime_error.is_some() {
+        if steps > MAX_SHARED_SCALAR_STEPS || (block.runtime_error.is_some() && !block.instructions.is_empty()) {
             return None;
         }
         for instruction in &block.instructions {
             visit_instruction_types(instruction, |ty| {
                 uses_wide |= *ty == IrType::U128;
-                (scalar(ty) || fixed_record(ty, records) || fixed_aggregate_value(ty)).then_some(()).ok_or(())
+                (scalar(ty) || fixed_nominal(ty, layouts) || fixed_aggregate_value(ty)).then_some(()).ok_or(())
             })
             .ok()?;
             if let IrInstruction::Call { func: IrCallTarget::Function(name), dest: Some(_), .. } = instruction {
@@ -385,8 +391,8 @@ fn compact_scalar_body<'a>(
                 continue;
             }
             if let IrInstruction::FieldAccess { dest, obj, .. } = instruction
-                && (scalar(&dest.ty) || fixed_record(&dest.ty, records) || fixed_aggregate_value(&dest.ty))
-                && (fixed_record(&obj.ty(), records) || fixed_aggregate_value(&obj.ty()))
+                && (scalar(&dest.ty) || fixed_nominal(&dest.ty, layouts) || fixed_aggregate_value(&dest.ty))
+                && (fixed_nominal(&obj.ty(), layouts) || fixed_aggregate_value(&obj.ty()))
             {
                 has_projection = true;
                 continue;
@@ -394,6 +400,12 @@ fn compact_scalar_body<'a>(
             if let IrInstruction::Index { arr, .. } = instruction
                 && matches!(arr.ty(), IrType::Array(_, _))
                 && fixed_aggregate_value(&arr.ty())
+            {
+                has_projection = true;
+                continue;
+            }
+            if let IrInstruction::EnumTag { enum_name, .. } | IrInstruction::EnumPayload { enum_name, .. } = instruction
+                && layouts.enums.contains(enum_name)
             {
                 has_projection = true;
                 continue;
@@ -453,6 +465,7 @@ pub(super) struct InlineControlFlow {
     cast_sources: HashSet<usize>,
     expanded_calls: HashSet<(BlockId, usize)>,
     call_aliases: HashSet<usize>,
+    projection_aliases: HashSet<usize>,
     borrows: InlineBorrows,
     returns: usize,
     reenters: bool,
@@ -479,6 +492,7 @@ impl InlineControlFlow {
         let mut cast_sources = HashSet::new();
         let mut expanded_calls = HashSet::new();
         let mut call_aliases = HashSet::new();
+        let mut projection_aliases = HashSet::new();
         let mut cost = InlineCost::default();
         cost.add_steps(parameters.iter().filter(|param| param.is_mut).count(), limit)?;
         let mut returns = 0;
@@ -520,6 +534,13 @@ impl InlineControlFlow {
                 if let Some(dest) = dest {
                     if !written.insert(dest.id) {
                         mutable_locals.insert(dest.id);
+                    }
+                    if matches!(instruction, IrInstruction::FieldAccess { obj: IrOperand::Var(object), .. }
+                        if parameters.iter().any(|param| param.binding.id == object.id && !param.is_mut))
+                        && !locals.contains_key(&dest.id)
+                        && parameters.iter().all(|param| param.binding.id != dest.id)
+                    {
+                        projection_aliases.insert(dest.id);
                     }
                     // Substitute a call result only when this is its first
                     // definition and no earlier instruction observes it.
@@ -576,6 +597,7 @@ impl InlineControlFlow {
         cost.add_steps(cast_sources.len(), limit)?;
         let owned_locals = types.owns_arena.then_some(&locals);
         let borrows = InlineBorrows::plan(function, &blocks, types.allocated_owners, owned_locals)?;
+        projection_aliases.retain(|id| !mutable_locals.contains(id) && borrows.is_empty());
         (returns > 0).then_some((
             Self {
                 blocks,
@@ -585,6 +607,7 @@ impl InlineControlFlow {
                 cast_sources,
                 expanded_calls,
                 call_aliases,
+                projection_aliases,
                 borrows,
                 returns,
                 reenters,
@@ -752,6 +775,18 @@ impl ControlFlowReplay {
                         let block = generator.block_mut(blocks, *active);
                         replayed.args = generator.inline_allocated_arguments(op.args.iter().map(|arg| (bind(arg), arg.ty())), block);
                         block.instructions.push(IrInstruction::AllocatedValue(replayed));
+                    }
+                    IrInstruction::FieldAccess { dest, obj, field } if plan.projection_aliases.contains(&dest.id) => {
+                        let object = bind(obj);
+                        if let Some(projected) = generator.known_immutable_field(&object, field, &dest.ty) {
+                            self.locals.insert(dest.id, projected.clone());
+                        } else {
+                            generator.block_mut(blocks, *active).instructions.push(IrInstruction::FieldAccess {
+                                dest: self.locals[&dest.id].clone(),
+                                obj: object,
+                                field: field.clone(),
+                            });
+                        }
                     }
                     _ => generator.block_mut(blocks, *active).instructions.push(remap(instruction, &self.locals, &bind)),
                 }

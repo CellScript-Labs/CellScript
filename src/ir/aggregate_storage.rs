@@ -5,12 +5,24 @@ use super::scalar;
 use super::type_visit::visit_instruction_variable_accesses;
 use super::u128_storage::{exclude_written_u128_locals, materialized_u128_destination, readonly_witness_u128};
 use super::{
-    BlockId, IrBlock, IrBody, IrCallTarget, IrGenerator, IrInstruction, IrItem, IrModule, IrOperand, IrParam, IrTerminator, IrType,
-    IrTypeKind, IrVar,
+    BlockId, IrBlock, IrBody, IrCallTarget, IrEnumLayout, IrGenerator, IrInstruction, IrItem, IrModule, IrOperand, IrParam,
+    IrTerminator, IrType, IrTypeKind, IrVar,
 };
 use crate::ast::UnaryOp;
 
-pub(crate) fn fixed_record_fields(module: &IrModule) -> HashMap<&str, Vec<IrType>> {
+#[derive(Default)]
+pub(crate) struct FixedNominalLayouts {
+    pub(crate) records: HashMap<String, Vec<IrType>>,
+    pub(super) enums: HashSet<String>,
+}
+
+impl FixedNominalLayouts {
+    pub(super) fn contains(&self, ty: &IrType) -> bool {
+        matches!(ty, IrType::Named(name) if self.records.contains_key(name) || self.enums.contains(name))
+    }
+}
+
+pub(crate) fn fixed_nominal_layouts(module: &IrModule) -> FixedNominalLayouts {
     let declarations = module
         .items
         .iter()
@@ -25,20 +37,30 @@ pub(crate) fn fixed_record_fields(module: &IrModule) -> HashMap<&str, Vec<IrType
                 && definition.fields.iter().all(|field| field.fixed_size.is_some())
         })
         .collect::<Vec<_>>();
-    let mut layouts = HashMap::new();
+    let mut layouts = FixedNominalLayouts::default();
     loop {
-        let previous = layouts.len();
+        let previous = layouts.records.len() + layouts.enums.len();
         for declaration in &declarations {
-            if !layouts.contains_key(declaration.name.as_str())
-                && declaration.fields.iter().all(|field| {
-                    intrinsic_packed_value(&field.ty)
-                        || matches!(&field.ty, IrType::Named(name) if layouts.contains_key(name.as_str()))
-                })
+            if !layouts.records.contains_key(&declaration.name)
+                && declaration.fields.iter().all(|field| intrinsic_packed_value(&field.ty) || layouts.contains(&field.ty))
             {
-                layouts.insert(declaration.name.as_str(), declaration.fields.iter().map(|field| field.ty.clone()).collect());
+                layouts.records.insert(declaration.name.clone(), declaration.fields.iter().map(|field| field.ty.clone()).collect());
             }
         }
-        if layouts.len() == previous {
+        for layout in module.enum_layouts.values() {
+            if !layout.contains_linear_payload
+                && layout.has_payload()
+                && !layouts.enums.contains(&layout.name)
+                && layout
+                    .variants
+                    .iter()
+                    .flat_map(|variant| &variant.fields)
+                    .all(|field| intrinsic_packed_value(&field.ty) || layouts.contains(&field.ty))
+            {
+                layouts.enums.insert(layout.name.clone());
+            }
+        }
+        if layouts.records.len() + layouts.enums.len() == previous {
             return layouts;
         }
     }
@@ -65,8 +87,8 @@ pub(super) fn literal_has_fixed_storage(value: &super::IrConst) -> bool {
 }
 
 pub(super) fn eliminate_dead_record_storage(module: &mut IrModule) {
-    let layouts = fixed_record_fields(module).into_iter().map(|(name, fields)| (name.to_owned(), fields)).collect::<HashMap<_, _>>();
-    if layouts.is_empty() {
+    let layouts = fixed_nominal_layouts(module);
+    if layouts.records.is_empty() {
         return;
     }
     let ordinary = module
@@ -92,13 +114,19 @@ pub(super) fn eliminate_dead_record_storage(module: &mut IrModule) {
             IrItem::Function(function) => (&mut function.body, &function.params, false),
             _ => continue,
         };
-        prune_dead_record_storage(body, params, witness_entry, &layouts);
+        prune_dead_record_storage(body, params, witness_entry, &layouts, &module.enum_layouts);
     }
 }
 
-fn prune_dead_record_storage(body: &mut IrBody, params: &[IrParam], witness_entry: bool, layouts: &HashMap<String, Vec<IrType>>) {
+fn prune_dead_record_storage(
+    body: &mut IrBody,
+    params: &[IrParam],
+    witness_entry: bool,
+    layouts: &FixedNominalLayouts,
+    enum_layouts: &HashMap<String, IrEnumLayout>,
+) {
     if !body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| {
-        matches!(instruction, IrInstruction::Tuple { dest, .. } if matches!(&dest.ty, IrType::Named(name) if layouts.contains_key(name)))
+        matches!(instruction, IrInstruction::Tuple { dest, .. } if matches!(&dest.ty, IrType::Named(name) if layouts.records.contains_key(name)))
     }) {
         return;
     }
@@ -143,7 +171,7 @@ fn prune_dead_record_storage(body: &mut IrBody, params: &[IrParam], witness_entr
         .map(|param| param.binding.id)
         .collect::<HashSet<_>>();
     exclude_written_u128_locals(body, &mut witnesses);
-    let storage = removable_storage(body, &witnesses, &writes, &borrowed, &retained, layouts);
+    let storage = removable_storage(body, &witnesses, &writes, &borrowed, &retained, layouts, enum_layouts);
     let mut erased = dead_storage(body, &storage, &mut reads);
     if erased.is_empty() {
         return;
@@ -231,7 +259,10 @@ type StorageDefinitions = HashMap<usize, (BlockId, usize)>;
 
 fn storage_destination(instruction: &IrInstruction) -> Option<&IrVar> {
     match instruction {
-        IrInstruction::Tuple { dest, .. } | IrInstruction::Move { dest, .. } | IrInstruction::LoadConst { dest, .. } => Some(dest),
+        IrInstruction::Tuple { dest, .. }
+        | IrInstruction::EnumConstruct { dest, .. }
+        | IrInstruction::Move { dest, .. }
+        | IrInstruction::LoadConst { dest, .. } => Some(dest),
         _ => None,
     }
 }
@@ -254,7 +285,8 @@ fn removable_storage(
     writes: &HashMap<usize, usize>,
     borrowed: &HashSet<usize>,
     retained: &HashSet<usize>,
-    layouts: &HashMap<String, Vec<IrType>>,
+    layouts: &FixedNominalLayouts,
+    enum_layouts: &HashMap<String, IrEnumLayout>,
 ) -> StorageDefinitions {
     let mut definitions = HashMap::new();
     for block in &body.blocks {
@@ -265,11 +297,18 @@ fn removable_storage(
                 IrOperand::Const(value) => literal_has_fixed_storage(value),
             };
             let safe = match instruction {
-                IrInstruction::Tuple { dest, fields } => tuple_matches(&dest.ty, fields, layouts) && fields.iter().all(readable),
+                IrInstruction::Tuple { dest, fields } => {
+                    tuple_matches(&dest.ty, fields, &layouts.records) && fields.iter().all(readable)
+                }
+                IrInstruction::EnumConstruct { dest, enum_name, variant, fields } => {
+                    matches!(&dest.ty, IrType::Named(name) if name == enum_name && layouts.enums.contains(name))
+                        && enum_layouts[enum_name].variants.iter().find(|layout| layout.name == *variant).is_some_and(|layout| {
+                            layout.fields.len() == fields.len()
+                                && layout.fields.iter().zip(fields).all(|(field, value)| field.ty == value.ty() && readable(value))
+                        })
+                }
                 IrInstruction::Move { dest, src } => {
-                    dest.ty == src.ty()
-                        && (intrinsic_packed_value(&dest.ty) || matches!(&dest.ty, IrType::Named(name) if layouts.contains_key(name)))
-                        && readable(src)
+                    dest.ty == src.ty() && (intrinsic_packed_value(&dest.ty) || layouts.contains(&dest.ty)) && readable(src)
                 }
                 IrInstruction::LoadConst { dest, value } => dest.ty == value.ty() && literal_has_fixed_storage(value),
                 _ => false,
@@ -472,6 +511,17 @@ impl IrGenerator<'_> {
     /// a join from reusing one branch's private initializer locals.
     pub(super) fn aggregate_field_read_dominates(&self, field_var_id: usize) -> bool {
         self.aggregate_field_contexts.get(&field_var_id).is_none_or(|path| self.branch_path.starts_with(path))
+    }
+
+    pub(super) fn known_immutable_field(&self, object: &IrOperand, field: &str, ty: &IrType) -> Option<&IrVar> {
+        let IrOperand::Var(base) = object else { return None };
+        if self.is_mutable_value_aggregate(base) {
+            return None;
+        }
+        self.aggregate_fields
+            .get(&base.id)?
+            .get(field)
+            .filter(|value| value.ty == *ty && self.aggregate_field_read_dominates(value.id))
     }
 
     pub(super) fn materialize_schema_field(

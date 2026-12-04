@@ -39,15 +39,18 @@ programs can use the same allowance. Replay
 preserves argument snapshots, control-flow entry and the order of checked
 arithmetic.
 Small scalar helpers can read fields of fixed records passed by value or
-shared reference. Eligible records can contain fixed arrays, tuples and nested
-fixed records whose storage layout is known. The call-site proof follows owned
-storage, copies and read-only references. When a record has no remaining
-consumer, the compiler can remove the pack and the unused storage that feeds it
-after proving those inputs are already readable. Executable initializers and
-index checks still run. Proven copies of immutable fields can forward to scalar
-arithmetic, and the remaining scalar locals can use consecutive slots. In
-scalar-only artifacts, unused descriptors for these records are omitted from
-the ELF. Their source declarations remain in compiler metadata.
+shared reference. Eligible records can contain fixed arrays, tuples, nested
+fixed records and fixed payload enums with no linear payloads. The call-site
+proof follows owned storage, copies and read-only references. An inlined
+control-flow body can reuse an immutable field already available in the caller.
+When a record has no remaining consumer, the compiler can remove the pack and
+the unused storage that feeds it after proving those inputs are already
+readable. Executable initializers and
+index checks still run, and a live enum match keeps its tag checks and payload
+reads. Proven copies of immutable fields can forward to scalar arithmetic, and
+the remaining scalar locals can use consecutive slots. In scalar-only artifacts,
+unused descriptors for these records are omitted from the ELF. Their source
+declarations remain in compiler metadata.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -157,7 +160,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v274 with
+incoming status check. The native artifact cache uses generation v275 with
 this lowering.
 
 ### CKB-VM measurements
@@ -246,7 +249,9 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | 24 calls to XOR then increment a `u128` | 4,608 | 12,436 |
 | 24 calls to XOR then increment fields read from a fixed record | 4,608 | 12,436 per accepted input |
 | 24 calls to the same helper with an unused nested record containing a fixed byte array | 4,608 | 12,436 per accepted input |
+| 24 calls to the same helper with an unused fixed payload enum field | 4,608 | 12,436 per accepted input |
 | Two calls to read a fixed byte array field at a witness-supplied index | 1,532 | 4,097 per accepted input |
+| Two calls to match a record's fixed enum field and read its `u128` payload | 2,596 | 7,226 and 6,793 |
 | 24 calls to increment then divide a `u128` | 5,116 | 118,059 |
 | 24 calls to adjust a `u64` shift count and compare the wide result | 8,484 | 11,510 and 11,630 |
 | 24 calls to a wide branch that selects an XOR or checked increment | 11,528 | 15,464 and 15,304 |
@@ -291,12 +296,10 @@ Passing a borrowed fixed record through two wrappers to a shared loop uses
 2,852 `.text` bytes and 5,910, 6,300 and 5,760 cycles. The source with direct
 calls uses 3,020 bytes and 6,221, 6,611 and 5,941 cycles.
 
-Adding an unused fixed byte array to the record in the 24-site XOR and checked
-increment case still produces the same ELF as the hand-written scalar version.
-The same holds when the array lives inside a nested record. Replacing the
-array with a payload enum retains the shared call boundary in this case. The
-abstracted and direct versions take 53,688 and 37,159 cycles, with 17,672 and
-16,928 `.text` bytes respectively.
+Adding an unused fixed byte array, nested record, or fixed payload enum to
+the record in the 24-site XOR and checked increment case produces the same
+ELF as the hand-written scalar version. Before removing the enum storage,
+the shared helper took 53,688 cycles and used 17,672 `.text` bytes.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

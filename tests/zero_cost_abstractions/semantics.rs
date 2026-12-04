@@ -1706,6 +1706,52 @@ fn shared_fixed_record_projections_match_handwritten_scalar_values() {
     check_pair(&nested, "adjust", 0, SITES, true);
     let standard = compile_case(&nested, true, CompilerDiagnostics::default());
     assert!(standard.artifact_bytes == flattened.artifact_bytes);
+
+    let tagged = Case {
+        name: "shared_record_with_unused_enum_storage",
+        declarations: "private enum Tag { Empty, Stamp(u64), }
+                       private struct Quote { value: u128, delta: u128, tag: Tag, }",
+        inline: &fields.replace(", };", ", tag: Tag::Stamp(7), };"),
+        abstraction: &calls.replace(", };", ", tag: Tag::Stamp(7), };"),
+        ..nested
+    };
+    check_pair(&tagged, "adjust", 0, SITES, true);
+    let standard = compile_case(&tagged, true, CompilerDiagnostics::default());
+    assert!(standard.artifact_bytes == flattened.artifact_bytes);
+}
+
+#[test]
+fn shared_record_match_keeps_enum_tags_and_payloads() {
+    let case = Case {
+        name: "shared_record_match",
+        declarations: "private enum Tag { Empty, Stamp(u128), }
+                       private struct Quote { tag: Tag, }",
+        parameters: "witness stamped: bool, witness value: u128, witness expected: u128",
+        helper: "private fn select(record: &Quote) -> u128 {
+                     match record.tag { Tag::Stamp(number) => number, Tag::Empty => 0 as u128, }
+                 }",
+        inline: "let tag = if stamped { Tag::Stamp(value) } else { Tag::Empty };
+                 let left = new Quote { tag: tag, }; let right = new Quote { tag: Tag::Stamp(9), };
+                 let first = match left.tag { Tag::Stamp(number) => number, Tag::Empty => 0 as u128, };
+                 let second = match right.tag { Tag::Stamp(number) => number, Tag::Empty => 0 as u128, };
+                 require first + second == expected;",
+        abstraction: "let tag = if stamped { Tag::Stamp(value) } else { Tag::Empty };
+                      let left = new Quote { tag: tag, }; let right = new Quote { tag: Tag::Stamp(9), };
+                      require select(&left) + select(&right) == expected;",
+        inputs: [
+            (true, 1 << 109, (1 << 109) + 9, 0),
+            (false, u128::MAX, 9, 0),
+            (false, 5, 14, ASSERTION),
+            (true, u128::MAX, 0, OVERFLOW),
+        ]
+        .into_iter()
+        .map(|(stamped, value, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(stamped), Arg::U128(value), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "select", 0, 2, true);
 }
 
 #[test]
@@ -1740,13 +1786,14 @@ fn shared_record_index_keeps_bounds_checks() {
 fn removed_record_storage_preserves_initializer_failures_and_scalar_snapshots() {
     let case = Case {
         name: "record_projection_preserves_initializer_failure",
-        declarations: "private struct Details { data: (u128, u64), }
+        declarations: "private enum Tag { Empty, Stamp(u128), }
+                       private struct Details { data: Tag, }
                        private struct Quote { value: u128, details: Details, }",
         parameters: "witness value: u128, witness changed: u128, witness divisor: u128",
         helper: "",
-        inline: "let projected = new Quote { value: value, details: new Details { data: (value / divisor, 7), }, };
+        inline: "let projected = new Quote { value: value, details: new Details { data: Tag::Stamp(value / divisor), }, };
                  let mut current = value;
-                 let snapshot = new Quote { value: current, details: new Details { data: (value, 7), }, };
+                 let snapshot = new Quote { value: current, details: new Details { data: Tag::Stamp(value), }, };
                  current = changed;
                  require projected.value == snapshot.value;
                  require current == changed;",

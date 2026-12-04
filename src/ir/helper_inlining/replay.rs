@@ -199,12 +199,7 @@ impl IrGenerator<'_> {
             }
             InlineOperation::Field { object, field } => {
                 let object = bind(object);
-                if let IrOperand::Var(base) = &object
-                    && !self.is_mutable_value_aggregate(base)
-                    && let Some(projected) = self.aggregate_fields.get(&base.id).and_then(|fields| fields.get(field))
-                    && projected.ty == step.ty
-                    && self.aggregate_field_read_dominates(projected.id)
-                {
+                if let Some(projected) = self.known_immutable_field(&object, field, &step.ty) {
                     IrOperand::Var(projected.clone())
                 } else {
                     let dest = self.new_var("inline_field", step.ty.clone());
