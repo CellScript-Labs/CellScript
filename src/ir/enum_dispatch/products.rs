@@ -68,13 +68,39 @@ impl Calls {
         self.owned_value(ty) || matches!(ty, IrType::Ref(inner) if self.owned_value(inner))
     }
 
-    fn admits(&self, instruction: &IrInstruction) -> bool {
+    pub(super) fn admits(&self, instruction: &IrInstruction) -> bool {
         let IrInstruction::Call { dest, func: IrCallTarget::Function(target), args } = instruction else { return false };
         self.signatures.get(target).is_some_and(|signature| {
             signature.params.len() == args.len()
                 && signature.params.iter().zip(args).all(|(ty, value)| *ty == value.ty())
                 && dest.as_ref().is_none_or(|dest| dest.ty == signature.result)
         })
+    }
+
+    pub(super) fn fixed_value_destination<'a>(&self, instruction: &'a IrInstruction) -> Option<&'a IrVar> {
+        match instruction {
+            IrInstruction::Move { dest, src } if self.argument(&dest.ty) && dest.ty == src.ty() => Some(dest),
+            IrInstruction::Unary { dest, op: UnaryOp::Ref, operand: IrOperand::Var(owner) }
+                if self.owned_value(&owner.ty) && matches!(&dest.ty, IrType::Ref(ty) if **ty == owner.ty) =>
+            {
+                Some(dest)
+            }
+            IrInstruction::Unary { dest, op: UnaryOp::Deref, operand: IrOperand::Var(reference) }
+                if self.owned_value(&dest.ty) && matches!(&reference.ty, IrType::Ref(ty) if **ty == dest.ty) =>
+            {
+                Some(dest)
+            }
+            IrInstruction::FieldAccess { dest, obj, .. } if self.owned_value(&dest.ty) && self.argument(&obj.ty()) => Some(dest),
+            IrInstruction::Index { dest, arr, idx } if self.owned_value(&dest.ty) && self.argument(&arr.ty()) && scalar(&idx.ty()) => {
+                Some(dest)
+            }
+            IrInstruction::Tuple { dest, .. }
+                if visit_instruction_types(instruction, |ty| self.owned_value(ty).then_some(()).ok_or(())).is_ok() =>
+            {
+                Some(dest)
+            }
+            _ => None,
+        }
     }
 
     fn admits_allocated_operation(&self, operation: &IrAllocatedValue) -> bool {
@@ -541,25 +567,16 @@ fn local_writes<'a>(
     for instruction in instructions {
         match instruction {
             IrInstruction::Move { dest, src: IrOperand::Var(source) } if owners.is_transfer(dest, source) => {}
-            IrInstruction::Move { dest, src: IrOperand::Var(reference) }
-                if matches!(dest.ty, IrType::Ref(_)) && dest.ty == reference.ty && calls.argument(&dest.ty) => {}
+            instruction if calls.fixed_value_destination(instruction).is_some() => {}
             IrInstruction::LoadConst { .. }
             | IrInstruction::Move { .. }
             | IrInstruction::Binary { .. }
-            | IrInstruction::Tuple { .. }
             | IrInstruction::EnumConstruct { .. }
             | IrInstruction::Unary { op: UnaryOp::Neg | UnaryOp::Not, .. }
             | IrInstruction::EnumTag { .. }
             | IrInstruction::EnumPayload { .. } => {
                 visit_instruction_types(instruction, |ty| calls.owned_value(ty).then_some(()).ok_or(())).ok()?;
             }
-            IrInstruction::Unary { dest, op: UnaryOp::Ref, operand: IrOperand::Var(owner) }
-                if calls.owned_value(&owner.ty) && matches!(&dest.ty, IrType::Ref(ty) if **ty == owner.ty) => {}
-            IrInstruction::Unary { dest, op: UnaryOp::Deref, operand: IrOperand::Var(reference) }
-                if calls.owned_value(&dest.ty) && matches!(&reference.ty, IrType::Ref(ty) if **ty == dest.ty) => {}
-            IrInstruction::FieldAccess { dest, obj, .. } if calls.owned_value(&dest.ty) && calls.argument(&obj.ty()) => {}
-            IrInstruction::Index { dest, arr, idx }
-                if calls.owned_value(&dest.ty) && calls.argument(&arr.ty()) && scalar(&idx.ty()) => {}
             IrInstruction::Call { .. } if calls.admits(instruction) => {}
             IrInstruction::AllocatedValue(op) if op.operation == AllocatedOperation::New || calls.admits_allocated_operation(op) => {}
             _ => return None,

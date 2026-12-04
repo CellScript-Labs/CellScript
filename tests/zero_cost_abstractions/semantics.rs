@@ -3437,6 +3437,194 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
 }
 
 #[test]
+fn constructor_dispatch_keeps_ordinary_calls_in_converging_initializers() {
+    let high = 1_u128 << 99;
+    let bounds = CellScriptRuntimeError::CollectionBoundsInvalid as i64;
+    for (name, argument_type, argument, first_result, result, result_type, projection, setup) in [
+        ("converging_scalar_calls", "value: u128, divisor: u128", "base, divisor", "value / divisor", "result", "u128", "", ""),
+        (
+            "converging_borrowed_record_calls",
+            "setup: &Setup",
+            "&setup",
+            "setup.value / setup.divisor",
+            "result",
+            "u128",
+            "",
+            "let setup = new Setup { value: base, divisor: divisor };",
+        ),
+        (
+            "converging_owned_record_calls",
+            "setup: Setup",
+            "new Setup { value: base, divisor: divisor }",
+            "setup.value / setup.divisor",
+            "result",
+            "u128",
+            "",
+            "",
+        ),
+        (
+            "converging_record_results",
+            "value: u128, divisor: u128",
+            "base, divisor",
+            "value / divisor",
+            "new Setup { value: result, divisor: divisor }",
+            "Setup",
+            ".value",
+            "",
+        ),
+    ] {
+        let initializer = format!(
+            "if index == 5 {{ return; }}
+             let quotient = if use_offset {{ prepare({argument}, index){projection} }} else {{ prepare({argument}, 0){projection} }};
+             let mut temp = Work::new();
+             temp.values.push(1);
+             temp.values.push(2);
+             let mut adjustment = 0 as u64;
+             borrow temp as view {{
+                 let mut cursor = 0 as u64;
+                 while cursor < index {{ adjustment = view.values[cursor]; cursor = cursor + 1; }}
+             }}
+             temp.drop();
+             quotient + (adjustment as u128)"
+        );
+        let case = Case {
+            name,
+            declarations: &format!(
+                "collections Work {{ limits {{ bytes: 512, allocations: 4 }}, values: Vec<u64> {{ items: 2 }}, }}
+                           private struct Setup {{ value: u128, divisor: u128, }}
+                           private enum Mode {{ Add(u128), Xor(u128), }}
+                           private enum Offset {{ Use(u128), Keep(u128), }}
+                           private enum Plan {{ Pair(Mode, Offset), Bypass(u128), }}
+                 private fn prepare({argument_type}, rounds: u64) -> {result_type} {{
+                     let mut result = {first_result};
+                     let mut i = 0 as u64;
+                     while i < rounds {{
+                         if (i & 1) == 0 {{ result = result + 1; }} else {{ result = result ^ 1; }}
+                         if (i & 2) == 0 {{ result = result ^ 3; }} else {{ result = result + 1; }}
+                         i = i + 1;
+                     }}
+                     {result}
+                 }}"
+            ),
+            parameters: "witness enabled: bool, witness add: bool, witness use_offset: bool, witness value: u128, witness step: u128,
+                         witness expected_first: u128, witness expected_delta: u128, witness final_base: u128, witness divisor: u128,
+                         witness index: u64",
+            helper: "",
+            inline: &format!(
+                "let mut base = value;
+                 {setup}
+                 let saved = if enabled && add {{ {initializer} }} else {{ base }};
+                 let first = if enabled && use_offset {{ if add {{ saved + step }} else {{ saved ^ step }} }} else {{ saved }};
+                 base = value + step;
+                 let second = if enabled && use_offset {{ if add {{ saved ^ step }} else {{ saved + step }} }} else {{ saved }};
+                 require first == expected_first;
+                 require (first ^ second) == expected_delta;
+                 require base == final_base;"
+            ),
+            abstraction: &format!(
+                "let mut base = value;
+                 {setup}
+                 let plan = if enabled {{ Plan::Pair(
+                     if add {{ Mode::Add({{ {initializer} }}) }} else {{ Mode::Xor(base) }},
+                     if use_offset {{ Offset::Use(step) }} else {{ Offset::Keep(step) }},
+                 ) }} else {{ Plan::Bypass(base) }};
+                 let first = match plan {{
+                     Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                     Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                     Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                     Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                     Plan::Bypass(x) => x,
+                 }};
+                 base = value + step;
+                 let second = match plan {{
+                     Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                     Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                     Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                     Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                     Plan::Bypass(x) => x,
+                 }};
+                 require first == expected_first;
+                 require (first ^ second) == expected_delta;
+                 require base == final_base;"
+            ),
+            inputs: [
+                (false, true, true, 42, 0, 4, 42, 0, 0),
+                (true, false, true, 42, 0, 4, 41, 4, 0),
+                (true, true, true, 42, 2, 0, 24, 14, 0),
+                (true, true, true, 42, 2, 1, 25, 12, 0),
+                (true, true, true, 42, 2, 2, 28, 6, 0),
+                (true, true, false, 42, 2, 2, 23, 0, 0),
+                (true, true, true, 2 * high + 42, 2, 1, high + 25, 12, 0),
+                (true, true, true, 42, 0, 5, 0, 0, 0),
+                (true, true, true, 42, 0, 4, 0, 0, DIVISION),
+                (true, true, true, 42, 2, 4, 0, 0, bounds),
+                (true, true, true, 42, 2, 1, 0, 12, ASSERTION),
+            ]
+            .into_iter()
+            .map(|(enabled, add, use_offset, value, divisor, index, first, delta, exit_code)| Input {
+                arguments: vec![
+                    Arg::Bool(enabled),
+                    Arg::Bool(add),
+                    Arg::Bool(use_offset),
+                    Arg::U128(value),
+                    Arg::U128(3),
+                    Arg::U128(first),
+                    Arg::U128(delta),
+                    Arg::U128(value + 3),
+                    Arg::U128(divisor),
+                    Arg::U64(index),
+                ],
+                exit_code,
+            })
+            .collect(),
+        };
+        let original = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+        let fused = compile_case(&case, true, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&original), 6, "{name}");
+        assert_eq!(enum_constructor_count(&fused), 0, "{name}");
+        let [before_entry, after_entry] = [&original, &fused].map(|artifact| {
+            artifact
+                .verified_lowering_record
+                .as_ref()
+                .unwrap()
+                .typed_semantics
+                .entries
+                .iter()
+                .find(|entry| entry.name == "verify")
+                .unwrap()
+        });
+        let call_sites = |entry: &cellscript_artifact_checker::TypedSemanticEntry| {
+            entry
+                .blocks
+                .iter()
+                .flat_map(|block| {
+                    block
+                        .operations
+                        .iter()
+                        .filter(|op| op.call.as_ref().is_some_and(|call| call.target == "prepare"))
+                        .map(|op| (block.id, op.index))
+                })
+                .collect::<Vec<_>>()
+        };
+        let original_sites = call_sites(before_entry);
+        assert_eq!(original_sites.len(), 2, "{name}");
+        assert_eq!(original_sites, call_sites(after_entry), "{name}");
+        assert_eq!(before_entry.borrows, after_entry.borrows, "{name}");
+        let original = observe(&original, &case.inputs, "materialized enum with converging calls");
+        let fused = observe(&fused, &case.inputs, name);
+        let explicit = measure(&case, false, CompilerDiagnostics::default());
+        assert_eq!(fused.exit_codes, original.exit_codes, "{name}");
+        assert_eq!(fused.exit_codes, explicit.exit_codes, "{name}");
+        println!(
+            "{name} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+            fused.text_bytes, fused.success_cycles, explicit.text_bytes, explicit.success_cycles
+        );
+        assert!(fused.text_bytes <= explicit.text_bytes, "{name}");
+        assert!(fused.success_cycles.iter().zip(&explicit.success_cycles).all(|(actual, direct)| actual <= direct), "{name}");
+    }
+}
+
+#[test]
 fn constructor_dispatch_preserves_early_returns_and_their_effects() {
     use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
 

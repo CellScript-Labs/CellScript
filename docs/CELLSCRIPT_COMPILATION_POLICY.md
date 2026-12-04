@@ -114,7 +114,13 @@ same stores and continuation. An explicit
 `require` retains its condition, direct successor IDs, and failure
 binding. Its success block can lose dead constructor transport while
 keeping the same entry. Match replay uses the selected constructor and
-captured scalar result.
+captured scalar result. Branches can make ordinary calls before they converge.
+Calls keep their original evaluation and result destinations, including calls
+with fixed-record arguments by value or by shared reference and calls that
+return a fixed record. A scalar slot can reuse a bypass payload as its default
+when the input stays stable through preparation and every use of it skips
+the slot's computed definition. This can eliminate a separate snapshot of an
+input that changes between the matches.
 A later choice may keep an ordinary call that takes fixed
 values by value or through shared
 references. The call still runs once on the selected path, and a wide return
@@ -474,6 +480,17 @@ division failure, bounds failure, and the requirement. The variant with the
 borrow and requirement erases all six enum constructors, uses 7,620 `.text`
 bytes, and takes 12,859 cycles on the successful early return through the
 borrow. The hand-written version uses 7,724 bytes and takes 12,891 cycles.
+
+Two branches can call the same ordinary helper and use its wide result after
+they converge, with an early return and a borrowed collection loop in the
+same initializer. The two call sites stay in place and all six enum
+constructors disappear. The one-iteration path takes 16,332 CKB-VM Script
+group cycles, down from 25,816, compared with 16,398 for the hand-written
+version. The `.text` section is 11,184 bytes, down from 21,028, compared with
+11,264 bytes for the hand-written version. The caller frame is 3,680 bytes,
+compared with 6,576 for the materialized version and 3,728 for the hand-written
+version. Regression inputs check both branch calls, wide result bits, the
+early return, and division failure before collection bounds failure.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar

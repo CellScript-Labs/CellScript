@@ -196,7 +196,7 @@ struct Rewrite {
     replacements: HashMap<BlockId, IrBlock>,
     insertions: HashMap<BlockId, Vec<BlockId>>,
     borrows: HashMap<usize, Vec<IrBorrowRegion>>,
-    replays_allocations: bool,
+    compact_replayed_locals: bool,
 }
 
 impl Rewrite {
@@ -210,7 +210,7 @@ impl Rewrite {
         self.remove_locals.extend(plan.remove_locals);
         self.replacements.extend(plan.replacements);
         self.borrows.extend(plan.borrows);
-        self.replays_allocations |= plan.replays_allocations;
+        self.compact_replayed_locals |= plan.compact_replayed_locals;
         for (anchor, ids) in plan.insertions {
             self.insertions.entry(anchor).or_default().extend(ids);
         }
@@ -267,7 +267,7 @@ fn fuse_body(body: &mut IrBody, context: &FusionContext<'_>, allow_unselected: b
         }
     }
     body.source_bindings.retain(|binding| !rewrite.remove_locals.contains(&binding.value.id));
-    if relocated_borrows || rewrite.replays_allocations {
+    if relocated_borrows || rewrite.compact_replayed_locals {
         compact_replayed_locals(body, context.params);
     } else {
         compact_scalar_locals(body, context.params);
@@ -722,7 +722,7 @@ fn plan<'a>(
     plan.replacements.extend(trace.product.branches);
     plan.insertions = trace.product.insertions;
     plan.borrows = trace.product.borrows;
-    plan.replays_allocations = trace.product.replays_allocations;
+    plan.compact_replayed_locals = trace.product.replays_allocations;
     if !discarded.confined_to_region(analysis)
         || !trace.intermediate.is_disjoint(&plan.remove_blocks)
         || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id) || trace.intermediate.contains(id))

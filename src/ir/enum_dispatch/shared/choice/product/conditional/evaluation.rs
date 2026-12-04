@@ -11,7 +11,7 @@ struct Capture {
 pub(super) struct Evaluation {
     pub(super) blocks: HashMap<BlockId, Vec<IrInstruction>>,
     pub(super) renamed: HashSet<usize>,
-    pub(super) retains_collections: bool,
+    pub(super) retains_typed_locals: bool,
     captures: Vec<Capture>,
     deferred_defaults: HashMap<usize, IrOperand>,
     modified: HashSet<usize>,
@@ -32,11 +32,23 @@ impl Evaluation {
                 _ => None,
             })
             .collect::<HashSet<_>>();
-        let retains_collections = !collection_types.is_empty();
+        let retains_typed_locals = !collection_types.is_empty()
+            || blocks.values().flatten().any(|instruction| {
+                matches!(instruction, IrInstruction::Call { .. })
+                    || analysis.calls.fixed_value_destination(instruction).is_some_and(|dest| !scalar(&dest.ty))
+            });
         let mut modified = HashSet::new();
         for (&id, block) in &blocks {
             for instruction in block {
                 match instruction {
+                    IrInstruction::Call { dest, .. }
+                        if dest.as_ref().is_none_or(|dest| !scalar(&dest.ty)) && analysis.calls.admits(instruction) =>
+                    {
+                        continue;
+                    }
+                    instruction if analysis.calls.fixed_value_destination(instruction).is_some_and(|dest| !scalar(&dest.ty)) => {
+                        continue;
+                    }
                     IrInstruction::AllocatedValue(op) if op.dest.as_ref().is_none_or(|dest| !scalar(&dest.ty)) => continue,
                     IrInstruction::Move { dest, src: IrOperand::Var(source) }
                         if dest.ty == source.ty
@@ -46,7 +58,7 @@ impl Evaluation {
                     }
                     _ => {}
                 }
-                let (dest, _) = scalar_result(instruction)?;
+                let (dest, _) = scalar_result(instruction, analysis.calls)?;
                 if !scalar(&dest.ty) || sites.address_taken.contains(&dest.id) {
                     return None;
                 }
@@ -59,7 +71,7 @@ impl Evaluation {
         Some(Self {
             blocks,
             renamed: HashSet::new(),
-            retains_collections,
+            retains_typed_locals,
             captures: Vec::new(),
             deferred_defaults: HashMap::new(),
             modified,
@@ -108,18 +120,29 @@ impl Evaluation {
             return Some(());
         }
         let mut payloads = HashSet::new();
+        let mut bypass_inputs = Vec::new();
         for alternative in alternatives {
+            let mut inputs = Vec::new();
             alternative.value.map_leaves(
                 &mut |field| {
-                    if let Field::AtConstructor(IrOperand::Var(source), _) = field
+                    if let Field::AtConstructor(operand @ IrOperand::Var(source), _) = field
                         && !self.modified.contains(&source.id)
                     {
                         payloads.insert(source.id);
+                        if !entry.sites.address_taken.contains(&source.id)
+                            && written_in(entry.sites, source, |id| entry.region.contains(&id))
+                            && entry.analysis.scalar_payload(operand)
+                            && entry.available(operand)
+                            && !inputs.contains(operand)
+                        {
+                            inputs.push(operand.clone());
+                        }
                     }
                     Some(field.clone())
                 },
                 &mut HashMap::new(),
             )?;
+            bypass_inputs.push(inputs);
         }
 
         let mut order = self.blocks.keys().copied().collect::<Vec<_>>();
@@ -132,7 +155,7 @@ impl Evaluation {
             let instructions = self.blocks.get_mut(&block)?;
             let mut transport = Vec::new();
             for instruction in instructions.iter() {
-                let Some((source, preferred)) = scalar_result(instruction) else { continue };
+                let Some((source, preferred)) = scalar_result(instruction, entry.analysis.calls) else { continue };
                 let candidate = preferred
                     .map(|value| match value {
                         IrOperand::Var(local) => entry_operands.get(&local.id).unwrap_or(value),
@@ -158,10 +181,9 @@ impl Evaluation {
                 }
                 // A chain of initializers may start from a stable input.
                 // Its slot can supply that input on paths that skip the chain.
-                let fallback = match candidate {
-                    Some(value) => value,
-                    None => IrOperand::Const(zero(&source.ty)?),
-                };
+                let fallback = candidate
+                    .or_else(|| bypass_fallback(block, &source.ty, alternatives, &bypass_inputs))
+                    .or_else(|| zero(&source.ty).map(IrOperand::Const))?;
                 let slot = reserve(&mut self.captures, block, source, fallback, alternatives, prefix, ids)?;
                 transport.push(IrInstruction::Move { dest: slot, src: IrOperand::Var(source.clone()) });
             }
@@ -296,6 +318,23 @@ impl Evaluation {
     }
 }
 
+fn bypass_fallback(
+    definition: BlockId,
+    ty: &IrType,
+    alternatives: &[Alternative<'_>],
+    inputs: &[Vec<IrOperand>],
+) -> Option<IrOperand> {
+    let (overwritten, bypassed): (Vec<_>, Vec<_>) =
+        alternatives.iter().zip(inputs).partition(|(case, _)| case.evaluation.contains(&definition));
+    // Prefer a payload otherwise needing its own snapshot on the bypass.
+    // Every use of this value must be on a path that skips the definition.
+    bypassed
+        .into_iter()
+        .flat_map(|(_, inputs)| inputs)
+        .find(|input| input.ty() == *ty && overwritten.iter().all(|(_, used)| !used.contains(input)))
+        .cloned()
+}
+
 fn reachable(
     analysis: &Analysis<'_>,
     traced: &HashSet<BlockId>,
@@ -344,15 +383,16 @@ impl Capture {
     }
 }
 
-fn scalar_result(instruction: &IrInstruction) -> Option<(&IrVar, Option<&IrOperand>)> {
+fn scalar_result<'a>(instruction: &'a IrInstruction, calls: &Calls) -> Option<(&'a IrVar, Option<&'a IrOperand>)> {
     match instruction {
+        IrInstruction::Call { dest: Some(dest), .. } if scalar(&dest.ty) && calls.admits(instruction) => Some((dest, None)),
         IrInstruction::AllocatedValue(op) => op.dest.as_ref().filter(|dest| scalar(&dest.ty)).map(|dest| (dest, None)),
         IrInstruction::LoadConst { dest, .. } => Some((dest, None)),
         IrInstruction::Binary { dest, left, .. } => Some((dest, Some(left))),
         IrInstruction::Move { dest, src } | IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, operand: src } => {
             Some((dest, Some(src)))
         }
-        _ => None,
+        _ => calls.fixed_value_destination(instruction).filter(|dest| scalar(&dest.ty)).map(|dest| (dest, None)),
     }
 }
 

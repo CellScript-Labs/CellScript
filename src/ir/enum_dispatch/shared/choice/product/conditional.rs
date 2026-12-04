@@ -166,9 +166,12 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         }
         let retains_exit_storage = preserved_exits.iter().any(|id| {
             analysis.borrow_anchors.contains(id)
-                || analysis.blocks[id].instructions.iter().any(|step| matches!(step, IrInstruction::AllocatedValue(_)))
+                || analysis.blocks[id]
+                    .instructions
+                    .iter()
+                    .any(|step| matches!(step, IrInstruction::AllocatedValue(_) | IrInstruction::Call { .. }))
         });
-        rewrite.replays_allocations |= evaluation.retains_collections || retains_borrows || retains_exit_storage;
+        rewrite.compact_replayed_locals |= evaluation.retains_typed_locals || retains_borrows || retains_exit_storage;
         let graph = ProducerGraph { traced: &blocks, retained_edges: &retained_edges, preserved_exits: &preserved_exits };
         evaluation.defer_defaults(analysis, &graph, sites, &mut producer, root.block);
         evaluation.install(analysis, graph, producer, root.block, &mut rewrite)?;
