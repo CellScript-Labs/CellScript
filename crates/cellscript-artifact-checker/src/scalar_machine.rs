@@ -211,6 +211,25 @@ fn definition(
         }
         ("binary", TypedSemanticOperationDetail::BinaryOperator { operator }, [left, right]) => {
             operand(c, left, locals, frame, 5)?;
+            if dest.ty == "u64"
+                && matches!(operator.as_str(), "add" | "sub")
+                && let Some(value @ TypedSemanticConstant::U64(_)) = &right.constant
+                && right.local.is_none()
+                && machine.words.get(&c.pc).is_some_and(|word| word & 0x000f_ffff == 0x0002_8293)
+            {
+                // Reconstruct the signed immediate from the typed operand.
+                // The register form first loads the right operand in t1.
+                let magnitude = literal(value)?;
+                let immediate = match operator.as_str() {
+                    "add" if magnitude <= 2047 => magnitude as i32,
+                    "sub" if magnitude <= 2048 => -(magnitude as i32),
+                    _ => return Err(invalid("immediate does not fit the typed scalar operation")),
+                };
+                c.addi(5, 5, immediate)?;
+                c.stack_store(5, slot(dest, frame)?)?;
+                c.finish()?;
+                return Ok(None);
+            }
             operand(c, right, locals, frame, 6)?;
             let signed = left.ty == "i32" && right.ty == "i32";
             if comparisons::is_comparison(operator) {

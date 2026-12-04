@@ -10,6 +10,31 @@ fn allocated_scalar_calls_reject_orphan_markers_without_collection_helpers() {
     assert_code(&fixture, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
 }
 
+#[test]
+fn allocated_scalar_immediates_bind_the_typed_constant_and_source_register() {
+    let source = r#"module scalar_immediate_binding;
+collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 } }
+action inspect(witness input: u64) -> u64 {
+    let mut work = Work::new();
+    work.values.push(input + 2047);
+    let top = work.values.get(0);
+    work.drop();
+    return top - 2048;
+}"#;
+    let valid =
+        Fixture::from_result(compile(source, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap());
+    let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+    for immediate in [0x7ff, 0x800] {
+        let word = (immediate << 20) | 0x0002_8293;
+        let instruction = elf.instructions.iter().find(|instruction| instruction.word == word).unwrap();
+        for changed_word in [word ^ (1 << 20), word ^ (1 << 15)] {
+            let mut changed = valid.clone();
+            changed.replace_machine_word(instruction.address, changed_word);
+            assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+        }
+    }
+}
+
 fn fixture(padding: usize) -> (Fixture, ckb_script_runner::CkbVmFixture) {
     let params = (0..padding).map(|i| format!("p{i}: u64, ")).collect::<String>();
     let forwarded = (0..padding).map(|i| format!("p{i}, ")).collect::<String>();

@@ -154,10 +154,16 @@ impl IrGenerator<'_> {
         vars: &mut HashMap<String, IrVar>,
     ) -> Option<BlockId> {
         let accumulated = self.materialize_owned_operand(chain.destination, chain.initial, self.block_mut(blocks, current));
-        let remaining = self.new_var("remaining_calls", IrType::U64);
+        // An indexed run already has a cursor. Advance it after each
+        // successful invocation and use its exclusive end to stop the loop.
+        let (cursor_name, start, step, comparison, end) = match &chain.indexed {
+            Some(indexed) => ("argument_index", indexed.first, BinaryOp::Add, BinaryOp::Lt, indexed.first + chain.count),
+            None => ("remaining_calls", chain.count, BinaryOp::Sub, BinaryOp::Ne, 0),
+        };
+        let cursor = self.new_var(cursor_name, IrType::U64);
         let repeat = self.push_block(blocks);
         let entry = self.block_mut(blocks, current);
-        entry.instructions.push(IrInstruction::LoadConst { dest: remaining.clone(), value: IrConst::U64(chain.count as u64) });
+        entry.instructions.push(IrInstruction::LoadConst { dest: cursor.clone(), value: IrConst::U64(start as u64) });
         entry.terminator = IrTerminator::Jump(repeat);
 
         self.mutable_local_ids.insert(accumulated.id);
@@ -168,16 +174,8 @@ impl IrGenerator<'_> {
         let mut call = chain.call.clone();
         call.args[chain.carried] = Expr::Identifier(chain.destination.to_owned());
         if let Some(indexed) = chain.indexed {
-            let index = self.new_var("argument_index", IrType::U64);
-            // The statically checked index run is [first, first + count).
-            self.block_mut(blocks, repeat).instructions.push(IrInstruction::Binary {
-                dest: index.clone(),
-                op: BinaryOp::Sub,
-                left: IrOperand::Const(IrConst::U64((indexed.first + chain.count) as u64)),
-                right: IrOperand::Var(remaining.clone()),
-            });
             let key = "\0argument_index".to_owned();
-            body_vars.insert(key.clone(), index);
+            body_vars.insert(key.clone(), cursor.clone());
             let mut expression = indexed.expression.clone();
             expression.index = Box::new(Expr::Identifier(key));
             call.args[indexed.parameter] = Expr::Index(expression);
@@ -196,20 +194,19 @@ impl IrGenerator<'_> {
         }
         completion.instructions.extend([
             IrInstruction::Binary {
-                dest: remaining.clone(),
-                op: BinaryOp::Sub,
-                left: IrOperand::Var(remaining.clone()),
+                dest: cursor.clone(),
+                op: step,
+                left: IrOperand::Var(cursor.clone()),
                 right: IrOperand::Const(IrConst::U64(1)),
             },
             IrInstruction::Binary {
                 dest: more.clone(),
-                op: BinaryOp::Ne,
-                left: IrOperand::Var(remaining),
-                right: IrOperand::Const(IrConst::U64(0)),
+                op: comparison,
+                left: IrOperand::Var(cursor),
+                right: IrOperand::Const(IrConst::U64(end as u64)),
             },
         ]);
-        // The nonzero count makes the first iteration unconditional.
-        // Decrement only when that invocation returned successfully.
+        // The nonempty chain makes the first iteration unconditional.
         completion.terminator = IrTerminator::Branch { cond: IrOperand::Var(more), then_block: repeat, else_block: next };
         vars.insert(chain.destination.to_owned(), accumulated);
         self.record_source_pattern(&chain.last.pattern, chain.last.span, vars);

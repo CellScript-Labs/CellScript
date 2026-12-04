@@ -335,14 +335,19 @@ impl CodeGenerator {
         // negative and escape the upper bound before pointer arithmetic.
         let bounds_ok = self.fresh_label("idx_bounds_ok");
         self.emit(format!("li t2, {}", len));
-        self.emit("sltu t3, t1, t2");
-        self.emit(format!("bnez t3, {}", bounds_ok));
+        self.emit(format!("bltu t1, t2, {}", bounds_ok));
         self.emit_fail(CellScriptRuntimeError::BoundsCheckFailed);
         self.emit_label(&bounds_ok);
 
         // Compute offset = index * element_width
-        self.emit(format!("li t2, {}", element_width));
-        self.emit("mul t1, t1, t2");
+        match element_width {
+            1 => {}
+            width if width.is_power_of_two() => self.emit(format!("slli t1, t1, {}", width.trailing_zeros())),
+            width => {
+                self.emit(format!("li t2, {}", width));
+                self.emit("mul t1, t1, t2");
+            }
+        }
 
         if fixed_scalar_width(inner, Some(element_width)).is_some() {
             // Scalar element: load from base + offset

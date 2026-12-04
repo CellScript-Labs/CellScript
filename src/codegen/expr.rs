@@ -116,6 +116,20 @@ impl CodeGenerator {
             return Ok(());
         }
 
+        if let (IrType::U64, IrOperand::Const(IrConst::U64(value))) = (&dest.ty, right) {
+            let immediate = match op {
+                BinaryOp::Add if *value <= 2047 => Some(*value as i64),
+                BinaryOp::Sub if *value <= 2048 => Some(-(*value as i64)),
+                _ => None,
+            };
+            if let Some(immediate) = immediate {
+                self.emit_operand_to_register("t0", left);
+                self.emit_add_immediate("t0", "t0", immediate);
+                self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
+                return Ok(());
+            }
+        }
+
         // Both operands are already materialized by the typed IR at this
         // program point. Loading them directly avoids recursively rebuilding
         // expression provenance (which is reserved for prelude checks) and

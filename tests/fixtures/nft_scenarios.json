@@ -1,98 +1,98 @@
 {
   "artifact_identities": {
     "capacity": {
-      "artifact_hash": "0x7705e90d9c17fa72d6a9504dae5ddc4be86173e5f62ff605af1edd4bf10a506c",
-      "lowering_record_hash": "0xef5970fb583ae3503ba8ab59756d4e5b2fc184498b14a4eeec28641e443570dd",
-      "source_map_hash": "0x29441e2decba958b7786c3bde8733039f081d0aca7f58ac60fb76ec8f50c7836",
-      "verified_bundle_id": "0x70c44be8acdf1943d583da8ab1eb6e3ce1b5f04a4c65d1cac191cecf8ace8054"
+      "artifact_hash": "0x166086cfb279a848ad0365e231f1975b5effbd7e0afa71219db539e3ed9e0603",
+      "lowering_record_hash": "0xa0557561e9febae9c6c7f6bd4571bc2b5c22cc18ca4dedf88a56bf495b256df2",
+      "source_map_hash": "0xc61c8ce52d9b77623b339bbcd7f779910ae9497728949761312047ff5a2ba1d2",
+      "verified_bundle_id": "0x5a498ae4bfcd8151867e8afcd9c4f52c20157bf327540b40acb212065ac2f475"
     },
     "policy": {
-      "artifact_hash": "0x843846416b50ddc849b1b9b0446fc8f9aaa72e17838845349cb3eff72f847a04",
-      "lowering_record_hash": "0xd71149bfef19a48b60ed07091446118d2ffcab16ac6f371c7697072c91cf54f5",
-      "source_map_hash": "0x8ace624b4838d0e9133b6ad6c2b0c83975c749602bffda17427785a651193af2",
-      "verified_bundle_id": "0xf9fc58e415a08cf72c78d984694f54c54ec1194f87ad07cfe7db385e842bdb37"
+      "artifact_hash": "0x5bdccaed35a45e3bb6be997a9f410eb186e068e452908f29c766bb8d85e5e484",
+      "lowering_record_hash": "0x76aeb1a131aa22c5f1e1294c1a5b9e705f9c85c80556c9adf692ce277550f2e5",
+      "source_map_hash": "0x27c6b83841fa567056c6009d39deada29ed2fe2f76338ac1c3c464277df457f3",
+      "verified_bundle_id": "0x41c8abaf616221b6e34e10d5a3f1ae0c6c0ae8e567e9fe2cd2234a9894c56909"
     }
   },
   "cases": [
     {
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x60800a52b18afe42cf35603d80b0a2631a0784bbf61dfe154f0f1c0fed47c519",
+      "raw_transaction_hash": "0x71b1e66ec9774afd4c79f969bbd089ff859f3da745aa2c7895b74a5948e738c3",
       "rejection_stage": "ckb-vm",
       "scenario": "burn",
-      "serialized_transaction_hash": "0x26cfe391a64b38f3b41e59027196ed742725ee09f0cf9ed42664ceea58c281e4"
+      "serialized_transaction_hash": "0x417567d9899113f971ce8d3e8da35cf4ab6290dc2f170ee0008c3218b100970f"
     },
     {
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x4c0283875563ea81792c0a0d25c9084218730ac6dd6b86ffdd7b1d8af0d8998a",
+      "raw_transaction_hash": "0x0f8635365b595cb53d57c5c4b6c316a52b409893424280182545620d4909838f",
       "rejection_stage": "ckb-vm",
       "scenario": "capacity_adjustment",
-      "serialized_transaction_hash": "0x331a3a142a7868eff9e244d78666fde2b923d8c37b42f121a0576bde73979632"
+      "serialized_transaction_hash": "0xa3a011a259a85045c41d81ef79ed235b1a059fa7a42940000dc35d8377fc87fd"
     },
     {
       "expected_exit_code": 21,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x312d3b2ee6a556018cbd387a9b6255805c0bf099a92c8fca2150e7f2605a510b",
+      "raw_transaction_hash": "0xf6ce67be82451a7f1b8bf1b429a85eb85f4370909abe36a13baea6499cc81b5e",
       "rejection_stage": "ckb-vm",
       "scenario": "duplicate_identity",
-      "serialized_transaction_hash": "0xfb4bc98e1516326126fdd4be553ef6039115fb7e86f18e7d67c717b59e8f85da"
+      "serialized_transaction_hash": "0xd9eda31ec8e0219b4fe69a4a6861776b0dc283e047ca22e8d4e3ea7d93a14da1"
     },
     {
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x2854d6082872b2d852ddc05e8be431315f155c948105f7c7bb5a5c1ccecd4858",
+      "raw_transaction_hash": "0xa6699a672582ee88254862418d801b40d53c6d782ebf8eeec2982c9cb6332ec5",
       "rejection_stage": "ckb-vm",
       "scenario": "metadata_update",
-      "serialized_transaction_hash": "0x0a6faa32ade9ccbb01ebbbc59aadff6c3d1e93bc47f47febc9e560e3cebd8539"
+      "serialized_transaction_hash": "0x2435bfbfa9c97c55c15fcbe9281b4b19b85713ab6e4efd7e40c98d084718d836"
     },
     {
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x8b9d93c8bc4a4eb538d033200d4b4be26da29f2adbf1fe8f0b133369ae23d144",
+      "raw_transaction_hash": "0x92401af15c33441c2d98600db98b0fe48e4379039600e6f447ea5a541f3ce081",
       "rejection_stage": "ckb-vm",
       "scenario": "mint_unique",
-      "serialized_transaction_hash": "0xef04fdecc30a350d44b391603382889cc8ce25bdf752f162d3b56217b08c8b57"
+      "serialized_transaction_hash": "0x48666da6761631b25b8829ca926c3add33381575e4bb13e242ea30aaa8c47ebe"
     },
     {
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x93184b769158c0c922a60aeec1a16c8aed11efae0d0236243ced9f04f0ab725e",
+      "raw_transaction_hash": "0xde1f943b9102903706853220347080432717c5ccc846b14a974c3f6a0891e43e",
       "rejection_stage": "ckb-vm",
       "scenario": "ownership_transfer",
-      "serialized_transaction_hash": "0x29df311b9765bf8013b7bbaca8576e1b71134cc228fd781bf939530fc94e7f76"
+      "serialized_transaction_hash": "0x9f3a797af3d15152e868c2bce24db72526b49247c4c72fcf3083394a62854a58"
     },
     {
       "expected_exit_code": 3,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x2995b10c169dd1613b4d47887c3c9730e837df1257458ba28f74ae5ad00eb95c",
+      "raw_transaction_hash": "0x4a1e64bfcd6f88c5d4cafebbc75831a0ef17261cf03953742d84a7465a6c0a66",
       "rejection_stage": "ckb-vm",
       "scenario": "stale_state",
-      "serialized_transaction_hash": "0x33557a883dcd3c4cd1b68c0891d717f33c8d0b982b60205ce850d886c301dc19"
+      "serialized_transaction_hash": "0x8fc22333643825e84fdbb60dbebfe0cade8d961330eee9a653a61e89af699892"
     },
     {
       "expected_exit_code": -11,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x2854d6082872b2d852ddc05e8be431315f155c948105f7c7bb5a5c1ccecd4858",
+      "raw_transaction_hash": "0xa6699a672582ee88254862418d801b40d53c6d782ebf8eeec2982c9cb6332ec5",
       "rejection_stage": "ckb-vm",
       "scenario": "unauthorized_update",
-      "serialized_transaction_hash": "0xe113ed7d5ec40ad54eb902fe5166bd1257989538d13dd3799013977164e17297"
+      "serialized_transaction_hash": "0x12c83660e385f3a81ee65e42d500b9d72e84ed0ff7e3169a5d7d1e95edb93b5a"
     },
     {
       "expected_exit_code": 3,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xa825e856b64c8cc2f24d76756be46046751028e238f8ec4169e527bac8bb3619",
+      "raw_transaction_hash": "0xa418095f9852cd6fdc93114b6dad1d0708d289ff10ed81769411cfb140f1eff3",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_lock",
-      "serialized_transaction_hash": "0x9692ec501c9c7f70016f280995e488e1a08b3e79898eda50f710f65cca602c0c"
+      "serialized_transaction_hash": "0x0acc98c2f1558bc67b1d4de49537aeda64b38aacefc5b19737296e4229851af7"
     },
     {
       "expected_exit_code": 47,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xdfd16c24892048890d01fbccb971968e33461cdb6d2687702b43f7caf4ab9f86",
+      "raw_transaction_hash": "0xe84de63a6932e1138818f68a31466b126cb51ad18ec5ac6d9d228a431987b8f4",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_type",
-      "serialized_transaction_hash": "0x9e1f84f06edcb579e729d20ee8e6a71b4da4c863d3e89ee67e3b92cec9cd2ba2"
+      "serialized_transaction_hash": "0x1b5fc102333a7f8e5b0d83fce33e542c57795c1918e0afa1c6936d4a210f3b1a"
     }
   ],
   "schema": "cellscript-nft-scenarios-v1",

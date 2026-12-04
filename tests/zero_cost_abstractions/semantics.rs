@@ -1559,9 +1559,11 @@ fn repeated_scalar_branches_match_handwritten_control_flow() {
 fn repeated_wide_helpers_share_contiguous_witness_array_reads() {
     let masks = [7u128, (1 << 95) | 3, (1 << 117) | 1, (1 << 94) | 5, (1 << 116) | 7, (1 << 93) | 9, 0, 11];
     let bytes = masks.iter().flat_map(|mask| mask.to_le_bytes()).collect::<Vec<_>>();
-    for (name, order, shares_loop) in
-        [("contiguous_wide_masks", [1, 2, 3, 4, 5, 6], true), ("reordered_wide_masks", [1, 3, 2, 4, 6, 5], false)]
-    {
+    for (name, order, shares_loop) in [
+        ("contiguous_wide_masks", [1, 2, 3, 4, 5, 6], true),
+        ("contiguous_wide_masks_to_array_end", [2, 3, 4, 5, 6, 7], true),
+        ("reordered_wide_masks", [1, 3, 2, 4, 6, 5], false),
+    ] {
         let mut inline = String::new();
         let mut abstraction = String::new();
         let mut current = "seed".to_owned();
