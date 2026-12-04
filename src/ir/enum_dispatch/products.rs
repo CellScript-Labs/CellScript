@@ -23,6 +23,7 @@ pub(super) const MAX_DUPLICATED_STEPS: usize = 128;
 struct CallSignature {
     params: Vec<IrType>,
     result: IrType,
+    replayable: bool,
 }
 
 pub(super) struct Calls {
@@ -41,7 +42,7 @@ impl Calls {
                 let result = function.return_type.as_ref().unwrap_or(&IrType::Unit);
                 if !calls.owned_value(result)
                     || function.params.iter().any(|param| {
-                        !calls.argument(&param.ty)
+                        (!calls.argument(&param.ty) && !matches!(param.ty, IrType::Ref(_)))
                             || param.source != ParamSource::Default
                             || param.is_ref
                             || param.is_read_ref
@@ -50,8 +51,9 @@ impl Calls {
                 {
                     return None;
                 }
+                let replayable = function.params.iter().all(|param| calls.argument(&param.ty));
                 let params = function.params.iter().map(|param| param.ty.clone()).collect();
-                Some((function.name.clone(), CallSignature { params, result: result.clone() }))
+                Some((function.name.clone(), CallSignature { params, result: result.clone(), replayable }))
             })
             .collect();
         calls
@@ -68,23 +70,40 @@ impl Calls {
         self.owned_value(ty) || matches!(ty, IrType::Ref(inner) if self.owned_value(inner))
     }
 
-    pub(super) fn admits(&self, instruction: &IrInstruction) -> bool {
-        let IrInstruction::Call { dest, func: IrCallTarget::Function(target), args } = instruction else { return false };
-        self.signatures.get(target).is_some_and(|signature| {
+    fn matching_signature(&self, instruction: &IrInstruction) -> Option<&CallSignature> {
+        let IrInstruction::Call { dest, func: IrCallTarget::Function(target), args } = instruction else { return None };
+        self.signatures.get(target).filter(|signature| {
             signature.params.len() == args.len()
                 && signature.params.iter().zip(args).all(|(ty, value)| *ty == value.ty())
                 && dest.as_ref().is_none_or(|dest| dest.ty == signature.result)
         })
     }
 
+    fn can_replay(&self, instruction: &IrInstruction) -> bool {
+        self.matching_signature(instruction).is_some_and(|signature| signature.replayable)
+    }
+
+    pub(super) fn can_retain(&self, instruction: &IrInstruction) -> bool {
+        // Shared views can keep the original call and its argument locations.
+        // Replaying a path requires the stronger fixed value contract.
+        self.matching_signature(instruction).is_some()
+    }
+
+    pub(super) fn shared_alias_destination(instruction: &IrInstruction) -> Option<&IrVar> {
+        match instruction {
+            IrInstruction::Move { dest, src: IrOperand::Var(source) } if matches!(dest.ty, IrType::Ref(_)) && dest.ty == source.ty => {
+                Some(dest)
+            }
+            IrInstruction::Unary { dest, op: UnaryOp::Ref, operand: IrOperand::Var(owner) } if matches!(&dest.ty, IrType::Ref(inner) if **inner == owner.ty) => {
+                Some(dest)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn fixed_value_destination<'a>(&self, instruction: &'a IrInstruction) -> Option<&'a IrVar> {
         match instruction {
             IrInstruction::Move { dest, src } if self.argument(&dest.ty) && dest.ty == src.ty() => Some(dest),
-            IrInstruction::Unary { dest, op: UnaryOp::Ref, operand: IrOperand::Var(owner) }
-                if self.owned_value(&owner.ty) && matches!(&dest.ty, IrType::Ref(ty) if **ty == owner.ty) =>
-            {
-                Some(dest)
-            }
             IrInstruction::Unary { dest, op: UnaryOp::Deref, operand: IrOperand::Var(reference) }
                 if self.owned_value(&dest.ty) && matches!(&reference.ty, IrType::Ref(ty) if **ty == dest.ty) =>
             {
@@ -99,7 +118,7 @@ impl Calls {
             {
                 Some(dest)
             }
-            _ => None,
+            _ => Self::shared_alias_destination(instruction).filter(|dest| self.argument(&dest.ty)),
         }
     }
 
@@ -130,7 +149,7 @@ impl Calls {
     pub(super) fn wide_destination<'a>(&self, instruction: &'a IrInstruction) -> Option<&'a IrVar> {
         let IrInstruction::Call { dest: Some(dest), .. } = instruction else { return None };
         // Ordinary u128 calls receive both limbs into caller-owned storage.
-        (dest.ty == IrType::U128 && self.admits(instruction)).then_some(dest)
+        (dest.ty == IrType::U128 && self.can_retain(instruction)).then_some(dest)
     }
 }
 
@@ -577,7 +596,7 @@ fn local_writes<'a>(
             | IrInstruction::EnumPayload { .. } => {
                 visit_instruction_types(instruction, |ty| calls.owned_value(ty).then_some(()).ok_or(())).ok()?;
             }
-            IrInstruction::Call { .. } if calls.admits(instruction) => {}
+            IrInstruction::Call { .. } if calls.can_replay(instruction) => {}
             IrInstruction::AllocatedValue(op) if op.operation == AllocatedOperation::New || calls.admits_allocated_operation(op) => {}
             _ => return None,
         }

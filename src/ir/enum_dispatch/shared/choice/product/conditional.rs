@@ -106,7 +106,7 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         let value = value.map_leaves(
             &mut |field| match field {
                 Field::AtConstructor(operand, block) => {
-                    let operand = if let Some(slot) = evaluation.payload(operand, &executed)? {
+                    let operand = if let Some(slot) = evaluation.payload(*block, operand, &executed)? {
                         IrOperand::Var(slot.clone())
                     } else {
                         captures.capture(*block, operand, &mut evaluation, &mut producer.instructions, ids)?
@@ -248,10 +248,9 @@ impl<'a> Trace<'a, '_> {
         let mut leaves = Vec::new();
         let mut has_inputs = false;
         for path in paths {
-            let mut evaluated = Vec::new();
+            let evaluated = vec![path.exit];
             if !path.prefix.is_empty() {
                 self.initializers.insert(path.exit, path.prefix);
-                evaluated.push(path.exit);
             }
             let mut entry = path.exit;
             let mut fields = Vec::new();

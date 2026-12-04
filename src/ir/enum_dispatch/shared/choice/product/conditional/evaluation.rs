@@ -2,8 +2,14 @@
 
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptureSource {
+    Definition(usize),
+    ConstructorRead(usize),
+}
+
 struct Capture {
-    definitions: Vec<(BlockId, usize)>,
+    definitions: Vec<(BlockId, CaptureSource)>,
     fallback: IrOperand,
     slot: IrVar,
 }
@@ -42,10 +48,11 @@ impl Evaluation {
             for instruction in block {
                 match instruction {
                     IrInstruction::Call { dest, .. }
-                        if dest.as_ref().is_none_or(|dest| !scalar(&dest.ty)) && analysis.calls.admits(instruction) =>
+                        if dest.as_ref().is_none_or(|dest| !scalar(&dest.ty)) && analysis.calls.can_retain(instruction) =>
                     {
                         continue;
                     }
+                    instruction if Calls::shared_alias_destination(instruction).is_some() => continue,
                     instruction if analysis.calls.fixed_value_destination(instruction).is_some_and(|dest| !scalar(&dest.ty)) => {
                         continue;
                     }
@@ -121,21 +128,31 @@ impl Evaluation {
         }
         let mut payloads = HashSet::new();
         let mut bypass_inputs = Vec::new();
+        let mut constructor_reads = Vec::new();
+        let mut seen_reads = HashSet::new();
         for alternative in alternatives {
             let mut inputs = Vec::new();
             alternative.value.map_leaves(
                 &mut |field| {
-                    if let Field::AtConstructor(operand @ IrOperand::Var(source), _) = field
-                        && !self.modified.contains(&source.id)
-                    {
-                        payloads.insert(source.id);
-                        if !entry.sites.address_taken.contains(&source.id)
-                            && written_in(entry.sites, source, |id| entry.region.contains(&id))
+                    if let Field::AtConstructor(operand @ IrOperand::Var(source), block) = field {
+                        if !self.modified.contains(&source.id) {
+                            payloads.insert(source.id);
+                            if !entry.sites.address_taken.contains(&source.id)
+                                && written_in(entry.sites, source, |id| entry.region.contains(&id))
+                                && entry.analysis.scalar_payload(operand)
+                                && entry.available(operand)
+                                && !inputs.contains(operand)
+                            {
+                                inputs.push(operand.clone());
+                            }
+                        }
+                        if *block != entry.entry.id
+                            && !entry.analysis.claim_checks.contains(block)
+                            && seen_reads.insert((*block, source.id))
                             && entry.analysis.scalar_payload(operand)
-                            && entry.available(operand)
-                            && !inputs.contains(operand)
+                            && !entry.available(operand)
                         {
-                            inputs.push(operand.clone());
+                            constructor_reads.push((*block, source.clone()));
                         }
                     }
                     Some(field.clone())
@@ -184,7 +201,15 @@ impl Evaluation {
                 let fallback = candidate
                     .or_else(|| bypass_fallback(block, &source.ty, alternatives, &bypass_inputs))
                     .or_else(|| zero(&source.ty).map(IrOperand::Const))?;
-                let slot = reserve(&mut self.captures, block, source, fallback, alternatives, prefix, ids)?;
+                let slot = reserve(
+                    &mut self.captures,
+                    (block, CaptureSource::Definition(source.id)),
+                    &source.ty,
+                    fallback,
+                    alternatives,
+                    prefix,
+                    ids,
+                )?;
                 transport.push(IrInstruction::Move { dest: slot, src: IrOperand::Var(source.clone()) });
             }
             for move_result in transport {
@@ -194,13 +219,31 @@ impl Evaluation {
                 }
             }
         }
+        for (block, source) in constructor_reads {
+            if self
+                .captures
+                .iter()
+                .any(|capture| capture.definitions.iter().any(|&(_, captured)| captured == CaptureSource::Definition(source.id)))
+            {
+                continue;
+            }
+            // A value produced on several paths can share the bypass slot
+            // when captured where the constructor originally reads it.
+            let Some(fallback) = bypass_fallback(block, &source.ty, alternatives, &bypass_inputs) else { continue };
+            let site = (block, CaptureSource::ConstructorRead(source.id));
+            let slot = reserve(&mut self.captures, site, &source.ty, fallback, alternatives, prefix, ids)?;
+            self.blocks.entry(block).or_default().push(IrInstruction::Move { dest: slot, src: IrOperand::Var(source) });
+        }
         Some(())
     }
 
-    pub(super) fn payload(&self, operand: &IrOperand, evaluated: &[BlockId]) -> Option<Option<&IrVar>> {
+    pub(super) fn payload(&self, block: BlockId, operand: &IrOperand, evaluated: &[BlockId]) -> Option<Option<&IrVar>> {
         if let IrOperand::Var(source) = operand {
             for capture in &self.captures {
-                if let Some(&(definition, _)) = capture.definitions.iter().find(|&&(_, id)| id == source.id) {
+                if let Some(&(definition, _)) = capture.definitions.iter().find(|&&(id, read)| match read {
+                    CaptureSource::Definition(local) => source.id == local,
+                    CaptureSource::ConstructorRead(local) => id == block && source.id == local,
+                }) {
                     return evaluated.contains(&definition).then_some(Some(&capture.slot));
                 }
             }
@@ -353,8 +396,8 @@ fn reachable(
 
 fn reserve(
     captures: &mut Vec<Capture>,
-    block: BlockId,
-    source: &IrVar,
+    definition: (BlockId, CaptureSource),
+    ty: &IrType,
     fallback: IrOperand,
     alternatives: &[Alternative<'_>],
     prefix: &mut Vec<IrInstruction>,
@@ -364,16 +407,16 @@ fn reserve(
     // together keep distinct slots, even when they start with the same value.
     if let Some(capture) = captures.iter_mut().find(|capture| {
         capture.fallback == fallback
-            && capture.slot.ty == source.ty
-            && !alternatives.iter().any(|case| case.evaluation.contains(&block) && capture.was_written(&case.evaluation))
+            && capture.slot.ty == *ty
+            && !alternatives.iter().any(|case| case.evaluation.contains(&definition.0) && capture.was_written(&case.evaluation))
     }) {
-        capture.definitions.push((block, source.id));
+        capture.definitions.push(definition);
         return Some(capture.slot.clone());
     }
 
-    let slot = IrVar { id: ids.local()?, name: "enum_capture".to_owned(), ty: source.ty.clone() };
+    let slot = IrVar { id: ids.local()?, name: "enum_capture".to_owned(), ty: ty.clone() };
     prefix.push(IrInstruction::Move { dest: slot.clone(), src: fallback.clone() });
-    captures.push(Capture { definitions: vec![(block, source.id)], fallback, slot: slot.clone() });
+    captures.push(Capture { definitions: vec![definition], fallback, slot: slot.clone() });
     Some(slot)
 }
 
@@ -385,7 +428,7 @@ impl Capture {
 
 fn scalar_result<'a>(instruction: &'a IrInstruction, calls: &Calls) -> Option<(&'a IrVar, Option<&'a IrOperand>)> {
     match instruction {
-        IrInstruction::Call { dest: Some(dest), .. } if scalar(&dest.ty) && calls.admits(instruction) => Some((dest, None)),
+        IrInstruction::Call { dest: Some(dest), .. } if scalar(&dest.ty) && calls.can_retain(instruction) => Some((dest, None)),
         IrInstruction::AllocatedValue(op) => op.dest.as_ref().filter(|dest| scalar(&dest.ty)).map(|dest| (dest, None)),
         IrInstruction::LoadConst { dest, .. } => Some((dest, None)),
         IrInstruction::Binary { dest, left, .. } => Some((dest, Some(left))),

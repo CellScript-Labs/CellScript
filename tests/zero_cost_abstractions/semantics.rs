@@ -3625,6 +3625,154 @@ fn constructor_dispatch_keeps_ordinary_calls_in_converging_initializers() {
 }
 
 #[test]
+fn constructor_dispatch_retains_borrowed_collection_arguments() {
+    let bounds = CellScriptRuntimeError::CollectionBoundsInvalid as i64;
+    for (name, enter, leave, left, right, calculation) in [
+        (
+            "converging_lexical_collection_calls",
+            "borrow left as left_view { borrow right as right_view {",
+            "} }",
+            "left_view",
+            "right_view",
+            "result + ((work.values[0] as u128) ^ 1)",
+        ),
+        (
+            "converging_implicit_collection_calls",
+            "",
+            "",
+            "&left",
+            "&right",
+            "borrow work as forwarded { return result + ((forwarded.values[0] as u128) ^ 1); }",
+        ),
+    ] {
+        let read_owner = if enter.is_empty() { "left" } else { "left_view" };
+        let initializer = format!(
+            "if index == 5 {{ return; }}
+             let mut left = Work::new();
+             left.values.push(1);
+             left.values.push(2);
+             let mut right = Work::new();
+             right.values.push(4);
+             let mut saved = 0 as u128;
+             {enter}
+             let mut cursor = 0 as u64;
+             while cursor < index {{
+                 let selected = if use_offset {{ prepare({left}, value, divisor, cursor) }} else {{ prepare({right}, value, divisor, 0) }};
+                 saved = selected + ({read_owner}.values[cursor] as u128);
+                 cursor = cursor + 1;
+             }}
+             {leave}
+             left.values.set(0, 7);
+             require left.values[0] == 7;
+             right.drop();
+             left.drop();
+             saved"
+        );
+        let case = Case {
+            name,
+            declarations: &format!(
+                "collections Work {{ limits {{ bytes: 512, allocations: 4 }}, values: Vec<u64> {{ items: 2 }}, }}
+                 private enum Mode {{ Add(u128), Xor(u128), }}
+                 private enum Offset {{ Use(u128), Keep(u128), }}
+                 private enum Plan {{ Pair(Mode, Offset), Bypass(u128), }}
+                 private fn prepare(work: &Work, value: u128, divisor: u128, rounds: u64) -> u128 {{
+                     let mut result = value / divisor;
+                     let mut i = 0 as u64;
+                     while i < rounds {{
+                         if (i & 1) == 0 {{ result = result + 1; }} else {{ result = result ^ 1; }}
+                         if (i & 2) == 0 {{ result = result ^ 3; }} else {{ result = result + 1; }}
+                         i = i + 1;
+                     }}
+                     {calculation}
+                 }}"
+            ),
+            parameters: "witness enabled: bool, witness add: bool, witness use_offset: bool, witness value: u128,
+                         witness first_expected: u128, witness delta: u128, witness final_base: u128, witness divisor: u128, witness index: u64",
+            helper: "",
+            inline: &format!(
+                "let mut base = value;
+                 let saved = if enabled && add {{ {initializer} }} else {{ base }};
+                 let first = if enabled && use_offset {{ if add {{ saved + 3 }} else {{ saved ^ 3 }} }} else {{ saved }};
+                 base = value + 3;
+                 let second = if enabled && use_offset {{ if add {{ saved ^ 3 }} else {{ saved + 3 }} }} else {{ saved }};
+                 require first == first_expected;
+                 require (first ^ second) == delta;
+                 require base == final_base;"
+            ),
+            abstraction: &format!(
+                "let mut base = value;
+                 let plan = if enabled {{ Plan::Pair(
+                     if add {{ Mode::Add({{ {initializer} }}) }} else {{ Mode::Xor(base) }},
+                     if use_offset {{ Offset::Use(3) }} else {{ Offset::Keep(3) }},
+                 ) }} else {{ Plan::Bypass(base) }};
+                 let first = match plan {{
+                     Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                     Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                     Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                     Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                     Plan::Bypass(x) => x,
+                 }};
+                 base = value + 3;
+                 let second = match plan {{
+                     Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                     Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                     Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                     Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                     Plan::Bypass(x) => x,
+                 }};
+                 require first == first_expected;
+                 require (first ^ second) == delta;
+                 require base == final_base;"
+            ),
+            inputs: [
+                (false, true, true, 0, 4, 42, 0, 0),
+                (true, false, true, 0, 4, 41, 4, 0),
+                (true, true, true, 0, 0, 3, 0, 0),
+                (true, true, true, 2, 1, 25, 12, 0),
+                (true, true, true, 2, 2, 26, 14, 0),
+                (true, true, false, 2, 1, 27, 0, 0),
+                (true, true, false, 2, 2, 28, 0, 0),
+                (true, true, true, 0, 5, 99, 99, 0),
+                (true, true, true, 0, 4, 0, 0, DIVISION),
+                (true, true, false, 2, 4, 0, 0, bounds),
+                (true, true, false, 2, 2, 23, 0, ASSERTION),
+            ]
+            .into_iter()
+            .map(|(enabled, add, use_offset, divisor, index, first, delta, exit_code)| Input {
+                arguments: vec![
+                    Arg::Bool(enabled), Arg::Bool(add), Arg::Bool(use_offset), Arg::U128(42), Arg::U128(first),
+                    Arg::U128(delta), Arg::U128(45), Arg::U128(divisor), Arg::U64(index),
+                ],
+                exit_code,
+            })
+            .collect(),
+        };
+        let original = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+        let fused = compile_case(&case, true, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&original), 6, "{name}");
+        assert_eq!(enum_constructor_count(&fused), 0, "{name}");
+        assert_calls(&original, "prepare", 2);
+        assert_calls(&fused, "prepare", 2);
+        let [before, after] = [&original, &fused].map(|artifact| &artifact.verified_lowering_record.as_ref().unwrap().typed_semantics);
+        for entry in &before.entries {
+            let fused_entry = after.entries.iter().find(|other| other.name == entry.name).unwrap();
+            assert_eq!(entry.borrows, fused_entry.borrows, "{name} {}", entry.name);
+        }
+        let before = observe(&original, &case.inputs, "materialized collection view calls");
+        let after = observe(&fused, &case.inputs, name);
+        let direct = measure(&case, false, CompilerDiagnostics::default());
+        assert_eq!(before.exit_codes, after.exit_codes);
+        assert_eq!(after.exit_codes, direct.exit_codes);
+        println!(
+            "{name} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+            after.text_bytes, after.success_cycles, direct.text_bytes, direct.success_cycles
+        );
+        assert!(after.text_bytes <= direct.text_bytes, "{name}");
+        assert!(after.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, explicit)| actual <= explicit), "{name}");
+    }
+}
+
+#[test]
 fn constructor_dispatch_preserves_early_returns_and_their_effects() {
     use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
 

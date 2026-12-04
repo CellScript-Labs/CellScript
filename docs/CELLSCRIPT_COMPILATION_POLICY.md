@@ -117,10 +117,14 @@ keeping the same entry. Match replay uses the selected constructor and
 captured scalar result. Branches can make ordinary calls before they converge.
 Calls keep their original evaluation and result destinations, including calls
 with fixed-record arguments by value or by shared reference and calls that
-return a fixed record. A scalar slot can reuse a bypass payload as its default
-when the input stays stable through preparation and every use of it skips
-the slot's computed definition. This can eliminate a separate snapshot of an
-input that changes between the matches.
+return a fixed record. An ordinary shared-reference argument can also carry
+a collection view through these calls. Its alias and the caller's arena stay
+in the original evaluation graph. A scalar slot can reuse a bypass payload
+as its default when the input stays stable through preparation and every use
+of it skips the slot's computed definition. When several paths or iterations
+produce the payload, fusion can capture the value at the constructor read
+and use the same slot for the bypass. This can eliminate a separate snapshot
+of an input that changes between the matches.
 A later choice may keep an ordinary call that takes fixed
 values by value or through shared
 references. The call still runs once on the selected path, and a wide return
@@ -491,6 +495,14 @@ version. The `.text` section is 11,184 bytes, down from 21,028, compared with
 compared with 6,576 for the materialized version and 3,728 for the hand-written
 version. Regression inputs check both branch calls, wide result bits, the
 early return, and division failure before collection bounds failure.
+
+The calls can also take a collection view while the loan is active. The
+one-iteration path then takes 21,749 CKB-VM Script group cycles, down from
+31,249, compared with 21,815 for the hand-written version. All six enum
+constructors disappear. The executable section is 12,532 bytes, compared
+with 22,408 and 12,612 bytes. Regressions distinguish two arenas used on
+different paths, pass both lexical and temporary shared references, and
+check writes and drops after the borrow ends.
 
 With two independent nested choices at each site, the optimized enum match
 takes 24,180 cycles and uses 41,260 `.text` bytes. The corresponding scalar
