@@ -27,6 +27,8 @@ mod cell_patterns;
 mod checks;
 mod collection_calls;
 mod condition_fusion;
+mod enum_dispatch;
+pub(crate) use enum_dispatch::fuse_constructor_dispatch;
 mod control_flow;
 mod data_declarations;
 mod entries;

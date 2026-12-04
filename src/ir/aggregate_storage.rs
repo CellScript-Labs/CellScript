@@ -371,7 +371,7 @@ fn dead_storage(body: &IrBody, definitions: &StorageDefinitions, reads: &mut Has
 
 // The wide-value ABI maps source locals to distinct slots. Compact the IR
 // after removing storage, while preserving parameter identities and order.
-fn compact_scalar_locals(body: &mut IrBody, params: &[IrParam]) {
+pub(super) fn compact_scalar_locals(body: &mut IrBody, params: &[IrParam]) {
     let Some(live) = scalar_locals(body, params) else { return };
     let mapping = live.into_iter().enumerate().map(|(new, old)| (old, new)).collect::<HashMap<_, _>>();
     let renumber = |var: &mut IrVar| var.id = mapping[&var.id];

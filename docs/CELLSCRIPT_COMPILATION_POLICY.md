@@ -51,6 +51,13 @@ reads. Proven copies of immutable fields can forward to scalar arithmetic, and
 the remaining scalar locals can use consecutive slots. In scalar-only artifacts,
 unused descriptors for these records are omitted from the ELF. Their source
 declarations remain in compiler metadata.
+Branch fusion can also route each local enum constructor directly into the
+corresponding `match` arm. This applies when every incoming edge constructs
+the enum, each selected arm has one producer, and the dispatch reads only the
+tag and flat scalar payload bindings. Scalar payload operands can be reused
+within the arm. A payload used after a write to its source keeps a snapshot.
+Initializer evaluation remains on its original path, including checked
+arithmetic that can fail before the match.
 A helper without a declared result can replay its checks and observations
 directly into the caller. When the compiler retains the call, it preserves
 the ordinary ABI with no destination local. Discarding the result of a
@@ -160,7 +167,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v275 with
+incoming status check. The native artifact cache uses generation v276 with
 this lowering.
 
 ### CKB-VM measurements
@@ -300,6 +307,13 @@ Adding an unused fixed byte array, nested record, or fixed payload enum to
 the record in the 24-site XOR and checked increment case produces the same
 ELF as the hand-written scalar version. Before removing the enum storage,
 the shared helper took 53,688 cycles and used 17,672 `.text` bytes.
+
+In a separate 24-site case, each runtime branch constructs an enum and a
+following match dispatches to checked addition or XOR and increment. Fusing
+the constructor with the match takes 16,810 cycles and uses 15,188 `.text`
+bytes. Explicit scalar branches take 16,818 cycles and use 15,220 `.text`
+bytes with the same input. The original enum lowering took 56,929 cycles and
+used 46,112 `.text` bytes.
 
 The 161 forwarding helpers produce a byte-identical ELF to the explicit
 subtraction. The 24-site case erases both forwarding functions and lowers

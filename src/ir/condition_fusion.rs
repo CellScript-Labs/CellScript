@@ -8,18 +8,7 @@ pub(crate) fn fuse_condition_branches(module: &mut IrModule) {
     for item in &mut module.items {
         let (body, protected) = match item {
             IrItem::Action(action) => {
-                let anchors = action
-                    .source_dispositions
-                    .iter()
-                    .filter_map(|disposition| disposition.execution.as_ref())
-                    .flat_map(|execution| [execution.entry_block, execution.operation_block, execution.success_block])
-                    .chain(
-                        action
-                            .successor_relations
-                            .iter()
-                            .flat_map(|relation| [relation.consume_block, relation.create_block, relation.success_block]),
-                    )
-                    .collect();
+                let anchors = lifecycle_anchors(action).collect();
                 (&mut action.body, anchors)
             }
             IrItem::Function(function) => (&mut function.body, HashSet::new()),
@@ -34,6 +23,20 @@ pub(crate) fn fuse_condition_branches(module: &mut IrModule) {
             }
         }
     }
+}
+
+pub(super) fn lifecycle_anchors(action: &super::IrAction) -> impl Iterator<Item = BlockId> + '_ {
+    action
+        .source_dispositions
+        .iter()
+        .filter_map(|disposition| disposition.execution.as_ref())
+        .flat_map(|execution| [execution.entry_block, execution.operation_block, execution.success_block])
+        .chain(
+            action
+                .successor_relations
+                .iter()
+                .flat_map(|relation| [relation.consume_block, relation.create_block, relation.success_block]),
+        )
 }
 
 struct Rewrite {
@@ -158,7 +161,7 @@ fn evaluation_region(blocks: &HashMap<BlockId, &IrBlock>, value: IrMaterializedB
     exits.iter().all(|exit| region.contains(exit)).then_some(region)
 }
 
-fn targets(term: &IrTerminator) -> [Option<BlockId>; 2] {
+pub(super) fn targets(term: &IrTerminator) -> [Option<BlockId>; 2] {
     match term {
         IrTerminator::Jump(target) => [Some(*target), None],
         IrTerminator::Branch { then_block, else_block, .. } => [Some(*then_block), Some(*else_block)],

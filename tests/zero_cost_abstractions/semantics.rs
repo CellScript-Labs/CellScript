@@ -1755,6 +1755,181 @@ fn shared_record_match_keeps_enum_tags_and_payloads() {
 }
 
 #[test]
+fn constructor_dispatch_matches_handwritten_wide_branches() {
+    const SITES: usize = 24;
+    let mut parameters = "witness value: u128, witness expected: u128".to_owned();
+    let mut branching = String::new();
+    let mut tagged = String::new();
+    let mut previous = String::from("value");
+    for index in 1..=SITES {
+        let mask = format!("mask{index}");
+        let result = format!("n{index}");
+        write!(parameters, ", witness {mask}: u128").unwrap();
+        writeln!(branching, "let {result} = if ({mask} & 1) == 0 {{ {previous} + {mask} }} else {{ ({previous} ^ {mask}) + 1 }};")
+            .unwrap();
+        writeln!(
+            tagged,
+            "let plan{index} = if ({mask} & 1) == 0 {{ Plan::Add({previous}) }} else {{ Plan::Xor({previous}) }};
+             let {result} = match plan{index} {{ Plan::Add(amount) => amount + {mask}, Plan::Xor(amount) => (amount ^ {mask}) + 1, }};"
+        )
+        .unwrap();
+        previous = result;
+    }
+    for body in [&mut branching, &mut tagged] {
+        writeln!(body, "require {previous} == expected;").unwrap();
+    }
+    let inputs = [(1 << 115, 1, false), (0, 0, false), (9, 2, true), (u128::MAX, 4, false)]
+        .into_iter()
+        .map(|(value, salt, wrong)| {
+            let masks = (0..SITES).map(|index| (1u128 << (75 + index)) | ((index + salt) % 2) as u128).collect::<Vec<_>>();
+            let result =
+                masks.iter().try_fold(
+                    value,
+                    |value, &mask| {
+                        if mask % 2 == 0 {
+                            value.checked_add(mask)
+                        } else {
+                            (value ^ mask).checked_add(1)
+                        }
+                    },
+                );
+            let (expected, exit_code) = match result {
+                Some(expected) if wrong => (expected ^ 1, ASSERTION),
+                Some(expected) => (expected, 0),
+                None => (0, OVERFLOW),
+            };
+            Input { arguments: [value, expected].into_iter().chain(masks).map(Arg::U128).collect(), exit_code }
+        })
+        .collect();
+    let case = Case {
+        name: "constructor_dispatch",
+        declarations: "private enum Plan { Add(u128), Xor(u128), }",
+        parameters: &parameters,
+        helper: "",
+        inline: &branching,
+        abstraction: &tagged,
+        inputs,
+    };
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&fused), 0);
+    assert_eq!(enum_constructor_count(&ordinary), 2 * SITES);
+    let optimized = observe(&fused, &case.inputs, "fused constructor dispatch");
+    let ordinary = observe(&ordinary, &case.inputs, "constructor dispatch with materialization");
+    assert_eq!(optimized.exit_codes, direct.exit_codes);
+    assert_eq!(ordinary.exit_codes, direct.exit_codes);
+    assert!(optimized.text_bytes <= direct.text_bytes);
+    assert!(optimized.success_cycles.iter().zip(&direct.success_cycles).all(|(fused, direct)| fused <= direct));
+}
+
+#[test]
+fn constructor_dispatch_keeps_initializer_failures_and_payload_patterns() {
+    let simple_body = "let plan = if divide { Plan::Divide(value / divisor) } else { Plan::Keep(value) };
+                       let result = match plan { Plan::Divide(amount) => amount, Plan::Keep(amount) => amount, };
+                       require result == expected;";
+    let case = Case {
+        name: "constructor_dispatch_initializer",
+        declarations: "private enum Plan { Divide(u128), Keep(u128), }",
+        parameters: "witness divide: bool, witness value: u128, witness divisor: u128, witness expected: u128",
+        helper: "",
+        inline: "let result = if divide { value / divisor } else { value }; require result == expected;",
+        abstraction: simple_body,
+        inputs: [(true, 0, 2, 0, 0), (true, 20, 2, 10, 0), (false, 20, 0, 20, 0), (true, 20, 0, 0, DIVISION)]
+            .into_iter()
+            .map(|(divide, value, divisor, expected, exit_code)| Input {
+                arguments: vec![Arg::Bool(divide), Arg::U128(value), Arg::U128(divisor), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let baseline = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(observe(&fused, &case.inputs, "constructor initializer").exit_codes, baseline.exit_codes);
+
+    let nested = Case {
+        name: "constructor_dispatch_nested_pattern",
+        declarations: "private enum Amount { Empty, Fixed(u128), }
+                       private enum Plan { Quote(Amount), Keep(u128), }",
+        parameters: "witness quote: bool, witness present: bool, witness value: u128, witness expected: u128",
+        helper: "",
+        inline: "let result = if quote { if present { value + 1 } else { 0 as u128 } } else { value };
+                 require result == expected;",
+        abstraction: "let plan = if quote {
+                           Plan::Quote(if present { Amount::Fixed(value) } else { Amount::Empty })
+                       } else { Plan::Keep(value) };
+                       let result = match plan {
+                           Plan::Quote(Amount::Fixed(amount)) => amount + 1,
+                           Plan::Quote(Amount::Empty) => 0 as u128,
+                           Plan::Keep(amount) => amount,
+                       };
+                       require result == expected;",
+        inputs: [(true, true, 18, 19, 0), (true, false, 18, 0, 0), (false, false, 18, 18, 0), (true, true, u128::MAX, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(quote, present, value, expected, exit_code)| Input {
+                arguments: vec![Arg::Bool(quote), Arg::Bool(present), Arg::U128(value), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let compiled = compile_case(&nested, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&compiled), 4);
+    let direct = measure(&nested, false, CompilerDiagnostics::default());
+    assert_eq!(observe(&compiled, &nested.inputs, "constructor match with a nested payload pattern").exit_codes, direct.exit_codes);
+}
+
+fn enum_constructor_count(compiled: &CompileResult) -> usize {
+    compiled
+        .verified_lowering_record
+        .as_ref()
+        .unwrap()
+        .typed_semantics
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.blocks)
+        .flat_map(|block| &block.operations)
+        .filter(|operation| operation.opcode == "enum-construct")
+        .count()
+}
+
+#[test]
+fn constructor_dispatch_preserves_payload_snapshot_when_an_arm_writes_the_source() {
+    let case = Case {
+        name: "constructor_dispatch_snapshot",
+        declarations: "private enum Update { Replace(u128), Increment(u128), }",
+        parameters: "witness replace: bool, witness value: u128, witness next: u128, witness expected: u128",
+        helper: "",
+        inline: "let mut current = value; let snapshot = current;
+                 if replace { current = next; } else { current = next + 1; }
+                 require snapshot == value; require current == expected;",
+        abstraction: "let mut current = value;
+                      let update = if replace { Update::Replace(current) } else { Update::Increment(current) };
+                      let snapshot = match update {
+                          Update::Replace(before) => { current = next; before },
+                          Update::Increment(before) => { current = next + 1; before },
+                      };
+                      require snapshot == value; require current == expected;",
+        inputs: [
+            (true, 1 << 99, 19, 19, 0),
+            (false, 1 << 105, 19, 20, 0),
+            (false, 42, u128::MAX, 0, OVERFLOW),
+            (true, 4, 13, 12, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(replace, value, next, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(replace), Arg::U128(value), Arg::U128(next), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(observe(&fused, &case.inputs, "fused constructor snapshot").exit_codes, direct.exit_codes);
+}
+
+#[test]
 fn shared_record_index_keeps_bounds_checks() {
     let case = Case {
         name: "shared_record_index",
