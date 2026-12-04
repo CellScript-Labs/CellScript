@@ -29,10 +29,12 @@ action verify() {
             source_map: compiled.source_artifact_map.unwrap(),
         };
         changed.check().unwrap();
-        let constructor = changed.record.typed_semantics.entries.iter_mut().find(|entry| entry.name == "build").unwrap();
-        let operation = constructor
-            .blocks
+        let operation = changed
+            .record
+            .typed_semantics
+            .entries
             .iter_mut()
+            .flat_map(|entry| &mut entry.blocks)
             .flat_map(|block| &mut block.operations)
             .find(|operation| operation.opcode == "tuple" && operation.operands.len() == 3)
             .unwrap();

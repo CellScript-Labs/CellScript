@@ -572,6 +572,40 @@ fn inlined_wrappers_preserve_fixed_record_results_of_retained_calls() {
 }
 
 #[test]
+fn inlined_wrappers_preserve_wide_tuple_results_of_retained_calls() {
+    let result = "(u128, u128, u64, u64, u64, u64, u64, u64, u64)";
+    let checks = "let other = settle(100, 2, count);
+                  require settlement.1 == expected;
+                  require settlement.0 + settlement.1 == available;
+                  require settlement.8 == 9;
+                  require other.0 + other.1 == 100;";
+    let case = Case {
+        name: "retained_tuple_result",
+        declarations: &format!(
+            "private fn settle(available: u128, fee: u128, count: u64) -> {result} {{
+                 let mut index: u64 = 0;
+                 let mut debit: u128 = 0;
+                 while index < count {{ debit = debit + fee; index = index + 1; }}
+                 (debit, available - debit, 3, 4, 5, 6, 7, 8, 9)
+             }}"
+        ),
+        parameters: "witness available: u128, witness fee: u128, witness count: u64, witness expected: u128",
+        helper: &format!("private fn quote(available: u128, fee: u128, count: u64) -> {result} {{ settle(available, fee, count) }}"),
+        inline: &format!("let settlement = settle(available, fee, count); {checks}"),
+        abstraction: &format!("let settlement = quote(available, fee, count); {checks}"),
+        inputs: [(100, 8, 3, 76, 0), (u128::MAX, 1 << 80, 0, u128::MAX, 0), (100, 8, 3, 75, ASSERTION), (3, 2, 2, 0, OVERFLOW)]
+            .into_iter()
+            .map(|(available, fee, count, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(available), Arg::U128(fee), Arg::U64(count), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    check_pair(&case, "quote", 0, 1, true);
+    assert_calls(&compile_case(&case, true, CompilerDiagnostics::default()), "settle", 2);
+}
+
+#[test]
 fn single_use_helpers_match_handwritten_large_bodies() {
     const TERMS: u128 = 144;
     let statements = (1..=TERMS).map(|index| format!("let sum_{index} = sum_{} + amount;\n", index - 1)).collect::<String>();

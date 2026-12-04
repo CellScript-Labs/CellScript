@@ -1,4 +1,4 @@
-//! Independent validation of the caller-owned fixed struct and bounded byte-value result ABI.
+//! Independent validation of caller-owned results for fixed records, wide tuples and bounded bytes.
 //! This verifies placement, lifetime, bounded copies and frame ownership. It
 //! does not turn the bundle's structural claim into source equivalence.
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,6 +39,12 @@ fn result_width<'a>(record: &'a VerifiedLoweringRecord, entry: &'a TypedSemantic
         && (9..=64).contains(&count)
     {
         return Some((name, count));
+    }
+    if let Ok(crate::interface::SourceType::Tuple(fields)) = crate::interface::parse_source_type(name)
+        && fields.len() > 8
+    {
+        let width = u32::try_from(fixed_value_width(name, &record.typed_semantics.types)?).ok()?;
+        return (width > 8).then_some((name, width));
     }
     let ty = record.typed_semantics.types.iter().find(|ty| canonical_abi_type(&ty.name) == canonical_abi_type(&entry.return_type))?;
     (ty.kind == "struct").then_some((ty.name.as_str(), ty.encoded_size?))

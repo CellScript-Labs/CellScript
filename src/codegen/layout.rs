@@ -175,7 +175,7 @@ impl CodeGenerator {
 
     pub(super) fn function_return_layout(&self, ty: Option<&IrType>) -> ReturnLayout {
         let Some(ty) = ty else { return ReturnLayout::Unit };
-        if let Some(bytes) = self.fixed_struct_return_width(ty) {
+        if let Some(bytes) = self.fixed_result_width(ty) {
             return ReturnLayout::CallerOwned { bytes };
         }
         if let Some(bytes) = self.payload_enum_width(ty) {

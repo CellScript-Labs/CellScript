@@ -28,6 +28,10 @@ An eligible wrapper can inline while keeping an ordinary call in its body.
 The retained call follows the original argument and result ABI. A stable
 borrow passed through an inlined wrapper can form its reference on the path
 that executes the retained call.
+Ordinary helpers returning fixed tuples with more than eight fields and more
+than eight encoded bytes copy the packed tuple into caller-owned storage. The
+standalone checker derives the tuple extent from its typed declaration and
+verifies the result pointer and both frame boundaries.
 
 Both ordinary and inlined calls evaluate their arguments in source order. They
 capture a by-value argument from a mutable local when a later argument may
@@ -56,7 +60,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts,
 duplicated bodies beyond the expansion budget, or deeply nested replay. The
-native artifact cache uses generation v247 with this lowering.
+native artifact cache uses generation v248 with this lowering.
 
 ### CKB-VM measurements
 
@@ -83,6 +87,12 @@ Eight current ELF hashes match the hand-written artifacts. The evaluation order
 case generates a smaller `.text` section and takes seven fewer cycles. The
 regression checks enforce the hand-written size and cycle bounds for each pair.
 
+Storing a short-circuit result in a local before passing it to `require` can
+still materialize and reload a Boolean. The short-circuit argument-trap case
+uses 1,324 `.text` bytes and 3,983 and 4,033 cycles. The equivalent explicit
+branch uses 1,308 bytes and 3,974 and 4,024 cycles. Both preserve short-circuit
+evaluation and report the same failures.
+
 The settlement case combines named arguments, a generic fixed-layout record,
 and checked `u128` arithmetic. It produces a byte-identical ELF with a
 3,356-byte `.text` section. The two accepted inputs take 6,643 and 6,647 CKB-VM
@@ -104,6 +114,7 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Branch selecting a shared loop through two wrappers | 4,116 | 6,196, 8,038, and 6,409 |
 | Branch passing a borrowed record through two wrappers | 4,576 | 7,062, 8,904, and 7,056 |
 | Wrapper returning the fixed record from a shared callee | 5,492 | 11,619 and 9,831 |
+| Wrapper returning the nine-field fixed tuple from a shared callee | 5,812 | 14,652 and 12,864 |
 
 The single-use straight-line helper previously used 78,392 bytes and required
 53,773 cycles. Both large helper cases preserve assertion and overflow failures.

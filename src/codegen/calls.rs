@@ -886,16 +886,16 @@ impl CodeGenerator {
                     "compiler call-layout mismatch for {func}: hidden result pointer does not follow ordinary machine arguments"
                 )));
             }
-            let dest = dest.ok_or_else(|| CompileError::without_span("fixed struct call has no result storage"))?;
-            if self.fixed_struct_return_width(&dest.ty) != Some(width) {
-                return Err(CompileError::without_span("fixed struct call result layout differs from the callee ABI"));
+            let dest = dest.ok_or_else(|| CompileError::without_span("fixed result call has no result storage"))?;
+            if self.fixed_result_width(&dest.ty) != Some(width) {
+                return Err(CompileError::without_span("fixed result call result layout differs from the callee ABI"));
             }
             let offset = self
                 .storage
                 .fixed_byte_local_offsets
                 .get(&dest.id)
                 .copied()
-                .ok_or_else(|| CompileError::without_span("fixed struct call result buffer is unavailable"))?;
+                .ok_or_else(|| CompileError::without_span("fixed result call result buffer is unavailable"))?;
             let register = self.call_abi_register(abi_index);
             let marker = self.fresh_label(&format!(
                 "result_v1_call_{}_{}_{}_{}_{}_{}",
@@ -909,7 +909,7 @@ impl CodeGenerator {
             self.emit_label(&marker);
             result_marker = Some(marker);
             self.emit(format!(
-                "# cellscript abi: call {func} caller-owned struct result size={width} pointer={}",
+                "# cellscript abi: call {func} caller-owned fixed result size={width} pointer={}",
                 abi_arg_label(abi_index)
             ));
             self.emit_sp_addi(&register, offset);

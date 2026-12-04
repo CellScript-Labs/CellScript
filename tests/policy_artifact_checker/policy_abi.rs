@@ -297,7 +297,7 @@ action verify(witness value: Pair, witness expected: Pair) {
 
 #[test]
 fn fixed_result_contracts_reject_rebound_placement_extent_and_coverage_mutations() {
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in retained_result_diagnostics() {
         let valid = fixed_result_fixture(diagnostics);
         for mutation in 0..19 {
             let mut changed = valid.clone();
@@ -341,7 +341,7 @@ fn fixed_result_contracts_reject_rebound_placement_extent_and_coverage_mutations
 
 #[test]
 fn fixed_result_machine_mutations_reject_after_elf_and_sidecars_are_rebound() {
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in retained_result_diagnostics() {
         let valid = fixed_result_fixture(diagnostics);
         let helper = valid.record.entries.iter().find(|entry| entry.name == "build").unwrap();
         let abi = helper.fixed_result_abi.as_ref().unwrap();
@@ -383,4 +383,11 @@ fn fixed_result_machine_mutations_reject_after_elf_and_sidecars_are_rebound() {
             assert!(error.message.contains("fixed struct result ABI"), "{error}");
         }
     }
+}
+
+fn retained_result_diagnostics() -> [cellscript::CompilerDiagnostics; 2] {
+    [
+        cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
+        cellscript::CompilerDiagnostics::without_optimizations(),
+    ]
 }

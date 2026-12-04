@@ -1,6 +1,49 @@
 use super::*;
 
 #[test]
+fn wide_tuple_results_bind_copy_extent_and_caller_buffer_type() {
+    let source = "module tuple_result;
+fn make(value: u64) -> (u64, bool, i32, u8, u16, u32, u64, u64, (u64, u128)) {
+    (value, true, 3, 4, 5, 6, 7, 8, (9, 18446744073709551617))
+}
+action verify(witness value: u64) { let result = make(value); require result.8.0 == 9; }";
+    let valid = Fixture::from_result(
+        compile(
+            source,
+            CompileOptions {
+                diagnostics: cellscript::CompilerDiagnostics::without_optimizations(),
+                target: Some("riscv64-elf".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    valid.check().unwrap();
+    let abi = valid.record.entries.iter().find(|entry| entry.name == "make").unwrap().fixed_result_abi.as_ref().unwrap();
+    assert_eq!(abi.width_bytes, 60);
+    for mutation in 0..5 {
+        let mut changed = valid.clone();
+        let entry = changed.record.entries.iter_mut().find(|entry| entry.name == "make").unwrap();
+        match mutation {
+            0 => entry.fixed_result_abi = None,
+            1 => entry.fixed_result_abi.as_mut().unwrap().width_bytes -= 1,
+            2 => entry.fixed_result_abi.as_mut().unwrap().copy_sources.clear(),
+            3 => {
+                // Swap equal-width fields. An equal extent cannot justify a different tuple type.
+                entry.fixed_result_abi.as_mut().unwrap().type_name = "(u64,bool,u32,u8,u16,i32,u64,u64,(u64,u128))".into();
+            }
+            _ => {
+                let caller = changed.record.entries.iter_mut().find(|entry| entry.name == "verify").unwrap();
+                let call = &mut caller.fixed_result_calls[0];
+                call.buffers.iter_mut().find(|buffer| buffer.offset == call.buffer_offset).unwrap().width_bytes -= 1;
+            }
+        }
+        changed.rebind_sidecars();
+        assert_code(&changed, CheckerRejectionCode::V2407AbiOrStackInvalid);
+    }
+}
+
+#[test]
 fn commitment_helper_results_require_owned_copy_extent_source_and_domain() {
     let source = "module owned_commitment;\nfn build(value: u64) -> Commitment<u64> { return commitment::commit(value); }\naction verify(witness opening: Opening<u64>) -> u64 {  let expected = build(7); let value = commitment::open(expected, opening); require value == 7; return 0; }";
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {

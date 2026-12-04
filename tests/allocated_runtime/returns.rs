@@ -221,31 +221,60 @@ action inspect(witness input: u8, witness signed_input: i32) -> u64 {
 }
 
 #[test]
-fn allocated_tuple_returns_reject_register_overflow() {
-    let source = r#"module tuple_register_overflow;
+fn allocated_wide_tuple_returns_keep_whole_values_across_calls() {
+    let source = r#"module tuple_result_buffer;
 collections Work { limits { bytes: 512, allocations: 4 },
     values: Vec<u64> { items: 4 }
 }
-fn make() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64) {
-    return (1, 2, 3, 4, 5, 6, 7, 8, 9);
+fn make(
+    a: u64, b: bool, c: i32, d: u64, e: u64, f: u64, g: u64, h: u64, i: u64,
+) -> (u64, bool, i32, u64, u64, u64, u64, u64, (u64, u128)) {
+    return (a, b, c, d, e, f, g, h, (i, 18446744073709551617));
 }
-action inspect() -> u64 {
-    let values = make();
+fn echo(
+    values: (u64, bool, i32, u64, u64, u64, u64, u64, (u64, u128)), change: bool,
+) -> (u64, bool, i32, u64, u64, u64, u64, u64, (u64, u128)) {
+    let mut local = values;
+    if change { local.0 += 1; }
+    return local;
+}
+action inspect(witness input: u64, witness change: bool, witness signed: i32) -> u64 {
+    let values = make(input, change, signed, 4, 5, 6, 7, 8, 9);
+    let forwarded = echo(values, change);
+    let other = make(100, true, signed, 1, 2, 3, 4, 5, 10);
     let mut work = Work::new();
     work.values.push(values.0);
-    require values.0 == 1;
+    let expected = if change { input + 1 } else { input };
+    require work.values.get(0) == input;
+    require forwarded.0 == expected;
+    require values.1 == change;
+    require forwarded.2 == signed;
+    require values.3 == 4;
+    require forwarded.4 == 5;
+    require values.5 == 6;
+    require forwarded.6 == 7;
+    require values.7 == 8;
+    require forwarded.8.0 == 9;
+    require values.8.1 == 18446744073709551617;
+    require other.8.0 == 10;
     return 0;
 }"#;
-    let overflow = cellscript::runtime_errors::CellScriptRuntimeError::FixedByteComparisonUnresolved.code() as i64;
-    // The ordinary call uses the register return ABI. Inline expansion can
-    // construct the same tuple in the caller's storage.
-    for (opt, expected) in [
-        (cellscript::CompilerDiagnostics::default(), 0),
-        (cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining), overflow),
-        (cellscript::CompilerDiagnostics::without_optimizations(), overflow),
+    for opt in [
+        cellscript::CompilerDiagnostics::default(),
+        cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
+        cellscript::CompilerDiagnostics::without_optimizations(),
     ] {
         let compiled = compile_checked(source, opt);
-        let result = execute_compiled(&compiled, &[]);
-        assert_eq!(result.exit_code, expected, "{opt}: {result:?}");
+        for change in [false, true] {
+            let result = execute_compiled(
+                &compiled,
+                &[
+                    cellscript::EntryWitnessArg::U64(21),
+                    cellscript::EntryWitnessArg::Bool(change),
+                    cellscript::EntryWitnessArg::I32(-7),
+                ],
+            );
+            assert_eq!(result.exit_code, 0, "{opt}/change={change}: {result:?}");
+        }
     }
 }

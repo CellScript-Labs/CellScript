@@ -361,13 +361,13 @@ impl CodeGenerator {
                     .function_symbol()
                     .and_then(|symbol| self.callable_abis.get(symbol))
                     .and_then(|abi| abi.layout.result.buffer_bytes())
-                && self.fixed_struct_return_width(&dest.ty) == Some(width)
+                && self.fixed_result_width(&dest.ty) == Some(width)
             {
                 self.local_schema_value_widths.insert(dest.id, width);
             }
             if let IrInstruction::AllocatedValue(op) = instruction
                 && let Some(dest) = &op.dest
-                && let Some(width) = self.fixed_struct_return_width(&dest.ty)
+                && let Some(width) = self.fixed_result_width(&dest.ty)
             {
                 // Collection reads copy into caller-local storage. Preserve
                 // that exact extent for record fields and ordinary helper ABI.

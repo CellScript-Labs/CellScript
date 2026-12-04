@@ -1,7 +1,7 @@
-//! Fixed ordinary struct and bounded byte-value results use an explicit caller-owned output buffer.
+//! Fixed ordinary records, wide tuples and bounded byte values use a caller-owned output buffer.
 //! The hidden pointer follows all ordinary machine arguments (including their
 //! lengths/type hashes), so normal outgoing-stack ownership applies. No pointer
-//! into a callee frame or register tuple escapes as a nominal struct value.
+//! into a callee frame escapes in the result.
 
 use super::*;
 
@@ -19,7 +19,7 @@ impl CodeGenerator {
                             .local_schema_value_widths
                             .get(&var.id)
                             .copied()
-                            .filter(|width| self.fixed_struct_return_width(&var.ty) == Some(*width))
+                            .filter(|width| self.fixed_result_width(&var.ty) == Some(*width))
                             .map(|width| (var.ty.clone(), width)),
                         _ => None,
                     };
@@ -44,7 +44,7 @@ impl CodeGenerator {
                         .and_then(|proven| proven.as_ref())
                         .filter(|(ty, width)| {
                             crate::ir::resolved_types_equal(ty, &dest.ty, &self.nominal_identities)
-                                && self.fixed_struct_return_width(&dest.ty) == Some(*width)
+                                && self.fixed_result_width(&dest.ty) == Some(*width)
                         })
                         .map(|(_, width)| (dest.id, *width)),
                     IrInstruction::Move { dest, src: IrOperand::Var(src) }
@@ -52,7 +52,7 @@ impl CodeGenerator {
                     {
                         self.local_schema_value_widths
                             .get(&src.id)
-                            .filter(|width| self.fixed_struct_return_width(&dest.ty) == Some(**width))
+                            .filter(|width| self.fixed_result_width(&dest.ty) == Some(**width))
                             .map(|width| (dest.id, *width))
                     }
                     _ => None,
@@ -67,11 +67,12 @@ impl CodeGenerator {
         }
     }
 
-    pub(super) fn fixed_struct_return_width(&self, ty: &IrType) -> Option<usize> {
+    pub(super) fn fixed_result_width(&self, ty: &IrType) -> Option<usize> {
         match ty {
             IrType::Hash | IrType::Address | IrType::Commitment(_) => return Some(32),
             IrType::Named(name) if is_ckb_fixed_hash_domain_name(name) => return Some(32),
             IrType::Array(inner, count) if **inner == IrType::U8 && (9..=64).contains(count) => return Some(*count),
+            IrType::Tuple(fields) if fields.len() > 8 => return fixed_aggregate_pointer_param_width(ty),
             _ => {}
         }
         let IrType::Named(name) = ty else { return None };
@@ -140,16 +141,16 @@ impl CodeGenerator {
         let offset = self
             .storage
             .return_buffer_pointer_offset
-            .ok_or_else(|| CompileError::without_span("fixed struct return lacks its saved output pointer"))?;
-        self.emit(format!("# cellscript abi: fixed struct return copies {width} bytes into caller-owned storage"));
+            .ok_or_else(|| CompileError::without_span("fixed result return lacks its saved output pointer"))?;
+        self.emit(format!("# cellscript abi: fixed result return copies {width} bytes into caller-owned storage"));
         let marker = self.fresh_label(&format!("result_v1_copy_{offset}_{width}"));
         if width != 0 {
             let source = self
                 .expected_fixed_byte_source(operand, width)
-                .ok_or_else(|| CompileError::without_span("fixed struct return source has no bounded storage"))?;
-            self.emit_prepare_fixed_byte_source(&source, width, "fixed struct return");
+                .ok_or_else(|| CompileError::without_span("fixed result return source has no bounded storage"))?;
+            self.emit_prepare_fixed_byte_source(&source, width, "fixed result return");
             let IrOperand::Var(value) = operand else {
-                return Err(CompileError::without_span("fixed struct return requires a typed storage local"));
+                return Err(CompileError::without_span("fixed result return requires a typed storage local"));
             };
             let (base, field_offset) = match &source {
                 ExpectedFixedByteSource::PointerBytes { var_id, .. }
@@ -163,7 +164,7 @@ impl CodeGenerator {
                 {
                     (field.obj_var_id, field.layout.offset)
                 }
-                _ => return Err(CompileError::without_span("fixed struct return source needs fixed pointer storage")),
+                _ => return Err(CompileError::without_span("fixed result return source needs fixed pointer storage")),
             };
             let source_marker = self.fresh_label(&format!("result_v1_source_{}_{}_{}", value.id, base, field_offset));
             self.emit_label(&source_marker);
