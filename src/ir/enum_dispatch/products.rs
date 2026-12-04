@@ -139,7 +139,7 @@ impl FreshIds {
         Some(IrVar { id: self.local()?, name: source.name.clone(), ty: source.ty.clone() })
     }
 
-    fn local(&mut self) -> Option<usize> {
+    pub(super) fn local(&mut self) -> Option<usize> {
         self.locals = self.locals.checked_add(1)?;
         Some(self.locals)
     }
@@ -597,7 +597,7 @@ fn keep_snapshots(
     Some(())
 }
 
-fn snapshot(
+pub(super) fn snapshot(
     source: &mut IrVar,
     snapshots: &mut HashMap<usize, IrVar>,
     instructions: &mut Vec<IrInstruction>,

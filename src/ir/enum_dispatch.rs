@@ -88,6 +88,7 @@ fn dispatch_checks(block: &IrBlock) -> Option<(&[IrInstruction], &[IrInstruction
 
 struct Analysis<'a> {
     blocks: HashMap<BlockId, &'a IrBlock>,
+    layout_order: HashMap<BlockId, usize>,
     incoming: HashMap<BlockId, Vec<BlockId>>,
     reads: HashMap<usize, usize>,
     writes: HashMap<usize, usize>,
@@ -110,6 +111,7 @@ impl<'a> Analysis<'a> {
         exclude_written_u128_locals(body, &mut witnesses);
         let mut result = Self {
             blocks: body.blocks.iter().map(|block| (block.id, block)).collect(),
+            layout_order: body.blocks.iter().enumerate().map(|(index, block)| (block.id, index)).collect(),
             incoming: HashMap::new(),
             reads: HashMap::new(),
             writes: params.iter().map(|param| (param.binding.id, 1)).collect(),
@@ -699,6 +701,78 @@ struct Dispatch<'a> {
     allow_unselected: bool,
 }
 
+struct MatchArm<'a> {
+    decision: &'a IrBlock,
+    checks: &'a [IrInstruction],
+    body: BlockId,
+}
+
+impl<'a> Dispatch<'a> {
+    fn inspect(
+        &self,
+        analysis: &Analysis<'a>,
+        removed: &mut HashSet<BlockId>,
+        discarded: &mut Discarded,
+    ) -> Option<Vec<MatchArm<'a>>> {
+        let mut cursor = self.head.id;
+        let mut previous = None;
+        let mut arms = Vec::new();
+        // The dispatch region has no outside ingress after its first decision.
+        loop {
+            let block = *analysis.blocks.get(&cursor)?;
+            if !removed.insert(cursor)
+                || (analysis.pinned(cursor) && !(self.retains_head && cursor == self.head.id))
+                || previous.is_some_and(|previous| analysis.predecessors(cursor) != [previous])
+            {
+                return None;
+            }
+            if block.runtime_error == Some(CellScriptRuntimeError::FlowNewStateInvalid) && block.instructions.is_empty() {
+                break;
+            }
+            if block.runtime_error.is_some() {
+                return None;
+            }
+            let checks = if cursor == self.head.id { self.checks } else { &block.instructions };
+            match &block.terminator {
+                IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } => {
+                    for instruction in checks {
+                        discarded.instruction(instruction, true);
+                    }
+                    discarded.read(cond);
+                    arms.push(MatchArm { decision: block, checks, body: *then_block });
+                    previous = Some(cursor);
+                    cursor = *else_block;
+                }
+                IrTerminator::Jump(target) if block.instructions.is_empty() => {
+                    arms.push(MatchArm { decision: block, checks, body: *target });
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        if arms.iter().any(|arm| {
+            analysis.predecessors(arm.body) != [arm.decision.id] || analysis.pinned(arm.body) || removed.contains(&arm.body)
+        }) {
+            return None;
+        }
+        Some(arms)
+    }
+}
+
+fn selected_arm(
+    arms: &[MatchArm<'_>],
+    root: &IrVar,
+    value: &KnownEnum<'_>,
+    layouts: &HashMap<String, IrEnumLayout>,
+) -> Option<BlockId> {
+    for arm in arms {
+        if matches!(arm.decision.terminator, IrTerminator::Jump(_)) || decision(arm.decision, arm.checks, root, value, layouts)? {
+            return Some(arm.body);
+        }
+    }
+    None
+}
+
 fn route_dispatch<'a>(
     dispatch: Dispatch<'a>,
     analysis: &Analysis<'a>,
@@ -707,72 +781,23 @@ fn route_dispatch<'a>(
     traced: &HashSet<BlockId>,
     discarded: &mut Discarded,
 ) -> Option<Rewrite> {
-    let Dispatch { head, checks, root, retains_head, allow_unselected } = dispatch;
     let mut plan = Rewrite::default();
-    let mut cursor = head.id;
-    let mut previous = None;
-    let mut dispatch = Vec::new();
-    // The dispatch region has no outside ingress after its first decision.
-    loop {
-        let block = *analysis.blocks.get(&cursor)?;
-        if !plan.remove_blocks.insert(cursor)
-            || (analysis.pinned(cursor) && !(retains_head && cursor == head.id))
-            || previous.is_some_and(|previous| analysis.predecessors(cursor) != [previous])
-        {
-            return None;
-        }
-        if block.runtime_error == Some(CellScriptRuntimeError::FlowNewStateInvalid) && block.instructions.is_empty() {
-            break;
-        }
-        if block.runtime_error.is_some() {
-            return None;
-        }
-        let instructions = if cursor == head.id { checks } else { &block.instructions };
-        match &block.terminator {
-            IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } => {
-                for instruction in instructions {
-                    discarded.instruction(instruction, true);
-                }
-                discarded.read(cond);
-                dispatch.push((block, instructions, *then_block));
-                previous = Some(cursor);
-                cursor = *else_block;
-            }
-            IrTerminator::Jump(target) if block.instructions.is_empty() => {
-                dispatch.push((block, instructions, *target));
-                break;
-            }
-            _ => return None,
-        }
-    }
-
+    let arms = dispatch.inspect(analysis, &mut plan.remove_blocks, discarded)?;
+    let Dispatch { head, root, retains_head, allow_unselected, .. } = dispatch;
     let mut incoming_arms = HashMap::<BlockId, Vec<ConstructorPath<'_>>>::new();
     for path in paths {
-        let mut target = None;
-        for (check, instructions, arm) in &dispatch {
-            if matches!(check.terminator, IrTerminator::Jump(_)) || decision(check, instructions, root, &path.value, layouts)? {
-                target = Some(*arm);
-                break;
-            }
-        }
-        let arm = target?;
+        let arm = selected_arm(&arms, root, &path.value, layouts)?;
         incoming_arms.entry(arm).or_default().push(path);
     }
-    if dispatch.iter().any(|(check, _, arm)| {
-        analysis.predecessors(*arm) != [check.id]
-            || analysis.pinned(*arm)
-            || plan.remove_blocks.contains(arm)
-            || traced.contains(arm)
-            || (!allow_unselected && !incoming_arms.contains_key(arm))
-    }) {
+    if arms.iter().any(|arm| traced.contains(&arm.body) || (!allow_unselected && !incoming_arms.contains_key(&arm.body))) {
         return None;
     }
-    let unselected = dispatch.iter().filter_map(|(_, _, arm)| (!incoming_arms.contains_key(arm)).then_some(*arm));
+    let unselected = arms.iter().map(|arm| arm.body).filter(|arm| !incoming_arms.contains_key(arm));
     discard_unselected_arms(analysis, unselected, traced, &mut plan.remove_blocks, discarded)?;
     if retains_head {
         plan.remove_blocks.remove(&head.id);
     }
-    for (_, _, arm) in dispatch {
+    for MatchArm { body: arm, .. } in arms {
         let Some(mut paths) = incoming_arms.remove(&arm) else { continue };
         let mut replacement = (*analysis.blocks.get(&arm)?).clone();
         if replacement.runtime_error.is_some() {

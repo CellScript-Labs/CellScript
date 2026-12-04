@@ -76,8 +76,12 @@ rewrite, and both fields retain the value captured by its initializer. A known
 local enum can also feed several match sites. The compiler proves that its
 construction reaches each site, accounts for every use before erasing the
 storage, and shares the original scalar snapshot across the matches when an
-intervening write can change the source. A later choice may keep an ordinary
-call that takes fixed values by value or through shared
+intervening write can change the source. A binary branch can also carry its
+original Boolean choice and scalar payloads across several matches. The
+compiler forwards stable payloads to their selected arms, preserves
+branch-local initializers, and reuses the original branch for a match that
+immediately follows the construction. A later choice may keep an ordinary call
+that takes fixed values by value or through shared
 references. The call still runs once on the selected path, and a wide return
 can feed a payload from caller-owned storage. Fusion can run inside a lexical
 borrow while preserving its original boundaries. When a choice contains a
@@ -441,10 +445,13 @@ record has zero enum constructors after the rewrite. When the same known
 value feeds matches on opposite sides of a runtime branch, both forms use
 2,192 bytes and take 4,778 and 4,765 cycles on the two paths.
 
-In a separate case the runtime branch chooses the variant before two
-matches read it. This form still materializes the enum and uses 4,300
-bytes and 7,710 and 7,944 cycles. The equivalent scalar version uses
-2,928 bytes and takes 5,703 and 5,481 cycles.
+When a runtime branch chooses the variant before two matches read it, the
+optimized code and the hand-written version both use 2,928 `.text` bytes
+and take 5,703 and 5,481 CKB-VM cycles. Materializing the enum used 4,300
+bytes and took 7,710 and 7,944 cycles. The optimized typed record contains
+zero enum constructors. Regressions also check a reassigned selector,
+variants with distinct scalar payload layouts, and checked initializers
+that run only on their selected branch.
 
 At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
 uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar

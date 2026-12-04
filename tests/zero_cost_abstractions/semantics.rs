@@ -2580,6 +2580,158 @@ fn constructor_dispatch_shares_a_dominating_constructor_across_branches() {
 }
 
 #[test]
+fn constructor_dispatch_shares_a_runtime_choice_and_captured_payload_across_matches() {
+    let case = Case {
+        name: "runtime_choice_across_matches",
+        declarations: "private enum Plan { Add(u128), Keep(u128), }",
+        parameters: "witness select: bool, witness value: u128, witness step: u128, witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = value;
+                 let saved = base;
+                 let first = if select { saved + step } else { saved };
+                 base = value + step;
+                 let second = if select { saved ^ step } else { saved };
+                 require (first ^ second) == expected;
+                 require base == final_base;",
+        abstraction: "let mut base = value;
+                      let pack = if select { Plan::Add(base) } else { Plan::Keep(base) };
+                      let first = match pack { Plan::Add(x) => x + step, Plan::Keep(x) => x, };
+                      base = value + step;
+                      let second = match pack { Plan::Add(x) => x ^ step, Plan::Keep(x) => x, };
+                      require (first ^ second) == expected;
+                      require base == final_base;",
+        inputs: [
+            (true, 42, 3, 4, 45, 0),
+            (false, 42, 3, 0, 45, 0),
+            (true, u128::MAX, 1, 0, 0, OVERFLOW),
+            (false, u128::MAX, 1, 0, 0, OVERFLOW),
+            (true, 42, 3, 5, 45, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(select, value, step, expected, final_base, exit_code)| Input {
+            arguments: vec![Arg::Bool(select), Arg::U128(value), Arg::U128(step), Arg::U128(expected), Arg::U128(final_base)],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 2);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized runtime choice");
+    let after = observe(&fused, &case.inputs, "shared runtime choice");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert_eq!(after.text_bytes, direct.text_bytes);
+    assert_eq!(after.success_cycles, direct.success_cycles);
+}
+
+#[test]
+fn constructor_dispatch_keeps_the_original_choice_with_distinct_payload_layouts() {
+    let case = Case {
+        name: "runtime_choice_distinct_payloads",
+        declarations: "private enum Plan { Add(u128, u128), Keep(u64), }",
+        parameters: "witness select: bool, witness value: u128, witness step: u128, witness kept: u64, witness expected: u128",
+        helper: "",
+        inline: "let mut add = select;
+                 let saved = add;
+                 let first = if saved { value + step } else { kept as u128 };
+                 add = !select;
+                 let second = if saved { value ^ step } else { kept as u128 };
+                 require (first ^ second) == expected;
+                 require add != select;",
+        abstraction: "let mut add = select;
+                      let pack = if add { Plan::Add(value, step) } else { Plan::Keep(kept) };
+                      let first = match pack { Plan::Add(x, n) => x + n, Plan::Keep(x) => x as u128, };
+                      add = !select;
+                      let copy = pack;
+                      let second = match copy { Plan::Keep(x) => x as u128, Plan::Add(x, n) => x ^ n, };
+                      require (first ^ second) == expected;
+                      require add != select;",
+        inputs: [
+            (true, 42, 3, 99, 4, 0),
+            (false, 42, 3, 99, 0, 0),
+            (true, u128::MAX, 1, 0, 0, OVERFLOW),
+            (false, 42, 3, 99, 4, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(select, value, step, kept, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(select), Arg::U128(value), Arg::U128(step), Arg::U64(kept), Arg::U128(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 2);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized distinct payloads");
+    let after = observe(&fused, &case.inputs, "shared choice with distinct payloads");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert_eq!(after.text_bytes, direct.text_bytes);
+    assert_eq!(after.success_cycles, direct.success_cycles);
+}
+
+#[test]
+fn constructor_dispatch_flows_checked_initializers_into_shared_runtime_matches() {
+    let case = Case {
+        name: "runtime_choice_checked_payloads",
+        declarations: "private enum Plan { Add(u128), Keep(u128), }",
+        parameters: "witness select: bool, witness value: u128, witness step: u128,
+                     witness left: u128, witness right: u128, witness expected: u128",
+        helper: "",
+        inline: "let capture = if select { value / left } else { value / right };
+                 let first = if select { capture + step } else { capture };
+                 let second = if select { capture ^ step } else { capture };
+                 require (first ^ second) == expected;",
+        abstraction: "let pack = if select { Plan::Add(value / left) } else { Plan::Keep(value / right) };
+                      let first = match pack { Plan::Add(x) => x + step, Plan::Keep(x) => x, };
+                      let second = match pack { Plan::Add(x) => x ^ step, Plan::Keep(x) => x, };
+                      require (first ^ second) == expected;",
+        inputs: [
+            (true, 42, 3, 2, 0, 14, 0),
+            (false, 42, 3, 0, 3, 0, 0),
+            (true, u128::MAX, 1, 0, 3, 0, DIVISION),
+            (false, u128::MAX, 1, 2, 0, 0, DIVISION),
+            (true, u128::MAX, 1, 1, 0, 0, OVERFLOW),
+            (true, 42, 3, 2, 0, 15, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(select, value, step, left, right, expected, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(select),
+                Arg::U128(value),
+                Arg::U128(step),
+                Arg::U128(left),
+                Arg::U128(right),
+                Arg::U128(expected),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 2);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized checked choice");
+    let after = observe(&fused, &case.inputs, "shared choice with checked initializers");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert!(after.text_bytes <= direct.text_bytes, "{} > {}", after.text_bytes, direct.text_bytes);
+    assert!(
+        after.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, reference)| actual <= reference),
+        "{:?} > {:?}",
+        after.success_cycles,
+        direct.success_cycles
+    );
+}
+
+#[test]
 fn constructor_dispatch_preserves_a_tag_written_between_matches() {
     let case = Case {
         name: "enum_reassigned_between_matches",

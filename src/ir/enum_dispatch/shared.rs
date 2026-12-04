@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod choice;
+
 #[derive(Clone, Copy)]
 struct Site<'a> {
     block: BlockId,
@@ -12,6 +14,7 @@ struct Site<'a> {
 
 struct Sites<'a> {
     packs: Vec<Site<'a>>,
+    branches: Vec<&'a IrBlock>,
     copies: HashMap<usize, Vec<Site<'a>>>,
     heads: HashMap<usize, Vec<Site<'a>>>,
     writes: HashMap<usize, Vec<(BlockId, usize)>>,
@@ -23,6 +26,7 @@ impl<'a> Sites<'a> {
     fn collect(analysis: &Analysis<'a>) -> Self {
         let mut sites = Self {
             packs: Vec::new(),
+            branches: Vec::new(),
             copies: HashMap::new(),
             heads: HashMap::new(),
             writes: HashMap::new(),
@@ -37,8 +41,10 @@ impl<'a> Sites<'a> {
             }
             sites.order.insert(id, next);
             let block = analysis.blocks[&id];
+            if matches!(block.terminator, IrTerminator::Branch { .. }) {
+                sites.branches.push(block);
+            }
             if let Some((prelude, [IrInstruction::EnumTag { operand: IrOperand::Var(value), .. }, ..])) = dispatch_checks(block)
-                && analysis.writes.get(&value.id) == Some(&1)
                 && !(prelude.is_empty() && continues_dispatch(analysis, id, value))
             {
                 sites.heads.entry(value.id).or_default().push(Site { block: id, index: prelude.len(), value });
@@ -100,6 +106,13 @@ pub(super) fn plan_groups<'a>(
             rewrite.merge(plan, changed);
         }
     }
+    for &branch in &sites.branches {
+        if !changed.contains(&branch.id)
+            && let Some(plan) = choice::plan(analysis, layouts, ids, &sites, branch)
+        {
+            rewrite.merge(plan, changed);
+        }
+    }
 }
 
 fn follow_copies<'a>(sites: &Sites<'a>, pack: Site<'a>) -> Vec<(Site<'a>, Option<Site<'a>>)> {
@@ -114,6 +127,15 @@ fn follow_copies<'a>(sites: &Sites<'a>, pack: Site<'a>) -> Vec<(Site<'a>, Option
         }
     }
     group
+}
+
+fn match_sites<'a>(sites: &Sites<'a>, group: &[(Site<'a>, Option<Site<'a>>)]) -> Vec<(Site<'a>, Site<'a>)> {
+    let mut heads = group
+        .iter()
+        .flat_map(|&(binding, _)| sites.heads.get(&binding.value.id).into_iter().flatten().map(move |&head| (head, binding)))
+        .collect::<Vec<_>>();
+    heads.sort_by_key(|(head, _)| sites.order[&head.block]);
+    heads
 }
 
 fn walk_back(analysis: &Analysis<'_>, start: impl IntoIterator<Item = BlockId>, stop: Option<BlockId>) -> HashSet<BlockId> {
@@ -156,10 +178,7 @@ fn plan_group<'a>(
     pack: Site<'a>,
 ) -> Option<Rewrite> {
     let group = follow_copies(sites, pack);
-    let mut heads = group
-        .iter()
-        .flat_map(|&(binding, _)| sites.heads.get(&binding.value.id).into_iter().flatten().map(move |&head| (head, binding)))
-        .collect::<Vec<_>>();
+    let heads = match_sites(sites, &group);
     if heads.len() < 2 {
         return None;
     }
@@ -215,7 +234,6 @@ fn plan_group<'a>(
     let mut changed = HashSet::new();
     let mut matches = 0;
     let mut producer_is_head = false;
-    heads.sort_by_key(|(head, _)| sites.order[&head.block]);
     for (head, binding) in heads {
         if changed.contains(&head.block) {
             continue;

@@ -1345,13 +1345,13 @@ pub struct IrSourceBinding {
     pub declaration: Span,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IrOperand {
     Var(IrVar),
     Const(IrConst),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IrConst {
     Unit,
     U8(u8),
