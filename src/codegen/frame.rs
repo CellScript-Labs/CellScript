@@ -834,6 +834,11 @@ impl CodeGenerator {
             }
             self.collect_u128_terminator_vars(&block.terminator, &mut u128_value_ids);
         }
+        if u128_value_ids.is_empty() {
+            self.owned_u128_locals.clear();
+        } else {
+            self.owned_u128_locals = crate::ir::owned_u128_locals(body, params);
+        }
         for var_id in u128_value_ids {
             if let Some(offset) = self.storage.fixed_byte_local_offsets.get(&var_id).copied() {
                 // Both emitters materialize the same logical 16-byte value.
@@ -1806,6 +1811,12 @@ impl CodeGenerator {
             self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
             return false;
         };
+        if let Some(offset) = self.aligned_u128_slot(&source) {
+            // Keep both left limbs live when loading an owned right operand.
+            self.emit_stack_load_with_avoid(low_reg, offset, &[high_reg, "t0", "t1"]);
+            self.emit_stack_load_with_avoid(high_reg, offset + 8, &[low_reg, "t0", "t1"]);
+            return true;
+        }
         if let ExpectedFixedByteSource::Const(bytes) = &source
             && let Ok(bytes) = <[u8; 16]>::try_from(bytes.as_slice())
         {
@@ -1831,8 +1842,20 @@ impl CodeGenerator {
     }
 
     pub(super) fn emit_u128_binary_operand_limbs(&mut self, left: &IrOperand, right: &IrOperand, context: &str) -> bool {
+        let right_preserves_left = self
+            .expected_u128_source(right)
+            .is_some_and(|source| matches!(source, ExpectedFixedByteSource::Const(_)) || self.aligned_u128_slot(&source).is_some());
+        if !right_preserves_left && matches!(left, IrOperand::Const(value) if Self::const_as_u128(value).is_some()) {
+            // Resolve the possibly checked address before loading the
+            // immediate. The literal has no validation or runtime reads.
+            return self.emit_u128_operand_limbs("t2", "t3", "t6", "t5", right, &format!("{context} right"))
+                && self.emit_u128_operand_limbs("t0", "t1", "t6", "t4", left, &format!("{context} left"));
+        }
         if !self.emit_u128_operand_limbs("t0", "t1", "t6", "t4", left, &format!("{} left", context)) {
             return false;
+        }
+        if right_preserves_left {
+            return self.emit_u128_operand_limbs("t2", "t3", "t6", "t5", right, &format!("{context} right"));
         }
         let left_low_offset = self.runtime_expr_temp_offset(0);
         let left_high_offset = self.runtime_expr_temp_offset(1);
@@ -1847,6 +1870,14 @@ impl CodeGenerator {
         self.emit_stack_load("t0", left_low_offset);
         self.emit_stack_load("t1", left_high_offset);
         true
+    }
+
+    fn aligned_u128_slot(&self, source: &ExpectedFixedByteSource) -> Option<usize> {
+        let ExpectedFixedByteSource::PointerBytes { var_id, width: 16 } = source else { return None };
+        if !self.owned_u128_locals.contains(var_id) {
+            return None;
+        }
+        self.u128_value_offsets.get(var_id).copied().filter(|offset| offset.is_multiple_of(8))
     }
 
     pub(super) fn operand_is_u128_like(&self, operand: &IrOperand) -> bool {

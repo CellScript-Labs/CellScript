@@ -955,6 +955,71 @@ fn repeated_checked_adjustments_with_multiple_amounts_match_handwritten_arithmet
 }
 
 #[test]
+fn wide_helper_calls_with_independent_owned_operands_match_handwritten_arithmetic() {
+    const STEPS: usize = 24;
+    let amounts = (1..=STEPS).map(|index| (1 << 87) + index as u128).collect::<Vec<_>>();
+    let total = amounts.iter().sum::<u128>();
+    let mut parameters = "witness value: u128, witness expected: u128".to_string();
+    for index in 1..=STEPS {
+        write!(parameters, ", witness d{index}: u128").unwrap();
+    }
+    for (name, op, helper, inputs) in [
+        (
+            "independent_owned_wide_addends",
+            "+",
+            "private fn adjust(value: u128, amount: u128) -> u128 { value + amount }",
+            [
+                (17, total + 17, 0),
+                (u128::MAX - total, u128::MAX, 0),
+                (17, total + 18, ASSERTION),
+                (u128::MAX - total + 1, 0, OVERFLOW),
+            ],
+        ),
+        (
+            "independent_owned_wide_subtrahends",
+            "-",
+            "private fn adjust(value: u128, amount: u128) -> u128 { value - amount }",
+            [(total, 0, 0), (u128::MAX, u128::MAX - total, 0), (total, 1, ASSERTION), (total - 1, 0, OVERFLOW)],
+        ),
+    ] {
+        let body = |step: &dyn Fn(&str, usize) -> String| {
+            let mut source = "let mut start: u128 = value;\n".to_string();
+            for index in 1..=STEPS {
+                writeln!(source, "let mut amount{index}: u128 = d{index};").unwrap();
+            }
+            let mut previous = "start".to_string();
+            for index in 1..=STEPS {
+                let local = format!("n{index}");
+                writeln!(source, "let {local} = {};", step(&previous, index)).unwrap();
+                previous = local;
+            }
+            writeln!(source, "require {previous} == expected;").unwrap();
+            source
+        };
+        let inline = body(&|value, index| format!("{value} {op} amount{index}"));
+        let abstraction = body(&|value, index| format!("adjust({value}, amount{index})"));
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: &parameters,
+            helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: inputs
+                .into_iter()
+                .map(|(value, expected, exit_code)| Input {
+                    arguments: [value, expected].into_iter().chain(amounts.iter().copied()).map(Arg::U128).collect(),
+                    exit_code,
+                })
+                .collect(),
+        };
+        check_pair(&case, "adjust", 0, STEPS, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        assert!(compiled.artifact_bytes == compile_case(&case, false, CompilerDiagnostics::default()).artifact_bytes, "{name}");
+    }
+}
+
+#[test]
 fn repeated_dynamic_adjustments_keep_parameter_loads_and_distinct_amounts() {
     for (name, setup, left, first, second) in [
         ("dynamic_adjustments_from_witnesses", "", "value", "amount", "amount"),

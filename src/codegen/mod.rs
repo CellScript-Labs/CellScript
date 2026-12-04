@@ -8,7 +8,7 @@ use crate::runtime_errors::CellScriptRuntimeError;
 use crate::{ArtifactFormat, TargetProfile, ENTRY_WITNESS_ABI_MAGIC};
 use cellscript_artifact_checker::runtime_contract::RuntimeHelper;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod abi;
 mod assembler;
@@ -811,6 +811,8 @@ pub struct CodeGenerator {
     prelude_fixed_byte_constants: HashMap<usize, Vec<u8>>,
     /// Function-local 16-byte storage for materialized u128 values.
     u128_value_offsets: HashMap<usize, usize>,
+    /// Locals whose definitions all write their own wide value buffer.
+    owned_u128_locals: HashSet<usize>,
     /// Deduplicated immutable byte constants emitted into .rodata.
     const_data_labels: HashMap<Vec<u8>, String>,
     const_data_entries: Vec<(String, Vec<u8>)>,
@@ -1030,6 +1032,7 @@ impl CodeGenerator {
             prelude_scalar_immediates: HashMap::new(),
             prelude_fixed_byte_constants: HashMap::new(),
             u128_value_offsets: HashMap::new(),
+            owned_u128_locals: HashSet::new(),
             const_data_labels: HashMap::new(),
             const_data_entries: Vec::new(),
             pure_const_returns: HashMap::new(),

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::ir::type_visit::visit_instruction_variable_accesses;
+use crate::ir::u128_storage::materialized_u128_destination;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 
@@ -15,6 +16,15 @@ enum KernelOperand {
 enum Operand<'a> {
     Local(&'a IrVar),
     Literal(u128),
+}
+
+impl Operand<'_> {
+    fn into_ir(self) -> IrOperand {
+        match self {
+            Self::Local(var) => IrOperand::Var(var.clone()),
+            Self::Literal(value) => IrOperand::Const(IrConst::U128(value)),
+        }
+    }
 }
 
 impl KernelOperand {
@@ -227,11 +237,7 @@ pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<
 }
 
 fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, CheckedKernel>, fused_helpers: &mut HashSet<String>) {
-    if !body
-        .blocks
-        .iter()
-        .any(|block| block.instructions.windows(2).any(|pair| pair.iter().all(|instruction| step(instruction, kernels).is_some())))
-    {
+    if !body.blocks.iter().flat_map(|block| &block.instructions).any(|instruction| step(instruction, kernels).is_some()) {
         return;
     }
     let mut mentions = HashMap::<usize, usize>::new();
@@ -386,4 +392,26 @@ fn fuse_body(body: &mut IrBody, params: &[IrParam], kernels: &HashMap<String, Ch
         }
     }
     body.source_bindings.retain(|binding| !erased_locals.contains(&binding.value.id));
+    for block in &mut body.blocks {
+        let mut materialized = HashSet::new();
+        for instruction in &mut block.instructions {
+            if let Some(Step { op, left, right, dest, helper: Some(helper) }) = step(instruction, kernels)
+                && [left, right].iter().all(|operand| match operand {
+                    Operand::Local(var) => materialized.contains(&var.id),
+                    Operand::Literal(_) => true,
+                })
+            {
+                // Wide stack operands need just a load per limb. Replay at
+                // the call site without moving any input validation.
+                fused_helpers.insert(helper.to_owned());
+                *instruction = IrInstruction::Binary { dest: dest.clone(), op, left: left.into_ir(), right: right.into_ir() };
+            }
+            if let Some(dest) = materialized_u128_destination(instruction)
+                && writes.get(&dest.id) == Some(&1)
+                && !aliased.contains(&dest.id)
+            {
+                materialized.insert(dest.id);
+            }
+        }
+    }
 }

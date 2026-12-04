@@ -47,6 +47,15 @@ const WIDE_LITERAL_LAYOUTS: [(&str, usize, &str); 2] = [
     ("document_product_sum_relation/unoptimized", 4496, "26393bc5966d05bf2d0ef61f05e166ba56ee3d640dc2a23a409f0d6068b24e17"),
 ];
 
+// Owned wide locals use aligned limb loads and keep live operands in
+// registers across constant and owned right operands in both profiles.
+const OWNED_WIDE_LAYOUTS: [(&str, usize, &str); 4] = [
+    ("document_product_sum_relation/default", 4136, "413285c99b419e8ca160a0beab332152da07cb54749cf96f1252dd4c0b78949b"),
+    ("document_product_sum_relation/unoptimized", 4480, "0986ad278341ce8fb89c73ad20c18473f1c38b180c8caba183e595337be1070d"),
+    ("wide_record_return/default", 3816, "f5d3ac8cf834369239e94f20c64c1720e38b3bb1bca2e44e4b2752b7a4f9a136"),
+    ("wide_record_return/unoptimized", 4272, "c116be1fd012a0fc081fec6120891b5b034d964457a4dfb98805f3dbece9b859"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -125,6 +134,12 @@ fn ordinary_source_layout_matches_frozen_baseline() {
     for (name, bytes, sha256) in WIDE_LITERAL_LAYOUTS {
         let entry = cases.get_mut(name).unwrap();
         assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap(), "literal limbs should reduce {name}");
+        entry["elf_bytes"] = json!(bytes);
+        entry["elf_sha256"] = json!(sha256);
+    }
+    for (name, bytes, sha256) in OWNED_WIDE_LAYOUTS {
+        let entry = cases.get_mut(name).unwrap();
+        assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap(), "aligned wide limbs should reduce {name}");
         entry["elf_bytes"] = json!(bytes);
         entry["elf_sha256"] = json!(sha256);
     }
