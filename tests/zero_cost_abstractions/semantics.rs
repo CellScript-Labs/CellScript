@@ -2306,6 +2306,138 @@ fn constructor_dispatch_relocates_closed_lexical_borrows() {
 }
 
 #[test]
+fn constructor_dispatch_erases_known_local_packs_without_extra_scalar_moves() {
+    const SITES: usize = 6;
+    for (name, wrapper, packs) in [("known_local_enum", false, SITES), ("known_local_nested_enum", true, 2 * SITES)] {
+        let declarations = if wrapper {
+            "private enum Plan { Add(u128), Replace(u128), }
+             private enum Boxed { Use(Plan), Reset(u128), }"
+        } else {
+            "private enum Plan { Add(u128), Replace(u128), }"
+        };
+        let mut tagged = String::new();
+        let mut direct = String::new();
+        let mut previous = String::from("value");
+        for index in 1..=SITES {
+            let next = format!("n{index}");
+            writeln!(direct, "let {next} = {previous} / step + step;").unwrap();
+            if wrapper {
+                writeln!(
+                    tagged,
+                    "let {next} = match Boxed::Use(Plan::Add({previous} / step)) {{
+                         Boxed::Use(Plan::Add(payload)) => payload + step,
+                         Boxed::Use(Plan::Replace(payload)) => payload,
+                         Boxed::Reset(payload) => if step == 0 {{ payload }} else {{ payload + 1 }},
+                     }};"
+                )
+                .unwrap();
+            } else {
+                writeln!(
+                    tagged,
+                    "let {next} = match Plan::Add({previous} / step) {{
+                         Plan::Add(payload) => payload + step,
+                         Plan::Replace(payload) => payload,
+                     }};"
+                )
+                .unwrap();
+            }
+            previous = next;
+        }
+        for body in [&mut direct, &mut tagged] {
+            writeln!(body, "require {previous} == expected;").unwrap();
+        }
+        let case = Case {
+            name,
+            declarations,
+            parameters: "witness value: u128, witness step: u128, witness expected: u128",
+            helper: "",
+            inline: &direct,
+            abstraction: &tagged,
+            inputs: [(40, 4, 5, 0), (0, 4, 5, 0), (40, 0, 0, DIVISION), (u128::MAX, 1, 0, OVERFLOW), (40, 4, 4, ASSERTION)]
+                .into_iter()
+                .map(|(value, step, expected, exit_code)| Input {
+                    arguments: vec![Arg::U128(value), Arg::U128(step), Arg::U128(expected)],
+                    exit_code,
+                })
+                .collect(),
+        };
+        let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+        let fused = compile_case(&case, true, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&ordinary), packs);
+        assert_eq!(enum_constructor_count(&fused), 0);
+        let before = observe(&ordinary, &case.inputs, "ordinary known enum");
+        let after = observe(&fused, &case.inputs, "fused known enum");
+        let direct = measure(&case, false, CompilerDiagnostics::default());
+        assert_eq!(after.exit_codes, before.exit_codes);
+        assert_eq!(after.exit_codes, direct.exit_codes);
+        assert_eq!(after.text_bytes, direct.text_bytes);
+        assert_eq!(after.success_cycles, direct.success_cycles);
+        println!(
+            "{name} {} -> {} bytes, {:?} -> {:?} cycles",
+            before.text_bytes, after.text_bytes, before.success_cycles, after.success_cycles
+        );
+    }
+}
+
+#[test]
+fn constructor_dispatch_traces_one_dynamic_field_of_a_direct_wrapper() {
+    let case = Case {
+        name: "direct_wrapper_with_one_dynamic_field",
+        declarations: "private enum Plan { Add(u128), Replace(u128), }
+                       private enum Boxed { Use(Plan, u128), }",
+        parameters: "witness value: u128, witness step: u128, witness expected: u128",
+        helper: "",
+        inline: "let n = if (step & 1) == 0 { value + step } else { value ^ step }; require n == expected;",
+        abstraction: "let n = match Boxed::Use(
+                           if (step & 1) == 0 { Plan::Add(value) } else { Plan::Replace(value) },
+                           step,
+                       ) {
+                           Boxed::Use(Plan::Add(payload), offset) => payload + offset,
+                           Boxed::Use(Plan::Replace(payload), offset) => payload ^ offset,
+                       };
+                       require n == expected;",
+        inputs: [(40, 6, 46, 0), (40, 3, 43, 0), (u128::MAX, 2, 0, OVERFLOW), (40, 3, 42, ASSERTION)]
+            .into_iter()
+            .map(|(value, step, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(value), Arg::U128(step), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 3);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "ordinary direct wrapper");
+    let after = observe(&fused, &case.inputs, "fused direct wrapper");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert_eq!(after.text_bytes, direct.text_bytes);
+    assert_eq!(after.success_cycles, direct.success_cycles);
+}
+
+#[test]
+fn constructor_dispatch_keeps_an_unselected_arm_with_context_effects() {
+    let case = Case {
+        name: "known_enum_with_context_effect",
+        declarations: "private enum Plan { Add(u64), Replace(u64), }",
+        parameters: "witness value: u64, witness expected: u64",
+        helper: "",
+        inline: "require value == expected;",
+        abstraction: "let n = match Plan::Add(value) {
+                           Plan::Add(payload) => payload,
+                           Plan::Replace(payload) => payload + witness::count(),
+                       };
+                       require n == expected;",
+        inputs: vec![Input { arguments: vec![Arg::U64(40), Arg::U64(40)], exit_code: 0 }],
+    };
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&fused), 1);
+    observe(&fused, &case.inputs, "known enum with a context effect contract");
+}
+
+#[test]
 fn constructor_dispatch_fuses_direct_products_with_outer_arenas() {
     let setup = "let mut work = Work::new(); if populated { work.values.push(1); }";
     let loan = |selected: &str, view: &str| {

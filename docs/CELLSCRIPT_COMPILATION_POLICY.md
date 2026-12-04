@@ -61,6 +61,10 @@ payload bindings from the incoming edges. An arm can reuse scalar payloads
 available in its producer, and a payload used after a write to its source
 keeps a snapshot. Initializer evaluation remains on its original path,
 including checked arithmetic that can fail before the match.
+When the chosen constructor and its nested payloads are known in the
+dispatch block, the compiler retains the evaluation prefix and erases
+the known tags, dead scalar arms, and redundant result copies. It keeps
+the original resolved effects and any blocks that anchor claims or loans.
 Independent nested enum choices can feed the same outer constructor,
 including an outer constructor at the start of its match block. The compiler
 routes their combinations through the original decisions in source order.
@@ -197,7 +201,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v287 with
+incoming status check. The native artifact cache uses generation v288 with
 this lowering, exact-result storage and its entry-scoped layout evidence.
 
 ### CKB-VM measurements
@@ -395,6 +399,20 @@ branches take 29,794 cycles and use 42,128 bytes. Materializing the enums
 took 70,402 cycles and used 69,708 bytes. The optimized typed record has
 zero enum constructors, down from 30. The paired regression exercises
 all selected arms and the empty-vector failure on either earlier choice.
+
+The following six-site cases match the cycles and `.text` size of their
+hand-written scalar equivalents. Each optimized typed record has zero enum
+constructors.
+
+| Constructor before the match | Previous cycles / `.text` bytes | Optimized cycles / `.text` bytes |
+| --- | ---: | ---: |
+| Known scalar payload | 37,842 / 6,452 | 31,032 / 2,036 |
+| Known nested payload | 44,889 / 11,904 | 31,032 / 2,036 |
+| Wrapper with one runtime-selected enum field | 26,631 / 16,164 | 5,006 / 2,564 |
+
+The regressions run both dynamic alternatives and keep division-by-zero
+and overflow failures in their original order. They also check that an
+unselected arm with a declared context effect retains its existing contract.
 
 At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
 uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar

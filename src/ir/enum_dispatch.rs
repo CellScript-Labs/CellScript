@@ -12,12 +12,13 @@ use super::{
     IrParam, IrTerminator, IrType, IrVar,
 };
 use crate::ast::UnaryOp;
+use crate::effects::{self, InferredEffects};
 use crate::runtime_errors::CellScriptRuntimeError;
 
 mod products;
 use products::{Calls, FreshIds, ProductRewrite};
 
-pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
+pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule, expected_effects: &InferredEffects) {
     if !module.enum_layouts.values().any(IrEnumLayout::has_payload) {
         return;
     }
@@ -38,7 +39,8 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
             _ => None,
         })
         .collect::<HashSet<_>>();
-    for item in &mut module.items {
+    let mut originals = Vec::new();
+    for (index, item) in module.items.iter_mut().enumerate() {
         let (body, params, witness, mut protected) = match item {
             IrItem::Action(action) => {
                 let anchors = lifecycle_anchors(action).collect::<HashSet<_>>();
@@ -56,21 +58,40 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule) {
                 .into_iter()
                 .chain(claim.following_conditions.iter().copied())
         }));
-        protected.extend(body.blocks.first().map(|block| block.id));
-        fuse_body(body, params, witness, &module.enum_layouts, &protected, &calls);
+        let context = FusionContext { params, witness, layouts: &module.enum_layouts, protected: &protected, calls: &calls };
+        fuse_body(body, &context, false);
+        if let Some(original) = fuse_body(body, &context, true) {
+            originals.push((index, original));
+        }
+    }
+    // Even a scalar-only discarded arm can feed constants into later effect
+    // inference. Keep the original effect contract, including caller facts.
+    if !originals.is_empty() && !effects::infer_ir(module).is_ok_and(|actual| actual == *expected_effects) {
+        for (index, original) in originals {
+            let body = match &mut module.items[index] {
+                IrItem::Action(action) => &mut action.body,
+                IrItem::Function(function) => &mut function.body,
+                IrItem::Lock(lock) => &mut lock.body,
+                _ => unreachable!("enum fusion only rewrote a callable"),
+            };
+            *body = original;
+        }
     }
 }
 
-fn dispatch_checks(block: &IrBlock) -> Option<&[IrInstruction]> {
-    match block.instructions.as_slice() {
-        checks @ [IrInstruction::EnumTag { .. }, ..] => Some(checks),
-        instructions
-        @ [IrInstruction::EnumConstruct { dest, .. }, IrInstruction::EnumTag { operand: IrOperand::Var(root), .. }, ..]
-            if dest.id == root.id =>
-        {
-            Some(&instructions[1..])
-        }
-        _ => None,
+fn dispatch_checks(block: &IrBlock) -> Option<(&[IrInstruction], &[IrInstruction])> {
+    let index = block.instructions.iter().position(|instruction| matches!(instruction, IrInstruction::EnumTag { .. }))?;
+    let (prelude, checks) = block.instructions.split_at(index);
+    if prelude.is_empty()
+        || matches!(
+            (prelude.last(), checks.first()),
+            (Some(IrInstruction::EnumConstruct { dest, .. }), Some(IrInstruction::EnumTag { operand: IrOperand::Var(root), .. }))
+                if dest.id == root.id
+        )
+    {
+        Some((prelude, checks))
+    } else {
+        None
     }
 }
 
@@ -84,6 +105,7 @@ struct Analysis<'a> {
     borrow_anchors: HashSet<BlockId>,
     borrow_regions: &'a [IrBorrowRegion],
     protected: &'a HashSet<BlockId>,
+    entry: Option<BlockId>,
     calls: &'a Calls,
 }
 
@@ -109,6 +131,7 @@ impl<'a> Analysis<'a> {
                 .collect(),
             borrow_regions: &body.borrow_regions,
             protected,
+            entry: body.blocks.first().map(|block| block.id),
             calls,
         };
         result.readable_wide.extend(witnesses);
@@ -138,6 +161,10 @@ impl<'a> Analysis<'a> {
     }
 
     fn pinned(&self, id: BlockId) -> bool {
+        Some(id) == self.entry || self.anchors_metadata(id)
+    }
+
+    fn anchors_metadata(&self, id: BlockId) -> bool {
         self.protected.contains(&id) || self.borrow_anchors.contains(&id)
     }
 
@@ -165,20 +192,24 @@ struct Rewrite {
     replays_allocations: bool,
 }
 
-fn fuse_body(
-    body: &mut IrBody,
-    params: &[IrParam],
+struct FusionContext<'a> {
+    params: &'a [IrParam],
     witness: bool,
-    layouts: &HashMap<String, IrEnumLayout>,
-    protected: &HashSet<BlockId>,
-    calls: &Calls,
-) {
-    let analysis = Analysis::new(body, params, witness, protected, calls);
+    layouts: &'a HashMap<String, IrEnumLayout>,
+    protected: &'a HashSet<BlockId>,
+    calls: &'a Calls,
+}
+
+fn fuse_body(body: &mut IrBody, context: &FusionContext<'_>, allow_unselected: bool) -> Option<IrBody> {
+    if !body.blocks.iter().any(|block| dispatch_checks(block).is_some()) {
+        return None;
+    }
+    let analysis = Analysis::new(body, context.params, context.witness, context.protected, context.calls);
     let mut ids = FreshIds::new(body, &analysis);
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
     for head in &body.blocks {
-        let Some(plan) = plan(&analysis, head, layouts, &mut ids) else { continue };
+        let Some(plan) = plan(&analysis, head, context.layouts, &mut ids, allow_unselected) else { continue };
         let blocks = plan.remove_blocks.iter().chain(plan.replacements.keys());
         if blocks.clone().any(|block| changed.contains(block)) {
             continue;
@@ -194,8 +225,9 @@ fn fuse_body(
         }
     }
     if changed.is_empty() {
-        return;
+        return None;
     }
+    let original_body = allow_unselected.then(|| body.clone());
     let original = std::mem::take(&mut body.blocks);
     for block in original {
         let id = block.id;
@@ -219,10 +251,11 @@ fn fuse_body(
     }
     body.source_bindings.retain(|binding| !rewrite.remove_locals.contains(&binding.value.id));
     if relocated_borrows || rewrite.replays_allocations {
-        compact_replayed_locals(body, params);
+        compact_replayed_locals(body, context.params);
     } else {
-        compact_scalar_locals(body, params);
+        compact_scalar_locals(body, context.params);
     }
+    original_body
 }
 
 #[derive(Default)]
@@ -530,8 +563,9 @@ fn plan<'a>(
     head: &IrBlock,
     layouts: &'a HashMap<String, IrEnumLayout>,
     ids: &mut FreshIds,
+    allow_unselected: bool,
 ) -> Option<Rewrite> {
-    let checks = dispatch_checks(head)?;
+    let (prelude, checks) = dispatch_checks(head)?;
     let Some(IrInstruction::EnumTag { operand: IrOperand::Var(root), enum_name, .. }) = checks.first() else {
         return None;
     };
@@ -547,8 +581,22 @@ fn plan<'a>(
         intermediate: HashSet::new(),
         product: ProductRewrite::new(ids),
     };
-    let paths = if let Some(pack @ IrInstruction::EnumConstruct { enum_name: owner, variant, fields, .. }) = head.instructions.first()
-    {
+    let local_path = if allow_unselected && !prelude.is_empty() && !analysis.anchors_metadata(head.id) {
+        let mut local_discarded = Discarded::default();
+        trace.local_packs(prelude, &mut local_discarded).and_then(|(len, mut values)| {
+            let value = values.remove(&root.id)?;
+            discarded = local_discarded;
+            Some(ConstructorPath { exit: head.id, prefix: prelude[..len].to_vec(), value })
+        })
+    } else {
+        None
+    };
+    let retains_head = local_path.is_some();
+    let paths = if let Some(path) = local_path {
+        vec![path]
+    } else if prelude.is_empty() {
+        trace.trace(head.id, root, &mut discarded)?
+    } else if let [pack @ IrInstruction::EnumConstruct { enum_name: owner, variant, fields, .. }] = prelude {
         // A direct constructor can share the first dispatch block. Its
         // independent fields joined at this block before the tag tests.
         let layout = layouts.get(owner)?;
@@ -561,14 +609,14 @@ fn plan<'a>(
             return None;
         }
         let nested = fields.iter().enumerate().filter(|(_, field)| !analysis.scalar_payload(field)).collect::<Vec<_>>();
-        if nested.len() < 2 {
+        if nested.is_empty() {
             return None;
         }
         let value = KnownEnum { owner, variant, fields: fields.iter().cloned().map(Field::Scalar).collect() };
         discarded.instruction(pack, true);
         trace.trace_product(head.id, value, &nested, &mut discarded)?
     } else {
-        trace.trace(head.id, root, &mut discarded)?
+        return None;
     };
     let mut plan = Rewrite::default();
     let mut cursor = head.id;
@@ -578,7 +626,7 @@ fn plan<'a>(
     loop {
         let block = *analysis.blocks.get(&cursor)?;
         if !plan.remove_blocks.insert(cursor)
-            || analysis.pinned(cursor)
+            || (analysis.pinned(cursor) && !(retains_head && cursor == head.id))
             || previous.is_some_and(|previous| analysis.predecessors(cursor) != [previous])
         {
             return None;
@@ -613,25 +661,30 @@ fn plan<'a>(
         let mut target = None;
         for (check, instructions, arm) in &dispatch {
             if matches!(check.terminator, IrTerminator::Jump(_)) || decision(check, instructions, root, &path.value, layouts)? {
-                target = Some((check.id, *arm));
+                target = Some(*arm);
                 break;
             }
         }
-        let (check, arm) = target?;
-        if analysis.predecessors(arm) != [check] || analysis.pinned(arm) {
-            return None;
-        }
+        let arm = target?;
         incoming_arms.entry(arm).or_default().push(path);
     }
-    if dispatch
-        .iter()
-        .any(|(_, _, arm)| !incoming_arms.contains_key(arm) || plan.remove_blocks.contains(arm) || trace.visited.contains(arm))
-        || !trace.intermediate.is_disjoint(&plan.remove_blocks)
+    if dispatch.iter().any(|(check, _, arm)| {
+        analysis.predecessors(*arm) != [check.id]
+            || analysis.pinned(*arm)
+            || plan.remove_blocks.contains(arm)
+            || trace.visited.contains(arm)
+            || (!allow_unselected && !incoming_arms.contains_key(arm))
+    }) || !trace.intermediate.is_disjoint(&plan.remove_blocks)
     {
         return None;
     }
+    let unselected = dispatch.iter().filter_map(|(_, _, arm)| (!incoming_arms.contains_key(arm)).then_some(*arm));
+    discard_unselected_arms(analysis, unselected, &trace.visited, &mut plan.remove_blocks, &mut discarded)?;
+    if retains_head {
+        plan.remove_blocks.remove(&head.id);
+    }
     for (_, _, arm) in dispatch {
-        let mut paths = incoming_arms.remove(&arm)?;
+        let Some(mut paths) = incoming_arms.remove(&arm) else { continue };
         let mut replacement = (*analysis.blocks.get(&arm)?).clone();
         if replacement.runtime_error.is_some() {
             return None;
@@ -641,6 +694,9 @@ fn plan<'a>(
             let path = paths.pop()?;
             drop_payload_projections(&mut replacement, prefix, &mut discarded);
             forward_payloads(analysis, &mut replacement, first, &mut plan.remove_locals);
+            if retains_head {
+                forward_arm_result(analysis, &mut replacement.instructions, &mut plan.remove_locals);
+            }
             replacement.id = path.exit;
             replacement.instructions.splice(..0, path.prefix);
             plan.replacements.insert(path.exit, replacement);
@@ -677,6 +733,74 @@ fn plan<'a>(
     plan.remove_blocks.extend(trace.intermediate);
     plan.remove_locals.extend(discarded.writes.into_keys());
     Some(plan)
+}
+
+fn forward_arm_result(analysis: &Analysis<'_>, instructions: &mut Vec<IrInstruction>, removed: &mut HashSet<usize>) {
+    let [.., producer, IrInstruction::Move { dest, src: IrOperand::Var(temp) }] = instructions.as_mut_slice() else { return };
+    if !scalar(&dest.ty) || dest.ty != temp.ty || !analysis.temporary(temp, 1) || analysis.borrow_bindings.contains(&dest.id) {
+        return;
+    }
+    let uses_destination = |value: &IrOperand| matches!(value, IrOperand::Var(source) if source.id == dest.id);
+    let result = match producer {
+        IrInstruction::LoadConst { dest, .. } => dest,
+        IrInstruction::Binary { dest, left, right, .. } if !uses_destination(left) && !uses_destination(right) => dest,
+        IrInstruction::Unary { dest, op: UnaryOp::Neg | UnaryOp::Not, operand } if !uses_destination(operand) => dest,
+        _ => return,
+    };
+    if result.id == temp.id && result.ty == temp.ty && result.id != dest.id {
+        removed.insert(temp.id);
+        *result = dest.clone();
+        instructions.pop();
+    }
+}
+
+fn discard_unselected_arms(
+    analysis: &Analysis<'_>,
+    arms: impl Iterator<Item = BlockId>,
+    traced: &HashSet<BlockId>,
+    removed: &mut HashSet<BlockId>,
+    discarded: &mut Discarded,
+) -> Option<()> {
+    let mut pending = arms.collect::<Vec<_>>();
+    let mut removed_predecessors = HashMap::<BlockId, usize>::new();
+    while let Some(id) = pending.pop() {
+        if !removed.insert(id) {
+            continue;
+        }
+        if analysis.pinned(id) || traced.contains(&id) {
+            return None;
+        }
+        let block = analysis.blocks.get(&id)?;
+        for instruction in &block.instructions {
+            if !matches!(
+                instruction,
+                IrInstruction::LoadConst { .. }
+                    | IrInstruction::Move { .. }
+                    | IrInstruction::Binary { .. }
+                    | IrInstruction::Unary { op: UnaryOp::Neg | UnaryOp::Not, .. }
+                    | IrInstruction::Tuple { .. }
+                    | IrInstruction::EnumConstruct { .. }
+                    | IrInstruction::EnumTag { .. }
+                    | IrInstruction::EnumPayload { .. }
+            ) {
+                return None;
+            }
+            discarded.instruction(instruction, false);
+        }
+        if let IrTerminator::Branch { cond: IrOperand::Var(value), .. } | IrTerminator::Return(Some(IrOperand::Var(value))) =
+            &block.terminator
+        {
+            discarded.read(value);
+        }
+        for target in targets(&block.terminator).into_iter().flatten() {
+            let count = removed_predecessors.entry(target).or_default();
+            *count += 1;
+            if *count == analysis.predecessors(target).len() {
+                pending.push(target);
+            }
+        }
+    }
+    Some(())
 }
 
 fn projected_payloads(

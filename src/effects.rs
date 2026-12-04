@@ -8,7 +8,7 @@ use crate::resolve::ModuleResolver;
 use cellscript_artifact_checker::effect_facts::EffectFacts;
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct InferredEffects {
     module: String,
     facts: BTreeMap<String, EffectFacts>,
