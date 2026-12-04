@@ -862,6 +862,81 @@ action wrapper(witness amount: u64) -> Token {
     );
 }
 
+fn assert_external_package_calls(package: &std::path::Path, inputs: &[(u64, u64)], retained_calls: &[(&str, &str, usize)]) {
+    use cellscript::runtime_errors::CellScriptRuntimeError;
+    use cellscript::{CompileOptions, CompilerDiagnostics, EntryWitnessArg, OptimizationPass, VerifiedLoweringRecord};
+    use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    lock_package(package);
+    let output = cellc_command()
+        .current_dir(package)
+        .args(["build", "--production", "--frozen", "--offline", "--target", "riscv64-elf"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let verified = cellc_command()
+        .current_dir(package)
+        .args(["verify-artifact", "build/main.elf", "--production"])
+        .output()
+        .unwrap();
+    assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
+    let standard_elf = std::fs::read(package.join("build/main.elf")).unwrap();
+    let standard_metadata: cellscript::CompileMetadata =
+        serde_json::from_slice(&std::fs::read(package.join("build/main.elf.meta.json")).unwrap()).unwrap();
+    let standard_lowering: VerifiedLoweringRecord =
+        serde_json::from_slice(&std::fs::read(package.join("build/main.elf.lowering.json")).unwrap()).unwrap();
+
+    let ordinary = cellscript::compile_path(
+        camino::Utf8Path::from_path(package).unwrap(),
+        CompileOptions {
+            target: Some("riscv64-elf".into()),
+            diagnostics: CompilerDiagnostics::default().without(OptimizationPass::Inlining),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ordinary.validate().unwrap();
+    let ordinary_lowering = ordinary.verified_lowering_record.as_ref().unwrap();
+    let calls = |lowering: &VerifiedLoweringRecord| {
+        let mut counts = BTreeMap::new();
+        for entry in &lowering.typed_semantics.entries {
+            for call in entry.blocks.iter().flat_map(|block| &block.operations).filter_map(|op| op.call.as_ref()) {
+                *counts.entry((entry.name.clone(), call.target.clone())).or_insert(0) += 1;
+            }
+        }
+        counts
+    };
+    assert!(calls(&standard_lowering).is_empty(), "standard package build retained an ordinary call");
+    assert_eq!(standard_lowering.typed_semantics.entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>(), ["run"]);
+    assert_eq!(
+        calls(ordinary_lowering),
+        retained_calls.iter().map(|&(caller, callee, count)| ((caller.to_owned(), callee.to_owned()), count)).collect(),
+        "ordinary linked call edges"
+    );
+    let names = retained_calls.iter().map(|&(_, callee, _)| callee).chain(["run"]).collect::<BTreeSet<_>>();
+    let mut emitted = ordinary_lowering.typed_semantics.entries.iter().map(|entry| entry.name.as_str()).collect::<Vec<_>>();
+    emitted.sort_unstable();
+    assert_eq!(emitted, names.into_iter().collect::<Vec<_>>(), "each canonical imported label has one body");
+
+    for (mode, elf, metadata) in [
+        ("standard", &standard_elf, &standard_metadata),
+        ("ordinary", &ordinary.artifact_bytes, &ordinary.metadata),
+    ] {
+        let entry = metadata.actions.iter().find(|action| action.name == "run").unwrap();
+        for &(input, expected) in inputs {
+            for (result, exit_code) in [(expected, 0), (expected ^ 1, CellScriptRuntimeError::AssertionFailed as i64)] {
+                let payload = entry.entry_witness_args(&[EntryWitnessArg::U64(input), EntryWitnessArg::U64(result)]).unwrap();
+                let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+                fixture.witnesses =
+                    vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+                let execution = ckb_script_runner::execute_cellscript_script(elf, &fixture);
+                assert_eq!(execution.exit_code, exit_code, "{mode} package with input {input} and expected value {result}");
+            }
+        }
+    }
+}
+
 #[test]
 fn cellc_compiles_external_dependency_function_calls() {
     let temp = tempfile::tempdir().unwrap();
@@ -914,22 +989,14 @@ dep_pkg = { path = "../dep_pkg" }
         r#"
 module app::main;
 
-action run(witness x: u64) -> u64 {
-
-        return dep::math::add_one(x);
+action run(witness x: u64, witness expected: u64) {
+    require dep::math::add_one(x) == expected;
 }
 "#,
     )
     .unwrap();
 
-    lock_package(&app_root);
-    let output = Command::new(env!("CARGO_BIN_EXE_cellc")).arg(&app_root).output().unwrap();
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
-
-    let artifact = std::fs::read_to_string(app_root.join("build").join("main.s")).unwrap();
-    assert!(artifact.contains("call __cellscript.ext.6465703a3a6d617468.add_one"), "external call was not lowered:\n{}", artifact);
-    assert!(artifact.contains("__cellscript.ext.6465703a3a6d617468.add_one:"), "external helper body was not merged:\n{}", artifact);
-    assert!(!artifact.contains("call dep::math::add_one"), "qualified label leaked into assembly:\n{}", artifact);
+    assert_external_package_calls(&app_root, &[(0, 1), (17, 18)], &[("run", "__cellscript.ext.6465703a3a6d617468.add_one", 1)]);
 }
 
 #[test]
@@ -1105,33 +1172,14 @@ module app::main;
 use dep::math::add_one as plus_one;
 use dep::math::add_one as inc;
 
-action run(witness x: u64) -> u64 {
-
-        return plus_one(x) + inc(x);
+action run(witness x: u64, witness expected: u64) {
+    require plus_one(x) + inc(x) == expected;
 }
 "#,
     )
     .unwrap();
 
-    lock_package(&app_root);
-    let output = Command::new(env!("CARGO_BIN_EXE_cellc")).arg(&app_root).output().unwrap();
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
-
-    let artifact = std::fs::read_to_string(app_root.join("build").join("main.s")).unwrap();
-    assert!(
-        artifact.contains("call __cellscript.ext.6465703a3a6d617468.add_one"),
-        "aliased external call was not lowered:\n{}",
-        artifact
-    );
-    assert_eq!(
-        artifact.matches("__cellscript.ext.6465703a3a6d617468.add_one:").count(),
-        1,
-        "aliases must share one defining helper body"
-    );
-    assert!(!artifact.contains("plus_one:"), "a source alias must not create a second physical helper:\n{}", artifact);
-    assert!(!artifact.contains("call inc"), "duplicate alias did not reuse the canonical imported label:\n{}", artifact);
-    assert!(!artifact.contains("inc:"), "duplicate alias emitted a second helper body:\n{}", artifact);
-    assert!(!artifact.contains("call add_one"), "alias call fell back to the dependency basename:\n{}", artifact);
+    assert_external_package_calls(&app_root, &[(0, 2), (17, 36)], &[("run", "__cellscript.ext.6465703a3a6d617468.add_one", 2)]);
 }
 
 #[test]
@@ -1197,29 +1245,20 @@ dep_b_pkg = { path = "../dep_b_pkg" }
         r#"
 module app::main;
 
-action run(witness x: u64) -> u64 {
-
-        return dep_a::math::add_one(x) + dep_b::math::add_one(x);
+action run(witness x: u64, witness expected: u64) {
+    let left = dep_a::math::add_one(x);
+    let right = dep_b::math::add_one(x);
+    require left * 10 + right == expected;
 }
 "#,
     )
     .unwrap();
 
-    lock_package(&app_root);
-    let output = Command::new(env!("CARGO_BIN_EXE_cellc")).arg(&app_root).output().unwrap();
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
-
-    let artifact = std::fs::read_to_string(app_root.join("build").join("main.s")).unwrap();
-    assert!(artifact.contains("call __cellscript.ext.6465705f613a3a6d617468.add_one"), "dep_a call was not lowered:\n{}", artifact);
-    assert!(artifact.contains("call __cellscript.ext.6465705f623a3a6d617468.add_one"), "dep_b call was not lowered:\n{}", artifact);
-    assert!(
-        artifact.contains("__cellscript.ext.6465705f613a3a6d617468.add_one:")
-            && artifact.contains("__cellscript.ext.6465705f623a3a6d617468.add_one:"),
-        "same-basename external helpers were not both merged:\n{}",
-        artifact
+    assert_external_package_calls(
+        &app_root,
+        &[(0, 12), (17, 199)],
+        &[("run", "__cellscript.ext.6465705f613a3a6d617468.add_one", 1), ("run", "__cellscript.ext.6465705f623a3a6d617468.add_one", 1)],
     );
-    assert!(!artifact.contains("call dep_a::math::add_one"), "dep_a qualified label leaked into assembly:\n{}", artifact);
-    assert!(!artifact.contains("call dep_b::math::add_one"), "dep_b qualified label leaked into assembly:\n{}", artifact);
 }
 
 #[test]
@@ -1278,30 +1317,20 @@ dep_pkg = { path = "../dep_pkg" }
         r#"
 module app::main;
 
-action run(witness x: u64) -> u64 {
-
-        return dep::math::add_two(x);
+action run(witness x: u64, witness expected: u64) {
+    require dep::math::add_two(x) == expected;
 }
 "#,
     )
     .unwrap();
 
-    lock_package(&app_root);
-    let output = Command::new(env!("CARGO_BIN_EXE_cellc")).arg(&app_root).output().unwrap();
-    assert!(output.status.success(), "stderr: {}", String::from_utf8_lossy(&output.stderr));
-
-    let artifact = std::fs::read_to_string(app_root.join("build").join("main.s")).unwrap();
-    assert!(artifact.contains("call __cellscript.ext.6465703a3a6d617468.add_two"), "outer helper call was not lowered:\n{}", artifact);
-    assert!(
-        artifact.contains("call __cellscript.ext.6465703a3a6d617468.add_one"),
-        "transitive helper call was not lowered:\n{}",
-        artifact
-    );
-    assert!(
-        artifact.contains("__cellscript.ext.6465703a3a6d617468.add_two:")
-            && artifact.contains("__cellscript.ext.6465703a3a6d617468.add_one:"),
-        "transitive external helpers were not merged:\n{}",
-        artifact
+    assert_external_package_calls(
+        &app_root,
+        &[(0, 2), (17, 19)],
+        &[
+            ("run", "__cellscript.ext.6465703a3a6d617468.add_two", 1),
+            ("__cellscript.ext.6465703a3a6d617468.add_two", "__cellscript.ext.6465703a3a6d617468.add_one", 1),
+        ],
     );
 }
 

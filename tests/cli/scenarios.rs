@@ -440,17 +440,22 @@ action ping() -> u64 {
 // cellscript-test: expect-artifact-format: RISC-V assembly
 // cellscript-test: expect-action: run
 // cellscript-test: expect-function: helper
+// cellscript-test: expect-no-function: increment
 // cellscript-test: expect-no-action: helper
 // cellscript-test: expect-no-lock: run
 module demo::tests::entries;
 
 fn helper(x: u64) -> u64 {
+    if x == 0 { return 0; }
+    return 1 + helper(x - 1);
+}
+
+fn increment(x: u64) -> u64 {
     x + 1
 }
 
 action run(witness x: u64) -> u64 {
-
-        helper(x)
+    increment(helper(x))
 }
 "#,
     )

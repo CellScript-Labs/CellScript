@@ -1,3 +1,6 @@
+#[path = "support/ckb_script_runner.rs"]
+#[allow(dead_code)]
+mod ckb_script_runner;
 mod common;
 #[path = "cli/fixtures.rs"]
 mod fixtures;

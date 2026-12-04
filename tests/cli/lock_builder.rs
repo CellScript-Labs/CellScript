@@ -71,7 +71,7 @@ fn cellc_gen_builder_lock_only_typescript_executes_native_codec_parity() {
         String::from_utf8_lossy(&checked.stderr)
     );
     let tested = Command::new("node")
-        .args(["--test", "test/builder.test.mjs", "test/native-parity.test.mjs"])
+        .args(["--test", "--test-reporter=tap", "test/builder.test.mjs", "test/native-parity.test.mjs"])
         .current_dir(&sdk)
         .output()
         .unwrap();
