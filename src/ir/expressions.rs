@@ -99,7 +99,8 @@ impl IrGenerator<'_> {
                 let mut active = current;
                 let mut args = Vec::with_capacity(call.args.len());
                 for (index, arg) in call.args.iter().enumerate() {
-                    let lowered = if let Some(expected_ty) = param_types.as_ref().and_then(|params| params.get(index)) {
+                    let expected_type = param_types.as_ref().and_then(|params| params.get(index));
+                    let lowered = if let Some(expected_ty) = expected_type {
                         self.lower_expr_with_expected_type(arg, expected_ty, active, blocks, vars)
                     } else {
                         self.lower_expr(arg, active, blocks, vars)
@@ -108,7 +109,18 @@ impl IrGenerator<'_> {
                         return lowered;
                     };
                     active = next;
-                    args.push(lowered.operand);
+                    let mut operand = lowered.operand;
+                    // A later argument can reassign a local before the call
+                    // reads its slot. Capture the current by-value argument
+                    // here, before lowering the next one.
+                    if index + 1 < call.args.len()
+                        && expected_type.is_some_and(|ty| !matches!(ty, IrType::Ref(_) | IrType::MutRef(_)))
+                        && matches!(&operand, IrOperand::Var(var) if self.mutable_local_ids.contains(&var.id))
+                    {
+                        let snapshot = self.materialize_owned_operand("argument_value", operand, self.block_mut(blocks, active));
+                        operand = IrOperand::Var(snapshot);
+                    }
+                    args.push(operand);
                 }
                 match self.call_return_type(source_func, &func) {
                     Some(Some(return_type)) => {

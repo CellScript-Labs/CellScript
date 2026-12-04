@@ -20,14 +20,16 @@ without a machine call. Eligibility comes from the validated concrete body,
 including resolved generic specializations. A helper can forward a `u64`, a
 `u128`, or an immutable fixed record with those field types. A helper with a
 single call site can also return one checked `u128` operation over its parameters.
-The caller evaluates every argument in source order before the rewrite. A
-mutable scalar argument keeps its value snapshot, and a trapping argument still
-fails even if the helper discards its result.
+The caller evaluates every argument in source order before the rewrite. Both
+ordinary and inlined calls capture a by-value argument from a mutable local
+before evaluating later arguments. An inlined scalar result also keeps its
+value across subsequent assignments. A trapping argument still fails even if
+the helper discards its result.
 
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Shared
 wide arithmetic, calls across module boundaries, and value shapes outside the
 admitted set keep their call boundaries. The native artifact cache uses
-generation v237 with this lowering.
+generation v238 with this lowering.
 
 ### CKB-VM measurements
 

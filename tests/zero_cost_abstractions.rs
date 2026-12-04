@@ -5,7 +5,10 @@
 mod ckb_script_runner;
 
 use cellscript::runtime_errors::CellScriptRuntimeError;
-use cellscript::{compile_with_executable_surface_policy, CompileOptions, EntryWitnessArg as Arg, ExecutableSurfacePolicy};
+use cellscript::{
+    compile_with_executable_surface_policy, CompileOptions, CompilerDiagnostics, EntryWitnessArg as Arg, ExecutableSurfacePolicy,
+    OptimizationPass,
+};
 use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
 use serde::Serialize;
 
@@ -155,12 +158,12 @@ struct Measurement {
     success_cycles: Vec<u64>,
 }
 
-fn measure(case: &Case<'_>, abstracted: bool) -> Measurement {
+fn measure(case: &Case<'_>, abstracted: bool, diagnostics: CompilerDiagnostics) -> Measurement {
     let (helper, body) = if abstracted { (case.helper, case.abstraction) } else { ("", case.inline) };
     let source = format!("module {}; {} {} action verify({}) {{ {} }}", case.name, case.declarations, helper, case.parameters, body);
     let result = compile_with_executable_surface_policy(
         &source,
-        CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, ..Default::default() },
+        CompileOptions { target: Some("riscv64-elf".into()), source_contracts: true, diagnostics, ..Default::default() },
         ExecutableSurfacePolicy::DenyFailClosed,
     )
     .unwrap_or_else(|error| panic!("{} abstracted={abstracted}: {error}", case.name));
@@ -193,10 +196,57 @@ fn report_abstraction_measurements() {
     measure_pairs(false);
 }
 
+#[test]
+fn by_value_arguments_capture_mutable_locals_before_later_arguments() {
+    let samples = [
+        Case {
+            name: "scalar_argument_snapshot",
+            declarations: "",
+            parameters: "witness original: u64, witness changed: u64",
+            helper: "private fn first(a: u64, b: u64) -> u64 { let _ = b; return a; }",
+            inline: "let mut x = original; let got = x; x = changed; require got == original; require x == changed;",
+            abstraction: "let mut x = original; let got = first(a: x, b: { x = changed; 0 }); require got == original; require x == changed;",
+            inputs: vec![Input { arguments: vec![Arg::U64(17), Arg::U64(65)], exit_code: 0 }],
+        },
+        Case {
+            name: "wide_argument_snapshot",
+            declarations: "",
+            parameters: "witness original: u128, witness changed: u128, witness expected: u128",
+            helper: "private fn sum(a: u128, b: u128) -> u128 { a + b }",
+            inline: "let mut x = original; let saved = x; x = changed; let got = saved + original; require got == expected; require x == changed;",
+            abstraction:
+                "let mut x = original; let got = sum(x, { x = changed; original }); require got == expected; require x == changed;",
+            inputs: vec![
+                Input { arguments: vec![Arg::U128(1 << 80), Arg::U128(65), Arg::U128(1 << 81)], exit_code: 0 },
+                Input { arguments: vec![Arg::U128(u128::MAX), Arg::U128(0), Arg::U128(u128::MAX)], exit_code: OVERFLOW },
+            ],
+        },
+        Case {
+            name: "record_argument_snapshot",
+            declarations: "private struct Pair<T: fixed_value> { left: T, right: T, }",
+            parameters: "witness original: u64, witness changed: u64",
+            helper: "private fn first(a: Pair<u64>, b: u64) -> Pair<u64> { let _ = b; return a; }",
+            inline: "let mut pair = new Pair<u64> { left: 9, right: original, };
+                     let got = pair; pair.right = changed; require got.right == original; require pair.right == changed;",
+            abstraction: "let mut pair = new Pair<u64> { left: 9, right: original, };
+                          let got = first(pair, { pair.right = changed; 0 });
+                          require got.right == original; require pair.right == changed;",
+            inputs: vec![Input { arguments: vec![Arg::U64(17), Arg::U64(65)], exit_code: 0 }],
+        },
+    ];
+    for case in samples {
+        for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::default().without(OptimizationPass::Inlining)] {
+            let inline = measure(&case, false, diagnostics);
+            let abstracted = measure(&case, true, diagnostics);
+            assert_eq!(abstracted.exit_codes, inline.exit_codes, "{} {diagnostics}", case.name);
+        }
+    }
+}
+
 fn measure_pairs(check_cost: bool) {
     for case in cases() {
-        let inline = measure(&case, false);
-        let abstraction = measure(&case, true);
+        let inline = measure(&case, false, CompilerDiagnostics::default());
+        let abstraction = measure(&case, true, CompilerDiagnostics::default());
         println!("{}", serde_json::json!({ "case": case.name, "inline": inline, "abstraction": abstraction }));
         assert_eq!(abstraction.exit_codes, inline.exit_codes, "{}", case.name);
         if check_cost {
