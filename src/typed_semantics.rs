@@ -6,16 +6,16 @@ use crate::ir::{self, IrInstruction, IrOperand, IrTerminator, IrType, IrVar};
 use crate::CompileMetadata;
 use cellscript_artifact_checker::{
     canonical_hash, ArtifactContractDescriptor, ArtifactEntryContract, CellBindingMembership, CellBindingRole, CellBindingSource,
-    CellDisposition, CellEnvelopeDisposition, ClaimExecutionBinding, EntryDispatchContract, FieldDisposition, InputDisposition,
-    KernelExecutionBinding, LayeredSemanticIdentities, LifecycleExecutionBinding, OperationSemanticNode, OutputOrigin,
-    PoolExecutionBinding, ProvenanceBinding, ProvenanceGraph, ProvenanceNode, RoleBinding, SemanticClaim, SemanticFoundationRecord,
-    SuccessorExecutionBinding, SuccessorExecutionContract, SuccessorFieldValue, TypedSemanticBlock, TypedSemanticBorrow,
-    TypedSemanticCall, TypedSemanticCellBinding, TypedSemanticConstant, TypedSemanticCreatePattern, TypedSemanticEntry,
-    TypedSemanticField, TypedSemanticInstantiation, TypedSemanticLocal, TypedSemanticOperand, TypedSemanticOperation,
-    TypedSemanticOperationDetail, TypedSemanticOwnership, TypedSemanticParam, TypedSemanticRecord, TypedSemanticRuntimeError,
-    TypedSemanticType, TypedSemanticVariant, TypedSemanticVariantField, ValueProvenance, PROVENANCE_GRAPH_SCHEMA,
-    PROVENANCE_GRAPH_VERSION, SEMANTIC_FOUNDATION_SCHEMA, SEMANTIC_FOUNDATION_VERSION, TYPED_SEMANTICS_SCHEMA,
-    TYPED_SEMANTICS_VERSION,
+    CellDisposition, CellEnvelopeDisposition, ClaimDecision, ClaimExecutionBinding, EntryDispatchContract, FieldDisposition,
+    InputDisposition, KernelExecutionBinding, LayeredSemanticIdentities, LifecycleExecutionBinding, OperationSemanticNode,
+    OutputOrigin, PoolExecutionBinding, ProvenanceBinding, ProvenanceGraph, ProvenanceNode, RoleBinding, SemanticClaim,
+    SemanticFoundationRecord, SuccessorExecutionBinding, SuccessorExecutionContract, SuccessorFieldValue, TypedSemanticBlock,
+    TypedSemanticBorrow, TypedSemanticCall, TypedSemanticCellBinding, TypedSemanticConstant, TypedSemanticCreatePattern,
+    TypedSemanticEntry, TypedSemanticField, TypedSemanticInstantiation, TypedSemanticLocal, TypedSemanticOperand,
+    TypedSemanticOperation, TypedSemanticOperationDetail, TypedSemanticOwnership, TypedSemanticParam, TypedSemanticRecord,
+    TypedSemanticRuntimeError, TypedSemanticType, TypedSemanticVariant, TypedSemanticVariantField, ValueProvenance,
+    PROVENANCE_GRAPH_SCHEMA, PROVENANCE_GRAPH_VERSION, SEMANTIC_FOUNDATION_SCHEMA, SEMANTIC_FOUNDATION_VERSION,
+    TYPED_SEMANTICS_SCHEMA, TYPED_SEMANTICS_VERSION,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -1742,6 +1742,18 @@ fn build_claims(
                 .get(&(entry_id.clone(), condition_block))
                 .cloned()
                 .expect("lowered require branch has canonical condition provenance");
+            let following_conditions = claim
+                .following_conditions
+                .iter()
+                .map(|block| {
+                    let block = u32::try_from(block.0).unwrap_or(u32::MAX);
+                    let node_id = condition_nodes
+                        .get(&(entry_id.clone(), block))
+                        .cloned()
+                        .expect("short-circuit require branch has canonical condition provenance");
+                    ClaimDecision { block, node_id }
+                })
+                .collect();
             let failure_error_code = typed_entry
                 .blocks
                 .iter()
@@ -1759,7 +1771,14 @@ fn build_claims(
                 "checked-runtime".to_string(),
                 true,
                 evidence_reference,
-                Some(ClaimExecutionBinding { condition_block, condition_node_id, success_block, failure_block, failure_error_code }),
+                Some(ClaimExecutionBinding {
+                    condition_block,
+                    condition_node_id,
+                    following_conditions,
+                    success_block,
+                    failure_block,
+                    failure_error_code,
+                }),
             ));
         }
         for audit in audit_claims {

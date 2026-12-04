@@ -333,7 +333,7 @@ impl CodeGenerator {
             .iter()
             .filter_map(|block| match (block.instructions.last(), &block.terminator) {
                 (Some(IrInstruction::Binary { dest, .. }), IrTerminator::Branch { cond: IrOperand::Var(cond), .. })
-                    if dest.id == cond.id && body_var_use_count(body, dest.id) == 1 =>
+                    if dest.id == cond.id && crate::ir::body_var_use_count(body, dest.id) == 1 =>
                 {
                     Some(dest.id)
                 }

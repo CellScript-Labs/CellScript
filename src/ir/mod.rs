@@ -24,6 +24,7 @@ mod cell_operations;
 mod cell_patterns;
 mod checks;
 mod collection_calls;
+mod condition_fusion;
 mod control_flow;
 mod data_declarations;
 mod entries;
@@ -55,6 +56,7 @@ pub(crate) use nominal::resolved_types_equal;
 pub(crate) use type_visit::visit_instruction_types;
 pub(crate) use validate::validate_structure;
 pub mod allocated;
+mod operand_uses;
 mod optimize;
 use allocated::IrAllocatedValue;
 mod lock_policy;
@@ -62,6 +64,8 @@ mod policy;
 pub(crate) use lock_policy::bind_single_lock_entry;
 mod value_aggregates;
 pub use bindings::{IrCellBinding, IrCellBindingRole, IrCellMembership, IrCellSource};
+pub(crate) use condition_fusion::fuse_condition_branches;
+pub(crate) use operand_uses::body_var_use_count;
 pub(crate) use optimize::optimize_runtime_operations;
 pub(crate) use policy::{bind_artifact_policy, bind_single_entry_cells};
 
@@ -840,8 +844,20 @@ pub struct IrBody {
     /// semantic foundation distinguish the claim itself from auxiliary
     /// ProofPlan/runtime obligations.
     pub enforced_claims: Vec<IrEnforcedClaim>,
+    /// Lowering hints for a Boolean evaluation that can feed a branch directly.
+    #[doc(hidden)]
+    pub materialized_branches: Vec<IrMaterializedBranch>,
     pub zk_origins: Vec<cellscript_artifact_checker::zk_profile::ZkSourceOrigin>,
     pub blocks: Vec<IrBlock>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct IrMaterializedBranch {
+    pub start: BlockId,
+    pub on_true: BlockId,
+    pub on_false: BlockId,
+    pub join: BlockId,
+    pub result: usize,
 }
 
 /// Effective control-flow reachability for literal boolean branches. The
@@ -884,6 +900,7 @@ pub struct IrTrustedExternalCall {
 pub struct IrEnforcedClaim {
     pub statement: String,
     pub condition_block: BlockId,
+    pub following_conditions: Vec<BlockId>,
     pub success_block: BlockId,
     pub failure_block: BlockId,
     pub span: Span,
@@ -1419,6 +1436,7 @@ pub struct IrGenerator<'a> {
     borrow_regions: Vec<IrBorrowRegion>,
     trusted_external_calls: Vec<IrTrustedExternalCall>,
     enforced_claims: Vec<IrEnforcedClaim>,
+    materialized_branches: Vec<IrMaterializedBranch>,
     record_update_copied_fields: HashMap<usize, HashSet<String>>,
     successor_relations: Vec<IrSuccessorRelation>,
     source_dispositions: Vec<IrSourceDisposition>,
@@ -1693,6 +1711,7 @@ impl<'scope> IrGenerator<'scope> {
             borrow_regions: Vec::new(),
             trusted_external_calls: Vec::new(),
             enforced_claims: Vec::new(),
+            materialized_branches: Vec::new(),
             record_update_copied_fields: HashMap::new(),
             successor_relations: Vec::new(),
             source_dispositions: Vec::new(),
@@ -2004,6 +2023,7 @@ impl<'scope> IrGenerator<'scope> {
         self.source_bindings.clear();
         self.borrow_regions.clear();
         self.enforced_claims.clear();
+        self.materialized_branches.clear();
         self.record_update_copied_fields.clear();
         self.zk_origins.clear();
         self.loop_targets.clear();
@@ -2100,6 +2120,7 @@ impl<'scope> IrGenerator<'scope> {
                 borrow_regions,
                 trusted_external_calls,
                 enforced_claims,
+                materialized_branches: std::mem::take(&mut self.materialized_branches),
                 zk_origins: std::mem::take(&mut self.zk_origins),
                 blocks,
             },

@@ -20,6 +20,7 @@ fn reassigned_copies_have_own_storage_and_conflicting_pointer_aliases_terminate(
             borrow_regions: vec![],
             trusted_external_calls: vec![],
             enforced_claims: vec![],
+            materialized_branches: Vec::new(),
             zk_origins: vec![],
             blocks: vec![crate::ir::IrBlock {
                 id: crate::ir::BlockId(0),

@@ -391,6 +391,7 @@ mod tests {
             borrow_regions: Vec::new(),
             trusted_external_calls: Vec::new(),
             enforced_claims: Vec::new(),
+            materialized_branches: Vec::new(),
             zk_origins: Vec::new(),
             blocks: Vec::new(),
         }

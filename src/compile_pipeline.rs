@@ -112,6 +112,9 @@ pub(super) fn prepare_compile_ir(
     // those facts before representation-only IR optimization.
     let scoped_facts = effects::populate(&mut ir)?;
     ir::optimize_runtime_operations(&mut ir, options.diagnostics);
+    if options.diagnostics.enabled(OptimizationPass::BranchFusion) {
+        ir::fuse_condition_branches(&mut ir);
+    }
     let optimized_facts = effects::infer_ir(&ir)?;
     for item in &ir.items {
         let name = match item {

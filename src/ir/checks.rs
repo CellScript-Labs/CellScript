@@ -81,6 +81,7 @@ impl IrGenerator<'_> {
         self.enforced_claims.push(IrEnforcedClaim {
             statement,
             condition_block: active,
+            following_conditions: Vec::new(),
             success_block: ok_block,
             failure_block: fail_block,
             span,

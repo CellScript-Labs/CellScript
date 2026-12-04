@@ -17,6 +17,7 @@ fn open_verifier_delegation_evidence_uses_the_structured_handle_class() {
         borrow_regions: vec![],
         trusted_external_calls: vec![],
         enforced_claims: vec![],
+        materialized_branches: Vec::new(),
         zk_origins: vec![],
         blocks: vec![],
     };
@@ -83,6 +84,7 @@ fn ordinary_function_labels_cannot_acquire_runtime_hash_storage_evidence() {
                 borrow_regions: vec![],
                 trusted_external_calls: vec![],
                 enforced_claims: vec![],
+                materialized_branches: Vec::new(),
                 zk_origins: vec![],
                 blocks: vec![IrBlock {
                     id: BlockId(0),

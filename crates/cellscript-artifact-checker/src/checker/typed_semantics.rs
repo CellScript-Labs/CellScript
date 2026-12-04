@@ -1035,39 +1035,106 @@ pub(super) fn validate_claim_execution(
     let Some(failure_block) = entry.blocks.iter().find(|block| block.id == execution.failure_block) else {
         return false;
     };
-    if condition_block.terminator != "branch"
-        || condition_block.successors != [execution.success_block, execution.failure_block]
-        || success_block.id == failure_block.id
+    if success_block.id == failure_block.id
         || failure_block.terminator != "verifier-failure"
         || failure_block
             .runtime_error
             .as_ref()
             .is_none_or(|error| error.code != execution.failure_error_code || error.name != "assertion-failed")
+        || execution.failure_error_code == 0
+        || !claim_condition_matches(condition_block, &execution.condition_node_id, &claim.entry_id, foundation)
     {
         return false;
     }
-    let Some(condition) = condition_block
+    if execution.following_conditions.is_empty() {
+        return condition_block.successors == [execution.success_block, execution.failure_block];
+    }
+    validate_claim_decision_graph(entry, execution, foundation)
+}
+
+fn claim_condition_matches(block: &TypedSemanticBlock, node: &str, entry_id: &str, foundation: &SemanticFoundationRecord) -> bool {
+    if block.terminator != "branch" || block.successors.len() != 2 {
+        return false;
+    }
+    let Some(condition) = block
         .operations
-        .iter()
-        .rev()
-        .find(|operation| operation.opcode == "branch-condition")
+        .last()
+        .filter(|operation| operation.opcode == "branch-condition")
         .and_then(|operation| operation.operands.as_slice().first().filter(|_| operation.operands.len() == 1))
     else {
         return false;
     };
     let node_matches = if let Some(local_id) = condition.local {
-        foundation.provenance.bindings.iter().any(|binding| {
-            binding.entry_id == claim.entry_id && binding.local_id == local_id && binding.node_id == execution.condition_node_id
-        })
+        foundation
+            .provenance
+            .bindings
+            .iter()
+            .any(|binding| binding.entry_id == entry_id && binding.local_id == local_id && binding.node_id == node)
     } else if let Some(constant) = &condition.constant {
         canonical_hash("cellscript-value-provenance-node-v1", &ValueProvenance::Constant { declaration: format!("{constant:?}") })
-            .is_ok_and(|node_id| node_id == execution.condition_node_id)
+            .is_ok_and(|node_id| node_id == node)
     } else {
         false
     };
-    node_matches
-        && foundation.provenance.nodes.iter().any(|node| node.id == execution.condition_node_id)
-        && execution.failure_error_code != 0
+    node_matches && foundation.provenance.nodes.iter().any(|candidate| candidate.id == node)
+}
+
+/// Starting at the first decision, every path must reach one of the two
+/// claimed exits. Each condition consumed by that region owns a typed binding.
+fn validate_claim_decision_graph(
+    entry: &TypedSemanticEntry,
+    execution: &ClaimExecutionBinding,
+    foundation: &SemanticFoundationRecord,
+) -> bool {
+    let blocks = entry.blocks.iter().map(|block| (block.id, block)).collect::<BTreeMap<_, _>>();
+    let mut conditions = BTreeMap::new();
+    for decision in &execution.following_conditions {
+        if decision.block == execution.condition_block
+            || conditions.last_key_value().is_some_and(|(previous, _)| *previous >= decision.block)
+        {
+            return false;
+        }
+        conditions.insert(decision.block, decision.node_id.as_str());
+    }
+    let exits = [execution.success_block, execution.failure_block];
+    if exits.contains(&execution.condition_block) {
+        return false;
+    }
+    let mut pending = vec![(execution.condition_block, false)];
+    let mut active = BTreeSet::new();
+    let mut checked = BTreeSet::new();
+    while let Some((id, finishing)) = pending.pop() {
+        if checked.contains(&id) {
+            continue;
+        }
+        if finishing {
+            active.remove(&id);
+            checked.insert(id);
+            continue;
+        }
+        if exits.contains(&id) {
+            checked.insert(id);
+            continue;
+        }
+        let Some(block) = blocks.get(&id) else { return false };
+        if !active.insert(id) {
+            return false;
+        }
+        match block.terminator.as_str() {
+            "jump" if block.successors.len() == 1 => {}
+            "branch" if id == execution.condition_block => {}
+            "branch" if conditions.remove(&id).is_some_and(|node| claim_condition_matches(block, node, &entry.id, foundation)) => {}
+            _ => return false,
+        }
+        pending.push((id, true));
+        pending.extend(block.successors.iter().map(|successor| (*successor, false)));
+    }
+    conditions.is_empty()
+        && exits.iter().all(|exit| checked.contains(exit))
+        && entry.blocks.iter().all(|source| {
+            (checked.contains(&source.id) && !exits.contains(&source.id))
+                || source.successors.iter().all(|target| *target == execution.condition_block || !checked.contains(target))
+        })
 }
 
 pub(super) fn validate_provenance_acyclic(nodes: &[ProvenanceNode]) -> Result<(), CheckerError> {

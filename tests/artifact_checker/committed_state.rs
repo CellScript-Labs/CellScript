@@ -383,6 +383,59 @@ fn verified_artifact_sidecars_are_deterministic_and_canonical() {
 }
 
 #[test]
+fn short_circuit_claim_binds_every_decision_after_semantic_ids_are_rebound() {
+    let source = "module decided_claim;
+action verify(witness a: bool, witness b: bool, witness c: bool, witness d: bool) {
+    let permitted = a || b;
+    let ready = permitted && c;
+    require ready;
+    require d;
+}";
+    let valid = Fixture::from_source(source);
+    valid.check().unwrap();
+    for mutation in 0..5 {
+        let mut changed = valid.clone();
+        let claim = changed.record.typed_semantics.foundation.claims.iter_mut().find(|claim| claim.statement == "require ready").unwrap();
+        let execution = claim.execution.as_mut().unwrap();
+        assert_eq!(execution.following_conditions.len(), 2);
+        match mutation {
+            0 => execution.following_conditions.clear(),
+            1 => { execution.following_conditions.pop(); }
+            2 => execution.following_conditions[0].node_id.clone_from(&execution.condition_node_id),
+            3 => execution.following_conditions.swap(0, 1),
+            _ => {
+                let nested = execution.following_conditions.remove(0);
+                execution.condition_block = nested.block;
+                execution.condition_node_id = nested.node_id;
+                claim.evidence_reference = format!("typed-entry:{}:block:{}:branch-condition", claim.entry_id, nested.block);
+            }
+        }
+        let previous = claim.semantic_node_id.clone();
+        claim.semantic_node_id = canonical_hash(
+            "cellscript-semantic-node-claim-v1",
+            &(
+                claim.id.as_str(),
+                claim.entry_id.as_str(),
+                claim.category.as_str(),
+                claim.statement.as_str(),
+                claim.enforcement.as_str(),
+                claim.on_chain_checked,
+                claim.evidence_reference.as_str(),
+                &claim.execution,
+            ),
+        )
+        .unwrap();
+        for mapping in &mut changed.source_map.semantic_mappings {
+            if mapping.semantic_node_id == previous {
+                mapping.semantic_node_id.clone_from(&claim.semantic_node_id);
+            }
+        }
+        changed.rebind_layered_identities();
+        assert_code(&changed, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+    }
+}
+
+#[test]
 fn checker_accepts_native_edition_2027_type_script_trigger_and_disposition() {
     let result = compile(
         NATIVE_EDITION_2027_SOURCE,

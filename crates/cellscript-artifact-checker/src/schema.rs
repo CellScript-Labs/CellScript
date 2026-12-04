@@ -764,9 +764,19 @@ pub struct SemanticClaim {
 pub struct ClaimExecutionBinding {
     pub condition_block: u32,
     pub condition_node_id: String,
+    /// Other short-circuit decisions, ordered by typed block ID.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub following_conditions: Vec<ClaimDecision>,
     pub success_block: u32,
     pub failure_block: u32,
     pub failure_error_code: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimDecision {
+    pub block: u32,
+    pub node_id: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -274,22 +274,87 @@ fn forwarding_preserves_nested_argument_order_and_short_circuit() {
     };
     check_pair(&ordered, "select_middle", 0, 1, true);
 
-    let short_circuit = Case {
-        name: "conditional_argument_trap",
+    for (name, abstraction) in [
+        ("conditional_argument_trap", "let ok = skip || take(value, 42 / divisor) == expected; require ok;"),
+        ("direct_conditional_argument_trap", "require skip || take(value, 42 / divisor) == expected;"),
+        (
+            "forwarded_conditional_argument_trap",
+            "let mut resolved = skip || take(value, 42 / divisor) == expected; let ok = resolved; require ok;",
+        ),
+    ] {
+        let short_circuit = Case {
+            name,
+            declarations: "",
+            parameters: "witness skip: bool, witness value: u64, witness divisor: u64, witness expected: u64",
+            helper: "private fn take(a: u64, b: u64) -> u64 { let _ = b; return a; }",
+            inline: "if !skip { let _ = 42 / divisor; require value == expected; }",
+            abstraction,
+            inputs: [(true, 0, 18, 0), (false, 0, 17, DIVISION), (false, 2, 17, 0), (false, 2, 18, ASSERTION)]
+                .into_iter()
+                .map(|(skip, divisor, expected, exit_code)| Input {
+                    arguments: vec![Arg::Bool(skip), Arg::U64(17), Arg::U64(divisor), Arg::U64(expected)],
+                    exit_code,
+                })
+                .collect(),
+        };
+        check_pair(&short_circuit, "take", 0, 1, true);
+    }
+}
+
+#[test]
+fn short_circuit_values_feed_conditional_branches_without_materialization() {
+    let case = Case {
+        name: "branch_on_short_circuit_value",
         declarations: "",
-        parameters: "witness skip: bool, witness value: u64, witness divisor: u64, witness expected: u64",
-        helper: "private fn take(a: u64, b: u64) -> u64 { let _ = b; return a; }",
-        inline: "if !skip { let _ = 42 / divisor; require value == expected; }",
-        abstraction: "let ok = skip || take(value, 42 / divisor) == expected; require ok;",
-        inputs: [(true, 0, 18, 0), (false, 0, 17, DIVISION), (false, 2, 17, 0), (false, 2, 18, ASSERTION)]
-            .into_iter()
-            .map(|(skip, divisor, expected, exit_code)| Input {
-                arguments: vec![Arg::Bool(skip), Arg::U64(17), Arg::U64(divisor), Arg::U64(expected)],
-                exit_code,
-            })
-            .collect(),
+        parameters: "witness enabled: bool, witness divisor: u64, witness expected: bool",
+        helper: "private fn compare(divisor: u64) -> bool { 42 / divisor > 7 }",
+        inline: "if enabled { if 42 / divisor > 7 { require expected; } else { require !expected; } }
+                 else { require !expected; }",
+        abstraction: "let above = enabled && compare(divisor);
+                      if above { require expected; } else { require !expected; }",
+        inputs: [
+            (false, 0, false, 0),
+            (false, 0, true, ASSERTION),
+            (true, 0, false, DIVISION),
+            (true, 2, true, 0),
+            (true, 2, false, ASSERTION),
+            (true, 8, false, 0),
+        ]
+        .into_iter()
+        .map(|(enabled, divisor, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(enabled), Arg::U64(divisor), Arg::Bool(expected)],
+            exit_code,
+        })
+        .collect(),
     };
-    check_pair(&short_circuit, "take", 0, 1, false);
+    check_pair(&case, "compare", 0, 1, true);
+}
+
+#[test]
+fn chained_short_circuit_bindings_share_one_checked_decision_graph() {
+    let case = Case {
+        name: "chained_short_circuit_bindings",
+        declarations: "",
+        parameters: "witness skip: bool, witness divisor: u64, witness allowed: bool",
+        helper: "private fn compare(divisor: u64) -> bool { 42 / divisor > 7 }",
+        inline: "if !skip { require 42 / divisor > 7; } require allowed;",
+        abstraction: "let above = skip || compare(divisor); let accepted = above && allowed; require accepted;",
+        inputs: [
+            (true, 0, true, 0),
+            (true, 0, false, ASSERTION),
+            (false, 0, false, DIVISION),
+            (false, 2, true, 0),
+            (false, 2, false, ASSERTION),
+            (false, 8, true, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(skip, divisor, allowed, exit_code)| Input {
+            arguments: vec![Arg::Bool(skip), Arg::U64(divisor), Arg::Bool(allowed)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "compare", 0, 1, true);
 }
 
 #[test]

@@ -60,7 +60,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts,
 duplicated bodies beyond the expansion budget, or deeply nested replay. The
-native artifact cache uses generation v248 with this lowering.
+native artifact cache uses generation v249 with this lowering.
 
 ### CKB-VM measurements
 
@@ -87,11 +87,18 @@ Eight current ELF hashes match the hand-written artifacts. The evaluation order
 case generates a smaller `.text` section and takes seven fewer cycles. The
 regression checks enforce the hand-written size and cycle bounds for each pair.
 
-Storing a short-circuit result in a local before passing it to `require` can
-still materialize and reload a Boolean. The short-circuit argument-trap case
-uses 1,324 `.text` bytes and 3,983 and 4,033 cycles. The equivalent explicit
-branch uses 1,308 bytes and 3,974 and 4,024 cycles. Both preserve short-circuit
-evaluation and report the same failures.
+With `BranchFusion` enabled, an eligible short-circuit result can feed its only
+consuming branch directly, including through local copies. The standalone
+checker binds every branch of a fused `require` to its typed condition and
+verifies the paths to success and assertion failure. The short-circuit
+argument-trap case drops from 1,324 to 1,288 `.text` bytes and from 3,983 and
+4,033 cycles to 3,962 and 4,009. The hand-written branch uses 1,308 bytes and
+3,974 and 4,024 cycles. Both skip the right operand when the left decides the
+result and preserve its division failure when evaluated. Chaining two local
+short-circuit results uses 1,108 bytes and 3,602 and 3,646 cycles, compared with
+1,136 bytes and 3,614 and 3,661 for the explicit branches. Using a local
+short-circuit result as an `if` condition uses 1,148 bytes and 3,621, 3,662, and
+3,665 cycles, compared with 1,188 bytes and 3,631, 3,678, and 3,678 cycles.
 
 The settlement case combines named arguments, a generic fixed-layout record,
 and checked `u128` arithmetic. It produces a byte-identical ELF with a

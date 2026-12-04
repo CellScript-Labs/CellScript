@@ -1,5 +1,6 @@
 use super::{
-    ir_type_display, BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrTerminator, IrType, IrVar, LoweredExpr,
+    ir_type_display, BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrMaterializedBranch, IrOperand, IrTerminator, IrType,
+    IrVar, LoweredExpr,
 };
 use crate::ast::{BinaryOp, Expr, IfExpr, MatchExpr, MatchPattern};
 use crate::error::Span;
@@ -96,6 +97,13 @@ impl IrGenerator<'_> {
         };
         let dest = self.new_var("if_tmp", result_ty);
         let join = self.push_block(blocks);
+
+        if let (Some(on_true), Some(on_false)) = (then_lowered.current, else_lowered.current)
+            && matches!(then_lowered.operand, IrOperand::Const(IrConst::Bool(true)))
+            && matches!(else_lowered.operand, IrOperand::Const(IrConst::Bool(false)))
+        {
+            self.materialized_branches.push(IrMaterializedBranch { start: current, on_true, on_false, join, result: dest.id });
+        }
 
         if let Some(exit) = then_lowered.current {
             let block = self.block_mut(blocks, exit);

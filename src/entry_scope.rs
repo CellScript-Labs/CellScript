@@ -198,6 +198,7 @@ fn scope_ir_to_fungible_type_group_v1(ir: &ir::IrModule, selected_type: Option<&
             borrow_regions: Vec::new(),
             trusted_external_calls: Vec::new(),
             enforced_claims: Vec::new(),
+            materialized_branches: Vec::new(),
             zk_origins: Vec::new(),
             blocks: vec![ir::IrBlock {
                 id: ir::BlockId(0),
