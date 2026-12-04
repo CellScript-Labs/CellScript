@@ -240,6 +240,39 @@ impl<'a> ProductRewrite<'a> {
         }
         Some(outputs)
     }
+
+    fn replay_prefix(&mut self, paths: &mut [PartialPath<'_>], prefix: &[IrInstruction], calls: &Calls) -> Option<()> {
+        if prefix.is_empty() {
+            return Some(());
+        }
+        // An allocation introduced inside a choice has its own slot mapping.
+        // This straight-line prefix can only use already bound owners.
+        if prefix
+            .iter()
+            .any(|instruction| matches!(instruction, IrInstruction::AllocatedValue(op) if op.operation == AllocatedOperation::New))
+        {
+            return None;
+        }
+        let writes = local_writes(prefix.iter(), calls, &ScopedOwners::default())?;
+        self.steps = self.steps.checked_add(prefix.len().checked_mul(paths.len().saturating_sub(1))?)?;
+        if self.steps > MAX_DUPLICATED_STEPS {
+            return None;
+        }
+        for path in paths {
+            // Earlier variants captured their payloads before this prefix.
+            // Scalars in the local pack suffix are read after it instead.
+            let mut snapshots = HashMap::new();
+            for (_, value) in &mut path.values {
+                keep_snapshots(value, &writes, &mut snapshots, &mut path.prefix, self.ids)?;
+            }
+            self.steps = self.steps.checked_add(snapshots.len())?;
+            if self.steps > MAX_DUPLICATED_STEPS {
+                return None;
+            }
+            path.prefix.extend_from_slice(prefix);
+        }
+        Some(())
+    }
 }
 
 struct PartialPath<'a> {
@@ -342,19 +375,141 @@ fn all_paths_end_at_constructors(blocks: &[&IrBlock], paths: &[ConstructorPath<'
 }
 
 impl<'a> ConstructorTrace<'a, '_> {
+    pub(super) fn trace_direct(
+        &mut self,
+        head: BlockId,
+        root: &IrVar,
+        prelude: &'a [IrInstruction],
+        allow_replay: bool,
+        discarded: &mut Discarded,
+    ) -> Option<(bool, Vec<ConstructorPath<'a>>)> {
+        if !allow_replay && prelude.len() != 1 {
+            return None;
+        }
+        let (template, prefix) = self.direct_packs(root, prelude, discarded)?;
+        let mut inputs = Vec::new();
+        template.collect_inputs(&mut inputs, &mut HashSet::new());
+        if inputs.is_empty() {
+            if !allow_replay || self.analysis.anchors_metadata(head) {
+                return None;
+            }
+            return Some((true, vec![ConstructorPath { exit: head, prefix, value: template }]));
+        }
+        if self.analysis.pinned(head) {
+            return None;
+        }
+        let mut paths = self.trace_inputs(head, &inputs, discarded)?;
+        self.product.replay_prefix(&mut paths, &prefix, self.analysis.calls)?;
+        let paths = paths
+            .into_iter()
+            .map(|path| {
+                let mut value = template.clone();
+                value.bind_inputs(&path.values.into_iter().collect())?;
+                Some(ConstructorPath { exit: path.exit, prefix: path.prefix, value })
+            })
+            .collect::<Option<_>>()?;
+        Some((false, paths))
+    }
+
+    fn direct_packs(
+        &mut self,
+        root: &IrVar,
+        prelude: &'a [IrInstruction],
+        discarded: &mut Discarded,
+    ) -> Option<(KnownEnum<'a>, Vec<IrInstruction>)> {
+        // Locate the immediate constructor's local ancestors even when
+        // their evaluation interleaves with a later sibling's initializer.
+        let mut needed = HashSet::from([root.id]);
+        let mut packs = vec![false; prelude.len()];
+        for (instruction, erase) in prelude.iter().zip(&mut packs).rev() {
+            if let IrInstruction::EnumConstruct { dest, fields, .. } = instruction
+                && needed.remove(&dest.id)
+            {
+                *erase = true;
+                needed.extend(fields.iter().filter_map(|field| match field {
+                    IrOperand::Var(var) if matches!(var.ty, IrType::Named(_)) => Some(var.id),
+                    _ => None,
+                }));
+            }
+        }
+        let mut last_write = HashMap::new();
+        for (index, instruction) in prelude.iter().enumerate() {
+            visit_instruction_variable_accesses(instruction, |value, written| {
+                if written {
+                    last_write.insert(value.id, index);
+                }
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        }
+        let mut locals = HashMap::new();
+        let mut prefix = Vec::new();
+        for (index, (instruction, erase)) in prelude.iter().zip(packs).enumerate() {
+            if !erase {
+                prefix.push(instruction.clone());
+                continue;
+            }
+            let (id, mut value) = self.pack_value(instruction, &mut locals, true)?;
+            // The local pack captured scalar values at this exact point.
+            // Incoming enum leaves already captured theirs on their edges.
+            let mut snapshots = HashMap::new();
+            for field in &mut value.fields {
+                if let Field::Scalar(IrOperand::Var(source)) = field
+                    && last_write.get(&source.id).is_some_and(|&write| write > index)
+                {
+                    snapshot(source, &mut snapshots, &mut prefix, self.product.ids)?;
+                }
+            }
+            self.product.steps = self.product.steps.checked_add(snapshots.len())?;
+            if self.product.steps > MAX_DUPLICATED_STEPS || locals.insert(id, value).is_some() {
+                return None;
+            }
+            discarded.instruction(instruction, true);
+        }
+        Some((locals.remove(&root.id)?, prefix))
+    }
+
     pub(super) fn trace_product(
         &mut self,
-        mut join: BlockId,
+        join: BlockId,
         outer: KnownEnum<'a>,
         fields: &[(usize, &'a IrOperand)],
         discarded: &mut Discarded,
     ) -> Option<Vec<ConstructorPath<'a>>> {
-        let [(first, IrOperand::Var(value)), ..] = fields else { return None };
+        let inputs = fields
+            .iter()
+            .map(|(index, operand)| match operand {
+                IrOperand::Var(var) => Some((*index, var)),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let paths = self.trace_inputs(join, &inputs, discarded)?;
+        Some(
+            paths
+                .into_iter()
+                .map(|path| {
+                    let mut value = outer.clone();
+                    for (index, field) in path.values {
+                        value.fields[index] = Field::Enum(Box::new(field));
+                    }
+                    ConstructorPath { exit: path.exit, prefix: path.prefix, value }
+                })
+                .collect(),
+        )
+    }
+
+    fn trace_inputs(
+        &mut self,
+        mut join: BlockId,
+        inputs: &[(usize, &'a IrVar)],
+        discarded: &mut Discarded,
+    ) -> Option<Vec<PartialPath<'a>>> {
+        let [(first, value), ..] = inputs else { return None };
         let mut choices = Vec::new();
         // The last field joins at the outer constructor. The previous field
         // joins before the last field's branch test, and so on.
-        for pair in fields.windows(2).rev() {
-            let [(_, IrOperand::Var(previous)), (field, IrOperand::Var(value))] = pair else { return None };
+        for pair in inputs.windows(2).rev() {
+            let [(_, previous), (field, value)] = pair else { return None };
             let choice = Choice::trace(*field, previous, self.analysis, self.trace(join, value, discarded)?)?;
             join = choice.root;
             if choice.blocks.iter().any(|block| !self.visited.insert(block.id)) {
@@ -371,18 +526,7 @@ impl<'a> ConstructorTrace<'a, '_> {
         for choice in choices.into_iter().rev() {
             paths = self.product.extend(paths, choice)?;
         }
-        Some(
-            paths
-                .into_iter()
-                .map(|path| {
-                    let mut value = outer.clone();
-                    for (index, field) in path.values {
-                        value.fields[index] = Field::Enum(Box::new(field));
-                    }
-                    ConstructorPath { exit: path.exit, prefix: path.prefix, value }
-                })
-                .collect(),
-        )
+        Some(paths)
     }
 }
 
@@ -439,19 +583,29 @@ fn keep_snapshots(
     for field in &mut value.fields {
         match field {
             Field::Scalar(IrOperand::Var(source)) if writes.contains(&source.id) => {
-                let snapshot = if let Some(snapshot) = snapshots.get(&source.id) {
-                    snapshot.clone()
-                } else {
-                    let snapshot = ids.snapshot(source)?;
-                    instructions.push(IrInstruction::Move { dest: snapshot.clone(), src: IrOperand::Var(source.clone()) });
-                    snapshots.insert(source.id, snapshot.clone());
-                    snapshot
-                };
-                *source = snapshot;
+                snapshot(source, snapshots, instructions, ids)?;
             }
             Field::Enum(child) => keep_snapshots(child, writes, snapshots, instructions, ids)?,
+            Field::Incoming(_) => return None,
             Field::Scalar(_) => {}
         }
     }
+    Some(())
+}
+
+fn snapshot(
+    source: &mut IrVar,
+    snapshots: &mut HashMap<usize, IrVar>,
+    instructions: &mut Vec<IrInstruction>,
+    ids: &mut FreshIds,
+) -> Option<()> {
+    *source = if let Some(saved) = snapshots.get(&source.id) {
+        saved.clone()
+    } else {
+        let saved = ids.snapshot(source)?;
+        instructions.push(IrInstruction::Move { dest: saved.clone(), src: IrOperand::Var(source.clone()) });
+        snapshots.insert(source.id, saved.clone());
+        saved
+    };
     Some(())
 }

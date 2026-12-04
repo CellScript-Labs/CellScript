@@ -296,6 +296,8 @@ impl Discarded {
 enum Field<'a> {
     Scalar(IrOperand),
     Enum(Box<KnownEnum<'a>>),
+    /// A nested value supplied by an earlier choice and linked before dispatch.
+    Incoming(&'a IrVar),
 }
 
 #[derive(Clone)]
@@ -308,6 +310,27 @@ struct KnownEnum<'a> {
 impl<'a> KnownEnum<'a> {
     fn field(&self, variant: &str, index: usize) -> Option<&Field<'a>> {
         (self.variant.name == variant).then(|| self.fields.get(index)).flatten()
+    }
+
+    fn collect_inputs(&self, inputs: &mut Vec<(usize, &'a IrVar)>, seen: &mut HashSet<usize>) {
+        for field in &self.fields {
+            match field {
+                Field::Incoming(var) if seen.insert(var.id) => inputs.push((var.id, var)),
+                Field::Enum(child) => child.collect_inputs(inputs, seen),
+                _ => {}
+            }
+        }
+    }
+
+    fn bind_inputs(&mut self, inputs: &HashMap<usize, Self>) -> Option<()> {
+        for field in &mut self.fields {
+            match field {
+                Field::Incoming(var) => *field = Field::Enum(Box::new(inputs.get(&var.id)?.clone())),
+                Field::Enum(child) => child.bind_inputs(inputs)?,
+                Field::Scalar(_) => {}
+            }
+        }
+        Some(())
     }
 }
 
@@ -376,7 +399,7 @@ impl<'a> ConstructorTrace<'a, '_> {
             discarded.instruction(copy, true);
             if !prefix.is_empty() && fields.iter().any(|field| !self.analysis.scalar_payload(field)) {
                 let (prefix_len, mut locals) = self.local_packs(prefix, discarded)?;
-                let fields = self.local_fields(fields, &mut locals)?;
+                let fields = self.local_fields(fields, &mut locals, false)?;
                 paths.push(ConstructorPath {
                     exit: block.id,
                     prefix: prefix[..prefix_len].to_vec(),
@@ -427,34 +450,55 @@ impl<'a> ConstructorTrace<'a, '_> {
         let start = prefix.iter().rposition(|step| !matches!(step, IrInstruction::EnumConstruct { .. })).map_or(0, |i| i + 1);
         let mut locals = HashMap::new();
         for pack in prefix.get(start..)? {
-            let IrInstruction::EnumConstruct { dest, enum_name, variant, fields } = pack else { return None };
-            let layout = self.layouts.get(enum_name)?;
-            let variant = layout.variants.iter().find(|item| &item.name == variant)?;
-            if !matches!(&dest.ty, IrType::Named(name) if name == enum_name)
-                || !layout.has_payload()
-                || layout.contains_linear_payload
-                || fields.len() != variant.fields.len()
-                || fields.iter().zip(&variant.fields).any(|(value, field)| value.ty() != field.ty)
-            {
-                return None;
-            }
-            let fields = self.local_fields(fields, &mut locals)?;
+            let (id, value) = self.pack_value(pack, &mut locals, false)?;
             discarded.instruction(pack, true);
-            if locals.insert(dest.id, KnownEnum { owner: enum_name, variant, fields }).is_some() {
+            if locals.insert(id, value).is_some() {
                 return None;
             }
         }
         Some((start, locals))
     }
 
-    fn local_fields(&self, fields: &'a [IrOperand], locals: &mut HashMap<usize, KnownEnum<'a>>) -> Option<Vec<Field<'a>>> {
+    fn pack_value(
+        &self,
+        pack: &'a IrInstruction,
+        locals: &mut HashMap<usize, KnownEnum<'a>>,
+        allow_inputs: bool,
+    ) -> Option<(usize, KnownEnum<'a>)> {
+        let IrInstruction::EnumConstruct { dest, enum_name, variant, fields } = pack else { return None };
+        let layout = self.layouts.get(enum_name)?;
+        let variant = layout.variants.iter().find(|item| &item.name == variant)?;
+        if !matches!(&dest.ty, IrType::Named(name) if name == enum_name)
+            || !layout.has_payload()
+            || layout.contains_linear_payload
+            || fields.len() != variant.fields.len()
+            || fields.iter().zip(&variant.fields).any(|(value, field)| value.ty() != field.ty)
+        {
+            return None;
+        }
+        let fields = self.local_fields(fields, locals, allow_inputs)?;
+        Some((dest.id, KnownEnum { owner: enum_name, variant, fields }))
+    }
+
+    fn local_fields(
+        &self,
+        fields: &'a [IrOperand],
+        locals: &mut HashMap<usize, KnownEnum<'a>>,
+        allow_inputs: bool,
+    ) -> Option<Vec<Field<'a>>> {
         fields
             .iter()
             .map(|field| {
                 if self.analysis.scalar_payload(field) {
                     Some(Field::Scalar(field.clone()))
                 } else if let IrOperand::Var(var) = field {
-                    Some(Field::Enum(Box::new(locals.remove(&var.id)?)))
+                    if let Some(value) = locals.remove(&var.id) {
+                        Some(Field::Enum(Box::new(value)))
+                    } else if allow_inputs && matches!(&var.ty, IrType::Named(owner) if self.layouts.contains_key(owner)) {
+                        Some(Field::Incoming(var))
+                    } else {
+                        None
+                    }
                 } else {
                     None
                 }
@@ -495,6 +539,7 @@ fn projection<'a, 'b>(
     match value.and_then(|value| value.field(variant, index)) {
         Some(Field::Enum(value)) => Some(Probe::Enum(Some(value))),
         Some(Field::Scalar(value)) => Some(Probe::Scalar(value)),
+        Some(Field::Incoming(_)) => None,
         None if matches!(ty, IrType::Named(_)) => Some(Probe::Enum(None)),
         None => Some(Probe::UnknownScalar),
     }
@@ -581,42 +626,10 @@ fn plan<'a>(
         intermediate: HashSet::new(),
         product: ProductRewrite::new(ids),
     };
-    let local_path = if allow_unselected && !prelude.is_empty() && !analysis.anchors_metadata(head.id) {
-        let mut local_discarded = Discarded::default();
-        trace.local_packs(prelude, &mut local_discarded).and_then(|(len, mut values)| {
-            let value = values.remove(&root.id)?;
-            discarded = local_discarded;
-            Some(ConstructorPath { exit: head.id, prefix: prelude[..len].to_vec(), value })
-        })
+    let (retains_head, paths) = if prelude.is_empty() {
+        (false, trace.trace(head.id, root, &mut discarded)?)
     } else {
-        None
-    };
-    let retains_head = local_path.is_some();
-    let paths = if let Some(path) = local_path {
-        vec![path]
-    } else if prelude.is_empty() {
-        trace.trace(head.id, root, &mut discarded)?
-    } else if let [pack @ IrInstruction::EnumConstruct { enum_name: owner, variant, fields, .. }] = prelude {
-        // A direct constructor can share the first dispatch block. Its
-        // independent fields joined at this block before the tag tests.
-        let layout = layouts.get(owner)?;
-        let variant = layout.variants.iter().find(|item| &item.name == variant)?;
-        if owner != enum_name
-            || layout.contains_linear_payload
-            || fields.len() != variant.fields.len()
-            || fields.iter().zip(&variant.fields).any(|(value, field)| value.ty() != field.ty)
-        {
-            return None;
-        }
-        let nested = fields.iter().enumerate().filter(|(_, field)| !analysis.scalar_payload(field)).collect::<Vec<_>>();
-        if nested.is_empty() {
-            return None;
-        }
-        let value = KnownEnum { owner, variant, fields: fields.iter().cloned().map(Field::Scalar).collect() };
-        discarded.instruction(pack, true);
-        trace.trace_product(head.id, value, &nested, &mut discarded)?
-    } else {
-        return None;
+        trace.trace_direct(head.id, root, prelude, allow_unselected, &mut discarded)?
     };
     let mut plan = Rewrite::default();
     let mut cursor = head.id;

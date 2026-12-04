@@ -65,11 +65,12 @@ When the chosen constructor and its nested payloads are known in the
 dispatch block, the compiler retains the evaluation prefix and erases
 the known tags, dead scalar arms, and redundant result copies. It keeps
 the original resolved effects and any blocks that anchor claims or loans.
-Independent nested enum choices can feed the same outer constructor,
-including an outer constructor at the start of its match block. The compiler
-routes their combinations through the original decisions in source order.
-It limits duplicated scalar work and preserves a first payload's
-snapshot when evaluating a later choice writes its source. A later choice may
+Independent nested enum choices can feed the same outer constructor. The
+compiler resolves those choices inside locally constructed fields and routes
+their combinations through the original decisions in source order. It keeps
+checked initializers in order even when they occur between local constructors.
+It limits duplicated work and snapshots a captured payload before a later
+initializer can overwrite it. A later choice may
 keep an ordinary call that takes fixed values by value or through shared
 references. The call still runs once on the selected path, and a wide return
 can feed a payload from caller-owned storage. Fusion can run inside a lexical
@@ -201,7 +202,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v288 with
+incoming status check. The native artifact cache uses generation v289 with
 this lowering, exact-result storage and its entry-scoped layout evidence.
 
 ### CKB-VM measurements
@@ -409,10 +410,15 @@ constructors.
 | Known scalar payload | 37,842 / 6,452 | 31,032 / 2,036 |
 | Known nested payload | 44,889 / 11,904 | 31,032 / 2,036 |
 | Wrapper with one runtime-selected enum field | 26,631 / 16,164 | 5,006 / 2,564 |
+| Runtime-selected enum next to a locally packed field | 36,003 and 35,895 / 19,628 | 4,951 and 4,951 / 2,544 |
+| Runtime-selected enum with a later checked local initializer | 63,340 and 63,257 / 21,556 | 32,036 and 32,046 / 4,332 |
 
 The regressions run both dynamic alternatives and keep division-by-zero
-and overflow failures in their original order. They also check that an
-unselected arm with a declared context effect retains its existing contract.
+and overflow failures in their original order. A nested case checks the
+payloads captured in an earlier choice and an earlier local constructor
+when an interleaved initializer mutates their original source. The tests
+also check that an unselected arm with a declared context effect retains
+its existing contract.
 
 At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
 uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar

@@ -2418,6 +2418,114 @@ fn constructor_dispatch_traces_one_dynamic_field_of_a_direct_wrapper() {
 }
 
 #[test]
+fn constructor_dispatch_combines_dynamic_and_locally_packed_fields() {
+    let case = Case {
+        name: "direct_wrapper_with_mixed_fields",
+        declarations: "private enum Side { Add(u128), Xor(u128), }
+                       private enum Knob { Value(u128), }
+                       private enum Plan { Pair(Side, Knob), }",
+        parameters: "witness value: u128, witness step: u128, witness expected: u128",
+        helper: "",
+        inline: "let n = if (value & 1) == 0 { value + ((value + 1) / step) } else { value ^ ((value + 1) / step) };
+                 require n == expected;",
+        abstraction: "let n = match Plan::Pair(
+                           if (value & 1) == 0 { Side::Add(value) } else { Side::Xor(value) },
+                           Knob::Value((value + 1) / step),
+                       ) {
+                           Plan::Pair(Side::Add(payload), Knob::Value(offset)) => payload + offset,
+                           Plan::Pair(Side::Xor(payload), Knob::Value(offset)) => payload ^ offset,
+                       };
+                       require n == expected;",
+        inputs: [(40, 3, 53, 0), (41, 3, 39, 0), (40, 0, 0, DIVISION), (u128::MAX, 0, 0, OVERFLOW), (41, 3, 38, ASSERTION)]
+            .into_iter()
+            .map(|(value, step, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(value), Arg::U128(step), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 4);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized mixed enum fields");
+    let after = observe(&fused, &case.inputs, "fused mixed enum fields");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert_eq!(after.text_bytes, direct.text_bytes);
+    assert_eq!(after.success_cycles, direct.success_cycles);
+}
+
+#[test]
+fn constructor_dispatch_replays_mixed_field_initializers_after_earlier_snapshots() {
+    let case = Case {
+        name: "mixed_nested_fields_with_later_mutation",
+        declarations: "private enum Side { A(u128), B(u128), }
+                       private enum Envelope { Hold(Side, u128), }
+                       private enum Knob { Value(u128), }
+                       private enum Plan { Join(Envelope, Side, Knob), }",
+        parameters: "witness left: bool, witness right: bool, witness initial: u128, witness step: u128,
+                     witness early_divisor: u128, witness late_divisor: u128, witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = initial;
+                 let earlier = if left { base / early_divisor } else { base };
+                 let saved = base;
+                 base = base + step;
+                 let offset = base / late_divisor;
+                 let result = (if right { earlier + step } else { earlier ^ step }) + offset + saved;
+                 require result == expected; require base == final_base;",
+        abstraction: "let mut base = initial;
+                      let first = if left { Side::A(base / early_divisor) } else { Side::B(base) };
+                      let second = if right { Side::A(step) } else { Side::B(step) };
+                      let result = match Plan::Join(
+                          Envelope::Hold(first, base),
+                          second,
+                          { base = base + step; Knob::Value(base / late_divisor) },
+                      ) {
+                          Plan::Join(Envelope::Hold(Side::A(x), saved), Side::A(y), Knob::Value(z)) => (x + y) + z + saved,
+                          Plan::Join(Envelope::Hold(Side::A(x), saved), Side::B(y), Knob::Value(z)) => (x ^ y) + z + saved,
+                          Plan::Join(Envelope::Hold(Side::B(x), saved), Side::A(y), Knob::Value(z)) => (x + y) + z + saved,
+                          Plan::Join(Envelope::Hold(Side::B(x), saved), Side::B(y), Knob::Value(z)) => (x ^ y) + z + saved,
+                      };
+                      require result == expected; require base == final_base;",
+        inputs: [
+            (true, true, 42, 6, 2, 2, 93, 48, 0),
+            (true, false, 42, 6, 2, 2, 85, 48, 0),
+            (false, true, 42, 6, 0, 2, 114, 48, 0),
+            (false, false, 42, 6, 0, 2, 110, 48, 0),
+            (true, true, u128::MAX, 1, 0, 2, 0, 0, DIVISION),
+            (false, true, u128::MAX, 1, 0, 0, 0, 0, OVERFLOW),
+            (false, false, 42, 6, 0, 0, 0, 0, DIVISION),
+        ]
+        .into_iter()
+        .map(|(left, right, initial, step, early_divisor, late_divisor, expected, final_base, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(left),
+                Arg::Bool(right),
+                Arg::U128(initial),
+                Arg::U128(step),
+                Arg::U128(early_divisor),
+                Arg::U128(late_divisor),
+                Arg::U128(expected),
+                Arg::U128(final_base),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 7);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized nested enum with later mutation");
+    let after = observe(&fused, &case.inputs, "fused nested enum with later mutation");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+}
+
+#[test]
 fn constructor_dispatch_keeps_an_unselected_arm_with_context_effects() {
     let case = Case {
         name: "known_enum_with_context_effect",
