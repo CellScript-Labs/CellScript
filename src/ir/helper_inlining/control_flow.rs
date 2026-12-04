@@ -3,6 +3,7 @@
 use super::replay::ReplayProgress;
 use super::*;
 use crate::ir::aggregate_storage::{fixed_aggregate_value, literal_has_fixed_storage, FixedNominalLayouts};
+use crate::ir::allocated::AllocatedOperation;
 use crate::ir::type_visit::{visit_instruction_types, visit_instruction_variable_accesses};
 use crate::ir::u128_storage::{materialized_u128_destination, readonly_witness_u128};
 use lexical_borrow::BorrowReplay;
@@ -42,7 +43,7 @@ pub(super) fn shared_scalar_limits<'a>(
         if candidates.keys().all(|name| functions[name].params.iter().all(|param| !needs_storage_proof(&param.ty, &layouts))) {
             HashSet::new()
         } else {
-            unvalidated_inputs(module, functions, call_counts, &candidates, &layouts)
+            unvalidated_inputs(module, functions, call_counts, &layouts)
         };
     let mut eligible = HashSet::new();
     for &name in planning_order {
@@ -81,13 +82,12 @@ fn unvalidated_inputs<'a>(
     module: &'a IrModule,
     functions: &BTreeMap<&'a str, &'a IrFunction>,
     call_counts: &HashMap<&str, usize>,
-    candidates: &HashMap<&'a str, CompactScalarBody<'a>>,
     layouts: &FixedNominalLayouts,
 ) -> HashSet<StorageInput<'a>> {
     let implicit_roots = validity_call_targets(module);
     let mut unvalidated = HashSet::new();
     let mut dependents = HashMap::<StorageInput<'a>, Vec<StorageInput<'a>>>::new();
-    let storage = StorageFlow { functions, candidates, layouts };
+    let storage = StorageFlow { functions, layouts };
     for item in &module.items {
         let (body, params, caller, entry) = match item {
             IrItem::Function(function) => (&function.body, &function.params, function.name.as_str(), false),
@@ -189,6 +189,21 @@ fn materialized_destination<'a>(instruction: &'a IrInstruction, layouts: &FixedN
         IrInstruction::EnumConstruct { dest, enum_name, .. } if matches!(&dest.ty, IrType::Named(name) if name == enum_name && layouts.enums.contains(name)) => {
             Some(dest)
         }
+        IrInstruction::AllocatedValue(operation)
+            if matches!(
+                operation.operation,
+                AllocatedOperation::Get
+                    | AllocatedOperation::GetOr
+                    | AllocatedOperation::Pop
+                    | AllocatedOperation::Remove
+                    | AllocatedOperation::EntryKey
+                    | AllocatedOperation::EntryValue
+            ) =>
+        {
+            // A successful wide scalar result owns both words. Restrict this
+            // materialization rule to scalar ABI transport.
+            operation.dest.as_ref().filter(|dest| dest.ty == IrType::U128)
+        }
         _ => materialized_u128_destination(instruction),
     }
 }
@@ -228,7 +243,6 @@ fn projected_storage<'a>(instruction: &'a IrInstruction, layouts: &FixedNominalL
 
 struct StorageFlow<'m, 'a> {
     functions: &'m BTreeMap<&'a str, &'a IrFunction>,
-    candidates: &'m HashMap<&'a str, CompactScalarBody<'a>>,
     layouts: &'m FixedNominalLayouts,
 }
 
@@ -267,11 +281,11 @@ impl<'a> StorageFlow<'_, 'a> {
                 }
             }
             if let Some(dest) = dest.as_ref().filter(|dest| dest.ty == IrType::U128)
-                && self.candidates.contains_key(name)
+                && function.return_type == Some(IrType::U128)
                 && let Some(result_inputs) = result_inputs
             {
-                // A compact region initializes its result on every returning
-                // path when its required inputs are readable.
+                // An ordinary successful u128 return initializes both words
+                // in caller-owned storage. Replay preserves the same value.
                 fresh = Some((dest.id, result_inputs));
             }
         }

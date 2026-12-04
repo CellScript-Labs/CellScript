@@ -1492,6 +1492,63 @@ fn repeated_scalar_branches_match_handwritten_control_flow() {
 }
 
 #[test]
+fn repeated_wide_helpers_replay_after_collection_reads_under_reborrow() {
+    let setup = "let quotient = input / divisor;
+                 let mut work = Work::new();
+                 work.values.push(input);
+                 let mut first = 0 as u128;
+                 borrow work as view {
+                     borrow view as nested {";
+    let finish = "work.values.set(0, mask);
+                  work.drop();";
+    let choice = |value: &str| format!("if {value} < mask {{ {value} ^ mask }} else {{ ({value} | mask) + 1 }}");
+    let mut inline = format!("{setup} let read_value = nested.values[index]; first = {}; }} }} {finish}", choice("read_value"));
+    let mut tail = String::new();
+    for (name, dest) in [("first", "second"), ("second", "third"), ("third", "last")] {
+        writeln!(inline, "let {dest} = {};", choice(name)).unwrap();
+        writeln!(tail, "let {dest} = adjust({name}, mask);").unwrap();
+    }
+    let claim = "require (last ^ quotient) == expected;";
+    inline.push_str(claim);
+    tail.push_str(claim);
+    for (name, read) in
+        [("wide_helper_after_allocated_read", "nested.values[index]"), ("wide_helper_after_borrowed_call", "read(nested, index)")]
+    {
+        let abstraction = format!("{setup} first = adjust({read}, mask); }} }} {finish} {tail}");
+        let helper = format!(
+            "private fn adjust(value: u128, mask: u128) -> u128 {{ {} }}
+             private fn read(view: &Work, index: u64) -> u128 {{ view.values[index] }}",
+            choice("value")
+        );
+        let wide = (1u128 << 111) | 17;
+        let mask = (1u128 << 112) | 5;
+        let expected = (0..4).fold(wide, |value, _| if value < mask { value ^ mask } else { (value | mask) + 1 }) ^ (wide / 3);
+        let case = Case {
+            name,
+            declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u128> { items: 2 }, }",
+            parameters: "witness input: u128, witness mask: u128, witness divisor: u128, witness index: u64, witness expected: u128",
+            helper: &helper,
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs: [
+                (wide, mask, 3, 0, expected, 0),
+                (wide, mask, 3, 0, expected ^ 1, ASSERTION),
+                (wide, mask, 3, 1, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+                (wide, mask, 0, 1, 0, DIVISION),
+                (u128::MAX, mask, 3, 0, 0, OVERFLOW),
+            ]
+            .into_iter()
+            .map(|(input, mask, divisor, index, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(input), Arg::U128(mask), Arg::U128(divisor), Arg::U64(index), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+        };
+        check_pair(&case, "adjust", 0, 4, true);
+    }
+}
+
+#[test]
 fn repeated_scalar_loops_keep_independent_state_and_checked_results() {
     const SITES: usize = 24;
     let mut parameters = "witness value: u128, witness count: u64, witness expected: u128".to_string();
