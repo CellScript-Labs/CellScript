@@ -387,7 +387,7 @@ impl<'a> ConstructorTrace<'a, '_> {
         if !allow_replay && prelude.len() != 1 {
             return None;
         }
-        let (template, prefix) = self.direct_packs(root, prelude, discarded)?;
+        let (template, prefix) = self.direct_packs(root, prelude, |_| false, discarded)?;
         let inputs = template.collect_inputs();
         if inputs.is_empty() {
             if !allow_replay || self.analysis.anchors_metadata(head) {
@@ -411,10 +411,11 @@ impl<'a> ConstructorTrace<'a, '_> {
         Some((false, paths))
     }
 
-    fn direct_packs(
+    pub(super) fn direct_packs(
         &mut self,
         root: &IrVar,
         prelude: &'a [IrInstruction],
+        writes_after: impl Fn(&IrVar) -> bool,
         discarded: &mut Discarded,
     ) -> Option<(KnownEnum<'a>, Vec<IrInstruction>)> {
         // Locate the immediate constructor's local ancestors even when
@@ -455,7 +456,7 @@ impl<'a> ConstructorTrace<'a, '_> {
             let mut snapshots = HashMap::new();
             for field in &mut value.fields {
                 if let Field::Scalar(IrOperand::Var(source)) = field
-                    && last_write.get(&source.id).is_some_and(|&write| write > index)
+                    && (last_write.get(&source.id).is_some_and(|&write| write > index) || writes_after(source))
                 {
                     snapshot(source, &mut snapshots, &mut prefix, self.product.ids)?;
                 }

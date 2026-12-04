@@ -17,6 +17,7 @@ use crate::effects::{self, InferredEffects};
 use crate::runtime_errors::CellScriptRuntimeError;
 
 mod products;
+mod shared;
 use products::{Calls, FreshIds, ProductRewrite};
 
 pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule, expected_effects: &InferredEffects) {
@@ -82,18 +83,7 @@ pub(crate) fn fuse_constructor_dispatch(module: &mut IrModule, expected_effects:
 
 fn dispatch_checks(block: &IrBlock) -> Option<(&[IrInstruction], &[IrInstruction])> {
     let index = block.instructions.iter().position(|instruction| matches!(instruction, IrInstruction::EnumTag { .. }))?;
-    let (prelude, checks) = block.instructions.split_at(index);
-    if prelude.is_empty()
-        || matches!(
-            (prelude.last(), checks.first()),
-            (Some(IrInstruction::EnumConstruct { dest, .. }), Some(IrInstruction::EnumTag { operand: IrOperand::Var(root), .. }))
-                if dest.id == root.id
-        )
-    {
-        Some((prelude, checks))
-    } else {
-        None
-    }
+    Some(block.instructions.split_at(index))
 }
 
 struct Analysis<'a> {
@@ -193,6 +183,25 @@ struct Rewrite {
     replays_allocations: bool,
 }
 
+impl Rewrite {
+    fn merge(&mut self, plan: Self, changed: &mut HashSet<BlockId>) -> Option<()> {
+        let blocks = plan.remove_blocks.iter().chain(plan.replacements.keys());
+        if blocks.clone().any(|block| changed.contains(block)) {
+            return None;
+        }
+        changed.extend(blocks.copied());
+        self.remove_blocks.extend(plan.remove_blocks);
+        self.remove_locals.extend(plan.remove_locals);
+        self.replacements.extend(plan.replacements);
+        self.borrows.extend(plan.borrows);
+        self.replays_allocations |= plan.replays_allocations;
+        for (anchor, ids) in plan.insertions {
+            self.insertions.entry(anchor).or_default().extend(ids);
+        }
+        Some(())
+    }
+}
+
 struct FusionContext<'a> {
     params: &'a [IrParam],
     witness: bool,
@@ -209,21 +218,12 @@ fn fuse_body(body: &mut IrBody, context: &FusionContext<'_>, allow_unselected: b
     let mut ids = FreshIds::new(body, &analysis);
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
+    if allow_unselected {
+        shared::plan_groups(&analysis, context.layouts, &mut ids, &mut rewrite, &mut changed);
+    }
     for head in &body.blocks {
         let Some(plan) = plan(&analysis, head, context.layouts, &mut ids, allow_unselected) else { continue };
-        let blocks = plan.remove_blocks.iter().chain(plan.replacements.keys());
-        if blocks.clone().any(|block| changed.contains(block)) {
-            continue;
-        }
-        changed.extend(blocks.copied());
-        rewrite.remove_blocks.extend(plan.remove_blocks);
-        rewrite.remove_locals.extend(plan.remove_locals);
-        rewrite.replacements.extend(plan.replacements);
-        rewrite.borrows.extend(plan.borrows);
-        rewrite.replays_allocations |= plan.replays_allocations;
-        for (anchor, ids) in plan.insertions {
-            rewrite.insertions.entry(anchor).or_default().extend(ids);
-        }
+        rewrite.merge(plan, &mut changed);
     }
     if changed.is_empty() {
         return None;
@@ -666,9 +666,48 @@ fn plan<'a>(
     };
     let (retains_head, paths) = if prelude.is_empty() {
         (false, trace.trace(head.id, root, &mut discarded)?)
-    } else {
+    } else if matches!(prelude.last(), Some(IrInstruction::EnumConstruct { dest, .. }) if dest.id == root.id) {
         trace.trace_direct(head.id, root, prelude, allow_unselected, &mut discarded)?
+    } else {
+        return None;
     };
+    let dispatch = Dispatch { head, checks, root, retains_head, allow_unselected };
+    let mut plan = route_dispatch(dispatch, analysis, layouts, paths, &trace.visited, &mut discarded)?;
+    if trace.product.branches.keys().any(|id| plan.replacements.contains_key(id)) {
+        return None;
+    }
+    plan.replacements.extend(trace.product.branches);
+    plan.insertions = trace.product.insertions;
+    plan.borrows = trace.product.borrows;
+    plan.replays_allocations = trace.product.replays_allocations;
+    if !discarded.confined_to_region(analysis)
+        || !trace.intermediate.is_disjoint(&plan.remove_blocks)
+        || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id) || trace.intermediate.contains(id))
+    {
+        return None;
+    }
+    plan.remove_blocks.extend(trace.intermediate);
+    plan.remove_locals.extend(discarded.writes.into_keys());
+    Some(plan)
+}
+
+struct Dispatch<'a> {
+    head: &'a IrBlock,
+    checks: &'a [IrInstruction],
+    root: &'a IrVar,
+    retains_head: bool,
+    allow_unselected: bool,
+}
+
+fn route_dispatch<'a>(
+    dispatch: Dispatch<'a>,
+    analysis: &Analysis<'a>,
+    layouts: &HashMap<String, IrEnumLayout>,
+    paths: Vec<ConstructorPath<'a>>,
+    traced: &HashSet<BlockId>,
+    discarded: &mut Discarded,
+) -> Option<Rewrite> {
+    let Dispatch { head, checks, root, retains_head, allow_unselected } = dispatch;
     let mut plan = Rewrite::default();
     let mut cursor = head.id;
     let mut previous = None;
@@ -723,14 +762,13 @@ fn plan<'a>(
         analysis.predecessors(*arm) != [check.id]
             || analysis.pinned(*arm)
             || plan.remove_blocks.contains(arm)
-            || trace.visited.contains(arm)
+            || traced.contains(arm)
             || (!allow_unselected && !incoming_arms.contains_key(arm))
-    }) || !trace.intermediate.is_disjoint(&plan.remove_blocks)
-    {
+    }) {
         return None;
     }
     let unselected = dispatch.iter().filter_map(|(_, _, arm)| (!incoming_arms.contains_key(arm)).then_some(*arm));
-    discard_unselected_arms(analysis, unselected, &trace.visited, &mut plan.remove_blocks, &mut discarded)?;
+    discard_unselected_arms(analysis, unselected, traced, &mut plan.remove_blocks, discarded)?;
     if retains_head {
         plan.remove_blocks.remove(&head.id);
     }
@@ -743,7 +781,7 @@ fn plan<'a>(
         let (prefix, first) = projected_payloads(&replacement, root, &paths.first()?.value, layouts)?;
         if paths.len() == 1 {
             let path = paths.pop()?;
-            drop_payload_projections(&mut replacement, prefix, &mut discarded);
+            drop_payload_projections(&mut replacement, prefix, discarded);
             forward_payloads(analysis, &mut replacement, first, &mut plan.remove_locals);
             if retains_head {
                 forward_arm_result(analysis, &mut replacement.instructions, &mut plan.remove_locals);
@@ -765,24 +803,10 @@ fn plan<'a>(
                 producer.instructions.extend(fields.into_iter().map(|(dest, src)| IrInstruction::Move { dest, src }));
                 plan.replacements.insert(producer.id, producer);
             }
-            drop_payload_projections(&mut replacement, prefix, &mut discarded);
+            drop_payload_projections(&mut replacement, prefix, discarded);
             plan.replacements.insert(arm, replacement);
         }
     }
-    if trace.product.branches.keys().any(|id| plan.replacements.contains_key(id)) {
-        return None;
-    }
-    plan.replacements.extend(trace.product.branches);
-    plan.insertions = trace.product.insertions;
-    plan.borrows = trace.product.borrows;
-    plan.replays_allocations = trace.product.replays_allocations;
-    if !discarded.confined_to_region(analysis)
-        || plan.replacements.keys().any(|id| plan.remove_blocks.contains(id) || trace.intermediate.contains(id))
-    {
-        return None;
-    }
-    plan.remove_blocks.extend(trace.intermediate);
-    plan.remove_locals.extend(discarded.writes.into_keys());
     Some(plan)
 }
 

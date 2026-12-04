@@ -72,8 +72,12 @@ checked initializers in order even when they occur between local constructors.
 It limits duplicated work and snapshots a captured payload before a later
 initializer can overwrite it. Multiple fields can share the same captured
 local enum. Analysis and substitution visit each shared constructor once per
-rewrite, and both fields retain the value captured by its initializer. A later choice may
-keep an ordinary call that takes fixed values by value or through shared
+rewrite, and both fields retain the value captured by its initializer. A known
+local enum can also feed several match sites. The compiler proves that its
+construction reaches each site, accounts for every use before erasing the
+storage, and shares the original scalar snapshot across the matches when an
+intervening write can change the source. A later choice may keep an ordinary
+call that takes fixed values by value or through shared
 references. The call still runs once on the selected path, and a wide return
 can feed a payload from caller-owned storage. Fusion can run inside a lexical
 borrow while preserving its original boundaries. When a choice contains a
@@ -428,6 +432,19 @@ and 11,653 cycles to 4,370 and 4,347 cycles. The `.text` size falls from 4,180
 to 1,404 bytes. Both measurements match the hand-written arithmetic. Tests
 also cover two uses of a nested constructor when its payload source changes
 after capture.
+
+When two matches read the same known enum before and after its payload
+source changes, sharing the original scalar snapshot takes 4,683 CKB-VM
+cycles and uses 1,408 `.text` bytes, matching the hand-written version.
+Materializing the enum took 6,497 cycles and used 2,772 bytes. The typed
+record has zero enum constructors after the rewrite. When the same known
+value feeds matches on opposite sides of a runtime branch, both forms use
+2,192 bytes and take 4,778 and 4,765 cycles on the two paths.
+
+In a separate case the runtime branch chooses the variant before two
+matches read it. This form still materializes the enum and uses 4,300
+bytes and 7,710 and 7,944 cycles. The equivalent scalar version uses
+2,928 bytes and takes 5,703 and 5,481 cycles.
 
 At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
 uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar

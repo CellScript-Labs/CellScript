@@ -2497,6 +2497,121 @@ fn constructor_dispatch_shares_one_local_enum_across_match_fields() {
 }
 
 #[test]
+fn constructor_dispatch_shares_the_original_snapshot_across_matches() {
+    let mut case = Case {
+        name: "shared_across_matches",
+        declarations: "private enum Plan { Add(u128), Keep(u128), }",
+        parameters: "witness value: u128, witness step: u128, witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = value;
+                 let saved = base;
+                 let first = saved + step;
+                 base = value + step;
+                 let second = saved ^ step;
+                 require (first ^ second) == expected;
+                 require base == final_base;",
+        abstraction: "let mut base = value;
+                      let pack = Plan::Add(base);
+                      let first = match pack { Plan::Add(x) => x + step, Plan::Keep(x) => x, };
+                      base = value + step;
+                      let second = match pack { Plan::Add(x) => x ^ step, Plan::Keep(x) => x, };
+                      require (first ^ second) == expected;
+                      require base == final_base;",
+        inputs: [(42, 3, 4, 45, 0), (40, 3, 0, 43, 0), (u128::MAX, 1, 0, 0, OVERFLOW), (42, 3, 5, 45, ASSERTION)]
+            .into_iter()
+            .map(|(value, step, expected, final_base, exit_code)| Input {
+                arguments: vec![Arg::U128(value), Arg::U128(step), Arg::U128(expected), Arg::U128(final_base)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    assert_eq!(enum_constructor_count(&ordinary), 1);
+    let before = observe(&ordinary, &case.inputs, "materialized shared enum");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    let with_copy = case.abstraction.replace("let second = match pack", "let copy = pack; let second = match copy");
+    for abstraction in [case.abstraction, &with_copy] {
+        case.abstraction = abstraction;
+        let fused = compile_case(&case, true, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&fused), 0);
+        let after = observe(&fused, &case.inputs, "shared enum scalar capture");
+        assert_eq!(after.exit_codes, before.exit_codes);
+        assert_eq!(after.exit_codes, direct.exit_codes);
+        assert_eq!(after.text_bytes, direct.text_bytes);
+        assert_eq!(after.success_cycles, direct.success_cycles);
+    }
+}
+
+#[test]
+fn constructor_dispatch_shares_a_dominating_constructor_across_branches() {
+    let case = Case {
+        name: "shared_across_branches",
+        declarations: "private enum Plan { Add(u128), Keep(u128), }",
+        parameters: "witness select: bool, witness value: u128, witness step: u128, witness expected: u128",
+        helper: "",
+        inline: "let selected = if select { value + step } else { value ^ step };
+                 require selected == expected;",
+        abstraction: "let pack = Plan::Add(value);
+                      let selected = if select {
+                          match pack { Plan::Add(x) => x + step, Plan::Keep(x) => x, }
+                      } else {
+                          match pack { Plan::Add(x) => x ^ step, Plan::Keep(x) => x, }
+                      };
+                      require selected == expected;",
+        inputs: [(true, 42, 3, 45, 0), (false, 42, 3, 41, 0), (true, u128::MAX, 1, 0, OVERFLOW), (false, 42, 3, 43, ASSERTION)]
+            .into_iter()
+            .map(|(select, value, step, expected, exit_code)| Input {
+                arguments: vec![Arg::Bool(select), Arg::U128(value), Arg::U128(step), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 1);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized enum before a fork");
+    let after = observe(&fused, &case.inputs, "shared enum across a fork");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert_eq!(after.text_bytes, direct.text_bytes);
+    assert_eq!(after.success_cycles, direct.success_cycles);
+}
+
+#[test]
+fn constructor_dispatch_preserves_a_tag_written_between_matches() {
+    let case = Case {
+        name: "enum_reassigned_between_matches",
+        declarations: "private enum Plan { Add(u128), Keep(u128), }",
+        parameters: "witness change: bool, witness value: u128, witness step: u128, witness expected: u128",
+        helper: "",
+        inline: "let first = value + step;
+                 let second = if change { step } else { value ^ step };
+                 require (first ^ second) == expected;",
+        abstraction: "let mut pack = Plan::Add(value);
+                      let first = match pack { Plan::Add(x) => x + step, Plan::Keep(x) => x, };
+                      if change { pack = Plan::Keep(step); }
+                      let second = match pack { Plan::Add(x) => x ^ step, Plan::Keep(x) => x, };
+                      require (first ^ second) == expected;",
+        inputs: [(true, 42, 3, 46, 0), (false, 42, 3, 4, 0), (true, u128::MAX, 1, 0, OVERFLOW), (true, 42, 3, 4, ASSERTION)]
+            .into_iter()
+            .map(|(change, value, step, expected, exit_code)| Input {
+                arguments: vec![Arg::Bool(change), Arg::U128(value), Arg::U128(step), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+    let before = observe(&ordinary, &case.inputs, "materialized reassigned enum");
+    let after = observe(&compiled, &case.inputs, "reassigned enum");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+}
+
+#[test]
 fn constructor_dispatch_preserves_shared_local_and_incoming_captures_through_writes() {
     let case = Case {
         name: "shared_pack_captures_before_mutation",
