@@ -2458,6 +2458,103 @@ fn constructor_dispatch_combines_dynamic_and_locally_packed_fields() {
 }
 
 #[test]
+fn constructor_dispatch_shares_one_local_enum_across_match_fields() {
+    let case = Case {
+        name: "shared_local_pack",
+        declarations: "private enum Side { Add(u128), Xor(u128), }
+                       private enum Knob { Value(u128), }
+                       private enum Plan { Pair(Side, Knob, Knob), }",
+        parameters: "witness value: u128, witness step: u128, witness expected: u128",
+        helper: "",
+        inline: "let n = if (value & 1) == 0 { value + step + step } else { value ^ step ^ step };
+                 require n == expected;",
+        abstraction: "let side = if (value & 1) == 0 { Side::Add(value) } else { Side::Xor(value) };
+                      let knob = Knob::Value(step);
+                      let n = match Plan::Pair(side, knob, knob) {
+                          Plan::Pair(Side::Add(payload), Knob::Value(first), Knob::Value(second)) => payload + first + second,
+                          Plan::Pair(Side::Xor(payload), Knob::Value(first), Knob::Value(second)) => payload ^ first ^ second,
+                      };
+                      require n == expected;",
+        inputs: [(40, 3, 46, 0), (41, 3, 41, 0), (u128::MAX - 1, 1, 0, OVERFLOW), (41, 3, 42, ASSERTION)]
+            .into_iter()
+            .map(|(value, step, expected, exit_code)| Input {
+                arguments: vec![Arg::U128(value), Arg::U128(step), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 4);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized shared local enum");
+    let after = observe(&fused, &case.inputs, "fused shared local enum");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+    assert_eq!(after.text_bytes, direct.text_bytes);
+    assert_eq!(after.success_cycles, direct.success_cycles);
+}
+
+#[test]
+fn constructor_dispatch_preserves_shared_local_and_incoming_captures_through_writes() {
+    let case = Case {
+        name: "shared_pack_captures_before_mutation",
+        declarations: "private enum Side { Add(u128), Xor(u128), }
+                       private enum Bundle { Hold(Side, u128), }
+                       private enum Plan { Pair(Bundle, Bundle), }",
+        parameters: "witness left: bool, witness initial: u128, witness step: u128,
+                     witness divisor: u128, witness expected: u128, witness final_base: u128",
+        helper: "",
+        inline: "let mut base = initial;
+                 let captured = if left { base / divisor } else { base };
+                 let saved = base;
+                 base = base + step;
+                 let n = if left { captured + captured + saved + saved } else { (captured ^ saved) + captured + saved };
+                 require n == expected; require base == final_base;",
+        abstraction: "let mut base = initial;
+                      let captured = if left { Side::Add(base / divisor) } else { Side::Xor(base) };
+                      let bundle = Bundle::Hold(captured, base);
+                      base = base + step;
+                      let n = match Plan::Pair(bundle, bundle) {
+                          Plan::Pair(Bundle::Hold(Side::Add(x), a), Bundle::Hold(Side::Add(y), b)) => x + y + a + b,
+                          Plan::Pair(Bundle::Hold(Side::Xor(x), a), Bundle::Hold(Side::Xor(y), b)) => (x ^ a) + y + b,
+                          _ => initial,
+                      };
+                      require n == expected; require base == final_base;",
+        inputs: [
+            (true, 42, 6, 2, 126, 48, 0),
+            (false, 42, 6, 0, 84, 48, 0),
+            (true, u128::MAX, 1, 0, 0, 0, DIVISION),
+            (false, u128::MAX, 1, 0, 0, 0, OVERFLOW),
+            (false, 42, 6, 0, 84, 42, ASSERTION),
+        ]
+        .into_iter()
+        .map(|(left, initial, step, divisor, expected, final_base, exit_code)| Input {
+            arguments: vec![
+                Arg::Bool(left),
+                Arg::U128(initial),
+                Arg::U128(step),
+                Arg::U128(divisor),
+                Arg::U128(expected),
+                Arg::U128(final_base),
+            ],
+            exit_code,
+        })
+        .collect(),
+    };
+    let ordinary = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+    let fused = compile_case(&case, true, CompilerDiagnostics::default());
+    assert_eq!(enum_constructor_count(&ordinary), 4);
+    assert_eq!(enum_constructor_count(&fused), 0);
+    let before = observe(&ordinary, &case.inputs, "materialized shared captures");
+    let after = observe(&fused, &case.inputs, "fused shared captures");
+    let direct = measure(&case, false, CompilerDiagnostics::default());
+    assert_eq!(after.exit_codes, before.exit_codes);
+    assert_eq!(after.exit_codes, direct.exit_codes);
+}
+
+#[test]
 fn constructor_dispatch_replays_mixed_field_initializers_after_earlier_snapshots() {
     let case = Case {
         name: "mixed_nested_fields_with_later_mutation",

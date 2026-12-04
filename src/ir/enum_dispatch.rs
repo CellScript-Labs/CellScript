@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
+use std::rc::Rc;
 
 use super::aggregate_storage::{compact_replayed_locals, compact_scalar_locals};
 use super::condition_fusion::{lifecycle_anchors, targets};
@@ -295,7 +296,7 @@ impl Discarded {
 #[derive(Clone)]
 enum Field<'a> {
     Scalar(IrOperand),
-    Enum(Box<KnownEnum<'a>>),
+    Enum(Rc<KnownEnum<'a>>),
     /// A nested value supplied by an earlier choice and linked before dispatch.
     Incoming(&'a IrVar),
 }
@@ -312,25 +313,60 @@ impl<'a> KnownEnum<'a> {
         (self.variant.name == variant).then(|| self.fields.get(index)).flatten()
     }
 
-    fn collect_inputs(&self, inputs: &mut Vec<(usize, &'a IrVar)>, seen: &mut HashSet<usize>) {
-        for field in &self.fields {
-            match field {
-                Field::Incoming(var) if seen.insert(var.id) => inputs.push((var.id, var)),
-                Field::Enum(child) => child.collect_inputs(inputs, seen),
-                _ => {}
+    fn collect_inputs(&self) -> Vec<(usize, &'a IrVar)> {
+        let mut inputs = Vec::new();
+        let mut seen_inputs = HashSet::new();
+        let mut seen_packs = HashSet::new();
+        let mut pending = vec![self.fields.iter()];
+        while let Some(fields) = pending.last_mut() {
+            match fields.next() {
+                Some(Field::Incoming(var)) if seen_inputs.insert(var.id) => inputs.push((var.id, *var)),
+                Some(Field::Enum(child)) if seen_packs.insert(Rc::as_ptr(child)) => pending.push(child.fields.iter()),
+                Some(_) => {}
+                None => {
+                    pending.pop();
+                }
             }
         }
+        inputs
     }
 
-    fn bind_inputs(&mut self, inputs: &HashMap<usize, Self>) -> Option<()> {
-        for field in &mut self.fields {
-            match field {
-                Field::Incoming(var) => *field = Field::Enum(Box::new(inputs.get(&var.id)?.clone())),
-                Field::Enum(child) => child.bind_inputs(inputs)?,
-                Field::Scalar(_) => {}
-            }
+    // Transform each shared capture once. Copying the tree independently
+    // at every use would expand a sequence of reused nested packs.
+    fn map_leaves(
+        &self,
+        leaf: &mut impl FnMut(&Field<'a>) -> Option<Field<'a>>,
+        mapped: &mut HashMap<*const Self, Rc<Self>>,
+    ) -> Option<Self> {
+        let mut fields = Vec::with_capacity(self.fields.len());
+        for field in &self.fields {
+            let field = match field {
+                Field::Enum(child) => {
+                    let key = Rc::as_ptr(child);
+                    let value = if let Some(value) = mapped.get(&key) {
+                        Rc::clone(value)
+                    } else {
+                        let value = Rc::new(child.map_leaves(leaf, mapped)?);
+                        mapped.insert(key, Rc::clone(&value));
+                        value
+                    };
+                    Field::Enum(value)
+                }
+                _ => leaf(field)?,
+            };
+            fields.push(field);
         }
-        Some(())
+        Some(Self { owner: self.owner, variant: self.variant, fields })
+    }
+
+    fn bind_inputs(&self, inputs: &HashMap<usize, Rc<Self>>) -> Option<Self> {
+        self.map_leaves(
+            &mut |field| match field {
+                Field::Incoming(var) => Some(Field::Enum(Rc::clone(inputs.get(&var.id)?))),
+                _ => Some(field.clone()),
+            },
+            &mut HashMap::new(),
+        )
     }
 }
 
@@ -398,8 +434,8 @@ impl<'a> ConstructorTrace<'a, '_> {
             discarded.instruction(pack, true);
             discarded.instruction(copy, true);
             if !prefix.is_empty() && fields.iter().any(|field| !self.analysis.scalar_payload(field)) {
-                let (prefix_len, mut locals) = self.local_packs(prefix, discarded)?;
-                let fields = self.local_fields(fields, &mut locals, false)?;
+                let (prefix_len, locals) = self.local_packs(prefix, discarded)?;
+                let fields = self.local_fields(fields, &locals, false)?;
                 paths.push(ConstructorPath {
                     exit: block.id,
                     prefix: prefix[..prefix_len].to_vec(),
@@ -414,7 +450,7 @@ impl<'a> ConstructorTrace<'a, '_> {
                     .enumerate()
                     .map(|(index, field)| {
                         if inner.as_ref().is_some_and(|(field, _)| *field == index) {
-                            Field::Enum(Box::new(inner.take().expect("nested field is present").1))
+                            Field::Enum(Rc::new(inner.take().expect("nested field is present").1))
                         } else {
                             Field::Scalar(field.clone())
                         }
@@ -444,17 +480,19 @@ impl<'a> ConstructorTrace<'a, '_> {
         Some(paths)
     }
 
-    fn local_packs(&self, prefix: &'a [IrInstruction], discarded: &mut Discarded) -> Option<(usize, HashMap<usize, KnownEnum<'a>>)> {
+    fn local_packs(
+        &self,
+        prefix: &'a [IrInstruction],
+        discarded: &mut Discarded,
+    ) -> Option<(usize, HashMap<usize, Rc<KnownEnum<'a>>>)> {
         // A suffix of packs cannot write any captured scalar between the
         // inner constructor and its use as an outer payload.
         let start = prefix.iter().rposition(|step| !matches!(step, IrInstruction::EnumConstruct { .. })).map_or(0, |i| i + 1);
         let mut locals = HashMap::new();
         for pack in prefix.get(start..)? {
-            let (id, value) = self.pack_value(pack, &mut locals, false)?;
+            let (id, value) = self.pack_value(pack, &locals, false)?;
             discarded.instruction(pack, true);
-            if locals.insert(id, value).is_some() {
-                return None;
-            }
+            locals.insert(id, Rc::new(value));
         }
         Some((start, locals))
     }
@@ -462,7 +500,7 @@ impl<'a> ConstructorTrace<'a, '_> {
     fn pack_value(
         &self,
         pack: &'a IrInstruction,
-        locals: &mut HashMap<usize, KnownEnum<'a>>,
+        locals: &HashMap<usize, Rc<KnownEnum<'a>>>,
         allow_inputs: bool,
     ) -> Option<(usize, KnownEnum<'a>)> {
         let IrInstruction::EnumConstruct { dest, enum_name, variant, fields } = pack else { return None };
@@ -483,7 +521,7 @@ impl<'a> ConstructorTrace<'a, '_> {
     fn local_fields(
         &self,
         fields: &'a [IrOperand],
-        locals: &mut HashMap<usize, KnownEnum<'a>>,
+        locals: &HashMap<usize, Rc<KnownEnum<'a>>>,
         allow_inputs: bool,
     ) -> Option<Vec<Field<'a>>> {
         fields
@@ -492,8 +530,8 @@ impl<'a> ConstructorTrace<'a, '_> {
                 if self.analysis.scalar_payload(field) {
                     Some(Field::Scalar(field.clone()))
                 } else if let IrOperand::Var(var) = field {
-                    if let Some(value) = locals.remove(&var.id) {
-                        Some(Field::Enum(Box::new(value)))
+                    if let Some(value) = locals.get(&var.id) {
+                        Some(Field::Enum(Rc::clone(value)))
                     } else if allow_inputs && matches!(&var.ty, IrType::Named(owner) if self.layouts.contains_key(owner)) {
                         Some(Field::Incoming(var))
                     } else {
@@ -896,5 +934,55 @@ fn replaceable_operands(instruction: &mut IrInstruction) -> [Option<&mut IrOpera
             [Some(src), None]
         }
         _ => [None, None],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_pack_rewrites_each_capture_once() {
+        let variant = super::super::IrEnumVariantLayout { name: "Pack".into(), tag: 0, payload_width: 0, fields: vec![] };
+        let incoming = IrVar { id: 7, name: "incoming".into(), ty: IrType::Named("Part".into()) };
+        let mut root = KnownEnum {
+            owner: "Part",
+            variant: &variant,
+            fields: vec![Field::Incoming(&incoming), Field::Scalar(IrOperand::Const(IrConst::U64(6)))],
+        };
+        const LEVELS: usize = 16;
+        for _ in 0..LEVELS {
+            let shared = Rc::new(root);
+            root = KnownEnum { owner: "Part", variant: &variant, fields: vec![Field::Enum(Rc::clone(&shared)), Field::Enum(shared)] };
+        }
+        let inputs = root.collect_inputs();
+        assert_eq!(inputs.iter().map(|(id, _)| *id).collect::<Vec<_>>(), vec![7]);
+
+        let mut visits = 0;
+        let mut mapped = HashMap::new();
+        let rewritten = root
+            .map_leaves(
+                &mut |field| {
+                    visits += 1;
+                    Some(field.clone())
+                },
+                &mut mapped,
+            )
+            .unwrap();
+        assert_eq!(visits, 2);
+        assert_eq!(mapped.len(), LEVELS);
+
+        let incoming_value = Rc::new(KnownEnum { owner: "Part", variant: &variant, fields: vec![] });
+        let bound = rewritten.bind_inputs(&HashMap::from([(incoming.id, Rc::clone(&incoming_value))])).unwrap();
+        let mut value = &bound;
+        for _ in 0..LEVELS {
+            let [Field::Enum(left), Field::Enum(right)] = value.fields.as_slice() else { panic!("expected a shared pair") };
+            assert!(Rc::ptr_eq(left, right));
+            value = left;
+        }
+        let [Field::Enum(input), Field::Scalar(IrOperand::Const(IrConst::U64(6)))] = value.fields.as_slice() else {
+            panic!("expected the resolved field and scalar payload")
+        };
+        assert!(Rc::ptr_eq(input, &incoming_value));
     }
 }

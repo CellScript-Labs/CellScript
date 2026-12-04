@@ -70,7 +70,9 @@ compiler resolves those choices inside locally constructed fields and routes
 their combinations through the original decisions in source order. It keeps
 checked initializers in order even when they occur between local constructors.
 It limits duplicated work and snapshots a captured payload before a later
-initializer can overwrite it. A later choice may
+initializer can overwrite it. Multiple fields can share the same captured
+local enum. Analysis and substitution visit each shared constructor once per
+rewrite, and both fields retain the value captured by its initializer. A later choice may
 keep an ordinary call that takes fixed values by value or through shared
 references. The call still runs once on the selected path, and a wide return
 can feed a payload from caller-owned storage. Fusion can run inside a lexical
@@ -202,7 +204,7 @@ hand-written operators and inlined helpers share one register-only
 restoring division routine. The caller checks its status before storing
 either result. A zero divisor terminates with the ordinary numeric error.
 The standalone checker verifies the complete shared routine and every
-incoming status check. The native artifact cache uses generation v289 with
+incoming status check. The native artifact cache uses generation v290 with
 this lowering, exact-result storage and its entry-scoped layout evidence.
 
 ### CKB-VM measurements
@@ -419,6 +421,13 @@ payloads captured in an earlier choice and an earlier local constructor
 when an interleaved initializer mutates their original source. The tests
 also check that an unselected arm with a declared context effect retains
 its existing contract.
+
+In a single match where two fields reuse one locally constructed enum next to
+a runtime-selected field, fusion reduces the two successful runs from 10,300
+and 11,653 cycles to 4,370 and 4,347 cycles. The `.text` size falls from 4,180
+to 1,404 bytes. Both measurements match the hand-written arithmetic. Tests
+also cover two uses of a nested constructor when its payload source changes
+after capture.
 
 At 24 sites, the multi-block read-only borrow case takes 81,679 cycles and
 uses 111,404 `.text` bytes with fused enum matches. The corresponding scalar

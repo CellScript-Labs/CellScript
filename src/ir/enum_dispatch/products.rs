@@ -2,6 +2,7 @@
 //! combinations to the final match.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::{scalar, targets, Analysis, ConstructorPath, ConstructorTrace, Discarded, Field, KnownEnum};
 use crate::ast::{ParamSource, UnaryOp};
@@ -387,8 +388,7 @@ impl<'a> ConstructorTrace<'a, '_> {
             return None;
         }
         let (template, prefix) = self.direct_packs(root, prelude, discarded)?;
-        let mut inputs = Vec::new();
-        template.collect_inputs(&mut inputs, &mut HashSet::new());
+        let inputs = template.collect_inputs();
         if inputs.is_empty() {
             if !allow_replay || self.analysis.anchors_metadata(head) {
                 return None;
@@ -403,8 +403,8 @@ impl<'a> ConstructorTrace<'a, '_> {
         let paths = paths
             .into_iter()
             .map(|path| {
-                let mut value = template.clone();
-                value.bind_inputs(&path.values.into_iter().collect())?;
+                let inputs = path.values.into_iter().map(|(id, value)| (id, Rc::new(value))).collect();
+                let value = template.bind_inputs(&inputs)?;
                 Some(ConstructorPath { exit: path.exit, prefix: path.prefix, value })
             })
             .collect::<Option<_>>()?;
@@ -449,7 +449,7 @@ impl<'a> ConstructorTrace<'a, '_> {
                 prefix.push(instruction.clone());
                 continue;
             }
-            let (id, mut value) = self.pack_value(instruction, &mut locals, true)?;
+            let (id, mut value) = self.pack_value(instruction, &locals, true)?;
             // The local pack captured scalar values at this exact point.
             // Incoming enum leaves already captured theirs on their edges.
             let mut snapshots = HashMap::new();
@@ -461,12 +461,13 @@ impl<'a> ConstructorTrace<'a, '_> {
                 }
             }
             self.product.steps = self.product.steps.checked_add(snapshots.len())?;
-            if self.product.steps > MAX_DUPLICATED_STEPS || locals.insert(id, value).is_some() {
+            if self.product.steps > MAX_DUPLICATED_STEPS {
                 return None;
             }
+            locals.insert(id, Rc::new(value));
             discarded.instruction(instruction, true);
         }
-        Some((locals.remove(&root.id)?, prefix))
+        Some((Rc::unwrap_or_clone(locals.remove(&root.id)?), prefix))
     }
 
     pub(super) fn trace_product(
@@ -490,7 +491,7 @@ impl<'a> ConstructorTrace<'a, '_> {
                 .map(|path| {
                     let mut value = outer.clone();
                     for (index, field) in path.values {
-                        value.fields[index] = Field::Enum(Box::new(field));
+                        value.fields[index] = Field::Enum(Rc::new(field));
                     }
                     ConstructorPath { exit: path.exit, prefix: path.prefix, value }
                 })
@@ -580,16 +581,18 @@ fn keep_snapshots(
     instructions: &mut Vec<IrInstruction>,
     ids: &mut FreshIds,
 ) -> Option<()> {
-    for field in &mut value.fields {
-        match field {
+    *value = value.map_leaves(
+        &mut |field| match field {
             Field::Scalar(IrOperand::Var(source)) if writes.contains(&source.id) => {
-                snapshot(source, snapshots, instructions, ids)?;
+                let mut source = source.clone();
+                snapshot(&mut source, snapshots, instructions, ids)?;
+                Some(Field::Scalar(IrOperand::Var(source)))
             }
-            Field::Enum(child) => keep_snapshots(child, writes, snapshots, instructions, ids)?,
-            Field::Incoming(_) => return None,
-            Field::Scalar(_) => {}
-        }
-    }
+            Field::Incoming(_) => None,
+            _ => Some(field.clone()),
+        },
+        &mut HashMap::new(),
+    )?;
     Some(())
 }
 
