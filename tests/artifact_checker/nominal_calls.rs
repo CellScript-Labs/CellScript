@@ -88,7 +88,10 @@ action verify() -> u64 {
     return 0;
 }
 "#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    // This mutation needs both the source variant evidence and its runtime transport.
+    for diagnostics in
+        [CompilerDiagnostics::default().without(OptimizationPass::BranchFusion), CompilerDiagnostics::without_optimizations()]
+    {
         let compiled = cellscript::compile_with_executable_surface_policy(
             source,
             CompileOptions { diagnostics, source_contracts: true, target: Some("riscv64-elf".into()), ..Default::default() },

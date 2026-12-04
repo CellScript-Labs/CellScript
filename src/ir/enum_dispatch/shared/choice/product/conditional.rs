@@ -28,6 +28,18 @@ struct Trace<'a, 'b> {
     initializers: HashMap<BlockId, Vec<IrInstruction>>,
     preparation: HashSet<BlockId>,
     retained_edges: HashSet<BlockId>,
+    preserved_exits: HashSet<BlockId>,
+}
+
+struct PreparationRegion {
+    converging: Vec<BlockId>,
+    exits: HashSet<BlockId>,
+}
+
+struct ProducerGraph<'a> {
+    traced: &'a HashSet<BlockId>,
+    retained_edges: &'a HashSet<BlockId>,
+    preserved_exits: &'a HashSet<BlockId>,
 }
 
 pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
@@ -48,10 +60,13 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         initializers: HashMap::new(),
         preparation: HashSet::new(),
         retained_edges: HashSet::new(),
+        preserved_exits: HashSet::new(),
     };
     let Choice { entry, alternatives } = trace.choice(root.block, root.value, false)?;
     let blocks = trace.blocks;
     let retained_edges = trace.retained_edges;
+    let preserved_exits = trace.preserved_exits;
+    (!preserved_exits.contains(&root.block)).then_some(())?;
     let mut evaluation = Evaluation::new(trace.initializers, analysis, sites, &retained_edges)?;
     let mut producer = (*analysis.blocks[&entry]).clone();
     let retains_borrows = evaluation.preserves_borrows(analysis, &blocks, &producer)?;
@@ -105,13 +120,13 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         cases.push((predicate, value));
     }
 
-    let has_evaluation = retains_borrows || !evaluation.blocks.is_empty() || !retained_edges.is_empty();
+    let has_evaluation = retains_borrows || !evaluation.blocks.is_empty() || !retained_edges.is_empty() || !preserved_exits.is_empty();
     let join_snapshots = captures.join_snapshots;
     let mut rewrite = Rewrite::default();
     let mut changed = HashSet::new();
     let mut count = 0;
     let mut entry_routes_match = false;
-    let anchors = blocks.iter().copied().chain([root.block]).collect::<HashSet<_>>();
+    let anchors = blocks.iter().chain(&preserved_exits).copied().chain([root.block]).collect::<HashSet<_>>();
     for (head, binding) in heads {
         if changed.contains(&head.block) {
             continue;
@@ -149,8 +164,14 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
             let join = rewrite.replacements.entry(root.block).or_insert_with(|| (*analysis.blocks[&root.block]).clone());
             join.instructions.splice(..0, join_snapshots);
         }
-        rewrite.replays_allocations |= evaluation.retains_collections || retains_borrows;
-        evaluation.install(analysis, &blocks, &retained_edges, producer, root.block, &mut rewrite)?;
+        let retains_exit_storage = preserved_exits.iter().any(|id| {
+            analysis.borrow_anchors.contains(id)
+                || analysis.blocks[id].instructions.iter().any(|step| matches!(step, IrInstruction::AllocatedValue(_)))
+        });
+        rewrite.replays_allocations |= evaluation.retains_collections || retains_borrows || retains_exit_storage;
+        let graph = ProducerGraph { traced: &blocks, retained_edges: &retained_edges, preserved_exits: &preserved_exits };
+        evaluation.defer_defaults(analysis, &graph, sites, &mut producer, root.block);
+        evaluation.install(analysis, graph, producer, root.block, &mut rewrite)?;
     } else {
         if entry_routes_match {
             rewrite.remove_blocks.insert(root.block);
@@ -170,6 +191,9 @@ pub(in crate::ir::enum_dispatch::shared::choice) fn plan<'a>(
         remove_copies(&mut block.instructions, &aliases);
     }
     fold_scalar_joins(analysis, &mut rewrite);
+    if !preserved_exits.is_disjoint(&rewrite.remove_blocks) || rewrite.replacements.keys().any(|id| preserved_exits.contains(id)) {
+        return None;
+    }
     rewrite.remove_locals.extend(discarded.writes.into_keys());
     Some(rewrite)
 }
@@ -315,26 +339,26 @@ impl<'a> Trace<'a, '_> {
                         continue;
                     }
                     let Some(block) = self.preparation_block(id, join) else { continue };
-                    if targets(&block.terminator)
-                        .into_iter()
-                        .flatten()
-                        .any(|next| labels.get(&next) != Some(&label) && !standalone_failure(self.analysis, next))
-                    {
+                    let successors = targets(&block.terminator).into_iter().flatten();
+                    if successors.clone().any(|next| match labels.get(&next) {
+                        Some(&destination) => destination != label,
+                        None => !self.preserves_exit(next, join),
+                    }) {
                         frontier.insert(id, label);
                         continue;
                     }
                     if self.blocks.len() + new_blocks.len() >= products::MAX_DUPLICATED_STEPS {
                         return None;
                     }
-                    // Every successor leads to this constructor or a retained failure.
+                    self.preserved_exits.extend(successors.filter(|next| !labels.contains_key(next)));
                     labels.insert(id, label);
                     frontier.remove(&id);
                     new_blocks.push(id);
                     pending.push(id);
                 }
             }
-            // A backedge can leave all members of a preparation cycle
-            // unlabelled. Prove a closed region before admitting them together.
+            // Backedges and paths that leave the choice can keep their
+            // predecessors unlabelled. Classify the reachable graph together.
             let room = products::MAX_DUPLICATED_STEPS - self.blocks.len() - new_blocks.len();
             let mut candidates = frontier.iter().map(|(&id, &label)| (id, label)).collect::<Vec<_>>();
             candidates.sort_by_key(|&(id, _)| self.analysis.layout_order[&id]);
@@ -344,7 +368,8 @@ impl<'a> Trace<'a, '_> {
             else {
                 break;
             };
-            for id in region {
+            self.preserved_exits.extend(region.exits);
+            for id in region.converging {
                 labels.insert(id, label);
                 frontier.remove(&id);
                 new_blocks.push(id);
@@ -377,8 +402,19 @@ impl<'a> Trace<'a, '_> {
 
     fn preparation_block(&self, id: BlockId, join: BlockId) -> Option<&IrBlock> {
         let block = *self.analysis.blocks.get(&id)?;
-        (id != join && !self.blocks.contains(&id) && !self.analysis.lifecycle_blocks.contains(&id) && block.runtime_error.is_none())
-            .then_some(block)
+        (id != join
+            && !self.blocks.contains(&id)
+            && !self.preserved_exits.contains(&id)
+            && !self.analysis.lifecycle_blocks.contains(&id)
+            && block.runtime_error.is_none())
+        .then_some(block)
+    }
+
+    fn preserves_exit(&self, id: BlockId, join: BlockId) -> bool {
+        self.preserved_exits.contains(&id)
+            || (id != join
+                && !self.blocks.contains(&id)
+                && self.analysis.blocks.get(&id).is_some_and(|block| matches!(block.terminator, IrTerminator::Return(_))))
     }
 
     fn preparation_region(
@@ -388,7 +424,7 @@ impl<'a> Trace<'a, '_> {
         join: BlockId,
         labels: &HashMap<BlockId, BlockId>,
         room: usize,
-    ) -> Option<Vec<BlockId>> {
+    ) -> Option<PreparationRegion> {
         let mut region = HashSet::new();
         let mut exits = Vec::new();
         let mut pending = vec![start];
@@ -396,35 +432,29 @@ impl<'a> Trace<'a, '_> {
             if let Some(&destination) = labels.get(&id) {
                 (destination == label).then_some(())?;
                 exits.push(id);
-            } else if !standalone_failure(self.analysis, id) && region.insert(id) {
-                (region.len() <= room).then_some(())?;
-                let block = self.preparation_block(id, join)?;
+            } else if !self.preserved_exits.contains(&id) && region.insert(id) {
+                (region.len() <= room && id != join && !self.blocks.contains(&id)).then_some(())?;
+                let block = self.analysis.blocks.get(&id)?;
                 pending.extend(targets(&block.terminator).into_iter().flatten());
             }
         }
-        // Every block must have a possible path to this constructor. Runtime
-        // control decides whether it exits, fails, or stays in the cycle.
-        let mut reaching_exit = Vec::new();
+        // Only the blocks that can reach this constructor participate in
+        // preparation. The rest form a closed subgraph that stays untouched,
+        // including successful returns, checked errors and non-returning loops.
+        let mut converging = Vec::new();
         while let Some(id) = exits.pop() {
             for &parent in self.analysis.predecessors(id) {
                 if region.remove(&parent) {
-                    reaching_exit.push(parent);
+                    self.preparation_block(parent, join)?;
+                    converging.push(parent);
                     exits.push(parent);
                 }
             }
         }
-        region.is_empty().then_some(reaching_exit)
+        (!converging.is_empty()).then_some(PreparationRegion { converging, exits: region })
     }
 
     fn add(&mut self, block: BlockId) -> bool {
-        self.blocks.len() < products::MAX_DUPLICATED_STEPS && self.blocks.insert(block)
+        self.blocks.len() < products::MAX_DUPLICATED_STEPS && !self.preserved_exits.contains(&block) && self.blocks.insert(block)
     }
-}
-
-fn standalone_failure(analysis: &Analysis<'_>, id: BlockId) -> bool {
-    !analysis.lifecycle_blocks.contains(&id)
-        && !analysis.borrow_anchors.contains(&id)
-        && analysis.blocks.get(&id).is_some_and(|block| {
-            block.runtime_error.is_some() && block.instructions.is_empty() && matches!(block.terminator, IrTerminator::Return(_))
-        })
 }

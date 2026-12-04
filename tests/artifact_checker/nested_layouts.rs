@@ -74,9 +74,10 @@ action narrow(witness value: u64) -> u8 {
 
 #[test]
 fn typed_semantics_rejects_field_enum_layout_and_instantiation_mutations() {
+    // These mutations need the emitted construction and payload read.
     let valid = Fixture::from_source_with_diagnostics(
         include_str!("../syntax_combo/seeds/generic-value.cell"),
-        CompilerDiagnostics::default().without(OptimizationPass::Inlining),
+        CompilerDiagnostics::default().without(OptimizationPass::Inlining).without(OptimizationPass::BranchFusion),
     );
 
     let mut changed = valid.clone();

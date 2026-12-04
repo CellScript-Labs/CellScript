@@ -3437,6 +3437,148 @@ fn constructor_dispatch_preserves_conditional_collection_lifetimes_across_matche
 }
 
 #[test]
+fn constructor_dispatch_preserves_early_returns_and_their_effects() {
+    use cellscript_artifact_checker::{allocated_values::Operation, TypedSemanticOperationDetail};
+
+    let bounds = CellScriptRuntimeError::CollectionBoundsInvalid as i64;
+    for (name, terminal, divides, inspects) in [
+        ("conditional_early_return", "return;", false, false),
+        ("conditional_early_return_after_division", "let _ = value / divisor; return;", true, false),
+        (
+            "conditional_early_return_after_borrow",
+            "let _ = value / divisor;
+             if inspect {
+                 let mut audit = Work::new();
+                 audit.values.push(7);
+                 borrow audit as view { let _ = view.values[index]; }
+                 audit.drop();
+             }
+             require allowed;
+             return;",
+            true,
+            true,
+        ),
+    ] {
+        let initializer = format!("if stop {{ {terminal} }} value / divisor");
+        let case = Case {
+            name,
+            declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 2 }, }
+                           private enum Mode { Add(u128), Xor(u128), }
+                           private enum Offset { Use(u128), Keep(u128), }
+                           private enum Plan { Pair(Mode, Offset), Bypass(u128), }",
+            parameters:
+                "witness enabled: bool, witness add: bool, witness use_offset: bool, witness stop: bool, witness inspect: bool,
+                         witness allowed: bool, witness value: u128, witness step: u128, witness expected: u128, witness divisor: u128,
+                         witness index: u64",
+            helper: "",
+            inline: &format!(
+                "let saved = if enabled && add {{ {initializer} }} else {{ value }};
+                 let first = if enabled && use_offset {{ if add {{ saved + step }} else {{ saved ^ step }} }} else {{ saved }};
+                 let second = if enabled && use_offset {{ if add {{ saved ^ step }} else {{ saved + step }} }} else {{ saved }};
+                 require (first ^ second) == expected;"
+            ),
+            abstraction: &format!(
+                "let plan = if enabled {{ Plan::Pair(
+                     if add {{ Mode::Add({{ {initializer} }}) }} else {{ Mode::Xor(value) }},
+                     if use_offset {{ Offset::Use(step) }} else {{ Offset::Keep(step) }},
+                 ) }} else {{ Plan::Bypass(value) }};
+                 let first = match plan {{
+                     Plan::Pair(Mode::Add(x), Offset::Use(n)) => x + n,
+                     Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x ^ n,
+                     Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                     Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                     Plan::Bypass(x) => x,
+                 }};
+                 let second = match plan {{
+                     Plan::Pair(Mode::Add(x), Offset::Use(n)) => x ^ n,
+                     Plan::Pair(Mode::Xor(x), Offset::Use(n)) => x + n,
+                     Plan::Pair(Mode::Add(x), Offset::Keep(_)) => x,
+                     Plan::Pair(Mode::Xor(x), Offset::Keep(_)) => x,
+                     Plan::Bypass(x) => x,
+                 }};
+                 require (first ^ second) == expected;"
+            ),
+            inputs: [
+                (false, true, true, true, false, 0, 1, 0, 0),
+                (true, false, true, true, false, 0, 1, 4, 0),
+                (true, true, false, true, false, 2, 1, 14, 0),
+                (true, true, false, true, false, 0, 1, 14, DIVISION),
+                (true, true, false, true, false, 2, 1, 15, ASSERTION),
+                (true, true, true, true, true, 2, 0, 99, 0),
+                (true, true, true, false, true, 2, 1, 99, 0),
+                (true, true, true, true, false, 0, 1, 99, if divides { DIVISION } else { 0 }),
+                (true, true, true, true, false, 2, 1, 99, if inspects { bounds } else { 0 }),
+                (true, true, true, true, false, 2, 0, 99, if inspects { ASSERTION } else { 0 }),
+            ]
+            .into_iter()
+            .map(|(enabled, add, stop, inspect, allowed, divisor, index, expected, exit_code)| Input {
+                arguments: vec![
+                    Arg::Bool(enabled),
+                    Arg::Bool(add),
+                    Arg::Bool(true),
+                    Arg::Bool(stop),
+                    Arg::Bool(inspect),
+                    Arg::Bool(allowed),
+                    Arg::U128(42),
+                    Arg::U128(3),
+                    Arg::U128(expected),
+                    Arg::U128(divisor),
+                    Arg::U64(index),
+                ],
+                exit_code,
+            })
+            .collect(),
+        };
+        let before = compile_case(&case, true, CompilerDiagnostics::default().without(OptimizationPass::BranchFusion));
+        let fused = compile_case(&case, true, CompilerDiagnostics::default());
+        assert_eq!(enum_constructor_count(&before), 6);
+        assert_eq!(enum_constructor_count(&fused), 0, "{name}");
+
+        if inspects {
+            let [original, optimized] =
+                [&before, &fused].map(|result| &result.verified_lowering_record.as_ref().unwrap().typed_semantics);
+            let [before_claim, after_claim] = [original, optimized]
+                .map(|semantics| semantics.foundation.claims.iter().find(|claim| claim.statement == "require allowed").unwrap());
+            assert_eq!(before_claim, after_claim);
+            let [before_entry, after_entry] =
+                [original, optimized].map(|semantics| semantics.entries.iter().find(|entry| entry.name == "verify").unwrap());
+            assert_eq!(before_entry.borrows.len(), 1);
+            assert_eq!(before_entry.borrows, after_entry.borrows);
+            let allocated_sites = |entry: &cellscript_artifact_checker::TypedSemanticEntry| {
+                entry
+                    .blocks
+                    .iter()
+                    .flat_map(|block| {
+                        block.operations.iter().filter_map(|op| {
+                            let TypedSemanticOperationDetail::AllocatedValue { operation, .. } = op.detail else { return None };
+                            Some((block.id, op.index, operation))
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let before_allocations = allocated_sites(before_entry);
+            assert_eq!(
+                before_allocations.iter().map(|entry| entry.2).collect::<Vec<_>>(),
+                [Operation::New, Operation::Push, Operation::Get, Operation::Drop],
+            );
+            assert_eq!(before_allocations, allocated_sites(after_entry));
+        }
+
+        let original = observe(&before, &case.inputs, "materialized early return");
+        let fused = observe(&fused, &case.inputs, name);
+        let direct = measure(&case, false, CompilerDiagnostics::default());
+        assert_eq!(fused.exit_codes, original.exit_codes, "{name}");
+        assert_eq!(fused.exit_codes, direct.exit_codes, "{name}");
+        println!(
+            "{name} {} bytes {:?} cycles (handwritten {} bytes {:?} cycles)",
+            fused.text_bytes, fused.success_cycles, direct.text_bytes, direct.success_cycles
+        );
+        assert!(fused.text_bytes <= direct.text_bytes, "{name}");
+        assert!(fused.success_cycles.iter().zip(&direct.success_cycles).all(|(actual, explicit)| actual <= explicit), "{name}");
+    }
+}
+
+#[test]
 fn constructor_dispatch_preserves_empty_loop_cycle_limit() {
     let case = Case {
         name: "conditional_scalar_loop",

@@ -13,6 +13,7 @@ pub(super) struct Evaluation {
     pub(super) renamed: HashSet<usize>,
     pub(super) retains_collections: bool,
     captures: Vec<Capture>,
+    deferred_defaults: HashMap<usize, IrOperand>,
     modified: HashSet<usize>,
 }
 
@@ -55,7 +56,14 @@ impl Evaluation {
                 }
             }
         }
-        Some(Self { blocks, renamed: HashSet::new(), retains_collections, captures: Vec::new(), modified })
+        Some(Self {
+            blocks,
+            renamed: HashSet::new(),
+            retains_collections,
+            captures: Vec::new(),
+            deferred_defaults: HashMap::new(),
+            modified,
+        })
     }
 
     pub(super) fn preserves_borrows(&self, analysis: &Analysis<'_>, traced: &HashSet<BlockId>, entry: &IrBlock) -> Option<bool> {
@@ -183,11 +191,71 @@ impl Evaluation {
         )
     }
 
+    pub(super) fn defer_defaults(
+        &mut self,
+        analysis: &Analysis<'_>,
+        graph: &ProducerGraph<'_>,
+        sites: &Sites<'_>,
+        entry: &mut IrBlock,
+        join: BlockId,
+    ) {
+        if graph.preserved_exits.is_empty() {
+            return;
+        }
+        for capture in &self.captures {
+            if matches!(&capture.fallback, IrOperand::Var(var) if sites.address_taken.contains(&var.id))
+                || capture.definitions.iter().any(|&(id, _)| id == entry.id)
+            {
+                continue;
+            }
+            let definitions = capture.definitions.iter().map(|&(id, _)| id).collect::<HashSet<_>>();
+            let missing = reachable(analysis, graph.traced, [entry.id], |id| id != join && !definitions.contains(&id));
+            let written = reachable(analysis, graph.traced, definitions.iter().copied(), |id| id != join);
+            if written.contains(&entry.id) {
+                continue;
+            }
+            // Write on the uninitialized edge before entering the join or a
+            // block that merges written and unwritten paths. Exit-only paths
+            // do not need the default, and the captured definitions still run
+            // only at their original sites.
+            let mut placement = Vec::new();
+            let mut can_defer = true;
+            for &id in missing.difference(&written) {
+                let term = &analysis.blocks[&id].terminator;
+                if targets(term)
+                    .into_iter()
+                    .flatten()
+                    .any(|target| target == join || (missing.contains(&target) && written.contains(&target)))
+                {
+                    if !matches!(term, IrTerminator::Jump(_))
+                        || id == entry.id
+                        || analysis.anchors_metadata(id)
+                        || analysis.borrow_anchors.contains(&id)
+                    {
+                        can_defer = false;
+                        break;
+                    }
+                    placement.push(id);
+                }
+            }
+            if !can_defer {
+                continue;
+            }
+            entry.instructions.retain(|step| !matches!(step, IrInstruction::Move { dest, .. } if dest.id == capture.slot.id));
+            self.deferred_defaults.insert(capture.slot.id, capture.fallback.clone());
+            for id in placement {
+                self.blocks
+                    .entry(id)
+                    .or_default()
+                    .push(IrInstruction::Move { dest: capture.slot.clone(), src: capture.fallback.clone() });
+            }
+        }
+    }
+
     pub(super) fn install(
         &mut self,
         analysis: &Analysis<'_>,
-        traced: &HashSet<BlockId>,
-        retained_edges: &HashSet<BlockId>,
+        graph: ProducerGraph<'_>,
         entry: IrBlock,
         join: BlockId,
         rewrite: &mut Rewrite,
@@ -196,18 +264,20 @@ impl Evaluation {
         // when a successor is an empty jump.
         let fixed_successors = analysis
             .claim_blocks
-            .intersection(traced)
-            .chain(retained_edges)
+            .intersection(graph.traced)
+            .chain(graph.retained_edges)
             .flat_map(|id| targets(&analysis.blocks[id].terminator).into_iter().flatten())
             .collect();
+        let traced = graph.traced;
         let mut producer = Producer {
             analysis,
-            traced,
-            retained_edges,
+            graph,
             fixed_successors,
             join,
             instructions: &mut self.blocks,
             remaining: traced.len(),
+            deferred_defaults: &self.deferred_defaults,
+            fallback_blocks: HashMap::new(),
             destinations: HashMap::new(),
             replacements: HashMap::new(),
         };
@@ -224,6 +294,22 @@ impl Evaluation {
         }
         Some(())
     }
+}
+
+fn reachable(
+    analysis: &Analysis<'_>,
+    traced: &HashSet<BlockId>,
+    starts: impl IntoIterator<Item = BlockId>,
+    include: impl Fn(BlockId) -> bool,
+) -> HashSet<BlockId> {
+    let mut seen = HashSet::new();
+    let mut pending = starts.into_iter().collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        if traced.contains(&id) && include(id) && seen.insert(id) {
+            pending.extend(targets(&analysis.blocks[&id].terminator).into_iter().flatten());
+        }
+    }
+    seen
 }
 
 fn reserve(
@@ -284,12 +370,13 @@ pub(super) fn zero(ty: &IrType) -> Option<IrConst> {
 
 struct Producer<'a, 'b> {
     analysis: &'b Analysis<'a>,
-    traced: &'b HashSet<BlockId>,
-    retained_edges: &'b HashSet<BlockId>,
+    graph: ProducerGraph<'b>,
     fixed_successors: HashSet<BlockId>,
     join: BlockId,
     instructions: &'b mut HashMap<BlockId, Vec<IrInstruction>>,
     remaining: usize,
+    deferred_defaults: &'b HashMap<usize, IrOperand>,
+    fallback_blocks: HashMap<(BlockId, Vec<usize>), BlockId>,
     destinations: HashMap<BlockId, BlockId>,
     replacements: HashMap<BlockId, IrBlock>,
 }
@@ -302,12 +389,12 @@ impl Producer<'_, '_> {
         if let Some(&target) = self.destinations.get(&id) {
             return Some(target);
         }
-        if !self.traced.contains(&id) {
-            return standalone_failure(self.analysis, id).then_some(id);
+        if !self.graph.traced.contains(&id) {
+            return self.graph.preserved_exits.contains(&id).then_some(id);
         }
         self.remaining = self.remaining.checked_sub(1)?;
         let block = self.analysis.blocks.get(&id)?;
-        let retains_edges = self.retained_edges.contains(&id);
+        let retains_edges = self.graph.retained_edges.contains(&id);
         if retains_edges {
             // A recursive visit along a backedge must land on the original ID.
             self.destinations.insert(id, id);
@@ -332,18 +419,35 @@ impl Producer<'_, '_> {
         {
             return None;
         }
-        let target = if instructions.is_empty()
-            && !fixed
+        let target = if !fixed
             && !self.fixed_successors.contains(&id)
             && !self.analysis.borrow_anchors.contains(&id)
-            && let IrTerminator::Jump(target) = terminator
+            && let IrTerminator::Jump(next) = terminator
         {
-            target
+            if instructions.is_empty() {
+                next
+            } else {
+                self.shared_default_block(id, next, &instructions).unwrap_or(id)
+            }
         } else {
-            self.replacements.insert(id, IrBlock { id, instructions, terminator, runtime_error: None });
             id
         };
+        if target == id {
+            self.replacements.insert(id, IrBlock { id, instructions, terminator, runtime_error: None });
+        }
         self.destinations.insert(id, target);
         Some(target)
+    }
+
+    fn shared_default_block(&mut self, id: BlockId, next: BlockId, instructions: &[IrInstruction]) -> Option<BlockId> {
+        // Several bypass paths can use the same stores and continuation.
+        let defaults = instructions
+            .iter()
+            .map(|step| match step {
+                IrInstruction::Move { dest, src } if self.deferred_defaults.get(&dest.id) == Some(src) => Some(dest.id),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(*self.fallback_blocks.entry((next, defaults)).or_insert(id))
     }
 }
