@@ -96,7 +96,7 @@ fn bounded_large_incoming_arguments_reject_rebound_load_offsets() {
 
 #[test]
 fn aligned_stack_discipline_rejects_rebound_balanced_but_misaligned_frames() {
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(
                 "module stack_alignment;\nfn step(value: u64) -> u64 { return value + 1; }\naction inspect(witness value: u64) -> u64 { return step(value); }",

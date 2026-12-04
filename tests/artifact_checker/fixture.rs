@@ -25,7 +25,15 @@ impl Fixture {
     }
 
     fn from_source(source: &str) -> Self {
-        let result = compile(source, CompileOptions { target: Some("riscv64-elf".to_string()), ..CompileOptions::default() }).unwrap();
+        Self::from_source_with_diagnostics(source, CompilerDiagnostics::default())
+    }
+
+    fn from_source_with_diagnostics(source: &str, diagnostics: CompilerDiagnostics) -> Self {
+        let result = compile(
+            source,
+            CompileOptions { diagnostics, target: Some("riscv64-elf".to_string()), ..CompileOptions::default() },
+        )
+        .unwrap();
         Self::from_result(result)
     }
 

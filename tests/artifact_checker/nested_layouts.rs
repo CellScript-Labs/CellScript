@@ -1,6 +1,6 @@
 #[test]
 fn typed_semantics_requires_reference_coercion_for_reference_calls() {
-    let valid = Fixture::from_source(
+    let valid = Fixture::from_source_with_diagnostics(
         r#"
 module checker::reference_call;
 
@@ -17,6 +17,7 @@ action main(witness wallet: Wallet) -> u64 {
         return inspect(&wallet);
 }
 "#,
+        CompilerDiagnostics::default().without(OptimizationPass::Inlining),
     );
     assert!(valid.check().is_ok());
 
@@ -73,7 +74,10 @@ action narrow(witness value: u64) -> u8 {
 
 #[test]
 fn typed_semantics_rejects_field_enum_layout_and_instantiation_mutations() {
-    let valid = Fixture::from_source(include_str!("../syntax_combo/seeds/generic-value.cell"));
+    let valid = Fixture::from_source_with_diagnostics(
+        include_str!("../syntax_combo/seeds/generic-value.cell"),
+        CompilerDiagnostics::default().without(OptimizationPass::Inlining),
+    );
 
     let mut changed = valid.clone();
     let field = changed

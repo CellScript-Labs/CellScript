@@ -12,7 +12,7 @@ fn scalar_only_signatures_still_require_binding_when_helpers_create_bounded_valu
              fn bump(value: u64) -> u64 {{ {body} }}\n\
              action inspect() -> u64 {{ \nrequire bump(4) == 7;\nreturn 0; }}"
         );
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let valid = Fixture::from_result(
                 compile(
                     &source,
@@ -84,7 +84,7 @@ action inspect(witness bytes: Hash, witness messages: Messages) -> u64 {{
     return 0;
 }}"#
             );
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let compiled = compile(
                     &source,
                     CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

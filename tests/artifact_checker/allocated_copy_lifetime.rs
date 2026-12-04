@@ -26,7 +26,8 @@ fn collection_copies_reject_intervening_buffer_and_pointer_writes() {
                      require value != 9;\nrequire copied == {literal};\nreturn 0; }}"
                 )
             };
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            // Preserve the intervening ordinary call and its result spill.
+            for diagnostics in ordinary_call_variants() {
                 let compiled = compile(
                     &source,
                     CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

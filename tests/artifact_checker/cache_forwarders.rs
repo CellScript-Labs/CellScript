@@ -114,7 +114,7 @@ fn redirect(valid: &Fixture, pc: u64, target: &cellscript_artifact_checker::Lowe
 
 #[test]
 fn cache_forwarders_reject_rebound_parameter_result_frame_and_call_mutations() {
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(compile_forwarder(SOURCE, diagnostics));
         let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
         let entry = valid.record.entries.iter().find(|entry| entry.kind == cellscript_artifact_checker::EntryKind::Lock).unwrap();

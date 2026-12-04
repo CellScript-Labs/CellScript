@@ -82,7 +82,7 @@ action inspect(witness i: u64, witness j: u64) -> u64 {
     require plain(0, 0, 0, 0, 0, 0, 0, 0, i, j) == 3;
     return 0;
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let compiled = compile(
             source,
             CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
@@ -149,7 +149,7 @@ action inspect(witness a: u64, witness b: u64, witness skip: bool, witness bytes
     return 0;
 }}"#
             );
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let compiled = compile(
                     &source,
                     CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

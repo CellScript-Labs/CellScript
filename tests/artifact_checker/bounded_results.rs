@@ -192,7 +192,7 @@ action inspect(witness index: u64, witness delta: u64) -> u64 {
     require twice(index, delta) == 9;
     return 0;
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let compiled = compile(
             source,
             CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
@@ -286,7 +286,7 @@ action inspect(witness skip: bool, witness messages: Messages) -> u64 {{
     return 0;
 }}"#
             );
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let compiled = compile(
                     &source,
                     CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
@@ -360,7 +360,7 @@ fn bounded_call_results_cover_all_six_scalar_types() {
         fn barrier(view: InputView<Token>) -> u64 {{ return view.data.amount; }}\n\
         action inspect() -> u64 {{\nlet view = ckb::input::<Token>(0);\n{checks}\nreturn 0; }}"
     );
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(
                 &source,

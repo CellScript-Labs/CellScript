@@ -176,7 +176,9 @@ fn memory_hash_callers_reject_rebound_input_lengths_pointers_and_result_extents(
             assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
         }
     }
-    let valid = Fixture::from_result(compile(&source(true, true), options(cellscript::CompilerDiagnostics::default())).unwrap());
+    let valid = Fixture::from_result(
+        compile(&source(true, true), options(CompilerDiagnostics::default().without(OptimizationPass::Inlining))).unwrap(),
+    );
     let (elf, pc, _) = call(&valid, "digest");
     for (register, immediate) in [(10, 0), (11, 33)] {
         let mut changed = valid.clone();

@@ -12,7 +12,7 @@ fn copied_cell_data_results_reject_intervening_body_writes() {
              action inspect() -> u64 {{ \n\
              require same(ckb::input::<Token>(0), ckb::output::<Token>(0), 4);\nreturn 0;\n}}"
         );
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let compiled = compile(
                 &source,
                 CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

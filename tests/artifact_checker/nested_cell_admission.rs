@@ -200,7 +200,7 @@ fn nested_cell_codec_rejects_a_rebound_entry_after_the_syscall() {
 #[test]
 fn nested_lifetime_preserves_hidden_result_pointer_provenance() {
     let source = "module nested_result_write;\nstruct Pair { left: u64, right: u64, }\nfn make(at: u64) -> Pair { new Pair { left: at, right: at + 1, } }\naction inspect(witness values: NestedValues<Vec<u8>, 2, 3, 32>) -> u64 { \nlet bytes = values[0];\nlet pair = make(bytes.len());\nrequire pair.right > pair.left;\nreturn bytes.len(); }";
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
         );

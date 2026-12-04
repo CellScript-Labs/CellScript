@@ -16,7 +16,8 @@ action inspect(witness bytes: [u8; 9]) -> u64 {
     require work.values.get(0) == 7;
     return 0;
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    // The copy under test follows an ordinary call returning a tuple.
+    for diagnostics in ordinary_call_variants() {
         let compiled = compile(
             source,
             CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
@@ -94,7 +95,7 @@ action inspect(witness zero: u64) -> u64 {{
     return 0;
 }}"#
         );
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let compiled = compile(
                 &source,
                 CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

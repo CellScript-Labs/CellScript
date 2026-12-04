@@ -1,7 +1,12 @@
 #[path = "support/fixed_action.rs"]
 mod fixed_action;
 
-use cellscript::{CompileOptions, CompileResult, CURRENT_EDITION};
+use cellscript::{CompileOptions, CompileResult, CompilerDiagnostics, OptimizationPass, CURRENT_EDITION};
+
+fn ordinary_call_variants() -> [CompilerDiagnostics; 2] {
+    // ABI mutation fixtures need the call and its frame in both builds.
+    [CompilerDiagnostics::default().without(OptimizationPass::Inlining), CompilerDiagnostics::without_optimizations()]
+}
 
 // Preserve the original diagnostic while making generated fixture failures reproducible.
 fn compile(source: &str, options: CompileOptions) -> cellscript::error::Result<CompileResult> {

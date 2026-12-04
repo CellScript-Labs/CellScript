@@ -79,7 +79,8 @@ fn loaded_image_rejects_unbacked_sections_overlaps_and_entry_skips() {
 
 #[test]
 fn startup_cannot_call_a_different_checked_entry() {
-    let valid = Fixture::new();
+    let valid =
+        Fixture::from_source_with_diagnostics(FIXTURE_SOURCE, CompilerDiagnostics::default().without(OptimizationPass::Inlining));
     let mut bad = valid.clone();
     let elf = parse_elf(&bad.artifact, CheckerBudgets::default().instructions).unwrap();
     let helper = bad.record.entries.iter().find(|entry| entry.name == "increment").unwrap();

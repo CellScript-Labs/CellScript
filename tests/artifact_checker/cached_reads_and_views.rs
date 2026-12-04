@@ -4,7 +4,7 @@ fn exact_cached_reads_preserve_borrowed_caches_across_helpers_and_cfg_joins() {
         let source = cached_nested_source(hot)
             .replace("action verify", "fn read_one(index: u64) -> u64 { let view = ckb::input::<Token>(index);\nreturn ckb::cell_data_u64_le(view, 0); }\nfn read_twice(index: u64) -> u64 { return read_one(index) + read_one(index); }\naction verify")
             .replace("let view = ckb::input::<Token>(0);", "let view = ckb::input::<Token>(0);\nif first.len() > 0 { require read_twice(0) == 0; }\nrequire read_one(0) == 0;");
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let valid = Fixture::from_result(
                 compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() })
                     .unwrap_or_else(|error| panic!("cache helper hot={hot} {diagnostics}: {error}")),
@@ -308,7 +308,7 @@ fn cell_view_helpers_compose_with_branches_repeated_calls_and_wide_arguments() {
 #[test]
 fn cell_view_values_bind_constructors_aliases_and_caller_slot_lifetimes() {
     let source = "module coordinates;\nresource Token has store { id: u64, }\nfn inspect(before: InputView<Token>, after: OutputView<Token>) -> bool { let input = before;\nlet data = input.data;\nlet alias = data;\nreturn alias.id == after.data.id; }\naction verify(witness index: u64, witness noise: u64) -> u64 { \nif noise == 0 { return 0; }\nlet first = ckb::input::<Token>(index);\nlet second = ckb::input::<Token>(0);\nlet before = first;\nlet ordinary = index + 1;\nrequire ordinary > 0;\nrequire inspect(before, ckb::output::<Token>(0));\nrequire second.capacity > 0;\nreturn 0; }";
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
         );
@@ -561,7 +561,7 @@ fn cell_view_helper_calls_reject_same_schema_source_substitution() {
     let source = include_str!("../../examples/language/ckb/typed_cell_predicate.cell")
         .replace("OutputView<Token>", "InputView<Token>")
         .replace("ckb::output::<Token>(0)", "ckb::input::<Token>(0)");
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let mut changed = Fixture::from_result(
             compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
         );
@@ -591,7 +591,7 @@ fn cell_view_helpers_bind_register_and_stack_transport_to_typed_slots() {
             .replace("before: InputView", &format!("{params}before: InputView"))
             .replace("matches(before", &format!("matches({forwarded}before"))
             .replace("forward(ckb::input", &format!("forward({arguments}ckb::input"));
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let valid = Fixture::from_result(
                 compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
             );
@@ -698,7 +698,7 @@ fn cell_view_helper_coordinates_cannot_be_overwritten_by_body_stores() {
                     "before.capacity <= after.capacity",
                 )
             };
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let valid = Fixture::from_result(
                     compile(&source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() })
                         .unwrap_or_else(|error| panic!("padding={padding} data={data_projection} {diagnostics}: {error}")),

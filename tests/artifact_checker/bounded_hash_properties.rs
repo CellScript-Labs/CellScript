@@ -53,7 +53,7 @@ action inspect() -> u64 {
     require same(ckb::input::<Token>(0), ckb::output::<Token>(0));
     return 0;
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(
                 source,
@@ -112,7 +112,7 @@ fn typed_hash_property_storage_supports_large_frames() {
         fn same(before: InputView<Token>, after: OutputView<Token>) -> bool {{ {reads} return true; }}\n\
         action inspect() -> u64 {{ require same(ckb::input::<Token>(0), ckb::output::<Token>(0));\nreturn 0; }}"
     );
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(
                 &source,
@@ -152,7 +152,7 @@ action inspect() -> u64 {{
     return 0;
 }}"#
         );
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let valid = Fixture::from_result(
                 compile(
                     &source,

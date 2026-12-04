@@ -1,7 +1,7 @@
 #[test]
 fn cell_data_helper_fields_preserve_independent_machine_checks() {
     let source = include_str!("../../examples/language/ckb/typed_cell_predicate.cell");
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
         );
