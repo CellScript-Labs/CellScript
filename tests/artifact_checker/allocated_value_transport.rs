@@ -348,7 +348,7 @@ action inspect(witness delta: u64) -> u64 {{
     return 0;
 }}"#
             );
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let valid = Fixture::from_result(
                     compile(
                         &source,
@@ -566,7 +566,7 @@ action inspect(witness delta: u64) -> u64 {{
     return 0;
 }}"#
         );
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let valid = Fixture::from_result(
                 compile(
                     &source,
@@ -645,7 +645,7 @@ action inspect(witness delta: u64) -> u64 {{
 fn allocated_coordinate_calls_bind_guard_spills_bounds_and_restoration() {
     for padding in [0, 5, 6] {
         for bytes in [512, 65536] {
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let valid = Fixture::from_result(
                     compile(
                         &collection_coordinate_helpers::source(padding, bytes),

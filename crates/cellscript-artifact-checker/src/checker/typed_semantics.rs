@@ -231,7 +231,7 @@ pub(super) fn validate_typed_semantics(
                 }
             }
         }
-        validate_typed_cfg_and_dataflow(entry, &locals, typed)?;
+        validate_typed_cfg_and_dataflow(entry, &locals, typed, &allocated_owner_types)?;
         crate::allocated_values::validate_lifetimes(entry, &allocated_owner_types)?;
         if Some(&entry.effects) != inferred.facts.get(entry.name.as_str()) {
             return typed_error(format!("typed entry '{}' differs from its independently reconstructed effect facts", entry.id));
@@ -2702,6 +2702,7 @@ pub(super) fn validate_typed_cfg_and_dataflow(
     entry: &TypedSemanticEntry,
     locals: &BTreeMap<u32, &TypedSemanticLocal>,
     record: &TypedSemanticRecord,
+    allocated_owner_types: &BTreeSet<&str>,
 ) -> Result<(), CheckerError> {
     let blocks = entry.blocks.iter().map(|block| (block.id, block)).collect::<BTreeMap<_, _>>();
     let mut predecessors = blocks.keys().map(|id| (*id, Vec::<u32>::new())).collect::<BTreeMap<_, _>>();
@@ -2762,25 +2763,32 @@ pub(super) fn validate_typed_cfg_and_dataflow(
     let params = entry.params.iter().map(|param| param.binding_id).collect::<BTreeSet<_>>();
     let mut borrow_starts = BTreeMap::<(u32, u32), Vec<(u32, u32)>>::new();
     let mut borrow_ends = BTreeMap::<(u32, u32), Vec<u32>>::new();
+    let mut owner_loans = crate::allocated_values::lexical_owner_loans(entry, allocated_owner_types)?.into_iter();
     for borrow in &entry.borrows {
-        let binding_id = locals
-            .iter()
-            .find_map(|(id, local)| (local.name == borrow.binding && local.ty == borrow.view_type).then_some(*id))
-            .ok_or_else(|| {
-                CheckerError::new(
-                    CheckerRejectionCode::V2419TypedSemanticsInvalid,
-                    format!("typed borrow binding '{}' has no local identity", borrow.binding),
-                )
-            })?;
-        let root_id = locals
-            .iter()
-            .find_map(|(id, local)| (local.name == borrow.root && strip_reference(&local.ty) == borrow.root_type).then_some(*id))
-            .ok_or_else(|| {
-                CheckerError::new(
-                    CheckerRejectionCode::V2419TypedSemanticsInvalid,
-                    format!("typed borrow root '{}' has no local identity", borrow.root),
-                )
-            })?;
+        let (root_id, binding_id) = if allocated_owner_types.contains(borrow.root_type.as_str()) {
+            let (_, root, binding) = owner_loans.next().expect("resolved every allocated owner loan in borrow order");
+            (root, binding)
+        } else {
+            let binding = locals
+                .iter()
+                .find_map(|(id, local)| (local.name == borrow.binding && local.ty == borrow.view_type).then_some(*id))
+                .ok_or_else(|| {
+                    CheckerError::new(
+                        CheckerRejectionCode::V2419TypedSemanticsInvalid,
+                        format!("typed borrow binding '{}' has no local identity", borrow.binding),
+                    )
+                })?;
+            let root = locals
+                .iter()
+                .find_map(|(id, local)| (local.name == borrow.root && strip_reference(&local.ty) == borrow.root_type).then_some(*id))
+                .ok_or_else(|| {
+                    CheckerError::new(
+                        CheckerRejectionCode::V2419TypedSemanticsInvalid,
+                        format!("typed borrow root '{}' has no local identity", borrow.root),
+                    )
+                })?;
+            (root, binding)
+        };
         borrow_starts.entry((borrow.start_block, borrow.start_operation)).or_default().push((binding_id, root_id));
         if let (Some(block), Some(operation)) = (borrow.end_block, borrow.end_operation) {
             borrow_ends.entry((block, operation)).or_default().push(binding_id);

@@ -255,6 +255,36 @@ fn allocated_initializers_bind_every_state_word_and_reject_rebound_bypasses() {
 }
 
 #[test]
+fn inlined_allocated_loans_bind_their_live_source_slot() {
+    let source = r#"module inlined_arena_lifetime;
+collections Work { limits { bytes: 256, allocations: 4 }, values: Vec<u64> { items: 8 }, }
+fn count(view: &Work) -> u64 { borrow view as alias { return alias.values.len(); } }
+action inspect(witness prior: bool) -> u64 {
+    if prior { let mut work = Work::new(); work.values.push(7); work.drop(); }
+    let mut work = Work::new();
+    work.values.push(9);
+    require count(&work) == 1;
+    work.drop();
+    return 0;
+}"#;
+    let valid = Fixture::from_result(
+        compile(source, CompileOptions { edition: CURRENT_EDITION, target: Some("riscv64-elf".into()), ..Default::default() })
+            .unwrap(),
+    );
+    valid.check().unwrap();
+    assert!(valid.record.typed_semantics.entries.iter().all(|entry| entry.name != "count"));
+    let mut changed = valid;
+    let entry = changed.record.typed_semantics.entries.iter_mut().find(|entry| entry.name == "inspect").unwrap();
+    let loan = &entry.borrows[0];
+    let prior_slot = entry.locals.iter().find(|local| local.name == "work").unwrap().source_id;
+    let view = entry.locals.iter_mut().find(|local| local.name == loan.binding).unwrap();
+    assert_ne!(prior_slot, view.source_id);
+    view.source_id = prior_slot;
+    changed.rebind_layered_identities();
+    assert_code(&changed, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+}
+
+#[test]
 fn allocated_values_owner_lifetimes_reject_rebound_stale_and_borrowed_handles() {
     use cellscript_artifact_checker::allocated_values::Operation as O;
     let source = "module lifetime;\ncollections Work { limits { bytes: 256, allocations: 4 },\nvalues: Vec<u64> { items: 8 } }\nfn count(view: &Work) -> u64 { return view.values.len(); }\naction inspect() -> u64 { let mut original = Work::new();\noriginal.values.push(7);\nlet moved = original;\nlet observed = count(&moved);\nmoved.drop();\nreturn observed; }";
@@ -277,7 +307,7 @@ fn allocated_values_owner_lifetimes_reject_rebound_stale_and_borrowed_handles() 
             "mutation missed {boundary} or the stricter one-layer reference type boundary: {error}"
         );
     };
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let valid = Fixture::from_result(
             compile(
                 source,

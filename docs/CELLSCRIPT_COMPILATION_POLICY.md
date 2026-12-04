@@ -69,6 +69,11 @@ storage stays stable through argument evaluation. By-value fixed records
 preserve their snapshot when the caller changes the original after the call.
 Wrappers around supported read-only runtime operations can be erased while
 retaining the operations, their inferred effects, and their failure behavior.
+Straight-line helpers can also inline read-only operations on an allocated
+collection. Whole-owner lexical borrows are replayed on the caller's arena,
+with their original nesting and an end before the caller continues. The
+artifact checker binds the resulting loans to the owner's typed source slot,
+including when a different scope used the same name.
 Typed transaction views retain their source and index when their helpers are
 inlined. A bounded witness parameter carries the caller's source and index
 through an ordinary call or return in one machine word. A read after a branch
@@ -81,7 +86,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
 or duplicated bodies beyond the expansion budget. The native artifact cache
-uses generation v255 with this lowering.
+uses generation v256 with this lowering.
 
 ### CKB-VM measurements
 
@@ -157,6 +162,8 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Forwarded record used by both a mutable and an immutable parameter | 2,568 | 6,703 |
 | Division check in a helper without a declared result | 1,176 | 3,784 |
 | Division check via a borrowed record in a helper without a declared result | 1,212 | 3,915 |
+| Allocated vector read through two nested lexical borrows | 8,052 | 9,674 |
+| Allocated vector read after another scope used the same owner name | 9,188 | 9,647 and 8,094 |
 | Branch and argument evaluation through nested helpers without results | 1,460 | 4,318 and 4,275 |
 | 24 call sites forwarding to a discarded runtime witness count | 1,432 | 29,167 |
 | 24 shared calls to a resultless division check after wrapper removal | 1,496 | 5,379 |

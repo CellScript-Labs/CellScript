@@ -297,10 +297,7 @@ impl CodeGenerator {
             offset + STATE + declaration.bytes as usize + DESCRIPTOR * declaration.members.len()
         } else {
             if !matches!(&owner.ty, IrType::Ref(inner) if **inner == IrType::Named(declaration.name.clone()))
-                || !matches!(
-                    op.operation,
-                    Op::Len | Op::Capacity | Op::IsEmpty | Op::Get | Op::GetOr | Op::Contains | Op::EntryKey | Op::EntryValue
-                )
+                || !op.operation.is_read_only()
             {
                 return Err(CompileError::without_span("allocated helper operations require a read-only owner reference"));
             }

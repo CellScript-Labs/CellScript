@@ -291,20 +291,8 @@ pub(crate) fn owner_aliases(
             aliases.entry(*dest).or_insert_with(BTreeSet::new).insert(source);
         }
     }
-    let mut named_locals = BTreeMap::new();
-    for local in &entry.locals {
-        named_locals.entry((local.name.as_str(), local.ty.trim_start_matches('&'))).or_insert(local.id);
-    }
-    for borrow in &entry.borrows {
-        let ty = borrow.root_type.trim_start_matches('&');
-        if !owner_types.contains(ty) {
-            continue;
-        }
-        let root = named_locals.get(&(borrow.root.as_str(), ty)).ok_or_else(|| invalid("loan has no owner local"))?;
-        let binding = named_locals
-            .get(&(borrow.binding.as_str(), borrow.view_type.trim_start_matches('&')))
-            .ok_or_else(|| invalid("loan has no alias local"))?;
-        aliases.entry(*binding).or_insert_with(|| BTreeSet::from([*root]));
+    for (_, root, binding) in super::lexical_owner_loans(entry, owner_types)? {
+        aliases.entry(binding).or_insert_with(|| BTreeSet::from([root]));
     }
     Ok(aliases)
 }

@@ -7,9 +7,11 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 mod control_flow;
+mod lexical_borrow;
 mod replay;
 mod scalar_cost;
 use control_flow::InlineControlFlow;
+use lexical_borrow::InlineBorrows;
 use replay::InlineInvocation;
 
 // A body used once can move into its caller without duplicating its code.
@@ -56,14 +58,14 @@ impl InlineCost {
 }
 
 enum InlineBody {
-    Value { steps: Vec<InlineStep>, output: InlineOperand },
+    Value { steps: Vec<InlineStep>, output: InlineOperand, borrows: InlineBorrows },
     ControlFlow(Box<InlineControlFlow>),
     Forward(InlineForward),
 }
 
 impl InlineBody {
     fn discards_single_runtime_scalar(&self) -> bool {
-        matches!(self, Self::Value { steps, output: InlineOperand::Const(IrConst::Unit) }
+        matches!(self, Self::Value { steps, output: InlineOperand::Const(IrConst::Unit), .. }
             if matches!(steps.as_slice(), [InlineStep { ty, operation: InlineOperation::RetainedCall { target: IrCallTarget::Runtime(_), .. } }]
                 if *ty != IrType::U128 && scalar(ty)))
     }
@@ -120,14 +122,16 @@ impl From<ForwardArgument> for InlineOperand {
 enum InlineOperand {
     Parameter(usize),
     Result(usize),
+    LexicalBorrow(usize),
     Const(IrConst),
 }
 
 impl InlineOperand {
-    fn bind(&self, parameters: &[IrOperand], results: &[IrOperand]) -> IrOperand {
+    fn bind(&self, parameters: &[IrOperand], results: &[IrOperand], borrows: &[IrOperand]) -> IrOperand {
         match self {
             Self::Parameter(index) => parameters[*index].clone(),
             Self::Result(index) => results[*index].clone(),
+            Self::LexicalBorrow(index) => borrows[*index].clone(),
             Self::Const(value) => IrOperand::Const(value.clone()),
         }
     }
@@ -150,8 +154,17 @@ enum InlineOperation {
     EnumConstruct { owner: String, variant: String, fields: Vec<InlineOperand> },
     EnumTag { owner: String, operand: InlineOperand },
     EnumPayload { owner: String, operand: InlineOperand, variant: String, field_index: usize },
+    AllocatedRead(Box<InlineAllocatedRead>),
     InlineCall { target: String, arguments: Vec<InlineOperand> },
     RetainedCall { target: IrCallTarget, arguments: Vec<(InlineOperand, IrType)>, has_result: bool },
+}
+
+struct InlineAllocatedRead {
+    owner: InlineOperand,
+    declaration: CollectionsDef,
+    member: usize,
+    operation: allocated::AllocatedOperation,
+    arguments: Vec<(InlineOperand, IrType)>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -192,6 +205,17 @@ impl InlineHelpers {
             }
         }
         let mut call_counts = HashMap::new();
+        let allocated_owners = source
+            .items
+            .iter()
+            .filter_map(callable_body)
+            .flat_map(|body| &body.blocks)
+            .flat_map(|block| &block.instructions)
+            .filter_map(|instruction| match instruction {
+                IrInstruction::AllocatedValue(op) => Some(op.declaration.name.as_str()),
+                _ => None,
+            })
+            .collect::<HashSet<_>>();
         for body in source.items.iter().filter_map(callable_body) {
             for name in call_targets(body) {
                 *call_counts.entry(name).or_insert(0usize) += 1;
@@ -232,7 +256,7 @@ impl InlineHelpers {
                 1 => usize::MAX,
                 sites => MAX_DUPLICATED_STEPS / sites,
             };
-            if let Some(plan) = plans.plan(functions[name], &values, limit) {
+            if let Some(plan) = plans.plan(functions[name], &values, &allocated_owners, limit) {
                 plans.0.insert(name.to_string(), Arc::new(plan));
             }
             for caller in callers.remove(name).into_iter().flatten() {
@@ -278,11 +302,16 @@ impl InlineHelpers {
             .then_some(CallInlining::Retain)
     }
 
-    fn plan(&self, function: &IrFunction, records: &HashSet<&str>, limit: usize) -> Option<InlineHelper> {
+    fn plan(
+        &self,
+        function: &IrFunction,
+        records: &HashSet<&str>,
+        allocated_owners: &HashSet<&str>,
+        limit: usize,
+    ) -> Option<InlineHelper> {
         let result = function.return_type.clone().unwrap_or(IrType::Unit);
         if !function.body.enforced_claims.is_empty()
             || !function.effects.allows_observation()
-            || !function.body.borrow_regions.is_empty()
             || !function.body.trusted_external_calls.is_empty()
             || !function.body.zk_origins.is_empty()
             || !(value_type(&result, records) || matches!(result, IrType::WitnessBytes(_)))
@@ -291,7 +320,10 @@ impl InlineHelpers {
                     || param.is_ref
                     || param.is_read_ref
                     || param.source != ParamSource::Default
-                    || !replay_type(&param.ty, records) && !matches!(&param.ty, IrType::Ref(inner) if value_type(inner, records))
+                    || !replay_type(&param.ty, records)
+                        && !matches!(&param.ty, IrType::Ref(inner)
+                            if value_type(inner, records)
+                                || matches!(&**inner, IrType::Named(name) if allocated_owners.contains(name.as_str())))
             })
         {
             return None;
@@ -299,16 +331,20 @@ impl InlineHelpers {
         let parameters = function.params.iter().map(|param| param.ty.clone()).collect();
         let block = match function.body.blocks.as_slice() {
             [block] if function.params.iter().all(|param| !param.is_mut) => block,
-            _ => {
+            _ if function.body.borrow_regions.is_empty() => {
                 let (control_flow, cost) = InlineControlFlow::plan(function, records, &result, self, limit)?;
                 return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(Box::new(control_flow)), cost });
             }
+            _ => return None,
         };
         let IrTerminator::Return(returned) = &block.terminator else { return None };
         if block.runtime_error.is_some() || returned.as_ref().map_or(IrType::Unit, IrOperand::ty) != result {
             return None;
         }
-        if let Some((body, cost)) = self.plan_forward(block, returned.as_ref(), &function.params, records, limit) {
+        let borrows = InlineBorrows::plan(function, block, allocated_owners)?;
+        if borrows.is_empty()
+            && let Some((body, cost)) = self.plan_forward(block, returned.as_ref(), &function.params, records, limit)
+        {
             return Some(InlineHelper { parameters, result, body, cost });
         }
         let mut values = function
@@ -322,13 +358,13 @@ impl InlineHelpers {
         // A one-operation scalar leaf can replace the call setup even when
         // the aggregate expansion quota is zero.
         let inspection_limit = if block.instructions.len() == 1 { limit.max(1) } else { limit };
-        for instruction in &block.instructions {
+        for (position, instruction) in block.instructions.iter().enumerate() {
             cost.add_steps(1, inspection_limit)?;
             if !reference_uses_are_read_only(instruction) {
                 return None;
             }
             let read = |operand: &IrOperand| match operand {
-                IrOperand::Var(var) => values.get(&var.id).cloned(),
+                IrOperand::Var(var) => borrows.operand(var, position).or_else(|| values.get(&var.id).cloned()),
                 IrOperand::Const(value) => Some(InlineOperand::Const(value.clone())),
             };
             if let IrInstruction::Call { dest, func, args } = instruction {
@@ -394,6 +430,16 @@ impl InlineHelpers {
                         field_index: *field_index,
                     },
                 ),
+                IrInstruction::AllocatedValue(op) => (
+                    op.dest.as_ref()?,
+                    InlineOperation::AllocatedRead(Box::new(InlineAllocatedRead {
+                        owner: read(op.owner.as_ref()?)?,
+                        declaration: op.declaration.clone(),
+                        member: op.member?,
+                        operation: op.operation,
+                        arguments: op.args.iter().map(|arg| Some((read(arg)?, arg.ty()))).collect::<Option<_>>()?,
+                    })),
+                ),
                 _ => return None,
             };
             if !replay_type(&dest.ty, records) || values.insert(dest.id, InlineOperand::Result(steps.len())).is_some() {
@@ -406,7 +452,7 @@ impl InlineHelpers {
             Some(IrOperand::Var(var)) => values.get(&var.id)?.clone(),
             None => InlineOperand::Const(IrConst::Unit),
         };
-        let body = InlineBody::Value { steps, output };
+        let body = InlineBody::Value { steps, output, borrows };
         if cost.steps > limit && !body.discards_single_runtime_scalar() && !scalar_cost::fits_call_site(&function.params, &body, None)
         {
             return None;
@@ -459,17 +505,20 @@ impl InlineHelpers {
                 || plan.body.discards_single_runtime_scalar()
                 || scalar_cost::fits_call_site(parameters, &plan.body, Some(&arguments))
         }) {
-            if let InlineBody::Value { steps, output } = &terminal.body
+            if let InlineBody::Value { steps, output, borrows } = &terminal.body
                 && steps.is_empty()
+                && borrows.is_empty()
             {
                 // Preserve the existing dead-argument handling for scalar
                 // functions that eventually just return an input or literal.
                 let output = match output {
                     InlineOperand::Parameter(index) => arguments[*index].clone().into(),
                     InlineOperand::Const(_) => output.clone(),
-                    InlineOperand::Result(_) => unreachable!("a zero-step plan has no intermediate results"),
+                    InlineOperand::Result(_) | InlineOperand::LexicalBorrow(_) => {
+                        unreachable!("a zero-step forwarding plan has no intermediate results or borrows")
+                    }
                 };
-                return Some((InlineBody::Value { steps: Vec::new(), output }, terminal.cost));
+                return Some((InlineBody::Value { steps: Vec::new(), output, borrows: InlineBorrows::default() }, terminal.cost));
             }
             return Some((
                 InlineBody::Forward(InlineForward { target, parameter_types, arguments, replay: true, has_result }),
@@ -573,6 +622,10 @@ fn call_result_type(dest: Option<&IrVar>) -> &IrType {
 // Reference parameters can be substituted with their immutable owner for
 // value observations. A retained call receives the actual reference.
 fn reference_uses_are_read_only(instruction: &IrInstruction) -> bool {
+    if let IrInstruction::AllocatedValue(op) = instruction {
+        return op.operation.is_read_only()
+            && matches!(op.owner.as_ref().map(IrOperand::ty), Some(IrType::Ref(inner)) if *inner == IrType::Named(op.declaration.name.clone()));
+    }
     matches!(
         instruction,
         IrInstruction::FieldAccess { .. }
@@ -616,8 +669,8 @@ impl IrGenerator<'_> {
             scalar_or_unit(&plan.result)
                 && plan.parameters.iter().all(scalar)
                 && match &plan.body {
-                    InlineBody::Value { steps, output } => {
-                        steps.is_empty() && !matches!(output, InlineOperand::Parameter(used) if *used == index)
+                    InlineBody::Value { steps, output, borrows } => {
+                        steps.is_empty() && borrows.is_empty() && !matches!(output, InlineOperand::Parameter(used) if *used == index)
                     }
                     InlineBody::Forward(forward) => {
                         !forward.arguments.iter().any(|arg| matches!(arg, ForwardArgument::Parameter(used) if *used == index))

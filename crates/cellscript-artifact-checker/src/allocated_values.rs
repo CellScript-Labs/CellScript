@@ -2,7 +2,8 @@
 //! requires allocation machine contracts, owner lifetimes and protected copied
 //! results; nominal validation alone is not an allocation proof.
 use crate::{
-    CheckerError, CheckerRejectionCode, TypedSemanticOperation, TypedSemanticOperationDetail, TypedSemanticRecord, TypedSemanticType,
+    CheckerError, CheckerRejectionCode, TypedSemanticBorrow, TypedSemanticEntry, TypedSemanticLocal, TypedSemanticOperation,
+    TypedSemanticOperationDetail, TypedSemanticRecord, TypedSemanticType,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +15,45 @@ pub(crate) use lifetime::{owner_types, validate as validate_lifetimes};
 pub const PROFILE: &str = "cellscript-allocated-values-v1";
 /// Legacy bundle flag; current bounded contracts require machine evidence instead.
 pub const PROOF_BLOCKER: &str = "allocated-values-artifact-proof";
+
+pub(crate) fn lexical_owner_loans<'a>(
+    entry: &'a TypedSemanticEntry,
+    owner_types: &BTreeSet<&str>,
+) -> Result<Vec<(&'a TypedSemanticBorrow, u32, u32)>, CheckerError> {
+    let loans = entry.borrows.iter().filter(|borrow| owner_types.contains(borrow.root_type.as_str()));
+    if loans.clone().next().is_none() {
+        return Ok(Vec::new());
+    }
+    let mut locals = BTreeMap::<_, Vec<&TypedSemanticLocal>>::new();
+    let mut source_slots = BTreeMap::<_, Vec<u32>>::new();
+    for local in &entry.locals {
+        locals.entry((local.name.as_str(), local.ty.as_str())).or_default().push(local);
+        source_slots.entry((local.name.as_str(), local.ty.as_str(), local.source_id)).or_default().push(local.id);
+    }
+    loans
+        .map(|borrow| {
+            // A whole-owner lexical alias has the owner's source slot. Match it
+            // before resolving the loan so a shadowed name cannot select an
+            // earlier arena with a different lifetime.
+            let candidates = locals.get(&(borrow.binding.as_str(), borrow.view_type.as_str())).into_iter().flatten();
+            let root_type = &borrow.root_type;
+            let borrowed_root_type = format!("&{root_type}");
+            let mut pairs = candidates.flat_map(|binding| {
+                [root_type.as_str(), &borrowed_root_type]
+                    .into_iter()
+                    .flat_map(|ty| source_slots.get(&(borrow.root.as_str(), ty, binding.source_id)).into_iter().flatten())
+                    .map(move |root| (*root, binding.id))
+            });
+            match (pairs.next(), pairs.next()) {
+                (Some((root, binding)), None) => Ok((borrow, root, binding)),
+                _ => Err(CheckerError::new(
+                    CheckerRejectionCode::V2419TypedSemanticsInvalid,
+                    "allocated owner lifetime: lexical loan has no unique root and alias sharing its source slot",
+                )),
+            }
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -35,6 +75,15 @@ pub enum Operation {
     Contains,
     EntryKey,
     EntryValue,
+}
+
+impl Operation {
+    pub fn is_read_only(self) -> bool {
+        matches!(
+            self,
+            Self::Len | Self::Capacity | Self::IsEmpty | Self::Get | Self::GetOr | Self::Contains | Self::EntryKey | Self::EntryValue
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,20 +206,7 @@ pub(crate) fn valid_operation(
     let Some(owner) = op.operands.first() else {
         return false;
     };
-    if owner.ty != contract.owner
-        && (owner.ty != format!("&{}", contract.owner)
-            || !matches!(
-                operation,
-                Operation::Len
-                    | Operation::Capacity
-                    | Operation::IsEmpty
-                    | Operation::Get
-                    | Operation::GetOr
-                    | Operation::Contains
-                    | Operation::EntryKey
-                    | Operation::EntryValue
-            ))
-    {
+    if owner.ty != contract.owner && (owner.ty != format!("&{}", contract.owner) || !operation.is_read_only()) {
         return false;
     }
     if *operation == Operation::Drop {

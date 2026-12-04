@@ -2,6 +2,7 @@
 
 use super::*;
 use control_flow::ControlFlowReplay;
+use lexical_borrow::BorrowReplay;
 
 pub(super) struct InlineInvocation {
     pub(super) plan: Arc<InlineHelper>,
@@ -28,15 +29,21 @@ struct ValueReplay {
     plan: Arc<InlineHelper>,
     arguments: Vec<IrOperand>,
     results: Vec<IrOperand>,
+    borrow_replay: BorrowReplay,
     next_step: usize,
 }
 
 impl ValueReplay {
     fn resume(&mut self, generator: &mut IrGenerator<'_>, active: BlockId, blocks: &mut [IrBlock]) -> ReplayProgress {
-        let InlineBody::Value { steps, output } = &self.plan.body else { unreachable!("value replay owns a value plan") };
-        while let Some(step) = steps.get(self.next_step) {
+        let InlineBody::Value { steps, output, borrows } = &self.plan.body else { unreachable!("value replay owns a value plan") };
+        loop {
+            if !borrows.is_empty() {
+                let position = generator.block_mut(blocks, active).instructions.len();
+                self.borrow_replay.apply(borrows, self.next_step, &self.arguments, generator, active, position);
+            }
+            let bind = |operand: &InlineOperand| operand.bind(&self.arguments, &self.results, &self.borrow_replay.operands);
+            let Some(step) = steps.get(self.next_step) else { return ReplayProgress::Return(bind(output)) };
             self.next_step += 1;
-            let bind = |operand: &InlineOperand| operand.bind(&self.arguments, &self.results);
             if let InlineOperation::InlineCall { target, arguments } = &step.operation {
                 return ReplayProgress::Invoke(InlineInvocation {
                     plan: generator.inline_helpers.0[target].clone(),
@@ -47,7 +54,6 @@ impl ValueReplay {
             let result = generator.emit_inline_step(step, &bind, active, blocks);
             self.results.push(result);
         }
-        ReplayProgress::Return(output.bind(&self.arguments, &self.results))
     }
 }
 
@@ -88,9 +94,10 @@ impl IrGenerator<'_> {
     fn open_inline_replay(&mut self, mut invocation: InlineInvocation, active: &mut BlockId, blocks: &mut Vec<IrBlock>) -> OpenReplay {
         loop {
             match &invocation.plan.body {
-                InlineBody::Value { steps, .. } => {
+                InlineBody::Value { steps, borrows, .. } => {
                     return OpenReplay::Frame(ReplayFrame::Value(ValueReplay {
                         results: Vec::with_capacity(steps.len()),
+                        borrow_replay: BorrowReplay::new(borrows),
                         plan: invocation.plan,
                         arguments: invocation.arguments,
                         next_step: 0,
@@ -151,6 +158,30 @@ impl IrGenerator<'_> {
                     .map(|(argument, original_type)| self.materialize_retained_argument(bind(argument), original_type, block))
                     .collect();
                 self.emit_inline_retained_call(target, args, has_result.then_some(&step.ty), block)
+            }
+            InlineOperation::AllocatedRead(read) => {
+                let args = read
+                    .arguments
+                    .iter()
+                    .map(|(operand, ty)| {
+                        IrOperand::Var(self.materialize_operand_with_type(
+                            "allocated_argument",
+                            bind(operand),
+                            ty.clone(),
+                            self.block_mut(blocks, active),
+                        ))
+                    })
+                    .collect();
+                let dest = self.new_var("collection_result", step.ty.clone());
+                self.block_mut(blocks, active).instructions.push(IrInstruction::AllocatedValue(IrAllocatedValue {
+                    dest: Some(dest.clone()),
+                    owner: Some(bind(&read.owner)),
+                    declaration: read.declaration.clone(),
+                    member: Some(read.member),
+                    operation: read.operation,
+                    args,
+                }));
+                IrOperand::Var(dest)
             }
             InlineOperation::Field { object, field } => {
                 let object = bind(object);

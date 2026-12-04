@@ -36,7 +36,7 @@ action inspect(witness a: u64, witness b: u64, witness skip: bool) -> u64 {{
         &source,
         CompileOptions {
             edition: CURRENT_EDITION,
-            diagnostics: cellscript::CompilerDiagnostics::default(),
+            diagnostics: cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
             target: Some("riscv64-elf".into()),
             ..Default::default()
         },
@@ -185,7 +185,7 @@ action inspect(witness value: u64) -> u64 {
     }
     return 0;
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let compiled = compile(
             source,
             CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
@@ -216,7 +216,7 @@ action inspect(witness value: u64, witness bytes: Hash) -> u64 {
     require (read(value, &work, bytes) == value + 7);
     return 0;
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let compiled = compile(
             source,
             CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

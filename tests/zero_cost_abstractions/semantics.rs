@@ -270,6 +270,56 @@ fn checked_wide_literal_preserves_all_bits_of_both_limbs() {
 }
 
 #[test]
+fn lexical_collection_borrows_keep_the_same_cost_as_direct_reads() {
+    let case = Case {
+        name: "lexical_collection_borrow",
+        declarations: "collections Work { limits { bytes: 2048, allocations: 16 }, values: Vec<u64> { items: 8 }, }",
+        parameters: "witness value: u64, witness index: u64, witness expected: u64",
+        helper: "private fn read(view: &Work, index: u64) -> u64 {
+                     borrow view as outer { borrow outer as inner { return inner.values[index]; } }
+                 }",
+        inline: "let mut work = Work::new(); work.values.push(value);
+                 borrow work as outer { borrow outer as inner { require inner.values[index] == expected; } }
+                 work.values.push(9); work.drop();",
+        abstraction: "let mut work = Work::new(); work.values.push(value);
+                      require read(&work, index) == expected;
+                      work.values.push(9); work.drop();",
+        inputs: [
+            (7, 0, 7, 0),
+            (u64::MAX, 0, u64::MAX, 0),
+            (7, 0, 8, ASSERTION),
+            (7, 1, 7, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+        ]
+        .into_iter()
+        .map(|(value, index, expected, exit_code)| Input {
+            arguments: vec![Arg::U64(value), Arg::U64(index), Arg::U64(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "read", 0, 1, true);
+    let result = compile_case(&case, true, CompilerDiagnostics::default());
+    let record = &result.verified_lowering_record.as_ref().unwrap().typed_semantics;
+    let entry = record.entries.iter().find(|entry| entry.name == "verify").unwrap();
+    assert_eq!(entry.borrows.len(), 2);
+    assert!(entry.borrows.iter().all(|region| region.root == "work" && region.end_operation.is_some()));
+
+    let shadowed_owner = Case {
+        name: "lexical_collection_borrow_shadowed",
+        inline: "if value == 7 { let mut work = Work::new(); work.values.push(42); work.drop(); }
+                 let mut work = Work::new(); work.values.push(value);
+                 borrow work as outer { borrow outer as inner { require inner.values[index] == expected; } }
+                 work.drop();",
+        abstraction: "if value == 7 { let mut work = Work::new(); work.values.push(42); work.drop(); }
+                      let mut work = Work::new(); work.values.push(value);
+                      require read(&work, index) == expected;
+                      work.drop();",
+        ..case
+    };
+    check_pair(&shadowed_owner, "read", 0, 1, true);
+}
+
+#[test]
 fn forwarding_preserves_nested_argument_order_and_short_circuit() {
     let ordered = Case {
         name: "nested_argument_order",

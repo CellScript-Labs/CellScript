@@ -10,7 +10,10 @@ pub(super) fn fits_call_site(parameters: &[IrParam], body: &InlineBody, forwarde
     if parameters.len() > ARGUMENT_REGISTERS || parameters.iter().any(|param| !register_scalar(&param.ty)) {
         return false;
     }
-    let InlineBody::Value { steps, output: InlineOperand::Result(0) } = body else { return false };
+    let InlineBody::Value { steps, output: InlineOperand::Result(0), borrows } = body else { return false };
+    if !borrows.is_empty() {
+        return false;
+    }
     let [step] = steps.as_slice() else { return false };
     if !register_scalar(&step.ty) {
         return false;
@@ -25,7 +28,7 @@ pub(super) fn fits_call_site(parameters: &[IrParam], body: &InlineBody, forwarde
             },
         },
         InlineOperand::Const(value) => immediate_words(value),
-        InlineOperand::Result(_) => None,
+        InlineOperand::Result(_) | InlineOperand::LexicalBorrow(_) => None,
     };
     let normalization = 2 * usize::from(matches!(step.ty, IrType::U8 | IrType::U16 | IrType::U32 | IrType::I32));
     let site_words = match &step.operation {

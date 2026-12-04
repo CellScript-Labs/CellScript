@@ -2,8 +2,15 @@
 fn allocated_values_keep_structured_contract_after_admission_and_rebinding() {
     let source = "module allocated_proof;\ncollections Work { limits { bytes: 128, allocations: 2 },\nvalues: Vec<u64> { items: 8 } }\nfn count(view: &Work) -> u64 { return view.values.len(); }\naction inspect() -> u64 { let mut work = Work::new();\nwork.values.push(9);\nrequire (work.values.get(0) == 9);\nrequire (count(&work) == 1);\nreturn 0; }";
     let valid = Fixture::from_result(
-        compile(source, CompileOptions { edition: CURRENT_EDITION, target: Some("riscv64-elf".into()), ..Default::default() })
-            .unwrap(),
+        compile(
+            source,
+            CompileOptions {
+                edition: CURRENT_EDITION,
+                diagnostics: CompilerDiagnostics::default().without(OptimizationPass::Inlining),
+                target: Some("riscv64-elf".into()),
+                ..Default::default()
+            },
+        ).unwrap(),
     );
     valid.check().unwrap();
     assert_bounded_admitted(&valid);

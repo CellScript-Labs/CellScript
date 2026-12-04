@@ -89,17 +89,7 @@ impl Context<'_> {
                 return Ok(());
             }
             let handle = handles.first().ok_or_else(|| invalid("collection operation has no live owner"))?;
-            if !matches!(
-                operation,
-                Operation::Len
-                    | Operation::Capacity
-                    | Operation::IsEmpty
-                    | Operation::Get
-                    | Operation::GetOr
-                    | Operation::Contains
-                    | Operation::EntryKey
-                    | Operation::EntryValue
-            ) {
+            if !operation.is_read_only() {
                 state.mutate(handle, *operation == Operation::Drop)?;
             }
             return Ok(());
@@ -210,20 +200,7 @@ pub(crate) fn validate(entry: &TypedSemanticEntry, owner_types: &BTreeSet<&str>)
             initial.available.insert(param.binding_id, Handle { root: param.binding_id, borrowed: true, loans: BTreeSet::new() });
         }
     }
-    for borrow in &entry.borrows {
-        if !context.is_owner(&borrow.root_type) {
-            continue;
-        }
-        let local = |name: &str, ty: &str| {
-            entry
-                .locals
-                .iter()
-                .find(|local| local.name == name && local.ty.trim_start_matches('&') == ty.trim_start_matches('&'))
-                .map(|local| local.id)
-                .ok_or_else(|| invalid("lexical loan has no matching local"))
-        };
-        let root = local(&borrow.root, &borrow.root_type)?;
-        let binding = local(&borrow.binding, &borrow.view_type)?;
+    for (borrow, root, binding) in super::lexical_owner_loans(entry, owner_types)? {
         context.starts.entry((borrow.start_block, borrow.start_operation)).or_default().push((binding, root));
         if let (Some(block), Some(position)) = (borrow.end_block, borrow.end_operation) {
             context.ends.entry((block, position)).or_default().push(binding);

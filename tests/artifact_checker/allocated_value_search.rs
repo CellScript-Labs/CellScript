@@ -72,7 +72,7 @@ action inspect(witness flag: bool, witness hash: Hash) -> u64 {{
             let entry = wrong_owner.record.typed_semantics.entries.iter_mut().find(|entry| entry.kind == "action").unwrap();
             entry.borrows.iter_mut().find(|borrow| borrow.root == "second").unwrap().root = "first".into();
             wrong_owner.rebind_layered_identities();
-            reject(&wrong_owner);
+            assert_code(&wrong_owner, CheckerRejectionCode::V2419TypedSemanticsInvalid);
             for prefix in prefixes {
                 let mut first_per_member = std::collections::BTreeMap::new();
                 for block in &valid.record.blocks {
