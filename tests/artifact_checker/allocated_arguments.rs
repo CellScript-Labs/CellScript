@@ -65,7 +65,7 @@ pub(super) fn ranges(valid: &Fixture) -> Vec<(String, String, u64, u64)> {
 fn scalar_collection_arguments_bind_sources_widths_and_consumers() {
     for (key, value) in [("u8", "bool"), ("u16", "u8"), ("u32", "u16"), ("u64", "u32"), ("u64", "i32"), ("u64", "u64")] {
         for bytes in [512, 65536] {
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let valid = Fixture::from_result(
                     compile(
                         &source(key, value, bytes),
@@ -113,7 +113,7 @@ fn wide_fixture(key: &str, value: &str, declaration: &str, bytes: u32, diagnosti
 fn wide_collection_arguments_bind_sources_widths_and_consumers() {
     for (key, value, declaration) in WIDE_PROFILES {
         for bytes in [512, 65536] {
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let valid = wide_fixture(key, value, declaration, bytes, diagnostics);
                 assert_argument_stages(&valid, bytes, diagnostics);
             }
@@ -124,7 +124,7 @@ fn wide_collection_arguments_bind_sources_widths_and_consumers() {
 #[test]
 fn short_collection_arguments_bind_packed_values_and_pointer_producers() {
     for width in 1..=8 {
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let ty = format!("[u8; {width}]");
             let mut text = source(&ty, &ty, if width % 2 == 0 { 65536 } else { 512 });
             // Ordinary arguments and helper ABI use packed words. Reassign the
@@ -154,7 +154,7 @@ fn short_collection_literal_arguments_bind_each_byte() {
         let ty = format!("[u8; {width}]");
         let literal = (0..width).map(|index| (255 - index).to_string()).collect::<Vec<_>>().join(", ");
         let text = source(&ty, &ty, 512).replace("work.values.push(value)", &format!("work.values.push([{literal}])"));
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let valid = Fixture::from_result(
                 compile(
                     &text,
@@ -176,7 +176,7 @@ fn short_collection_indexed_arguments_bind_typed_element_pointer() {
             let text = source(&ty, &ty, 512)
                 .replace("witness skip: bool", &format!("witness pairs: [{ty}; 2], witness index: u64, witness skip: bool"))
                 .replace("work.values.push(value)", &format!("work.values.push(pairs[{index}])"));
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let valid = Fixture::from_result(
                     compile(
                         &text,

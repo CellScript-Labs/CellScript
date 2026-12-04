@@ -341,6 +341,104 @@ fn conditional_collection_reads_match_direct_control_flow() {
             .collect(),
     };
     check_pair(&case, "first", 0, 1, true);
+
+    let borrowed = Case {
+        name: "conditional_lexical_collection_read",
+        helper: "private fn first(owner: &Work) -> u64 {
+                     borrow owner as outer { borrow outer as view {
+                         if view.values.is_empty() { return 0; }
+                         return view.values[0];
+                     } }
+                 }",
+        ..case
+    };
+    check_pair(&borrowed, "first", 0, 1, true);
+    let result = compile_case(&borrowed, true, CompilerDiagnostics::default());
+    let record = &result.verified_lowering_record.as_ref().unwrap().typed_semantics;
+    let entry = record.entries.iter().find(|entry| entry.name == "verify").unwrap();
+    assert_eq!(entry.borrows.len(), 2);
+    let end = entry.borrows[0].end_block.unwrap();
+    assert!(entry.borrows.iter().all(|loan| loan.end_block == Some(end) && loan.end_operation == Some(0)));
+
+    let relayed = Case {
+        name: "conditional_collection_read_from_caller_loan",
+        helper: "private fn first(owner: &Work) -> u64 { borrow owner as middle { return read(middle); } }
+                 private fn read(owner: &Work) -> u64 { borrow owner as inner {
+                     if inner.values.is_empty() { return 0; }
+                     return inner.values[0];
+                 } }",
+        inline: "let mut work = Work::new(); if add_value { work.values.push(7); }
+                 borrow work as view {
+                     let actual: u64 = if view.values.is_empty() { 0 } else { view.values[0] };
+                     require actual == expected;
+                 }
+                 work.drop();",
+        abstraction: "let mut work = Work::new(); if add_value { work.values.push(7); }
+                      borrow work as view { require first(view) == expected; }
+                      work.drop();",
+        ..borrowed
+    };
+    check_pair(&relayed, "first", 0, 1, true);
+    let result = compile_case(&relayed, true, CompilerDiagnostics::default());
+    assert_calls(&result, "read", 0);
+    let record = &result.verified_lowering_record.as_ref().unwrap().typed_semantics;
+    let entry = record.entries.iter().find(|entry| entry.name == "verify").unwrap();
+    assert_eq!(entry.borrows.len(), 3);
+    assert!(entry.borrows.iter().all(|loan| loan.root == "work"));
+}
+
+#[test]
+fn inlined_loan_ends_on_early_return_and_lexical_fallthrough() {
+    let case = Case {
+        name: "collection_loan_return_and_fallthrough",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 }, }",
+        parameters: "witness fill: bool, witness early: bool, witness expected: u64",
+        helper: "private fn select(owner: &Work, early: bool) -> u64 {
+                     borrow owner as view {
+                         if early { return view.values.len(); }
+                         let _ = view.values[0];
+                     }
+                     borrow owner as view { return view.values[1]; }
+                 }",
+        inline: "let mut work = Work::new(); if fill { work.values.push(7); work.values.push(11); }
+                 let selected: u64 = if early { work.values.len() } else { let _ = work.values[0]; work.values[1] };
+                 work.values.push(13); work.drop(); require selected == expected;",
+        abstraction: "let mut work = Work::new(); if fill { work.values.push(7); work.values.push(11); }
+                      let selected = select(&work, early);
+                      work.values.push(13); work.drop(); require selected == expected;",
+        inputs: [
+            (false, true, 0, 0),
+            (true, true, 2, 0),
+            (true, false, 11, 0),
+            (true, false, 7, ASSERTION),
+            (false, false, 0, CellScriptRuntimeError::CollectionBoundsInvalid as i64),
+        ]
+        .into_iter()
+        .map(|(fill, early, expected, exit_code)| Input {
+            arguments: vec![Arg::Bool(fill), Arg::Bool(early), Arg::U64(expected)],
+            exit_code,
+        })
+        .collect(),
+    };
+    check_pair(&case, "select", 0, 1, true);
+}
+
+#[test]
+fn empty_inlined_collection_loan_does_not_protect_the_next_operation() {
+    let case = Case {
+        name: "empty_collection_loan",
+        declarations: "collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 }, }",
+        parameters: "witness expected: u64",
+        helper: "private fn number(owner: &Work) -> u64 { borrow owner as view {} return 7; }",
+        inline: "let mut work = Work::new(); require 7 == expected; work.values.push(7); work.drop();",
+        abstraction: "let mut work = Work::new(); require number(&work) == expected;
+                      work.values.push(7); work.drop();",
+        inputs: [(7, 0), (1, ASSERTION)]
+            .into_iter()
+            .map(|(expected, exit_code)| Input { arguments: vec![Arg::U64(expected)], exit_code })
+            .collect(),
+    };
+    check_pair(&case, "number", 0, 1, true);
 }
 
 #[test]
@@ -367,6 +465,16 @@ fn collection_iteration_helpers_match_direct_iteration() {
             .collect(),
     };
     check_pair(&case, "sum", 0, 1, true);
+
+    let borrowed = Case {
+        name: "lexical_collection_read_iteration",
+        helper: "private fn sum(owner: &Work) -> u128 { borrow owner as view {
+                     let mut total: u128 = 0; for item in view.values { total += item; }
+                     return total;
+                 } }",
+        ..case
+    };
+    check_pair(&borrowed, "sum", 0, 1, true);
 }
 
 #[test]

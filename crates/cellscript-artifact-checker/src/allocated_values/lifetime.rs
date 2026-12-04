@@ -201,6 +201,9 @@ pub(crate) fn validate(entry: &TypedSemanticEntry, owner_types: &BTreeSet<&str>)
         }
     }
     for (borrow, root, binding) in super::lexical_owner_loans(entry, owner_types)? {
+        if borrow.is_empty() {
+            continue;
+        }
         context.starts.entry((borrow.start_block, borrow.start_operation)).or_default().push((binding, root));
         if let (Some(block), Some(position)) = (borrow.end_block, borrow.end_operation) {
             context.ends.entry((block, position)).or_default().push(binding);

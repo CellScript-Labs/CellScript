@@ -138,6 +138,11 @@ public action inspect() -> u64 {
         .unwrap();
         checked(&result);
         assert_eq!(result.metadata.actions[0].effects, EffectFacts::read(Source::Input, Access::CellData));
-        assert!(result.metadata.functions.iter().find(|function| function.name == "local").unwrap().effects.is_empty());
+        let local = result.metadata.functions.iter().find(|function| function.name == "local");
+        if diagnostics.is_standard() {
+            assert!(local.is_none(), "the local collection read can inline without gaining effects");
+        } else {
+            assert!(local.unwrap().effects.is_empty());
+        }
     }
 }

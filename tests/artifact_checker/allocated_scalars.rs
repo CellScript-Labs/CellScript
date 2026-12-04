@@ -262,7 +262,7 @@ action inspect(witness skip: bool) -> u64 {
     work.values.push(7);
     return read(&work, 2, 4, skip);
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let compiled = compile(
             source,
             CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
@@ -319,7 +319,7 @@ action inspect(witness left: Hash, witness right: Hash) -> u64 {
     work.values.push(7);
     return read(&work, 2, 4, left, right);
 }"#;
-    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+    for diagnostics in ordinary_call_variants() {
         let compiled = compile(
             source,
             CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

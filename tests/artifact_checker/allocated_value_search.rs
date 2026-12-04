@@ -280,7 +280,7 @@ action inspect(witness delta: u64) -> u64 {{
     return 0;
 }}"#
         );
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let valid = Fixture::from_result(
                 compile(
                     &source,
@@ -367,7 +367,7 @@ fn allocated_borrowed_reads_bind_descriptors_searches_and_copied_results() {
     let prefix = ".Lallocated_borrowed_";
     for padding in [0, 7, 8] {
         for bytes in [512, 65536] {
-            for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            for diagnostics in ordinary_call_variants() {
                 let valid = Fixture::from_result(
                     compile(
                         &borrowed_collection_reads::source(padding, bytes),

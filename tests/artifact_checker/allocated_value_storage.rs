@@ -285,6 +285,54 @@ action inspect(witness prior: bool) -> u64 {
 }
 
 #[test]
+fn inlined_conditional_loan_must_end_before_the_caller_writes() {
+    use cellscript_artifact_checker::allocated_values::Operation;
+    let source = r#"module inlined_conditional_loan;
+collections Work { limits { bytes: 512, allocations: 4 }, values: Vec<u64> { items: 4 }, }
+fn select(owner: &Work, use_len: bool) -> u64 {
+    borrow owner as view {
+        if use_len { return view.values.len(); }
+        return view.values[0];
+    }
+}
+action inspect(witness use_len: bool) -> u64 {
+    let mut work = Work::new();
+    work.values.push(9);
+    let actual = select(&work, use_len);
+    work.values.push(7);
+    work.drop();
+    return actual;
+}"#;
+    let valid = Fixture::from_result(
+        compile(source, CompileOptions { edition: CURRENT_EDITION, target: Some("riscv64-elf".into()), ..Default::default() })
+            .unwrap(),
+    );
+    valid.check().unwrap();
+    assert!(valid.record.typed_semantics.entries.iter().all(|entry| entry.name != "select"));
+    let inspect = valid.record.typed_semantics.entries.iter().position(|entry| entry.name == "inspect").unwrap();
+    let mut late = valid.clone();
+    let entry = &mut late.record.typed_semantics.entries[inspect];
+    let (block, drop) = entry.blocks.iter().find_map(|block| {
+        block.operations.iter().find_map(|op| {
+            matches!(op.detail, TypedSemanticOperationDetail::AllocatedValue { operation: Operation::Drop, .. })
+                .then_some((block.id, op.index))
+        })
+    }).unwrap();
+    assert_eq!(entry.borrows.len(), 1);
+    entry.borrows[0].end_block = Some(block);
+    entry.borrows[0].end_operation = Some(drop);
+    late.rebind_layered_identities();
+    assert_code(&late, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+
+    let mut empty = valid;
+    let loan = &mut empty.record.typed_semantics.entries[inspect].borrows[0];
+    loan.end_block = Some(loan.start_block);
+    loan.end_operation = Some(loan.start_operation);
+    empty.rebind_layered_identities();
+    assert_code(&empty, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+}
+
+#[test]
 fn allocated_values_owner_lifetimes_reject_rebound_stale_and_borrowed_handles() {
     use cellscript_artifact_checker::allocated_values::Operation as O;
     let source = "module lifetime;\ncollections Work { limits { bytes: 256, allocations: 4 },\nvalues: Vec<u64> { items: 8 } }\nfn count(view: &Work) -> u64 { return view.values.len(); }\naction inspect() -> u64 { let mut original = Work::new();\noriginal.values.push(7);\nlet moved = original;\nlet observed = count(&moved);\nmoved.drop();\nreturn observed; }";

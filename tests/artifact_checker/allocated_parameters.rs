@@ -25,7 +25,7 @@ action inspect(witness bytes: Hash) -> u64 {{
     return 0;
 }}"#
         );
-        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        for diagnostics in ordinary_call_variants() {
             let compiled = compile(
                 &source,
                 CompileOptions { edition: CURRENT_EDITION, diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },

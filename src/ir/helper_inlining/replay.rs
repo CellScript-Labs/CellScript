@@ -37,9 +37,12 @@ impl ValueReplay {
     fn resume(&mut self, generator: &mut IrGenerator<'_>, active: BlockId, blocks: &mut [IrBlock]) -> ReplayProgress {
         let InlineBody::Value { steps, output, borrows } = &self.plan.body else { unreachable!("value replay owns a value plan") };
         loop {
-            if !borrows.is_empty() {
+            if let Some(source) = borrows.source_block() {
                 let position = generator.block_mut(blocks, active).instructions.len();
-                self.borrow_replay.apply(borrows, self.next_step, &self.arguments, generator, active, position);
+                self.borrow_replay.apply(borrows, (source, self.next_step), (active, position), generator);
+                if self.next_step == steps.len() {
+                    self.borrow_replay.finish(borrows, (active, position), generator);
+                }
             }
             let bind = |operand: &InlineOperand| operand.bind(&self.arguments, &self.results, &self.borrow_replay.operands);
             let Some(step) = steps.get(self.next_step) else { return ReplayProgress::Return(bind(output)) };
@@ -116,7 +119,7 @@ impl IrGenerator<'_> {
                 InlineBody::Value { steps, borrows, .. } => {
                     return OpenReplay::Frame(ReplayFrame::Value(ValueReplay {
                         results: Vec::with_capacity(steps.len()),
-                        borrow_replay: BorrowReplay::new(borrows),
+                        borrow_replay: BorrowReplay::new(borrows, &invocation.arguments, self),
                         plan: invocation.plan,
                         arguments: invocation.arguments,
                         next_step: 0,

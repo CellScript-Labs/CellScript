@@ -2,6 +2,7 @@
 
 use super::replay::ReplayProgress;
 use super::*;
+use lexical_borrow::BorrowReplay;
 
 pub(super) struct InlineControlFlow {
     blocks: Vec<IrBlock>,
@@ -11,6 +12,7 @@ pub(super) struct InlineControlFlow {
     cast_sources: HashSet<usize>,
     expanded_calls: HashSet<(BlockId, usize)>,
     call_aliases: HashSet<usize>,
+    borrows: InlineBorrows,
     returns: usize,
     reenters: bool,
 }
@@ -19,6 +21,7 @@ impl InlineControlFlow {
     pub(super) fn plan(
         function: &IrFunction,
         records: &HashSet<&str>,
+        allocated_owners: &HashSet<&str>,
         result: &IrType,
         helpers: &InlineHelpers,
         limit: usize,
@@ -126,6 +129,7 @@ impl InlineControlFlow {
             blocks.push(block);
         }
         cost.add_steps(cast_sources.len(), limit)?;
+        let borrows = InlineBorrows::plan(function, &blocks, allocated_owners)?;
         (returns > 0).then_some((
             Self {
                 blocks,
@@ -135,6 +139,7 @@ impl InlineControlFlow {
                 cast_sources,
                 expanded_calls,
                 call_aliases,
+                borrows,
                 returns,
                 reenters,
             },
@@ -174,6 +179,7 @@ pub(super) struct ControlFlowReplay {
     block_index: usize,
     next_instruction: usize,
     pending_call: Option<(Option<usize>, usize)>,
+    borrows: BorrowReplay,
 }
 
 impl ControlFlowReplay {
@@ -184,6 +190,7 @@ impl ControlFlowReplay {
         blocks: &mut Vec<IrBlock>,
     ) -> Self {
         let InlineBody::ControlFlow(plan) = &invocation.plan.body else { unreachable!("CFG replay owns a control-flow plan") };
+        let borrows = BorrowReplay::new(&plan.borrows, &invocation.arguments, generator);
         let mut locals =
             plan.locals.iter().map(|(id, var)| (*id, generator.new_var(&var.name, var.ty.clone()))).collect::<HashMap<_, _>>();
         let mut parameters = HashMap::new();
@@ -223,6 +230,7 @@ impl ControlFlowReplay {
             block_index: 0,
             next_instruction: 0,
             pending_call: None,
+            borrows,
         }
     }
 
@@ -249,29 +257,40 @@ impl ControlFlowReplay {
                 *active = if self.block_index == 0 { self.entry } else { generator.push_block(blocks) };
                 self.mapped.insert(original.id, *active);
             }
-            while let Some(instruction) = original.instructions.get(self.next_instruction) {
+            loop {
                 let index = self.next_instruction;
+                let source = (original.id, index);
+                if !plan.borrows.is_empty() {
+                    let target = (*active, generator.block_mut(blocks, *active).instructions.len());
+                    self.borrows.apply(&plan.borrows, source, target, generator);
+                }
+                let Some(instruction) = original.instructions.get(index) else { break };
                 self.next_instruction += 1;
+                let bind = |arg: &IrOperand| {
+                    if let IrOperand::Var(var) = arg
+                        && let Some(loan) = plan.borrows.operand(var, source)
+                    {
+                        return self.borrows.operands[loan].clone();
+                    }
+                    self.bind(arg)
+                };
                 match instruction {
                     IrInstruction::Call { dest, func: IrCallTarget::Function(target), args }
                         if plan.expanded_calls.contains(&(original.id, index)) =>
                     {
-                        self.pending_call = Some((dest.as_ref().map(|dest| dest.id), generator.var_counter));
-                        return ReplayProgress::Invoke(InlineInvocation {
+                        let call = InlineInvocation {
                             plan: generator.inline_helpers.0[target].clone(),
-                            arguments: args.iter().map(|arg| self.bind(arg)).collect(),
+                            arguments: args.iter().map(bind).collect(),
                             owned_arguments: Vec::new(),
-                        });
+                        };
+                        self.pending_call = Some((dest.as_ref().map(|dest| dest.id), generator.var_counter));
+                        return ReplayProgress::Invoke(call);
                     }
                     IrInstruction::Call { dest, func, args } => {
                         let arguments = args
                             .iter()
                             .map(|arg| {
-                                generator.materialize_retained_argument(
-                                    self.bind(arg),
-                                    &arg.ty(),
-                                    generator.block_mut(blocks, *active),
-                                )
+                                generator.materialize_retained_argument(bind(arg), &arg.ty(), generator.block_mut(blocks, *active))
                             })
                             .collect();
                         generator.block_mut(blocks, *active).instructions.push(IrInstruction::Call {
@@ -283,16 +302,12 @@ impl ControlFlowReplay {
                     IrInstruction::AllocatedValue(op) => {
                         let mut replayed = op.clone();
                         replayed.dest = op.dest.as_ref().map(|dest| self.locals[&dest.id].clone());
-                        replayed.owner = op.owner.as_ref().map(|owner| self.bind(owner));
+                        replayed.owner = op.owner.as_ref().map(&bind);
                         let block = generator.block_mut(blocks, *active);
-                        replayed.args =
-                            generator.inline_allocated_arguments(op.args.iter().map(|arg| (self.bind(arg), arg.ty())), block);
+                        replayed.args = generator.inline_allocated_arguments(op.args.iter().map(|arg| (bind(arg), arg.ty())), block);
                         block.instructions.push(IrInstruction::AllocatedValue(replayed));
                     }
-                    _ => generator
-                        .block_mut(blocks, *active)
-                        .instructions
-                        .push(remap(instruction, &self.locals, &|operand| self.bind(operand))),
+                    _ => generator.block_mut(blocks, *active).instructions.push(remap(instruction, &self.locals, &bind)),
                 }
             }
             generator.block_mut(blocks, *active).runtime_error = original.runtime_error;
@@ -352,6 +367,10 @@ impl ControlFlowReplay {
                     }
                 }
             };
+        }
+        if !plan.borrows.is_empty() {
+            let continuation = (returned.1, generator.block_mut(blocks, returned.1).instructions.len());
+            self.borrows.finish(&plan.borrows, continuation, generator);
         }
         // The caller can keep the result, but facts from before a private
         // local's mutation no longer describe it.

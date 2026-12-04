@@ -331,17 +331,16 @@ impl InlineHelpers {
         let parameters = function.params.iter().map(|param| param.ty.clone()).collect();
         let block = match function.body.blocks.as_slice() {
             [block] if function.params.iter().all(|param| !param.is_mut) => block,
-            _ if function.body.borrow_regions.is_empty() => {
-                let (control_flow, cost) = InlineControlFlow::plan(function, records, &result, self, limit)?;
+            _ => {
+                let (control_flow, cost) = InlineControlFlow::plan(function, records, allocated_owners, &result, self, limit)?;
                 return Some(InlineHelper { parameters, result, body: InlineBody::ControlFlow(Box::new(control_flow)), cost });
             }
-            _ => return None,
         };
         let IrTerminator::Return(returned) = &block.terminator else { return None };
         if block.runtime_error.is_some() || returned.as_ref().map_or(IrType::Unit, IrOperand::ty) != result {
             return None;
         }
-        let borrows = InlineBorrows::plan(function, block, allocated_owners)?;
+        let borrows = InlineBorrows::plan(function, std::slice::from_ref(block), allocated_owners)?;
         if borrows.is_empty()
             && let Some((body, cost)) = self.plan_forward(block, returned.as_ref(), &function.params, records, limit)
         {
@@ -364,7 +363,10 @@ impl InlineHelpers {
                 return None;
             }
             let read = |operand: &IrOperand| match operand {
-                IrOperand::Var(var) => borrows.operand(var, position).or_else(|| values.get(&var.id).cloned()),
+                IrOperand::Var(var) => borrows
+                    .operand(var, (block.id, position))
+                    .map(InlineOperand::LexicalBorrow)
+                    .or_else(|| values.get(&var.id).cloned()),
                 IrOperand::Const(value) => Some(InlineOperand::Const(value.clone())),
             };
             if let IrInstruction::Call { dest, func, args } = instruction {

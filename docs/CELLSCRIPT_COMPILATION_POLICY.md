@@ -70,11 +70,13 @@ preserve their snapshot when the caller changes the original after the call.
 Wrappers around supported read-only runtime operations can be erased while
 retaining the operations, their inferred effects, and their failure behavior.
 Read-only operations on an allocated collection can also inline into the
-caller's control flow, including branches and iteration. Straight-line helpers
-can replay whole-owner lexical borrows on the caller's arena with their original
-nesting and an end before the caller continues. The artifact checker binds the
-resulting loans to the owner's typed source slot, including when a different
-scope used the same name.
+caller's control flow, including branches and iteration inside a whole-owner
+lexical borrow. Replay maps those loans to the caller's arena and preserves
+their lexical endpoints when all paths to a normal return pass through them.
+An early return can bypass that endpoint, so the compiler closes the read-only
+loan at the common continuation before the caller can write again. The artifact
+checker binds each loan to the owner's typed source slot and checks its lifetime
+on every path, including when a different scope used the same name.
 Typed transaction views retain their source and index when their helpers are
 inlined. A bounded witness parameter carries the caller's source and index
 through an ordinary call or return in one machine word. A read after a branch
@@ -87,7 +89,7 @@ so erasing the helper preserves the fused comparison.
 The typed rewrite runs with both `Inlining` and `DeadCode` enabled. Calls can
 remain for runtime operations outside the admitted effect and type contracts
 or duplicated bodies beyond the expansion budget. The native artifact cache
-uses generation v257 with this lowering.
+uses generation v258 with this lowering.
 
 ### CKB-VM measurements
 
@@ -166,6 +168,9 @@ cycles in both versions. Four rejected inputs exercise value checks and overflow
 | Allocated vector read through two nested lexical borrows | 8,052 | 9,674 |
 | Allocated vector read after another scope used the same owner name | 9,188 | 9,647 and 8,094 |
 | Conditional allocated vector read on nonempty and empty inputs | 4,684 | 6,457 and 4,592 |
+| Conditional allocated vector read through nested lexical borrows | 4,684 | 6,457 and 4,592 |
+| Early return and fallthrough across consecutive collection loans | 9,640 | 7,167, 11,890, and 12,744 |
+| Empty collection loan followed by a write in the caller | 3,852 | 5,618 |
 | Checked `u128` accumulation over an allocated vector with two and zero items | 8,352 | 13,442 and 6,404 |
 | Branch and argument evaluation through nested helpers without results | 1,460 | 4,318 and 4,275 |
 | 24 call sites forwarding to a discarded runtime witness count | 1,432 | 29,167 |

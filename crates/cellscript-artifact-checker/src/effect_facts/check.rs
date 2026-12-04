@@ -297,7 +297,7 @@ fn evaluate(
         named_locals.entry((&local.name, &local.ty)).or_default().push(local.id);
     }
     let mut borrow_starts = BTreeMap::<(u32, u32), Vec<_>>::new();
-    for borrow in &entry.borrows {
+    for borrow in entry.borrows.iter().filter(|borrow| !borrow.is_empty()) {
         borrow_starts.entry((borrow.start_block, borrow.start_operation)).or_default().push(borrow);
     }
     for param in &entry.params {

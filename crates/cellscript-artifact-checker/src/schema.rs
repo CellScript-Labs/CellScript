@@ -1153,6 +1153,12 @@ pub struct TypedSemanticBorrow {
     pub escapes: bool,
 }
 
+impl TypedSemanticBorrow {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.end_block == Some(self.start_block) && self.end_operation == Some(self.start_operation)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypedSemanticOwnership {

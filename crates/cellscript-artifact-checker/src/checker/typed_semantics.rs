@@ -2789,9 +2789,11 @@ pub(super) fn validate_typed_cfg_and_dataflow(
                 })?;
             (root, binding)
         };
-        borrow_starts.entry((borrow.start_block, borrow.start_operation)).or_default().push((binding_id, root_id));
-        if let (Some(block), Some(operation)) = (borrow.end_block, borrow.end_operation) {
-            borrow_ends.entry((block, operation)).or_default().push(binding_id);
+        if !borrow.is_empty() {
+            borrow_starts.entry((borrow.start_block, borrow.start_operation)).or_default().push((binding_id, root_id));
+            if let (Some(block), Some(operation)) = (borrow.end_block, borrow.end_operation) {
+                borrow_ends.entry((block, operation)).or_default().push(binding_id);
+            }
         }
     }
     let block_outgoing = |block_id: u32, incoming: &BTreeSet<u32>| {
