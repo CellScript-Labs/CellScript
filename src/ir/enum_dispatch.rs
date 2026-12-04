@@ -269,6 +269,7 @@ fn fuse_body(body: &mut IrBody, context: &FusionContext<'_>, allow_unselected: b
     body.source_bindings.retain(|binding| !rewrite.remove_locals.contains(&binding.value.id));
     if allow_unselected {
         super::branch_threading::thread_known_branches(body, context.params, context.lifecycle_blocks);
+        super::copy_reuse::eliminate_scalar_copies(body, context.params, context.witness, context.lifecycle_blocks);
     }
     if relocated_borrows || rewrite.compact_replayed_locals {
         compact_replayed_locals(body, context.params);

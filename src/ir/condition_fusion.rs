@@ -169,6 +169,44 @@ pub(super) fn targets(term: &IrTerminator) -> [Option<BlockId>; 2] {
     }
 }
 
+pub(super) struct AcyclicGraph {
+    pub(super) indices: HashMap<BlockId, usize>,
+    pub(super) edges: Vec<[Option<usize>; 2]>,
+    pub(super) order: Vec<usize>,
+}
+
+impl AcyclicGraph {
+    pub(super) fn new(blocks: &[IrBlock]) -> Option<Self> {
+        let indices = blocks.iter().enumerate().map(|(index, block)| (block.id, index)).collect::<HashMap<_, _>>();
+        let edges = blocks.iter().map(|block| targets(&block.terminator).map(|id| id.map(|id| indices[&id]))).collect::<Vec<_>>();
+        let mut predecessors = vec![0; edges.len()];
+        for &target in edges.iter().flatten().flatten() {
+            predecessors[target] += 1;
+        }
+        let mut ready = predecessors.iter().enumerate().filter_map(|(id, count)| (*count == 0).then_some(id)).collect::<Vec<_>>();
+        let mut order = Vec::new();
+        while let Some(index) = ready.pop() {
+            order.push(index);
+            for target in edges[index].into_iter().flatten() {
+                predecessors[target] -= 1;
+                if predecessors[target] == 0 {
+                    ready.push(target);
+                }
+            }
+        }
+        (!blocks.is_empty() && order.len() == blocks.len()).then_some(Self { indices, edges, order })
+    }
+}
+
+pub(super) fn local_rewrite_anchors(body: &IrBody, lifecycle: &HashSet<BlockId>) -> HashSet<BlockId> {
+    let mut protected = lifecycle.clone();
+    protected.extend(body.enforced_claims.iter().flat_map(|claim| {
+        [claim.condition_block, claim.success_block, claim.failure_block].into_iter().chain(claim.following_conditions.iter().copied())
+    }));
+    protected.extend(body.borrow_regions.iter().flat_map(|loan| [Some(loan.start_block), loan.end_block].into_iter().flatten()));
+    protected
+}
+
 impl Rewrite {
     fn apply(self, body: &mut IrBody, value: IrMaterializedBranch) {
         let redirect = |target: &mut BlockId| {

@@ -6,7 +6,7 @@ use std::{
     convert::Infallible,
 };
 
-use super::condition_fusion::targets;
+use super::condition_fusion::{local_rewrite_anchors, AcyclicGraph};
 use super::type_visit::visit_instruction_variable_accesses;
 use super::{BlockId, IrBlock, IrBody, IrInstruction, IrOperand, IrParam, IrTerminator, IrType};
 use crate::ast::UnaryOp;
@@ -19,14 +19,8 @@ pub(super) fn thread_known_branches(body: &mut IrBody, params: &[IrParam], lifec
     if selectors.truth.is_empty() {
         return;
     }
-    let indices = body.blocks.iter().enumerate().map(|(index, block)| (block.id, index)).collect::<HashMap<_, _>>();
-    let edges = body.blocks.iter().map(|block| targets(&block.terminator).map(|id| id.map(|id| indices[&id]))).collect::<Vec<_>>();
-    let Some(order) = acyclic_order(&edges) else { return };
-    let mut protected = lifecycle.clone();
-    protected.extend(body.enforced_claims.iter().flat_map(|claim| {
-        [claim.condition_block, claim.success_block, claim.failure_block].into_iter().chain(claim.following_conditions.iter().copied())
-    }));
-    protected.extend(body.borrow_regions.iter().flat_map(|loan| [Some(loan.start_block), loan.end_block].into_iter().flatten()));
+    let Some(AcyclicGraph { indices, edges, order }) = AcyclicGraph::new(&body.blocks) else { return };
+    let protected = local_rewrite_anchors(body, lifecycle);
     let graph = Decisions { blocks: &body.blocks, protected: &protected, selectors: &selectors };
     let mut incoming = vec![0; body.blocks.len()];
     let mut redirects = edges.clone();
@@ -183,25 +177,6 @@ impl Decisions<'_> {
             _ => index,
         }
     }
-}
-
-fn acyclic_order(edges: &[[Option<usize>; 2]]) -> Option<Vec<usize>> {
-    let mut predecessors = vec![0; edges.len()];
-    for &target in edges.iter().flatten().flatten() {
-        predecessors[target] += 1;
-    }
-    let mut ready = predecessors.iter().enumerate().filter_map(|(id, count)| (*count == 0).then_some(id)).collect::<Vec<_>>();
-    let mut order = Vec::new();
-    while let Some(index) = ready.pop() {
-        order.push(index);
-        for target in edges[index].into_iter().flatten() {
-            predecessors[target] -= 1;
-            if predecessors[target] == 0 {
-                ready.push(target);
-            }
-        }
-    }
-    (order.len() == edges.len()).then_some(order)
 }
 
 fn reachable(edges: &[[Option<usize>; 2]], order: &[usize], mut reached: Vec<bool>) -> Vec<bool> {
