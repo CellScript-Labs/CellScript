@@ -16,6 +16,8 @@ use support::*;
 
 #[test]
 fn private_authorization_creation_and_successors() {
+    let evidence_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+    std::fs::create_dir_all(&evidence_dir).unwrap();
     let mut rng = StdRng::seed_from_u64(0x43534b43544e); // Public test parameters only.
     let package_dir = std::env::var_os("CELLSCRIPT_COUNTER_PACKAGE");
     let (pk, manifest) = if let Some(path) = &package_dir {
@@ -113,8 +115,7 @@ fn private_authorization_creation_and_successors() {
             }
             let snapshot =
                 json!({"transaction":hex::encode(tx.data().as_slice()),"script":hex::encode(script.as_slice()),"cells":cells});
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/resource-fixture.json");
-            std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+            std::fs::write(evidence_dir.join("resource-fixture.json"), serde_json::to_vec(&snapshot).unwrap()).unwrap();
         }
 
         rows.push(json!({"case":format!("update-{n}-{}",n+1),"cycles":cycles,"transaction_hash":hex::encode(tx.hash().as_slice()),"bytes":tx.data().as_slice().len(),
@@ -178,9 +179,7 @@ fn private_authorization_creation_and_successors() {
         "environment":{"ckb_testtool":"1.1.1","rust":"1.97.1","vm_version":2,"child_heap_budget_bytes":532480,"memory_measurement":"allocator budget, not observed peak","max_verifier_calls":1,"max_inherited_fds":1,"max_resolved_dependencies":64,"call_cycle_limit":250000000},
         "artifacts":{"child_bytes":child.len(),"parent_bytes":parent_bytes.len(),"lifecycle_bytes":lifecycle.len(),"vk_bytes":key.len()},"rows":rows,"production_admitted":false,
         "scope":"CKB testtool scheduler; real private authorization circuit; public test witness; not a chain deployment"});
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("application-evidence.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    std::fs::write(evidence_dir.join("application-evidence.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
 }
 fn reject(context: &Context, tx: &TransactionView, code: i8, label: &str, rows: &mut Vec<serde_json::Value>) {
     let error = context.verify_tx(tx, 250_000_000).expect_err(label).to_string();
