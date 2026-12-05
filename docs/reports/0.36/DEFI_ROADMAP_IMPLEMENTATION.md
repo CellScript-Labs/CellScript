@@ -822,6 +822,11 @@ standard compilation and with optimizations disabled. Imported aliases
 resolve in the module that declares them. The `MAX_TAPE_BYTES` receipt ELF
 matches the literal-bound receipt deployed by the pinned node, with
 SHA-256 `e868c8a7e599091609e1bfe15b63955faf51b3ef3fcaaa5d42964a14b0697086`.
+All six deployed ELFs matched when the node fixture was rebuilt with the
+new compiler. It passed 39 cases and used the same 3,772,645 cycles for
+the combined swaps and donations. The node report has SHA-256
+`e8f5a372f5e4297c69ed09b434d2d9d174622d43c0d4f590b608e6a81e84dd23`.
+The business corpus inventory records the revised source digest.
 
 The signed-literal regression checked seven witness values from `i32::MIN`
 through `i32::MAX` in CKB-VM, under both standard compilation and disabled
