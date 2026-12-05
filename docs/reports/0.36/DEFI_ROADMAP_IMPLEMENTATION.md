@@ -47,7 +47,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | Position lifecycle, ownership transfer, collection and non-custodial subscriptions exercised through the SDK and on-chain validation. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The existing pool scripts execute a matching three-transaction migration in CKB-VM. Atomic execution, generalized command envelopes and migration privileges remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
-| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded paths from supplied constant-product and concentrated snapshots, carries predecessor and tick-root coordinates, and ranks routes using net amounts and fee estimates. It reports incomplete observations and unsupported extensions. The [Cell index](../../../examples/finance_client/cell_index.rs) and [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) replay exact block paths and handle bounded fork rollback. The [private-node operations fixture](../../../examples/ckb-sdk-builder/README.md) verifies rollback and rebuild for an exact pool Type. Persistent reconstruction of all protocol state, split execution and extension-aware transaction construction remain open. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded paths and direct splits, carries predecessor and tick-root coordinates, and ranks routes using net amounts and fee estimates. It reports incomplete observations and unsupported extensions. The [Cell index](../../../examples/finance_client/cell_index.rs) and [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) replay exact block paths and handle bounded fork rollback. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#atomic-same-pair-split-route) signs and executes same-pair constant-product splits in both amount modes, charges one transaction fee and reconciles both pools and the wallet. Multihop split execution, persistent reconstruction of all protocol state and extension-aware materialization remain open. |
 
 The operations fixture ran 39 cases against pinned CKB source revision
 `f7fa4436737756f97a24e254f22c13a36316ecea`. The original signed pool
@@ -67,6 +67,22 @@ through height 675. The replacement query returned `19687357459` through
 height 676. The queries use the observed median times for their own windows.
 The SHA-256 of `finance-pool-price-history.json` for this run was
 `ed8b5ef1e9748665a402fe8ddee0566d6606a6aa76f547d3b9562f62f7232a6f`.
+
+The same-pair split fixture committed both amount modes on the pinned node.
+Each transaction executed eight Script groups and occupied 214,900,000,000
+shannons across its outputs. The whole transaction paid one 100,000,000
+shannon network fee. Both measured cycle counts matched signed dry-run and
+transaction-pool admission.
+
+| Mode | Input spent | Output received | Best single-pool quote | Cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| Exact input | 3,000 | 13,008 | 11,511 output | 4,376,183 | 4,164 | 517 |
+| Exact output | 1,407 | 5,000 | 1,492 input | 4,376,180 | 4,164 | 517 |
+
+The exact-output trade left 193 units of its 1,600 input ceiling unspent.
+The SDK checked all actual wallet and reserve changes. The SHA-256 of the
+split fixture's `finance-node-report.json` was
+`5fb4e4c9b10720368e0921dd6e53145fd84d17ca3242a9693f9f02d5d54cadb1`.
 
 ## Compiler, grammar and package tooling findings
 

@@ -121,6 +121,36 @@ pub enum SearchError {
     Bounds,
     DuplicatePool(Identity),
     InvalidPoolPair(Identity),
+    AliasedPredecessor,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SplitSearch {
+    pub currencies: [Identity; 2],
+    pub trade: Trade,
+    pub maximum_partitions: usize,
+    pub maximum_examined: usize,
+    pub shared_costs: Costs,
+    pub costs: Costs,
+    pub fee_units_per_shannon: (u64, u64),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SplitQuote {
+    pub origin: ChainSnapshot,
+    pub amounts: [u64; 2],
+    pub fees_in_ranking_units: u128,
+    pub costs: Costs,
+    pub legs: [Leg; 2],
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct SplitResult {
+    pub best: Option<SplitQuote>,
+    pub examined: usize,
+    pub budget_exhausted: bool,
+    pub sampled_partitions: bool,
+    pub unavailable: Vec<(Identity, Unavailable)>,
 }
 
 fn oriented_quote(pool: &IndexedPool<'_>, asset_in: Identity, amount: u64, exact_output: bool) -> Option<Leg> {
@@ -206,19 +236,112 @@ fn quote_path(
     Some(Route { origin, amounts: [legs.first()?.amounts[0], legs.last()?.amounts[1]], fees_in_ranking_units, costs, legs })
 }
 
-fn compare(candidate: &Route, current: &Route, trade: Trade) -> Ordering {
+fn amount_rank(candidate: [u64; 2], candidate_fee: u128, current: [u64; 2], current_fee: u128, trade: Trade) -> Ordering {
     // Fee conversion multiplies two u64s. Adding one u64 token amount
     // to that product fits in u128.
-    let better = match trade {
-        Trade::ExactInput { .. } => (u128::from(candidate.amounts[1]) + current.fees_in_ranking_units)
-            .cmp(&(u128::from(current.amounts[1]) + candidate.fees_in_ranking_units)),
-        Trade::ExactOutput { .. } => (u128::from(current.amounts[0]) + current.fees_in_ranking_units)
-            .cmp(&(u128::from(candidate.amounts[0]) + candidate.fees_in_ranking_units)),
-    };
-    better
+    match trade {
+        Trade::ExactInput { .. } => (u128::from(candidate[1]) + current_fee).cmp(&(u128::from(current[1]) + candidate_fee)),
+        Trade::ExactOutput { .. } => (u128::from(current[0]) + current_fee).cmp(&(u128::from(candidate[0]) + candidate_fee)),
+    }
+}
+
+fn compare(candidate: &Route, current: &Route, trade: Trade) -> Ordering {
+    amount_rank(candidate.amounts, candidate.fees_in_ranking_units, current.amounts, current.fees_in_ranking_units, trade)
         .then_with(|| current.costs.occupied_shannons.cmp(&candidate.costs.occupied_shannons))
         .then_with(|| current.legs.len().cmp(&candidate.legs.len()))
         .then_with(|| current.legs.iter().map(|leg| leg.pool).cmp(candidate.legs.iter().map(|leg| leg.pool)))
+}
+
+/// Quote two direct legs over distinct pool states. Shared transaction costs
+/// are charged once. A bounded partition grid may leave allocations unexamined.
+pub fn discover_direct_split(
+    origin: ChainSnapshot,
+    supplied: &[IndexedPool<'_>],
+    search: SplitSearch,
+) -> Result<SplitResult, SearchError> {
+    let exact_output = matches!(search.trade, Trade::ExactOutput { .. });
+    let amount = match search.trade {
+        Trade::ExactInput { gross, .. } => gross,
+        Trade::ExactOutput { output, .. } => output,
+    };
+    if search.currencies[0] == search.currencies[1]
+        || !(2..=quote::MAX_AMOUNT as u64).contains(&amount)
+        || !(1..=256).contains(&search.maximum_partitions)
+        || !(1..=1024).contains(&search.maximum_examined)
+        || search.fee_units_per_shannon.1 == 0
+        || supplied.len() > 256
+    {
+        return Err(SearchError::Bounds);
+    }
+    let partitions = (amount - 1).min(search.maximum_partitions as u64);
+    let mut result = SplitResult {
+        best: None,
+        examined: 0,
+        budget_exhausted: false,
+        sampled_partitions: partitions < amount - 1,
+        unavailable: Vec::new(),
+    };
+    let mut relevant = BTreeMap::new();
+    let mut predecessors = std::collections::BTreeSet::new();
+    for pool in supplied {
+        if pool.currencies != search.currencies && pool.currencies != [search.currencies[1], search.currencies[0]] {
+            continue;
+        }
+        if relevant.insert(pool.identity, pool).is_some() {
+            return Err(SearchError::DuplicatePool(pool.identity));
+        }
+        if !predecessors.insert(pool.predecessor.clone()) {
+            return Err(SearchError::AliasedPredecessor);
+        }
+        if let PoolModel::Unavailable(reason) = pool.model {
+            result.unavailable.push((pool.identity, reason));
+        }
+    }
+    result.unavailable.sort_by_key(|(identity, _)| *identity);
+    let pools = relevant.values().copied().filter(|pool| !matches!(pool.model, PoolModel::Unavailable(_))).collect::<Vec<_>>();
+    let mut pairs = Vec::new();
+    for (index, left) in pools.iter().enumerate() {
+        for right in &pools[index + 1..] {
+            if let Some(costs) =
+                search.shared_costs.accumulate(left.costs, search.costs).and_then(|costs| costs.accumulate(right.costs, search.costs))
+            {
+                pairs.push((*left, *right, costs));
+            }
+        }
+    }
+    let (fee_units, denominator) = search.fee_units_per_shannon;
+    for step in 1..=partitions {
+        let share = amount * step / (partitions + 1);
+        for &(left, right, costs) in &pairs {
+            if result.examined == search.maximum_examined {
+                result.budget_exhausted = true;
+                return Ok(result);
+            }
+            result.examined += 1;
+            let Some(left) = oriented_quote(left, search.currencies[0], share, exact_output) else { continue };
+            let Some(right) = oriented_quote(right, search.currencies[0], amount - share, exact_output) else { continue };
+            let Some(input) = left.amounts[0].checked_add(right.amounts[0]) else { continue };
+            let Some(output) = left.amounts[1].checked_add(right.amounts[1]) else { continue };
+            let meets_amount = match search.trade {
+                Trade::ExactInput { gross, minimum_output } => input == gross && output >= minimum_output,
+                Trade::ExactOutput { output: desired, maximum_input } => output == desired && input <= maximum_input,
+            };
+            if !meets_amount {
+                continue;
+            }
+            let fee = (u128::from(costs.fee_shannons) * u128::from(fee_units)).div_ceil(u128::from(denominator));
+            let better = result.best.as_ref().is_none_or(|current| {
+                amount_rank([input, output], fee, current.amounts, current.fees_in_ranking_units, search.trade)
+                    .then_with(|| current.costs.occupied_shannons.cmp(&costs.occupied_shannons))
+                    .is_gt()
+            });
+            if better {
+                result.best =
+                    Some(SplitQuote { origin, amounts: [input, output], fees_in_ranking_units: fee, costs, legs: [left, right] });
+            }
+        }
+    }
+    Ok(result)
 }
 
 struct Path {

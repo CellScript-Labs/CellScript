@@ -109,8 +109,23 @@ or input plus estimated network fees. The caller supplies the conversion
 rate. Occupied capacity, witness bytes and cycles have separate quote
 budgets. Incomplete snapshots and unsupported extension configurations are
 returned as named unavailable entries. The routine works on the supplied
-snapshot set. Split execution and transaction construction remain separate
-work.
+snapshot set.
+
+`discover_direct_split` quotes two independent pools for the same currency
+pair. It checks exact input totals or exact output totals and the caller's
+aggregate minimum or maximum. It charges the caller's shared transaction
+costs once, adds the two leg costs and compares fee-adjusted amounts. It
+considers at most 256 partitions and 1,024 pair-and-partition candidates.
+The result distinguishes a sampled grid from an exhausted evaluation
+budget. Each leg carries a distinct predecessor OutPoint and the full
+source snapshot identity.
+
+The [private-node split fixture](../ckb-sdk-builder/README.md#atomic-same-pair-split-route)
+materializes both amount modes through the existing constant-product
+pool policies. Each split is one holder-signed transaction with two pool
+updates, a single funding change output and the exact remaining asset
+balances. Multihop split execution and extension-aware materialization
+remain open.
 
 [`cell_index.rs`](cell_index.rs) reconstructs matching live Cells from
 ordered CKB blocks. It preserves the full Cell bytes, OutPoint and creation

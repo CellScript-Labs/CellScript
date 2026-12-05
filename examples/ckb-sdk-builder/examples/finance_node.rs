@@ -14,6 +14,12 @@ mod cell_index;
 mod cell_index_rpc;
 #[path = "finance_node/concentrated.rs"]
 mod concentrated;
+#[path = "../../finance_client/concentrated_positions.rs"]
+#[allow(dead_code)]
+mod concentrated_positions;
+#[path = "../../finance_client/concentrated_swaps.rs"]
+#[allow(dead_code)]
+mod concentrated_swaps;
 #[path = "finance_node/history_observation.rs"]
 mod history_observation;
 #[path = "finance_node/index_observation.rs"]
@@ -42,8 +48,13 @@ mod recovery;
 mod resource_limits;
 #[path = "finance_node/route.rs"]
 mod route;
+#[path = "../../finance_client/route_search.rs"]
+#[allow(dead_code)]
+mod route_search;
 #[path = "finance_node/settlement.rs"]
 mod settlement;
+#[path = "finance_node/split_route.rs"]
+mod split_route;
 
 use anyhow::{bail, Context, Result};
 use ckb_types::prelude::*;
@@ -74,6 +85,7 @@ struct Options {
     observe_index: bool,
     observe_history: bool,
     concentrated: bool,
+    split_route: bool,
     c4: bool,
     resource_limits: Option<PathBuf>,
     operations_limits: Option<PathBuf>,
@@ -103,6 +115,7 @@ impl Options {
             observe_index: false,
             observe_history: false,
             concentrated: false,
+            split_route: false,
             c4: false,
             resource_limits: None,
             operations_limits: None,
@@ -126,11 +139,12 @@ impl Options {
                 "--lane" => {
                     value.operations = next == "operations";
                     value.concentrated = next == "concentrated-pool";
+                    value.split_route = next == "split-route";
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations or concentrated-pool"),
+                        "pool-route" | "concentrated-pool" | "split-route" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool or split-route"),
                     }
                 }
                 "--profile" => {
@@ -149,7 +163,7 @@ impl Options {
         if value.observe_history && !value.operations {
             bail!("--observe-history requires the operations reorg fixture");
         }
-        if (value.operations || value.concentrated)
+        if (value.operations || value.concentrated || value.split_route)
             && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000)
         {
             bail!("{} uses fixed fixture profiles", value.lane());
@@ -199,6 +213,8 @@ impl Options {
     fn lane(&self) -> &'static str {
         if self.concentrated {
             "concentrated-pool"
+        } else if self.split_route {
+            "split-route"
         } else if self.operations {
             "operations"
         } else if self.c4 {
@@ -254,6 +270,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/operations.rs", include_str!("finance_node/operations.rs")),
         ("finance_node/operations_limits.rs", include_str!("finance_node/operations_limits.rs")),
         ("finance_node/route.rs", include_str!("finance_node/route.rs")),
+        ("finance_node/split_route.rs", include_str!("finance_node/split_route.rs")),
         ("finance_node/settlement.rs", include_str!("finance_node/settlement.rs")),
         ("finance_node/allocation.rs", include_str!("finance_node/allocation.rs")),
         ("finance_node/resource_limits.rs", include_str!("finance_node/resource_limits.rs")),
@@ -265,6 +282,9 @@ fn application_source_hashes() -> Value {
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),
+        ("finance_client/route_search.rs", include_str!("../../finance_client/route_search.rs")),
+        ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
+        ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
     ];
     sources
         .into_iter()
@@ -393,6 +413,23 @@ fn checked_operation(
     intent: recovery::FinanceIntent,
     name: &str,
 ) -> Result<Vec<ckb_types::packed::OutPoint>> {
+    checked_operation_with_budget(node, programs, prepared, intent, name, None)
+}
+
+struct CommitBudget {
+    cycles: u64,
+    transaction_bytes: usize,
+    witness_bytes: usize,
+}
+
+fn checked_operation_with_budget(
+    node: &mut backend::Backend,
+    programs: &protocol::Programs,
+    prepared: &bundle::Prepared,
+    intent: recovery::FinanceIntent,
+    name: &str,
+    budget: Option<CommitBudget>,
+) -> Result<Vec<ckb_types::packed::OutPoint>> {
     let operation_started = Instant::now();
     let journal = recovery::FinanceJournal::new(node.run_dir.join("journal"))?;
     let policy =
@@ -416,9 +453,21 @@ fn checked_operation(
     let acceptance = cellscript_ckb_adapter::CkbSdkAcceptance::new(&node.rpc);
     let started = Instant::now();
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
+    if let Some(limit) = &budget {
+        let witness_bytes = signed.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
+        if dry.aggregate_cycles > limit.cycles
+            || signed.data().as_slice().len() > limit.transaction_bytes
+            || witness_bytes > limit.witness_bytes
+        {
+            bail!("signed transaction is outside its cycle or byte budget");
+        }
+    }
     let execution_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
     let pool = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
+    if budget.is_some_and(|limit| pool.tx_pool_cycles > limit.cycles) {
+        bail!("pool admission cycles are outside the quoted budget");
+    }
     let tx_pool_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
     let durable = client.begin_submission(&pool, &journal)?;
@@ -560,6 +609,10 @@ fn execute(options: &Options) -> Result<()> {
         let (mut wallet, mut secondary) = protocol::bootstrap(&programs, &mut node)?;
         eprintln!("[finance-node] issuing two genuinely enforcing assets");
         let assets = protocol::issue_assets(&programs, &mut node, &mut wallet, &mut secondary)?;
+        if options.split_route {
+            eprintln!("[finance-node] executing signed trades across two pools");
+            return split_route::run(&mut node, &programs, &mut wallet, &mut secondary, assets);
+        }
         if options.operations {
             operational_recovery = Some(operations::run(
                 &mut node,

@@ -284,7 +284,13 @@ fn mark(node: &mut Backend) {
     node.records.push(json!({"case":"operations-sample-boundary","status":"matched","operations_sample_end":true}));
 }
 
-fn initialise(node: &mut Backend, programs: &Programs, wallet: &mut Wallet, assets: [packed::Script; 2], nonce: u64) -> Result<Pool> {
+pub(super) fn initialise(
+    node: &mut Backend,
+    programs: &Programs,
+    wallet: &mut Wallet,
+    assets: [packed::Script; 2],
+    nonce: u64,
+) -> Result<Pool> {
     let (mut pool, unsigned) = protocol::initialise(programs, node, wallet, assets, 30, nonce, 10_000, 50_000)?;
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &unsigned)?;
     let authorization = FinanceIntent::new(FinanceIntentParameters {
@@ -368,7 +374,7 @@ fn preflight(node: &Backend, programs: &Programs, transaction: &TransactionView)
         "inputs":prepared.observed_inputs.iter().map(|cell|json!({"out_point":prefixed(cell.out_point.as_slice()),"output":prefixed(cell.output.as_slice()),"data":prefixed(&cell.data)})).collect::<Vec<_>>()}))
 }
 
-fn split_wallets(
+pub(super) fn split_wallets(
     node: &mut Backend,
     programs: &Programs,
     first: &mut Wallet,

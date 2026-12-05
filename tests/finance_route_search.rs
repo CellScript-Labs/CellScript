@@ -12,7 +12,10 @@ mod route_search;
 
 use ckb_types::{packed, prelude::*};
 use quote::{Direction, PoolState};
-use route_search::{discover, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, SearchError, Trade, Unavailable};
+use route_search::{
+    discover, discover_direct_split, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, SearchError, SplitSearch, Trade,
+    Unavailable,
+};
 
 const A: [u8; 32] = [1; 32];
 const B: [u8; 32] = [2; 32];
@@ -43,6 +46,101 @@ fn request(trade: Trade) -> Search {
         costs: Costs { fee_shannons: 100, occupied_shannons: 1000, witness_bytes: 500, cycles: 1_000_000 },
         fee_units_per_shannon: (0, 1),
     }
+}
+
+fn split_request(trade: Trade) -> SplitSearch {
+    SplitSearch {
+        currencies: [A, C],
+        trade,
+        maximum_partitions: 256,
+        maximum_examined: 1024,
+        shared_costs: Costs { fee_shannons: 5, occupied_shannons: 50, witness_bytes: 10, cycles: 500 },
+        costs: Costs { fee_shannons: 100, occupied_shannons: 1000, witness_bytes: 500, cycles: 1_000_000 },
+        fee_units_per_shannon: (3, 2),
+    }
+}
+
+#[test]
+fn direct_splits_match_independent_exhaustive_inputs_and_outputs() {
+    let mut first = fixed_pool(10, [A, C], 5_000, 2);
+    first.model = PoolModel::ConstantProduct(PoolState { reserve_a: 500, reserve_b: 5_000, total_lp: 1500, fee_bps: 30 });
+    let mut reversed = fixed_pool(11, [C, A], 600, 3);
+    reversed.model = PoolModel::ConstantProduct(PoolState { reserve_a: 5600, reserve_b: 600, total_lp: 1500, fee_bps: 95 });
+    let market = [reversed, first];
+    let price = |gross: u64, input_reserve: u64, output_reserve: u64, fee: u64| {
+        let effective = gross * (10_000 - fee);
+        output_reserve * effective / (input_reserve * 10_000 + effective)
+    };
+    let first_price = |input| price(input, 500, 5000, 30);
+    let second_price = |input| price(input, 600, 5600, 95);
+    let total = 161;
+    let brute_output = (1..total).map(|part| first_price(part) + second_price(total - part)).max().unwrap();
+    let wanted = split_request(Trade::ExactInput { gross: total, minimum_output: brute_output });
+    let computed = discover_direct_split(CHAIN, &market, wanted).unwrap();
+    assert_eq!(computed.examined, 160);
+    assert!(!computed.budget_exhausted && !computed.sampled_partitions);
+    let selected = computed.best.unwrap();
+    assert_eq!(selected.amounts, [total, brute_output]);
+    assert_eq!(selected.fees_in_ranking_units, 15);
+    assert_eq!(selected.costs.fee_shannons, 10);
+    assert_eq!(selected.legs.each_ref().map(|leg| leg.currencies), [[A, C]; 2]);
+    assert_eq!(selected.legs.each_ref().map(|leg| leg.predecessor.clone()), [out_point(10), out_point(11)]);
+    let exact_output = 213;
+    let brute_input = (1..exact_output)
+        .map(|part| {
+            let left = (1..100).find(|input| first_price(*input) >= part).unwrap();
+            let right = (1..100).find(|input| second_price(*input) >= exact_output - part).unwrap();
+            left + right
+        })
+        .min()
+        .unwrap();
+    let exact = split_request(Trade::ExactOutput { output: exact_output, maximum_input: brute_input });
+    let actual = discover_direct_split(CHAIN, &market, exact).unwrap().best.unwrap();
+    assert_eq!(actual.amounts, [brute_input, exact_output]);
+    let too_low = SplitSearch { trade: Trade::ExactOutput { output: exact_output, maximum_input: brute_input - 1 }, ..exact };
+    assert!(discover_direct_split(CHAIN, &market, too_low).unwrap().best.is_none());
+    let insufficient_costs = SplitSearch { costs: Costs { fee_shannons: 9, ..exact.costs }, ..exact };
+    assert!(discover_direct_split(CHAIN, &market, insufficient_costs).unwrap().best.is_none());
+}
+
+#[test]
+fn split_discovery_preserves_budget_and_reviewable_unavailable_outcomes() {
+    let one = fixed_pool(10, [A, C], 100_000, 1);
+    let two = fixed_pool(11, [A, C], 400_000, 2);
+    let mut third = fixed_pool(12, [A, C], 500_000, 3);
+    third.model = PoolModel::Unavailable(Unavailable::UnsupportedExtension);
+    let search = SplitSearch {
+        maximum_partitions: 4,
+        maximum_examined: 2,
+        ..split_request(Trade::ExactInput { gross: 1000, minimum_output: 1 })
+    };
+    let pools = [third, one, two];
+    let result = discover_direct_split(CHAIN, &pools, search).unwrap();
+    assert_eq!(result.examined, 2);
+    assert!(result.budget_exhausted && result.sampled_partitions && result.best.is_some());
+    assert_eq!(result.unavailable, [([12; 32], Unavailable::UnsupportedExtension)]);
+    let reversed = pools.clone().into_iter().rev().collect::<Vec<_>>();
+    assert_eq!(result, discover_direct_split(CHAIN, &reversed, search).unwrap());
+    let mut aliased = pools;
+    aliased[0].predecessor = aliased[1].predecessor.clone();
+    assert_eq!(discover_direct_split(CHAIN, &aliased, search), Err(SearchError::AliasedPredecessor));
+}
+
+#[test]
+fn split_ranking_counts_absolute_transaction_fees_once() {
+    let first = fixed_pool(10, [A, C], 100_000, 1);
+    let second = fixed_pool(11, [A, C], 100_000, 1);
+    let expensive = fixed_pool(12, [A, C], 150_000, 80);
+    let market = [first, expensive, second];
+    let pure = SplitSearch { fee_units_per_shannon: (0, 1), ..split_request(Trade::ExactInput { gross: 101, minimum_output: 1 }) };
+    let higher_output = discover_direct_split(CHAIN, &market, pure).unwrap().best.unwrap();
+    assert!(higher_output.legs.iter().any(|leg| leg.pool == [12; 32]));
+    let rated = SplitSearch { fee_units_per_shannon: (2, 1), ..pure };
+    let better_net = discover_direct_split(CHAIN, &market, rated).unwrap().best.unwrap();
+    assert_eq!(better_net.legs.each_ref().map(|leg| leg.pool), [[10; 32], [11; 32]]);
+    assert_eq!(better_net.fees_in_ranking_units, 14);
+    assert_eq!(better_net.costs.fee_shannons, pure.shared_costs.fee_shannons + 2);
+    assert!(better_net.amounts[1] < higher_output.amounts[1]);
 }
 
 #[test]
