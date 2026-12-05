@@ -23,7 +23,7 @@ pub fn parent(child: &[u8], key: &[u8], out: &packed::OutPoint, genesis: [u8; 32
     (result.compiled, result.handle)
 }
 pub fn compile_parent(child: &[u8], key: &[u8], out: &packed::OutPoint, genesis: [u8; 32]) -> Result<TransitionParent> {
-    Ok(compile_transition_parent(
+    compile_transition_parent(
         &TransitionParentManifest {
             chain_id: "ckb-testnet".into(),
             genesis_hash: genesis,
@@ -41,7 +41,7 @@ pub fn compile_parent(child: &[u8], key: &[u8], out: &packed::OutPoint, genesis:
         },
         child,
         key,
-    )?)
+    )
 }
 pub fn dep(out: packed::OutPoint) -> packed::CellDep {
     packed::CellDep::new_builder().out_point(out).build()
