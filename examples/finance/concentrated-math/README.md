@@ -71,9 +71,9 @@ sets one million transaction cycles per vector, 32 KiB per native ELF, and
 32 KiB for the sum of declared frames and outgoing argument space. The
 static sum is a separate observation from measured runtime stack use.
 
-| Entry | Executed vectors | Native ELF bytes | Static frame and argument bytes | Maximum successful transaction cycles | Observed stack on that successful path |
+| Entry | Executed vectors | Native ELF bytes | Static frame and argument bytes | Maximum successful transaction cycles | Stack on the sampled successful path |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Tick to price | 8,196 | 3,352 | 9,472 | 8,564 | 9,472 B |
+| Tick to price | 8,196 | 3,624 | 9,520 | 8,742 | 9,520 B |
 | Price to tick | 46 | 4,216 | 10,784 | 44,734 | 9,552 B |
 | Tick spacing | 91 | 1,736 | 5,424 | 3,886 | 5,424 B |
 | Range funding | 42 | 9,736 | 14,000 | 28,233 | 11,488 B |

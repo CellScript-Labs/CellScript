@@ -377,6 +377,12 @@ A fresh submodule checkout was also attempted. The configured
 editor pins checked out successfully. Reproducing the optional DOB profile
 from a clean clone requires making its pinned object available.
 
+After moving the concentrated-finance fixtures, the scenario command
+compiled six sources and completed four scenario/backend runs. The
+separate math and sparse index packages still passed all 8,516 math
+vectors and 58 VM proof cases. The checked tick-to-price entry emitted a
+3,624-byte ELF and used at most 8,742 cycles on a successful model vector.
+
 The backend preflight also found a stale business corpus digest from
 earlier SDK changes. The native inventory tool recalculated it over the
 same 94 evidence files and the configured NovaSeal revision
