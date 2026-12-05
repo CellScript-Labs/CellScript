@@ -45,7 +45,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index, and applies a local wallet cutoff. Tests cover wire bounds, absent or reordered dependencies, and an unchanged historical dependency after wallet expiry. The existing typed runtime-view tests exercise the CKB-VM readers. CKB input `since` supplies lower bounds. A transaction-supplied HeaderDep is historical evidence. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity from supplied samples. The independent model checks 820 irregular windows. The [node history adapter](../../../examples/finance_client/pool_history.rs) reconstructs actual constant-product prices and geometric reserve depth from committed Cell revisions and canonical block median time. It carries exact block and OutPoint provenance through rollback and reinclusion. On-chain history commitments, concentrated-pool observations and an external consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | Position lifecycle, ownership transfer, collection and non-custodial subscriptions exercised through the SDK and on-chain validation. |
-| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The existing pool scripts execute a matching three-transaction migration in CKB-VM. Atomic execution, generalized command envelopes and migration privileges remain open. |
+| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits, carries predecessor and tick-root coordinates, and ranks routes using net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs) and [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) replay exact block paths and handle bounded fork rollback. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) signs and executes two direct legs and a mixed direct/two-hop split in both amount modes. Each split pays one transaction fee and reconciles participating reserves and the wallet. Persistent reconstruction of all protocol state and extension-aware materialization remain open. |
 
@@ -125,6 +125,25 @@ through all four swaps. Expansion and contraction added and released
 shannon below its occupied minimum. The native fixture's
 `finance-node-report.json` had SHA-256
 `fba21f14b12bc4ac36b7ed273ea3661f582d7af9493477d94669afa2741ff867`.
+
+The atomic migration fixture used one signed transaction per migration.
+Both transactions burned 2,000 source shares and paid a single
+100,000,000-shannon fee. The wallet funded the deposit and any swap from
+distinct existing inputs. It received an equal or greater net balance of
+each token after accounting for those inputs.
+
+| Migration | Gross A/B prefunding | Net A/B returned | Destination shares | Cycles | Transaction bytes | Witness bytes |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Reallocate across two pools | 894 / 4,472 | 0 / 2,684 | 1,264 | 4,783,096 | 5,457 | 605 |
+| Rebalance through a third pool | 1,277 / 4,472 | 0 / 719 | 1,805 | 6,436,180 | 7,427 | 833 |
+
+The SDK reconciled the exact successor reserves for each leg. The
+three-pool test also signed a candidate with a destination credit one
+share below the required mint. The real destination Lock rejected it
+with assertion error 5 before submission. The valid candidate was then
+included using the original live predecessors. The SHA-256 of the run's
+`finance-node-report.json` was
+`c6fd12fdce30cf945ac23b6eb1c375e5765fe9b8dada19d129fe66f4277db0b0`.
 
 ## Compiler, grammar and package tooling findings
 

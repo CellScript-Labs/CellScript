@@ -24,6 +24,11 @@ mod concentrated_swaps;
 mod history_observation;
 #[path = "finance_node/index_observation.rs"]
 mod index_observation;
+#[path = "../../finance_client/liquidity_migration.rs"]
+#[allow(dead_code)]
+mod liquidity_migration;
+#[path = "finance_node/migration.rs"]
+mod migration;
 #[path = "../../finance_client/native_capacity.rs"]
 #[allow(dead_code)]
 mod native_capacity;
@@ -58,6 +63,9 @@ mod route;
 mod route_search;
 #[path = "finance_node/settlement.rs"]
 mod settlement;
+#[path = "../../finance_client/settlement_batch.rs"]
+#[allow(dead_code)]
+mod settlement_batch;
 #[path = "finance_node/split_route.rs"]
 mod split_route;
 
@@ -92,6 +100,7 @@ struct Options {
     concentrated: bool,
     split_route: bool,
     native_settlement: bool,
+    migration: bool,
     c4: bool,
     resource_limits: Option<PathBuf>,
     operations_limits: Option<PathBuf>,
@@ -123,6 +132,7 @@ impl Options {
             concentrated: false,
             split_route: false,
             native_settlement: false,
+            migration: false,
             c4: false,
             resource_limits: None,
             operations_limits: None,
@@ -148,11 +158,12 @@ impl Options {
                     value.concentrated = next == "concentrated-pool";
                     value.split_route = next == "split-route";
                     value.native_settlement = next == "native-settlement";
+                    value.migration = next == "liquidity-migration";
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "native-settlement" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route or native-settlement"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "native-settlement" | "liquidity-migration" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, native-settlement or liquidity-migration"),
                     }
                 }
                 "--profile" => {
@@ -171,7 +182,7 @@ impl Options {
         if value.observe_history && !value.operations {
             bail!("--observe-history requires the operations reorg fixture");
         }
-        if (value.operations || value.concentrated || value.split_route || value.native_settlement)
+        if (value.operations || value.concentrated || value.split_route || value.native_settlement || value.migration)
             && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000)
         {
             bail!("{} uses fixed fixture profiles", value.lane());
@@ -223,6 +234,8 @@ impl Options {
             "concentrated-pool"
         } else if self.native_settlement {
             "native-settlement"
+        } else if self.migration {
+            "liquidity-migration"
         } else if self.split_route {
             "split-route"
         } else if self.operations {
@@ -275,6 +288,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
         ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
+        ("finance_node/migration.rs", include_str!("finance_node/migration.rs")),
         ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
@@ -294,6 +308,8 @@ fn application_source_hashes() -> Value {
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),
         ("finance_client/native_capacity.rs", include_str!("../../finance_client/native_capacity.rs")),
+        ("finance_client/liquidity_migration.rs", include_str!("../../finance_client/liquidity_migration.rs")),
+        ("finance_client/settlement_batch.rs", include_str!("../../finance_client/settlement_batch.rs")),
         ("finance_client/route_search.rs", include_str!("../../finance_client/route_search.rs")),
         ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
@@ -631,6 +647,10 @@ fn execute(options: &Options) -> Result<()> {
         let (mut wallet, mut secondary) = protocol::bootstrap(&programs, &mut node)?;
         eprintln!("[finance-node] issuing two genuinely enforcing assets");
         let assets = protocol::issue_assets(&programs, &mut node, &mut wallet, &mut secondary)?;
+        if options.migration {
+            eprintln!("[finance-node] executing funded atomic liquidity migrations");
+            return migration::run(&mut node, &programs, &mut wallet, &mut secondary, assets);
+        }
         if options.split_route {
             eprintln!("[finance-node] executing signed direct and multi-hop splits");
             return split_route::run(&mut node, &programs, &mut wallet, &mut secondary, assets);

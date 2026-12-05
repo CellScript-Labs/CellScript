@@ -377,6 +377,35 @@ bytes. Wallet signatures authorize this fixture. Native pool custody,
 claim redemption and LP issuance require their own protocol paths.
 [CKB transaction and capacity rules](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0022-transaction-structure/0022-transaction-structure.md)
 
+### Prefunded atomic liquidity migration
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane liquidity-migration \
+  --run-dir target/finance-node/liquidity-migration
+```
+
+Use a fresh run directory. The two-pool case burns shares in the source
+pool and mints shares in the destination in one signed transaction. The
+three-pool case also rebalances through an independent pool. The SDK
+reuses existing withdrawal and deposit builders, sets the generated
+witness coordinates and resolves every exact Script and CellDep in the
+checked ProtocolBundle. The deposit and swap draw from existing wallet
+Cells. The holder receives the withdrawal and swap proceeds, along with
+deposit funding change. Each involved pool has one live predecessor and
+one successor.
+
+The SDK checks the wallet's net token changes, old share remainder and new
+shares against the ordered migration quote. It also reads and compares all
+continuing pools and reserves. The node rejects a signed candidate with a
+destination share credit one unit below the required amount. The complete signed transaction is bounded
+by 15,000,000 cycles, 12,288 transaction bytes, 1,024 witness bytes and
+600,000,000,000 occupied output shannons. It pays one 100,000,000-shannon
+network fee. A rebalance using the same destination pool still requires
+the separate-transaction path. Repeated-pool atomic commands and
+authenticated alternative branches remain open.
+
 The [whole-operation freeze history](resource-limits-history/whole-operation-decision-v1.json)
 retains pilot identities, the earlier shared scope-label defect and the exact
 identity-only correction. All case metrics, availability bindings and numeric

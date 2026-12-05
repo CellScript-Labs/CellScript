@@ -218,6 +218,17 @@ shares apply independently. In the CKB-VM fixture, the existing contracts
 execute the three steps as separate signed transactions. Exact final
 reserves, LP issuance and wallet refunds agree with the preview.
 
+`quote_funded_migration` prepares the atomic wallet-funded variant. It
+reports the amounts that must already be in the wallet for the destination
+deposit and any rebalance. The deposit needs two existing wallet asset
+Cells covering its offered amounts. A rebalance uses its own wallet input
+and an independent pool predecessor. The generated transaction pays all
+withdrawal and swap proceeds to the holder, with any unspent deposit
+funding returned to the same Lock. The wallet's net token change and
+destination shares agree with the logical migration preview.
+The [private-node fixture](../ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration)
+executes both shapes through the existing pool and LP policies.
+
 Quotation is based on supplied state. Resolve the actual live predecessors and
 complete Script identities before construction, and bind the final signed
 transaction to the immutable user intent. The ordinary Type/Lock groups enforce

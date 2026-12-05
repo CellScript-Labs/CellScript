@@ -8,7 +8,7 @@ mod quote;
 mod settlement_batch;
 
 use ckb_types::{packed::OutPoint, prelude::*};
-use liquidity_migration::{quote_migration, MigrationError, PoolSnapshot, Rebalance, Request};
+use liquidity_migration::{quote_funded_migration, quote_migration, MigrationError, PoolSnapshot, Rebalance, Request};
 use quote::PoolState;
 use settlement_batch::{Action, BatchError, Holding, Market};
 
@@ -104,4 +104,41 @@ fn migration_limits_and_snapshot_conflicts_are_explicit() {
     let (_, mut different) = pools();
     different.market.assets[0] = [18; 32];
     assert_eq!(quote_migration(&source, &different, request()), Err(MigrationError::DifferentCurrencies));
+}
+
+#[test]
+fn atomic_migration_requires_the_full_deposit_maxima_in_existing_cells() {
+    let (source, target) = pools();
+    let funded = quote_funded_migration(&source, &target, None, request(), [2000, 1000]).unwrap();
+    assert_eq!(funded.prefunding, [2000, 1000]);
+    assert_eq!(funded.plan, quote_migration(&source, &target, request()).unwrap());
+    assert_eq!(funded.rebalance_predecessor, None);
+    assert_eq!(
+        quote_funded_migration(&source, &target, None, request(), [2000, 999]),
+        Err(MigrationError::InsufficientPrefunding { currency: A, required: 1000, supplied: 999 })
+    );
+}
+
+#[test]
+fn funded_rebalance_uses_a_third_predecessor_and_counts_its_input_once() {
+    let (source, target) = pools();
+    let market = PoolSnapshot {
+        predecessor: OutPoint::new([12; 32].pack(), 0),
+        market: Market { pool: [13; 32], lp_asset: [14; 32], ..source.market },
+    };
+    let request = Request { rebalance: Some(Rebalance { currency_in: A, amount_in: 200, minimum_output: 300 }), ..request() };
+    let funded = quote_funded_migration(&source, &target, Some(&market), request, [2399, 1000]).unwrap();
+    assert_eq!(funded.rebalance_predecessor, Some(market.predecessor.clone()));
+    assert_eq!(funded.prefunding, [2399, 1000]);
+    assert_eq!(funded.plan.new_shares, 899);
+    assert_eq!(funded.plan.returned, [1, 200]);
+    assert_eq!(funded.plan.candidates.steps[1].after.reserve_a, 100_200);
+    assert_eq!(funded.plan.candidates.steps[1].after.reserve_b, 199_601);
+    assert_eq!(funded.plan.candidates.steps[2].before, target.market.state);
+    assert_eq!(
+        quote_funded_migration(&source, &target, Some(&market), request, [2399, 999]),
+        Err(MigrationError::InsufficientPrefunding { currency: A, required: 1000, supplied: 999 })
+    );
+    assert_eq!(quote_funded_migration(&source, &target, Some(&target), request, [2399, 1000]), Err(MigrationError::RepeatedPool));
+    assert_eq!(quote_funded_migration(&source, &target, None, request, [2399, 1000]), Err(MigrationError::MissingRebalanceMarket));
 }

@@ -1,7 +1,7 @@
 //! Execute a migration quote using the existing signed withdrawal, swap and deposit paths.
 
 use super::*;
-use liquidity_migration::{quote_migration, PoolSnapshot, Rebalance, Request};
+use liquidity_migration::{quote_funded_migration, quote_migration, MigrationError, PoolSnapshot, Rebalance, Request};
 use settlement_batch::{Action, Holding, Market};
 
 fn snapshot(ledger: &Ledger, pool: &Pool) -> PoolSnapshot {
@@ -64,6 +64,10 @@ fn migration_quote_matches_existing_signed_withdraw_swap_and_deposit_groups() {
         rebalance: Some(Rebalance { currency_in: before[1].market.assets[1], amount_in: 2000, minimum_output: 900 }),
     };
     let estimate = quote_migration(&before[0], &before[1], request).unwrap();
+    assert_eq!(
+        quote_funded_migration(&before[0], &before[1], Some(&before[1]), request, [10_000, 30_000]),
+        Err(MigrationError::RepeatedPool)
+    );
     assert_eq!(estimate.predecessors, [source.points[0].clone(), target.points[0].clone()]);
     let steps = &estimate.candidates.steps;
 

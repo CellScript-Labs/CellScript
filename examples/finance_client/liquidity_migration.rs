@@ -34,6 +34,9 @@ pub enum MigrationError {
     DifferentCurrencies,
     RebalanceCurrency,
     InsufficientProceeds,
+    MissingRebalanceMarket,
+    UnexpectedRebalanceMarket,
+    InsufficientPrefunding { currency: ScriptHash, required: u128, supplied: u128 },
     Arithmetic,
     Withdraw(QuoteError),
     Rebalance(QuoteError),
@@ -50,6 +53,57 @@ pub struct MigrationPlan {
 }
 
 pub fn quote_migration(source: &PoolSnapshot, target: &PoolSnapshot, request: Request) -> Result<MigrationPlan, MigrationError> {
+    quote_plan(source, target, None, request)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FundedMigration {
+    pub plan: MigrationPlan,
+    pub rebalance_predecessor: Option<OutPoint>,
+    /// Gross token amounts needed in existing wallet Cells, in destination currency order.
+    pub prefunding: [u128; 2],
+}
+
+/// Compose existing pool entries in one transaction with distinct predecessors.
+/// Every deposit maximum and any rebalance input must already exist in wallet
+/// Cells. The returned withdrawals and swap proceeds settle to the same wallet.
+pub fn quote_funded_migration(
+    source: &PoolSnapshot,
+    target: &PoolSnapshot,
+    rebalance: Option<&PoolSnapshot>,
+    request: Request,
+    available: [u128; 2],
+) -> Result<FundedMigration, MigrationError> {
+    match (request.rebalance, rebalance) {
+        (Some(_), None) => return Err(MigrationError::MissingRebalanceMarket),
+        (None, Some(_)) => return Err(MigrationError::UnexpectedRebalanceMarket),
+        _ => {}
+    }
+    let plan = quote_plan(source, target, rebalance, request)?;
+    let offered = match plan.candidates.steps.last().map(|step| step.operation.action) {
+        Some(Action::Deposit { offered, .. }) => offered,
+        _ => return Err(MigrationError::Arithmetic),
+    };
+    let mut prefunding = offered;
+    if let Some(swap) = request.rebalance {
+        let input =
+            target.market.assets.iter().position(|asset| *asset == swap.currency_in).ok_or(MigrationError::RebalanceCurrency)?;
+        prefunding[input] = prefunding[input].checked_add(swap.amount_in).ok_or(MigrationError::Arithmetic)?;
+    }
+    for (index, (&required, supplied)) in prefunding.iter().zip(available).enumerate() {
+        if required > supplied {
+            return Err(MigrationError::InsufficientPrefunding { currency: target.market.assets[index], required, supplied });
+        }
+    }
+    Ok(FundedMigration { plan, rebalance_predecessor: rebalance.map(|snapshot| snapshot.predecessor.clone()), prefunding })
+}
+
+fn quote_plan(
+    source: &PoolSnapshot,
+    target: &PoolSnapshot,
+    rebalance: Option<&PoolSnapshot>,
+    request: Request,
+) -> Result<MigrationPlan, MigrationError> {
     let from = source.market;
     let to = target.market;
     if from.pool == to.pool || source.predecessor == target.predecessor {
@@ -59,6 +113,19 @@ pub fn quote_migration(source: &PoolSnapshot, target: &PoolSnapshot, request: Re
     let shared = if reversed { [from.assets[1], from.assets[0]] } else { from.assets };
     if shared != to.assets || shared[0] == shared[1] {
         return Err(MigrationError::DifferentCurrencies);
+    }
+    let mut markets = vec![from, to];
+    if let Some(snapshot) = rebalance {
+        if [from.pool, to.pool].contains(&snapshot.market.pool)
+            || snapshot.predecessor == source.predecessor
+            || snapshot.predecessor == target.predecessor
+        {
+            return Err(MigrationError::RepeatedPool);
+        }
+        if snapshot.market.assets != shared && snapshot.market.assets != [shared[1], shared[0]] {
+            return Err(MigrationError::DifferentCurrencies);
+        }
+        markets.push(snapshot.market);
     }
     let [minimum_a, minimum_b] = request.minimum_withdrawal;
     let removed = quote::withdraw(from.state, request.shares_to_burn, minimum_a, minimum_b).map_err(MigrationError::Withdraw)?;
@@ -71,19 +138,20 @@ pub fn quote_migration(source: &PoolSnapshot, target: &PoolSnapshot, request: Re
         if balance.amount_in > offered[input] {
             return Err(MigrationError::InsufficientProceeds);
         }
-        let direction = if input == 0 { Direction::AForB } else { Direction::BForA };
-        let swapped =
-            quote::swap_exact_in(to.state, direction, balance.amount_in, balance.minimum_output).map_err(MigrationError::Rebalance)?;
+        let venue = rebalance.map_or(to, |snapshot| snapshot.market);
+        let direction = if venue.assets[0] == balance.currency_in { Direction::AForB } else { Direction::BForA };
+        let swapped = quote::swap_exact_in(venue.state, direction, balance.amount_in, balance.minimum_output)
+            .map_err(MigrationError::Rebalance)?;
         offered[input] -= swapped.amount_in;
         offered[1 - input] = offered[1 - input].checked_add(swapped.amount_out).ok_or(MigrationError::Arithmetic)?;
         plan.push(operation(
-            to.pool,
+            venue.pool,
             Action::SwapExactInput { direction, amount: balance.amount_in, minimum_output: balance.minimum_output },
         ));
     }
     plan.push(operation(to.pool, Action::Deposit { offered, minimum_shares: request.minimum_new_shares }));
     let funded = [Holding { owner: request.owner, asset: from.lp_asset, amount: request.shares_to_burn }];
-    let candidates = settlement_batch::quote_batch(&[from, to], &funded, &plan).map_err(MigrationError::Batch)?;
+    let candidates = settlement_batch::quote_batch(&markets, &funded, &plan).map_err(MigrationError::Batch)?;
     let mut returned = [0; 2];
     let mut new_shares = 0;
     for holding in candidates.holdings() {
