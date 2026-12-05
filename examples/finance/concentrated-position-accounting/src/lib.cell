@@ -70,6 +70,13 @@ private struct Growth has fixed, serializable {
     value: u128,
 }
 
+private fn checkpoint_difference(left: u128, right: u128) -> u128 {
+    if (left >= right) {
+        return left - right;
+    }
+    return (MAX_U128 - right) + left + 1;
+}
+
 private fn inside_growth(change: RangeLiquidityChange, global: u128, lower: u128, upper: u128) -> Growth {
     if ((lower > global) || (upper > global)) {
         return new Growth {
@@ -87,27 +94,26 @@ private fn inside_growth(change: RangeLiquidityChange, global: u128, lower: u128
     } else {
         upper
     };
-    if (above > (global - below)) {
-        return new Growth {
-            accepted: false,
-            value: 0
-        };
-    }
+    // The two boundaries may have been initialized at different global
+    // growth values. Encode the signed inside value modulo 2^128.
     return new Growth {
         accepted: true,
-        value: global - below - above
+        value: checkpoint_difference(global - below, above)
     };
 }
 
-private fn fees_match(liquidity: u128, inside: u128, checkpoint: u128, owed: u128, fraction: u64, paid: u128,
-next_owed: u128, next_fraction: u64) -> bool {
+private fn fees_match(liquidity: u128, global: u128, inside: u128, checkpoint: u128, owed: u128, fraction: u64,
+paid: u128, next_owed: u128, next_fraction: u64) -> bool {
     if (liquidity == 0) {
         return (paid <= owed) && (next_owed == (owed - paid)) && (next_fraction == fraction);
     }
-    if (inside < checkpoint) {
+    // With both boundaries live, inside growth is continuous across a
+    // crossing and grows by at most the increase in the checked global
+    // counter. Subtract the two encodings in the same modular domain.
+    let growth = checkpoint_difference(inside, checkpoint);
+    if (growth > global) {
         return false;
     }
-    let growth = inside - checkpoint;
     // The liquidity bound keeps both products below u128. Preserve the
     // fractional part so multiple settlements equal one accumulated product.
     let low = (growth % Q64) * liquidity + (fraction as u128);
@@ -166,9 +172,9 @@ after: PositionBalance, lower_before: Tick, upper_before: Tick, lower_after: Tic
     return and {
         after.checkpoint_a == after_checkpoint_a,
         after.checkpoint_b == after_checkpoint_b,
-        fees_match(before.liquidity, inside_a, before.checkpoint_a, before.owed_a, before.fraction_a,
+        fees_match(before.liquidity, change.global_a, inside_a, before.checkpoint_a, before.owed_a, before.fraction_a,
         amounts.collect_a, after.owed_a, after.fraction_a),
-        fees_match(before.liquidity, inside_b, before.checkpoint_b, before.owed_b, before.fraction_b,
+        fees_match(before.liquidity, change.global_b, inside_b, before.checkpoint_b, before.owed_b, before.fraction_b,
         amounts.collect_b, after.owed_b, after.fraction_b),
     };
 }
@@ -196,6 +202,11 @@ intermediate_root: Hash, next_root: Hash, before: PositionBalance, after: Positi
 
 private fn funding_equations(change: RangeLiquidityChange, amounts: PositionSettlement, before: PositionBalance,
 after: PositionBalance, lower_before: Tick, lower_after: Tick, upper_before: Tick, upper_after: Tick) -> bool {
+    return check_principal_funding(change, amounts) && position_equations(change, amounts, before, after,
+    lower_before, upper_before, lower_after, upper_after);
+}
+
+public fn check_principal_funding(change: RangeLiquidityChange, amounts: PositionSettlement) -> bool {
     if (!price_at_current_tick(change.current, amounts.price)) {
         return false;
     }
@@ -208,7 +219,6 @@ after: PositionBalance, lower_before: Tick, lower_after: Tick, upper_before: Tic
         principal.accepted,
         principal.a == amounts.principal_a,
         principal.b == amounts.principal_b,
-        position_equations(change, amounts, before, after, lower_before, upper_before, lower_after, upper_after),
     };
 }
 

@@ -3,6 +3,7 @@ module finance_concentrated_position;
 use finance_concentrated_position_accounting::{
     PositionBalance,
     PositionSettlement,
+    check_principal_funding,
     check_witnessed_funding_amounts,
     check_witnessed_realised_amounts
 };
@@ -75,6 +76,16 @@ public fn position_origin(pool: Hash, owner: Hash, lower: u64, upper: u64, previ
         previous_tx: previous_tx,
         previous_index: previous_index,
     });
+}
+
+public fn compact_opening(root: Hash, principal_a: u128, principal_b: u128, growth_a: u128, growth_b: u128) -> bool {
+    return and {
+        root == Hash::zero(),
+        principal_a == 0,
+        principal_b == 0,
+        growth_a == 0,
+        growth_b == 0,
+    };
 }
 
 public action verify(witness pool_in: u64, witness pool_out: u64) {
@@ -163,7 +174,8 @@ private fn valid_position_update(pool_in: u64, pool_out: u64) -> bool {
         fraction_b: successor.fraction_b,
     };
     if (amount != 0) {
-        return valid_position_funding(pool_in, pool_out, position.owner, change, before_fees, after_fees);
+        return valid_position_funding(pool_in, pool_out, position.owner, change, before_fees, after_fees,
+        false);
     }
     if ((prior.position_fees_a < next.position_fees_a) || (prior.position_fees_b < next.position_fees_b)) {
         return false;
@@ -181,7 +193,7 @@ private fn valid_position_update(pool_in: u64, pool_out: u64) -> bool {
 }
 
 private fn valid_position_funding(pool_in: u64, pool_out: u64, owner: Hash, change: RangeLiquidityChange,
-before_fees: PositionBalance, after_fees: PositionBalance) -> bool {
+before_fees: PositionBalance, after_fees: PositionBalance, compact: bool) -> bool {
     let prior = ckb::input::<PoolState>(pool_in).data;
     let next = ckb::output::<PoolState>(pool_out).data;
     let mut principal_a = 0 as u128;
@@ -206,6 +218,9 @@ before_fees: PositionBalance, after_fees: PositionBalance) -> bool {
         collect_a: 0,
         collect_b: 0,
     };
+    if (compact) {
+        return check_principal_funding(change, amounts);
+    }
     return check_witnessed_funding_amounts(pool_in, change, before_fees, after_fees, amounts) && (change.increase || (owner_payout(pool_out + 4,
     prior.asset_a, owner, principal_a) && owner_payout(pool_out + 5, prior.asset_b, owner, principal_b)));
 }
@@ -216,15 +231,11 @@ private fn valid_mint(pool_in: u64, pool_out: u64) -> bool {
     let prior_pool = ckb::input::<PoolState>(pool_in).data;
     let successor_pool = ckb::output::<PoolState>(pool_out).data;
     if or {
-        prior_pool.tick_root != Hash::zero(),
-        prior_pool.active_liquidity != 0,
-        successor_pool.tick_root == Hash::zero(),
+        prior_pool.tick_root == successor_pool.tick_root,
         state.lower >= state.upper,
         state.upper > 8192,
         state.liquidity == 0,
         state.liquidity > 1000000000000,
-        state.checkpoint_a != 0,
-        state.checkpoint_b != 0,
         state.owed_a != 0,
         state.owed_b != 0,
         state.fraction_a != 0,
@@ -236,5 +247,40 @@ private fn valid_mint(pool_in: u64, pool_out: u64) -> bool {
     let identity = position_origin(state.pool, state.owner, state.lower, state.upper, ckb::input_out_point_tx_hash(prior),
     ckb::input_out_point_index(prior));
     ckb::require_cell_type_args32(source::output(pool_out + 3), identity.0);
-    return true;
+    let compact = compact_opening(prior_pool.tick_root, prior_pool.principal_a, prior_pool.principal_b,
+    prior_pool.fee_growth_a, prior_pool.fee_growth_b);
+    if (compact && ((state.checkpoint_a != 0) || (state.checkpoint_b != 0))) {
+        return false;
+    }
+    let change = new RangeLiquidityChange {
+        lower: state.lower,
+        upper: state.upper,
+        current: prior_pool.tick_index,
+        spacing: prior_pool.tick_spacing,
+        amount: state.liquidity,
+        increase: true,
+        active_before: prior_pool.active_liquidity,
+        active_after: successor_pool.active_liquidity,
+        global_a: prior_pool.fee_growth_a,
+        global_b: prior_pool.fee_growth_b,
+    };
+    let before = new PositionBalance {
+        liquidity: 0,
+        checkpoint_a: 0,
+        checkpoint_b: 0,
+        owed_a: 0,
+        owed_b: 0,
+        fraction_a: 0,
+        fraction_b: 0,
+    };
+    let after = new PositionBalance {
+        liquidity: state.liquidity,
+        checkpoint_a: state.checkpoint_a,
+        checkpoint_b: state.checkpoint_b,
+        owed_a: 0,
+        owed_b: 0,
+        fraction_a: 0,
+        fraction_b: 0,
+    };
+    return valid_position_funding(pool_in, pool_out, state.owner, change, before, after, compact);
 }

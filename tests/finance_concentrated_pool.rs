@@ -16,6 +16,8 @@ mod concentrated_tick_index;
 #[path = "support/finance_ledger.rs"]
 #[allow(dead_code)]
 mod ledger;
+#[path = "support/finance_concentrated_multiple_positions.rs"]
+mod multiple_positions;
 #[path = "../examples/finance_client/concentrated_pool.rs"]
 mod pool_client;
 
@@ -43,7 +45,7 @@ const MAX_FEE_WITNESS_BYTES: usize = 1280;
 const MAX_FUNDING_TX_BYTES: usize = 4608;
 const MAX_FUNDING_WITNESS_BYTES: usize = 1536;
 const MAX_POOL_ELF: usize = 128 * 1024;
-const MAX_POSITION_ELF: usize = 92 * 1024;
+const MAX_POSITION_ELF: usize = 96 * 1024;
 
 struct Programs {
     _snapshot: tempfile::TempDir,
@@ -214,7 +216,7 @@ fn position_witnesses(programs: &Programs, proof: &[u8]) -> Vec<packed::Bytes> {
     let pool_witness = packed::WitnessArgs::from_slice(&seed.raw_data())
         .unwrap()
         .as_builder()
-        .output_type(Some(Bytes::copy_from_slice(proof)).pack())
+        .output_type((!proof.is_empty()).then(|| Bytes::copy_from_slice(proof)).pack())
         .build();
     vec![
         pool_witness.as_bytes().pack(),
@@ -399,7 +401,7 @@ fn first_position_and_active_donations_follow_the_signed_pool_lineage() {
     let index =
         TickIndex::reconstruct(pool, state.root, [(boundaries[0], change.lower.after), (boundaries[1], change.upper.after)]).unwrap();
     let fee_proof = index.position_fee_proof(range);
-    let accrued = FeeAccount::default().accrue(liquidity, state.growth).unwrap();
+    let accrued = FeeAccount::default().accrue(liquidity, state.growth, state.growth).unwrap();
     let (payment, collected) = accrued.quote_collection();
     assert_eq!(payment, [60, 37]);
     let mut position_input = opened[3].clone();
@@ -482,7 +484,7 @@ fn first_position_and_active_donations_follow_the_signed_pool_lineage() {
         let accruing_ticks = if position.liquidity == 0 { next_ticks } else { ticks };
         let inside =
             range.inside_growth(state.tick, state.growth, accruing_ticks[0].growth_outside, accruing_ticks[1].growth_outside).unwrap();
-        account = account.accrue(position.liquidity, inside).unwrap();
+        account = account.accrue(position.liquidity, inside, state.growth).unwrap();
         let funding = quote_principal(boundaries.map(|tick| price_at_tick(tick).unwrap()), state.price, delta, direction)
             .unwrap()
             .map(u128::from);
@@ -574,6 +576,7 @@ fn first_position_and_active_donations_follow_the_signed_pool_lineage() {
 fn independent_pool_origins_and_reserves_execute_under_shared_code() {
     let programs = Programs::compile();
     println!("range pool ELF bytes: {}", programs.pool.code().len());
+    println!("position ELF bytes: {}", programs.position.code().len());
     let mut ledger = Ledger::new(&programs.all(), &[0x41, 0x42, 0x43, 0x44, 0x65, 0x66]);
     let mut profiles = Vec::new();
     for (owner, issuer, fee, spacing) in [(0x65, 0x41, 30, 60), (0x66, 0x43, 9, 10)] {

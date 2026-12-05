@@ -346,9 +346,12 @@ The fixture then increases the position from 7,000 to 9,000 units,
 decreases it to 6,000, withdraws all its liquidity and reopens the same
 position at 4,000. The SDK authenticates each two-boundary update and
 checks every resulting pool, reserve and position Cell after inclusion.
+It then funds a second owner, opens a separate position at the same range
+after an initial donation and settles both owners' independent fees after
+another donation.
 The four initial pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The pool
-pool and position ELF ceilings are 128 and 92 KiB. Fee settlement uses
+pool and position ELF ceilings are 128 and 96 KiB. Fee settlement uses
 transaction and witness ceilings of 4,352 and 1,280 bytes. Liquidity
 changes use 4,608 and 1,536 bytes. The pool package defines the admitted
 lifecycle. [Pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)

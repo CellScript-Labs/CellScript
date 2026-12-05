@@ -1,6 +1,6 @@
 # Concentrated pool identity and reserve custody
 
-This package implements permissionless creation, first-position funding, liquidity changes, reserve donations and position fee settlement for
+This package implements permissionless creation, funding for multiple positions, liquidity changes, reserve donations and position fee settlement for
 the fixed-fee profile in [FIN-11](https://github.com/CellScript-Labs/CellScript/issues/61).
 Every pool shares one exact Type Script ELF. The transaction that creates the
 pool supplies its initial identity. Each continuing transaction spends that
@@ -80,8 +80,8 @@ global output `state_output + 4` for A and `state_output + 5` for B.
 Settlement preserves principal, liquidity, price, tick, root, global fee growth,
 other liabilities and all three custody Cell capacities.
 
-Liquidity changes to an existing position use a 1,188-byte payload in the same
-witness field. It contains the lower update, the upper update and the
+Later openings and liquidity changes to an existing position use a 1,188-byte
+payload in the same witness field. It contains the lower update, the upper update and the
 32-byte intermediate root. Each update contains the 65-byte predecessor
 tick, the 65-byte successor tick and fourteen 32-byte siblings. The lower
 path opens the predecessor root. The upper path opens the intermediate root
@@ -122,8 +122,8 @@ owner input groups with the CKB secp Lock and checks all participating groups.
 | Next active donation with one asset | 1,992,277 | 2,670 | 193 |
 
 The archived donation-only fixture pool ELF was 60,696 bytes. The
-funding-capable pool ELF is 130,056 bytes under a 128 KiB fixture ceiling.
-The position ELF is 93,792 bytes under its 92 KiB ceiling.
+pool ELF with multiple positions is 120,864 bytes under a 128 KiB fixture
+ceiling. The position ELF is 97,960 bytes under its 96 KiB ceiling.
 Occupied state capacity is 64,200,000,000 shannons. The test bounds a
 transaction at 5,000,000 cycles. The original paths retain the 4,096-byte
 transaction and 512-byte witness ceilings. Fee settlement uses 4,352 and
@@ -144,7 +144,8 @@ its reserves while keeping the position live.
 
 The fixture writes source, ELF, CellDep and signed transaction identities
 to `target/finance-protocol-evidence/concentrated-pool/` and
-`target/finance-protocol-evidence/concentrated-position-funding/`. The
+`target/finance-protocol-evidence/concentrated-position-funding/` and
+`target/finance-protocol-evidence/concentrated-multiple-positions/`. The
 [archive replay procedure](../../../docs/CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
 verifies the bytes in a fresh CKB-VM context. The missing CellDep case
 checks the script loader separately.

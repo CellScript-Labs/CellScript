@@ -89,7 +89,7 @@ fn position_case(
         (Case { entry: "fund", ..sdk_range_case(label, index, change, [lower_after, upper_after]) }, principal)
     };
     if before.liquidity != 0 {
-        after.fees = before.fees.accrue(before.liquidity, growth_inside(lower_before, upper_before)).unwrap();
+        after.fees = before.fees.accrue(before.liquidity, growth_inside(lower_before, upper_before), change.growth).unwrap();
     }
     for (owed, paid) in after.fees.owed.iter_mut().zip(paid) {
         *owed = owed.checked_sub(paid).unwrap();
@@ -169,7 +169,7 @@ fn position_cases() -> Vec<Case> {
     let (closed, closed_account) =
         position_case("withdraw all liquidity and retain accrued fees", &opened, close, account, [0; 2], price);
     let realise = RangeChange { amount: 0, increase: false, ..running };
-    let complete_payment = account.fees.accrue(account.liquidity, running.growth).unwrap().owed;
+    let complete_payment = account.fees.accrue(account.liquidity, running.growth, running.growth).unwrap().owed;
     let (both_fee_assets, collected_account) =
         position_case("realise both fees without changing the tick root", &opened, realise, account, complete_payment, price);
     let zero_active = RangeChange { active: 0, ..realise };
@@ -189,6 +189,32 @@ fn position_cases() -> Vec<Case> {
         price_at_upper,
     );
     assert_eq!(outside_account.fees.owed, complete_payment);
+    let adjacent = RangeChange { bounds: [3976, lower], amount: 1379, ..running };
+    let (mint_adjacent, adjacent_account) =
+        position_case("initialize a range with a negative inside checkpoint", &opened, adjacent, initial, [0; 2], price);
+    assert_eq!(adjacent_account.fees.checkpoint, running.growth.map(u128::wrapping_neg));
+    let adjacent_ticks = adjacent.bounds.map(|index| adjacent.after_tick(opened.at(index), index));
+    let before_cross = opened.changed(3976, adjacent_ticks[0]);
+    let after_cross =
+        before_cross.changed(lower, Tick { growth_a: running.growth[0], growth_b: running.growth[1], ..adjacent_ticks[1] });
+    let after_donation = RangeChange {
+        amount: 0,
+        current: lower - 1,
+        active: adjacent.amount,
+        growth: running.growth.map(|growth| growth * 3),
+        increase: false,
+        ..adjacent
+    };
+    let (cross_zero, crossed_account) = position_case(
+        "realise fees after inside growth passes through zero",
+        &after_cross,
+        after_donation,
+        adjacent_account,
+        [0; 2],
+        concentrated_swaps::price_at_tick(after_donation.current as u64).unwrap(),
+    );
+    assert_eq!(crossed_account.fees.checkpoint, running.growth);
+    assert_eq!(crossed_account.fees.owed, running.growth.map(|growth| growth * 2 * adjacent.amount / Q64));
     let above_tick = RangeChange { current: upper - 1, ..change };
     let (boundary_price, _) =
         position_case("exact boundary price with preceding active tick", &empty, above_tick, initial, [0; 2], price_at_upper);
@@ -202,6 +228,8 @@ fn position_cases() -> Vec<Case> {
         closed_collect,
         after_repeat.clone(),
         outside,
+        mint_adjacent,
+        cross_zero,
         boundary_price,
         increase_cells.clone(),
         removal_cells,
@@ -278,6 +306,6 @@ fn position_transitions_bind_principal_and_fees_to_the_authenticated_ticks() {
     execute_cases(
         dir.path(),
         &position_cases(),
-        &[("fund", 72 * 1024, 1792), ("realise", 40 * 1024, 1536), ("fund_cells", 88 * 1024, 1536)],
+        &[("fund", 72 * 1024, 1792), ("realise", 40 * 1024, 1536), ("fund_cells", 90 * 1024, 1536)],
     );
 }

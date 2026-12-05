@@ -52,7 +52,7 @@ impl TickRange {
             }
             let below = if current < self.lower { total - lower } else { lower };
             let above = if current < self.upper { upper } else { total - upper };
-            total.checked_sub(below)?.checked_sub(above)
+            Some((total - below).wrapping_sub(above))
         };
         Some([inside(0)?, inside(1)?])
     }
@@ -93,8 +93,8 @@ pub struct FeeAccount {
 }
 
 impl FeeAccount {
-    /// Estimate accrual at the old liquidity before a position size changes.
-    pub fn accrue(self, liquidity: u64, inside: [u128; 2]) -> Option<Self> {
+    /// Estimate accrual at the old liquidity using the committed global growth bounds.
+    pub fn accrue(self, liquidity: u64, inside: [u128; 2], global: [u128; 2]) -> Option<Self> {
         if liquidity > MAX_AMOUNT {
             return None;
         }
@@ -103,7 +103,10 @@ impl FeeAccount {
         }
         let accrue_asset = |asset: usize| {
             let observed: u128 = inside[asset];
-            let growth = observed.checked_sub(self.checkpoint[asset])?;
+            let growth = observed.wrapping_sub(self.checkpoint[asset]);
+            if growth > global[asset] {
+                return None;
+            }
             let liquidity = u128::from(liquidity);
             // Keep the low 64 bits for subsequent quotes. Splitting Q64
             // growth avoids needing a 192-bit intermediate.

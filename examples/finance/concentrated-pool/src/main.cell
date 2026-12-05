@@ -8,14 +8,12 @@ use finance_concentrated_deployment::{
     position_code_hash
 };
 
-use finance_concentrated_math::{
-    sqrt_price_at_tick,
-    range_amounts
-};
+use finance_concentrated_math::sqrt_price_at_tick;
 
 use finance_concentrated_position::{
     PoolState,
     PositionState,
+    compact_opening,
     position_origin
 };
 
@@ -201,8 +199,8 @@ pool: Hash, controller: Hash,) -> bool {
         if (!valid_position_update(state_input, state_output, prior_view, next_view, pool)) {
             return false;
         }
-    } else if ((prior.tick_root == Hash::zero()) && (next.tick_root != Hash::zero())) {
-        if (!valid_first_position(state_input, state_output, prior_view, next_view, pool)) {
+    } else if ((prior.tick_root != next.tick_root) && minted_position(state_output + 3)) {
+        if (!valid_position_mint(state_input, state_output, prior_view, next_view, pool)) {
             return false;
         }
     } else if (prior.active_liquidity == 0) {
@@ -229,8 +227,16 @@ private fn existing_position(index: u64) -> bool {
     if (index >= ckb::cell_count(source::input(0))) {
         return false;
     }
-    let input = source::input(index);
-    return ckb::cell_has_type(input) && (ckb::cell_type_hash_type(input) == 4) && (ckb::cell_type_code_hash(input) == position_code_hash());
+    let view = source::input(index);
+    return ckb::cell_has_type(view) && (ckb::cell_type_hash_type(view) == 4) && (ckb::cell_type_code_hash(view) == position_code_hash());
+}
+
+private fn minted_position(index: u64) -> bool {
+    if (index >= ckb::cell_count(source::output(0))) {
+        return false;
+    }
+    let view = source::output(index);
+    return ckb::cell_has_type(view) && (ckb::cell_type_hash_type(view) == 4) && (ckb::cell_type_code_hash(view) == position_code_hash());
 }
 
 private fn valid_position_update(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
@@ -295,7 +301,7 @@ next_view: OutputView<PoolState>, pool: Hash) -> bool {
     };
 }
 
-private fn valid_first_position(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
+private fn valid_position_mint(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
 next_view: OutputView<PoolState>, pool: Hash) -> bool {
     let before = source::input(state_input);
     let after = source::output(state_output);
@@ -303,11 +309,7 @@ next_view: OutputView<PoolState>, pool: Hash) -> bool {
     let next = next_view.data;
     if or {
         state_input + 3 >= ckb::cell_count(source::input(0)),
-        state_output + 3 >= ckb::cell_count(source::output(0)),
-        prior.principal_a != 0,
-        prior.principal_b != 0,
-        prior.fee_growth_a != 0,
-        prior.fee_growth_b != 0,
+        ckb::cell_data_size(source::output(state_output + 3)) != 176,
         ckb::cell_data_blake2b_span(before, 0, 224) != ckb::cell_data_blake2b_span(after, 0, 224),
         ckb::cell_data_blake2b_span(before, 304, 192) != ckb::cell_data_blake2b_span(after, 304, 192),
     }
@@ -316,7 +318,6 @@ next_view: OutputView<PoolState>, pool: Hash) -> bool {
     }
     let index = state_output + 3;
     let output = source::output(index);
-    ckb::require_cell_type_script_hash_type(output, position_code_hash(), 4);
     let position = ckb::output::<PositionState>(index).data;
     if (position.pool != pool) {
         return false;
@@ -338,13 +339,10 @@ next_view: OutputView<PoolState>, pool: Hash) -> bool {
         global_a: prior.fee_growth_a,
         global_b: prior.fee_growth_b,
     };
-    if (!check_first_range_root(pool, range, next.tick_root)) {
-        return false;
+    if (compact_opening(prior.tick_root, prior.principal_a, prior.principal_b, prior.fee_growth_a, prior.fee_growth_b)) {
+        return check_first_range_root(pool, range, next.tick_root);
     }
-    let lower = sqrt_price_at_tick(position.lower);
-    let upper = sqrt_price_at_tick(position.upper);
-    let funding = range_amounts(lower.value, upper.value, prior.sqrt_price, position.liquidity, true);
-    return lower.accepted && upper.accepted && funding.accepted && (funding.a == next.principal_a) && (funding.b == next.principal_b);
+    return check_witnessed_range_funding(state_input, pool, range, prior.tick_root, next.tick_root);
 }
 
 private fn donation_growth(active: u128, before: u128, after: u128, previous_growth: u128, next_growth: u128) -> bool {

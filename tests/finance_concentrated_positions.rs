@@ -20,6 +20,7 @@ struct Accrual {
     liquidity: u64,
     account: FeeAccount,
     inside: [u128; 2],
+    global: [u128; 2],
 }
 
 impl Accrual {
@@ -28,6 +29,7 @@ impl Accrual {
             "liquidity": self.liquidity.to_string(),
             "checkpoint": self.account.checkpoint.map(|x| x.to_string()),
             "inside": self.inside.map(|x| x.to_string()),
+            "global": self.global.map(|x| x.to_string()),
             "owed": self.account.owed.map(|x| x.to_string()),
             "fraction": self.account.fraction.map(|x| x.to_string()),
         })
@@ -37,13 +39,25 @@ impl Accrual {
 #[test]
 fn position_accrual_agrees_with_full_bigint_products() {
     let mut inputs = vec![
-        Accrual { liquidity: MAX_AMOUNT, account: FeeAccount::default(), inside: [u128::MAX; 2] },
-        Accrual { liquidity: MAX_AMOUNT, account: FeeAccount { owed: [u128::MAX; 2], ..FeeAccount::default() }, inside: [Q64; 2] },
-        Accrual { liquidity: 1, account: FeeAccount { checkpoint: [1, 0], ..FeeAccount::default() }, inside: [0; 2] },
+        Accrual { liquidity: MAX_AMOUNT, account: FeeAccount::default(), inside: [u128::MAX; 2], global: [u128::MAX; 2] },
+        Accrual {
+            liquidity: MAX_AMOUNT,
+            account: FeeAccount { owed: [u128::MAX; 2], ..FeeAccount::default() },
+            inside: [Q64; 2],
+            global: [Q64; 2],
+        },
+        Accrual { liquidity: 1, account: FeeAccount { checkpoint: [1, 0], ..FeeAccount::default() }, inside: [0; 2], global: [1, 0] },
         Accrual {
             liquidity: 0,
             account: FeeAccount { checkpoint: [2 * Q64; 2], owed: [2, 3], fraction: [1, u64::MAX] },
             inside: [0, 1],
+            global: [2 * Q64; 2],
+        },
+        Accrual {
+            liquidity: 21,
+            account: FeeAccount { checkpoint: [Q64.wrapping_neg(); 2], ..FeeAccount::default() },
+            inside: [Q64; 2],
+            global: [3 * Q64; 2],
         },
     ];
     let mut state = 167_u64;
@@ -56,7 +70,7 @@ fn position_accrual_agrees_with_full_bigint_products() {
         let checkpoint = [u128::from(next()), u128::from(next())];
         let inside = checkpoint.map(|start| start + ((u128::from(next()) << 60) | u128::from(next())));
         let account = FeeAccount { checkpoint, owed: [u128::from(next()), u128::from(next())], fraction: [next(), next()] };
-        inputs.push(Accrual { liquidity, account, inside });
+        inputs.push(Accrual { liquidity, account, inside, global: inside });
     }
     let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/finance_position_fee_model.mjs");
     let mut node = Command::new("node").arg(model).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
@@ -72,7 +86,7 @@ fn position_accrual_agrees_with_full_bigint_products() {
             owed: estimate.owed.map(|value| value.parse().unwrap()),
             fraction: estimate.fraction.map(|value| value.parse().unwrap()),
         });
-        assert_eq!(input.account.accrue(input.liquidity, input.inside), expected, "vector {index}");
+        assert_eq!(input.account.accrue(input.liquidity, input.inside, input.global), expected, "vector {index}");
     }
 }
 
@@ -94,10 +108,10 @@ fn donation_quotes_distinguish_overlapping_and_disjoint_ranges() {
     let fixtures = [(overlap_a, 3000, [26, 13]), (overlap_b, 3000, [26, 13]), (disjoint, 2000, [0, 0]), (overlap_a, 1000, [8, 4])];
     for (range, liquidity, payout) in fixtures {
         let inside = range.inside_growth(4096, first.growth, [0; 2], [0; 2]).unwrap();
-        let account = FeeAccount::default().accrue(liquidity, inside).unwrap();
+        let account = FeeAccount::default().accrue(liquidity, inside, first.growth).unwrap();
         let (quoted, after_collection) = account.quote_collection();
         assert_eq!(quoted, payout);
-        assert_eq!(after_collection.accrue(liquidity, inside).unwrap().quote_collection(), ([0; 2], after_collection));
+        assert_eq!(after_collection.accrue(liquidity, inside, first.growth).unwrap().quote_collection(), ([0; 2], after_collection));
     }
 
     let boundary = growth_after_crossing(first.growth, [0; 2]).unwrap();
@@ -106,7 +120,7 @@ fn donation_quotes_distinguish_overlapping_and_disjoint_ranges() {
     let left_after = overlap_b.inside_growth(4276, second.growth, [0; 2], boundary).unwrap();
     assert_eq!(left_before, left_after);
     let right_inside = disjoint.inside_growth(4276, second.growth, boundary, [0; 2]).unwrap();
-    assert_eq!(FeeAccount::default().accrue(2000, right_inside).unwrap().owed, [9, 19]);
+    assert_eq!(FeeAccount::default().accrue(2000, right_inside, second.growth).unwrap().owed, [9, 19]);
     assert!(overlap_b.inside_growth(9000, [0; 2], [0; 2], [0; 2]).is_none());
     assert!(growth_after_crossing([7, 4], [0, 5]).is_none());
     assert!(quote_donation([u128::MAX, 0], 1, [1, 0]).is_none());

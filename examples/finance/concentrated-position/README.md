@@ -1,6 +1,6 @@
 # Concentrated liquidity position
 
-This Type Script validates the creation, funding changes and fee settlement of a position in the
+This Type Script validates independently owned positions, funding changes and fee settlement in the
 [concentrated pool](../concentrated-pool/README.md) for
 [FIN-14](https://github.com/CellScript-Labs/CellScript/issues/64).
 The pool accepts the position Type at its exact pinned deployment
@@ -14,7 +14,9 @@ new position and an actual additional transaction input share the owner
 Lock. The owner Lock's signature rule applies to that input.
 
 The Type arguments commit the CKB BLAKE2b-256 digest of this ordered
-preimage. Integer fields use little-endian encoding.
+preimage. Integer fields use little-endian encoding. Each opening spends
+a different pool OutPoint, which supplies the uniqueness component for
+positions with the same owner and range.
 
 | Field | Width in bytes |
 | --- | ---: |
@@ -24,11 +26,13 @@ preimage. Integer fields use little-endian encoding.
 | Spent pool OutPoint transaction hash | 32 |
 | Spent pool OutPoint index | 4 |
 
-The position Type authenticates an empty predecessor root, a nonempty
-successor root and the exact position output coordinate. The pool
-authenticates the position Type, derives both initialized leaves, demands
-the resulting successor root and checks the exact rounded principal in
-the two reserves. An idle donation cannot mint a position.
+The position Type binds both pool Cells, a changed tick root, the exact
+position output coordinate and the rounded principal change. The first
+opening into a pristine tree derives both initialized leaves in the pool
+verifier. Later openings supply the paired tick update against the actual
+predecessor and successor roots. The initial fee checkpoint is the current
+inside growth after the new boundaries are applied. The fee balance and
+fractional carry start at zero. An idle donation cannot mint a position.
 
 For settlement the transaction spends the position immediately after the pool
 and its two reserve inputs. The continuing position occupies the same relative
@@ -53,5 +57,8 @@ increases, decreases, withdraws all liquidity and reopens the same position. The
 [pinned node fixture](../../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 uses the generated entry codecs and SDK materialization for a combined
 realisation and collection, followed by the same four funding operations.
-Additional position creation, ownership transfer and disposal of the position
-Cell remain future transaction paths.
+Separate VM coverage opens identical, overlapping and disjoint positions
+and settles the independently modelled fees. The node fixture also opens a
+second position at the identical range with a different owner after an
+earlier donation. Ownership transfer and disposal of the position Cell
+remain future transaction paths.

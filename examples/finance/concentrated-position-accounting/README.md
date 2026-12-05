@@ -15,8 +15,14 @@ used to change its liquidity.
 | Reopen a zero-size position | Fund principal for the new liquidity | Read the new leaves' inside growth without applying earlier growth to the new liquidity |
 
 For each asset, inside growth subtracts the portions below and above the
-position from global growth. The checked subtraction rejects inconsistent
-outside values. The position uses Q64 growth, with an exact fractional
+position from global growth. The verifier bounds each outside value by the
+checked global counter. Boundaries initialized at different global values
+can yield a negative inside checkpoint, so the position stores the Q64
+checkpoint modulo `2^128`. While a funded position keeps both leaves live,
+crossing keeps inside growth continuous and accrual increases it by at most
+the increase in the global counter. The modular difference recovers this
+nonnegative increment and the verifier rejects a difference larger than
+the committed global growth. The position carries an exact fractional
 remainder per asset. Splitting the product by its high and low Q64 halves
 keeps the intermediate products within `u128` under the existing liquidity
 bound. Repeated realisation at the same checkpoint accrues zero new fees.
@@ -45,9 +51,9 @@ original witness.
 
 | Entry | VM cases | ELF bytes | Witness payload bytes | Max successful cycles |
 | --- | ---: | ---: | ---: | ---: |
-| Funding, authenticated ticks and position accounting | 10 | 67,264 | 1,709 | 549,486 |
-| Zero-delta fee realisation | 9 | 38,056 | 1,507 | 290,372 |
-| Funding with pool and position Cell data | 8 | 90,088 | 1,445 | 589,142 |
+| Funding, authenticated ticks and position accounting | 11 | 68,816 | 1,709 | 551,849 |
+| Zero-delta fee realisation | 10 | 39,488 | 1,507 | 292,789 |
+| Funding with pool and position Cell data | 8 | 91,640 | 1,445 | 591,505 |
 
 The independent artifact checker validates each ELF. The Cell-data run
 checks accounting fields in a synthetic CKB transaction. The signed

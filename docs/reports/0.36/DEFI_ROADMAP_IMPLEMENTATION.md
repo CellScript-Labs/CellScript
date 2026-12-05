@@ -31,10 +31,10 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 
 | Issue | Executable evidence and remaining work |
 | --- | --- |
-| [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | The [pool and client](../../../examples/finance/concentrated-pool/README.md) implement a canonical key, origin-bound permissionless genesis and reserve custody. Version 2 stores two global fee-growth counters. The pinned node fixture checks concurrent idle donations, reconstructs both pools from live blocks and commits the first active position and fee settlement. Multi-range liquidity and swaps remain open. |
+| [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | The [pool and client](../../../examples/finance/concentrated-pool/README.md) implement a canonical key, origin-bound permissionless genesis and reserve custody. Version 2 stores two global fee-growth counters. The pinned node fixture checks concurrent idle donations, reconstructs both pools from live blocks and commits independently owned active positions and fee settlements. Live swaps remain open. |
 | [#62](https://github.com/CellScript-Labs/CellScript/issues/62) | The [math package](../../../examples/finance/concentrated-math/README.md) implements an admitted tick and price domain, range funding and one-step swap calculations. The independent model, generated TypeScript witness codec and native verifier agree on 8,516 VM executions. Pool integration belongs to #61 and #63–#65. |
 | [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) supplies those proofs and both openings for fee settlement. The deployed pool verifies paired changes from the spent root through an intermediate root to its successor. Swap crossing and next-boundary verification in live swaps remain open. |
-| [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, owner, range and first funding OutPoint. The live pool supports first opening, active donation, fee realisation and fee payment. The pinned node also accepts increase, decrease, full withdrawal and reopening of the same position. Additional positions, ownership transfer and disposal of the position Cell remain open. |
+| [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, owner, range and first funding OutPoint. Signed VM transactions settle fees for identical, overlapping and disjoint positions. The pinned node accepts two separate owners at the same range, funding changes, full withdrawal and reopening. Ownership transfer, position Cell disposal and settlement after an actual swap crossing remain open. |
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. Complete swaps against live pool and reserve Cells still need an authorized transaction integration. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. General batch enforcement against live Cells and the concentrated-pool integration remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [client claim ledger](../../../examples/finance_client/claim_accounting.rs) models deposit, holder transfer, claim-funded principal and redemption for distinct custody, chain and asset scopes. An independent journal covers two assets and two holders. The live custody, claim Type and settlement integration remain open. |
@@ -258,6 +258,57 @@ Fresh CKB-VM replay reproduced all 31 signed cases in the funding archive.
 Negative cases include a substituted intermediate root, a changed upper
 path, a forged liquidity delta, a changed fractional carry, a redirected
 refund and reclassification between principal and fee inventory.
+
+### Independently owned concentrated positions
+
+Additional openings spend the live pool and both reserves. The pool
+authenticates the two updated boundary paths and the new active liquidity.
+The Position Type validates the signing owner's input, the origin-derived
+identity, the rounded principal and the inside checkpoint. The spent pool
+OutPoint distinguishes successive openings with the same owner and range.
+The first opening still uses its compact witness.
+
+The signed VM fixture uses two owners and four positions. Alice funded
+4,096 units in [4,036, 4,156) before the first donation of [64, 40].
+Bob then funded 1,024 units in that same range. Alice added 2,048 inactive
+units in [3,976, 4,036), sharing a boundary with the existing range.
+Bob added 3,072 overlapping units in [4,096, 4,216). The second donation
+of [80, 48] was divided among 8,192 active units. The independent expected
+payments were [104, 64] to the first position, [10, 6] to the identical
+range, [30, 18] to the overlapping range and [0, 0] to the inactive range.
+The three positive collections exhausted fee inventory and preserved
+the reserve principal and root.
+
+An inactive position opening against an older shared tick reproduced a
+negative inside checkpoint. The position stores signed inside values
+modulo `2^128` using its existing Q64 fields. Tick-outside values remain
+bounded by the checked global fee counter. With both boundaries live,
+crossing preserves the signed inside value and subsequent active growth
+can increase it by at most the increase in global growth. Modular
+subtraction therefore recovers the same increment in the retained
+checkpoint domain. Accrual rejects an increment above global growth.
+Independent BigInt vectors and a checked synthetic VM crossing exercised
+the transition from a negative checkpoint through zero.
+
+Full-transaction rejections cover backdated checkpoints, substituting the
+named owner, a payout to an inactive position and a second collection
+against remaining inventory belonging to the other positions. Fresh CKB-VM
+replay reproduced all 19 signed cases.
+
+The pinned node committed 24 cases. It opened the second owner at the
+same range after [125, 250] had already been donated, then donated
+[250, 500] with both owners active at equal liquidity. The original owner
+received [250, 500] and the second received [125, 250]. The second opening
+used 2,698,718 cycles, 4,358 transaction bytes and 1,429 witness bytes.
+The two collections used 2,415,729 and 2,415,498 cycles, each with 4,152
+transaction bytes and 1,267 witness bytes. The two remaining units of
+fee inventory were the earlier one-per-asset rounding residue.
+The node report SHA-256 is
+`11b5ab18f4004c9ef0ccf0f7223ee1570fb0de810ad0ae73c6e2dcd6d75ba66b`.
+
+The pool and Position ELFs are 120,864 and 97,960 bytes. Their lowering
+records are 3,611,240 and 2,182,008 bytes under the existing 4 MiB
+projection ceiling.
 
 ### Concentrated price history
 
@@ -514,6 +565,7 @@ bytes. The run's
 | Variable proof payloads | A direct witness enum carrying a 14-hash proof passes production verification with a 449-byte fixed slot, including its empty variant. A `BoundedList` probe could not use length or indexing outside its lifecycle use, and a nested record rejected an array of hashes as a fixed field. | Exercise bounded variable-count fixed records through a general read-only witness interface. Specify canonical short/empty encoding, field and index bounds, and generated codec parity. |
 | Witness hash paths | The bounded output witness validates the field extent, while exact 32-byte reads address the raw witness. This requires deriving the final field's payload offset from the full Molecule length. Local fixed-array writes also require constant indices. The streaming Merkle fold avoids writing an array. | Add exact 32-byte reads relative to the selected bounded witness field, with the field-relative byte range bound through code generation and the independent checker. Measure fixed-array materialisation separately if a future caller needs it. |
 | Checked module projection size | The combined range proof, position accounting and custody verifier hit the 4 MiB lowering-file limit while its ELF was 169,888 bytes. The actual pool and Position Types fit after dividing their existing transaction obligations. | Profile retained block and edge records and measure whether shared checked helpers can reduce evidence growth. Keep the same byte limit and independent verification when measuring a compact representation. |
+| Reusing transaction-view predicates | A public helper taking `InputView<PoolState>` reached V2419 during frozen interface projection. A helper accepting a raw `u64` source selector reached E1016 when it tried to query the Type. The authored position package keeps the index-to-source conversion in its owning helper and passes fixed values across the package interface. | Diagnose unsupported public view parameters before interface projection and identify the source-owning parameter boundary in the raw-selector diagnostic. Preserve current source and owner checks. |
 
 Each observation comes from a source or execution probe. It is independent of
 the unresolved protocol items above.

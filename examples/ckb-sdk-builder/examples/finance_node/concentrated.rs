@@ -22,6 +22,9 @@ use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*, H256};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
+#[path = "concentrated_multiple_positions.rs"]
+mod multiple_positions;
+
 pub struct Programs {
     asset: Program,
     reserve: Program,
@@ -43,7 +46,7 @@ impl Programs {
         let reserve = compile("reserve", false)?;
         let state_lock = compile("concentrated-state-lock", false)?;
         let position = compile("concentrated-position", true)?;
-        ensure!(position.code().len() <= 92 * 1024, "concentrated position exceeds its ELF budget");
+        ensure!(position.code().len() <= 96 * 1024, "concentrated position exceeds its ELF budget");
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
             ("asset_code_hash", ckb_hash::blake2b_256(asset.code())),
@@ -86,7 +89,7 @@ struct Pool {
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
-    let funding = [10, 2, 4, 2];
+    let funding = [14, 4, 4, 2];
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
         deploy_and_fund(node, &programs.all(), std::array::from_fn(|index| (keys[index], funding[index])))?;
@@ -167,7 +170,7 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "fee_growth_q64":growth.map(|value| value.to_string()),
             "tick_observation":observation}));
     }
-    let opening = open_and_donate(node, programs, &first_pool, &mut first, &first_outputs, &state_contract)?;
+    let opening = open_and_donate(node, programs, &first_pool, &mut first, &mut first_issuer, &first_outputs, &state_contract)?;
     Ok(json!({"pools":pools,"shared_pool_elf_bytes":programs.pool.code().len(),"index_tip_hash":prefixed(&tip.hash),
         "donation_inputs_disjoint":true,"both_donations_submitted_before_mining":true,
         "price_history":histories,"first_position":opening}))
@@ -189,6 +192,7 @@ fn open_and_donate(
     programs: &Programs,
     pool: &Pool,
     wallet: &mut Wallet,
+    peer: &mut Wallet,
     idle: &[packed::OutPoint],
     layout: &FixedCellContract,
 ) -> Result<Value> {
@@ -314,7 +318,7 @@ fn open_and_donate(
         .inside_growth(tick, donated.growth, change.lower.after.growth_outside, change.upper.after.growth_outside)
         .context("could not calculate authenticated inside growth")?;
     let (payout, fee_account) =
-        FeeAccount::default().accrue(liquidity, inside).context("could not accrue position fees")?.quote_collection();
+        FeeAccount::default().accrue(liquidity, inside, donated.growth).context("could not accrue position fees")?.quote_collection();
     let settled = PoolBalances {
         position_fees: [donated.position_fees[0] - payout[0], donated.position_fees[1] - payout[1]],
         revision: donated.revision + 1,
@@ -359,6 +363,7 @@ fn open_and_donate(
     ] {
         funding_results.push(live.fund(node, programs, pool, wallet, (direction, delta), label)?);
     }
+    let shared = multiple_positions::observe(node, programs, pool, &mut live, wallet, peer)?;
     Ok(json!({
         "position_type":prefixed(&script_hash(&position_type)),
         "position_out_point":prefixed(opened[3].as_slice()),
@@ -370,6 +375,7 @@ fn open_and_donate(
             "amounts":payout, "remaining_position_inventory":settled.position_fees, "fractional_q64":fee_account.fraction,
             "proof_bytes":proof.len()},
         "funding":funding_results,
+        "shared_range":shared,
     }))
 }
 
@@ -418,7 +424,8 @@ impl LivePosition {
         let inside = range
             .inside_growth(balances.tick, balances.growth, accruing_ticks[0].growth_outside, accruing_ticks[1].growth_outside)
             .context("invalid inside fee growth")?;
-        let account = self.account.accrue(self.position.liquidity, inside).context("invalid funding fee checkpoint")?;
+        let account =
+            self.account.accrue(self.position.liquidity, inside, balances.growth).context("invalid funding fee checkpoint")?;
         let principal = quote_principal(
             [range::price_at_tick(lower).context("lower price")?, range::price_at_tick(upper).context("upper price")?],
             balances.price,
