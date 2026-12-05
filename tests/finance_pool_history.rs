@@ -4,6 +4,8 @@ mod cell_index;
 #[path = "../examples/finance_client/pool_history.rs"]
 #[allow(dead_code)]
 mod pool_history;
+#[path = "../examples/finance_client/price_consumer.rs"]
+mod price_consumer;
 #[path = "../examples/finance_client/price_history.rs"]
 mod price_history;
 
@@ -16,6 +18,7 @@ use ckb_types::{
     prelude::*,
 };
 use pool_history::{PoolHistory, PoolHistoryError, PoolSource, TimedBlock, MAX_REPLAY_BLOCKS};
+use price_consumer::{check_a_for_b, ConsumerError, ConsumerPolicy, Execution};
 use price_history::HistoryError;
 
 struct Fixture {
@@ -29,6 +32,8 @@ impl Fixture {
         let pool_type = packed::Script::new_builder().code_hash([0x11; 32].pack()).hash_type(1u8).build();
         let mut configuration = [0x12; 208];
         configuration[..32].copy_from_slice(pool_type.calc_script_hash().as_slice());
+        configuration[32..64].fill(0x21);
+        configuration[64..96].fill(0x22);
         let state_lock = packed::Script::new_builder()
             .code_hash([0x13; 32].pack())
             .hash_type(4u8)
@@ -47,6 +52,55 @@ impl Fixture {
         source.creation_block = reference(&first);
         Self { source, configuration, first }
     }
+}
+
+#[test]
+fn wallet_price_consumer_binds_direction_and_applies_a_ceiling_to_the_output_floor() {
+    let f = Fixture::new();
+    let change = transition(&f.source, &f.configuration, Some(&f.source.creation), 1, 12, 33);
+    let predecessor = packed::OutPoint::new(change.hash(), 0);
+    let update = block(Some(&f.first), 12, vec![change]);
+    let tip = block(Some(&update), 20, vec![]);
+    let history = replay(&f.source, &[&f.first, &update, &tip], 3).unwrap();
+    let policy = ConsumerPolicy {
+        lookback_millis: 10,
+        max_window_age_millis: 2,
+        max_tip_lag_millis: 3,
+        max_sample_gap_millis: 8,
+        min_segments: 2,
+        min_mean_depth: 12,
+        max_discount_bps: 0,
+    };
+    let execution = Execution {
+        market: history.market(),
+        predecessor: &predecessor,
+        tip: reference(&tip),
+        now_millis: 22,
+        window_end_millis: 20,
+        input: 3,
+        quoted_output: 8,
+    };
+    let quote = check_a_for_b(&history, policy, execution).unwrap();
+    assert_eq!(quote.reference.price_b_per_a_q32, (13u64 << 32) / 5);
+    assert_eq!(quote.minimum_output, 8);
+    assert_eq!(quote.reference.assets, [[0x21; 32], [0x22; 32]]);
+    assert_eq!(
+        check_a_for_b(&history, policy, Execution { quoted_output: 7, ..execution }),
+        Err(ConsumerError::OutputBelowFloor { minimum: 8, quoted: 7 })
+    );
+    assert_eq!(
+        check_a_for_b(&history, policy, Execution { predecessor: &f.source.creation, ..execution }),
+        Err(ConsumerError::WrongPredecessor)
+    );
+    let mut wrong_pair = execution;
+    wrong_pair.market.assets.swap(0, 1);
+    assert_eq!(check_a_for_b(&history, policy, wrong_pair), Err(ConsumerError::WrongMarket));
+    assert_eq!(check_a_for_b(&history, policy, Execution { window_end_millis: 19, ..execution }), Err(ConsumerError::WindowExpired));
+    assert_eq!(check_a_for_b(&history, policy, Execution { input: u128::MAX, ..execution }), Err(ConsumerError::ArithmeticOverflow));
+    assert_eq!(
+        check_a_for_b(&history, ConsumerPolicy { min_segments: 3, ..policy }, execution),
+        Err(ConsumerError::InsufficientSegments { actual: 2 })
+    );
 }
 
 fn transition(

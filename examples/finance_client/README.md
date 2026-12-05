@@ -97,6 +97,16 @@ errors. This query uses the selected node's observations. An on-chain
 consumer would need its own committed history and freshness proof.
 [CKB RPC median time](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/rpc/src/module/chain.rs#L1415-L1448)
 
+The [A-for-B wallet consumer](price_consumer.rs) binds a price window to the
+chain, pool, ordered asset pair, selected block and latest state OutPoint.
+It checks window age against the wallet clock and checks tip lag against the
+node's median-time coverage. Cadence, contributing segment count and mean
+geometric reserve depth have independent thresholds. For a checked Q32
+price \(p\), input \(x\), and maximum discount \(d\) in basis points, the
+minimum output is \(\lceil x p (10000-d)/(2^{32}10000)\rceil\). The window
+and depth thresholds express a wallet policy. A sufficiently capitalized
+trader can still influence the sampled price.
+
 [`route_search.rs`](route_search.rs) searches simple currency paths across
 supplied snapshots of constant-product and concentrated pools. The search
 accepts up to 256 pools, four hops and a caller-specified exploration budget

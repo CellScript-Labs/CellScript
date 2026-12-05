@@ -331,7 +331,7 @@ pub(super) fn initialise_with_reserves(
     wallet.lp = Some(points[5].clone());
     Ok(pool)
 }
-fn apply_swap(pool: &mut Pool, wallet: &mut Wallet, points: Vec<packed::OutPoint>, next: quote::PoolState) {
+pub(super) fn apply_swap(pool: &mut Pool, wallet: &mut Wallet, points: Vec<packed::OutPoint>, next: quote::PoolState) {
     pool.points = points[..3].to_vec();
     wallet.a = points[3].clone();
     wallet.b = points[4].clone();
@@ -818,7 +818,7 @@ fn rpc_fault_and_reorg(
     wallet: &mut Wallet,
     observe_index: bool,
     history_source: Option<PoolSource>,
-) -> Result<()> {
+) -> Result<Option<(history_observation::Observation, history_observation::Observation)>> {
     let funding = wallet.funding()?;
     let (unsigned, next, _) = protocol::swap(programs, node, pool, wallet, funding, 100, quote::Direction::AForB)?;
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &unsigned)?;
@@ -920,10 +920,13 @@ fn rpc_fault_and_reorg(
     if let Some(observation) = index_observation {
         observation.finish(node, &second)?;
     }
-    if let Some((source, (first, rollback))) = history_source.zip(first_history.zip(rollback_history)) {
+    let histories = if let Some((source, (first, rollback))) = history_source.zip(first_history.zip(rollback_history)) {
         let later = history_observation::Observation::read(node, &source, &successor)?;
         first.save(node, &rollback, &later)?;
-    }
+        Some((first, later))
+    } else {
+        None
+    };
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&second)?)?;
     if first["tx_status"]["block_hash"] == second["tx_status"]["block_hash"] {
         bail!("inclusion did not change");
@@ -946,7 +949,7 @@ fn rpc_fault_and_reorg(
         "original_hash":hash_string,"original_signed_bytes":prefixed(signed.data().as_slice()),"reorgs_observed":observer.reorgs_observed(),
         "signatures_after_restart":0,"new_economic_retries":0,"identical_original_rebroadcasts":1,"observer_state":format!("{:?}",observer.state())}));
     apply_swap(pool, wallet, points, next);
-    Ok(())
+    Ok(histories)
 }
 
 pub fn run(
@@ -987,8 +990,11 @@ pub fn run(
     samples.push(clock.finish(node, programs, "same-order-fill-versus-cancel", 1)?);
     mark(node);
     let clock = Clock::start(node, programs, &pools[0].points)?;
-    rpc_fault_and_reorg(node, programs, &mut pools[0], first, observe_index, history_source)?;
+    let histories = rpc_fault_and_reorg(node, programs, &mut pools[0], first, observe_index, history_source)?;
     samples.push(clock.finish(node, programs, "rpc-forward-drop-and-actual-reorg", 1)?);
+    if let Some((original, current)) = histories {
+        history_observation::consume(node, programs, &mut pools[0], first, &original, &current)?;
+    }
     samples.extend(node.full_operation_samples.iter().cloned());
     let mut latencies =
         windows.iter().map(|window| window["window_ms"].as_f64().context("window missing")).collect::<Result<Vec<_>>>()?;

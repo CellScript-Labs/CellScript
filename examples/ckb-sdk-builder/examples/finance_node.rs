@@ -50,6 +50,8 @@ mod pool_discovery;
 mod pool_history;
 #[path = "finance_node/portfolio.rs"]
 mod portfolio;
+#[path = "../../finance_client/price_consumer.rs"]
+mod price_consumer;
 #[path = "../../finance_client/price_history.rs"]
 mod price_history;
 #[path = "finance_node/protocol.rs"]
@@ -341,6 +343,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
+        ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),
         ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),
         ("finance_client/native_capacity.rs", include_str!("../../finance_client/native_capacity.rs")),
         ("finance_client/liquidity_migration.rs", include_str!("../../finance_client/liquidity_migration.rs")),

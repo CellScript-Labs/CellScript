@@ -43,7 +43,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) models fixed and bounded fee quotes, LP and protocol splits, and extension charges and rebates separately. A BigInt search checks 2,160 rounding and amount cases. On-chain fee updates, extension results and fee collection remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
-| [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity from supplied samples. The independent model checks 820 irregular windows. The [node history adapter](../../../examples/finance_client/pool_history.rs) reconstructs actual constant-product prices and geometric reserve depth from committed Cell revisions and canonical block median time. It carries exact block and OutPoint provenance through rollback and reinclusion. On-chain history commitments, concentrated-pool observations and an external consumer remain open. |
+| [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity from supplied samples. The independent model checks 820 irregular windows. The [node history adapter](../../../examples/finance_client/pool_history.rs) reconstructs constant-product prices and geometric reserve depth from committed revisions through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds the window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. On-chain committed pages, concentrated-pool observations and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. Range-position authority, fee collection and mandatory notifications remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
@@ -80,6 +80,20 @@ through height 675. The replacement query returned `19687357459` through
 height 676. The queries use the observed median times for their own windows.
 The SHA-256 of `finance-pool-price-history.json` for this run was
 `ed8b5ef1e9748665a402fe8ddee0566d6606a6aa76f547d3b9562f62f7232a6f`.
+
+The operations fixture ran 40 cases with the wallet consumer on the pinned
+node. It obtained a Q32 price of `19671951484` over an 18,401 ms window ending
+at the replacement tip at height 676. It applied a 1,500 basis-point discount
+to the reference and rounded the minimum up to 390 output units for a 100-unit
+input. The swap delivered 437 at height 679 after rechecking the wallet clock
+and all six inputs. It used 3,003,900 cycles, 2,743 transaction bytes and 321
+witness bytes. The consumer rejected
+the orphaned block's snapshot, an aged window, a lagging tip, insufficient
+history, a sampling gap, insufficient reserve depth and a quote below the
+output floor. The pinned build's `finance-node-report.json` and
+`finance-pool-price-history.json` had SHA-256 values
+`c91c7084c0d09e45550e51b1155984aa9fc3f0310510ee5949da776baafbbeb1`
+and `b89428fa953e1219bd3359ca3296d2038dd7ddf03cb48cfa2e56209031cd7eb7`.
 
 The same-pair split fixture committed both amount modes on the pinned node.
 Each transaction executed eight compiled policy groups, two built-in Type ID

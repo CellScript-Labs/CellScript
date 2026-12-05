@@ -39,6 +39,7 @@ pub struct PoolSample {
 pub struct PoolPriceQuote {
     pub network: Hash,
     pub pool_type_hash: Hash,
+    pub assets: [Hash; 2],
     pub tip: BlockRef,
     pub start_millis: u64,
     pub end_millis: u64,
@@ -47,6 +48,22 @@ pub struct PoolPriceQuote {
     pub first: PoolSample,
     pub last: PoolSample,
     pub segments: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Market {
+    pub network: Hash,
+    pub pool_type_hash: Hash,
+    pub assets: [Hash; 2],
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct HistoryWindow {
+    pub start_millis: u64,
+    pub end_millis: u64,
+    pub now_millis: u64,
+    pub max_tip_lag_millis: u64,
+    pub max_sample_gap_millis: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -104,8 +121,7 @@ impl fmt::Display for NodeHistoryError {
 impl std::error::Error for NodeHistoryError {}
 
 pub struct PoolHistory {
-    network: Hash,
-    pool_type_hash: Hash,
+    market: Market,
     tip: BlockRef,
     covered_millis: u64,
     prices: PriceHistory,
@@ -125,8 +141,7 @@ impl PoolHistory {
         }
         let pool_type_hash = source.pool_type.calc_script_hash().unpack();
         let mut history = Self {
-            network: source.network,
-            pool_type_hash,
+            market: Market { network: source.network, pool_type_hash, assets: [[0; 32]; 2] },
             tip,
             covered_millis: 0,
             prices: PriceHistory::new(pool_type_hash, capacity).map_err(PoolHistoryError::from)?,
@@ -183,12 +198,16 @@ impl PoolHistory {
             let data = tx.outputs_data().get(index).ok_or(PoolHistoryError::InvalidState)?.raw_data();
             if output.lock() != source.state_lock
                 || data.len() != STATE_BYTES
-                || data[..32] != self.pool_type_hash
+                || data[..32] != self.market.pool_type_hash
                 || data[160..192] != source.network
                 || ckb_blake2b256(&data[..CONFIGURATION_END]).as_slice() != source.state_lock.args().raw_data().as_ref()
             {
                 return Err(PoolHistoryError::InvalidState);
             }
+            self.market.assets = [
+                data[32..64].try_into().expect("checked asset A hash width"),
+                data[64..96].try_into().expect("checked asset B hash width"),
+            ];
             let revision = u64::from_le_bytes(data[256..264].try_into().expect("checked state length"));
             if last.map_or(Some(0), |sample| sample.revision.checked_add(1)) != Some(revision) {
                 return Err(PoolHistoryError::Lineage);
@@ -220,6 +239,10 @@ impl PoolHistory {
         self.covered_millis
     }
 
+    pub fn market(&self) -> Market {
+        self.market
+    }
+
     pub fn samples(&self) -> &VecDeque<PoolSample> {
         &self.samples
     }
@@ -232,29 +255,37 @@ impl PoolHistory {
         now_millis: u64,
         max_age_millis: u64,
     ) -> Result<PoolPriceQuote, PoolHistoryError> {
+        self.quote_window(
+            tip,
+            HistoryWindow { start_millis, end_millis, now_millis, max_tip_lag_millis: max_age_millis, max_sample_gap_millis: None },
+        )
+    }
+
+    pub fn quote_window(&self, tip: BlockRef, window: HistoryWindow) -> Result<PoolPriceQuote, PoolHistoryError> {
         if tip != self.tip {
             return Err(PoolHistoryError::SnapshotChanged);
         }
         let quote = self.prices.quote(
-            start_millis,
-            end_millis,
+            window.start_millis,
+            window.end_millis,
             Coverage {
                 snapshot: tip.hash,
                 through: self.covered_millis,
-                now: now_millis,
-                max_age: max_age_millis,
-                max_sample_gap: None,
+                now: window.now_millis,
+                max_age: window.max_tip_lag_millis,
+                max_sample_gap: window.max_sample_gap_millis,
             },
         )?;
         let first_sequence = self.samples[0].revision;
         let first = self.samples[(quote.first.sequence - first_sequence) as usize].clone();
         let last = self.samples[(quote.last.sequence - first_sequence) as usize].clone();
         Ok(PoolPriceQuote {
-            network: self.network,
-            pool_type_hash: self.pool_type_hash,
+            network: self.market.network,
+            pool_type_hash: self.market.pool_type_hash,
+            assets: self.market.assets,
             tip,
-            start_millis,
-            end_millis,
+            start_millis: window.start_millis,
+            end_millis: window.end_millis,
             price_b_per_a_q32: quote.price_q32,
             mean_geometric_depth: quote.active_liquidity,
             first,

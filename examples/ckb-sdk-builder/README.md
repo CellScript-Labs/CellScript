@@ -259,6 +259,15 @@ observed reserves. `finance-pool-price-history.json` records the exact
 sample coordinates, window endpoints, fork observations and quotes.
 The reported time window excludes its end instant.
 
+The wallet consumer then prices an exact-input A-for-B swap on the replacement
+branch. It supplies a local wall-clock reading and checks the window's age,
+the node's time coverage, sample cadence, geometric reserve depth, exact pool
+and ordered assets. The value floor rounds up and becomes the minimum credit
+in the existing wallet intent. The fixture checks all inputs against the same
+tip before signing. `finance-node-report.json` records the committed swap and
+the rejected consumer cases. The selected node supplies historical observations,
+and the existing pool Scripts validate the transaction.
+
 #### Operations measurements
 
 `whole_operation_samples` start before quote/argument construction and canonical
