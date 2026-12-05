@@ -431,6 +431,31 @@ the same signed bytes. The report retains both timestamps and the exact
 historical header hash. See [CKB RFC 0017](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0017-tx-valid-since/0017-tx-valid-since.md)
 and the [pinned verifier](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/verification/src/transaction_verifier.rs).
 
+### LP ownership and portfolio observations
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane lp-portfolio \
+  --run-dir target/finance-node/lp-portfolio
+```
+
+Use a fresh run directory. The fixture creates a constant-product pool,
+transfers part of its LP supply to a second wallet, and exercises a private
+chain rollback before reincluding the identical signed transfer. It uses
+the existing LP Type and standard Lock signatures. The receiver increases
+liquidity, merges the received and minted LP Cells, then redeems part and
+finally all of its shares. The original holder retains its remaining
+shares. The report binds each observation to the selected block and exact
+holding OutPoints. The final observed portfolios match a clean node replay.
+Each lifecycle transaction is capped at 6,000,000 cycles, 6,144 serialized
+bytes and 768 witness bytes.
+
+The fixture covers observable constant-product LP ownership. Concentrated
+position management, native range-fee collection, delegation and mandatory
+on-chain notifications remain separate. The observation API holds no
+signing material or mutation capability.
+
 The [whole-operation freeze history](resource-limits-history/whole-operation-decision-v1.json)
 retains pilot identities, the earlier shared scope-label defect and the exact
 identity-only correction. All case metrics, availability bindings and numeric

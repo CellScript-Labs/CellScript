@@ -44,6 +44,8 @@ mod order;
 mod pool_client;
 #[path = "../../finance_client/pool_history.rs"]
 mod pool_history;
+#[path = "finance_node/portfolio.rs"]
+mod portfolio;
 #[path = "../../finance_client/price_history.rs"]
 mod price_history;
 #[path = "finance_node/protocol.rs"]
@@ -66,6 +68,9 @@ mod settlement;
 #[path = "../../finance_client/settlement_batch.rs"]
 #[allow(dead_code)]
 mod settlement_batch;
+#[path = "../../finance_client/share_portfolio.rs"]
+#[allow(dead_code)]
+mod share_portfolio;
 #[path = "finance_node/split_route.rs"]
 mod split_route;
 #[path = "finance_node/temporal.rs"]
@@ -106,6 +111,7 @@ struct Options {
     native_settlement: bool,
     migration: bool,
     temporal: bool,
+    lp_portfolio: bool,
     c4: bool,
     resource_limits: Option<PathBuf>,
     operations_limits: Option<PathBuf>,
@@ -139,6 +145,7 @@ impl Options {
             native_settlement: false,
             migration: false,
             temporal: false,
+            lp_portfolio: false,
             c4: false,
             resource_limits: None,
             operations_limits: None,
@@ -166,11 +173,12 @@ impl Options {
                     value.native_settlement = next == "native-settlement";
                     value.migration = next == "liquidity-migration";
                     value.temporal = next == "temporal";
+                    value.lp_portfolio = next == "lp-portfolio";
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "native-settlement" | "liquidity-migration" | "temporal" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, native-settlement, liquidity-migration or temporal"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "native-settlement" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, native-settlement, liquidity-migration, temporal or lp-portfolio"),
                     }
                 }
                 "--profile" => {
@@ -194,7 +202,8 @@ impl Options {
             || value.split_route
             || value.native_settlement
             || value.migration
-            || value.temporal)
+            || value.temporal
+            || value.lp_portfolio)
             && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000)
         {
             bail!("{} uses fixed fixture profiles", value.lane());
@@ -250,6 +259,8 @@ impl Options {
             "liquidity-migration"
         } else if self.temporal {
             "temporal"
+        } else if self.lp_portfolio {
+            "lp-portfolio"
         } else if self.split_route {
             "split-route"
         } else if self.operations {
@@ -311,6 +322,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/route.rs", include_str!("finance_node/route.rs")),
         ("finance_node/split_route.rs", include_str!("finance_node/split_route.rs")),
         ("finance_node/temporal.rs", include_str!("finance_node/temporal.rs")),
+        ("finance_node/portfolio.rs", include_str!("finance_node/portfolio.rs")),
         ("finance_node/settlement.rs", include_str!("finance_node/settlement.rs")),
         ("finance_node/allocation.rs", include_str!("finance_node/allocation.rs")),
         ("finance_node/resource_limits.rs", include_str!("finance_node/resource_limits.rs")),
@@ -326,6 +338,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/liquidity_migration.rs", include_str!("../../finance_client/liquidity_migration.rs")),
         ("finance_client/settlement_batch.rs", include_str!("../../finance_client/settlement_batch.rs")),
         ("finance_client/time_observation.rs", include_str!("../../finance_client/time_observation.rs")),
+        ("finance_client/share_portfolio.rs", include_str!("../../finance_client/share_portfolio.rs")),
         ("finance_client/route_search.rs", include_str!("../../finance_client/route_search.rs")),
         ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
@@ -667,6 +680,10 @@ fn execute(options: &Options) -> Result<()> {
         let (mut wallet, mut secondary) = protocol::bootstrap(&programs, &mut node)?;
         eprintln!("[finance-node] issuing two genuinely enforcing assets");
         let assets = protocol::issue_assets(&programs, &mut node, &mut wallet, &mut secondary)?;
+        if options.lp_portfolio {
+            eprintln!("[finance-node] exercising LP ownership and portfolio observations");
+            return portfolio::run(&mut node, &programs, &mut wallet, &mut secondary, assets);
+        }
         if options.migration {
             eprintln!("[finance-node] executing funded atomic liquidity migrations");
             return migration::run(&mut node, &programs, &mut wallet, &mut secondary, assets);

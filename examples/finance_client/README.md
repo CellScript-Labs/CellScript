@@ -147,6 +147,20 @@ the exact bytes of its signed VM transactions. The
 live synchronization, rollback and reinclusion for one constant-product
 pool. Persistent indexing of the full protocol state remains open.
 
+[`share_portfolio.rs`](share_portfolio.rs) reads ordinary constant-product
+LP Cells for an exact pool and owner Lock. A subscription compares complete
+wallet snapshots at selected node tips. A holding carries its exact
+OutPoint, creation block and amount. When the same signed output is
+reconfirmed in a different block, the next observed change removes the
+old creation coordinates and adds the new ones. If the previous tip is
+no longer retained, the subscription reports that it cannot establish
+continuity. Updates are off-chain and best-effort between polls. An
+application stops observing by dropping its subscription state.
+
+The [private-node lifecycle fixture](../ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations)
+tracks two wallet Locks and reconciles circulating shares plus the
+permanently locked minimum to the actual pool supply.
+
 [`time_observation.rs`](time_observation.rs) decodes the original transaction
 input `since` field as a lower bound or a relative delay. It checks that
 supplied Header bytes hash to the `HeaderDep` at the requested transaction

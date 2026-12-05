@@ -147,7 +147,7 @@ impl CellIndex {
         let mut wanted = target;
         let mut branch = Vec::new();
         let ancestor = loop {
-            if self.knows(wanted) {
+            if self.retains(wanted) {
                 break Some(wanted);
             }
             if wanted.height == 0 && wanted.hash != self.genesis {
@@ -181,7 +181,7 @@ impl CellIndex {
     }
 
     pub fn rollback_to(&mut self, ancestor: BlockRef) -> Result<(), IndexError> {
-        if !self.knows(ancestor) {
+        if !self.retains(ancestor) {
             return Err(IndexError::UnknownAncestor);
         }
         while self.journal.back().is_some_and(|entry| entry.block != ancestor) {
@@ -191,7 +191,8 @@ impl CellIndex {
         Ok(())
     }
 
-    fn knows(&self, block: BlockRef) -> bool {
+    /// Test whether this branch still retains the supplied block coordinate.
+    pub fn retains(&self, block: BlockRef) -> bool {
         self.floor == Some(block) || self.journal.iter().any(|entry| entry.block == block)
     }
 
