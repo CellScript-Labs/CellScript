@@ -1,0 +1,1666 @@
+{
+  "generic_scalar": {
+    "programs": {
+      "explicit": {
+        "cellscript": {
+          "text_bytes": 1128,
+          "entry": 66440,
+          "entry_symbol_bytes": 68
+        },
+        "rust": {
+          "text_bytes": 936,
+          "entry": 66440,
+          "entry_symbol_bytes": 20
+        }
+      },
+      "abstract": {
+        "cellscript": {
+          "text_bytes": 1128,
+          "entry": 66440,
+          "entry_symbol_bytes": 68
+        },
+        "rust": {
+          "text_bytes": 936,
+          "entry": 66440,
+          "entry_symbol_bytes": 20
+        }
+      }
+    },
+    "inputs": {
+      "zero": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 3081,
+          "kernel_cycles": 29,
+          "kernel_stack_bytes": 1200
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3011,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 3116
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 3081,
+          "kernel_cycles": 29,
+          "kernel_stack_bytes": 1200
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3011,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 3116
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "ones": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 3081,
+          "kernel_cycles": 29,
+          "kernel_stack_bytes": 1200
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3011,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 3116
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 3081,
+          "kernel_cycles": 29,
+          "kernel_stack_bytes": 1200
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3011,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 3116
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "wrong": {
+        "cellscript_explicit": {
+          "exit": 5,
+          "cycles": 3059,
+          "kernel_cycles": 22,
+          "kernel_stack_bytes": 1200
+        },
+        "rust_explicit": {
+          "exit": 5,
+          "cycles": 3011,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 5,
+          "cycles": 3093
+        },
+        "cellscript_abstract": {
+          "exit": 5,
+          "cycles": 3059,
+          "kernel_cycles": 22,
+          "kernel_stack_bytes": 1200
+        },
+        "rust_abstract": {
+          "exit": 5,
+          "cycles": 3011,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 5,
+          "cycles": 3093
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      }
+    },
+    "malformed_witnesses": {
+      "short": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 2875,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 2827,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 2909
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 2875,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 2827,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 2909
+        }
+      },
+      "overlong": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 2979,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 2931,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 3013
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 2979,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 2931,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 3013
+        }
+      }
+    }
+  },
+  "fixed_record": {
+    "programs": {
+      "explicit": {
+        "cellscript": {
+          "text_bytes": 1240,
+          "entry": 66536,
+          "entry_symbol_bytes": 84
+        },
+        "rust": {
+          "text_bytes": 1036,
+          "entry": 66536,
+          "entry_symbol_bytes": 24
+        }
+      },
+      "abstract": {
+        "cellscript": {
+          "text_bytes": 1240,
+          "entry": 66536,
+          "entry_symbol_bytes": 84
+        },
+        "rust": {
+          "text_bytes": 1036,
+          "entry": 66536,
+          "entry_symbol_bytes": 24
+        }
+      }
+    },
+    "inputs": {
+      "different": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 3286,
+          "kernel_cycles": 36,
+          "kernel_stack_bytes": 1216
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3207,
+          "kernel_cycles": 8,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 3321
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 3286,
+          "kernel_cycles": 36,
+          "kernel_stack_bytes": 1216
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3207,
+          "kernel_cycles": 8,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 3321
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "same": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 3286,
+          "kernel_cycles": 36,
+          "kernel_stack_bytes": 1216
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3207,
+          "kernel_cycles": 8,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 3321
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 3286,
+          "kernel_cycles": 36,
+          "kernel_stack_bytes": 1216
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3207,
+          "kernel_cycles": 8,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 3321
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "wrong": {
+        "cellscript_explicit": {
+          "exit": 5,
+          "cycles": 3264,
+          "kernel_cycles": 29,
+          "kernel_stack_bytes": 1216
+        },
+        "rust_explicit": {
+          "exit": 5,
+          "cycles": 3207,
+          "kernel_cycles": 8,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 5,
+          "cycles": 3298
+        },
+        "cellscript_abstract": {
+          "exit": 5,
+          "cycles": 3264,
+          "kernel_cycles": 29,
+          "kernel_stack_bytes": 1216
+        },
+        "rust_abstract": {
+          "exit": 5,
+          "cycles": 3207,
+          "kernel_cycles": 8,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 5,
+          "cycles": 3298
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      }
+    },
+    "malformed_witnesses": {
+      "short": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 3033,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 2982,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 3067
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 3033,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 2982,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 3067
+        }
+      },
+      "overlong": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 3137,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 3086,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 3171
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 3137,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 3086,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 3171
+        }
+      }
+    }
+  },
+  "nested_enum": {
+    "programs": {
+      "explicit": {
+        "cellscript": {
+          "text_bytes": 2124,
+          "entry": 66320,
+          "entry_symbol_bytes": 1184
+        },
+        "rust": {
+          "text_bytes": 1900,
+          "entry": 66320,
+          "entry_symbol_bytes": 1104
+        }
+      },
+      "abstract": {
+        "cellscript": {
+          "text_bytes": 2076,
+          "entry": 66320,
+          "entry_symbol_bytes": 1136
+        },
+        "rust": {
+          "text_bytes": 1972,
+          "entry": 66320,
+          "entry_symbol_bytes": 1176
+        }
+      }
+    },
+    "inputs": {
+      "first": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 4409,
+          "kernel_cycles": 351,
+          "kernel_stack_bytes": 1456
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 4451,
+          "kernel_cycles": 449,
+          "kernel_stack_bytes": 224
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 4443
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 4397,
+          "kernel_cycles": 351,
+          "kernel_stack_bytes": 1408
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 4502,
+          "kernel_cycles": 482,
+          "kernel_stack_bytes": 224
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 4431
+        },
+        "cellscript_overhead_cycles": -12,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 51,
+        "rust_kernel_overhead_cycles": 33
+      },
+      "nested": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 4441,
+          "kernel_cycles": 383,
+          "kernel_stack_bytes": 1456
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 4456,
+          "kernel_cycles": 454,
+          "kernel_stack_bytes": 224
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 4475
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 4407,
+          "kernel_cycles": 361,
+          "kernel_stack_bytes": 1408
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 4499,
+          "kernel_cycles": 479,
+          "kernel_stack_bytes": 224
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 4441
+        },
+        "cellscript_overhead_cycles": -34,
+        "cellscript_kernel_overhead_cycles": -22,
+        "rust_overhead_cycles": 43,
+        "rust_kernel_overhead_cycles": 25
+      },
+      "skip": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 4393,
+          "kernel_cycles": 335,
+          "kernel_stack_bytes": 1456
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 4451,
+          "kernel_cycles": 449,
+          "kernel_stack_bytes": 224
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 4427
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 4359,
+          "kernel_cycles": 313,
+          "kernel_stack_bytes": 1408
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 4490,
+          "kernel_cycles": 470,
+          "kernel_stack_bytes": 224
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 4393
+        },
+        "cellscript_overhead_cycles": -34,
+        "cellscript_kernel_overhead_cycles": -22,
+        "rust_overhead_cycles": 39,
+        "rust_kernel_overhead_cycles": 21
+      },
+      "overflow_first": {
+        "cellscript_explicit": {
+          "exit": 49,
+          "cycles": 4144,
+          "kernel_cycles": 102,
+          "kernel_stack_bytes": 1456
+        },
+        "rust_explicit": {
+          "exit": 49,
+          "cycles": 4353,
+          "kernel_cycles": 351,
+          "kernel_stack_bytes": 224
+        },
+        "native_explicit": {
+          "exit": 49,
+          "cycles": 4177
+        },
+        "cellscript_abstract": {
+          "exit": 49,
+          "cycles": 4132,
+          "kernel_cycles": 102,
+          "kernel_stack_bytes": 1408
+        },
+        "rust_abstract": {
+          "exit": 49,
+          "cycles": 4374,
+          "kernel_cycles": 354,
+          "kernel_stack_bytes": 224
+        },
+        "native_abstract": {
+          "exit": 49,
+          "cycles": 4165
+        },
+        "cellscript_overhead_cycles": -12,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 21,
+        "rust_kernel_overhead_cycles": 3
+      },
+      "overflow_else": {
+        "cellscript_explicit": {
+          "exit": 49,
+          "cycles": 4181,
+          "kernel_cycles": 139,
+          "kernel_stack_bytes": 1456
+        },
+        "rust_explicit": {
+          "exit": 49,
+          "cycles": 4355,
+          "kernel_cycles": 353,
+          "kernel_stack_bytes": 224
+        },
+        "native_explicit": {
+          "exit": 49,
+          "cycles": 4214
+        },
+        "cellscript_abstract": {
+          "exit": 49,
+          "cycles": 4158,
+          "kernel_cycles": 128,
+          "kernel_stack_bytes": 1408
+        },
+        "rust_abstract": {
+          "exit": 49,
+          "cycles": 4382,
+          "kernel_cycles": 362,
+          "kernel_stack_bytes": 224
+        },
+        "native_abstract": {
+          "exit": 49,
+          "cycles": 4191
+        },
+        "cellscript_overhead_cycles": -23,
+        "cellscript_kernel_overhead_cycles": -11,
+        "rust_overhead_cycles": 27,
+        "rust_kernel_overhead_cycles": 9
+      },
+      "wrong": {
+        "cellscript_explicit": {
+          "exit": 5,
+          "cycles": 4312,
+          "kernel_cycles": 270,
+          "kernel_stack_bytes": 1456
+        },
+        "rust_explicit": {
+          "exit": 5,
+          "cycles": 4455,
+          "kernel_cycles": 453,
+          "kernel_stack_bytes": 224
+        },
+        "native_explicit": {
+          "exit": 5,
+          "cycles": 4345
+        },
+        "cellscript_abstract": {
+          "exit": 5,
+          "cycles": 4278,
+          "kernel_cycles": 248,
+          "kernel_stack_bytes": 1408
+        },
+        "rust_abstract": {
+          "exit": 5,
+          "cycles": 4498,
+          "kernel_cycles": 478,
+          "kernel_stack_bytes": 224
+        },
+        "native_abstract": {
+          "exit": 5,
+          "cycles": 4311
+        },
+        "cellscript_overhead_cycles": -34,
+        "cellscript_kernel_overhead_cycles": -22,
+        "rust_overhead_cycles": 43,
+        "rust_kernel_overhead_cycles": 25
+      }
+    },
+    "malformed_witnesses": {
+      "short": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 3937,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 3881,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 3970
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 3925,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 3899,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 3958
+        }
+      },
+      "overlong": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 4040,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 3984,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 4073
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 4028,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 4002,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 4061
+        }
+      }
+    }
+  },
+  "borrow_then_mutate": {
+    "programs": {
+      "explicit": {
+        "cellscript": {
+          "text_bytes": 5508,
+          "entry": 66536,
+          "entry_symbol_bytes": 4352
+        },
+        "rust": {
+          "text_bytes": 1032,
+          "entry": 66536,
+          "entry_symbol_bytes": 20
+        }
+      },
+      "abstract": {
+        "cellscript": {
+          "text_bytes": 5516,
+          "entry": 66536,
+          "entry_symbol_bytes": 4360
+        },
+        "rust": {
+          "text_bytes": 1032,
+          "entry": 66536,
+          "entry_symbol_bytes": 20
+        }
+      }
+    },
+    "inputs": {
+      "mutation": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 7116,
+          "kernel_cycles": 2799,
+          "kernel_stack_bytes": 2016
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3205,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 7150
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 7122,
+          "kernel_cycles": 2803,
+          "kernel_stack_bytes": 2032
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3205,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 7156
+        },
+        "cellscript_overhead_cycles": 6,
+        "cellscript_kernel_overhead_cycles": 4,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "self": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 7116,
+          "kernel_cycles": 2799,
+          "kernel_stack_bytes": 2016
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3205,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 7150
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 7122,
+          "kernel_cycles": 2803,
+          "kernel_stack_bytes": 2032
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3205,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 7156
+        },
+        "cellscript_overhead_cycles": 6,
+        "cellscript_kernel_overhead_cycles": 4,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "wrong": {
+        "cellscript_explicit": {
+          "exit": 5,
+          "cycles": 7084,
+          "kernel_cycles": 2782,
+          "kernel_stack_bytes": 2016
+        },
+        "rust_explicit": {
+          "exit": 5,
+          "cycles": 3205,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 5,
+          "cycles": 7117
+        },
+        "cellscript_abstract": {
+          "exit": 5,
+          "cycles": 7090,
+          "kernel_cycles": 2786,
+          "kernel_stack_bytes": 2032
+        },
+        "rust_abstract": {
+          "exit": 5,
+          "cycles": 3205,
+          "kernel_cycles": 7,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 5,
+          "cycles": 7123
+        },
+        "cellscript_overhead_cycles": 6,
+        "cellscript_kernel_overhead_cycles": 4,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      }
+    },
+    "malformed_witnesses": {
+      "short": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 4100,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 2981,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 4133
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 4102,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 2981,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 4135
+        }
+      },
+      "overlong": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 4204,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 3085,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 4237
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 4206,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 3085,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 4239
+        }
+      }
+    }
+  },
+  "scoped_collection": {
+    "programs": {
+      "explicit": {
+        "cellscript": {
+          "text_bytes": 4980,
+          "entry": 66680,
+          "entry_symbol_bytes": 3680
+        },
+        "rust": {
+          "text_bytes": 1236,
+          "entry": 66680,
+          "entry_symbol_bytes": 80
+        }
+      },
+      "abstract": {
+        "cellscript": {
+          "text_bytes": 4980,
+          "entry": 66680,
+          "entry_symbol_bytes": 3680
+        },
+        "rust": {
+          "text_bytes": 1228,
+          "entry": 66680,
+          "entry_symbol_bytes": 72
+        }
+      }
+    },
+    "inputs": {
+      "left": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 6458,
+          "kernel_cycles": 2018,
+          "kernel_stack_bytes": 2096
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3562,
+          "kernel_cycles": 58,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 6492
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 6454,
+          "kernel_cycles": 2014,
+          "kernel_stack_bytes": 2240
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3557,
+          "kernel_cycles": 55,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 6488
+        },
+        "cellscript_overhead_cycles": -4,
+        "cellscript_kernel_overhead_cycles": -4,
+        "rust_overhead_cycles": -5,
+        "rust_kernel_overhead_cycles": -3
+      },
+      "right": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 6413,
+          "kernel_cycles": 1973,
+          "kernel_stack_bytes": 2096
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3527,
+          "kernel_cycles": 23,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 6447
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 6409,
+          "kernel_cycles": 1969,
+          "kernel_stack_bytes": 2240
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3522,
+          "kernel_cycles": 20,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 6443
+        },
+        "cellscript_overhead_cycles": -4,
+        "cellscript_kernel_overhead_cycles": -4,
+        "rust_overhead_cycles": -5,
+        "rust_kernel_overhead_cycles": -3
+      },
+      "keep": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 6447,
+          "kernel_cycles": 2007,
+          "kernel_stack_bytes": 2096
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3562,
+          "kernel_cycles": 58,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 6481
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 6447,
+          "kernel_cycles": 2007,
+          "kernel_stack_bytes": 2240
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3557,
+          "kernel_cycles": 55,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 6481
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": -5,
+        "rust_kernel_overhead_cycles": -3
+      },
+      "bypass": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 4511,
+          "kernel_cycles": 71,
+          "kernel_stack_bytes": 2064
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 3514,
+          "kernel_cycles": 10,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 4545
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 4515,
+          "kernel_cycles": 75,
+          "kernel_stack_bytes": 2208
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 3512,
+          "kernel_cycles": 10,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 4549
+        },
+        "cellscript_overhead_cycles": 4,
+        "cellscript_kernel_overhead_cycles": 4,
+        "rust_overhead_cycles": -2,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "division_before_bounds": {
+        "cellscript_explicit": {
+          "exit": 20,
+          "cycles": 4485,
+          "kernel_cycles": 60,
+          "kernel_stack_bytes": 2064
+        },
+        "rust_explicit": {
+          "exit": 20,
+          "cycles": 3517,
+          "kernel_cycles": 13,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 20,
+          "cycles": 4518
+        },
+        "cellscript_abstract": {
+          "exit": 20,
+          "cycles": 4485,
+          "kernel_cycles": 60,
+          "kernel_stack_bytes": 2208
+        },
+        "rust_abstract": {
+          "exit": 20,
+          "cycles": 3515,
+          "kernel_cycles": 13,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 20,
+          "cycles": 4518
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": -2,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "empty_left": {
+        "cellscript_explicit": {
+          "exit": 21,
+          "cycles": 4592,
+          "kernel_cycles": 167,
+          "kernel_stack_bytes": 2064
+        },
+        "rust_explicit": {
+          "exit": 21,
+          "cycles": 3552,
+          "kernel_cycles": 48,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 21,
+          "cycles": 4625
+        },
+        "cellscript_abstract": {
+          "exit": 21,
+          "cycles": 4592,
+          "kernel_cycles": 167,
+          "kernel_stack_bytes": 2208
+        },
+        "rust_abstract": {
+          "exit": 21,
+          "cycles": 3550,
+          "kernel_cycles": 48,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 21,
+          "cycles": 4625
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": -2,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "empty_right": {
+        "cellscript_explicit": {
+          "exit": 21,
+          "cycles": 4547,
+          "kernel_cycles": 122,
+          "kernel_stack_bytes": 2064
+        },
+        "rust_explicit": {
+          "exit": 21,
+          "cycles": 3517,
+          "kernel_cycles": 13,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 21,
+          "cycles": 4580
+        },
+        "cellscript_abstract": {
+          "exit": 21,
+          "cycles": 4547,
+          "kernel_cycles": 122,
+          "kernel_stack_bytes": 2208
+        },
+        "rust_abstract": {
+          "exit": 21,
+          "cycles": 3515,
+          "kernel_cycles": 13,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 21,
+          "cycles": 4580
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": -2,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "wrong": {
+        "cellscript_explicit": {
+          "exit": 5,
+          "cycles": 6428,
+          "kernel_cycles": 2003,
+          "kernel_stack_bytes": 2096
+        },
+        "rust_explicit": {
+          "exit": 5,
+          "cycles": 3562,
+          "kernel_cycles": 58,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 5,
+          "cycles": 6461
+        },
+        "cellscript_abstract": {
+          "exit": 5,
+          "cycles": 6424,
+          "kernel_cycles": 1999,
+          "kernel_stack_bytes": 2240
+        },
+        "rust_abstract": {
+          "exit": 5,
+          "cycles": 3557,
+          "kernel_cycles": 55,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 5,
+          "cycles": 6457
+        },
+        "cellscript_overhead_cycles": -4,
+        "cellscript_kernel_overhead_cycles": -4,
+        "rust_overhead_cycles": -5,
+        "rust_kernel_overhead_cycles": -3
+      }
+    },
+    "malformed_witnesses": {
+      "short": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 4163,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 3227,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 4196
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 4163,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 3225,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 4196
+        }
+      },
+      "overlong": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 4267,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 3331,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 4300
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 4267,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 3329,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 4300
+        }
+      }
+    }
+  },
+  "guarded_wide_join": {
+    "programs": {
+      "explicit": {
+        "cellscript": {
+          "text_bytes": 1996,
+          "entry": 66280,
+          "entry_symbol_bytes": 1096
+        },
+        "rust": {
+          "text_bytes": 1628,
+          "entry": 66280,
+          "entry_symbol_bytes": 872
+        }
+      },
+      "abstract": {
+        "cellscript": {
+          "text_bytes": 1996,
+          "entry": 66280,
+          "entry_symbol_bytes": 1096
+        },
+        "rust": {
+          "text_bytes": 1628,
+          "entry": 66280,
+          "entry_symbol_bytes": 872
+        }
+      }
+    },
+    "inputs": {
+      "joined_true": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 4342,
+          "kernel_cycles": 365,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 4223,
+          "kernel_cycles": 338,
+          "kernel_stack_bytes": 64
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 4376
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 4342,
+          "kernel_cycles": 365,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 4223,
+          "kernel_cycles": 338,
+          "kernel_stack_bytes": 64
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 4376
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "joined_false": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 4287,
+          "kernel_cycles": 310,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 4195,
+          "kernel_cycles": 310,
+          "kernel_stack_bytes": 64
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 4321
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 4287,
+          "kernel_cycles": 310,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 4195,
+          "kernel_cycles": 310,
+          "kernel_stack_bytes": 64
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 4321
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "carry": {
+        "cellscript_explicit": {
+          "exit": 0,
+          "cycles": 4343,
+          "kernel_cycles": 366,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_explicit": {
+          "exit": 0,
+          "cycles": 4220,
+          "kernel_cycles": 335,
+          "kernel_stack_bytes": 64
+        },
+        "native_explicit": {
+          "exit": 0,
+          "cycles": 4377
+        },
+        "cellscript_abstract": {
+          "exit": 0,
+          "cycles": 4343,
+          "kernel_cycles": 366,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_abstract": {
+          "exit": 0,
+          "cycles": 4220,
+          "kernel_cycles": 335,
+          "kernel_stack_bytes": 64
+        },
+        "native_abstract": {
+          "exit": 0,
+          "cycles": 4377
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "overflow": {
+        "cellscript_explicit": {
+          "exit": 49,
+          "cycles": 4151,
+          "kernel_cycles": 189,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_explicit": {
+          "exit": 49,
+          "cycles": 4161,
+          "kernel_cycles": 276,
+          "kernel_stack_bytes": 64
+        },
+        "native_explicit": {
+          "exit": 49,
+          "cycles": 4184
+        },
+        "cellscript_abstract": {
+          "exit": 49,
+          "cycles": 4151,
+          "kernel_cycles": 189,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_abstract": {
+          "exit": 49,
+          "cycles": 4161,
+          "kernel_cycles": 276,
+          "kernel_stack_bytes": 64
+        },
+        "native_abstract": {
+          "exit": 49,
+          "cycles": 4184
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      },
+      "wrong": {
+        "cellscript_explicit": {
+          "exit": 5,
+          "cycles": 4265,
+          "kernel_cycles": 303,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_explicit": {
+          "exit": 5,
+          "cycles": 4195,
+          "kernel_cycles": 310,
+          "kernel_stack_bytes": 64
+        },
+        "native_explicit": {
+          "exit": 5,
+          "cycles": 4298
+        },
+        "cellscript_abstract": {
+          "exit": 5,
+          "cycles": 4265,
+          "kernel_cycles": 303,
+          "kernel_stack_bytes": 1536
+        },
+        "rust_abstract": {
+          "exit": 5,
+          "cycles": 4195,
+          "kernel_cycles": 310,
+          "kernel_stack_bytes": 64
+        },
+        "native_abstract": {
+          "exit": 5,
+          "cycles": 4298
+        },
+        "cellscript_overhead_cycles": 0,
+        "cellscript_kernel_overhead_cycles": 0,
+        "rust_overhead_cycles": 0,
+        "rust_kernel_overhead_cycles": 0
+      }
+    },
+    "malformed_witnesses": {
+      "short": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 3872,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 3780,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 3905
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 3872,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 3780,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 3905
+        }
+      },
+      "overlong": {
+        "cellscript_explicit": {
+          "exit": 25,
+          "cycles": 3976,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_explicit": {
+          "exit": 25,
+          "cycles": 3884,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_explicit": {
+          "exit": 25,
+          "cycles": 4009
+        },
+        "cellscript_abstract": {
+          "exit": 25,
+          "cycles": 3976,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "rust_abstract": {
+          "exit": 25,
+          "cycles": 3884,
+          "kernel_cycles": 0,
+          "kernel_stack_bytes": 0
+        },
+        "native_abstract": {
+          "exit": 25,
+          "cycles": 4009
+        }
+      }
+    }
+  }
+}

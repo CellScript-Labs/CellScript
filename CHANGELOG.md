@@ -12,6 +12,10 @@ coordinates across branches, ordinary calls, returns, and inlined helpers.
 The standalone checker binds each witness read to its typed operands and
 checks concrete coordinate claims.
 
+The [abstraction cost report](docs/reports/0.36/ZERO_COST_ABSTRACTION_EVIDENCE.md)
+records the matched Rust and CellScript comparison and the remaining measured
+costs.
+
 Single-use helpers can inline large checked bodies without the duplicate-body
 budget. Scalar forwarding keeps argument evaluation in source order and
 skips snapshots of values the helper discards.

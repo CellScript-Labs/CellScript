@@ -3,12 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 
-use super::condition_fusion::{lifecycle_anchors, BlockWorklist, ControlFlowGraph};
+use super::condition_fusion::{BlockWorklist, ControlFlowGraph};
 use super::type_visit::{lifecycle_template_locals, visit_instruction_variable_accesses};
 use super::u128_storage::owned_u128_locals;
-use super::{
-    scalar, BlockId, IrBlock, IrBody, IrConst, IrInstruction, IrItem, IrModule, IrOperand, IrParam, IrTerminator, IrType, IrVar,
-};
+use super::{scalar, IrBlock, IrBody, IrConst, IrInstruction, IrItem, IrModule, IrOperand, IrParam, IrTerminator, IrType, IrVar};
 use crate::ast::UnaryOp;
 
 pub(super) const MAX_FACT_WORK: usize = 262_144;
@@ -16,20 +14,17 @@ pub(super) const MAX_SOLVER_WORK: usize = MAX_FACT_WORK * 8;
 
 pub(crate) fn eliminate_dead_literal_writes(module: &mut IrModule) {
     for item in &mut module.items {
-        let (body, params, lifecycle) = match item {
-            IrItem::Action(action) => {
-                let lifecycle = lifecycle_anchors(action).collect();
-                (&mut action.body, &action.params, lifecycle)
-            }
-            IrItem::Function(function) => (&mut function.body, &function.params, HashSet::new()),
-            IrItem::Lock(lock) => (&mut lock.body, &lock.params, HashSet::new()),
+        let (body, params) = match item {
+            IrItem::Action(action) => (&mut action.body, &action.params),
+            IrItem::Function(function) => (&mut function.body, &function.params),
+            IrItem::Lock(lock) => (&mut lock.body, &lock.params),
             _ => continue,
         };
-        prune_literal_writes(body, params, &lifecycle);
+        prune_literal_writes(body, params);
     }
 }
 
-fn prune_literal_writes(body: &mut IrBody, params: &[IrParam], lifecycle: &HashSet<BlockId>) {
+fn prune_literal_writes(body: &mut IrBody, params: &[IrParam]) {
     if !body.zk_origins.is_empty() {
         return;
     }
@@ -44,7 +39,7 @@ fn prune_literal_writes(body: &mut IrBody, params: &[IrParam], lifecycle: &HashS
     let mut literal_types = HashMap::new();
     let mut steps = body.blocks.len();
     for block in &body.blocks {
-        let eligible = !lifecycle.contains(&block.id) && block.runtime_error.is_none();
+        let eligible = block.runtime_error.is_none();
         steps += block.instructions.len();
         for instruction in &block.instructions {
             match instruction {
@@ -75,7 +70,9 @@ fn prune_literal_writes(body: &mut IrBody, params: &[IrParam], lifecycle: &HashS
         .blocks
         .iter()
         .map(|block| {
-            if lifecycle.contains(&block.id) || block.runtime_error.is_some() {
+            // Lifecycle anchors identify blocks and operations. Removing a
+            // dead literal leaves those anchors and the pinned operands intact.
+            if block.runtime_error.is_some() {
                 return Vec::new();
             }
             block

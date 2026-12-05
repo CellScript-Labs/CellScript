@@ -322,7 +322,7 @@ fn branch_successor_source(use_match: bool) -> String {
     let end = NATIVE_REPLACEMENT.rfind("\n    }").unwrap();
     let relation = &NATIVE_REPLACEMENT[relation_start..end];
     let body = if use_match {
-        format!("        let amount = before.amount;\n        let choice = if amount == 7 {{ Branch::Seven }} else {{ Branch::Eight }};\n        match choice {{\n            Branch::Seven => {{\n                require amount == 7;\n{relation}\n            }}\n            Branch::Eight => {{\n                require amount == 8;\n{relation}\n            }}\n        }}")
+        format!("        let amount = before.amount;\n        let choice = if amount == 7 {{ Branch::Seven }} else {{ Branch::Eight }};\n        match choice {{\n            Branch::Seven => {{\n                require amount == 7;\n{relation}\n            }},\n            Branch::Eight => {{\n                require amount == 8;\n{relation}\n            }},\n        }}")
     } else {
         format!("        let amount = before.amount;\n        if amount > 7 {{\n            require amount == 8;\n{relation}\n        }} else {{\n            require amount == 7;\n{relation}\n        }}")
     };
