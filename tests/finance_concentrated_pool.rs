@@ -23,8 +23,6 @@ use std::{fs, path::Path};
 
 const NETWORK: [u8; 32] = [0x11; 32];
 const RESERVE_BYTES: usize = 112;
-const INITIAL_POSITION: u128 = 1 << 32;
-const INITIAL_TICK_INDEX: u64 = 4096;
 const MAX_CYCLES: u64 = 5_000_000;
 const MAX_TX_BYTES: usize = 4096;
 const MAX_WITNESS_BYTES: usize = 512;
@@ -72,30 +70,7 @@ impl Programs {
 
 impl PoolKey {
     fn state_data(&self, pool: &Program, revision: u64, surplus: [u128; 2]) -> Vec<u8> {
-        let fields = self
-            .fields()
-            .into_iter()
-            .chain([
-                ("sqrt_price", INITIAL_POSITION.to_le_bytes().to_vec()),
-                ("tick_index", INITIAL_TICK_INDEX.to_le_bytes().to_vec()),
-                ("active_liquidity", 0u128.to_le_bytes().to_vec()),
-                ("tick_root", vec![0; 32]),
-                ("principal_a", vec![0; 16]),
-                ("principal_b", vec![0; 16]),
-                ("position_fees_a", vec![0; 16]),
-                ("position_fees_b", vec![0; 16]),
-                ("protocol_fees_a", vec![0; 16]),
-                ("protocol_fees_b", vec![0; 16]),
-                ("extension_fees_a", vec![0; 16]),
-                ("extension_fees_b", vec![0; 16]),
-                ("claim_backing_a", vec![0; 16]),
-                ("claim_backing_b", vec![0; 16]),
-                ("idle_surplus_a", surplus[0].to_le_bytes().to_vec()),
-                ("idle_surplus_b", surplus[1].to_le_bytes().to_vec()),
-                ("revision", revision.to_le_bytes().to_vec()),
-            ])
-            .collect::<Vec<_>>();
-        let contents = pool.data("PoolState", &fields);
+        let contents = pool.data("PoolState", &self.idle_state_fields(revision, surplus));
         assert_eq!(contents.len(), STATE_BYTES);
         assert_eq!(contents[..KEY_BYTES], self.bytes());
         contents

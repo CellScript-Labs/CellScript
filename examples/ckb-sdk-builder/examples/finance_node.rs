@@ -12,6 +12,8 @@ mod bundle;
 mod cell_index;
 #[path = "../../finance_client/cell_index_rpc.rs"]
 mod cell_index_rpc;
+#[path = "finance_node/concentrated.rs"]
+mod concentrated;
 #[path = "finance_node/index_observation.rs"]
 mod index_observation;
 #[path = "finance_node/operations.rs"]
@@ -20,6 +22,8 @@ mod operations;
 mod operations_limits;
 #[path = "finance_node/order.rs"]
 mod order;
+#[path = "../../finance_client/concentrated_pool.rs"]
+mod pool_client;
 #[path = "finance_node/protocol.rs"]
 mod protocol;
 #[path = "../../finance_client/quote.rs"]
@@ -62,6 +66,7 @@ struct Options {
     include_orders: bool,
     operations: bool,
     observe_index: bool,
+    concentrated: bool,
     c4: bool,
     resource_limits: Option<PathBuf>,
     operations_limits: Option<PathBuf>,
@@ -89,6 +94,7 @@ impl Options {
             include_orders: true,
             operations: false,
             observe_index: false,
+            concentrated: false,
             c4: false,
             resource_limits: None,
             operations_limits: None,
@@ -110,11 +116,12 @@ impl Options {
                 "--observe-index" => value.observe_index = next.parse().context("--observe-index expects true or false")?,
                 "--lane" => {
                     value.operations = next == "operations";
+                    value.concentrated = next == "concentrated-pool";
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route or operations"),
+                        "pool-route" | "concentrated-pool" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations or concentrated-pool"),
                     }
                 }
                 "--profile" => {
@@ -130,8 +137,10 @@ impl Options {
         if value.observe_index && !value.operations {
             bail!("--observe-index requires the operations reorg fixture");
         }
-        if value.operations && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000) {
-            bail!("operations lane uses the fixed reference profile; parameters for its experiments are recorded separately");
+        if (value.operations || value.concentrated)
+            && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000)
+        {
+            bail!("{} uses fixed fixture profiles", value.lane());
         }
         value.ckb_repo = fs::canonicalize(value.ckb_repo)?;
         value.ckb_bin = fs::canonicalize(value.ckb_bin)?;
@@ -174,6 +183,20 @@ impl Options {
         }
         Ok(value)
     }
+
+    fn lane(&self) -> &'static str {
+        if self.concentrated {
+            "concentrated-pool"
+        } else if self.operations {
+            "operations"
+        } else if self.c4 {
+            "complete-c4"
+        } else if self.include_orders {
+            "complete"
+        } else {
+            "pool-route"
+        }
+    }
 }
 fn file_hash(path: &Path) -> Result<String> {
     let mut file = fs::File::open(path)?;
@@ -211,6 +234,7 @@ fn application_source_hashes() -> Value {
         ("finance_node.rs", include_str!("finance_node.rs")),
         ("finance_node/backend.rs", include_str!("finance_node/backend.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
+        ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
@@ -225,6 +249,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/journal.rs", include_str!("../../finance_client/journal.rs")),
         ("finance_client/cell_index.rs", include_str!("../../finance_client/cell_index.rs")),
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
+        ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
     ];
     sources
         .into_iter()
@@ -480,16 +505,7 @@ fn execute(options: &Options) -> Result<()> {
     let started = Instant::now();
     let profile = resource_limits::Profile {
         name: if options.second { "second" } else { "reference" }.into(),
-        lane: if options.operations {
-            "operations"
-        } else if options.c4 {
-            "complete-c4"
-        } else if options.include_orders {
-            "complete"
-        } else {
-            "pool-route"
-        }
-        .into(),
+        lane: options.lane().into(),
         fee_bps: options.fee,
         pool_nonce: options.nonce,
         reserve_a: options.a.to_string(),
@@ -499,15 +515,28 @@ fn execute(options: &Options) -> Result<()> {
     let operations_limits = options.operations_limits.as_ref().map(|path| operations_limits::Limits::load(path)).transpose()?;
     let mut protocol_elf_hashes = std::collections::BTreeMap::new();
     let mut operational_recovery = None;
+    let mut concentrated_pools = None;
     let mut keys = if options.second { vec![0x63, 0x64, 0x66] } else { vec![0x61, 0x62, 0x65] };
     if options.c4 {
         keys.push(if options.second { 0x69 } else { 0x67 });
+    }
+    if options.concentrated {
+        keys.push(0x67);
     }
     eprintln!("[finance-node] starting disposable pinned node");
     let mut node = backend::Backend::start(options.ckb_repo.clone(), options.ckb_bin.clone(), options.run.clone(), keys)?;
     node.c4 = options.c4;
     let result = (|| -> Result<()> {
         eprintln!("[finance-node] compiling public finance packages for genesis {}", node.genesis);
+        if options.concentrated {
+            let programs = concentrated::Programs::compile(&node, &options.root, &options.cellc)?;
+            for program in programs.all() {
+                protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
+            }
+            eprintln!("[finance-node] deploying and exercising the two concentrated pools");
+            concentrated_pools = Some(concentrated::run(&mut node, &programs)?);
+            return Ok(());
+        }
         let programs = protocol::Programs::compile(&options.root, &node.run_dir, &options.cellc, &node, options.include_orders)?;
         for program in programs.all() {
             protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
@@ -701,24 +730,27 @@ fn execute(options: &Options) -> Result<()> {
         "compiler_cli_roles":["intentional-snapshot-lock-repin","generated-typescript-sdk-manifests"],
         "application_binary_hash":running_application_hash()?,"application_compiled_source_hashes":application_source_hashes(),
         "profile":if options.second{"second"}else{"reference"},"fee_bps":options.fee,"pool_nonce":options.nonce,
-        "selected_lane":if options.operations{"operations"}else if options.c4{"complete-c4"}else if options.include_orders{"complete"}else{"pool-route"},
+        "selected_lane":options.lane(),
         "profile_parameters":profile,"protocol_elf_hashes":protocol_elf_hashes,"resource_checker_source_hash":resource_limits::checker_source_hash(),
         "quote_events":node.quote_events.borrow().as_slice(),"packing_build_events":node.packing_build_events.borrow().as_slice(),
         "timing_scopes":{"quote":"wall-clock nanoseconds around each pure public quote closure; includes its validation/math; excludes preparing arguments and external data/witness encoding",
             "packing_build":"successful Backend::build calls: capacity balance, ResolvedActionTx assembly and existing packed materializer; excludes caller pre-encoding, post-build mutation and signing",
-            "live_dependencies":"measured in aggregate artifact-check/materialization/live-resolution; this static-seeded profile has no dynamic indexer discovery",
+            "live_dependencies":"measured in aggregate artifact-check/materialization/live-resolution; the example selects code dependencies by their deployed OutPoints",
             "whole_operation":"named Clock samples begin before known-predecessor live RPCs, quote/funding/argument construction and canonical data/witness encoding, and end after actual inclusion or the intended late rejection; named funded composite samples include their explicit funding/unwrap transactions; nested phase times overlap",
             "canonical_encoding":"sum of actual compiler-owned Program.data and Program.witness calls, including calls before Backend::build; quote/encoding call counts identify legitimately unused phases",
             "case_timing":"one actual run per profile/case occurrence, including explicit example mining; no percentile or load guarantee"},
         "execution":"real-disposable-pinned-node","signing":"upstream-secp256k1-sighash-issuer-and-holder-groups",
         "bootstrap":"only-mined-untyped-funding-and-code-deployment-use-template-always-success; financial-assets-and-custody-use-their-compiled-enforcing-Scripts",
-        "cases":node.records,"total_wall_ms":started.elapsed().as_secs_f64()*1000.0,"frozen_financial_budgets":"separate measured namespaces: v2 case stages and whole-operation samples including canonical data/witness encoding; consult each validation result; dynamic indexer not used; node VM stack/memory unavailable",
+        "cases":node.records,"total_wall_ms":started.elapsed().as_secs_f64()*1000.0,"frozen_financial_budgets":"separate measured namespaces: v2 case stages and whole-operation samples including canonical data/witness encoding; consult each validation result; node VM stack/memory unavailable",
         "external_developer_reproduction":"not-performed","security_review":"not-claimed","gates_ci":"not-run"});
     report["compiler_binary_origin"] = json!(options.cellc_origin);
     report["compiler_snapshot_initial_hash"] = json!(options.cellc_snapshot_hash);
     report["compiler_snapshot_unchanged"] = json!(file_hash(&options.cellc)? == options.cellc_snapshot_hash);
     report["application_binary_hash_scope"] = json!("running-process-inode-on-Linux");
     report["operational_recovery"] = json!(operational_recovery);
+    if options.concentrated {
+        report["concentrated_pools"] = json!(concentrated_pools);
+    }
     report["whole_operation_samples"] = json!(node.full_operation_samples);
     report["host_context"] = operations::provenance(&options.root, &node)?;
     let mut budget_passed = if result.is_ok() {

@@ -109,30 +109,35 @@ impl Wallet {
 }
 
 pub fn bootstrap(programs: &Programs, backend: &mut Backend) -> Result<(Wallet, Wallet)> {
-    let primary = backend.key_labels[0];
-    let secondary = backend.key_labels[1];
-    let mut outputs = Vec::new();
     let initial_programs =
         programs.all().into_iter().filter(|p| !matches!(p.name.as_str(), "settlement" | "allocation")).collect::<Vec<_>>();
-    for program in &initial_programs {
+    let funding_plan = [(backend.key_labels[0], 80), (backend.key_labels[1], 30)];
+    let [primary, secondary] = deploy_and_fund(backend, &initial_programs, funding_plan)?;
+    Ok((primary, secondary))
+}
+
+pub fn deploy_and_fund<const N: usize>(
+    backend: &mut Backend,
+    programs: &[&Program],
+    funding_plan: [(u8, usize); N],
+) -> Result<[Wallet; N]> {
+    let primary = backend.key_labels[0];
+    let mut outputs = Vec::new();
+    for program in programs {
         let mut output = cell(backend.owner(primary), None, program.code().to_vec());
         let capacity = output.0.occupied_capacity(ckb_types::core::Capacity::bytes(output.1.len())?)?.as_u64() + CELL_CAPACITY;
         output.0 = output.0.as_builder().capacity(capacity).build();
         outputs.push(output);
     }
-    let first_funding = outputs.len();
-    for _ in 0..80 {
-        let mut output = cell(backend.owner(primary), None, vec![]);
-        output.0 = output.0.as_builder().capacity(10 * CELL_CAPACITY).build();
-        outputs.push(output);
-    }
-    let secondary_index = outputs.len();
-    for _ in 0..30 {
-        let mut output = cell(backend.owner(secondary), None, vec![]);
-        output.0 = output.0.as_builder().capacity(10 * CELL_CAPACITY).build();
-        outputs.push(output);
-    }
-    let secondary_end = outputs.len();
+    let funding_ranges = funding_plan.map(|(key, count)| {
+        let first = outputs.len();
+        for _ in 0..count {
+            let mut output = cell(backend.owner(key), None, vec![]);
+            output.0 = output.0.as_builder().capacity(10 * CELL_CAPACITY).build();
+            outputs.push(output);
+        }
+        (key, first..outputs.len())
+    });
     outputs.push(cell(backend.owner(primary), None, vec![]));
     let minimum = outputs.iter().map(|cell| u64::from(cell.0.capacity())).sum::<u64>() + super::backend::FEE;
     let funds = backend.node.collect_spendable(minimum)?;
@@ -145,25 +150,40 @@ pub fn bootstrap(programs: &Programs, backend: &mut Backend) -> Result<(Wallet, 
     let change = outputs.len() - 1;
     let tx = backend.build(&inputs, outputs, change, vec![])?;
     let points = backend.commit(&tx, "disposable-miner-bootstrap-code-deployment-and-untyped-signed-wallet-funding")?;
-    for (index, program) in initial_programs.iter().enumerate() {
+    for (index, program) in programs.iter().enumerate() {
         backend.code_points.insert(program.name.clone(), points[index].clone());
         backend.deps.push(packed::CellDep::new_builder().out_point(points[index].clone()).build());
     }
-    let funding = points[first_funding..secondary_index].to_vec();
-    Ok((
-        Wallet { key: primary, funding, a: packed::OutPoint::default(), b: packed::OutPoint::default(), lp: None },
-        Wallet {
-            key: secondary,
-            funding: points[secondary_index..secondary_end].to_vec(),
-            a: packed::OutPoint::default(),
-            b: packed::OutPoint::default(),
-            lp: None,
-        },
-    ))
+    Ok(funding_ranges.map(|(key, range)| Wallet {
+        key,
+        funding: points[range].to_vec(),
+        a: packed::OutPoint::default(),
+        b: packed::OutPoint::default(),
+        lp: None,
+    }))
 }
 
 pub fn token(programs: &Programs, backend: &Backend, asset: &packed::Script, key: u8, value: u128) -> Result<Cell> {
-    Ok(cell(backend.owner(key), Some(asset.clone()), programs.asset.data("AssetData", &[("amount", value.to_le_bytes().to_vec())])?))
+    token_cell(&programs.asset, backend, asset, key, value)
+}
+
+pub fn token_cell(program: &Program, backend: &Backend, asset: &packed::Script, key: u8, value: u128) -> Result<Cell> {
+    Ok(cell(backend.owner(key), Some(asset.clone()), program.data("AssetData", &[("amount", value.to_le_bytes().to_vec())])?))
+}
+
+pub fn issue_asset(
+    program: &Program,
+    backend: &mut Backend,
+    issuer: u8,
+    recipient: u8,
+    funding: packed::OutPoint,
+    name: &str,
+) -> Result<(packed::Script, packed::OutPoint)> {
+    let asset = program.script(backend.owner(issuer).calc_script_hash().as_slice());
+    let outputs = vec![token_cell(program, backend, &asset, recipient, 1_000_000)?, cell(backend.owner(issuer), None, vec![])];
+    let unsigned = backend.build(&[funding], outputs, 1, vec![program.witness(&[])?])?;
+    let points = backend.commit(&backend.sign(&unsigned)?, name)?;
+    Ok((asset, points[0].clone()))
 }
 
 pub fn issue_assets(
@@ -172,24 +192,25 @@ pub fn issue_assets(
     wallet: &mut Wallet,
     secondary: &mut Wallet,
 ) -> Result<[packed::Script; 2]> {
-    let assets = [
-        programs.asset.script(backend.owner(wallet.key).calc_script_hash().as_slice()),
-        programs.asset.script(backend.owner(backend.key_labels[1]).calc_script_hash().as_slice()),
-    ];
-    for (index, asset) in assets.iter().enumerate() {
-        let issuer = backend.key_labels[index];
-        let funding = if index == 0 { wallet.funding()? } else { secondary.funding()? };
-        let outputs = vec![token(programs, backend, asset, wallet.key, 1_000_000)?, cell(backend.owner(issuer), None, vec![])];
-        let unsigned = backend.build(&[funding], outputs, 1, vec![programs.asset.witness(&[])?])?;
-        let tx = backend.sign(&unsigned)?;
-        let points = backend.commit(&tx, &format!("genuine-enforcing-asset-{index}-issuance-with-upstream-issuer-signature"))?;
-        if index == 0 {
-            wallet.a = points[0].clone();
-        } else {
-            wallet.b = points[0].clone();
-        }
-    }
-    Ok(assets)
+    let (a, a_point) = issue_asset(
+        &programs.asset,
+        backend,
+        wallet.key,
+        wallet.key,
+        wallet.funding()?,
+        "genuine-enforcing-asset-0-issuance-with-upstream-issuer-signature",
+    )?;
+    let (b, b_point) = issue_asset(
+        &programs.asset,
+        backend,
+        secondary.key,
+        wallet.key,
+        secondary.funding()?,
+        "genuine-enforcing-asset-1-issuance-with-upstream-issuer-signature",
+    )?;
+    wallet.a = a_point;
+    wallet.b = b_point;
+    Ok([a, b])
 }
 
 pub fn pool_data(programs: &Programs, backend: &Backend, pool: &Pool, state: quote::PoolState, revision: u64) -> Result<Vec<u8>> {
@@ -212,16 +233,26 @@ pub fn pool_data(programs: &Programs, backend: &Backend, pool: &Pool, state: quo
     )
 }
 pub fn reserve(programs: &Programs, pool: &Pool, asset: usize, amount: u128) -> Result<Cell> {
-    let bytes = programs.reserve.data(
+    reserve_cell(&programs.reserve, &pool.assets[asset], &pool.identity, &pool.controller, amount)
+}
+
+pub fn reserve_cell(
+    reserve: &Program,
+    asset: &packed::Script,
+    pool: &packed::Script,
+    controller: &packed::Script,
+    amount: u128,
+) -> Result<Cell> {
+    let bytes = reserve.data(
         "ReserveData",
         &[
             ("amount", amount.to_le_bytes().to_vec()),
-            ("pool", pool.identity.calc_script_hash().as_slice().to_vec()),
-            ("controller", pool.controller.calc_script_hash().as_slice().to_vec()),
-            ("asset", pool.assets[asset].calc_script_hash().as_slice().to_vec()),
+            ("pool", pool.calc_script_hash().as_slice().to_vec()),
+            ("controller", controller.calc_script_hash().as_slice().to_vec()),
+            ("asset", asset.calc_script_hash().as_slice().to_vec()),
         ],
     )?;
-    Ok(cell(programs.reserve.script(&ckb_hash::blake2b_256(&bytes[16..])), Some(pool.assets[asset].clone()), bytes))
+    Ok(cell(reserve.script(&ckb_hash::blake2b_256(&bytes[16..])), Some(asset.clone()), bytes))
 }
 pub fn shares(programs: &Programs, pool: &Pool, holder: packed::Script, amount: u128) -> Result<Cell> {
     let bytes = programs.lp.data(

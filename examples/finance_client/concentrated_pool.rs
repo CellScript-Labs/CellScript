@@ -55,6 +55,32 @@ impl PoolKey {
         bytes
     }
 
+    /// Encoder fields for the fixture's idle pool at tick zero and price one.
+    pub fn idle_state_fields(&self, revision: u64, surplus: [u128; 2]) -> Vec<(&str, Vec<u8>)> {
+        self.fields()
+            .into_iter()
+            .chain([
+                ("sqrt_price", (1u128 << 32).to_le_bytes().to_vec()),
+                ("tick_index", 4096u64.to_le_bytes().to_vec()),
+                ("active_liquidity", vec![0; 16]),
+                ("tick_root", vec![0; 32]),
+                ("principal_a", vec![0; 16]),
+                ("principal_b", vec![0; 16]),
+                ("position_fees_a", vec![0; 16]),
+                ("position_fees_b", vec![0; 16]),
+                ("protocol_fees_a", vec![0; 16]),
+                ("protocol_fees_b", vec![0; 16]),
+                ("extension_fees_a", vec![0; 16]),
+                ("extension_fees_b", vec![0; 16]),
+                ("claim_backing_a", vec![0; 16]),
+                ("claim_backing_b", vec![0; 16]),
+                ("idle_surplus_a", surplus[0].to_le_bytes().to_vec()),
+                ("idle_surplus_b", surplus[1].to_le_bytes().to_vec()),
+                ("revision", revision.to_le_bytes().to_vec()),
+            ])
+            .collect()
+    }
+
     pub fn genesis_script(&self, code_hash: packed::Byte32, first: &packed::CellInput, output_index: u64) -> packed::Script {
         let mut origin = Vec::from(first.as_slice());
         origin.extend_from_slice(&output_index.to_le_bytes());

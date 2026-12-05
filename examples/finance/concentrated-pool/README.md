@@ -105,7 +105,42 @@ to `target/finance-protocol-evidence/concentrated-pool/`. The
 verifies the bytes in a fresh CKB-VM context. The missing CellDep case
 checks the script loader separately.
 
-These measurements come from full local CKB-VM transactions. Node
-submission, reorganization handling, external review, extension execution
-and active positions and swaps remain open in the
+## Pinned private-node execution
+
+The [finance node fixture](../../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
+creates two pool states under one deployed Type Script ELF. Four distinct
+issuer keys produce four genuine asset Types. The pools use fee and tick-spacing
+profiles of 30 basis points with spacing 60 and 9 basis points with spacing 10.
+Their state Cells occupy global genesis outputs 0 and 1 respectively.
+
+The fixture supplies generated entry witnesses, builds and checks the
+ProtocolBundle, resolves actual code CellDeps, signs with the upstream SDK
+and preflights each complete transaction. It submits the two disjoint
+donations before mining. After confirmation it rebuilds the state index
+from CKB blocks. It checks both successor OutPoints and their exact bytes
+against live-cell RPC responses, along with revision and occupied state
+capacity. It independently reads the two reserves and the corresponding
+wallet change for each pool and reconciles each asset against its issued
+supply.
+
+The run on CKB revision `f7fa4436737756f97a24e254f22c13a36316ecea`
+committed nine transactions. Both donations were included at height 114.
+Signed dry-run and transaction-pool cycle counts agreed in all four pool cases.
+
+| Case | Node cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Pool A genesis at output 0 | 1,789,277 | 2,543 | 193 |
+| Pool B genesis at output 1 | 1,795,849 | 2,676 | 209 |
+| Pool A idle donation | 1,934,081 | 2,675 | 193 |
+| Pool B idle donation | 1,965,538 | 2,675 | 193 |
+
+The shared pool ELF was 49,416 bytes and both state Cells had an occupied
+capacity of 61,000,000,000 shannons. The SHA-256 of the run's
+`finance-node-report.json` was
+`7cc987fd415c4f2c2f170cb1df12543c4f3f41e047abe794c0b3e26ccc51a1c4`.
+The fixture checked the fixed cycle and size bounds. Frozen wall-clock
+timing profiles were outside this run's scope.
+
+Concentrated-pool reorganization coverage, external review, extension
+execution, active positions and swaps remain open in the
 [roadmap record](../../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md).

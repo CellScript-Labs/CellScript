@@ -283,6 +283,26 @@ limits and raw results. The new result is `operations_budget_validation`, with
 an explicit namespace `kind`; the historical v2 result remains
 `resource_budget_validation`.
 
+### Concentrated pool node fixture
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane concentrated-pool \
+  --run-dir target/finance-node/concentrated-pool
+```
+
+Use a fresh run directory. The tracked CKB acceptance pin governs the node
+checkout and executable. The fixture compiles exact deployments against the
+private chain's genesis hash, then exercises four asset issuances, two
+permissionless pool creations and two independently funded donations.
+`finance-node-report.json` records signed transaction bytes and node
+inclusion, artifact and CellDep identities, and the live index comparison
+for both pool states. The four pool transactions each have a fixed ceiling
+of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The pool
+ELF ceiling is 64 KiB. See the [pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
+for the admitted lifecycle.
+
 The [whole-operation freeze history](resource-limits-history/whole-operation-decision-v1.json)
 retains pilot identities, the earlier shared scope-label defect and the exact
 identity-only correction. All case metrics, availability bindings and numeric
