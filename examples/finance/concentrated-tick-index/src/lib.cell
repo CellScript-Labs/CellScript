@@ -1,0 +1,164 @@
+module finance_concentrated_tick_index;
+
+private const TICK_MAX: u64 = 8192;
+
+private const PATH_LEVELS: u64 = 14;
+
+private const MAX_LIQUIDITY: u128 = 1000000000000;
+
+public struct Tick has fixed, serializable {
+    gross: u128,
+    net: u128,
+    negative: bool,
+    growth_outside_a: u128,
+    growth_outside_b: u128,
+}
+
+private struct TickLeaf has fixed, serializable {
+    domain: u8,
+    pool: Hash,
+    index: u64,
+    gross: u128,
+    net: u128,
+    negative: bool,
+    growth_outside_a: u128,
+    growth_outside_b: u128,
+}
+
+private struct Branch has fixed, serializable {
+    domain: u8,
+    left: Hash,
+    right: Hash,
+}
+
+private fn canonical_tick(tick: Tick) -> bool {
+    if or {
+        tick.gross > MAX_LIQUIDITY,
+        tick.net > tick.gross,
+        (tick.net == 0) && tick.negative,
+        (tick.gross == 0) && ((tick.growth_outside_a != 0) || (tick.growth_outside_b != 0)),
+    }
+    {
+        return false;
+    }
+    return true;
+}
+
+private fn leaf_hash(pool: Hash, index: u64, tick: Tick) -> Hash {
+    if (tick.gross == 0) {
+        return Hash::zero();
+    }
+    return ckb::hash_data_packed(new TickLeaf {
+        domain: 0,
+        pool: pool,
+        index: index,
+        gross: tick.gross,
+        net: tick.net,
+        negative: tick.negative,
+        growth_outside_a: tick.growth_outside_a,
+        growth_outside_b: tick.growth_outside_b,
+    });
+}
+
+private fn branch_hash(left: Hash, right: Hash) -> Hash {
+    if ((left == Hash::zero()) && (right == Hash::zero())) {
+        return Hash::zero();
+    }
+    return ckb::hash_data_packed(new Branch {
+        domain: 1,
+        left: left,
+        right: right,
+    });
+}
+
+private fn root(index: u64, leaf: Hash, siblings: [Hash; 14]) -> Hash {
+    let mut key = index;
+    let mut child = leaf;
+    for level in 0..PATH_LEVELS {
+        let adjacent = siblings[level];
+        if ((key % 2) == 0) {
+            child = branch_hash(child, adjacent);
+        } else {
+            child = branch_hash(adjacent, child);
+        }
+        key = key / 2;
+    }
+    return child;
+}
+// One changed leaf must use the same adjacent subtrees for both roots.
+public fn check_tick_update(pool: Hash, index: u64, before: Tick, after: Tick, siblings: [Hash; 14],
+prior_root: Hash, next_root: Hash) -> bool {
+    if or {
+        index > TICK_MAX,
+        prior_root == next_root,
+        !canonical_tick(before),
+        !canonical_tick(after),
+    }
+    {
+        return false;
+    }
+    return (root(index, leaf_hash(pool, index, before), siblings) == prior_root) && (root(index, leaf_hash(pool,
+    index, after), siblings) == next_root);
+}
+
+private fn empty_gap(lower: u64, upper: u64, lower_path: [Hash; 14], upper_path: [Hash; 14]) -> bool {
+    let mut a = lower;
+    let mut b = upper;
+    for level in 0..PATH_LEVELS {
+        let parent_a = a / 2;
+        let parent_b = b / 2;
+        // Below the common ancestor, these siblings partition the open interval.
+        if (parent_a != parent_b) {
+            if ((a % 2) == 0) && (lower_path[level] != Hash::zero()) {
+                return false;
+            }
+            if ((b % 2) == 1) && (upper_path[level] != Hash::zero()) {
+                return false;
+            }
+        }
+        a = parent_a;
+        b = parent_b;
+    }
+    return true;
+}
+// Find the first initialized tick strictly after or before the pivot.
+public fn check_nearest_tick(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, pivot_path: [Hash; 14],
+candidate: u64, at_candidate: Tick, candidate_path: [Hash; 14], increasing: bool) -> bool {
+    if or {
+        pivot > TICK_MAX,
+        candidate > TICK_MAX,
+        increasing && (candidate <= pivot),
+        (!increasing) && (candidate >= pivot),
+        !canonical_tick(at_pivot),
+        !canonical_tick(at_candidate),
+        at_candidate.gross == 0,
+    }
+    {
+        return false;
+    }
+    if ((root(pivot, leaf_hash(pool, pivot, at_pivot), pivot_path) != committed_root) || (root(candidate,
+    leaf_hash(pool, candidate, at_candidate), candidate_path) != committed_root)) {
+        return false;
+    }
+    if (increasing) {
+        return empty_gap(pivot, candidate, pivot_path, candidate_path);
+    }
+    return empty_gap(candidate, pivot, candidate_path, pivot_path);
+}
+
+public fn check_no_tick(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, pivot_path: [Hash; 14],
+increasing: bool) -> bool {
+    if ((pivot > TICK_MAX) || (!canonical_tick(at_pivot)) || (root(pivot, leaf_hash(pool, pivot, at_pivot),
+    pivot_path) != committed_root)) {
+        return false;
+    }
+    let mut key = pivot;
+    for level in 0..PATH_LEVELS {
+        let on_right = (key % 2) == 1;
+        if (on_right != increasing) && (pivot_path[level] != Hash::zero()) {
+            return false;
+        }
+        key = key / 2;
+    }
+    return true;
+}

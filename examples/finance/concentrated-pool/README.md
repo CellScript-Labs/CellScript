@@ -99,6 +99,12 @@ deployment identity, a missing pool CellDep, duplicate state, edits to raw
 to fees or reserve capacity, reclassification as position fees, idle surplus
 redemption, and reserve spend without a pool transition.
 
+The fixture writes source, ELF, CellDep and signed transaction identities
+to `target/finance-protocol-evidence/concentrated-pool/`. The
+[archive replay procedure](../../../docs/CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
+verifies the bytes in a fresh CKB-VM context. The missing CellDep case
+checks the script loader separately.
+
 These measurements come from full local CKB-VM transactions. Node
 submission, reorganization handling, external review, extension execution
 and active positions and swaps remain open in the

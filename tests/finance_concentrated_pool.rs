@@ -368,4 +368,8 @@ fn independent_pool_origins_and_reserves_execute_under_shared_code() {
         vec![],
     );
     ledger.reject(&no_pool, &["Inputs[0].Lock"], "reserve-spend-without-pool-transition");
+
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-pool");
+    ledger.archive(&directory, &programs.all());
+    println!("{} archived complete-transaction VM cases", ledger.records.len());
 }

@@ -1,0 +1,20 @@
+module finance_tick_index_probe;
+
+use finance_concentrated_tick_index::{Tick, check_tick_update, check_nearest_tick, check_no_tick};
+
+public action update(witness pool: Hash, witness index: u64, witness before: Tick, witness after: Tick,
+witness siblings: [Hash; 14], witness prior_root: Hash, witness next_root: Hash) {
+    require check_tick_update(pool, index, before, after, siblings, prior_root, next_root);
+}
+
+public action nearest(witness pool: Hash, witness committed_root: Hash, witness pivot: u64, witness at_pivot: Tick,
+witness pivot_path: [Hash; 14], witness candidate: u64, witness at_candidate: Tick, witness candidate_path: [Hash; 14],
+witness increasing: bool) {
+    require check_nearest_tick(pool, committed_root, pivot, at_pivot, pivot_path, candidate, at_candidate,
+    candidate_path, increasing);
+}
+
+public action none(witness pool: Hash, witness committed_root: Hash, witness pivot: u64, witness at_pivot: Tick,
+witness pivot_path: [Hash; 14], witness increasing: bool) {
+    require check_no_tick(pool, committed_root, pivot, at_pivot, pivot_path, increasing);
+}
