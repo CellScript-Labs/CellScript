@@ -27,6 +27,29 @@ It verifies the state key and exact Type and Lock of a live Cell candidate,
 then reads the fixed fee, tick spacing, revision and occupied capacity. Query
 the intended chain for the live Cell before using this result.
 
+[`concentrated_positions.rs`](concentrated_positions.rs) quotes principal and
+position fees from a supplied snapshot. The Q32 principal quote rounds
+deposits up and withdrawals down. The Q64 fee quote uses the lower-inclusive,
+upper-exclusive range, carries fractional accrual between collections and
+tracks inactive donations as idle surplus. These calculations run off-chain.
+
+[`concentrated_swaps.rs`](concentrated_swaps.rs) quotes across the ordered
+initialized ticks in a supplied snapshot. It tracks rounded input and output,
+the next active liquidity, principal balances, fees and fee growth at each
+crossing. An exact-output quote must deliver the full requested amount within
+the input cap. The stop reason identifies limit price, step budget, depleted
+liquidity and amounts too small to move the encoded price. The quote stops at
+liquidity gaps. At an exact tick, the start snapshot uses the liquidity on the
+right. Leftward traversal applies the crossing when a step actually leaves
+the boundary.
+
+The SDK tests compare all 8,193 tick prices and 104 accepted swap-step vectors
+with the independent model shared by the CKB-VM arithmetic suite. The
+multi-step tests cover both directions and amount modes across two tick
+pages. A three-step fixture quotes 4,864 gross input, 4,752 output and 16
+fee units at 30 basis points. The complete transaction path for concentrated
+swaps remains a separate roadmap item.
+
 Quotation is based on supplied state. Resolve the actual live predecessors and
 complete Script identities before construction, and bind the final signed
 transaction to the immutable user intent. The ordinary Type/Lock groups enforce
@@ -53,6 +76,7 @@ cargo test --locked -p cellscript --test finance_math -- --nocapture
 cargo test --locked -p cellscript --test finance_quotes -- --nocapture
 cargo test --locked -p cellscript --test finance_protocol -- --nocapture
 cargo test --locked -p cellscript --test finance_orders -- --nocapture
+cargo test --locked -p cellscript --test finance_concentrated_positions --test finance_concentrated_swaps
 ```
 
 `finance_quotes` uses an independently written Node BigInt model; exact-output
