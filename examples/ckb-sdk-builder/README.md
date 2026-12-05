@@ -314,7 +314,7 @@ of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The pool
 ELF ceiling is 64 KiB. See the [pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
 for the admitted lifecycle.
 
-### Atomic same-pair split route
+### Atomic split routes
 
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
@@ -325,21 +325,28 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
 
 Use a fresh run directory. The fixture creates two constant-product pools
 for one asset pair, reads both exact state OutPoints from a bounded block
-replay and checks the state bytes before quoting. Both amount modes sample
-127 allocations. Generated witnesses invoke the existing composed-swap
-entries for both pools. The holder's standard signature binds the final
-wallet outputs. The checked ProtocolBundle resolves every Script group and
-CellDep against the node. Before submitting, the fixture checks aggregate
-cycles, signed transaction bytes, witness bytes, occupied output capacity
-and the single network fee. After inclusion it reads both successors and
-the holder's balances and checks that the prior quote is stale.
+replay and checks the state bytes before quoting. It then issues a third
+asset and adds pools for a two-hop route beside one of the direct pools.
+Each of the four trades considers 127 allocations. Generated witnesses
+invoke the existing composed-swap entry for every pool. The holder's
+standard signature binds the final wallet outputs. The checked
+ProtocolBundle resolves every Script group and CellDep against the node.
+Before submitting, the fixture checks aggregate cycles, signed transaction
+bytes, witness bytes, occupied output capacity and the single network fee.
+After inclusion it checks all continuing pools and the holder's balances
+and marks the prior quote stale. For the two-hop path, the intermediate
+asset moves between reserves with equal amounts. The transaction consumes
+and creates no intermediate asset in the trader's wallet.
 
-The ceiling for each split is 10,000,000 cycles, 8,192 transaction bytes,
-768 witness bytes and 240,000,000,000 shannons of occupied output capacity.
-The transaction fee is 100,000,000 shannons. The fixture uses an explicit
-zero token-to-network-fee conversion for its sample assets. The SDK accepts
-a caller-supplied conversion for ranking. The [client documentation](../finance_client/README.md)
-describes the bounded search.
+The two-pool ceiling is 10,000,000 cycles, 8,192 transaction bytes, 768
+witness bytes and 240,000,000,000 shannons of occupied output capacity.
+The three-pool ceiling is 14,000,000 cycles, 12,288 transaction bytes, 1,024
+witness bytes and 340,000,000,000 occupied shannons. The fee for each
+transaction is 100,000,000 shannons. The fixture uses a zero
+token-to-network-fee conversion for its sample assets. The SDK accepts a
+caller-supplied conversion for ranking. The
+[client documentation](../finance_client/README.md) describes the bounded
+search.
 
 The [whole-operation freeze history](resource-limits-history/whole-operation-decision-v1.json)
 retains pilot identities, the earlier shared scope-label defect and the exact

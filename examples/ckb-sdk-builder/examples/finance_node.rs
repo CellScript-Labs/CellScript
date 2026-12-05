@@ -610,7 +610,7 @@ fn execute(options: &Options) -> Result<()> {
         eprintln!("[finance-node] issuing two genuinely enforcing assets");
         let assets = protocol::issue_assets(&programs, &mut node, &mut wallet, &mut secondary)?;
         if options.split_route {
-            eprintln!("[finance-node] executing signed trades across two pools");
+            eprintln!("[finance-node] executing signed direct and multi-hop splits");
             return split_route::run(&mut node, &programs, &mut wallet, &mut secondary, assets);
         }
         if options.operations {

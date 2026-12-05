@@ -47,7 +47,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | Position lifecycle, ownership transfer, collection and non-custodial subscriptions exercised through the SDK and on-chain validation. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The existing pool scripts execute a matching three-transaction migration in CKB-VM. Atomic execution, generalized command envelopes and migration privileges remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
-| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded paths and direct splits, carries predecessor and tick-root coordinates, and ranks routes using net amounts and fee estimates. It reports incomplete observations and unsupported extensions. The [Cell index](../../../examples/finance_client/cell_index.rs) and [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) replay exact block paths and handle bounded fork rollback. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#atomic-same-pair-split-route) signs and executes same-pair constant-product splits in both amount modes, charges one transaction fee and reconciles both pools and the wallet. Multihop split execution, persistent reconstruction of all protocol state and extension-aware materialization remain open. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits, carries predecessor and tick-root coordinates, and ranks routes using net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs) and [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) replay exact block paths and handle bounded fork rollback. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) signs and executes two direct legs and a mixed direct/two-hop split in both amount modes. Each split pays one transaction fee and reconciles participating reserves and the wallet. Persistent reconstruction of all protocol state and extension-aware materialization remain open. |
 
 The operations fixture ran 39 cases against pinned CKB source revision
 `f7fa4436737756f97a24e254f22c13a36316ecea`. The original signed pool
@@ -69,10 +69,10 @@ The SHA-256 of `finance-pool-price-history.json` for this run was
 `ed8b5ef1e9748665a402fe8ddee0566d6606a6aa76f547d3b9562f62f7232a6f`.
 
 The same-pair split fixture committed both amount modes on the pinned node.
-Each transaction executed eight Script groups and occupied 214,900,000,000
-shannons across its outputs. The whole transaction paid one 100,000,000
-shannon network fee. Both measured cycle counts matched signed dry-run and
-transaction-pool admission.
+Each transaction executed eight compiled policy groups, two built-in Type ID
+groups and one wallet Lock group. Its outputs occupied 214,900,000,000
+shannons and it paid a single 100,000,000-shannon network fee. Both measured
+cycle counts matched signed dry-run and transaction-pool admission.
 
 | Mode | Input spent | Output received | Best single-pool quote | Cycles | Transaction bytes | Witness bytes |
 | --- | ---: | ---: | --- | ---: | ---: | ---: |
@@ -83,6 +83,24 @@ The exact-output trade left 193 units of its 1,600 input ceiling unspent.
 The SDK checked all actual wallet and reserve changes. The SHA-256 of the
 split fixture's `finance-node-report.json` was
 `5fb4e4c9b10720368e0921dd6e53145fd84d17ca3242a9693f9f02d5d54cadb1`.
+
+The extended fixture executes both direct splits and both mixed-path splits
+on the same pinned node. Each mixed-path transaction updates three pools,
+runs twelve compiled policy groups, three built-in Type ID groups and one
+wallet Lock group, and pays one network fee. The exact-input two-hop branch
+transfers 2,318 intermediate units between reserves. The exact-output branch
+transfers 1,467. The trader's 940,000 intermediate units remain untouched
+and the issued supply remains 1,000,000 units. Each mixed-path transaction's
+outputs occupy 305,100,000,000 shannons.
+
+| Mixed split | Input spent | Output received | Best single-path quote | Cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | --- | ---: | ---: | ---: |
+| Exact input | 2,500 | 7,387 | 6,936 output | 5,889,927 | 5,626 | 717 |
+| Exact output | 2,150 | 5,000 | 2,241 input | 5,886,153 | 5,626 | 717 |
+
+The exact-output trade leaves 250 units of the 2,400 input cap unspent.
+The extended fixture's `finance-node-report.json` had SHA-256
+`20891202e1ef01ef75e00f03cf2aa58c77c029464c9ae32d7f177e304a616ed7`.
 
 ## Compiler, grammar and package tooling findings
 

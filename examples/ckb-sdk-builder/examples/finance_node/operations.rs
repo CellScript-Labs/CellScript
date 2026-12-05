@@ -291,14 +291,26 @@ pub(super) fn initialise(
     assets: [packed::Script; 2],
     nonce: u64,
 ) -> Result<Pool> {
-    let (mut pool, unsigned) = protocol::initialise(programs, node, wallet, assets, 30, nonce, 10_000, 50_000)?;
+    initialise_with_reserves(node, programs, wallet, assets, nonce, [10_000, 50_000])
+}
+
+pub(super) fn initialise_with_reserves(
+    node: &mut Backend,
+    programs: &Programs,
+    wallet: &mut Wallet,
+    assets: [packed::Script; 2],
+    nonce: u64,
+    reserves: [u128; 2],
+) -> Result<Pool> {
+    let [a, b] = reserves;
+    let (mut pool, unsigned) = protocol::initialise(programs, node, wallet, assets, 30, nonce, a, b)?;
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &unsigned)?;
     let authorization = FinanceIntent::new(FinanceIntentParameters {
         operation_id: H256::from(ckb_hash::blake2b_256(pool.identity.as_slice())),
         operation: "operations-pool-initialise".into(),
         owner: node.owner(wallet.key),
         recipient: node.owner(wallet.key),
-        debits: vec![bound(&pool.assets[0], 10_000), bound(&pool.assets[1], 50_000)],
+        debits: vec![bound(&pool.assets[0], a), bound(&pool.assets[1], b)],
         credits: vec![AssetAmountBound {
             asset: pool.lp.clone(),
             encoding: AmountEncoding::PoolShares {

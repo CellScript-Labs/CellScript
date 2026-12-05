@@ -13,8 +13,8 @@ mod route_search;
 use ckb_types::{packed, prelude::*};
 use quote::{Direction, PoolState};
 use route_search::{
-    discover, discover_direct_split, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, SearchError, SplitSearch, Trade,
-    Unavailable,
+    discover, discover_direct_split, discover_split, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, SearchError, SplitSearch,
+    Trade, Unavailable,
 };
 
 const A: [u8; 32] = [1; 32];
@@ -83,8 +83,8 @@ fn direct_splits_match_independent_exhaustive_inputs_and_outputs() {
     assert_eq!(selected.amounts, [total, brute_output]);
     assert_eq!(selected.fees_in_ranking_units, 15);
     assert_eq!(selected.costs.fee_shannons, 10);
-    assert_eq!(selected.legs.each_ref().map(|leg| leg.currencies), [[A, C]; 2]);
-    assert_eq!(selected.legs.each_ref().map(|leg| leg.predecessor.clone()), [out_point(10), out_point(11)]);
+    assert_eq!(selected.paths.each_ref().map(|path| path[0].currencies), [[A, C]; 2]);
+    assert_eq!(selected.paths.each_ref().map(|path| path[0].predecessor.clone()), [out_point(10), out_point(11)]);
     let exact_output = 213;
     let brute_input = (1..exact_output)
         .map(|part| {
@@ -134,13 +134,62 @@ fn split_ranking_counts_absolute_transaction_fees_once() {
     let market = [first, expensive, second];
     let pure = SplitSearch { fee_units_per_shannon: (0, 1), ..split_request(Trade::ExactInput { gross: 101, minimum_output: 1 }) };
     let higher_output = discover_direct_split(CHAIN, &market, pure).unwrap().best.unwrap();
-    assert!(higher_output.legs.iter().any(|leg| leg.pool == [12; 32]));
+    assert!(higher_output.paths.iter().flatten().any(|leg| leg.pool == [12; 32]));
     let rated = SplitSearch { fee_units_per_shannon: (2, 1), ..pure };
     let better_net = discover_direct_split(CHAIN, &market, rated).unwrap().best.unwrap();
-    assert_eq!(better_net.legs.each_ref().map(|leg| leg.pool), [[10; 32], [11; 32]]);
+    assert_eq!(better_net.paths.each_ref().map(|path| path[0].pool), [[10; 32], [11; 32]]);
     assert_eq!(better_net.fees_in_ranking_units, 14);
     assert_eq!(better_net.costs.fee_shannons, pure.shared_costs.fee_shannons + 2);
     assert!(better_net.amounts[1] < higher_output.amounts[1]);
+}
+
+#[test]
+fn mixed_paths_match_an_independent_integer_split_and_conserve_intermediate_units() {
+    let catalog = [fixed_pool(10, [A, C], 220_000, 0), fixed_pool(11, [A, B], 100_000, 0), fixed_pool(12, [B, C], 218_000, 0)];
+    let output = |gross: u64, reserve: u64| reserve * gross * 9970 / (1_000_000_000 + gross * 9970);
+    let reference = (1..201).map(|portion| output(portion, 220_000) + output(output(201 - portion, 100_000), 218_000)).max().unwrap();
+    let request = split_request(Trade::ExactInput { gross: 201, minimum_output: reference });
+    let observed = discover_split(CHAIN, &catalog, 2, 16, request).unwrap();
+    assert!(!observed.path_discovery_truncated);
+    assert_eq!(observed.examined, 200);
+    let selected = observed.best.unwrap();
+    assert_eq!(selected.amounts, [201, reference]);
+    let [direct, via] = selected.paths;
+    assert_eq!(direct.len(), 1);
+    assert_eq!(via.len(), 2);
+    assert_eq!(via[0].amounts[1], via[1].amounts[0]);
+    assert_eq!(via[0].currencies[1], B);
+    let limited = discover_split(CHAIN, &catalog, 2, 2, request).unwrap();
+    assert!(limited.path_discovery_truncated);
+    assert!(limited.best.is_none());
+
+    let wanted = 215;
+    let min_input = |minimum, reserve| (1..300).find(|&input| output(input, reserve) >= minimum).unwrap();
+    let reference = (1..wanted)
+        .map(|portion| min_input(portion, 220_000) + min_input(min_input(wanted - portion, 218_000), 100_000))
+        .min()
+        .unwrap();
+    let request = split_request(Trade::ExactOutput { output: wanted, maximum_input: reference });
+    let exact = discover_split(CHAIN, &catalog, 2, 16, request).unwrap().best.unwrap();
+    assert_eq!(exact.amounts, [reference, wanted]);
+    assert_eq!(exact.paths[1][0].amounts[1], exact.paths[1][1].amounts[0]);
+}
+
+#[test]
+fn rejects_split_paths_when_they_need_the_same_predecessor() {
+    const D: [u8; 32] = [9; 32];
+    let pools = [
+        fixed_pool(10, [A, B], 200_000, 0),
+        fixed_pool(11, [B, C], 200_000, 0),
+        fixed_pool(12, [B, D], 200_000, 0),
+        fixed_pool(13, [D, C], 200_000, 0),
+    ];
+    let trade = Trade::ExactInput { gross: 70, minimum_output: 1 };
+    assert!(discover(CHAIN, &pools, request(trade)).unwrap().best.is_some());
+    let observed = discover_split(CHAIN, &pools, 3, 24, split_request(trade)).unwrap();
+    assert!(!observed.path_discovery_truncated);
+    assert!(observed.best.is_none());
+    assert_eq!(observed.examined, 0);
 }
 
 #[test]

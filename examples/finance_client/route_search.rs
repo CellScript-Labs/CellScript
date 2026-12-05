@@ -141,13 +141,14 @@ pub struct SplitQuote {
     pub amounts: [u64; 2],
     pub fees_in_ranking_units: u128,
     pub costs: Costs,
-    pub legs: [Leg; 2],
+    pub paths: [Vec<Leg>; 2],
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct SplitResult {
     pub best: Option<SplitQuote>,
     pub examined: usize,
+    pub path_discovery_truncated: bool,
     pub budget_exhausted: bool,
     pub sampled_partitions: bool,
     pub unavailable: Vec<(Identity, Unavailable)>,
@@ -198,12 +199,17 @@ fn quote_path(
     path: &[(Identity, Identity)],
     search: Search,
 ) -> Option<Route> {
-    let mut costs = Costs::default();
-    for (identity, _) in path {
-        costs = costs.accumulate(pools[identity].costs, search.costs)?;
-    }
+    let costs =
+        path.iter().try_fold(Costs::default(), |costs, (identity, _)| costs.accumulate(pools[identity].costs, search.costs))?;
+    let legs = quote_legs(pools, path, search.trade)?;
+    let (fee_units, denominator) = search.fee_units_per_shannon;
+    let fees_in_ranking_units = (u128::from(costs.fee_shannons) * u128::from(fee_units)).div_ceil(u128::from(denominator));
+    Some(Route { origin, amounts: [legs.first()?.amounts[0], legs.last()?.amounts[1]], fees_in_ranking_units, costs, legs })
+}
+
+fn quote_legs(pools: &BTreeMap<Identity, &IndexedPool<'_>>, path: &[(Identity, Identity)], trade: Trade) -> Option<Vec<Leg>> {
     let mut legs = Vec::with_capacity(path.len());
-    match search.trade {
+    match trade {
         Trade::ExactInput { gross, minimum_output } => {
             let mut amount = gross;
             for (identity, asset_in) in path {
@@ -222,6 +228,9 @@ fn quote_path(
             let mut amount = output;
             for (identity, asset_in) in path.iter().rev() {
                 let leg = oriented_quote(pools[identity], *asset_in, amount, true)?;
+                if leg.amounts[1] != amount {
+                    return None;
+                }
                 amount = leg.amounts[0];
                 legs.push(leg);
             }
@@ -231,9 +240,7 @@ fn quote_path(
             legs.reverse();
         }
     }
-    let (fee_units, denominator) = search.fee_units_per_shannon;
-    let fees_in_ranking_units = (u128::from(costs.fee_shannons) * u128::from(fee_units)).div_ceil(u128::from(denominator));
-    Some(Route { origin, amounts: [legs.first()?.amounts[0], legs.last()?.amounts[1]], fees_in_ranking_units, costs, legs })
+    Some(legs)
 }
 
 fn amount_rank(candidate: [u64; 2], candidate_fee: u128, current: [u64; 2], current_fee: u128, trade: Trade) -> Ordering {
@@ -259,7 +266,25 @@ pub fn discover_direct_split(
     supplied: &[IndexedPool<'_>],
     search: SplitSearch,
 ) -> Result<SplitResult, SearchError> {
-    let exact_output = matches!(search.trade, Trade::ExactOutput { .. });
+    if supplied.len() > 256 {
+        return Err(SearchError::Bounds);
+    }
+    let direct = supplied
+        .iter()
+        .filter(|pool| pool.currencies == search.currencies || pool.currencies == [search.currencies[1], search.currencies[0]])
+        .cloned()
+        .collect::<Vec<_>>();
+    discover_split(origin, &direct, 1, 256, search)
+}
+
+/// Search two complete simple paths with disjoint pool predecessors.
+pub fn discover_split(
+    origin: ChainSnapshot,
+    supplied: &[IndexedPool<'_>],
+    maximum_hops: usize,
+    maximum_discovered: usize,
+    search: SplitSearch,
+) -> Result<SplitResult, SearchError> {
     let amount = match search.trade {
         Trade::ExactInput { gross, .. } => gross,
         Trade::ExactOutput { output, .. } => output,
@@ -268,44 +293,40 @@ pub fn discover_direct_split(
         || !(2..=quote::MAX_AMOUNT as u64).contains(&amount)
         || !(1..=256).contains(&search.maximum_partitions)
         || !(1..=1024).contains(&search.maximum_examined)
+        || !(1..=4).contains(&maximum_hops)
+        || !(1..=256).contains(&maximum_discovered)
         || search.fee_units_per_shannon.1 == 0
         || supplied.len() > 256
     {
         return Err(SearchError::Bounds);
     }
     let partitions = (amount - 1).min(search.maximum_partitions as u64);
+    let market = catalog(supplied)?;
+    let mut predecessors = std::collections::BTreeSet::new();
+    if !market.pools.values().all(|pool| predecessors.insert(pool.predecessor.clone())) {
+        return Err(SearchError::AliasedPredecessor);
+    }
+    let (paths, _, truncated) = find_paths(&market.pools, search.currencies, maximum_hops, maximum_discovered);
     let mut result = SplitResult {
         best: None,
         examined: 0,
+        path_discovery_truncated: truncated,
         budget_exhausted: false,
         sampled_partitions: partitions < amount - 1,
-        unavailable: Vec::new(),
+        unavailable: market.unavailable,
     };
-    let mut relevant = BTreeMap::new();
-    let mut predecessors = std::collections::BTreeSet::new();
-    for pool in supplied {
-        if pool.currencies != search.currencies && pool.currencies != [search.currencies[1], search.currencies[0]] {
-            continue;
-        }
-        if relevant.insert(pool.identity, pool).is_some() {
-            return Err(SearchError::DuplicatePool(pool.identity));
-        }
-        if !predecessors.insert(pool.predecessor.clone()) {
-            return Err(SearchError::AliasedPredecessor);
-        }
-        if let PoolModel::Unavailable(reason) = pool.model {
-            result.unavailable.push((pool.identity, reason));
-        }
-    }
-    result.unavailable.sort_by_key(|(identity, _)| *identity);
-    let pools = relevant.values().copied().filter(|pool| !matches!(pool.model, PoolModel::Unavailable(_))).collect::<Vec<_>>();
     let mut pairs = Vec::new();
-    for (index, left) in pools.iter().enumerate() {
-        for right in &pools[index + 1..] {
-            if let Some(costs) =
-                search.shared_costs.accumulate(left.costs, search.costs).and_then(|costs| costs.accumulate(right.costs, search.costs))
-            {
-                pairs.push((*left, *right, costs));
+    for (index, left) in paths.iter().enumerate() {
+        for right in &paths[index + 1..] {
+            if left.legs.iter().any(|(id, _)| right.legs.iter().any(|(other, _)| id == other)) {
+                continue;
+            }
+            let costs =
+                left.legs.iter().chain(&right.legs).try_fold(search.shared_costs, |costs, (identity, _)| {
+                    costs.accumulate(market.pools[identity].costs, search.costs)
+                });
+            if let Some(costs) = costs {
+                pairs.push((&left.legs, &right.legs, costs));
             }
         }
     }
@@ -318,10 +339,14 @@ pub fn discover_direct_split(
                 return Ok(result);
             }
             result.examined += 1;
-            let Some(left) = oriented_quote(left, search.currencies[0], share, exact_output) else { continue };
-            let Some(right) = oriented_quote(right, search.currencies[0], amount - share, exact_output) else { continue };
-            let Some(input) = left.amounts[0].checked_add(right.amounts[0]) else { continue };
-            let Some(output) = left.amounts[1].checked_add(right.amounts[1]) else { continue };
+            let branch_trade = |value| match search.trade {
+                Trade::ExactInput { .. } => Trade::ExactInput { gross: value, minimum_output: 1 },
+                Trade::ExactOutput { maximum_input, .. } => Trade::ExactOutput { output: value, maximum_input },
+            };
+            let Some(left) = quote_legs(&market.pools, left, branch_trade(share)) else { continue };
+            let Some(right) = quote_legs(&market.pools, right, branch_trade(amount - share)) else { continue };
+            let Some(input) = left[0].amounts[0].checked_add(right[0].amounts[0]) else { continue };
+            let Some(output) = left.last().unwrap().amounts[1].checked_add(right.last().unwrap().amounts[1]) else { continue };
             let meets_amount = match search.trade {
                 Trade::ExactInput { gross, minimum_output } => input == gross && output >= minimum_output,
                 Trade::ExactOutput { output: desired, maximum_input } => output == desired && input <= maximum_input,
@@ -337,7 +362,7 @@ pub fn discover_direct_split(
             });
             if better {
                 result.best =
-                    Some(SplitQuote { origin, amounts: [input, output], fees_in_ranking_units: fee, costs, legs: [left, right] });
+                    Some(SplitQuote { origin, amounts: [input, output], fees_in_ranking_units: fee, costs, paths: [left, right] });
             }
         }
     }
@@ -349,15 +374,12 @@ struct Path {
     legs: Vec<(Identity, Identity)>,
 }
 
-pub fn discover(origin: ChainSnapshot, supplied: &[IndexedPool<'_>], search: Search) -> Result<SearchResult, SearchError> {
-    if search.currency_in == search.currency_out
-        || !(1..=4).contains(&search.maximum_hops)
-        || !(1..=1024).contains(&search.maximum_examined)
-        || search.fee_units_per_shannon.1 == 0
-        || supplied.len() > 256
-    {
-        return Err(SearchError::Bounds);
-    }
+struct Market<'a, 'ticks> {
+    pools: BTreeMap<Identity, &'a IndexedPool<'ticks>>,
+    unavailable: Vec<(Identity, Unavailable)>,
+}
+
+fn catalog<'a, 'ticks>(supplied: &'a [IndexedPool<'ticks>]) -> Result<Market<'a, 'ticks>, SearchError> {
     let mut pools = BTreeMap::new();
     let mut unavailable = Vec::new();
     for pool in supplied {
@@ -372,40 +394,70 @@ pub fn discover(origin: ChainSnapshot, supplied: &[IndexedPool<'_>], search: Sea
         }
     }
     unavailable.sort_by_key(|(pool, _)| *pool);
+    Ok(Market { pools, unavailable })
+}
+
+fn find_paths(
+    pools: &BTreeMap<Identity, &IndexedPool<'_>>,
+    currencies: [Identity; 2],
+    maximum_hops: usize,
+    maximum_examined: usize,
+) -> (Vec<Path>, usize, bool) {
     let mut edges = BTreeMap::<Identity, Vec<(&IndexedPool<'_>, Identity)>>::new();
     for pool in pools.values().copied().filter(|pool| !matches!(pool.model, PoolModel::Unavailable(_))) {
         let [a, b] = pool.currencies;
         edges.entry(a).or_default().push((pool, b));
         edges.entry(b).or_default().push((pool, a));
     }
-    let mut paths = VecDeque::from([Path { currencies: vec![search.currency_in], legs: Vec::new() }]);
-    let mut result = SearchResult { best: None, examined: 0, truncated: false, unavailable };
+    let mut paths = VecDeque::from([Path { currencies: vec![currencies[0]], legs: Vec::new() }]);
+    let mut complete = Vec::new();
+    let mut examined = 0;
+    let mut truncated = false;
     while let Some(path) = paths.pop_front() {
         let last = *path.currencies.last().expect("path has a first currency");
-        if last == search.currency_out {
-            if let Some(route) = quote_path(origin, &pools, &path.legs, search)
-                && result.best.as_ref().is_none_or(|old| compare(&route, old, search.trade).is_gt())
-            {
-                result.best = Some(route);
-            }
+        if last == currencies[1] {
+            complete.push(path);
             continue;
         }
-        if path.legs.len() == search.maximum_hops {
+        if path.legs.len() == maximum_hops {
             continue;
         }
         for &(pool, next) in edges.get(&last).into_iter().flatten() {
             if path.currencies.contains(&next) {
                 continue;
             }
-            if result.examined == search.maximum_examined {
-                result.truncated = true;
+            if examined == maximum_examined {
+                truncated = true;
                 break;
             }
-            result.examined += 1;
+            examined += 1;
             let mut extended = Path { currencies: path.currencies.clone(), legs: path.legs.clone() };
             extended.currencies.push(next);
             extended.legs.push((pool.identity, last));
             paths.push_back(extended);
+        }
+    }
+    (complete, examined, truncated)
+}
+
+pub fn discover(origin: ChainSnapshot, supplied: &[IndexedPool<'_>], search: Search) -> Result<SearchResult, SearchError> {
+    if search.currency_in == search.currency_out
+        || !(1..=4).contains(&search.maximum_hops)
+        || !(1..=1024).contains(&search.maximum_examined)
+        || search.fee_units_per_shannon.1 == 0
+        || supplied.len() > 256
+    {
+        return Err(SearchError::Bounds);
+    }
+    let market = catalog(supplied)?;
+    let (paths, examined, truncated) =
+        find_paths(&market.pools, [search.currency_in, search.currency_out], search.maximum_hops, search.maximum_examined);
+    let mut result = SearchResult { best: None, examined, truncated, unavailable: market.unavailable };
+    for path in paths {
+        if let Some(route) = quote_path(origin, &market.pools, &path.legs, search)
+            && result.best.as_ref().is_none_or(|old| compare(&route, old, search.trade).is_gt())
+        {
+            result.best = Some(route);
         }
     }
     Ok(result)

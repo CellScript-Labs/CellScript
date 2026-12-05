@@ -111,21 +111,24 @@ budgets. Incomplete snapshots and unsupported extension configurations are
 returned as named unavailable entries. The routine works on the supplied
 snapshot set.
 
-`discover_direct_split` quotes two independent pools for the same currency
-pair. It checks exact input totals or exact output totals and the caller's
-aggregate minimum or maximum. It charges the caller's shared transaction
-costs once, adds the two leg costs and compares fee-adjusted amounts. It
-considers at most 256 partitions and 1,024 pair-and-partition candidates.
-The result distinguishes a sampled grid from an exhausted evaluation
-budget. Each leg carries a distinct predecessor OutPoint and the full
-source snapshot identity.
+`discover_split` quotes two simple paths between the same currencies.
+Each path may use up to four pools. The paths must use distinct pool
+predecessors, and each intermediate amount must match the next leg's input.
+The same-pair `discover_direct_split` entry searches just one leg per path.
+Both entries check the aggregate amount limit, charge shared transaction
+costs once and add the per-leg costs before comparing fee-adjusted amounts.
+The flexible search caps path discovery at 256 extensions. Both entries
+use at most 256 amount partitions and 1,024 pair-and-partition evaluations.
+The result flags a truncated graph search, a sampled grid and an exhausted
+evaluation budget separately. Each leg carries its exact predecessor and
+the plan carries the common source snapshot.
 
-The [private-node split fixture](../ckb-sdk-builder/README.md#atomic-same-pair-split-route)
+The [private-node split fixture](../ckb-sdk-builder/README.md#atomic-split-routes)
 materializes both amount modes through the existing constant-product
-pool policies. Each split is one holder-signed transaction with two pool
-updates, a single funding change output and the exact remaining asset
-balances. Multihop split execution and extension-aware materialization
-remain open.
+pool policies. It executes two direct legs on the same pair and a direct
+leg alongside a two-hop route. Each split is one holder-signed transaction
+with a single funding change output and exact remaining asset balances.
+Extension-aware materialization remains open.
 
 [`cell_index.rs`](cell_index.rs) reconstructs matching live Cells from
 ordered CKB blocks. It preserves the full Cell bytes, OutPoint and creation
