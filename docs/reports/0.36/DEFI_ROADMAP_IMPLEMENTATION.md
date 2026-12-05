@@ -47,7 +47,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. Subscriptions, delegation, notifications and independent integrator reproduction remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
-| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. A confirmed concentrated tick index is available from block replay. Verified disk checkpoints resume prior concentrated observations. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -434,10 +434,30 @@ and follows the same signed swap into its replacement block. The
 two-leaf checkpoint occupies 391 bytes. The 34-case node report has
 SHA-256 `7daa15d16e23c241cd72b9335dbda7fdd37bfcf76858163392331bde0e0b1f56`.
 
-The shared replay limit applies per window. An initial scan requires the
-creation state within that window. The application can save verified
-observations regularly and keep an earlier checkpoint for reorganization
-recovery.
+### Paginated cold replay
+
+The SDK can start at the pool's creation without a checkpoint and scan to the
+selected current tip through overlapping windows. Callers set the maximum
+window count and a window size from two to 4,096 blocks. The SDK checks that
+the range fits before requesting blocks. Each window inherits the exact
+last state OutPoint, revision and tick index. It retains only the previous
+boundary block and the current endpoint in addition to the ongoing replay
+state. The final pool Cell is checked for confirmed liveness.
+
+The history fixture crosses a 4,096-block window without a checkpoint and
+reads all 4,098 block heights once. The resulting index equals the index
+recovered from disk. A second test places two funding transactions in a
+shared boundary block, confirms each is applied once and rejects a sequence
+whose next window belongs to a different branch.
+
+The pinned node uses 23 four-block windows to reconstruct the index for the
+first concentrated swap. It compares the direct route's amounts with the
+settlement plan in both amount modes, checks the quote's tip, pool predecessor
+and root, and then signs and submits the corresponding transactions. The
+exact-input route spends 26 units and receives 23. The exact-output route
+spends five units and receives four. Each uses 171,700,000,000 shannons of
+occupied output capacity. The 34-case node report has SHA-256
+`73729597ddc3a23e1f196a65011dc5eda598102c9f293d52349574b6b88195cdcb`.
 
 ### Concentrated price history
 

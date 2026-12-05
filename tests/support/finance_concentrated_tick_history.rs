@@ -3,7 +3,7 @@ use concentrated_pool::{Digest, PoolBalances, PositionOpening};
 use concentrated_positions::{quote_principal, FundingChange, TickRange, CENTER_TICK};
 use concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, STEPS};
 use concentrated_swaps::{price_at_tick, Amount, Direction, Request};
-use concentrated_tick_history::{TickCheckpoint, TickContracts, TickSnapshot};
+use concentrated_tick_history::{ReplayLimits, TickCheckpoint, TickContracts, TickSnapshot};
 use concentrated_tick_index::{RangeLiquidityChange, TickIndex};
 
 const STATE_INPUT: usize = 1;
@@ -198,6 +198,22 @@ fn replays_funding_and_crossing_witnesses_at_nonzero_coordinates_across_replacem
     assert_eq!(included.state, point(&swapped));
     assert_eq!(included.index.swap_ticks(), accepted.index.swap_ticks());
     assert_ne!(included.tip, accepted.tip);
+    let pages = ReplayLimits { window_blocks: 2, max_windows: 2 };
+    let cold = TickSnapshot::replay_paginated(&f.source, &f.key, &contracts, reference(&first_tip), pages, |height| {
+        Ok::<_, PoolHistoryError>([&f.first, &funding_block, &first_tip][height as usize].clone())
+    })
+    .unwrap();
+    assert_eq!(cold.state, accepted.state);
+    assert_eq!(cold.balances, accepted.balances);
+    assert!(cold.index.initialized().eq(accepted.index.initialized()));
+
+    let other_funding = block(Some(&f.first), 21, vec![]);
+    let fork = block(Some(&other_funding), 31, vec![]);
+    let spliced = TickSnapshot::replay_paginated(&f.source, &f.key, &contracts, reference(&fork), pages, |height| {
+        Ok::<_, PoolHistoryError>([&f.first, &funding_block, &fork][height as usize].clone())
+    });
+    assert!(matches!(spliced, Err(PoolHistoryError::BlockRange)));
+
     assert!(matches!(
         f.replay(&contracts, reference(&first_tip), &[&f.first, &funding_block, &alternative]),
         Err(PoolHistoryError::BlockRange)
@@ -290,6 +306,26 @@ fn resumes_nonempty_on_disk_checkpoint_past_the_genesis_replay_limit() {
     assert_eq!(restored.balances, balances);
     assert!(restored.index.initialized().eq(index.initialized()));
     assert_eq!(fetches, [1, checkpoint_height as u64, MAX_REPLAY_BLOCKS as u64, tip_height]);
+    let replay = ReplayLimits { window_blocks: MAX_REPLAY_BLOCKS as u64, max_windows: 2 };
+    let mut fetched = Vec::new();
+    let cold = {
+        let mut load = |height| {
+            fetched.push(height);
+            Ok::<_, PoolHistoryError>(blocks[height as usize].clone())
+        };
+        let under_budget = ReplayLimits { max_windows: 1, ..replay };
+        assert!(matches!(
+            TickSnapshot::replay_paginated(&f.source, &f.key, &contracts, tip, under_budget, &mut load),
+            Err(PoolHistoryError::BlockRange)
+        ));
+        TickSnapshot::replay_paginated(&f.source, &f.key, &contracts, tip, replay, &mut load).unwrap()
+    };
+    fetched.sort_unstable();
+    assert_eq!(fetched, (0..=tip_height).collect::<Vec<_>>());
+    assert_eq!(cold.tip, tip);
+    assert_eq!(cold.state, restored.state);
+    assert_eq!(cold.balances, restored.balances);
+    assert!(cold.index.initialized().eq(restored.index.initialized()));
 
     let mut bytes = std::fs::read(&path).unwrap();
     *bytes.last_mut().unwrap() ^= 1;

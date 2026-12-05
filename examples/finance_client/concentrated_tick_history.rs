@@ -9,7 +9,7 @@ use super::{
     concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
     pool_history::{
         checked_block, read_at_node, replay_states_from, NodeHistoryError, PoolHistoryError, PoolSource, ReplayAnchor,
-        StateTransition, TimedBlock,
+        StateTransition, TimedBlock, MAX_REPLAY_BLOCKS,
     },
 };
 use cellscript::{ckb_blake2b256, fixed_cell_builder::FixedCellContract};
@@ -29,6 +29,28 @@ pub struct TickContracts<'a> {
     pub reserve_code: packed::Byte32,
     pub position_code: packed::Byte32,
     pub receipt_code: packed::Byte32,
+}
+
+/// Bound a cold scan before fetching blocks. Adjacent windows share one
+/// validated endpoint, so each following window advances by one fewer block.
+#[derive(Clone, Copy)]
+pub struct ReplayLimits {
+    pub window_blocks: u64,
+    pub max_windows: u64,
+}
+
+impl ReplayLimits {
+    pub fn window_count(self, creation: BlockRef, tip: BlockRef) -> Result<u64, PoolHistoryError> {
+        if !(2..=MAX_REPLAY_BLOCKS as u64).contains(&self.window_blocks) {
+            return Err(PoolHistoryError::BlockRange);
+        }
+        let span = tip.height.checked_sub(creation.height).ok_or(PoolHistoryError::BlockRange)?;
+        let windows = span.div_ceil(self.window_blocks - 1).max(1);
+        if windows > self.max_windows {
+            return Err(PoolHistoryError::BlockRange);
+        }
+        Ok(windows)
+    }
 }
 
 #[derive(Debug)]
@@ -52,6 +74,41 @@ impl TickSnapshot {
         fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
     ) -> Result<Self, E> {
         Self::replay_from(source, key, contracts, tip, None, fetch)
+    }
+
+    pub fn replay_paginated<E: From<PoolHistoryError>>(
+        source: &PoolSource,
+        key: &PoolKey,
+        contracts: &TickContracts<'_>,
+        tip: BlockRef,
+        limits: ReplayLimits,
+        mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    ) -> Result<Self, E> {
+        let windows = limits.window_count(source.creation_block, tip)?;
+        let mut end_height = source.creation_block.height;
+        let mut snapshot = None;
+        let mut boundary: Option<TimedBlock> = None;
+        for _ in 0..windows {
+            end_height = end_height.saturating_add(limits.window_blocks - 1).min(tip.height);
+            let end = fetch(end_height)?;
+            let page_tip = BlockRef { hash: end.block.hash().unpack(), height: end.block.number() };
+            if page_tip.height != end_height || (end_height == tip.height && page_tip != tip) {
+                return Err(PoolHistoryError::BlockRange.into());
+            }
+            snapshot = Some(Self::replay_from(source, key, contracts, page_tip, snapshot, |height| {
+                if height == end_height {
+                    return Ok(end.clone());
+                }
+                if let Some(previous) = &boundary
+                    && height == previous.block.number()
+                {
+                    return Ok(previous.clone());
+                }
+                fetch(height)
+            })?);
+            boundary = Some(end);
+        }
+        snapshot.ok_or_else(|| PoolHistoryError::MissingCreation.into())
     }
 
     pub fn save_checkpoint(&self, path: &Path) -> anyhow::Result<()> {
@@ -174,6 +231,20 @@ pub fn read_ticks(
     read_at_node(source, tip, client, |fetch| TickSnapshot::replay(source, key, contracts, tip, fetch))
 }
 
+pub fn read_ticks_paginated(
+    source: &PoolSource,
+    key: &PoolKey,
+    contracts: &TickContracts<'_>,
+    tip: BlockRef,
+    limits: ReplayLimits,
+    client: &CkbRpcClient,
+) -> Result<TickSnapshot, NodeHistoryError> {
+    let snapshot =
+        read_at_node(source, tip, client, |fetch| TickSnapshot::replay_paginated(source, key, contracts, tip, limits, fetch))?;
+    require_live_snapshot(source, &snapshot, client)?;
+    Ok(snapshot)
+}
+
 pub fn read_ticks_from_checkpoint(
     source: &PoolSource,
     key: &PoolKey,
@@ -183,6 +254,12 @@ pub fn read_ticks_from_checkpoint(
     client: &CkbRpcClient,
 ) -> Result<TickSnapshot, NodeHistoryError> {
     let snapshot = read_at_node(source, tip, client, |fetch| TickSnapshot::resume(source, key, contracts, tip, checkpoint, fetch))?;
+    require_live_snapshot(source, &snapshot, client)?;
+    Ok(snapshot)
+}
+
+fn require_live_snapshot(source: &PoolSource, snapshot: &TickSnapshot, client: &CkbRpcClient) -> Result<(), NodeHistoryError> {
+    let tip = snapshot.tip;
     require_tip(client, tip)?;
     let response = client.get_live_cell_with_include_tx_pool(snapshot.state.clone().into(), true, false)?;
     let live = response.cell.filter(|_| response.status == "live").ok_or(PoolHistoryError::InactiveCheckpointState)?;
@@ -195,7 +272,7 @@ pub fn read_ticks_from_checkpoint(
         return Err(PoolHistoryError::InactiveCheckpointState.into());
     }
     require_tip(client, tip)?;
-    Ok(snapshot)
+    Ok(())
 }
 
 fn require_tip(client: &CkbRpcClient, tip: BlockRef) -> Result<(), NodeHistoryError> {

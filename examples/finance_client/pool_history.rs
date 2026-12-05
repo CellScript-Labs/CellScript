@@ -26,6 +26,7 @@ pub struct PoolSource {
     pub creation_block: BlockRef,
 }
 
+#[derive(Clone)]
 pub struct TimedBlock {
     pub block: BlockView,
     pub median_millis: u64,

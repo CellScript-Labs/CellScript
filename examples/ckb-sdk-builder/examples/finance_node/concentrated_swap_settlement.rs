@@ -1,9 +1,24 @@
 use super::*;
 use crate::{
+    backend::FEE,
     concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, STEPS},
-    concentrated_tick_history::{read_ticks, read_ticks_from_checkpoint, TickCheckpoint, TickContracts, TickSnapshot},
+    concentrated_tick_history::{
+        read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, ReplayLimits, TickCheckpoint, TickContracts, TickSnapshot,
+    },
     pool_history::NodeHistoryError,
+    route_search::{discover, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, Trade},
 };
+
+use ckb_types::core::Capacity;
+
+const COLD_REPLAY: ReplayLimits = ReplayLimits { window_blocks: 4, max_windows: 128 };
+const ROUTE_COSTS: Costs = Costs { fee_shannons: FEE, cycles: 5_000_000, witness_bytes: 4_608, occupied_shannons: 200_000_000_000 };
+
+enum TickRead<'a> {
+    Cold,
+    Checkpoint(&'a Path),
+    Historical,
+}
 
 pub(super) fn observe(
     node: &mut Backend,
@@ -40,14 +55,24 @@ fn settle(
     label: &str,
 ) -> Result<Value> {
     let checkpoint = node.run_dir.join("confirmed-concentrated-ticks.bin");
-    let previous_checkpoint = (request.direction == Direction::AToB).then_some(checkpoint.as_path());
-    let before = observe_ticks(node, programs, pool, current_tip(node)?, previous_checkpoint)?;
+    let tip = current_tip(node)?;
+    let (mode, cold_windows) = if request.direction == Direction::BToA {
+        let windows =
+            COLD_REPLAY.window_count(pool.creation_block, tip).map_err(|error| anyhow::anyhow!("cold tick window: {error:?}"))?;
+        ensure!(windows > 1, "cold tick replay fixture should cross a window boundary");
+        (TickRead::Cold, Some(windows))
+    } else {
+        (TickRead::Checkpoint(&checkpoint), None)
+    };
+    let before = observe_ticks(node, programs, pool, tip, mode)?;
     before.save_checkpoint(&checkpoint)?;
     ensure!(before.state == live.cells[0] && before.balances == live.balances, "{label} replayed a different pool predecessor");
     let hash = script_hash(&pool.identity);
-    let plan = prepare_swap(hash, before.balances, before.index, request).with_context(|| format!("{label} swap quote"))?;
-    ensure!(plan.crossings == [live.position.boundaries[1]], "{label} did not cross the live upper tick");
     let source_asset = usize::from(request.direction == Direction::BToA);
+    let quoted = quote_from_confirmed_index(pool, &before, request, source_asset)?;
+    let plan = prepare_swap(hash, before.balances, before.index, request).with_context(|| format!("{label} swap quote"))?;
+    ensure!([plan.input, plan.output] == quoted, "{label} route and settlement quotes differ");
+    ensure!(plan.crossings == [live.position.boundaries[1]], "{label} did not cross the live upper tick");
     let wallet_input = &live.funding_cells[source_asset];
     let change = value(node, wallet_input)?.checked_sub(u128::from(plan.input)).context("swap funding")?;
     let owner = node.owner(wallet.key);
@@ -59,6 +84,11 @@ fn settle(
     outputs.push(token_cell(&programs.asset, node, &pool.key.assets[source_asset], wallet.key, change)?);
     let expected = outputs.clone();
     outputs.push(cell(owner.clone(), None, vec![]));
+    let occupied_shannons = outputs.iter().try_fold(0u64, |total, (output, data)| {
+        let used = output.occupied_capacity(Capacity::bytes(data.len())?)?.as_u64();
+        total.checked_add(used).context("sum of occupied route capacity")
+    })?;
+    ensure!(occupied_shannons <= ROUTE_COSTS.occupied_shannons, "{label} exceeds its route capacity estimate");
     let mut inputs = live.cells[..3].to_vec();
     inputs.extend([wallet_input.clone(), wallet.funding()?]);
     let coordinates = [Arg::U64(0), Arg::U64(0)];
@@ -71,12 +101,12 @@ fn settle(
     );
     let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
     let before_reorg = (request.direction == Direction::AToB).then(|| node.live.clone());
-    let (signed, admission) = submit_with_limits(node, programs, &tx, 7500, 4608)?;
+    let (signed, admission) = submit_with_limits(node, programs, &tx, 7500, ROUTE_COSTS.witness_bytes as usize)?;
     let points = node.complete_submitted(&signed, label, admission)?;
     for (point, output) in points.iter().zip(&expected) {
         ensure!(node.refresh(point)? == *output, "{label} committed a different Cell than the SDK built");
     }
-    let mut after = observe_ticks(node, programs, pool, current_tip(node)?, Some(&checkpoint))?;
+    let mut after = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Checkpoint(&checkpoint))?;
     ensure!(after.state == points[0] && after.balances == plan.successor, "{label} replayed a different successor");
     ensure!(after.index.swap_ticks() == plan.index.swap_ticks(), "{label} replayed different boundary changes");
     let mut reorganization = Value::Null;
@@ -84,10 +114,10 @@ fn settle(
         let branch_checkpoint = node.run_dir.join("replaced-concentrated-ticks.bin");
         after.save_checkpoint(&branch_checkpoint)?;
         let invalid_checkpoint = node.run_dir.join("skipped-concentrated-successor.bin");
-        let mut skipped_successor = observe_ticks(node, programs, pool, before.tip, None)?;
+        let mut skipped_successor = observe_ticks(node, programs, pool, before.tip, TickRead::Historical)?;
         skipped_successor.tip = after.tip;
         skipped_successor.save_checkpoint(&invalid_checkpoint)?;
-        let skipped = observe_ticks(node, programs, pool, after.tip, Some(&invalid_checkpoint));
+        let skipped = observe_ticks(node, programs, pool, after.tip, TickRead::Checkpoint(&invalid_checkpoint));
         ensure!(
             matches!(
                 skipped.as_ref().err().and_then(|error| error.downcast_ref::<NodeHistoryError>()),
@@ -98,7 +128,7 @@ fn settle(
         node.node.rpc("truncate", vec![json!(prefixed(&before.tip.hash))])?;
         let reverted_tip = current_tip(node)?;
         ensure!(reverted_tip == before.tip, "{label} rolled back to a different tip");
-        let replaced = observe_ticks(node, programs, pool, reverted_tip, Some(&branch_checkpoint));
+        let replaced = observe_ticks(node, programs, pool, reverted_tip, TickRead::Checkpoint(&branch_checkpoint));
         ensure!(
             matches!(
                 replaced.as_ref().err().and_then(|error| error.downcast_ref::<NodeHistoryError>()),
@@ -106,7 +136,7 @@ fn settle(
             ),
             "{label} accepted the replaced checkpoint"
         );
-        let reverted = observe_ticks(node, programs, pool, reverted_tip, Some(&checkpoint))?;
+        let reverted = observe_ticks(node, programs, pool, reverted_tip, TickRead::Checkpoint(&checkpoint))?;
         ensure!(reverted.state == before.state && reverted.balances == before.balances, "{label} retained a reverted tick root");
 
         node.live = saved_live;
@@ -115,8 +145,8 @@ fn settle(
         CkbSdkAcceptance::new(&node.rpc).send_transaction(&signed)?;
         let rebroadcast = json!({"test_driver_action":"rebroadcast identical signed swap bytes after a test-chain reorganization"});
         let repeated = node.complete_submitted(&signed, &format!("{label}-reincluded"), rebroadcast)?;
-        let replacement = observe_ticks(node, programs, pool, current_tip(node)?, Some(&checkpoint))?;
-        let abandoned = observe_ticks(node, programs, pool, replacement.tip, Some(&branch_checkpoint));
+        let replacement = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Checkpoint(&checkpoint))?;
+        let abandoned = observe_ticks(node, programs, pool, replacement.tip, TickRead::Checkpoint(&branch_checkpoint));
         ensure!(
             matches!(
                 abandoned.as_ref().err().and_then(|error| error.downcast_ref::<NodeHistoryError>()),
@@ -158,11 +188,63 @@ fn settle(
     Ok(json!({"case":label, "pay_in":plan.input, "receive":plan.output, "crossings":plan.crossings,
         "tick":live.balances.tick, "active_liquidity":live.balances.liquidity,
         "proof_bytes":plan.proof.len(), "tick_root":prefixed(&live.balances.root), "replay_tip":prefixed(&after.tip.hash),
-        "replayed_state":prefixed(after.state.as_slice()), "initialized_ticks":after.index.swap_ticks().len(),
+        "replayed_state":prefixed(after.state.as_slice()), "initialized_ticks":after.index.swap_ticks().len(), "cold_replay_windows":cold_windows,
+        "route_quote_amounts":quoted, "occupied_shannons":occupied_shannons,
         "reorganization":reorganization, "receipt_capacity_refund":prefixed(refund_point.as_slice())}))
 }
 
-fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef, checkpoint: Option<&Path>) -> Result<TickSnapshot> {
+fn quote_from_confirmed_index(pool: &Pool, observed: &TickSnapshot, request: Request, source_asset: usize) -> Result<[u64; 2]> {
+    let identity = script_hash(&pool.identity);
+    let currencies = pool.key.assets.each_ref().map(script_hash);
+    let balances = observed.balances;
+    let origin = ChainSnapshot { genesis: pool.key.network, tip: observed.tip.hash, height: observed.tip.height, confirmed: true };
+    let trade = match request.amount {
+        Amount::ExactInput { gross, minimum_output } => Trade::ExactInput { gross, minimum_output },
+        Amount::ExactOutput { output, maximum_input } => Trade::ExactOutput { output, maximum_input },
+    };
+    let pool = IndexedPool {
+        identity,
+        predecessor: observed.state.clone(),
+        currencies,
+        model: PoolModel::Concentrated {
+            state: Snapshot {
+                price: balances.price,
+                liquidity: balances.liquidity,
+                principal: balances.principal,
+                fee_inventory: balances.position_fees,
+                growth: balances.growth,
+            },
+            ticks: &observed.index,
+            root: balances.root,
+            limits: [request.price_limit; 2],
+            fee_bps: request.fee_bps,
+            step_limit: request.step_limit,
+        },
+        costs: ROUTE_COSTS,
+    };
+    let query = Search {
+        currency_in: currencies[source_asset],
+        currency_out: currencies[1 - source_asset],
+        trade,
+        maximum_hops: 1,
+        maximum_examined: 1,
+        costs: ROUTE_COSTS,
+        fee_units_per_shannon: (0, 1),
+    };
+    let route = discover(origin, &[pool], query)
+        .map_err(|error| anyhow::anyhow!("concentrated route discovery: {error:?}"))?
+        .best
+        .context("confirmed pool is unquotable for this trade")?;
+    let leg = route.legs.as_slice();
+    ensure!(
+        matches!(leg, [leg] if leg.predecessor == observed.state && leg.pool == identity && leg.tick_root == Some(balances.root)),
+        "route quote did not retain its confirmed pool coordinates"
+    );
+    ensure!(route.origin == origin, "route quote did not retain its confirmed tip");
+    Ok(route.amounts)
+}
+
+fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef, mode: TickRead<'_>) -> Result<TickSnapshot> {
     let source = PoolSource {
         network: node.network_domain,
         pool_type: pool.identity.clone(),
@@ -181,8 +263,11 @@ fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef
         position_code: programs.position.script(&[]).code_hash(),
         receipt_code: programs.swap.script(&[]).code_hash(),
     };
-    match checkpoint {
-        Some(path) => Ok(read_ticks_from_checkpoint(&source, &pool.key, &contracts, tip, TickCheckpoint::load(path)?, &node.rpc)?),
-        None => Ok(read_ticks(&source, &pool.key, &contracts, tip, &node.rpc)?),
+    match mode {
+        TickRead::Cold => Ok(read_ticks_paginated(&source, &pool.key, &contracts, tip, COLD_REPLAY, &node.rpc)?),
+        TickRead::Checkpoint(path) => {
+            Ok(read_ticks_from_checkpoint(&source, &pool.key, &contracts, tip, TickCheckpoint::load(path)?, &node.rpc)?)
+        }
+        TickRead::Historical => Ok(read_ticks(&source, &pool.key, &contracts, tip, &node.rpc)?),
     }
 }
