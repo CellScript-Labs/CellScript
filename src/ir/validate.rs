@@ -109,6 +109,58 @@ fn validate_body(module: &IrModule, name: &str, params: &[IrParam], body: &IrBod
             IrTerminator::Return(_) => {}
         }
     }
+    validate_wide_narrowing(name, body)
+}
+
+fn validate_wide_narrowing(callable: &str, body: &IrBody) -> Result<()> {
+    let moves = body
+        .blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(block, value)| {
+            value.instructions.iter().enumerate().filter_map(move |(index, instruction)| {
+                let IrInstruction::Move { dest, src } = instruction else { return None };
+                let bound = wide_narrowing_maximum(src, &dest.ty)?;
+                Some((block, index, src, bound))
+            })
+        })
+        .collect::<Vec<_>>();
+    if moves.is_empty() {
+        return Ok(());
+    }
+    let graph = super::condition_fusion::ControlFlowGraph::new(&body.blocks);
+    let mut incoming = vec![Vec::new(); body.blocks.len()];
+    for (predecessor, targets) in graph.edges.iter().enumerate() {
+        for target in targets.iter().flatten() {
+            incoming[*target].push(predecessor);
+        }
+    }
+    for (block, index, source, bound) in moves {
+        let fail = || invalid(format!("callable '{callable}' narrows a u128 without its checked range branch"));
+        // The move must immediately follow the successful check. Entry and
+        // alternate edges could otherwise reach it with a different value.
+        let [predecessor] = incoming[block].as_slice() else { return Err(fail()) };
+        if block == 0 || index != 0 || !matches!(source, IrOperand::Var(_)) {
+            return Err(fail());
+        }
+        let predecessor = &body.blocks[*predecessor];
+        let IrTerminator::Branch { cond: IrOperand::Var(cond), then_block, else_block } = &predecessor.terminator else {
+            return Err(fail());
+        };
+        let failure = &body.blocks[graph.indices[else_block]];
+        if *then_block != body.blocks[block].id
+            || failure.runtime_error != Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid)
+            || !matches!(&failure.terminator, IrTerminator::Return(_))
+        {
+            return Err(fail());
+        }
+        if !matches!(predecessor.instructions.last(),
+            Some(IrInstruction::Binary { dest, op: BinaryOp::Le, left, right: IrOperand::Const(maximum) })
+                if dest.id == cond.id && left == source && *maximum == bound)
+        {
+            return Err(fail());
+        }
+    }
     Ok(())
 }
 

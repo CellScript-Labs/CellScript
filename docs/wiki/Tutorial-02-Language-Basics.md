@@ -174,6 +174,10 @@ let amount64: u64 = amount16        // rejected
 let explicit: u64 = amount16 as u64 // accepted
 ```
 
+A narrowing cast such as `quote as u64` checks the entire unsigned value,
+including both limbs of a `u128` quote. An overflow exits with runtime
+error 20. A successful cast preserves the value at the target width.
+
 Compound assignment is a write boundary. `target += rhs` is valid only when
 `rhs` is the same width as, or narrower than, `target`. `u128` supports checked
 add, subtract, multiply, divide, remainder, comparison, calls, parameters, and

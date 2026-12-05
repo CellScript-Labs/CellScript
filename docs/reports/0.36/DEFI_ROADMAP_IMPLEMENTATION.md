@@ -308,7 +308,7 @@ bytes. The run's
 | Area | Observed in protocol packages | Proposed change |
 | --- | --- | --- |
 | Signed decimal literals | Both `private const MIN_TICK: i32 = -4096;` and `let minimum: i32 = -4096;` failed with a type mismatch because the unary expression inferred `u64`. | Fixed contextual `i32` literals and named constant lowering. Lowering uses the existing signed arithmetic representation. The `i32::MIN` case subtracts one from `-2147483647` in typed IR. |
-| Numeric conversions | The compiler rejects variable `i32 as u64`, `u64 as i32` and bounded `u128 as u64`. Tick math uses a checked offset index and preserves wide values. | Define checked numeric conversion across the compiler, simulator and independent checker, with exact bounds and error behavior. |
+| Numeric conversions | The original compiler rejected a checked `u128 as u64` even when the input was known to fit. The `usize` round trip also exposed a missing scalar-to-`u128` widening path in code generation. | Implemented guarded `u128` narrowing into the five unsigned target types and scalar `usize` widening. Variable conversions between signed and unsigned types still need a checked contract. |
 | Aggregate return ABI | Direct payload enum returns of 17, 33 and 66 bytes exceed the 16-byte limit. Wrapping the wide enum in a record still produced `E2102` in the linked quote probe. Ordinary records with an explicit acceptance flag pass production compilation. | Bind payload-bearing sum results using the fixed-result producer and consumer contracts. Cover cross-package layout identity, return-slot byte checking and independent rejection. |
 | Grammar | The numeric factor table using integer `match` patterns was rejected. Exponentiation by squaring is shorter and covers the same admitted tick domain. Boundary checks use `require` in the action and ordinary result values in the library. | The current quote library has no dependency on new grammar. Revisit literal patterns only if a later numeric dispatch site provides a concrete use case. |
 | Formatter file selection | A `cellc fmt` invocation naming a single standalone finance fixture rewrote 25 additional tracked fixtures in its parent directory. A two-file reproduction confirmed that `fmt a.cell` also rewrote `b.cell`. | Fixed explicit `.cell` selection for both check and write modes. Directories and `Cell.toml` still select the package's own sources. Regression coverage includes standalone and package-backed files, an invalid unselected sibling, and both package selectors. |
@@ -344,6 +344,29 @@ The named and local artifacts both passed independent source and lowering
 verification. The compiler library, frontend boundaries, allocated runtime
 and concentrated math suites passed 1,342 tests in total. The browser
 language-service build check passed for `wasm32-unknown-unknown`.
+
+For checked wide casts, typed IR compares the same `u128` value with
+the destination maximum before publishing the scalar low limb. Direct IR
+admission verifies that the move follows the successful range branch.
+Both the simulator and CKB-VM return error 20 when a represented unsigned
+value exceeds the target range. Boundary tests exercise five target types,
+both compilation modes, a copied collection value, and an out-of-range
+constant. The price fixture uses the new cast for every accepted
+concentrated tick price before comparing the round-tripped value with
+the independent BigInt model.
+
+The concentrated math suite passed all 8,193 admitted tick prices with
+the checked cast. The independent artifact checker rejected a recorded
+bound one unit above the destination maximum after the fixture's
+identities were recomputed. The compiler, allocated runtime, artifact
+checker and finance test targets passed 1,617 Rust tests in total.
+
+The backend preflight also found a stale business corpus digest from
+earlier SDK changes. The native inventory tool recalculated it over the
+same 94 evidence files and the configured NovaSeal revision
+`611b104f3b9a5749e6247c6c6cd2f79ecb265a4c`. The regenerated candidate
+digest is
+`0xb8498595d5d63b9282b94a977f8cfaccdf45878887b93ba4a3a40e797d8908b5`.
 
 The concentrated-pool SDK workflow used the same `verify` entry and
 production options in both modes. The frozen build left `Cell.lock` unchanged.

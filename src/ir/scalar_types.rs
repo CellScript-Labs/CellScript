@@ -218,11 +218,20 @@ impl IrGenerator<'_> {
             return LoweredExpr { operand: lowered.operand, current: Some(active) };
         };
 
+        let operand = match lowered.operand {
+            IrOperand::Const(_) => IrOperand::Var(self.materialize_operand_with_type(
+                "cast_source",
+                lowered.operand,
+                source_ty,
+                self.block_mut(blocks, active),
+            )),
+            value => value,
+        };
         let condition = self.new_var("cast_fits", IrType::Bool);
         self.block_mut(blocks, active).instructions.push(IrInstruction::Binary {
             dest: condition.clone(),
             op: BinaryOp::Le,
-            left: lowered.operand.clone(),
+            left: operand.clone(),
             right: IrOperand::Const(maximum),
         });
 
@@ -235,7 +244,7 @@ impl IrGenerator<'_> {
         self.block_mut(blocks, fail_block).runtime_error = Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid);
 
         let cast_value = self.new_var("cast_value", target_ty);
-        self.block_mut(blocks, ok_block).instructions.push(IrInstruction::Move { dest: cast_value.clone(), src: lowered.operand });
+        self.block_mut(blocks, ok_block).instructions.push(IrInstruction::Move { dest: cast_value.clone(), src: operand });
         LoweredExpr { operand: IrOperand::Var(cast_value), current: Some(ok_block) }
     }
 }

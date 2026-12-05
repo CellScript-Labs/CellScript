@@ -411,6 +411,11 @@ and returns with an `i32` signature, and explicit casts such as
 `(-4096) as i32`. The signed range includes `-2147483648`. A literal below
 that bound is a source diagnostic.
 
+An explicit unsigned narrowing cast checks the full source value against
+the target range. This includes `u128` to `u8`, `u16`, `u32`, `u64`, and
+`usize` (64 bits in the CKB profile). An out-of-range value exits with
+runtime error 20 (`numeric-or-discriminant-invalid`).
+
 Decimal integers and `0x` hexadecimal integers admit single underscores only
 between digits and must fit unsigned 128-bit source values. Malformed suffixes,
 separators, hex digits and overflow reject as a complete offending literal.

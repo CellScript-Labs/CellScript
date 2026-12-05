@@ -51,6 +51,29 @@ fn typed_semantics_rejects_operator_and_constant_mutations_after_rebinding() {
 }
 
 #[test]
+fn typed_semantics_binds_wide_narrowing_to_the_destination_range() {
+    let valid = Fixture::from_source(
+        "module checker::wide_cast;\naction main(witness value: u128) -> u64 { return value as u64; }",
+    );
+    valid.check().unwrap();
+    let mut changed = valid;
+    let bound = changed
+        .record
+        .typed_semantics
+        .entries
+        .iter_mut()
+        .flat_map(|entry| &mut entry.blocks)
+        .flat_map(|block| &mut block.operations)
+        .find(|operation| matches!(&operation.detail, TypedSemanticOperationDetail::BinaryOperator { operator } if operator == "le"))
+        .and_then(|comparison| comparison.operands[1].constant.as_mut())
+        .expect("checked cast records the u64 maximum as a wide literal");
+    assert_eq!(bound, &TypedSemanticConstant::U128(u64::MAX.to_string()));
+    *bound = TypedSemanticConstant::U128((1u128 << 64).to_string());
+    changed.rebind_layered_identities();
+    assert_code(&changed, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+}
+
+#[test]
 fn typed_semantics_rejects_cross_domain_epoch_since_comparison() {
     let valid = Fixture::from_source(
         r#"

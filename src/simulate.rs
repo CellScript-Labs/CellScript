@@ -568,10 +568,19 @@ impl SimulateInterpreter {
             }
             Expr::Cast(cast) => {
                 let value = self.eval_expr(&cast.expr)?;
-                match &value {
-                    SimValue::Integer(n) => Ok(SimValue::Integer(*n)),
-                    _ => Ok(value),
+                let maximum = match &cast.ty {
+                    Type::U8 => u128::from(u8::MAX),
+                    Type::U16 => u128::from(u16::MAX),
+                    Type::U32 => u128::from(u32::MAX),
+                    Type::U64 => u128::from(u64::MAX),
+                    Type::Named(name) if name == "usize" => u128::from(u64::MAX),
+                    _ => return Ok(value),
+                };
+                if matches!(value, SimValue::Integer(n) if n > maximum) {
+                    let error = crate::runtime_errors::CellScriptRuntimeError::NumericOrDiscriminantInvalid;
+                    return Err(SimulateError::RuntimeError { code: error.code(), name: error.name().to_string() });
                 }
+                Ok(value)
             }
             Expr::Range(_range) => Ok(SimValue::Simulated { ty: "range".to_string(), description: "range".to_string() }),
             Expr::StructInit(init) => {

@@ -238,16 +238,6 @@ impl TypeChecker<'_> {
                     span,
                 ));
             }
-            if matches!(source, Type::U128) && !matches!(target, Type::U128) {
-                return Err(CompileError::new(
-                    format!(
-                        "unsupported full-width narrowing cast from {} to {}; use an explicit checked conversion once u128 narrowing is available",
-                        type_repr(source),
-                        type_repr(target)
-                    ),
-                    span,
-                ));
-            }
             return Ok(());
         }
 

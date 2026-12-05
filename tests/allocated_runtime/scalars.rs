@@ -163,3 +163,82 @@ fn allocated_scalar_comparisons_match_signed_unsigned_and_boolean_models() {
         }
     }
 }
+
+#[test]
+fn checked_wide_narrowing_matches_rust_and_the_simulator() {
+    use cellscript::simulate::{SimValue, SimulateError, SimulateInterpreter};
+    use cellscript::EntryWitnessArg as Arg;
+    for (target, limit) in [
+        ("u8", u128::from(u8::MAX)),
+        ("u16", u128::from(u16::MAX)),
+        ("u32", u128::from(u32::MAX)),
+        ("u64", u128::from(u64::MAX)),
+        ("usize", u128::from(u64::MAX)),
+    ] {
+        let source = format!(
+            "module wide_cast;\nprivate fn convert(value: u128) -> {target} {{ return value as {target}; }}\n\
+             public action inspect(witness value: u128, witness expected: u128) -> u64 {{\n\
+                 let narrow = convert(value);\n\
+                 if (narrow as u128) != expected {{ return 61; }}\n\
+                 return 0;\n\
+             }}"
+        );
+        let module = cellscript::parser::parse(&cellscript::lexer::lex(&source).unwrap()).unwrap();
+        for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+            let compiled = compile_checked(&source, diagnostics);
+            for value in [0, 1, limit - 1, limit, limit + 1, 1 << 64, (1 << 64) + 19, 1 << 127, u128::MAX] {
+                let expected = if value <= limit { 0 } else { 20 };
+                let outcome = execute_compiled(&compiled, &[Arg::U128(value), Arg::U128(value)]);
+                assert_eq!(outcome.exit_code, expected, "{target}/{diagnostics}/{value}: {outcome:?}");
+                let simulated = SimulateInterpreter::new(&module, 1000)
+                    .simulate_action("inspect", &[SimValue::Integer(value), SimValue::Integer(value)]);
+                match expected {
+                    0 => assert_eq!(simulated.unwrap().return_value, SimValue::Integer(0)),
+                    _ => assert!(matches!(simulated, Err(SimulateError::RuntimeError { code: 20, .. }))),
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn checked_wide_narrowing_accepts_a_copied_collection_value_and_evaluates_it_once() {
+    use cellscript::EntryWitnessArg as Arg;
+    let source = r#"module copied_wide_cast;
+collections Work { limits { bytes: 64, allocations: 2 },
+    values: Vec<u128> { items: 2 }
+}
+public action inspect(witness value: u128, witness expected: u64) -> u64 {
+    let mut work = Work::new();
+    work.values.push(value);
+    let mut evaluations: u64 = 0;
+    let narrowed = {
+        evaluations += 1;
+        work.values.get(0)
+    } as u64;
+    require evaluations == 1;
+    require narrowed == expected;
+    return 0;
+}"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let compiled = compile_checked(source, diagnostics);
+        for (value, expected, code) in [(98, 98, 0), (u128::from(u64::MAX), u64::MAX, 0), ((1u128 << 64) + 98, 98, 20)] {
+            let outcome = execute_compiled(&compiled, &[Arg::U128(value), Arg::U64(expected)]);
+            assert_eq!(outcome.exit_code, code, "{diagnostics}/{value}: {outcome:?}");
+        }
+    }
+}
+
+#[test]
+fn checked_wide_narrowing_keeps_the_runtime_error_for_a_constant_overflow() {
+    let source = r#"module constant_wide_cast;
+public action inspect() -> u64 {
+    let amount: u128 = 18446744073709551616;
+    return amount as u64;
+}"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let compiled = compile_checked(source, diagnostics);
+        let outcome = execute_compiled(&compiled, &[]);
+        assert_eq!(outcome.exit_code, 20, "{diagnostics}: {outcome:?}");
+    }
+}

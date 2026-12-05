@@ -14,7 +14,8 @@ use finance_concentrated_math::{
 action tick_price(witness tick: u64, witness expected: u128) {
     let quote = sqrt_price_at_tick(tick);
     require quote.accepted;
-    require quote.value == expected;
+    let compact_price = quote.value as u64;
+    require (compact_price as u128) == expected;
 }
 
 action inverse_tick(witness price: u128, witness expected: u64) {

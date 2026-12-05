@@ -3386,6 +3386,14 @@ impl CodeGenerator {
             self.emit_materialize_u128_operand_to_var(dest, src);
             return Ok(());
         }
+        if crate::ir::wide_narrowing_maximum(src, &dest.ty).is_some() {
+            // The checked cast branch has already compared both limbs to
+            // the destination's maximum. Publish the numeric low limb.
+            if self.emit_u128_operand_limbs("t0", "t1", "t6", "t4", src, "u128 narrowing") {
+                self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
+            }
+            return Ok(());
+        }
         // Short byte-array Move destinations use the one-word representation. A
         // collection read can instead supply a pointer to its private copy;
         // pack its bytes so reassignment never stores that pointer as a value.

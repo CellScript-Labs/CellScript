@@ -98,6 +98,30 @@ fn ir_structure_accepts_mutable_local_redefinitions_loops_and_noncontiguous_bloc
 }
 
 #[test]
+fn wide_narrowing_requires_the_exact_range_and_success_edge() {
+    let ast = crate::frontend::parse(
+        "module wide_cast;\npublic action verify(witness amount: u128) -> u64 { return amount as u64; }",
+        crate::CellScriptEdition::Edition2027,
+    )
+    .unwrap();
+    crate::types::check(&ast).unwrap();
+    let original = super::super::generate(&ast).unwrap();
+    validate_structure(&original).unwrap();
+
+    let mut changed = original.clone();
+    let blocks = &mut action(&mut changed).body.blocks;
+    let Some(IrInstruction::Binary { right, .. }) = blocks[0].instructions.last_mut() else { panic!("missing cast guard") };
+    *right = IrOperand::Const(IrConst::U128(1u128 << 64));
+    rejects(&changed, "narrows a u128 without its checked range branch");
+
+    let mut changed = original;
+    let blocks = &mut action(&mut changed).body.blocks;
+    let IrTerminator::Branch { then_block, .. } = blocks[0].terminator else { panic!("missing cast branch") };
+    blocks[0].terminator = IrTerminator::Jump(then_block);
+    rejects(&changed, "narrows a u128 without its checked range branch");
+}
+
+#[test]
 fn ir_structure_rejects_empty_duplicate_and_missing_blocks() {
     let original = module();
     let mut empty = original.clone();
