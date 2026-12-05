@@ -1,6 +1,6 @@
 //! Bounded discovery and quotation over caller-supplied pool snapshots.
 
-use super::{concentrated_swaps as range, quote};
+use super::{concentrated_swaps as range, concentrated_tick_index::TickIndex, quote};
 use ckb_types::packed::OutPoint;
 use std::{
     cmp::Ordering,
@@ -51,14 +51,7 @@ pub enum Unavailable {
 #[derive(Clone, Copy, Debug)]
 pub enum PoolModel<'a> {
     ConstantProduct(quote::PoolState),
-    Concentrated {
-        state: range::Snapshot,
-        ticks: &'a [range::Tick],
-        root: Identity,
-        limits: [u128; 2],
-        fee_bps: u64,
-        step_limit: usize,
-    },
+    Concentrated { state: range::Snapshot, ticks: &'a TickIndex, root: Identity, limits: [u128; 2], fee_bps: u64, step_limit: usize },
     Unavailable(Unavailable),
 }
 
@@ -69,6 +62,18 @@ pub struct IndexedPool<'a> {
     pub currencies: [Identity; 2],
     pub model: PoolModel<'a>,
     pub costs: Costs,
+}
+
+impl IndexedPool<'_> {
+    fn unavailable(&self) -> Option<Unavailable> {
+        match self.model {
+            PoolModel::Unavailable(reason) => Some(reason),
+            PoolModel::Concentrated { ticks, root, .. } if !ticks.matches(self.identity, root) => {
+                Some(Unavailable::IncompleteTickState)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -176,7 +181,7 @@ fn oriented_quote(pool: &IndexedPool<'_>, asset_in: Identity, amount: u64, exact
             };
             let direction = if slot == 0 { range::Direction::AToB } else { range::Direction::BToA };
             let request = range::Request { direction, amount, price_limit: limits[slot], fee_bps, step_limit };
-            let quoted = range::quote_swap(state, ticks, request)?;
+            let quoted = range::quote_swap(state, ticks.swap_ticks(), request)?;
             if !quoted.meets_amount(amount) {
                 return None;
             }
@@ -389,7 +394,7 @@ fn catalog<'a, 'ticks>(supplied: &'a [IndexedPool<'ticks>]) -> Result<Market<'a,
         if pools.insert(pool.identity, pool).is_some() {
             return Err(SearchError::DuplicatePool(pool.identity));
         }
-        if let PoolModel::Unavailable(reason) = pool.model {
+        if let Some(reason) = pool.unavailable() {
             unavailable.push((pool.identity, reason));
         }
     }
@@ -404,7 +409,7 @@ fn find_paths(
     maximum_examined: usize,
 ) -> (Vec<Path>, usize, bool) {
     let mut edges = BTreeMap::<Identity, Vec<(&IndexedPool<'_>, Identity)>>::new();
-    for pool in pools.values().copied().filter(|pool| !matches!(pool.model, PoolModel::Unavailable(_))) {
+    for pool in pools.values().copied().filter(|pool| pool.unavailable().is_none()) {
         let [a, b] = pool.currencies;
         edges.entry(a).or_default().push((pool, b));
         edges.entry(b).or_default().push((pool, a));

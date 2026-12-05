@@ -12,6 +12,16 @@ use ckb_testtool::{
 #[path = "support/ckb_script_runner.rs"]
 #[allow(dead_code)]
 mod ckb_script_runner;
+#[path = "../examples/finance_client/concentrated_positions.rs"]
+#[allow(dead_code)]
+mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_swaps.rs"]
+#[allow(dead_code)]
+mod concentrated_swaps;
+#[path = "../examples/finance_client/concentrated_tick_index.rs"]
+mod concentrated_tick_index;
+
+use concentrated_tick_index::{IndexError, TickIndex};
 
 const LEVELS: usize = 14;
 const LAST_TICK: usize = 8192;
@@ -115,6 +125,14 @@ impl Index {
             self.ticks.range(..pivot).next_back().map(|(&index, _)| index)
         }
     }
+
+    fn sdk_leaves(&self) -> impl DoubleEndedIterator<Item = (u64, concentrated_tick_index::Tick)> + '_ {
+        self.ticks.iter().map(|(&index, tick)| {
+            let magnitude = i64::try_from(tick.net).unwrap();
+            let net = if tick.negative { -magnitude } else { magnitude };
+            (index as u64, concentrated_tick_index::Tick { gross: tick.gross, net, growth_outside: [tick.growth_a, tick.growth_b] })
+        })
+    }
 }
 
 struct Case {
@@ -180,11 +198,65 @@ fn none_case(tree: &Index, pivot: usize, increasing: bool) -> Case {
     }
 }
 
+fn sdk_boundary(label: &'static str, sdk: &TickIndex, oracle: &Index, pivot: usize, increasing: bool) -> Case {
+    let proof = sdk.boundary(pivot as u64, increasing).unwrap();
+    assert_eq!(proof.pivot.index, pivot as u64);
+    assert_eq!(proof.pivot.tick.packed_bytes().as_slice(), oracle.at(pivot).bytes());
+    assert_eq!(proof.pivot.siblings, oracle.proof(pivot));
+    assert_eq!(proof.next.as_ref().map(|next| next.index), oracle.nearest(pivot, increasing).map(|next| next as u64));
+    let mut args = vec![
+        Arg::Hash(POOL),
+        Arg::Hash(oracle.root()),
+        Arg::U64(proof.pivot.index),
+        Arg::Bytes(proof.pivot.tick.packed_bytes().to_vec()),
+        proof_arg(proof.pivot.siblings),
+    ];
+    let entry = if let Some(next) = proof.next {
+        assert_eq!(next.tick.packed_bytes().as_slice(), oracle.at(next.index as usize).bytes());
+        assert_eq!(next.siblings, oracle.proof(next.index as usize));
+        args.extend([Arg::U64(next.index), Arg::Bytes(next.tick.packed_bytes().to_vec()), proof_arg(next.siblings)]);
+        "nearest"
+    } else {
+        "none"
+    };
+    args.push(Arg::Bool(increasing));
+    Case { label, entry, args, accepts: true }
+}
+
+#[test]
+fn sdk_requires_complete_canonical_leaves_for_the_observed_root() {
+    let index = Index::new([0, 63, 64, LAST_TICK].map(|index| (index, Tick::example(index))).into());
+    let reconstructed = TickIndex::reconstruct(POOL, index.root(), index.sdk_leaves().rev().collect::<Vec<_>>()).unwrap();
+    assert!(reconstructed.matches(POOL, index.root()));
+    assert_eq!(reconstructed.swap_ticks().iter().map(|tick| tick.index).collect::<Vec<_>>(), [0, 63, 64, LAST_TICK as u64]);
+    assert!(matches!(
+        TickIndex::reconstruct(POOL, index.root(), index.sdk_leaves().filter(|(index, _)| *index != 64)),
+        Err(IndexError::RootMismatch { .. })
+    ));
+    assert!(matches!(TickIndex::reconstruct([8; 32], index.root(), index.sdk_leaves()), Err(IndexError::RootMismatch { .. })));
+    let (at, tick) = index.sdk_leaves().next().unwrap();
+    assert!(matches!(TickIndex::reconstruct(POOL, index.root(), [(at, tick); 2]), Err(IndexError::DuplicateTick(0))));
+    assert!(matches!(
+        TickIndex::reconstruct(POOL, index.root(), [(at, concentrated_tick_index::Tick::default())]),
+        Err(IndexError::InvalidLiquidity(0))
+    ));
+    assert!(matches!(
+        TickIndex::reconstruct(POOL, index.root(), [(at, concentrated_tick_index::Tick { net: i64::MIN, ..tick })]),
+        Err(IndexError::InvalidLiquidity(0))
+    ));
+    let outside = LAST_TICK as u64 + 1;
+    assert_eq!(reconstructed.boundary(outside, true), Err(IndexError::TickOutsideDomain(outside)));
+    assert!(matches!(TickIndex::reconstruct(POOL, index.root(), [(outside, tick)]), Err(IndexError::TickOutsideDomain(_))));
+}
+
 fn cases() -> Vec<Case> {
     let empty = Index::new(BTreeMap::new());
     let single = empty.changed(0, Tick::example(0));
     let sparse = Index::new([0, 63, 64, 110, 120, 2048, LAST_TICK].map(|index| (index, Tick::example(index))).into());
     let dense = Index::new((0..=LAST_TICK).map(|index| (index, Tick::example(index))).collect());
+    let sdk_empty = TickIndex::reconstruct(POOL, empty.root(), empty.sdk_leaves()).unwrap();
+    let sdk_sparse = TickIndex::reconstruct(POOL, sparse.root(), sparse.sdk_leaves()).unwrap();
+    let sdk_dense = TickIndex::reconstruct(POOL, dense.root(), dense.sdk_leaves()).unwrap();
     let moved = sparse.changed(110, Tick { net: 200, negative: true, ..sparse.at(110) });
     let deleted = sparse.changed(2048, Tick::default());
     let mut vectors = vec![
@@ -193,19 +265,19 @@ fn cases() -> Vec<Case> {
         update_case("delete last leaf in page", &sparse, &deleted, 2048),
         update_case("update signed net", &sparse, &moved, 110),
         update_case("mutate maximum index in the full tree", &dense, &dense.changed(LAST_TICK, Tick::default()), LAST_TICK),
-        nearest_case("forward across adjacent pages", &sparse, 63, 64, true),
-        nearest_case("reverse across adjacent pages", &sparse, 64, 63, false),
-        nearest_case("forward across empty pages", &sparse, 120, 2048, true),
-        nearest_case("reverse across empty pages", &sparse, 8191, 2048, false),
+        sdk_boundary("forward across adjacent pages", &sdk_sparse, &sparse, 63, true),
+        sdk_boundary("reverse across adjacent pages", &sdk_sparse, &sparse, 64, false),
+        sdk_boundary("forward across empty pages", &sdk_sparse, &sparse, 120, true),
+        sdk_boundary("reverse across empty pages", &sdk_sparse, &sparse, 8191, false),
         nearest_case("omit nearer 110 with two valid proofs", &sparse, 100, 120, true),
         nearest_case("omit nearer 110 in reverse", &sparse, 120, 64, false),
         nearest_case("supply the pivot itself", &sparse, 64, 64, false),
-        nearest_case("at most one step in a dense tree", &dense, 4095, 4096, true),
+        sdk_boundary("at most one step in a dense tree", &sdk_dense, &dense, 4095, true),
         nearest_case("dense tree skipped leaf", &dense, 8190, 8192, true),
-        none_case(&empty, 97, false),
-        none_case(&empty, 97, true),
-        none_case(&sparse, LAST_TICK, true),
-        none_case(&sparse, 0, false),
+        sdk_boundary("empty root, reverse", &sdk_empty, &empty, 97, false),
+        sdk_boundary("empty root, forward", &sdk_empty, &empty, 97, true),
+        sdk_boundary("maximum boundary", &sdk_sparse, &sparse, LAST_TICK, true),
+        sdk_boundary("minimum boundary", &sdk_sparse, &sparse, 0, false),
         none_case(&sparse, 100, true),
         none_case(&sparse, 8191, false),
     ];
@@ -250,10 +322,7 @@ fn cases() -> Vec<Case> {
     vectors.push(negative_zero);
     for pivot in [0, 1, 62, 63, 64, 65, 109, 110, 119, 120, 2047, 2048, 2049, 8191, LAST_TICK] {
         for increasing in [false, true] {
-            match sparse.nearest(pivot, increasing) {
-                Some(candidate) => vectors.push(nearest_case("sparse oracle boundary", &sparse, pivot, candidate, increasing)),
-                None => vectors.push(none_case(&sparse, pivot, increasing)),
-            }
+            vectors.push(sdk_boundary("sparse oracle boundary", &sdk_sparse, &sparse, pivot, increasing));
         }
     }
     vectors

@@ -55,6 +55,15 @@ costs even for a dense tree. The transaction caller owns the number of
 proofs per operation and checks tick spacing, liquidity deltas and fee
 semantics before accepting a new root.
 
+The [Rust quote SDK](../../finance_client/concentrated_tick_index.rs)
+reconstructs this root from the complete initialized tick set and the pool's
+full Type Script hash. It keeps populated nodes at each level and supplies
+canonical empty siblings when composing a path. The SDK checks the
+reconstructed root against the observed pool state before exposing the
+ordered ticks or the path builder. An initialized set may have up to 8,193
+ticks under the current arithmetic domain. The root also covers each
+initialized tick's liquidity and both fee growth values.
+
 ## Verification
 
 ```sh
@@ -75,8 +84,9 @@ duplicate endpoints, malformed liquidity and truncated or oversized proofs.
 | Nearest initialized tick | 40 | 16,512 | 1,123 | 237,582 |
 | Directional exhaustion | 9 | 15,304 | 598 | 125,162 |
 
-The independent artifact checker validates all three fixtures. A separate
-oversized and truncated witness check makes the total 60 CKB-VM executions.
-The fixtures establish proof semantics and cost. Complete financial
-transactions still need the pool to authorize tick mutations and bind their
-roots to the state Cell lifecycle.
+The independent artifact checker validates all three fixtures. The full-tree
+oracle compares 39 SDK-produced boundary proof witnesses byte for byte before
+the VM executes them. A separate oversized and truncated witness check makes
+the total 60 CKB-VM executions. Complete financial transactions still need
+the pool to authorize tick mutations and bind their roots to the state
+Cell lifecycle.

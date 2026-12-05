@@ -3,11 +3,14 @@ use super::{
     bundle,
     cell_index::{CellIndex, Filter},
     cell_index_rpc::sync_node_tip,
+    concentrated_positions::{MAX_PRICE, MIN_PRICE},
+    concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
+    concentrated_tick_index::{Tick, TickIndex},
     pool_client::{script_hash, PoolKey, KEY_BYTES, STATE_BYTES},
     protocol::{deploy_and_fund, issue_asset, reserve_cell, token_cell, value, Wallet},
 };
 use anyhow::{ensure, Context, Result};
-use cellscript::EntryWitnessArg as Arg;
+use cellscript::{fixed_cell_builder::fixed_cell_contracts, EntryWitnessArg as Arg};
 use cellscript_ckb_adapter::CkbSdkAcceptance;
 use ckb_types::{core::TransactionView, packed, prelude::*};
 use serde_json::{json, Value};
@@ -102,6 +105,7 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let mut index = CellIndex::new(node.network_domain, filters.to_vec(), 64).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let tip = sync_node_tip(&mut index, &node.rpc, 4096).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     ensure!(index.cells().count() == 2, "index should track two live states");
+    let state_contract = fixed_cell_contracts(&programs.pool.metadata)?.remove("PoolState").context("missing PoolState layout")?;
     let mut pools = Vec::new();
     for (pool, outputs, reserves) in [(first_pool, first_outputs, [50, 20]), (second_pool, second_outputs, [51, 20])] {
         let indexed = index.get(&outputs[0]).context("pool successor missing from block index")?;
@@ -113,6 +117,25 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             .inspect_candidate(node.network_domain, &pool.identity, &programs.state_lock.script(&[]).code_hash(), &state, &data)
             .context("live pool state does not match the canonical profile")?;
         ensure!(observed.revision == 1 && observed.occupied_shannons == 61_000_000_000, "unexpected pool revision or capacity");
+        let fields = state_contract.decode_fields(&data)?;
+        let root = (*fields.get("tick_root").context("missing tick root")?).try_into()?;
+        let pivot = u64::from_le_bytes((*fields.get("tick_index").context("missing tick index")?).try_into()?);
+        let wide = |name| -> Result<u128> {
+            let bytes = *fields.get(name).with_context(|| format!("missing pool state field {name}"))?;
+            Ok(u128::from_le_bytes(bytes.try_into()?))
+        };
+        let price = wide("sqrt_price")?;
+        let liquidity = wide("active_liquidity")?;
+        let principal = [wide("principal_a")?, wide("principal_b")?];
+        let fee_inventory = [wide("position_fees_a")?, wide("position_fees_b")?];
+        let type_hash = script_hash(&pool.identity);
+        ensure!(
+            liquidity == 0 && principal == [0; 2] && fee_inventory == [0; 2] && range::price_at_tick(pivot) == Some(price),
+            "unexpected admitted idle pool price, liquidity or balances"
+        );
+        let ticks = TickIndex::reconstruct(type_hash, root, []).map_err(|error| anyhow::anyhow!("live tick root: {error:?}"))?;
+        let snapshot = Snapshot { price, liquidity: liquidity.try_into()?, principal, fee_inventory, growth: [0; 2] };
+        let observation = inspect_idle_ticks(&ticks, pivot, snapshot, observed.fee_bps)?;
         for (asset_index, amount) in reserves.into_iter().enumerate() {
             let point = &outputs[asset_index + 1];
             let actual = node.refresh(point)?;
@@ -120,14 +143,42 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             ensure!(actual == expected, "continuing reserve differs from the canonical output");
             ensure!(value(node, &outputs[asset_index + 3])? + amount == 1_000_000, "asset balance changed");
         }
-        pools.push(json!({"type_hash":prefixed(&script_hash(&pool.identity)), "state_out_point":prefixed(outputs[0].as_slice()),
+        pools.push(json!({"type_hash":prefixed(&type_hash), "state_out_point":prefixed(outputs[0].as_slice()),
             "asset_type_hashes":pool.key.assets.each_ref().map(|asset| prefixed(&script_hash(asset))),
             "block_hash":prefixed(&indexed.created_in.hash), "block_height":indexed.created_in.height,
             "fee_bps":observed.fee_bps,"tick_spacing":observed.tick_spacing,"revision":observed.revision,
-            "occupied_state_shannons":observed.occupied_shannons,"idle_reserves":reserves}));
+            "occupied_state_shannons":observed.occupied_shannons,"idle_reserves":reserves,
+            "tick_root":prefixed(&root),"tick_index":pivot,"sqrt_price_q32":price,"active_liquidity":liquidity,
+            "tick_observation":observation}));
     }
     Ok(json!({"pools":pools,"shared_pool_elf_bytes":programs.pool.code().len(),"index_tip_hash":prefixed(&tip.hash),
         "donation_inputs_disjoint":true,"both_donations_submitted_before_mining":true}))
+}
+
+fn inspect_idle_ticks(ticks: &TickIndex, pivot: u64, state: Snapshot, fee_bps: u64) -> Result<Value> {
+    let mut paths = Vec::new();
+    for (direction, limit, increasing) in [(Direction::AToB, MIN_PRICE, false), (Direction::BToA, MAX_PRICE, true)] {
+        let proof = ticks.boundary(pivot, increasing).map_err(|error| anyhow::anyhow!("idle boundary: {error:?}"))?;
+        ensure!(proof.next.is_none() && proof.pivot.tick == Tick::default(), "idle pool contains a tick");
+        for amount in [Amount::ExactInput { gross: 100, minimum_output: 1 }, Amount::ExactOutput { output: 100, maximum_input: 1_000 }]
+        {
+            let request = Request { direction, amount, price_limit: limit, fee_bps, step_limit: 4 };
+            let quote = range::quote_swap(state, ticks.swap_ticks(), request).context("idle pool quote failed")?;
+            ensure!(
+                quote.stop == Stop::NoActiveLiquidity
+                    && !quote.meets_amount(amount)
+                    && quote.state == state
+                    && quote.gross_input == 0
+                    && quote.output == 0
+                    && quote.crossings.is_empty()
+                    && quote.steps.is_empty(),
+                "idle pool unexpectedly provided a trade"
+            );
+        }
+        paths.push(json!({"increasing":increasing,"pivot":proof.pivot.index,
+            "siblings":prefixed(proof.pivot.siblings.as_flattened())}));
+    }
+    Ok(json!({"exhaustion_proofs":paths,"quotes_without_active_liquidity":4}))
 }
 
 fn genesis(

@@ -43,6 +43,15 @@ liquidity gaps. At an exact tick, the start snapshot uses the liquidity on the
 right. Leftward traversal applies the crossing when a step actually leaves
 the boundary.
 
+[`concentrated_tick_index.rs`](concentrated_tick_index.rs) reconstructs
+the existing sparse root from the full pool Type Script hash and a complete
+set of initialized ticks. It compares the computed root with the one
+decoded from the selected pool Cell. It returns the ordered ticks for
+quoting and constructs directional nearest-boundary or exhaustion paths.
+The router checks the index's pool identity and root against the selected
+snapshot before quoting. Callers still need to obtain the live predecessor
+and its tick data from the same chain observation.
+
 The SDK tests compare all 8,193 tick prices and 104 accepted swap-step vectors
 with the independent model shared by the CKB-VM arithmetic suite. The
 multi-step tests cover both directions and amount modes across two tick
@@ -117,9 +126,9 @@ backward, and both modes require each intermediate amount to be consumed
 by the following leg. The rank uses output net of estimated network fees,
 or input plus estimated network fees. The caller supplies the conversion
 rate. Occupied capacity, witness bytes and cycles have separate quote
-budgets. Incomplete snapshots and unsupported extension configurations are
-returned as named unavailable entries. The routine works on the supplied
-snapshot set.
+budgets. Incomplete snapshots, tick indexes from a different pool or root,
+and unsupported extension configurations are returned as named unavailable
+entries. The routine works on the supplied snapshot set.
 
 `discover_split` quotes two simple paths between the same currencies.
 Each path may use up to four pools. The paths must use distinct pool

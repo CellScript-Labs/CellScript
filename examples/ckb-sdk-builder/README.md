@@ -326,7 +326,11 @@ private chain's genesis hash, then exercises four asset issuances, two
 permissionless pool creations and two independently funded donations.
 `finance-node-report.json` records signed transaction bytes and node
 inclusion, artifact and CellDep identities, and the live index comparison
-for both pool states. The four pool transactions each have a fixed ceiling
+for both pool states. From each live successor the SDK reads the committed
+tick root, price, tick and active liquidity using the generated Cell layout.
+It constructs directional exhaustion paths and attempts both quote modes
+in both directions. Each quote stops at zero active liquidity after the
+idle donation. The four pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The pool
 ELF ceiling is 64 KiB. See the [pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
 for the admitted lifecycle.

@@ -22,6 +22,8 @@ mod concentrated_positions;
 #[path = "../../finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;
+#[path = "../../finance_client/concentrated_tick_index.rs"]
+mod concentrated_tick_index;
 #[path = "finance_node/fee_tiers.rs"]
 mod fee_tiers;
 #[path = "finance_node/history_observation.rs"]
@@ -363,6 +365,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/route_quote_rpc.rs", include_str!("../../finance_client/route_quote_rpc.rs")),
         ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
+        ("finance_client/concentrated_tick_index.rs", include_str!("../../finance_client/concentrated_tick_index.rs")),
     ];
     sources
         .into_iter()

@@ -4,6 +4,9 @@ mod concentrated_positions;
 #[path = "../examples/finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;
+#[path = "../examples/finance_client/concentrated_tick_index.rs"]
+#[allow(dead_code)]
+mod concentrated_tick_index;
 #[path = "../examples/finance_client/quote.rs"]
 #[allow(dead_code)]
 mod quote;
@@ -254,22 +257,18 @@ fn supports_concentrated_estimates_with_root_coordinate_and_explicit_price_limit
         fee_inventory: [0; 2],
         growth: [0; 2],
     };
-    let ticks = [
-        concentrated_swaps::Tick { index: 4036, net: 100_000, growth_outside: [0; 2] },
-        concentrated_swaps::Tick { index: 4156, net: -100_000, growth_outside: [0; 2] },
+    let leaves = [
+        (4036, concentrated_tick_index::Tick { gross: 100_000, net: 100_000, growth_outside: [0; 2] }),
+        (4156, concentrated_tick_index::Tick { gross: 100_000, net: -100_000, growth_outside: [0; 2] }),
     ];
-    let model = PoolModel::Concentrated {
-        state,
-        ticks: &ticks,
-        root: [19; 32],
-        limits: [4_218_353_309, 4_372_972_750],
-        fee_bps: 30,
-        step_limit: 4,
-    };
+    let root = hex::decode("d4475c985f6b3e055d2300d495dca07c76f66fd318fb6928c654208999aa6d93").unwrap().try_into().unwrap();
+    let ticks = concentrated_tick_index::TickIndex::reconstruct([20; 32], root, leaves).unwrap();
+    let model =
+        PoolModel::Concentrated { state, ticks: &ticks, root, limits: [4_218_353_309, 4_372_972_750], fee_bps: 30, step_limit: 4 };
     let pool = IndexedPool { model, ..fixed_pool(20, [A, C], 200_000, 10) };
     let wanted = request(Trade::ExactInput { gross: 5000, minimum_output: 4000 });
     let quote = discover(CHAIN, std::slice::from_ref(&pool), wanted).unwrap().best.unwrap();
-    assert_eq!(quote.legs[0].tick_root, Some([19; 32]));
+    assert_eq!(quote.legs[0].tick_root, Some(root));
     assert_eq!(quote.legs[0].predecessor, out_point(20));
     assert_eq!(quote.amounts, [4249, 4165]);
 
@@ -277,13 +276,35 @@ fn supports_concentrated_estimates_with_root_coordinate_and_explicit_price_limit
     let result = discover(CHAIN, std::slice::from_ref(&pool), wanted).unwrap();
     assert!(result.best.is_none());
 
+    let stale = IndexedPool {
+        model: PoolModel::Concentrated {
+            state,
+            ticks: &ticks,
+            root: [19; 32],
+            limits: [4_218_353_309, 4_372_972_750],
+            fee_bps: 30,
+            step_limit: 4,
+        },
+        ..pool.clone()
+    };
+    let wrong_pool = IndexedPool { identity: [21; 32], predecessor: out_point(21), ..pool.clone() };
+    let bad = [stale, wrong_pool];
+    let expected = [([20; 32], Unavailable::IncompleteTickState), ([21; 32], Unavailable::IncompleteTickState)];
+    let skipped = discover(CHAIN, &bad, wanted).unwrap();
+    assert!(skipped.best.is_none());
+    assert_eq!(skipped.examined, 0);
+    assert_eq!(skipped.unavailable, expected);
+    let skipped = discover_direct_split(CHAIN, &bad, split_request(wanted.trade)).unwrap();
+    assert_eq!(skipped.unavailable, expected);
+    assert!(skipped.best.is_none());
+
     let range_pool = IndexedPool { currencies: [B, C], ..pool };
     let portfolios = [fixed_pool(10, [A, B], 100_000, 1), range_pool];
     let wanted = request(Trade::ExactOutput { output: 1200, maximum_input: 2000 });
     let mixed = discover(CHAIN, &portfolios, wanted).unwrap().best.unwrap();
     assert_eq!(mixed.legs.len(), 2);
     assert_eq!(mixed.legs[0].amounts[1], mixed.legs[1].amounts[0]);
-    assert_eq!(mixed.legs[1].tick_root, Some([19; 32]));
+    assert_eq!(mixed.legs[1].tick_root, Some(root));
     let oversized = request(Trade::ExactInput { gross: 8000, minimum_output: 1 });
     assert!(discover(CHAIN, &portfolios, oversized).unwrap().best.is_none(), "second leg must consume the entire intermediate amount");
 }
