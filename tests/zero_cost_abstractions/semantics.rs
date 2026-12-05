@@ -1725,6 +1725,112 @@ fn repeated_wide_helpers_share_regular_witness_array_reads() {
 }
 
 #[test]
+fn repeated_wide_helpers_share_multiple_witness_projections() {
+    let masks = [7u128, 11, 1 << 109, 9, 17, 1 << 115, 19, 23, 27];
+    let salts = [1u128, 1 << 88, 3, 5, 1 << 107, 13, 15, 21];
+    let mask_bytes = masks.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<_>>();
+    let salt_bytes = salts.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<_>>();
+    for (name, mask_order, salt_order, loop_reads) in [
+        ("common_witness_cursor", [2, 3, 4, 5, 6, 7], [2, 3, 4, 5, 6, 7], Some(2)),
+        ("fixed_and_changing_witness_projections", [0, 1, 2, 3, 4, 5], [7; 6], Some(1)),
+        ("fixed_witness_projections", [8; 6], [7; 6], Some(0)),
+        ("different_witness_cursors", [2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5], None),
+    ] {
+        let mut inline = String::new();
+        let mut abstraction = String::new();
+        let mut current = "seed".to_owned();
+        for (site, (mask, salt)) in mask_order.into_iter().zip(salt_order).enumerate() {
+            let next = format!("value{site}");
+            writeln!(inline, "let salt{site} = salts[{salt}]; let mask{site} = masks[{mask}];").unwrap();
+            writeln!(inline, "let mixed{site} = {current} ^ salt{site};").unwrap();
+            writeln!(
+                inline,
+                "let {next} = if mixed{site} < mask{site} {{ mixed{site} ^ mask{site} }} else {{ (mixed{site} | mask{site}) + 1 }};"
+            )
+            .unwrap();
+            writeln!(abstraction, "let {next} = adjust({current}, salts[{salt}], masks[{mask}]);").unwrap();
+            current = next;
+        }
+        writeln!(inline, "require {current} == expected;").unwrap();
+        writeln!(abstraction, "require {current} == expected;").unwrap();
+        let mut inputs = [(0, false), ((1 << 108) | 5, false), ((1 << 110) | 7, true)]
+            .into_iter()
+            .map(|(seed, wrong)| {
+                let expected = mask_order.into_iter().zip(salt_order).fold(seed, |value, (mask, salt)| {
+                    let mixed = value ^ salts[salt];
+                    if mixed < masks[mask] {
+                        mixed ^ masks[mask]
+                    } else {
+                        (mixed | masks[mask]).checked_add(1).unwrap()
+                    }
+                });
+                Input {
+                    arguments: vec![
+                        Arg::U128(seed),
+                        Arg::U128(expected ^ u128::from(wrong)),
+                        Arg::Bytes(salt_bytes.clone()),
+                        Arg::Bytes(mask_bytes.clone()),
+                    ],
+                    exit_code: if wrong { ASSERTION } else { 0 },
+                }
+            })
+            .collect::<Vec<_>>();
+        inputs.push(Input {
+            arguments: vec![
+                Arg::U128(u128::MAX - 3),
+                Arg::U128(0),
+                Arg::Bytes(vec![0; salt_bytes.len()]),
+                Arg::Bytes(vec![0; mask_bytes.len()]),
+            ],
+            exit_code: OVERFLOW,
+        });
+        let case = Case {
+            name,
+            declarations: "",
+            parameters: "witness seed: u128, witness expected: u128, witness salts: [u128; 8], witness masks: [u128; 9]",
+            helper: "private fn adjust(value: u128, salt: u128, mask: u128) -> u128 {
+                         let mixed = value ^ salt;
+                         if mixed < mask { mixed ^ mask } else { (mixed | mask) + 1 }
+                     }",
+            inline: &inline,
+            abstraction: &abstraction,
+            inputs,
+        };
+        check_pair(&case, "adjust", 0, 6, true);
+        let compiled = compile_case(&case, true, CompilerDiagnostics::default());
+        let record = compiled.verified_lowering_record.as_ref().unwrap();
+        let entry = record.typed_semantics.entries.iter().find(|entry| entry.name == "verify").unwrap();
+        let projections = entry
+            .blocks
+            .iter()
+            .flat_map(|block| block.operations.iter().filter(|op| op.opcode == "index").map(|op| (block.id, &op.operands[1])));
+        let cursor = entry.locals.iter().find(|local| local.name == "argument_index");
+        let countdown = entry.locals.iter().any(|local| local.name == "remaining_calls");
+        if let Some(loop_reads) = loop_reads {
+            assert_eq!(countdown, loop_reads == 0, "{name}");
+            assert_eq!(cursor.is_some(), loop_reads != 0, "{name}");
+            let (before_loop, in_loop): (Vec<_>, Vec<_>) = projections.partition(|(block, _)| *block == entry.entry_block);
+            assert_eq!(before_loop.len(), 2 - loop_reads, "{name}");
+            assert!(before_loop.iter().all(|(_, index)| index.local.is_none()), "{name}");
+            assert_eq!(in_loop.len(), loop_reads, "{name}");
+            assert!(in_loop.iter().all(|(_, index)| index.local == cursor.map(|local| local.id)), "{name}");
+
+            let mut malformed = compiled.metadata.actions[0].entry_witness_args(&case.inputs.last().unwrap().arguments).unwrap();
+            malformed.pop();
+            let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+            fixture.witnesses =
+                vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(malformed)).pack()).build().as_bytes()];
+            let execution = ckb_script_runner::execute_cellscript_script(&compiled.artifact_bytes, &fixture);
+            assert_eq!(execution.exit_code, CellScriptRuntimeError::EntryWitnessAbiInvalid as i64, "{name}");
+        } else {
+            assert!(cursor.is_none() && !countdown, "{name}");
+            assert_eq!(projections.count(), 12, "{name}");
+        }
+        println!("{name} {} lowering bytes", serde_json::to_vec(record).unwrap().len());
+    }
+}
+
+#[test]
 fn repeated_wide_helpers_replay_after_collection_reads_under_reborrow() {
     let setup = "let quotient = input / divisor;
                  let mut work = Work::new();
