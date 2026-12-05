@@ -1,0 +1,63 @@
+# CKB-native DeFi roadmap implementation record
+
+This record tracks the work against the published roadmap from compiler
+foundations through financial protocols and developer tools. The starting
+point is CellScript `0.36` at `1f4652965`. Protocol rules live in ordinary
+CellScript packages. Exact on-chain Script groups own custody and state
+transitions. Builders supply witnesses and transaction data for those groups
+to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expanding-the-frontier-of-ckb-native-defi/10936)
+
+## Existing implementation and acceptance evidence
+
+| Roadmap item | Evidence on the starting revision |
+| --- | --- |
+| #9, ProtocolBundle | Artifact-only multi-Script construction and checking are documented. [ProtocolBundle](../../CELLSCRIPT_PROTOCOL_BUNDLE.md) |
+| #28, compatible-open handles | The bounded interface, deployment and runtime policy has admission and mutation coverage. [Open participant contract](../../CELLSCRIPT_OPEN_PARTICIPANTS_PLAN.md) |
+| #29, open cross-Script roles | The runtime-selected participant plan identifies the authorizing and verifying Script groups. [Open participant contract](../../CELLSCRIPT_OPEN_PARTICIPANTS_PLAN.md) |
+| #47, bounded local collections | Allocation-backed values and bounded collection operations have CKB-VM and machine-checker tests. [Runtime admission](../../CELLSCRIPT_BOUNDED_RUNTIME_ADMISSION.md) · [VM suite](../../../tests/allocated_runtime.rs) |
+| #48, nested dynamic ABI | Bounded canonical decoding and generated codecs have dedicated suites. [Nested runtime](../../../tests/bounded_nested.rs) · [Builder codec](../../../tests/nested_builder.rs) |
+| #49, heterogeneous selection | Exact roles, correspondence, nested records and business-layout fixtures have VM coverage. [Selection contract](../../CELLSCRIPT_BOUNDED_CELL_SELECTION.md) · [Transaction suite](../../../tests/selection_bundle.rs) |
+| #52, custody and LP supply | Actual reserve, asset and LP Scripts execute in pool lifecycle and correctly signed rejection cases. [Finance profile](../../CELLSCRIPT_FINANCE_PROFILE.md) |
+| #53, authenticated arithmetic | Checked arithmetic and independently modelled integer rounding execute in VM fixtures. [Math suite](../../../tests/finance_math.rs) |
+| #54, constant-product AMM and LP lifecycle | Bounded creation, swaps, deposit and redemption have VM and pinned-node results. [Finance profile](../../CELLSCRIPT_FINANCE_PROFILE.md) |
+| #55, independent pool construction | Two admitted profiles have local reproduction evidence. The maintainer made outside reproduction optional. [Branch decision](../../../BRANCHES.md#035--bounded-finance-development) · [Reproduction procedure](../../CELLSCRIPT_FINANCE_REPRODUCTION.md) |
+| #56, escrow orders | Partial fills, final fills and cancellation have executable custody and rounding checks. [Order suite](../../../tests/finance_orders.rs) |
+| #57, order-to-pool settlement | The case suite binds the pool and order peers and verifies final payments and refunds. [Settlement package](../../../examples/finance/settlement/README.md) |
+| #58, allocations and routing | Shared payment allocation and pure two-pool routing have separate local evidence. [Allocation suite](../../../tests/finance_allocations.rs) · [Route package](../../../examples/finance/route/README.md) |
+| #59, stale-state recovery and contention | The recovery protocol records local stale-state cases, costs and failed timing observations. [Recovery](../../CELLSCRIPT_FINANCE_RECOVERY.md) · [Resource record](../../CELLSCRIPT_FINANCE_RESOURCES.md) |
+| #60, bounded acceptance and reproducibility | The public update records 282 archived transaction replays and 60 committed local-node transactions. The existing finance profile retains independent review and final acceptance dispositions. [Roadmap milestone update](https://talk.nervos.org/t/cellscript-roadmap-expanding-the-frontier-of-ckb-native-defi/10936/6) · [Finance profile](../../CELLSCRIPT_FINANCE_PROFILE.md) |
+
+## Remaining protocol and SDK work
+
+| Issue | Required executable evidence |
+| --- | --- |
+| [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | Canonical key and genesis, permissionless creation and authenticated reserves for two independent pools using the same code. |
+| [#62](https://github.com/CellScript-Labs/CellScript/issues/62) | The [math package](../../../examples/finance/concentrated-math/README.md) implements an admitted tick and price domain, range funding and one-step swap calculations. The independent model, generated TypeScript witness codec and native verifier agree on 8,516 VM executions. Pool integration belongs to #61 and #63–#65. |
+| [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | Authenticated tick insertion and deletion, plus complete forward and reverse nearest-boundary proofs across pages. |
+| [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | Owner-bound range positions, removal and collection with independent fee-growth, liquidity and donation accounting. |
+| [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | Complete cross-tick, cross-page transactions in both directions and amount modes, with authenticated final reserves and price limits. |
+| [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | Ordered operation batches backed by actual Cells and an independent per-owner, per-asset ledger with no outstanding obligation at exit. |
+| [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | Backed claim issuance, transfer and redemption with reserve segregation and duplicate-spend rejection. |
+| [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | Native CKB swaps that bind tradable capacity, occupied storage, refunds and fees independently. |
+| [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | Independent extension execution with a result bound to the specific operation, its position in the plan and its permissions. |
+| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | Separate LP, protocol and extension fee liabilities across dynamic fee changes and complete settlement. |
+| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | Permissioned balance adjustments and an independently checked alternative pricing curve with complete asset settlement. |
+| [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | Chain- or Script-authenticated time semantics, including stale and expired transaction rejection at the applicable boundary. |
+| [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | Authenticated history and time-weighted quotes across irregular intervals, missing history and stale data. |
+| [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | Position lifecycle, ownership transfer, collection and non-custodial subscriptions exercised through the SDK and on-chain validation. |
+| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | Bounded command plans and authorized liquidity migration, with complete signing, execution and settlement evidence. |
+| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | Authenticated indexing, extension-aware quotes and route discovery that reproduce the proposed transition using exact deployed identities. |
+
+## Compiler, grammar and package tooling findings
+
+| Area | Observed during FIN-12 | Proposed change |
+| --- | --- | --- |
+| Numeric conversions | The compiler rejects `i32 as u64`, `u64 as i32` and even bounded `u128 as u64`. A negative `i32` constant written as `-4096` also fails. Tick math uses a checked offset index and preserves wide values. | Add business-neutral checked conversions and consistent signed constant lowering. Define constant and runtime behavior together, including unsigned overflow and signed extrema. |
+| Aggregate return ABI | Direct payload enum returns of 17, 33 and 66 bytes exceed the 16-byte limit. Wrapping the wide enum in a record still produced `E2102` in the linked quote probe. Ordinary records with an explicit acceptance flag pass production compilation. | Bind payload-bearing sum results using the fixed-result producer and consumer contracts. Cover cross-package layout identity, return-slot byte checking and independent rejection. |
+| Grammar | The numeric factor table using integer `match` patterns was rejected. Exponentiation by squaring is shorter and covers the same admitted tick domain. Boundary checks use `require` in the action and ordinary result values in the library. | The current quote library has no dependency on new grammar. Revisit literal patterns only if a later numeric dispatch site provides a concrete use case. |
+| Package tooling | A `cellc fmt` invocation naming a single standalone fixture rewrote 25 additional tracked fixtures in its parent directory. The application dependency lock and frozen build succeeded independently. | Give explicit file arguments exact-file formatting semantics or an explicit file-only mode. Preserve package-wide formatting for a selected package and keep dependency sources outside the write scope. |
+| Package identity tooling | `gen-builder --lockfile Cell.lock` rejected the dependency lock from a successful frozen build because the lock had no `[package.build]` and its source digest differed from the entry artifact's digest. Generation from checked metadata produced matching TypeScript and native witness bytes. | Report which lock identity the flag expects and distinguish closure verification from artifact build identity. Add a CLI regression for the common path from a frozen package build to a generated SDK. |
+
+These observations come from the arithmetic package and its probes. Later
+protocol work will add any further changes supported by executable cases.

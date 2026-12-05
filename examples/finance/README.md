@@ -10,6 +10,10 @@ The [C1 settlement intent](settlement/README.md) and
 [two-pool route](route/README.md) packages describe their own executing
 compositors and admitted net-flow contracts.
 
+The separate [concentrated-liquidity arithmetic package](concentrated-math/README.md)
+defines tick conversion, range funding and single-step quotes for the next
+roadmap stage.
+
 The pool's private `SwapResult` gives accepted quotes two `u128` amounts
 and gives rejected quotes no payload. The fixed-record return ABI carries
 that result between helpers. The output balance check compares both reserves

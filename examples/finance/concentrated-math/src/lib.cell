@@ -1,0 +1,307 @@
+module finance_concentrated_math;
+
+use finance_math::{
+    mul_div_floor,
+    mul_div_ceil
+};
+
+private const Q32: u128 = 4294967296;
+
+private const Q60: u128 = 1152921504606846976;
+
+private const ZERO_TICK: u64 = 4096;
+
+private const MAX_TICK_INDEX: u64 = 8192;
+
+private const MIN_PRICE: u128 = 2851554886;
+
+private const MAX_PRICE: u128 = 6469012454;
+
+private const MAX_UNITS: u128 = 1000000000000;
+
+private const BASIS_POINTS: u128 = 10000;
+
+public struct RangeAmounts has fixed, serializable {
+    accepted: bool,
+    a: u128,
+    b: u128,
+}
+
+public struct SwapStep has fixed, serializable {
+    accepted: bool,
+    price: u128,
+    net_in: u128,
+    amount_out: u128,
+    fee: u128,
+    reached_target: bool,
+}
+
+public struct QuantityQuote has fixed, serializable {
+    accepted: bool,
+    value: u128,
+}
+
+public struct TickQuote has fixed, serializable {
+    accepted: bool,
+    index: u64,
+}
+// Tick indices add 4096 to the signed mathematical tick.
+public fn tick_is_aligned(index: u64, spacing: u64) -> bool {
+    if (index > MAX_TICK_INDEX) || (spacing == 0) || (spacing > ZERO_TICK) {
+        return false;
+    }
+    return tick_magnitude(index) % spacing == 0;
+}
+
+private fn tick_magnitude(index: u64) -> u64 {
+    if (index < ZERO_TICK) {
+        return ZERO_TICK - index;
+    }
+    return index - ZERO_TICK;
+}
+
+public fn sqrt_price_at_tick(index: u64) -> QuantityQuote {
+    if (index > MAX_TICK_INDEX) {
+        return new QuantityQuote {
+            accepted: false,
+            value: 0,
+        };
+    }
+    return new QuantityQuote {
+        accepted: true,
+        value: price_at_admitted_tick(index),
+    };
+}
+
+private fn price_at_admitted_tick(index: u64) -> u128 {
+    let mut remaining = tick_magnitude(index);
+    let mut price = Q60;
+    // Start from the lower Q60 approximation of the exact one-tick ratio.
+    // The oracle checks the final Q32 floor at every admitted tick.
+    let mut factor: u128 = if (index < ZERO_TICK) {
+        1152806223984448531
+    } else {
+        1153036796757307660
+    };
+    for _ in 0..13 {
+        if (remaining == 0) {
+            break;
+        }
+        if ((remaining & 1) == 1) {
+            price = (price * factor) >> 60;
+        }
+        remaining = remaining >> 1;
+        if (remaining != 0) {
+            factor = (factor * factor) >> 60;
+        }
+    }
+    return price >> 28;
+}
+
+public fn tick_at_sqrt_price(price: u128) -> TickQuote {
+    if (!admitted_price(price)) {
+        return new TickQuote {
+            accepted: false,
+            index: 0,
+        };
+    }
+    let mut low: u64 = 0;
+    let mut high = MAX_TICK_INDEX;
+    // The upper midpoint retains the greatest tick whose price fits.
+    for _ in 0..14 {
+        if (low == high) {
+            break;
+        }
+        let midpoint = low + (high - low + 1) / 2;
+        if (price_at_admitted_tick(midpoint) <= price) {
+            low = midpoint;
+        } else {
+            high = midpoint - 1;
+        }
+    }
+    return new TickQuote {
+        accepted: true,
+        index: low,
+    };
+}
+
+private fn admitted_price(price: u128) -> bool {
+    return (price >= MIN_PRICE) && (price <= MAX_PRICE);
+}
+
+private fn divide(numerator: u128, denominator: u128, round_up: bool) -> u128 {
+    if (round_up) {
+        return mul_div_ceil(numerator, 1, denominator);
+    }
+    return numerator / denominator;
+}
+
+private fn amount_a(low: u128, high: u128, liquidity: u128, round_up: bool) -> u128 {
+    return divide(liquidity * Q32 * (high - low), low * high, round_up);
+}
+
+private fn amount_b(low: u128, high: u128, liquidity: u128, round_up: bool) -> u128 {
+    return divide(liquidity * (high - low), Q32, round_up);
+}
+
+private fn admitted_range(lower: u128, upper: u128, price: u128) -> bool {
+    return admitted_price(lower) && admitted_price(upper) && admitted_price(price) && (lower < upper);
+}
+
+public fn range_amounts(lower: u128, upper: u128, price: u128, liquidity: u128, round_up: bool) -> RangeAmounts {
+    if ((!admitted_range(lower, upper, price)) || (liquidity > MAX_UNITS)) {
+        return new RangeAmounts {
+            accepted: false,
+            a: 0,
+            b: 0,
+        };
+    }
+    if (price <= lower) {
+        return new RangeAmounts {
+            accepted: true,
+            a: amount_a(lower, upper, liquidity, round_up),
+            b: 0,
+        };
+    }
+    if (price >= upper) {
+        return new RangeAmounts {
+            accepted: true,
+            a: 0,
+            b: amount_b(lower, upper, liquidity, round_up),
+        };
+    }
+    return new RangeAmounts {
+        accepted: true,
+        a: amount_a(price, upper, liquidity, round_up),
+        b: amount_b(lower, price, liquidity, round_up),
+    };
+}
+
+private fn liquidity_from_a(low: u128, high: u128, amount: u128) -> u128 {
+    return mul_div_floor(amount, low * high, Q32 * (high - low));
+}
+
+private fn liquidity_from_b(low: u128, high: u128, amount: u128) -> u128 {
+    return mul_div_floor(amount, Q32, high - low);
+}
+
+public fn range_liquidity(lower: u128, upper: u128, price: u128, max_a: u128, max_b: u128) -> QuantityQuote {
+    if ((!admitted_range(lower, upper, price)) || (max_a > MAX_UNITS) || (max_b > MAX_UNITS)) {
+        return new QuantityQuote {
+            accepted: false,
+            value: 0,
+        };
+    }
+    let mut liquidity = MAX_UNITS;
+    if (price < upper) {
+        let low = if (price < lower) {
+            lower
+        } else {
+            price
+        };
+        let from_a = liquidity_from_a(low, upper, max_a);
+        if (from_a < liquidity) {
+            liquidity = from_a;
+        }
+    }
+    if (price > lower) {
+        let high = if (price > upper) {
+            upper
+        } else {
+            price
+        };
+        let from_b = liquidity_from_b(lower, high, max_b);
+        if (from_b < liquidity) {
+            liquidity = from_b;
+        }
+    }
+    return new QuantityQuote {
+        accepted: true,
+        value: liquidity,
+    };
+}
+
+private fn input_delta(current: u128, next: u128, liquidity: u128, a_to_b: bool) -> u128 {
+    if (a_to_b) {
+        return amount_a(next, current, liquidity, true);
+    }
+    return amount_b(current, next, liquidity, true);
+}
+
+private fn output_delta(current: u128, next: u128, liquidity: u128, a_to_b: bool) -> u128 {
+    if (a_to_b) {
+        return amount_b(next, current, liquidity, false);
+    }
+    return amount_a(current, next, liquidity, false);
+}
+
+private fn price_from_input(current: u128, liquidity: u128, net: u128, a_to_b: bool) -> u128 {
+    if (a_to_b) {
+        let scaled = liquidity * Q32;
+        return mul_div_ceil(scaled, current, scaled + net * current);
+    }
+    return current + mul_div_floor(net, Q32, liquidity);
+}
+
+private fn price_from_output(current: u128, liquidity: u128, amount: u128, a_to_b: bool) -> u128 {
+    if (a_to_b) {
+        return current - mul_div_ceil(amount, Q32, liquidity);
+    }
+    let scaled = liquidity * Q32;
+    return mul_div_ceil(scaled, current, scaled - amount * current);
+}
+
+public fn swap_step(current: u128, target: u128, liquidity: u128, amount: u128, fee_bps: u64, a_to_b: bool,
+exact_input: bool,) -> SwapStep {
+    if or {
+        !admitted_price(current),
+        !admitted_price(target),
+        liquidity == 0,
+        liquidity > MAX_UNITS,
+        amount > MAX_UNITS,
+        fee_bps >= 10000,
+        a_to_b && (target > current),
+        (!a_to_b) && (target < current),
+    }
+    {
+        return new SwapStep {
+            accepted: false,
+            price: 0,
+            net_in: 0,
+            amount_out: 0,
+            fee: 0,
+            reached_target: false,
+        };
+    }
+    let retained = BASIS_POINTS - (fee_bps as u128);
+    let mut next = target;
+    let mut payout = 0 as u128;
+    if (exact_input) {
+        let net = mul_div_floor(amount, retained, BASIS_POINTS);
+        let boundary_cost = input_delta(current, target, liquidity, a_to_b);
+        if (net < boundary_cost) {
+            next = price_from_input(current, liquidity, net, a_to_b);
+        }
+        payout = output_delta(current, next, liquidity, a_to_b);
+    } else {
+        let boundary_payout = output_delta(current, target, liquidity, a_to_b);
+        if (amount == 0) {
+            next = current;
+        } else if (amount < boundary_payout) {
+            next = price_from_output(current, liquidity, amount, a_to_b);
+            payout = amount;
+        } else {
+            payout = boundary_payout;
+        }
+    }
+    let net_in = input_delta(current, next, liquidity, a_to_b);
+    let gross = mul_div_ceil(net_in, BASIS_POINTS, retained);
+    return new SwapStep {
+        accepted: true,
+        price: next,
+        net_in: net_in,
+        amount_out: payout,
+        fee: gross - net_in,
+        reached_target: next == target,
+    };
+}

@@ -1,0 +1,60 @@
+module finance_concentrated_math_vectors;
+
+use finance_concentrated_math::{
+    range_amounts,
+    range_liquidity,
+    sqrt_price_at_tick,
+    swap_step,
+    tick_at_sqrt_price,
+    tick_is_aligned,
+    RangeAmounts,
+    SwapStep,
+};
+
+action tick_price(witness tick: u64, witness expected: u128) {
+    let quote = sqrt_price_at_tick(tick);
+    require quote.accepted;
+    require quote.value == expected;
+}
+
+action inverse_tick(witness price: u128, witness expected: u64) {
+    let quote = tick_at_sqrt_price(price);
+    require quote.accepted;
+    require quote.index == expected;
+}
+
+action spacing(witness tick: u64, witness spacing: u64, witness expected: bool) {
+    require tick_is_aligned(tick, spacing) == expected;
+}
+
+action amounts(witness lower: u128, witness upper: u128, witness price: u128, witness liquidity: u128,
+witness round_up: bool, witness expected_a: u128, witness expected_b: u128,) {
+    let expected = new RangeAmounts {
+        accepted: true,
+        a: expected_a,
+        b: expected_b,
+    };
+    require range_amounts(lower, upper, price, liquidity, round_up) == expected;
+}
+
+action liquidity(witness lower: u128, witness upper: u128, witness price: u128, witness max_a: u128,
+witness max_b: u128, witness expected: u128,) {
+    let quote = range_liquidity(lower, upper, price, max_a, max_b);
+    require quote.accepted;
+    require quote.value == expected;
+}
+
+action step(witness current: u128, witness target: u128, witness liquidity: u128, witness amount: u128,
+witness fee_bps: u64, witness a_to_b: bool, witness exact_input: bool, witness expected_price: u128,
+witness expected_in: u128, witness expected_out: u128, witness expected_fee: u128, witness expected_reached: bool,
+) {
+    let expected = new SwapStep {
+        accepted: true,
+        price: expected_price,
+        net_in: expected_in,
+        amount_out: expected_out,
+        fee: expected_fee,
+        reached_target: expected_reached,
+    };
+    require swap_step(current, target, liquidity, amount, fee_bps, a_to_b, exact_input) == expected;
+}
