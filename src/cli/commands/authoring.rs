@@ -9,7 +9,8 @@ use crate::docgen::{DocGenerator, OutputFormat};
 use crate::error::Result;
 use crate::fmt::format_source;
 use crate::package::PackageManager;
-use crate::{compile_path, load_modules_for_input, load_own_package_modules_for_input, CompileOptions};
+use crate::source_loading::load_format_modules_for_input;
+use crate::{compile_path, load_modules_for_input, CompileOptions};
 use camino::Utf8Path;
 use colored::Colorize;
 use std::collections::BTreeMap;
@@ -74,14 +75,14 @@ impl CommandExecutor {
 
     pub(super) fn fmt(args: FmtArgs) -> Result<()> {
         let modules = if args.files.is_empty() {
-            load_own_package_modules_for_input(".")?
+            load_format_modules_for_input(Utf8Path::new("."))?
         } else {
             let mut modules = Vec::new();
             for path in &args.files {
                 let utf8 = Utf8Path::from_path(path).ok_or_else(|| {
                     crate::error::CompileError::without_span(format!("path '{}' is not valid UTF-8", path.display()))
                 })?;
-                modules.extend(load_own_package_modules_for_input(utf8)?);
+                modules.extend(load_format_modules_for_input(utf8)?);
             }
             modules
         };

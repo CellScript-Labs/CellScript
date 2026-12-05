@@ -197,3 +197,49 @@ fn cli_fmt_and_check_obey_the_package_edition_without_rewriting_rejected_input()
         }
     }
 }
+
+#[cfg(feature = "cli")]
+#[test]
+fn cli_fmt_scopes_explicit_files_and_still_formats_selected_packages() {
+    let temp = tempfile::tempdir().unwrap();
+    for packaged in [false, true] {
+        let root = temp.path().join(if packaged { "package" } else { "standalone" });
+        let sources = if packaged { root.join("src") } else { root.clone() };
+        std::fs::create_dir_all(&sources).unwrap();
+        if packaged {
+            std::fs::write(root.join("Cell.toml"), "[package]\nname = \"format_scope\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+        }
+        let selected = sources.join("main.cell");
+        let sibling = sources.join("other.cell");
+        std::fs::write(&selected, ORDINARY).unwrap();
+        std::fs::write(&sibling, "module other;\nfn unfinished() {").unwrap();
+        let check = common::cellc_command().args(["fmt", "--check", "--json"]).arg(&selected).output().unwrap();
+        assert!(!check.status.success());
+        let result: serde_json::Value = serde_json::from_slice(&check.stdout).unwrap();
+        assert_eq!(result["changed_files"], serde_json::json!([std::fs::canonicalize(&selected).unwrap()]));
+        assert_eq!(std::fs::read_to_string(&selected).unwrap(), ORDINARY);
+        let write = common::cellc_command().args(["fmt", "--json"]).arg(&selected).output().unwrap();
+        assert!(write.status.success(), "{}", String::from_utf8_lossy(&write.stderr));
+        assert_eq!(std::fs::read_to_string(&sibling).unwrap(), "module other;\nfn unfinished() {");
+        assert_eq!(
+            std::fs::read_to_string(&selected).unwrap(),
+            fmt::format_source(ORDINARY, CellScriptEdition::Edition2027, Default::default()).unwrap()
+        );
+
+        let other = ORDINARY.replace("format_example", "other");
+        std::fs::write(&sibling, &other).unwrap();
+        if packaged {
+            for package in [&root, &root.join("Cell.toml")] {
+                std::fs::write(&sibling, &other).unwrap();
+                let package_result = common::cellc_command().args(["fmt", "--json"]).arg(package).output().unwrap();
+                assert!(package_result.status.success(), "{}", String::from_utf8_lossy(&package_result.stderr));
+                let result: serde_json::Value = serde_json::from_slice(&package_result.stdout).unwrap();
+                assert_eq!(result["changed_files"], serde_json::json!([std::fs::canonicalize(&sibling).unwrap()]));
+            }
+        } else {
+            let clean = common::cellc_command().args(["fmt", "--check", "--json"]).arg(&selected).output().unwrap();
+            assert!(clean.status.success());
+            assert_eq!(std::fs::read_to_string(&sibling).unwrap(), other);
+        }
+    }
+}

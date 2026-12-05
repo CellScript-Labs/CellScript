@@ -31,14 +31,22 @@ pub fn load_own_package_modules_for_input<P: AsRef<Utf8Path>>(input: P) -> Resul
         }
     }
     source_paths.insert(entry_path.clone());
-    source_paths
-        .into_iter()
-        .map(|path| {
-            let edition = source_edition(&path)?;
-            let source = read_module_source(&path)?;
-            parse_loaded_module(path, source, edition)
-        })
-        .collect()
+    source_paths.into_iter().map(load_authored_module).collect()
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn load_format_modules_for_input(input: &Utf8Path) -> Result<Vec<LoadedModule>> {
+    if input.extension() == Some("cell") && !input.is_dir() {
+        let path = resolve_input_path(input)?;
+        return Ok(vec![load_authored_module(path)?]);
+    }
+    load_own_package_modules_for_input(input)
+}
+
+fn load_authored_module(path: Utf8PathBuf) -> Result<LoadedModule> {
+    let edition = source_edition(&path)?;
+    let source = read_module_source(&path)?;
+    parse_loaded_module(path, source, edition)
 }
 
 pub(super) fn load_project_for_entry(

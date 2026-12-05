@@ -377,6 +377,10 @@ cellc fmt --check
 cellc fmt --json
 ```
 
+Pass a `.cell` path to format just that source. Pass a package directory or
+its `Cell.toml` to select the package's own sources. `--check` uses the same
+selection when reporting which files would change.
+
 Generate package docs:
 
 ```bash

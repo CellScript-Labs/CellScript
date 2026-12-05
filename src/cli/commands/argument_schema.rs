@@ -170,7 +170,7 @@ impl CliParser {
                     .about("Format source code")
                     .arg(Arg::new("check").long("check").action(ArgAction::SetTrue).help("Check formatting without modifying files"))
 
-                    .arg(Arg::new("files").value_name("FILES").num_args(1..).help("Files to format")),
+                    .arg(Arg::new("files").value_name("PATHS").num_args(1..).help("Exact .cell files, package directories, or Cell.toml files")),
             )
             .subcommand(
                 ClapCommand::new("init")
