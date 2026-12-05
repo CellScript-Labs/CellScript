@@ -90,6 +90,13 @@ stack. The separate authorization Lock had a 16-byte peak stack after frame
 compaction, down from 1,184 bytes. The duplicate-output transfer group still
 returned error 5. [Transfer resource workbook](../../../tests/fixtures/collection_transfer_resources.json)
 
+The eight sorted-construction observations exercise maximum input size,
+duplicate compaction, late disorder and precharged arena exhaustion. All
+eight retain the modelled exit codes and original limits. The full valid
+construction drops from 1,027,749 to 938,661 Type-group cycles. Late
+disorder without precharge stays at 96,373 cycles, since it fails before
+allocation. [Sorted-construction resource workbook](../../../tests/fixtures/sorted_collection_resources.json)
+
 ## Host build and checker baseline
 
 Both tool sets were built with Rust 1.97.1, host optimisation level 1,
