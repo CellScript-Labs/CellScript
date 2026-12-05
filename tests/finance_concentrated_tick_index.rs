@@ -341,7 +341,7 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
     let package = dir.path();
     let index = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/finance/concentrated-tick-index");
     fs::create_dir(package.join("src")).unwrap();
-    fs::write(package.join("src/main.cell"), include_str!("fixtures/finance_concentrated_tick_index.cell")).unwrap();
+    fs::write(package.join("src/main.cell"), include_str!("support/finance_concentrated_tick_index.cell")).unwrap();
     fs::write(
         package.join("Cell.toml"),
         format!(

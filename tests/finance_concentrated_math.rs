@@ -106,7 +106,7 @@ fn concentrated_math_matches_exact_bigint_vectors_in_ckb_vm() {
     let directory = tempfile::tempdir().unwrap();
     let package = directory.path();
     fs::create_dir(package.join("src")).unwrap();
-    fs::write(package.join("src/main.cell"), include_str!("fixtures/finance_concentrated_math.cell")).unwrap();
+    fs::write(package.join("src/main.cell"), include_str!("support/finance_concentrated_math.cell")).unwrap();
     let math = root.join("examples/finance/concentrated-math");
     fs::write(
         package.join("Cell.toml"),
