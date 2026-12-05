@@ -31,9 +31,12 @@ single-pool transaction proof from an index reconstructed at the predecessor
 root.
 The [tick history SDK](../../finance_client/concentrated_tick_history.rs)
 can reconstruct that index from the selected node's confirmed blocks and
-return the paired state OutPoint and tip. The private-node fixture rebuilds
-the proof input before each swap and checks the index again after re-inclusion
-of an identical signed swap on a replacement branch.
+return the paired state OutPoint and tip. Save that observation with
+`TickSnapshot::save_checkpoint` and resume at the current confirmed tip with
+`read_ticks_from_checkpoint`. Recovery checks the saved state and root,
+replays subsequent transactions, and checks that the final pool Cell is live.
+The private-node fixture resumes from disk and checks the index again after
+re-inclusion of an identical signed swap on a replacement branch.
 
 The proof consists of one to eight 1,066-byte records. Each record contains an
 eight-byte little-endian boundary index, a 513-byte pivot opening, a 513-byte

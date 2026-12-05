@@ -79,6 +79,8 @@ pub enum PoolHistoryError {
     MissingCreation,
     InvalidState,
     TickDeployment,
+    TickCheckpoint,
+    InactiveCheckpointState,
     TickTransition { revision: u64 },
     Lineage,
     PriceOutOfRange,
@@ -303,34 +305,54 @@ pub(super) struct StateTransition<'a> {
     pub input_index: Option<usize>,
 }
 
+pub(super) struct ReplayAnchor {
+    pub tip: BlockRef,
+    pub state: packed::OutPoint,
+    pub revision: u64,
+}
+
 pub(super) fn replay_states<E: From<PoolHistoryError>>(
     source: &PoolSource,
     tip: BlockRef,
+    fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    record: impl FnMut(StateTransition<'_>) -> Result<(), PoolHistoryError>,
+) -> Result<u64, E> {
+    replay_states_from(source, tip, None, fetch, record)
+}
+
+pub(super) fn replay_states_from<E: From<PoolHistoryError>>(
+    source: &PoolSource,
+    tip: BlockRef,
+    anchor: Option<ReplayAnchor>,
     mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
     mut record: impl FnMut(StateTransition<'_>) -> Result<(), PoolHistoryError>,
 ) -> Result<u64, E> {
-    let span = tip.height.checked_sub(source.creation_block.height).ok_or(PoolHistoryError::BlockRange)?;
+    let first = anchor.as_ref().map_or(source.creation_block, |anchor| anchor.tip);
+    let span = tip.height.checked_sub(first.height).ok_or(PoolHistoryError::BlockRange)?;
     if span >= MAX_REPLAY_BLOCKS as u64 {
         return Err(PoolHistoryError::BlockRange.into());
     }
+    let seeded = anchor.is_some();
     let mut previous = None;
     let mut covered_millis = 0;
-    let mut predecessor: Option<(packed::OutPoint, u64)> = None;
-    for height in source.creation_block.height..=tip.height {
+    let mut predecessor = anchor.map(|anchor| (anchor.state, anchor.revision));
+    for height in first.height..=tip.height {
         let timed = fetch(height)?;
         let block = &timed.block;
-        let current = reference(block);
+        let current = checked_block(block)?;
         if current.height != height
-            || previous.map_or(current != source.creation_block, |parent: BlockRef| block.parent_hash().as_slice() != parent.hash)
+            || previous.map_or(current != first, |parent: BlockRef| block.parent_hash().as_slice() != parent.hash)
             || (height == tip.height && current != tip)
         {
             return Err(PoolHistoryError::BlockRange.into());
         }
-        if block.header().data().calc_header_hash() != block.hash() || block.calc_transactions_root() != block.transactions_root() {
-            return Err(PoolHistoryError::BlockCommitment.into());
-        }
         if timed.median_millis < covered_millis {
             return Err(PoolHistoryError::ClockOrder.into());
+        }
+        if seeded && height == first.height {
+            previous = Some(current);
+            covered_millis = timed.median_millis;
+            continue;
         }
         for tx in block.transactions() {
             let input_index = predecessor.as_ref().and_then(|(point, _)| tx.input_pts_iter().position(|input| input == *point));
@@ -374,6 +396,13 @@ pub(super) fn replay_states<E: From<PoolHistoryError>>(
         previous = Some(current);
     }
     Ok(covered_millis)
+}
+
+pub(super) fn checked_block(block: &BlockView) -> Result<BlockRef, PoolHistoryError> {
+    if block.header().data().calc_header_hash() != block.hash() || block.calc_transactions_root() != block.transactions_root() {
+        return Err(PoolHistoryError::BlockCommitment);
+    }
+    Ok(reference(block))
 }
 
 fn reference(block: &BlockView) -> BlockRef {

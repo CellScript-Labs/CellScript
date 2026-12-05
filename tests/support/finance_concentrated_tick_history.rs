@@ -3,7 +3,7 @@ use concentrated_pool::{Digest, PoolBalances, PositionOpening};
 use concentrated_positions::{quote_principal, FundingChange, TickRange, CENTER_TICK};
 use concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, STEPS};
 use concentrated_swaps::{price_at_tick, Amount, Direction, Request};
-use concentrated_tick_history::{TickContracts, TickSnapshot};
+use concentrated_tick_history::{TickCheckpoint, TickContracts, TickSnapshot};
 use concentrated_tick_index::{RangeLiquidityChange, TickIndex};
 
 const STATE_INPUT: usize = 1;
@@ -220,5 +220,92 @@ fn replays_funding_and_crossing_witnesses_at_nonzero_coordinates_across_replacem
     assert!(matches!(
         f.replay(&contracts, reference(&bad_funding), &[&f.first, &bad_funding]),
         Err(PoolHistoryError::TickTransition { revision: 2 })
+    ));
+}
+
+#[test]
+fn resumes_nonempty_on_disk_checkpoint_past_the_genesis_replay_limit() {
+    let f = Fixture::new();
+    let pool = script_hash(&f.source.pool_type);
+    let owner = script_hash(&f.owner);
+    let opening = PositionOpening { pool, owner, boundaries: [4036, 4156], liquidity: 50_000 };
+    let request = Request {
+        amount: Amount::ExactInput { gross: 2_000, minimum_output: 1 },
+        direction: Direction::BToA,
+        price_limit: price_at_tick(4216).unwrap(),
+        fee_bps: f.key.fee,
+        step_limit: STEPS,
+    };
+    let contracts = TickContracts {
+        pool: &contract(&f.key.state_fields(f.initial)),
+        position: &contract(&opening.fields()),
+        receipt: &contract(&receipt_fields(pool, owner, request)),
+        reserve_code: [2; 32].pack(),
+        position_code: [4; 32].pack(),
+        receipt_code: [5; 32].pack(),
+    };
+    let empty = TickIndex::reconstruct(pool, [0; 32], []).unwrap();
+    let (opened, balances, index) = f.funding(&f.source.creation, f.initial, empty, opening.boundaries);
+    let mut blocks = vec![
+        TimedBlock { block: f.first.block.clone(), median_millis: f.first.median_millis },
+        block(Some(&f.first), 11, vec![opened.clone()]),
+    ];
+    let tip_height = MAX_REPLAY_BLOCKS as u64 + 1;
+    for height in 2..=tip_height {
+        let header = HeaderBuilder::default()
+            .number(height)
+            .parent_hash(blocks.last().unwrap().block.hash())
+            .epoch(EpochNumberWithFraction::new(height / 10, height % 10, 10))
+            .build();
+        blocks.push(TimedBlock { block: BlockBuilder::default().header(header).build(), median_millis: 10 + height });
+    }
+    let checkpoint_height = MAX_REPLAY_BLOCKS - 1;
+    let mut fetches = Vec::new();
+    let tip = reference(blocks.last().unwrap());
+    let initial = {
+        let mut fetch = |height| {
+            fetches.push(height);
+            let block = &blocks[height as usize];
+            Ok::<_, PoolHistoryError>(TimedBlock { block: block.block.clone(), median_millis: block.median_millis })
+        };
+        assert!(matches!(TickSnapshot::replay(&f.source, &f.key, &contracts, tip, &mut fetch), Err(PoolHistoryError::BlockRange)));
+        TickSnapshot::replay(&f.source, &f.key, &contracts, reference(&blocks[checkpoint_height]), &mut fetch).unwrap()
+    };
+    assert_eq!(fetches.len(), MAX_REPLAY_BLOCKS);
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("ticks.bin");
+    initial.save_checkpoint(&path).unwrap();
+    drop(initial);
+
+    fetches.clear();
+    let mut fetch = |height| {
+        fetches.push(height);
+        let block = &blocks[height as usize];
+        Ok::<_, PoolHistoryError>(TimedBlock { block: block.block.clone(), median_millis: block.median_millis })
+    };
+    let restored = TickSnapshot::resume(&f.source, &f.key, &contracts, tip, TickCheckpoint::load(&path).unwrap(), &mut fetch).unwrap();
+    assert_eq!(restored.tip, tip);
+    assert_eq!(restored.state, point(&opened));
+    assert_eq!(restored.balances, balances);
+    assert!(restored.index.initialized().eq(index.initialized()));
+    assert_eq!(fetches, [1, checkpoint_height as u64, MAX_REPLAY_BLOCKS as u64, tip_height]);
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(TickCheckpoint::load(&path).is_err());
+    let checksum_at = bytes.iter().position(|&byte| byte == b'\n').unwrap() + 1;
+    let (checksum, payload) = bytes[checksum_at..].split_at_mut(32);
+    checksum.copy_from_slice(&ckb_blake2b256(payload));
+    std::fs::write(&path, &bytes).unwrap();
+    let repaired_checksum = TickCheckpoint::load(&path).unwrap();
+    let load = |height: u64| {
+        let block = &blocks[height as usize];
+        Ok::<_, PoolHistoryError>(TimedBlock { block: block.block.clone(), median_millis: block.median_millis })
+    };
+    assert!(matches!(
+        TickSnapshot::resume(&f.source, &f.key, &contracts, tip, repaired_checksum, load),
+        Err(PoolHistoryError::TickCheckpoint)
     ));
 }

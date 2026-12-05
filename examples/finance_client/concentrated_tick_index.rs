@@ -197,6 +197,10 @@ impl TickIndex {
         self.pool == pool && self.root == root
     }
 
+    pub fn initialized(&self) -> impl ExactSizeIterator<Item = (u64, Tick)> + '_ {
+        self.leaves.iter().map(|(&index, &tick)| (index, tick))
+    }
+
     pub fn swap_ticks(&self) -> &[concentrated_swaps::Tick] {
         &self.swap_ticks
     }

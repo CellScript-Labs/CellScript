@@ -7,12 +7,19 @@ use super::{
     concentrated_settlement::{prepare_swap, receipt_script, STEPS, STEP_BYTES},
     concentrated_swaps::{Amount, Direction, Request},
     concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
-    pool_history::{read_at_node, replay_states, NodeHistoryError, PoolHistoryError, PoolSource, StateTransition, TimedBlock},
+    pool_history::{
+        checked_block, read_at_node, replay_states_from, NodeHistoryError, PoolHistoryError, PoolSource, ReplayAnchor,
+        StateTransition, TimedBlock,
+    },
 };
 use cellscript::{ckb_blake2b256, fixed_cell_builder::FixedCellContract};
 use ckb_sdk::rpc::CkbRpcClient;
-use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
-use std::collections::BTreeMap;
+use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*, H256};
+use std::{collections::BTreeMap, path::Path};
+
+#[path = "concentrated_tick_checkpoint.rs"]
+mod checkpoint;
+pub use checkpoint::TickCheckpoint;
 
 #[derive(Clone)]
 pub struct TickContracts<'a> {
@@ -30,6 +37,10 @@ pub struct TickSnapshot {
     pub state: packed::OutPoint,
     pub balances: PoolBalances,
     pub index: TickIndex,
+    network: Digest,
+    pool: Digest,
+    state_block: BlockRef,
+    data_hash: Digest,
 }
 
 impl TickSnapshot {
@@ -38,6 +49,72 @@ impl TickSnapshot {
         key: &PoolKey,
         contracts: &TickContracts<'_>,
         tip: BlockRef,
+        fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    ) -> Result<Self, E> {
+        Self::replay_from(source, key, contracts, tip, None, fetch)
+    }
+
+    pub fn save_checkpoint(&self, path: &Path) -> anyhow::Result<()> {
+        TickCheckpoint::save(self, path)
+    }
+
+    pub(super) fn resume<E: From<PoolHistoryError>>(
+        source: &PoolSource,
+        key: &PoolKey,
+        contracts: &TickContracts<'_>,
+        tip: BlockRef,
+        checkpoint: TickCheckpoint,
+        mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    ) -> Result<Self, E> {
+        let pool = script_hash(&source.pool_type);
+        if checkpoint.network != source.network
+            || checkpoint.pool != pool
+            || checkpoint.state_block.height < source.creation_block.height
+            || checkpoint.state_block.height > checkpoint.tip.height
+            || checkpoint.tip.height > tip.height
+        {
+            return Err(PoolHistoryError::TickCheckpoint.into());
+        }
+        let timed = fetch(checkpoint.state_block.height)?;
+        let actual = checked_block(&timed.block)?;
+        if actual != checkpoint.state_block {
+            return Err(PoolHistoryError::TickCheckpoint.into());
+        }
+        let tx = timed
+            .block
+            .transactions()
+            .into_iter()
+            .find(|tx| tx.hash() == checkpoint.state.tx_hash())
+            .ok_or(PoolHistoryError::TickCheckpoint)?;
+        let coordinate = u32::from(checkpoint.state.index()) as usize;
+        let cell = tx.outputs().get(coordinate).ok_or(PoolHistoryError::TickCheckpoint)?;
+        let data = tx.outputs_data().get(coordinate).ok_or(PoolHistoryError::TickCheckpoint)?.raw_data();
+        let balances = observe_balances(source, key, contracts.pool, &cell, &data)?;
+        if (balances.revision == 0) != (checkpoint.state == source.creation)
+            || (balances.revision == 0 && actual != source.creation_block)
+        {
+            return Err(PoolHistoryError::TickCheckpoint.into());
+        }
+        let index = TickIndex::reconstruct(pool, balances.root, checkpoint.leaves).map_err(|_| PoolHistoryError::TickCheckpoint)?;
+        let prior = Self {
+            tip: checkpoint.tip,
+            state: checkpoint.state,
+            balances,
+            index,
+            network: source.network,
+            pool,
+            state_block: actual,
+            data_hash: ckb_blake2b256(&data),
+        };
+        Self::replay_from(source, key, contracts, tip, Some(prior), fetch)
+    }
+
+    fn replay_from<E: From<PoolHistoryError>>(
+        source: &PoolSource,
+        key: &PoolKey,
+        contracts: &TickContracts<'_>,
+        tip: BlockRef,
+        mut current: Option<Self>,
         fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
     ) -> Result<Self, E> {
         let asset = key.assets[0].code_hash();
@@ -53,13 +130,14 @@ impl TickSnapshot {
             return Err(PoolHistoryError::TickDeployment.into());
         }
         let pool_hash = script_hash(&source.pool_type);
-        let mut current: Option<Self> = None;
-        replay_states(source, tip, fetch, |state| {
-            let live = key
-                .inspect_candidate(source.network, &source.pool_type, &source.state_lock.code_hash(), &state.output, state.data)
-                .ok_or(PoolHistoryError::InvalidState)?;
-            let balances = read_balances(contracts.pool, state.data).ok_or(PoolHistoryError::InvalidState)?;
-            if live.revision != state.revision || live.revision != balances.revision {
+        let anchor = current.as_ref().map(|prior| ReplayAnchor {
+            tip: prior.tip,
+            state: prior.state.clone(),
+            revision: prior.balances.revision,
+        });
+        replay_states_from(source, tip, anchor, fetch, |state| {
+            let balances = observe_balances(source, key, contracts.pool, &state.output, state.data)?;
+            if balances.revision != state.revision {
                 return Err(PoolHistoryError::Lineage);
             }
             let index = if let Some(prior) = current.take() {
@@ -68,10 +146,21 @@ impl TickSnapshot {
                 TickIndex::reconstruct(pool_hash, balances.root, []).ok().filter(|_| balances.liquidity == 0)
             }
             .ok_or(PoolHistoryError::TickTransition { revision: state.revision })?;
-            current = Some(Self { tip, state: state.point, balances, index });
+            current = Some(Self {
+                tip,
+                state: state.point,
+                balances,
+                index,
+                network: source.network,
+                pool: pool_hash,
+                state_block: state.block,
+                data_hash: ckb_blake2b256(state.data),
+            });
             Ok(())
         })?;
-        current.ok_or_else(|| PoolHistoryError::MissingCreation.into())
+        let mut snapshot = current.ok_or(PoolHistoryError::MissingCreation)?;
+        snapshot.tip = tip;
+        Ok(snapshot)
     }
 }
 
@@ -83,6 +172,58 @@ pub fn read_ticks(
     client: &CkbRpcClient,
 ) -> Result<TickSnapshot, NodeHistoryError> {
     read_at_node(source, tip, client, |fetch| TickSnapshot::replay(source, key, contracts, tip, fetch))
+}
+
+pub fn read_ticks_from_checkpoint(
+    source: &PoolSource,
+    key: &PoolKey,
+    contracts: &TickContracts<'_>,
+    tip: BlockRef,
+    checkpoint: TickCheckpoint,
+    client: &CkbRpcClient,
+) -> Result<TickSnapshot, NodeHistoryError> {
+    let snapshot = read_at_node(source, tip, client, |fetch| TickSnapshot::resume(source, key, contracts, tip, checkpoint, fetch))?;
+    require_tip(client, tip)?;
+    let response = client.get_live_cell_with_include_tx_pool(snapshot.state.clone().into(), true, false)?;
+    let live = response.cell.filter(|_| response.status == "live").ok_or(PoolHistoryError::InactiveCheckpointState)?;
+    let output = packed::CellOutput::from(live.output);
+    if output.lock() != source.state_lock
+        || output.type_().to_opt().as_ref() != Some(&source.pool_type)
+        || live.data.is_none_or(|data| ckb_blake2b256(&data.content.into_bytes()) != snapshot.data_hash)
+        || client.get_block_hash(snapshot.state_block.height.into())? != Some(H256::from(snapshot.state_block.hash))
+    {
+        return Err(PoolHistoryError::InactiveCheckpointState.into());
+    }
+    require_tip(client, tip)?;
+    Ok(snapshot)
+}
+
+fn require_tip(client: &CkbRpcClient, tip: BlockRef) -> Result<(), NodeHistoryError> {
+    let observed = client.get_tip_header()?;
+    if observed.hash != H256::from(tip.hash) || observed.inner.number.value() != tip.height {
+        return Err(PoolHistoryError::SnapshotChanged.into());
+    }
+    Ok(())
+}
+
+fn observe_balances(
+    source: &PoolSource,
+    key: &PoolKey,
+    layout: &FixedCellContract,
+    cell: &packed::CellOutput,
+    data: &[u8],
+) -> Result<PoolBalances, PoolHistoryError> {
+    let live = key
+        .inspect_candidate(source.network, &source.pool_type, &source.state_lock.code_hash(), cell, data)
+        .ok_or(PoolHistoryError::InvalidState)?;
+    if cell.lock() != source.state_lock {
+        return Err(PoolHistoryError::InvalidState);
+    }
+    let balances = read_balances(layout, data).ok_or(PoolHistoryError::InvalidState)?;
+    if live.revision != balances.revision {
+        return Err(PoolHistoryError::Lineage);
+    }
+    Ok(balances)
 }
 
 fn field<const N: usize>(fields: &BTreeMap<&str, &[u8]>, name: &str) -> Option<[u8; N]> {

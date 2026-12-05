@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, STEPS},
-    concentrated_tick_history::{read_ticks, TickContracts, TickSnapshot},
+    concentrated_tick_history::{read_ticks, read_ticks_from_checkpoint, TickCheckpoint, TickContracts, TickSnapshot},
+    pool_history::NodeHistoryError,
 };
 
 pub(super) fn observe(
@@ -38,7 +39,10 @@ fn settle(
     request: Request,
     label: &str,
 ) -> Result<Value> {
-    let before = observe_ticks(node, programs, pool, current_tip(node)?)?;
+    let checkpoint = node.run_dir.join("confirmed-concentrated-ticks.bin");
+    let previous_checkpoint = (request.direction == Direction::AToB).then_some(checkpoint.as_path());
+    let before = observe_ticks(node, programs, pool, current_tip(node)?, previous_checkpoint)?;
+    before.save_checkpoint(&checkpoint)?;
     ensure!(before.state == live.cells[0] && before.balances == live.balances, "{label} replayed a different pool predecessor");
     let hash = script_hash(&pool.identity);
     let plan = prepare_swap(hash, before.balances, before.index, request).with_context(|| format!("{label} swap quote"))?;
@@ -72,16 +76,37 @@ fn settle(
     for (point, output) in points.iter().zip(&expected) {
         ensure!(node.refresh(point)? == *output, "{label} committed a different Cell than the SDK built");
     }
-    let mut after = observe_ticks(node, programs, pool, current_tip(node)?)?;
+    let mut after = observe_ticks(node, programs, pool, current_tip(node)?, Some(&checkpoint))?;
     ensure!(after.state == points[0] && after.balances == plan.successor, "{label} replayed a different successor");
     ensure!(after.index.swap_ticks() == plan.index.swap_ticks(), "{label} replayed different boundary changes");
     let mut reorganization = Value::Null;
     if let Some(saved_live) = before_reorg {
+        let branch_checkpoint = node.run_dir.join("replaced-concentrated-ticks.bin");
+        after.save_checkpoint(&branch_checkpoint)?;
+        let invalid_checkpoint = node.run_dir.join("skipped-concentrated-successor.bin");
+        let mut skipped_successor = observe_ticks(node, programs, pool, before.tip, None)?;
+        skipped_successor.tip = after.tip;
+        skipped_successor.save_checkpoint(&invalid_checkpoint)?;
+        let skipped = observe_ticks(node, programs, pool, after.tip, Some(&invalid_checkpoint));
+        ensure!(
+            matches!(
+                skipped.as_ref().err().and_then(|error| error.downcast_ref::<NodeHistoryError>()),
+                Some(NodeHistoryError::InvalidHistory(PoolHistoryError::InactiveCheckpointState))
+            ),
+            "{label} accepted a checkpoint that skipped the committed swap"
+        );
         node.node.rpc("truncate", vec![json!(prefixed(&before.tip.hash))])?;
         let reverted_tip = current_tip(node)?;
         ensure!(reverted_tip == before.tip, "{label} rolled back to a different tip");
-        ensure!(observe_ticks(node, programs, pool, after.tip).is_err(), "{label} accepted the replaced tip");
-        let reverted = observe_ticks(node, programs, pool, reverted_tip)?;
+        let replaced = observe_ticks(node, programs, pool, reverted_tip, Some(&branch_checkpoint));
+        ensure!(
+            matches!(
+                replaced.as_ref().err().and_then(|error| error.downcast_ref::<NodeHistoryError>()),
+                Some(NodeHistoryError::InvalidHistory(PoolHistoryError::TickCheckpoint))
+            ),
+            "{label} accepted the replaced checkpoint"
+        );
+        let reverted = observe_ticks(node, programs, pool, reverted_tip, Some(&checkpoint))?;
         ensure!(reverted.state == before.state && reverted.balances == before.balances, "{label} retained a reverted tick root");
 
         node.live = saved_live;
@@ -90,7 +115,15 @@ fn settle(
         CkbSdkAcceptance::new(&node.rpc).send_transaction(&signed)?;
         let rebroadcast = json!({"test_driver_action":"rebroadcast identical signed swap bytes after a test-chain reorganization"});
         let repeated = node.complete_submitted(&signed, &format!("{label}-reincluded"), rebroadcast)?;
-        let replacement = observe_ticks(node, programs, pool, current_tip(node)?)?;
+        let replacement = observe_ticks(node, programs, pool, current_tip(node)?, Some(&checkpoint))?;
+        let abandoned = observe_ticks(node, programs, pool, replacement.tip, Some(&branch_checkpoint));
+        ensure!(
+            matches!(
+                abandoned.as_ref().err().and_then(|error| error.downcast_ref::<NodeHistoryError>()),
+                Some(NodeHistoryError::InvalidHistory(PoolHistoryError::TickCheckpoint))
+            ),
+            "{label} accepted the old inclusion block under the replacement tip"
+        );
         ensure!(
             repeated == points && replacement.state == after.state && replacement.tip != after.tip,
             "{label} reinclusion changed the transaction state or reused the replaced tip"
@@ -103,12 +136,15 @@ fn settle(
             "original_tip":prefixed(&after.tip.hash),
             "rollback_tip":prefixed(&reverted.tip.hash),
             "rollback_root":prefixed(&reverted.balances.root),
+            "rejects_skipped_spend":true,
+            "rejects_replaced_inclusion":true,
             "replacement_tip":prefixed(&replacement.tip.hash),
             "replacement_root":prefixed(&replacement.balances.root),
         });
         after = replacement;
     }
 
+    after.save_checkpoint(&checkpoint)?;
     live.cells[..3].clone_from_slice(&points[..3]);
     live.funding_cells[source_asset] = points[5].clone();
     live.balances = plan.successor;
@@ -126,7 +162,7 @@ fn settle(
         "reorganization":reorganization, "receipt_capacity_refund":prefixed(refund_point.as_slice())}))
 }
 
-fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef) -> Result<TickSnapshot> {
+fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef, checkpoint: Option<&Path>) -> Result<TickSnapshot> {
     let source = PoolSource {
         network: node.network_domain,
         pool_type: pool.identity.clone(),
@@ -145,5 +181,8 @@ fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef
         position_code: programs.position.script(&[]).code_hash(),
         receipt_code: programs.swap.script(&[]).code_hash(),
     };
-    Ok(read_ticks(&source, &pool.key, &contracts, tip, &node.rpc)?)
+    match checkpoint {
+        Some(path) => Ok(read_ticks_from_checkpoint(&source, &pool.key, &contracts, tip, TickCheckpoint::load(path)?, &node.rpc)?),
+        None => Ok(read_ticks(&source, &pool.key, &contracts, tip, &node.rpc)?),
+    }
 }

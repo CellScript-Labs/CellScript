@@ -470,6 +470,7 @@ fn sdk_requires_complete_canonical_leaves_for_the_observed_root() {
     let index = Index::new([0, 63, 64, LAST_TICK].map(|index| (index, Tick::example(index))).into());
     let reconstructed = TickIndex::reconstruct(POOL, index.root(), index.sdk_leaves().rev().collect::<Vec<_>>()).unwrap();
     assert!(reconstructed.matches(POOL, index.root()));
+    assert!(reconstructed.initialized().eq(index.sdk_leaves()));
     let range = concentrated_positions::TickRange::new(0, LAST_TICK as u64, 1).unwrap();
     let expected_fee_proof = [0, LAST_TICK]
         .into_iter()

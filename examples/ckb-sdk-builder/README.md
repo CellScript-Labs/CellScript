@@ -361,9 +361,10 @@ the pool, reserve, receipt and wallet outputs against the SDK-built Cells
 and spends each receipt to recover its capacity. The swap transaction and
 witness limits are 7,500 and 4,608 bytes with the same 5,000,000-cycle
 ceiling. [Swap package](../finance/concentrated-swap/README.md)
-The SDK rebuilds the complete tick index from confirmed blocks before each
-swap. After the second swap, the fixture rolls back to the previous root,
-rejects the replaced tip, and verifies that re-including the same signed
+The SDK rebuilds the complete tick index from confirmed blocks before the
+first swap and resumes from a disk checkpoint before the second. After the
+second swap, the fixture rolls back to the previous root, rejects the
+replaced checkpoint, and verifies that re-including the same signed
 transaction recovers the same new root and state OutPoint.
 The four initial pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The
