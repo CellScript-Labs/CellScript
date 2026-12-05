@@ -1,10 +1,10 @@
 # Concentrated pool identity and reserve custody
 
-This package implements permissionless creation and idle reserve donations for
+This package implements permissionless creation and reserve donations for
 the fixed-fee profile in [FIN-11](https://github.com/CellScript-Labs/CellScript/issues/61).
 Every pool shares one exact Type Script ELF. The transaction that creates the
-pool supplies its initial identity. Each continuing transaction spends only
-that pool's state and its own two reserves.
+pool supplies its initial identity. Each continuing transaction spends that
+pool's state and its two custody reserves, together with the funding Cells.
 
 ## Key and genesis encoding
 
@@ -18,10 +18,11 @@ configured finance asset verifier with CKB `Data2` identity. The deployment
 digest is CKB BLAKE2b-256 of the asset, reserve Lock and state Lock ELF data
 hashes in that order.
 
-Version 1 admits fixed fees from 0 to 1,000 basis points, tick spacing from 1
+Version 2 admits fixed fees from 0 to 1,000 basis points, tick spacing from 1
 to 4,096 and zero extension identity and permissions. Each genesis fixes the
 price at the encoded price of its initial tick. The tick root, active
-liquidity, balances and revision start at zero. The admitted price domain is
+liquidity, balances, both global fee-growth counters and revision start at
+zero. The admitted price domain is
 defined by the [concentrated arithmetic package](../concentrated-math/README.md).
 
 The pool Type uses the exact deployment ELF hash, `Data2` hash type and these
@@ -44,7 +45,7 @@ The client resolves candidates from its selected chain's live Cells.
 
 ## State and reserve rules
 
-The state occupies 472 data bytes. The state Lock arguments name the full
+The state occupies 504 data bytes. The state Lock arguments name the full
 pool Type Script hash and require exactly one group input carrying that Type.
 The Type independently checks the state Lock code and arguments. Two reserves
 immediately follow the state in the transaction's global outputs. Each reserve
@@ -55,11 +56,17 @@ transaction at output indices one and two past the state's index.
 
 Each asset has separate principal, position fees, protocol fees, extension
 fees, backed claims and idle surplus. Their checked sum must equal the actual
-reserve amount. The current continuation admits idle donations and preserves
-the pool key, price, tick, root, other balance fields and all three Cell
-capacities. It increments the revision and increases at least one surplus.
-An unsolicited Cell carrying the exact reserve Lock and data earns no balance
-credit. It cannot replace the authenticated reserve input.
+reserve amount. Each balance term is bounded before summation.
+
+An idle donation preserves the pool key, price, tick, root, global growth,
+other balance fields and all three Cell capacities. It increments the
+revision and increases at least one surplus balance. For an active
+donation, each donated asset increases its position-fee inventory. That
+asset's Q64 fee-growth counter increases by the integer floor of
+`donated * 2^64 / active_liquidity`. The pool keeps principal, idle surplus
+and the other liability balances intact. An unsolicited Cell carrying the
+exact reserve Lock and data earns no balance credit. The input reserve must
+have the authenticated predecessor OutPoint.
 
 ## Reproduce
 
@@ -78,19 +85,21 @@ The fixture freezes the exact dependencies and independently verifies each
 lowering record and ELF. The [Rust client](../../finance_client/concentrated_pool.rs)
 derives the Type from the same raw origin, compares the canonical key with
 the generated Cell-data encoder, and checks live candidate Type, Lock, key,
-revision, fee, tick spacing and occupied capacity. The native witness encoder
+revision, fee, tick spacing, global fee growth and occupied capacity. The native witness encoder
 supplies the global state input and output coordinates. The test signs all
 owner input groups with the CKB secp Lock and checks all participating groups.
 
 | Case | Full transaction cycles | Transaction bytes | Witness bytes |
 | --- | ---: | ---: | ---: |
-| Pool A genesis at output 0 | 1,816,639 | 2,506 | 193 |
-| Pool B genesis at output 1 | 1,805,952 | 2,639 | 209 |
-| Pool A idle donation | 1,976,777 | 2,638 | 193 |
-| Pool B idle donation | 1,957,177 | 2,638 | 193 |
+| Pool A genesis at output 0 | 1,792,432 | 2,538 | 193 |
+| Pool B genesis at output 1 | 1,814,038 | 2,671 | 209 |
+| Pool A idle donation | 1,933,783 | 2,670 | 193 |
+| Pool B idle donation | 1,979,008 | 2,670 | 193 |
+| Active donation with both assets | 2,003,138 | 2,670 | 193 |
+| Next active donation with one asset | 1,992,277 | 2,670 | 193 |
 
-The deployed fixture pool ELF is 49,416 bytes. Occupied state capacity is
-61,000,000,000 shannons. The test bounds a transaction at 5,000,000 cycles,
+The fixture pool ELF is 60,696 bytes. Occupied state capacity is
+64,200,000,000 shannons. The test bounds a transaction at 5,000,000 cycles,
 4,096 serialized bytes and 512 witness bytes, and the pool ELF at 64 KiB.
 The two donation transactions are built against the same live set and have
 disjoint inputs. Rejections cover reversed assets, cross-domain keys, wrong
@@ -98,9 +107,15 @@ deployment identity, a missing pool CellDep, duplicate state, edits to raw
 `since`, reused identity from another OutPoint, a lookalike reserve, changes
 to fees or reserve capacity, reclassification as position fees, idle surplus
 redemption, and reserve spend without a pool transition.
+The active donation cases start from a seeded active predecessor whose
+root is built from a funded range. Subsequent signed transactions run the
+actual pool Type, state Lock, reserve Locks, asset Types and wallet Locks.
+They reject incorrect growth, liquidity or tick root and the use of idle
+surplus in place of position-fee inventory.
 
 The fixture writes source, ELF, CellDep and signed transaction identities
-to `target/finance-protocol-evidence/concentrated-pool/`. The
+to `target/finance-protocol-evidence/concentrated-pool/` and
+`target/finance-protocol-evidence/concentrated-active-donations/`. The
 [archive replay procedure](../../../docs/CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
 verifies the bytes in a fresh CKB-VM context. The missing CellDep case
 checks the script loader separately.
@@ -123,24 +138,28 @@ capacity. It independently reads the two reserves and the corresponding
 wallet change for each pool and reconciles each asset against its issued
 supply.
 
-The run on CKB revision `f7fa4436737756f97a24e254f22c13a36316ecea`
-committed nine transactions. Both donations were included at height 114.
-Signed dry-run and transaction-pool cycle counts agreed in all four pool cases.
+The version 2 run on CKB revision `f7fa4436737756f97a24e254f22c13a36316ecea`
+recorded eleven committed cases. Both idle donations first entered block
+118. The fixture rolled back to height 115 and re-included both original
+signed donations at height 119. The rebuilt histories and live Cell
+readers agreed on zero growth in both assets for both pools. Signed
+dry-run and transaction-pool cycle counts agreed in all four initial pool
+cases.
 
 | Case | Node cycles | Transaction bytes | Witness bytes |
 | --- | ---: | ---: | ---: |
-| Pool A genesis at output 0 | 1,789,277 | 2,543 | 193 |
-| Pool B genesis at output 1 | 1,795,849 | 2,676 | 209 |
-| Pool A idle donation | 1,934,081 | 2,675 | 193 |
-| Pool B idle donation | 1,965,538 | 2,675 | 193 |
+| Pool A genesis at output 0 | 1,838,163 | 2,575 | 193 |
+| Pool B genesis at output 1 | 1,794,008 | 2,708 | 209 |
+| Pool A idle donation | 1,947,578 | 2,707 | 193 |
+| Pool B idle donation | 1,970,393 | 2,707 | 193 |
 
-The shared pool ELF was 49,416 bytes and both state Cells had an occupied
-capacity of 61,000,000,000 shannons. The SHA-256 of the run's
+The shared pool ELF was 60,696 bytes and both state Cells had an occupied
+capacity of 64,200,000,000 shannons. The SHA-256 of the run's
 `finance-node-report.json` was
-`7cc987fd415c4f2c2f170cb1df12543c4f3f41e047abe794c0b3e26ccc51a1c4`.
+`44db33c401a737fa9ae6ceeb20e1c2cb88d5125ee9d557f1d7d054d221e70a7e`.
 The fixture checked the fixed cycle and size bounds. Frozen wall-clock
 timing profiles were outside this run's scope.
 
-Concentrated-pool reorganization coverage, external review, extension
-execution, active positions and swaps remain open in the
+Live active-position creation, swaps, extension execution and external
+review remain open in the
 [roadmap record](../../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md).

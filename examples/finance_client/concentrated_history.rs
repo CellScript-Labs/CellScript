@@ -18,6 +18,7 @@ pub struct ConcentratedSample {
     pub block: BlockRef,
     pub tick_root: Hash,
     pub sqrt_price_q32: u128,
+    pub fee_growth_q64: [u128; 2],
     pub observation: Observation,
 }
 
@@ -80,7 +81,14 @@ impl ConcentratedHistory {
             if samples.len() == retention {
                 samples.pop_front();
             }
-            samples.push_back(ConcentratedSample { point: state.point, block: state.block, tick_root, sqrt_price_q32, observation });
+            samples.push_back(ConcentratedSample {
+                point: state.point,
+                block: state.block,
+                tick_root,
+                sqrt_price_q32,
+                fee_growth_q64: live.fee_growth_q64,
+                observation,
+            });
             Ok(())
         })?;
         Ok(Self { market, tip, through, prices, samples })

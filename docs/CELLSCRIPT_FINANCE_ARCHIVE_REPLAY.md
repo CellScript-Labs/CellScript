@@ -46,11 +46,21 @@ cargo test --locked -p cellscript --test finance_archive_replay -- --ignored --n
 ```
 
 The independent owner replays every archive under
-`target/finance-protocol-evidence`. Set `CELLSCRIPT_FINANCE_ARCHIVE` to one archive
-directory to select a single snapshot. It also checks malformed or substituted
-transactions, missing/tampered inputs and dependencies, changed source and ELF
-files, and a signature substitution whose checksum identities are all rebound
-before actual VM rejection.
+`target/finance-protocol-evidence`. For one archive, set
+`CELLSCRIPT_FINANCE_ARCHIVE` and select the VM replay and archive checks.
+The order Lock SDK parity test always reads the completed order archive
+and uses the local TypeScript compiler.
+
+```sh
+CELLSCRIPT_FINANCE_ARCHIVE=target/finance-protocol-evidence/concentrated-active-donations \
+  cargo test --locked -p cellscript --test finance_archive_replay -- \
+  --ignored --nocapture --skip lock_sdk_parity::
+```
+
+The archive checks cover malformed or substituted transactions, missing
+or tampered inputs and dependencies, changed source and ELF files, and a
+signature substitution whose checksum identities are all rebound before
+actual VM rejection.
 
 This is archived-byte VM evidence. Node submission/finality, optional external
 reproduction and financial resource ceilings remain separate. `Context::verify_tx`

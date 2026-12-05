@@ -122,7 +122,10 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             .key
             .inspect_candidate(node.network_domain, &pool.identity, &programs.state_lock.script(&[]).code_hash(), &state, &data)
             .context("live pool state does not match the canonical profile")?;
-        ensure!(observed.revision == 1 && observed.occupied_shannons == 61_000_000_000, "unexpected pool revision or capacity");
+        ensure!(
+            observed.revision == 1 && observed.occupied_shannons == 64_200_000_000 && observed.fee_growth_q64 == [0; 2],
+            "unexpected pool revision, capacity or fee growth"
+        );
         let fields = state_contract.decode_fields(&data)?;
         let root = (*fields.get("tick_root").context("missing tick root")?).try_into()?;
         let pivot = u64::from_le_bytes((*fields.get("tick_index").context("missing tick index")?).try_into()?);
@@ -134,13 +137,15 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         let liquidity = wide("active_liquidity")?;
         let principal = [wide("principal_a")?, wide("principal_b")?];
         let fee_inventory = [wide("position_fees_a")?, wide("position_fees_b")?];
+        let growth = [wide("fee_growth_a")?, wide("fee_growth_b")?];
+        ensure!(growth == observed.fee_growth_q64, "fee-growth codec differs from the committed envelope");
         let type_hash = script_hash(&pool.identity);
         ensure!(
             liquidity == 0 && principal == [0; 2] && fee_inventory == [0; 2] && range::price_at_tick(pivot) == Some(price),
             "unexpected admitted idle pool price, liquidity or balances"
         );
         let ticks = TickIndex::reconstruct(type_hash, root, []).map_err(|error| anyhow::anyhow!("live tick root: {error:?}"))?;
-        let snapshot = Snapshot { price, liquidity: liquidity.try_into()?, principal, fee_inventory, growth: [0; 2] };
+        let snapshot = Snapshot { price, liquidity: liquidity.try_into()?, principal, fee_inventory, growth };
         let observation = inspect_idle_ticks(&ticks, pivot, snapshot, observed.fee_bps)?;
         for (asset_index, amount) in reserves.into_iter().enumerate() {
             let point = &outputs[asset_index + 1];
@@ -155,6 +160,7 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "fee_bps":observed.fee_bps,"tick_spacing":observed.tick_spacing,"revision":observed.revision,
             "occupied_state_shannons":observed.occupied_shannons,"idle_reserves":reserves,
             "tick_root":prefixed(&root),"tick_index":pivot,"sqrt_price_q32":price,"active_liquidity":liquidity,
+            "fee_growth_q64":growth.map(|value| value.to_string()),
             "tick_observation":observation}));
     }
     Ok(json!({"pools":pools,"shared_pool_elf_bytes":programs.pool.code().len(),"index_tip_hash":prefixed(&tip.hash),
@@ -275,7 +281,8 @@ fn sample_json(sample: &ConcentratedSample) -> Value {
     json!({"point":prefixed(sample.point.as_slice()),"block_hash":prefixed(&sample.block.hash),"height":sample.block.height,
         "revision":sample.observation.sequence,"median_millis":sample.observation.time,
         "price_b_per_a_q32":sample.observation.price_q32,"sqrt_price_q32":sample.sqrt_price_q32,
-        "active_liquidity":sample.observation.active_liquidity,"signed_tick":sample.observation.tick,"tick_root":prefixed(&sample.tick_root)})
+        "active_liquidity":sample.observation.active_liquidity,"signed_tick":sample.observation.tick,"tick_root":prefixed(&sample.tick_root),
+        "fee_growth_q64":sample.fee_growth_q64.map(|value| value.to_string())})
 }
 
 fn inspect_idle_ticks(ticks: &TickIndex, pivot: u64, state: Snapshot, fee_bps: u64) -> Result<Value> {

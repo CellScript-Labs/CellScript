@@ -31,7 +31,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 
 | Issue | Executable evidence and remaining work |
 | --- | --- |
-| [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | The [pool and client](../../../examples/finance/concentrated-pool/README.md) implement a canonical key, origin-bound permissionless genesis and reserve custody. Two independent pools using one deployed ELF pass complete VM and pinned private-node genesis and idle donations. The node fixture submits both disjoint donations before mining and reconstructs both pools from live blocks. Full acceptance and active positions and swaps remain open. |
+| [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | The [pool and client](../../../examples/finance/concentrated-pool/README.md) implement a canonical key, origin-bound permissionless genesis and reserve custody. Version 2 stores two global fee-growth counters and verifies active donations from a seeded active predecessor in full signed CKB-VM transactions. The pinned node fixture checks concurrent idle donations and reconstructs both pools from live blocks. Live active positions and swaps remain open. |
 | [#62](https://github.com/CellScript-Labs/CellScript/issues/62) | The [math package](../../../examples/finance/concentrated-math/README.md) implements an admitted tick and price domain, range funding and one-step swap calculations. The independent model, generated TypeScript witness codec and native verifier agree on 8,516 VM executions. Pool integration belongs to #61 and #63–#65. |
 | [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) reconstructs the root from initialized ticks and supplies range updates, nearest boundaries and exhaustion paths. The node fixture reads both live idle pool roots. The deployed pool must bind nonempty proofs to its spent and successor states. |
 | [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position accounting package](../../../examples/finance/concentrated-position-accounting/README.md) checks principal, accrued fees and paid amounts against authenticated tick openings. A synthetic CKB transaction binds the pool and position data and reconciles principal and fee inventory. The [client](../../../examples/finance_client/concentrated_positions.rs) also models donation inventory and crossing growth, and a BigInt model checks 1,028 accrual vectors. The deployed pool, owner-bound position Type and asset transfers still require integration. |
@@ -81,9 +81,9 @@ byte intact. The CLI and the generated TypeScript SDK produced the same
 one byte. The ELF hash was
 `d9bd891c39ee1ad17dbc97c83f00672841ac939857f5d0260ba66a3f1e610430`.
 
-The live pool currently has no global fee-growth fields. Its position
-transition needs to bind those counts, the tick roots, the position and
-its reserve movements in the same transaction.
+The version 2 pool stores both global fee-growth fields. Its position
+transition still needs to bind those counters, the tick roots, the position
+and its reserve movements in the same transaction.
 
 ### Concentrated position principal and fees
 
@@ -108,6 +108,36 @@ independent source and artifact verification. The native CLI and generated
 TypeScript encoder produced the same 1,445-byte Cell-data witness. The
 Cell-data ELF hash was
 `0a3e13262789478dd66b742116eb576da9e9d32ef1e9b6c2226348eba0a6d8a3`.
+
+### Global fee growth in the pool Type
+
+The version 2 pool state occupies 504 bytes and has a 200-byte key prefix.
+The two 16-byte growth counters sit before idle surplus and revision. The
+504-byte record fits the compiler's current 512-byte fixed-view ceiling
+with eight bytes available. Existing typed input and output views and the
+fixed Cell codec encode and read the counters.
+
+The actual pool Type checks active donations against the two continuing
+reserve Cells. A donation adds to position-fee inventory and adds
+`floor(deposit * 2^64 / active_liquidity)` to that asset's growth. Idle
+donations use the surplus balances. Both branches preserve the immutable
+configuration, root, price, liquidity, principal and other liabilities.
+The active fixture starts from an explicitly seeded active predecessor
+with a range root produced by the SDK. It executes two signed successor
+transactions with every participating Script group at 2,003,138 and
+1,992,277 cycles. Each transaction is 2,670 bytes with 193 witness bytes.
+The pool ELF is 60,696 bytes, within the existing 64 KiB fixture budget.
+Fresh CKB-VM archive replay reproduced all eight signed fixture cases
+including the initial asset issuances and the four negative donations.
+
+The pinned version 2 private-node run committed eleven cases at CKB
+revision `f7fa4436737756f97a24e254f22c13a36316ecea`. Both idle donations
+entered block 118. The fixture rolled back to height 115 and re-included
+the signed donations at height 119. The named layout and the compact
+discovery reader both reported zero fee growth in each asset. The
+occupied capacity was 64,200,000,000 shannons per pool state. The report
+SHA-256 is
+`44db33c401a737fa9ae6ceeb20e1c2cb88d5125ee9d557f1d7d054d221e70a7e`.
 
 On the pinned CKB node, both idle donation successors entered block 114 at
 pool revision 1. The SDK decoded the confirmed Cells with the generated

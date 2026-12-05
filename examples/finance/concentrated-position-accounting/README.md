@@ -52,7 +52,8 @@ original witness.
 The independent artifact checker validates each ELF. The Cell-data run
 checks the accounting fields of a synthetic CKB transaction. Integration
 with the deployed pool still requires the position Type and owner
-authorisation, global fee-growth fields and reconciliation against the
-actual reserve and recipient Cells. The accounting fixture's ELF exceeds
+authorisation, binding the version 2 pool's fee-growth counters to the
+proof and reconciling the actual reserve and recipient Cells. The
+accounting fixture's ELF exceeds
 the idle pool fixture's 64 KiB ceiling, so the integrated profile needs
 its own measured budget.

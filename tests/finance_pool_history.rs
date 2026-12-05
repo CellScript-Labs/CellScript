@@ -164,13 +164,13 @@ fn concentrated_history_weights_squared_prices_signed_ticks_and_active_liquidity
         .args(Bytes::copy_from_slice(&script_hash(&pool_type)).pack())
         .build();
     let output = packed::CellOutput::new_builder()
-        .capacity(61_000_000_000u64)
+        .capacity(64_200_000_000u64)
         .lock(state_lock.clone())
         .type_(Some(pool_type.clone()).pack())
         .build();
     let layout = FixedCellContract {
         schema_hash: String::new(),
-        encoded_bytes: 472,
+        encoded_bytes: 504,
         fields: key
             .idle_state_fields(0, [0; 2])
             .iter()
@@ -197,6 +197,8 @@ fn concentrated_history_weights_squared_prices_signed_ticks_and_active_liquidity
                 "tick_index" => tick_index.to_le_bytes().to_vec(),
                 "active_liquidity" => liquidity.to_le_bytes().to_vec(),
                 "tick_root" => root.to_vec(),
+                "fee_growth_a" => (u128::from(revision) << 80).to_le_bytes().to_vec(),
+                "fee_growth_b" => (u128::from(revision) << 84).to_le_bytes().to_vec(),
                 _ => bytes,
             })
             .collect::<Vec<_>>();
@@ -231,6 +233,8 @@ fn concentrated_history_weights_squared_prices_signed_ticks_and_active_liquidity
     assert_eq!(quote.market.assets, key.assets.each_ref().map(script_hash));
     assert_eq!(quote.first.tick_root, [1; 32]);
     assert_eq!(quote.last.tick_root, [2; 32]);
+    assert_eq!(quote.first.fee_growth_q64, [1 << 80, 1 << 84]);
+    assert_eq!(quote.last.fee_growth_q64, [2 << 80, 2 << 84]);
     assert_eq!(quote.last.point, last_point);
     assert_eq!(verified.samples().len(), 3);
     assert_eq!(verified.covered_millis(), 20);

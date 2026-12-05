@@ -4,6 +4,15 @@
 #[path = "../examples/finance_client/cell_index.rs"]
 #[allow(dead_code)]
 mod cell_index;
+#[path = "../examples/finance_client/concentrated_positions.rs"]
+#[allow(dead_code)]
+mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_swaps.rs"]
+#[allow(dead_code)]
+mod concentrated_swaps;
+#[path = "../examples/finance_client/concentrated_tick_index.rs"]
+#[allow(dead_code)]
+mod concentrated_tick_index;
 #[path = "support/finance_ledger.rs"]
 #[allow(dead_code)]
 mod ledger;
@@ -17,6 +26,9 @@ use ckb_testtool::ckb_types::{
     packed,
     prelude::*,
 };
+use concentrated_positions::{quote_donation, quote_principal, FundingChange, TickRange};
+use concentrated_swaps::price_at_tick;
+use concentrated_tick_index::{RangeLiquidityChange, TickIndex};
 use ledger::{cell, copy_package, owner_lock, Cell, Ledger, Program};
 use pool_client::{script_hash as hash, Digest, PoolKey, KEY_BYTES, STATE_BYTES};
 use std::{fs, path::Path};
@@ -198,6 +210,142 @@ fn check_budget(ledger: &Ledger, tx: &TransactionView, state_index: usize, label
     println!("{label}: {cycles} cycles, {bytes} tx bytes, {witness_bytes} witness bytes, {capacity} occupied state shannons");
 }
 
+#[derive(Clone, Copy)]
+struct ActivePoolState {
+    root: Digest,
+    liquidity: u64,
+    principal: [u128; 2],
+    fees: [u128; 2],
+    growth: [u128; 2],
+    revision: u64,
+}
+
+impl ActivePoolState {
+    fn cells(self, programs: &Programs, key: &PoolKey, script: &packed::Script) -> Vec<Cell> {
+        let pool = hash(script);
+        let controller = programs.lock.script(&pool);
+        let mut fields = key.idle_state_fields(self.revision, [0; 2]);
+        for (name, bytes) in &mut fields {
+            *bytes = match *name {
+                "tick_root" => self.root.to_vec(),
+                "active_liquidity" => u128::from(self.liquidity).to_le_bytes().to_vec(),
+                "principal_a" => self.principal[0].to_le_bytes().to_vec(),
+                "principal_b" => self.principal[1].to_le_bytes().to_vec(),
+                "position_fees_a" => self.fees[0].to_le_bytes().to_vec(),
+                "position_fees_b" => self.fees[1].to_le_bytes().to_vec(),
+                "fee_growth_a" => self.growth[0].to_le_bytes().to_vec(),
+                "fee_growth_b" => self.growth[1].to_le_bytes().to_vec(),
+                _ => continue,
+            };
+        }
+        vec![
+            cell(controller.clone(), Some(script.clone()), programs.pool.data("PoolState", &fields)),
+            reserve_cell(&programs.reserve, &key.assets[0], pool, hash(&controller), self.principal[0] + self.fees[0]),
+            reserve_cell(&programs.reserve, &key.assets[1], pool, hash(&controller), self.principal[1] + self.fees[1]),
+        ]
+    }
+
+    fn donated(self, amounts: [u64; 2]) -> Self {
+        let quote = quote_donation(self.growth, self.liquidity, amounts).unwrap();
+        assert_eq!(quote.idle_surplus, [0; 2]);
+        Self {
+            fees: std::array::from_fn(|index| self.fees[index] + u128::from(quote.position_inventory[index])),
+            growth: quote.growth,
+            revision: self.revision + 1,
+            ..self
+        }
+    }
+}
+
+#[test]
+fn active_donations_update_global_growth_in_signed_pool_transactions() {
+    let programs = Programs::compile();
+    let owner = 0x65;
+    let mut ledger = Ledger::new(&programs.all(), &[0x41, 0x42, owner]);
+    let mut assets = [issue(&mut ledger, &programs.asset, 0x41, owner), issue(&mut ledger, &programs.asset, 0x42, owner)];
+    assets.sort_by_key(|(ty, _)| hash(ty));
+    let [(a, a_point), (b, b_point)] = assets;
+    let key = PoolKey { assets: [a, b], network: NETWORK, deployment: programs.deployment, fee: 30, spacing: 60 };
+    let funding = ledger.seed_funding(owner, 1);
+    let first = packed::CellInput::new_builder().previous_output(funding).build();
+    let script = key.genesis_script(programs.pool.script(&[]).code_hash(), &first, 0);
+    let pool = hash(&script);
+    let liquidity = 7000;
+    let boundaries = [4036, 4156];
+    let change = TickIndex::reconstruct(pool, [0; 32], [])
+        .unwrap()
+        .range_liquidity_update(RangeLiquidityChange {
+            range: TickRange::new(boundaries[0], boundaries[1], key.spacing).unwrap(),
+            current: 4096,
+            amount: liquidity,
+            funding: FundingChange::Add,
+            active_before: 0,
+            growth: [0; 2],
+        })
+        .unwrap();
+    let principal = quote_principal(
+        boundaries.map(|tick| price_at_tick(tick).unwrap()),
+        price_at_tick(4096).unwrap(),
+        liquidity,
+        FundingChange::Add,
+    )
+    .unwrap()
+    .map(u128::from);
+    let mut state = ActivePoolState { root: change.next_root, liquidity, principal, fees: [0; 2], growth: [0; 2], revision: 1 };
+    // Start from an active predecessor fixture. Each subsequent spend
+    // runs the actual state, reserve, asset and wallet scripts.
+    let seed = ckb_blake2b256(b"concentrated active predecessor fixture");
+    let mut pool_inputs = (0..3).map(|index| packed::OutPoint::new(seed.pack(), index)).collect::<Vec<_>>();
+    for (point, (output, data)) in pool_inputs.iter().zip(state.cells(&programs, &key, &script)) {
+        ledger.context.create_cell_with_out_point(point.clone(), output.clone(), data.clone());
+        ledger.live.insert(point.clone(), (output, data));
+    }
+    let mut wallet = [a_point, b_point];
+    let mut donation_total = [0u128; 2];
+    for (round, donated) in [[61, 31], [0, 7]].into_iter().enumerate() {
+        let successor = state.donated(donated);
+        let mut outputs = successor.cells(&programs, &key, &script);
+        for (index, donation) in donated.into_iter().map(u128::from).enumerate() {
+            let change = amount(&ledger, &wallet[index]) - donation;
+            donation_total[index] += donation;
+            outputs.push(wallet_asset(&programs.asset, &key.assets[index], owner, change));
+        }
+        outputs.push(cell(owner_lock(owner), None, vec![]));
+        let funding = ledger.seed_funding(owner, 2 + round as u32);
+        let inputs = pool_inputs.iter().chain(&wallet).chain([&funding]).cloned().collect::<Vec<_>>();
+        let tx = ledger.build(&inputs, outputs, 5, vec![programs.pool.witness(&[Arg::U64(0), Arg::U64(0)])]);
+        if round == 0 {
+            for (label, offset) in [
+                ("wrong-growth-in-active-donation", STATE_BYTES - 72),
+                ("active-donation-cannot-mint-liquidity", KEY_BYTES + 24),
+                ("active-donation-cannot-replace-tick-root", KEY_BYTES + 40),
+            ] {
+                let wrong = replace_output_data(&tx, 0, |bytes| bytes[offset] ^= 1);
+                ledger.reject(&wrong, &["Inputs[0].Type"], label);
+            }
+            let idle = replace_output_data(&tx, 0, |bytes| {
+                let fees = bytes[KEY_BYTES + 104..KEY_BYTES + 136].to_vec();
+                bytes[KEY_BYTES + 104..KEY_BYTES + 136].fill(0);
+                bytes[STATE_BYTES - 40..STATE_BYTES - 8].copy_from_slice(&fees);
+            });
+            ledger.reject(&idle, &["Inputs[0].Type"], "active-donation-cannot-credit-idle-surplus");
+        }
+        check_budget(&ledger, &tx, 0, "active fee-growth donation");
+        let points = ledger.commit(&tx, "active-fee-growth-donation");
+        let (output, data) = &ledger.live[&points[0]];
+        let observed = key.inspect_candidate(NETWORK, &script, &programs.lock.script(&[]).code_hash(), output, data).unwrap();
+        assert_eq!(observed.fee_growth_q64, successor.growth);
+        for index in 0..2 {
+            assert_eq!(amount(&ledger, &points[index + 1]), principal[index] + donation_total[index]);
+        }
+        wallet = [points[3].clone(), points[4].clone()];
+        pool_inputs = points[..3].to_vec();
+        state = successor;
+    }
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-active-donations");
+    ledger.archive(&directory, &programs.all());
+}
+
 #[test]
 fn independent_pool_origins_and_reserves_execute_under_shared_code() {
     let programs = Programs::compile();
@@ -232,6 +380,8 @@ fn independent_pool_origins_and_reserves_execute_under_shared_code() {
 
     let first = genesis(&programs, &ledger, &profiles[0].1, &profiles[0].0, &profiles[0].2, 0, None);
     let second = genesis(&programs, &ledger, &profiles[1].1, &profiles[1].0, &profiles[1].2, 1, None);
+    let forged_growth = replace_output_data(&first.0, 0, |data| data[STATE_BYTES - 72] = 1);
+    ledger.reject(&forged_growth, &["Outputs[0].Type"], "fee-growth-must-start-at-zero");
     assert_ne!(first.1.calc_script_hash(), second.1.calc_script_hash());
     assert_eq!(first.1.code_hash(), second.1.code_hash());
     let mut deps = first.0.cell_deps().into_iter().collect::<Vec<_>>();
@@ -263,7 +413,8 @@ fn independent_pool_origins_and_reserves_execute_under_shared_code() {
         let state_lock_code = programs.lock.script(&[]).code_hash();
         let observed = key.inspect_candidate(NETWORK, &script, &state_lock_code, output, data).unwrap();
         assert_eq!((observed.fee_bps, observed.tick_spacing, observed.revision), (key.fee, key.spacing, 0));
-        assert_eq!(observed.occupied_shannons, 61_000_000_000);
+        assert_eq!(observed.occupied_shannons, 64_200_000_000);
+        assert_eq!(observed.fee_growth_q64, [0; 2]);
         assert!(key.inspect_candidate([0x22; 32], &script, &state_lock_code, output, data).is_none());
         assert!(key.inspect_candidate(NETWORK, &script, &programs.reserve.script(&[]).code_hash(), output, data).is_none());
         wallet.assets = [points[index + 3].clone(), points[index + 4].clone()];

@@ -4,7 +4,7 @@ use cellscript::ckb_blake2b256;
 use ckb_types::{bytes::Bytes, core::Capacity, packed, prelude::*};
 
 pub const KEY_BYTES: usize = 200;
-pub const STATE_BYTES: usize = 472;
+pub const STATE_BYTES: usize = 504;
 pub type Digest = [u8; 32];
 
 #[derive(Clone)]
@@ -22,6 +22,7 @@ pub struct LivePool {
     pub tick_spacing: u64,
     pub occupied_shannons: u64,
     pub revision: u64,
+    pub fee_growth_q64: [u128; 2],
 }
 
 pub fn script_hash(script: &packed::Script) -> Digest {
@@ -36,7 +37,7 @@ impl PoolKey {
             ("network", self.network.to_vec()),
             ("deployment", self.deployment.to_vec()),
             ("hook", vec![0; 32]),
-            ("version", 1u64.to_le_bytes().to_vec()),
+            ("version", 2u64.to_le_bytes().to_vec()),
             ("fee_mode", 0u64.to_le_bytes().to_vec()),
             ("fee_bps", self.fee.to_le_bytes().to_vec()),
             ("tick_spacing", self.spacing.to_le_bytes().to_vec()),
@@ -74,6 +75,8 @@ impl PoolKey {
                 ("extension_fees_b", vec![0; 16]),
                 ("claim_backing_a", vec![0; 16]),
                 ("claim_backing_b", vec![0; 16]),
+                ("fee_growth_a", vec![0; 16]),
+                ("fee_growth_b", vec![0; 16]),
                 ("idle_surplus_a", surplus[0].to_le_bytes().to_vec()),
                 ("idle_surplus_b", surplus[1].to_le_bytes().to_vec()),
                 ("revision", revision.to_le_bytes().to_vec()),
@@ -132,6 +135,10 @@ impl PoolKey {
             tick_spacing: self.spacing,
             occupied_shannons,
             revision: u64::from_le_bytes(data[STATE_BYTES - 8..].try_into().ok()?),
+            fee_growth_q64: [
+                u128::from_le_bytes(data[STATE_BYTES - 72..STATE_BYTES - 56].try_into().ok()?),
+                u128::from_le_bytes(data[STATE_BYTES - 56..STATE_BYTES - 40].try_into().ok()?),
+            ],
         })
     }
 }
