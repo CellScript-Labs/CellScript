@@ -85,6 +85,12 @@ const COMPACT_WIDE_AND_NESTED_LAYOUTS: [(&str, usize, &str); 4] = [
     ("nested_migration/unoptimized", 20424, "03febb6afca521f83184db1fc2600b06687b646e14aa73207d65d9ea2ad69081"),
 ];
 
+// Compact scalar frames change slot offsets in both profiles.
+const COMPACT_SCALAR_FRAME_HASHES: [(&str, &str); 2] = [
+    ("scalar_cfg/default", "b32de22ec73df255ed3d69ac92f8ab69f2da2ed15b5b62a87c473555d9ed53bd"),
+    ("scalar_cfg/unoptimized", "25066d747bf1f3fc1102ca331cd4099ac63230647fd6b47c3ed7ff596ed58bd4"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -198,6 +204,9 @@ fn ordinary_source_layout_matches_frozen_baseline() {
         assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap());
         entry["elf_bytes"] = json!(bytes);
         entry["elf_sha256"] = json!(sha256);
+    }
+    for (name, sha256) in COMPACT_SCALAR_FRAME_HASHES {
+        cases.get_mut(name).unwrap()["elf_sha256"] = json!(sha256);
     }
     assert_eq!(actual, expected, "ordinary layout diverged from the recorded ELF or checker expectations");
 }

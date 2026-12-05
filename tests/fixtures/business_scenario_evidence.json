@@ -288,8 +288,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0x4f0be471b5d6b662a0d24ae30d217929a55b8d6a1c96b3bfe16b8f5505d9209e",
-          "serialized_transaction_hash": "0x6d35ac4a9e154e010237bc592693b67cb7e2beba2a0f22d2171123a39fb8551b",
+          "raw_transaction_hash": "0xd8748849756ce384287c56b5351ab6030b0bc79967e89d970e048b17986c54b4",
+          "serialized_transaction_hash": "0xedb1a98ef823a0be982e02313a404812cae8f519bce69e1c23e712b591edd2e3",
           "artifact_hashes": [
             "0x4dc862d2224a8afec5274f658eb521d934b8ed733b36f2d6f182be749c980286"
           ]
@@ -303,8 +303,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0x9d63c2d281785a2fab8f7e5bcc7199204f3b07c08c4b85197d91c79e34fa2111",
-          "serialized_transaction_hash": "0xeb9d3ec38cb1446a0484c901b7bbaa257546e0891c077aab0f719af673008eac",
+          "raw_transaction_hash": "0x41389f8458de7e8a2082d948322a4fb1ebd0edb71b305a3e0f91479149b1f4a9",
+          "serialized_transaction_hash": "0xe557fabd2b96493e4595e21b0b0ed48050770879ff85dd45c036e8bc74ef4307",
           "artifact_hashes": [
             "0xce17627e1031c89f2969c0d1dd5efa68fc8bf43b75c82f44a1e16c50ec656f03"
           ]
@@ -318,8 +318,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0x2e393adad019e74615c9308959a4a92bfb029c33ae3fe01d962b6aab72ffe21a",
-          "serialized_transaction_hash": "0x8e110e5258dd911cff10593a26ad7d73f6d29f0046c7735f0cf77412cd23cf5f",
+          "raw_transaction_hash": "0xe1c7e5411a1bef1c2f89082a13bc8f4ddf148ff7c615b32789c4b10a9fdec6fe",
+          "serialized_transaction_hash": "0xafaaccaba95a55f48f0893ce7586ac3af8d9de6b1c7b95acf793f272a30d7c54",
           "artifact_hashes": [
             "0x4dc862d2224a8afec5274f658eb521d934b8ed733b36f2d6f182be749c980286"
           ]
@@ -333,8 +333,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0xda81a18a4fbf3a78b29ad10a021dd1661300812207bff33f8b9717d952c62dba",
-          "serialized_transaction_hash": "0x53c131ca72bddb530516e4e3ea233aa82a312aa1702ae612598e2bf34ea42b1c",
+          "raw_transaction_hash": "0xf9b8ed7216fe93379bd75b1489f5350c480f4d6993d01e9a41fd26f772a946e3",
+          "serialized_transaction_hash": "0x24c8445d2db8dc2e7aa991ee0a0345d7b1ad74da98c706cb399de2ee79c9effa",
           "artifact_hashes": [
             "0x397a70e9f66a2b64719ee9ccb11f0935b1ee4ce1df66c19817354b6cc3c1b1ae"
           ]
@@ -348,8 +348,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0x188326f0d63b8152627d2c6a649c12ffdfa1f046839fa8fa54b5d1920cd29202",
-          "serialized_transaction_hash": "0xca903c4fc507e1040bb602d2152868dd7c584041cd73b786a1859a8239e2ad8d",
+          "raw_transaction_hash": "0xff497c7af5c352ed593c8692d2720ed92416667d1b2116ee4aa5484a6962e672",
+          "serialized_transaction_hash": "0x4f4673f38b2ae380a2d22c2118da6f66cb37ccd09c38ac52d1413caea645cc8d",
           "artifact_hashes": [
             "0xc3f6281ff1433ef744d91bdd583864e2d732f91833902db7ba5edc3eb573b215"
           ]
@@ -363,8 +363,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0x6ab6bcc23643ba84ccd08089c038290defc0c734ea48ee1d2928f34e3558d11c",
-          "serialized_transaction_hash": "0xba505dbcd0c0347b1483e544dc070ff235261598dd13b409e28c14fcac33aa08",
+          "raw_transaction_hash": "0x906274aac21e06956b4585f929dfcfb15201c2fc4178b7bcf1191d4de2b722b3",
+          "serialized_transaction_hash": "0x44d67ab760b96be42cbb60044f6dcb3d62a95a3fa6a70100078bf16ca8751a8c",
           "artifact_hashes": [
             "0x1a9eba76ef07ad88a5b3619a425bd48e5055e770bf2899111a3c6e9a5be01f5d"
           ]
@@ -378,8 +378,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0xbf89bf298e99380e7bb09c90425befda7ebb2167b08164f23c9092ffbabceaab",
-          "serialized_transaction_hash": "0x0ffd7056da5bb3225a8d3f738d32a5f1b464ce8f076f2a14566e83b2330ecfc2",
+          "raw_transaction_hash": "0xc245350d1bcf18e92040d041dd591bdbaf3ecc6383860253f89d817d28276a08",
+          "serialized_transaction_hash": "0x169893809f9429817b2ebfbccf43ac418fc1f9ae1091a268c8d1bc92bb16d985",
           "artifact_hashes": [
             "0x9226cbb8fde4560dcbd860f0bdf8d1ca12e13f738c505d955bd3a12293f193c6"
           ]
@@ -393,8 +393,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0xbf89bf298e99380e7bb09c90425befda7ebb2167b08164f23c9092ffbabceaab",
-          "serialized_transaction_hash": "0xf68000456a674489e59d386147a3f509f732856d7c74e62b1ed621a21900335e",
+          "raw_transaction_hash": "0xc245350d1bcf18e92040d041dd591bdbaf3ecc6383860253f89d817d28276a08",
+          "serialized_transaction_hash": "0x547231eaa5f6405b5c085a398e24af900bc293af789ffdbc1b25164304263138",
           "artifact_hashes": [
             "0x9226cbb8fde4560dcbd860f0bdf8d1ca12e13f738c505d955bd3a12293f193c6"
           ]
@@ -408,8 +408,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0x53edd5f85f015308b351b279f117468bf93cad333074e5c4b6144f7f5db26874",
-          "serialized_transaction_hash": "0x61399ffc337f70cceca17166defc7ef0a21356cb83147128db863165d8d209f7",
+          "raw_transaction_hash": "0xd38daa821502b341e8204551c415cf7fd45fdfed1d61a18190175b730ac70fc7",
+          "serialized_transaction_hash": "0x4590eceb317e92ebb619119e7a52c0e0615ddce50aab3c48183695f27db4326f",
           "artifact_hashes": [
             "0xe3c8387b2e5bdc822cef22ca13d48043e87d65d4ea82109c421eeafc525035e4"
           ]
@@ -423,8 +423,8 @@
             "tests/external_verifier_scenarios.rs",
             "tests/fixtures/external_exec_callee.hex"
           ],
-          "raw_transaction_hash": "0xbf89bf298e99380e7bb09c90425befda7ebb2167b08164f23c9092ffbabceaab",
-          "serialized_transaction_hash": "0x36710a513e5f599dcb9099150f72660b7cf8f590b4496df0359dcffd0d44c663",
+          "raw_transaction_hash": "0xc245350d1bcf18e92040d041dd591bdbaf3ecc6383860253f89d817d28276a08",
+          "serialized_transaction_hash": "0x392223eb3ecfbe7621791a6330d2e1c51c6bf905dbe0cbe3ed67d84370d4c31d",
           "artifact_hashes": [
             "0x9226cbb8fde4560dcbd860f0bdf8d1ca12e13f738c505d955bd3a12293f193c6"
           ]
@@ -813,8 +813,8 @@
             "tests/fungible_scenarios.rs",
             "tests/fixtures/nft_capacity_scenario.cell"
           ],
-          "raw_transaction_hash": "0x0f8635365b595cb53d57c5c4b6c316a52b409893424280182545620d4909838f",
-          "serialized_transaction_hash": "0xa3a011a259a85045c41d81ef79ed235b1a059fa7a42940000dc35d8377fc87fd",
+          "raw_transaction_hash": "0xc71b3af78a35c8a1b982822f46d80c4f5e643b8aa879bdfdf561d61946511b9b",
+          "serialized_transaction_hash": "0x3c42774c9581830b8688566b80b815c39378e50aa99e67e385c2c0801fed2538",
           "artifact_hashes": [
             "0x166086cfb279a848ad0365e231f1975b5effbd7e0afa71219db539e3ed9e0603"
           ]
@@ -997,8 +997,8 @@
             "tests/order_amm_scenarios.rs",
             "tests/cost_corpus.rs"
           ],
-          "raw_transaction_hash": "0x2eb969a803814ad8e0f5dd13f3d0df6869c25ccdabf75d7a1c93bff541ab0eb5",
-          "serialized_transaction_hash": "0x180c40d35499146fd0f01a56cc9cdf3df0c7569157530508931fa05171b6937f",
+          "raw_transaction_hash": "0x40355cc3e45e59c3f80420f846db94952dbb3147aa0dcf104b7b08b9608f419e",
+          "serialized_transaction_hash": "0xa11229f4f60dbf527b27152491cdda9196129d73e210fd8713d0040bd0fa5cd8",
           "artifact_hashes": [
             "0xd6f4f8e600d9e2d09fe6d99f61d91649a23d40da229842d9ce88925743ff0667"
           ]
@@ -1011,8 +1011,8 @@
           "evidence": [
             "tests/order_amm_scenarios.rs"
           ],
-          "raw_transaction_hash": "0x2eb969a803814ad8e0f5dd13f3d0df6869c25ccdabf75d7a1c93bff541ab0eb5",
-          "serialized_transaction_hash": "0x180c40d35499146fd0f01a56cc9cdf3df0c7569157530508931fa05171b6937f",
+          "raw_transaction_hash": "0x40355cc3e45e59c3f80420f846db94952dbb3147aa0dcf104b7b08b9608f419e",
+          "serialized_transaction_hash": "0xa11229f4f60dbf527b27152491cdda9196129d73e210fd8713d0040bd0fa5cd8",
           "artifact_hashes": [
             "0xd6f4f8e600d9e2d09fe6d99f61d91649a23d40da229842d9ce88925743ff0667"
           ]
@@ -1025,8 +1025,8 @@
           "evidence": [
             "tests/order_amm_scenarios.rs"
           ],
-          "raw_transaction_hash": "0x0d6ba1cc9c4ba7527a9659cbc6f6b600ae1d152b410277604b864902ae17c05c",
-          "serialized_transaction_hash": "0x6fc3e29adc608efaee4cc9ddd39126324d2adb7567d0c71e9721756a5c1313d9",
+          "raw_transaction_hash": "0x313987e7b133ca494b32e332c5f9ffac9facdb989ac3d09b76a578347f587f9f",
+          "serialized_transaction_hash": "0x8d26fc41aa13f83d5611639c9f45d204703eed142194796a702cfde3292a4f23",
           "artifact_hashes": [
             "0x9e538171f3cfb1cebac185165e7042f75894c5adb30c353e45972c74ba14d1bf"
           ]
@@ -1039,8 +1039,8 @@
           "evidence": [
             "tests/order_amm_scenarios.rs"
           ],
-          "raw_transaction_hash": "0xc09f536f3691c9f8952505a6f36bf595d2518eb255b65a22a3f4815bd62ae8ae",
-          "serialized_transaction_hash": "0x1ce04836dffb5fb452183ffca2809152dd93e047064a972e3d3e37a6cc622ef1",
+          "raw_transaction_hash": "0x32338d479db9310df51c8017d37828c6b69fbfa0a3794ed0d1972c99e836dec8",
+          "serialized_transaction_hash": "0x864756c8df57511fe3fcc34869c13b0a2e53a52d2541ac5f244d0d900617e5f7",
           "artifact_hashes": [
             "0x9e538171f3cfb1cebac185165e7042f75894c5adb30c353e45972c74ba14d1bf"
           ]
@@ -1061,8 +1061,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0x122d12d8a6d0a6640d219931971adf35d6836e7315ab32ed2d582554c5477c78",
-          "serialized_transaction_hash": "0xd79677b0de351ee51537b317f4e8d4b3af0a49f291f69fbd0450e9e3229d98a3",
+          "raw_transaction_hash": "0xd05068584a7fab6633a0b2a3d493ea140fa97063654d73c16f8461e1bf884073",
+          "serialized_transaction_hash": "0x8657f107fb5a5175700366a3fc059b29f38e88ae0a856ddbf6c9ad25ee6c3ef2",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]
@@ -1077,8 +1077,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0xae90de0392d8ce60f468bc48f0c9646db9e0debf41b862468bf06b64f2da3c1b",
-          "serialized_transaction_hash": "0x3e1a5095c13d7dbc13051ddabc0e7d98fe5c9daee39569bff0dfbb7e8ad1a782",
+          "raw_transaction_hash": "0xf0eafbc58a86587dcdb7951097c5d0f69661412ac1275ab9de39b94cbda1b5c1",
+          "serialized_transaction_hash": "0xcf932f78a10a83ba039bad15f549bf3bc8b2b0654214564fee75e7923c146254",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]
@@ -1093,8 +1093,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0xf6771efdd888e394bdb71a32ab06aa2ef23384a781a23a2f77fbfdb7f06817d2",
-          "serialized_transaction_hash": "0x68d63d854edc1d45caed2a98450614f7189b878a199aa87adedc74e92d211ec2",
+          "raw_transaction_hash": "0xf9761989c95c4c9b16c2c1706eff4c2579413eec497b86de5d9b3600583d08ca",
+          "serialized_transaction_hash": "0x8726ce3d19a6be23ba4db242c205304daac1fd3ff0bb472ba78987723bafca4f",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]
@@ -1109,8 +1109,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0x33cc6d87b6cf610ca23b4f8622a1e87c336572323eb28e7b616b4eea40a95705",
-          "serialized_transaction_hash": "0x9c2bb4cd2bdff710782909f11b03ee56ddb2d299ae7d93968eebe8c62700f01a",
+          "raw_transaction_hash": "0x08ff9e8f875dff8aa3e0d49860fdbad258a6ecc29dbede0a34e84ead1e708153",
+          "serialized_transaction_hash": "0x1394331681f648eb38c034c171c5c3e94c18d7eebb3fdbc021c475e99feada01",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]
@@ -1125,8 +1125,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0xd505be39872dda2cb4dee1a561e2ca6209826d62b615b07d637704884f0c5283",
-          "serialized_transaction_hash": "0x13b4282cc444b1d3bec34511e4175d3eb4848016955685c28a8d07afb954fc65",
+          "raw_transaction_hash": "0x501e94255e4e09a01a3cd61b88d516b0f33421151e01df048b4af302af1e5a15",
+          "serialized_transaction_hash": "0x282b6adfcc94f99e7e296687e0ed06ddb35835c6434ba86098c4ef8fee45c860",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]
@@ -1141,8 +1141,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0x5e4772ff18ade683e4e8a135cbb05142ffcdbc6375ced1c3da581e475d8c676e",
-          "serialized_transaction_hash": "0xb0f646414430e8eee2bf8e1703e50a99dfb17e0f349f2f01261cca0e6cb03119",
+          "raw_transaction_hash": "0x6c28196383b865c7846d0afd455005147b4bed0d1dc915e7d261deef11ca54c3",
+          "serialized_transaction_hash": "0x12cdd6cca8cdf0773e5dfd4f039724ca79f7bdc43f49cd4ee34de20063565122",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]
@@ -1157,8 +1157,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0x922d354a62a737ce7797bd4caf0be6eecf800c2113348da75e80083edd429ac1",
-          "serialized_transaction_hash": "0xd074f786d93c71da6083230dda2f56d017e5884ce7a65202c2094be8a4ea16d8",
+          "raw_transaction_hash": "0xcdeca7787e6c0e0cef41d06638cfa39868046bd215036625f7599f5c46acc8da",
+          "serialized_transaction_hash": "0x96840fcaa2ce80b5d494a6107d7fd6fbccd566dc6ddc40de9b00b944aadd3e03",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]
@@ -1173,8 +1173,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0x433f80931a6a60bfd24be221ad72ef3b230bc2d999ce343c25091cd63f0508a1",
-          "serialized_transaction_hash": "0x04e58402c474ae6952eede62861c33811d780eec5868d54ef44e11e1e6c7512d",
+          "raw_transaction_hash": "0x880bee8281a369469cc370ae6bde7b08fd9319170423907eb364b0140ee82945",
+          "serialized_transaction_hash": "0x7c2f4ba786cfcf0e9d01af6e81d7a18cad3aef883099725fccb7718d41f7e6da",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]
@@ -1189,8 +1189,8 @@
             "tests/typed_runtime_views.rs",
             "tests/artifact_checker.rs"
           ],
-          "raw_transaction_hash": "0xc0b19a676b9d61aa10c6ae443daec41128b6139874812a7393304c07738ee54d",
-          "serialized_transaction_hash": "0xc8e4651b10d9f820074e6ff693e9aaae206e2149d6c7937bd22564dad38d9501",
+          "raw_transaction_hash": "0x698bd66db35cd2b5e32e66872f79ad9d664c5963eb59b8bb097001f22e5e71a4",
+          "serialized_transaction_hash": "0xdce94b168bd52a282a7c062ce8cf8afd41ac2d11a9f5766c18f8c1f5526bf002",
           "artifact_hashes": [
             "0x371de6fc9d428fe5527cdda9768929e1e277c9827ad822e1819332fbbc789947"
           ]

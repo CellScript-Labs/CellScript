@@ -103,6 +103,13 @@ and committed-state replays retain their expected outcomes and measured
 costs. The runtime-view and committed-state Type Script artifacts retain
 their original identities.
 
+Replaying the compact fixture Lock also updates 24 transaction identities
+across the external-verifier, NFT capacity, Order/AMM and temporal fixtures.
+The scenario outcomes and Type Script artifacts match the previous records.
+The ordinary scalar control-flow fixture keeps its ELF size and checker
+projections in both compilation profiles. The unoptimized empty-generic
+fixture keeps its checked interface and records the new ELF hash.
+
 ## Host build and checker baseline
 
 Both tool sets were built with Rust 1.97.1, host optimisation level 1,

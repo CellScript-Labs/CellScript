@@ -25,10 +25,10 @@
     {
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x0f8635365b595cb53d57c5c4b6c316a52b409893424280182545620d4909838f",
+      "raw_transaction_hash": "0xc71b3af78a35c8a1b982822f46d80c4f5e643b8aa879bdfdf561d61946511b9b",
       "rejection_stage": "ckb-vm",
       "scenario": "capacity_adjustment",
-      "serialized_transaction_hash": "0xa3a011a259a85045c41d81ef79ed235b1a059fa7a42940000dc35d8377fc87fd"
+      "serialized_transaction_hash": "0x3c42774c9581830b8688566b80b815c39378e50aa99e67e385c2c0801fed2538"
     },
     {
       "expected_exit_code": 21,

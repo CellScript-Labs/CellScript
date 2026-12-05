@@ -85,7 +85,7 @@
       "checked_projection_sha256": "b9e80ad0cec029105c95f7234d9e06ca455346e0a16e5dd3b2a31472da93c55b",
       "declared_interface_hash": "f9d44f5a67c0cf81645614fb4eae68739cbddc262956cd2fe6648db8b987cd4b",
       "edition": "2027",
-      "elf_sha256": "e6a8013fd4cc1308109e6fd5117a88dc0345fb6703f902224dae175bbdf555c7",
+      "elf_sha256": "75a9a09636744e173ea61998b647a402639f443701015875fbc79e567c701bcb",
       "instantiations": [
         {
           "cell_backed_layout_rejected": true,

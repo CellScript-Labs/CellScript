@@ -18,37 +18,37 @@
       "artifact": "amm_swap",
       "expected_exit_code": 5,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x0d6ba1cc9c4ba7527a9659cbc6f6b600ae1d152b410277604b864902ae17c05c",
+      "raw_transaction_hash": "0x313987e7b133ca494b32e332c5f9ffac9facdb989ac3d09b76a578347f587f9f",
       "rejection_stage": "ckb-vm",
       "scenario": "output_reordering",
-      "serialized_transaction_hash": "0x6fc3e29adc608efaee4cc9ddd39126324d2adb7567d0c71e9721756a5c1313d9"
+      "serialized_transaction_hash": "0x8d26fc41aa13f83d5611639c9f45d204703eed142194796a702cfde3292a4f23"
     },
     {
       "artifact": "pool_merge",
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x2eb969a803814ad8e0f5dd13f3d0df6869c25ccdabf75d7a1c93bff541ab0eb5",
+      "raw_transaction_hash": "0x40355cc3e45e59c3f80420f846db94952dbb3147aa0dcf104b7b08b9608f419e",
       "rejection_stage": "ckb-vm",
       "scenario": "pool_merge",
-      "serialized_transaction_hash": "0x180c40d35499146fd0f01a56cc9cdf3df0c7569157530508931fa05171b6937f"
+      "serialized_transaction_hash": "0xa11229f4f60dbf527b27152491cdda9196129d73e210fd8713d0040bd0fa5cd8"
     },
     {
       "artifact": "pool_merge",
       "expected_exit_code": null,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x2eb969a803814ad8e0f5dd13f3d0df6869c25ccdabf75d7a1c93bff541ab0eb5",
+      "raw_transaction_hash": "0x40355cc3e45e59c3f80420f846db94952dbb3147aa0dcf104b7b08b9608f419e",
       "rejection_stage": "local-live-set",
       "scenario": "replay",
-      "serialized_transaction_hash": "0x180c40d35499146fd0f01a56cc9cdf3df0c7569157530508931fa05171b6937f"
+      "serialized_transaction_hash": "0xa11229f4f60dbf527b27152491cdda9196129d73e210fd8713d0040bd0fa5cd8"
     },
     {
       "artifact": "amm_swap",
       "expected_exit_code": 5,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xc09f536f3691c9f8952505a6f36bf595d2518eb255b65a22a3f4815bd62ae8ae",
+      "raw_transaction_hash": "0x32338d479db9310df51c8017d37828c6b69fbfa0a3794ed0d1972c99e836dec8",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_price",
-      "serialized_transaction_hash": "0x1ce04836dffb5fb452183ffca2809152dd93e047064a972e3d3e37a6cc622ef1"
+      "serialized_transaction_hash": "0x864756c8df57511fe3fcc34869c13b0a2e53a52d2541ac5f244d0d900617e5f7"
     }
   ],
   "schema": "cellscript-order-amm-scenarios-v1",
