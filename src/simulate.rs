@@ -122,11 +122,21 @@ enum TailValue {
     I32,
 }
 
+impl TailValue {
+    fn callable(return_type: Option<&Type>) -> Self {
+        match return_type {
+            None => Self::Discard,
+            Some(Type::I32) => Self::I32,
+            Some(_) => Self::Inferred,
+        }
+    }
+}
+
 pub struct SimulateInterpreter {
     env: HashMap<String, SimValue>,
     bounded_collection_limits: HashMap<String, usize>,
     trace: Vec<TraceEvent>,
-    functions: HashMap<String, (Vec<Param>, Vec<Stmt>, Option<Type>)>,
+    functions: HashMap<String, (Vec<Param>, Vec<Stmt>, TailValue)>,
     signed_constants: HashMap<String, i32>,
     returns_i32: bool,
     enum_variants: HashMap<String, usize>,
@@ -166,13 +176,16 @@ impl SimulateInterpreter {
         for item in &module.items {
             match item {
                 Item::Function(f) => {
-                    functions.insert(f.name.clone(), (f.params.clone(), f.body.clone(), f.return_type.clone()));
+                    functions.insert(f.name.clone(), (f.params.clone(), f.body.clone(), TailValue::callable(f.return_type.as_ref())));
                 }
                 Item::Action(a) => {
-                    functions.insert(format!("action::{}", a.name), (a.params.clone(), a.body.clone(), a.return_type.clone()));
+                    functions.insert(
+                        format!("action::{}", a.name),
+                        (a.params.clone(), a.body.clone(), TailValue::callable(a.return_type.as_ref())),
+                    );
                 }
                 Item::Lock(l) => {
-                    functions.insert(format!("lock::{}", l.name), (l.params.clone(), l.body.clone(), Some(Type::Bool)));
+                    functions.insert(format!("lock::{}", l.name), (l.params.clone(), l.body.clone(), TailValue::Inferred));
                 }
                 _ => {}
             }
@@ -233,9 +246,9 @@ impl SimulateInterpreter {
 
     fn simulate_entry(&mut self, kind: &str, name: &str, args: &[SimValue]) -> Result<SimulateResult, SimulateError> {
         let key = format!("{}::{}", kind, name);
-        let (params, body, return_type) = self.functions.get(&key).cloned().ok_or(SimulateError::UndefinedFunction { name: key })?;
+        let (params, body, tail) = self.functions.get(&key).cloned().ok_or(SimulateError::UndefinedFunction { name: key })?;
 
-        let return_value = self.eval_callable(&params, &body, return_type.as_ref(), args)?;
+        let return_value = self.eval_callable(&params, &body, tail, args)?;
 
         Ok(SimulateResult {
             entry_name: name.to_string(),
@@ -247,12 +260,12 @@ impl SimulateInterpreter {
     }
 
     pub fn simulate_function(&mut self, name: &str, args: &[SimValue]) -> Result<SimValue, SimulateError> {
-        let (params, body, return_type) =
+        let (params, body, tail) =
             self.functions.get(name).cloned().ok_or_else(|| SimulateError::UndefinedFunction { name: name.to_string() })?;
 
         let saved_env = std::mem::take(&mut self.env);
         let saved_collection_limits = std::mem::take(&mut self.bounded_collection_limits);
-        let result = self.eval_callable(&params, &body, return_type.as_ref(), args);
+        let result = self.eval_callable(&params, &body, tail, args);
         self.env = saved_env;
         self.bounded_collection_limits = saved_collection_limits;
         result
@@ -262,7 +275,7 @@ impl SimulateInterpreter {
         &mut self,
         params: &[Param],
         body: &[Stmt],
-        return_type: Option<&Type>,
+        tail: TailValue,
         args: &[SimValue],
     ) -> Result<SimValue, SimulateError> {
         for (param, arg) in params.iter().zip(args.iter()) {
@@ -273,12 +286,7 @@ impl SimulateInterpreter {
             }
         }
 
-        let previous = std::mem::replace(&mut self.returns_i32, return_type == Some(&Type::I32));
-        let tail = match return_type {
-            None => TailValue::Discard,
-            Some(Type::I32) => TailValue::I32,
-            Some(_) => TailValue::Inferred,
-        };
+        let previous = std::mem::replace(&mut self.returns_i32, tail == TailValue::I32);
         let result = self.exec_stmts(body, tail);
         self.returns_i32 = previous;
         self.finish_entry_flow(result?)
