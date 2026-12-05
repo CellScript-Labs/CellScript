@@ -17,13 +17,13 @@ pub(super) struct RepeatedCalls<'a> {
     call: &'a CallExpr,
     carried: usize,
     initial: IrOperand,
-    indexed: Option<IndexedArgument<'a>>,
+    indexed: Vec<Option<IndexedArgument<'a>>>,
+    progression: Option<(usize, usize)>,
     last: &'a LetStmt,
     destination: &'a str,
 }
 
 struct IndexedArgument<'a> {
-    parameter: usize,
     expression: &'a IndexExpr,
     array: &'a str,
     first: usize,
@@ -87,12 +87,13 @@ impl IrGenerator<'_> {
         if signature.get(carried)? != &IrType::U128 {
             return None;
         }
-        let mut indexed = None;
+        let mut indexed = Vec::with_capacity(signature.len());
+        let mut progression = None;
         for (parameter, (arg, ty)) in first.call.args.iter().zip(signature).enumerate() {
-            match arg {
-                Expr::Identifier(name) if vars.get(name).is_some_and(|var| &var.ty == ty) => {}
-                Expr::Bool(_) | Expr::Integer(_) => {}
-                Expr::Index(expression) if *ty == IrType::U128 && parameter != carried && indexed.is_none() => {
+            let projection = match arg {
+                Expr::Identifier(name) if vars.get(name).is_some_and(|var| &var.ty == ty) => None,
+                Expr::Bool(_) | Expr::Integer(_) => None,
+                Expr::Index(expression) if *ty == IrType::U128 && parameter != carried => {
                     let (array, first) = constant_array_index(expression)?;
                     let Expr::Index(next) = second.call.args.get(parameter)? else { return None };
                     let (next_array, next_index) = constant_array_index(next)?;
@@ -102,10 +103,19 @@ impl IrGenerator<'_> {
                     if !self.witness_wide_array_ids.contains(&var.id) || first >= length || next_array != array {
                         return None;
                     }
-                    indexed = Some(IndexedArgument { parameter, expression, array, first, stride, length });
+                    // All changing projections use the same cursor. Each
+                    // array still has to admit every index in the run.
+                    if stride > 0 {
+                        if progression.is_some_and(|existing| existing != (first, stride)) {
+                            return None;
+                        }
+                        progression = Some((first, stride));
+                    }
+                    Some(IndexedArgument { expression, array, first, stride, length })
                 }
                 _ => return None,
-            }
+            };
+            indexed.push(projection);
         }
         let initial = match &first.call.args[carried] {
             Expr::Identifier(name) => IrOperand::Var(vars.get(name)?.clone()),
@@ -131,7 +141,7 @@ impl IrGenerator<'_> {
                     if parameter == carried {
                         return false;
                     }
-                    if let Some(index) = indexed.as_ref().filter(|index| index.parameter == parameter) {
+                    if let Some(index) = &indexed[parameter] {
                         !index.matches(right, position)
                     } else {
                         !same_scalar_argument(left, right)
@@ -144,12 +154,13 @@ impl IrGenerator<'_> {
             count += 1;
         }
         // The cursor also advances after the final successful call.
-        (count >= MIN_REPEATED_CALLS && indexed.as_ref().is_none_or(|index| index.at(count).is_some())).then_some(RepeatedCalls {
+        (count >= MIN_REPEATED_CALLS && indexed.iter().flatten().all(|index| index.at(count).is_some())).then_some(RepeatedCalls {
             count,
             call,
             carried,
             initial,
             indexed,
+            progression,
             last: last.binding,
             destination: last.name,
         })
@@ -165,12 +176,12 @@ impl IrGenerator<'_> {
         let accumulated = self.materialize_owned_operand(chain.destination, chain.initial, self.block_mut(blocks, current));
         // A changing indexed run already has a cursor. Advance it after each
         // successful invocation and use its exclusive end to stop the loop.
-        let (cursor_name, start, step, increment, comparison, end) = match chain.indexed.as_ref().filter(|index| index.stride > 0) {
-            Some(indexed) => {
+        let (cursor_name, start, step, increment, comparison, end) = match chain.progression {
+            Some((first, stride)) => {
                 // Use the last accessed index plus one so the same bound
                 // also proves every load is inside the witness array.
-                let end = indexed.first + (chain.count - 1) * indexed.stride + 1;
-                ("argument_index", indexed.first, BinaryOp::Add, indexed.stride, BinaryOp::Lt, end)
+                let end = first + (chain.count - 1) * stride + 1;
+                ("argument_index", first, BinaryOp::Add, stride, BinaryOp::Lt, end)
             }
             None => ("remaining_calls", chain.count, BinaryOp::Sub, 1, BinaryOp::Ne, 0),
         };
@@ -179,8 +190,12 @@ impl IrGenerator<'_> {
         call.args[chain.carried] = Expr::Identifier(chain.destination.to_owned());
         let cursor = self.new_var(cursor_name, IrType::U64);
         let mut current = current;
-        if let Some(indexed) = chain.indexed {
-            let key = "\0argument_index".to_owned();
+        let cursor_key = "\0argument_index";
+        if chain.progression.is_some() {
+            body_vars.insert(cursor_key.to_owned(), cursor.clone());
+        }
+        for (parameter, indexed) in chain.indexed.into_iter().enumerate() {
+            let Some(indexed) = indexed else { continue };
             let argument = if indexed.stride == 0 {
                 // This operand is an in-bounds constant projection of an
                 // immutable witness array already decoded at entry.
@@ -189,15 +204,15 @@ impl IrGenerator<'_> {
                 let IrOperand::Var(value) = lowered.operand else {
                     unreachable!("witness array index must lower to a local");
                 };
+                let key = format!("\0fixed_argument_{parameter}");
                 body_vars.insert(key.clone(), value);
                 Expr::Identifier(key)
             } else {
-                body_vars.insert(key.clone(), cursor.clone());
                 let mut expression = indexed.expression.clone();
-                expression.index = Box::new(Expr::Identifier(key));
+                expression.index = Box::new(Expr::Identifier(cursor_key.to_owned()));
                 Expr::Index(expression)
             };
-            call.args[indexed.parameter] = argument;
+            call.args[parameter] = argument;
         }
         let repeat = self.push_block(blocks);
         let entry = self.block_mut(blocks, current);
