@@ -97,6 +97,12 @@ construction drops from 1,027,749 to 938,661 Type-group cycles. Late
 disorder without precharge stays at 96,373 cycles, since it fails before
 allocation. [Sorted-construction resource workbook](../../../tests/fixtures/sorted_collection_resources.json)
 
+The compact authorization Lock changes the four-Script anchor's ELF and
+the transaction identities that depend on it. The anchor, runtime-view
+and committed-state replays retain their expected outcomes and measured
+costs. The runtime-view and committed-state Type Script artifacts retain
+their original identities.
+
 ## Host build and checker baseline
 
 Both tool sets were built with Rust 1.97.1, host optimisation level 1,
