@@ -6,9 +6,12 @@
         let asm = String::from_utf8(result.artifact_bytes.clone()).unwrap();
 
         assert!(asm.contains(".global tweak"), "missing tweak symbol:\n{}", asm);
-        assert!(asm.contains("li t0, 1"), "missing initial x field constant:\n{}", asm);
-        assert!(asm.contains("li t0, 2"), "missing initial y field constant:\n{}", asm);
-        assert!(asm.contains("sd t0, 8(sp)"), "missing field x storage slot writes:\n{}", asm);
+        let (_, constants) = asm.rsplit_once(".section .rodata").expect("packed field constants");
+        assert!(constants.contains(":\n    .byte 1\n"), "missing initial x field constant:\n{asm}");
+        assert!(constants.contains(":\n    .byte 2\n"), "missing initial y field constant:\n{asm}");
+        assert!(asm.contains("fixed aggregate field Named(\"Point\").x offset=0 size=8"), "missing x field read:\n{asm}");
+        assert!(asm.contains("fixed aggregate field Named(\"Point\").y offset=8 size=8"), "missing y field read:\n{asm}");
+        assert!(asm.contains("addi t0, t0, 4") && asm.contains("addi t0, t0, 1"), "missing x field updates:\n{asm}");
         assert!(
             asm.contains("materialize fixed aggregate Point"),
             "local struct updates must retain complete value storage:\n{}",
@@ -2180,12 +2183,14 @@ action batch(input collection_before: Collection, witness recipients: Vec<Addres
             .nth(1)
             .and_then(|body| body.split(".section .text").next())
             .expect("max_value assembly body");
-        assert!(max_value_body.contains("# cellscript abi: materialize u128 const at stack+"));
         assert_eq!(
-            max_value_body.matches("sb t0, ").count(),
-            16,
-            "u128::MAX must materialize all sixteen 0xff bytes:\n{max_value_body}"
+            max_value_body.matches("li t0, -1\n    sw t0, ").count(),
+            4,
+            "u128::MAX must materialize four complete words of 0xff bytes:\n{max_value_body}"
         );
+        for return_register in ["a0", "a1"] {
+            assert!(max_value_body.contains(&format!("li {return_register}, {}", u64::MAX)), "{max_value_body}");
+        }
     }
 
     #[test]

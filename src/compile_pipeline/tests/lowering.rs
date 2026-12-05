@@ -137,9 +137,9 @@
         .unwrap();
         let asm = String::from_utf8(result.artifact_bytes.clone()).unwrap();
 
-        assert!(asm.contains("sub t0, t0, t1"), "missing subtraction for x = x - 1:\n{}", asm);
-        assert!(asm.contains("add t0, t0, t1"), "missing addition for x += 1:\n{}", asm);
-        assert!(asm.contains("sd t0, 8(sp)"), "missing assignment write-back into x slot:\n{}", asm);
+        assert!(asm.contains("addi t0, t0, -1\n    sd t0, 0(sp)"), "missing decrement and write-back into x:\n{asm}");
+        assert!(asm.contains("addi t0, t0, 1\n    sd t0, 0(sp)"), "missing increment and write-back into x:\n{asm}");
+        assert!(asm.contains("j .Lcountdown_block_1"), "missing countdown back edge:\n{asm}");
     }
 
     #[test]
@@ -209,8 +209,7 @@
         let result = compile(CONSTANT_PROGRAM, CompileOptions::default()).unwrap();
         let asm = String::from_utf8(result.artifact_bytes.clone()).unwrap();
 
-        assert!(asm.contains("li t1, 3") || asm.contains("li t0, 3"), "missing literal load for local constant:\n{}", asm);
-        assert!(asm.contains("add t0, t0, t1"), "missing arithmetic using lowered constant:\n{}", asm);
+        assert!(asm.contains("addi t0, t0, 3"), "missing arithmetic using lowered constant:\n{asm}");
     }
 
     #[test]
@@ -1102,19 +1101,15 @@ action main() -> u64 {
             CompileOptions { diagnostics: crate::CompilerDiagnostics::without_optimizations(), ..Default::default() },
         )
         .unwrap();
-        let optimized = compile(
-            OPTIMIZER_PROGRAM,
-            CompileOptions { diagnostics: crate::CompilerDiagnostics::default(), ..CompileOptions::default() },
-        )
-        .unwrap();
+        let optimized = compile(OPTIMIZER_PROGRAM, CompileOptions::default()).unwrap();
 
         let baseline_asm = String::from_utf8(baseline.artifact_bytes).unwrap();
         let optimized_asm = String::from_utf8(optimized.artifact_bytes).unwrap();
 
-        assert!(baseline_asm.contains("add t0, t0, t1"), "baseline assembly should still compute the expression");
-        assert!(baseline_asm.contains("mul t0, t0, t1"), "baseline assembly should still compute the expression");
+        assert!(baseline_asm.contains("addi t0, t0, 3"), "baseline assembly should still add the literal");
+        assert!(baseline_asm.contains("mul t0, t0, t1"), "baseline assembly should still multiply the sum");
         assert!(optimized_asm.contains("li a0, 20"), "optimized assembly should fold the constant expression:\n{}", optimized_asm);
-        assert!(!optimized_asm.contains("add t0, t0, t1"), "optimized assembly should not retain the folded add");
+        assert!(!optimized_asm.contains("addi t0, t0, 3"), "optimized assembly should not retain the folded add");
         assert!(!optimized_asm.contains("mul t0, t0, t1"), "optimized assembly should not retain the folded multiply");
     }
 
