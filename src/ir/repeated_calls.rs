@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{BinaryOp, BindingPattern, CallExpr, Expr, IndexExpr, LetStmt, Stmt};
+use crate::ast::{BinaryExpr, BinaryOp, BindingPattern, CallExpr, Expr, IndexExpr, LetStmt, Stmt};
 use crate::optimize::collect_used_names_from_stmt;
 
 use super::condition_fusion::targets;
@@ -103,13 +103,12 @@ impl IrGenerator<'_> {
                     if !self.witness_wide_array_ids.contains(&var.id) || first >= length || next_array != array {
                         return None;
                     }
-                    // All changing projections use the same cursor. Each
-                    // array still has to admit every index in the run.
+                    // Equal strides keep a constant offset from the first cursor.
                     if stride > 0 {
-                        if progression.is_some_and(|existing| existing != (first, stride)) {
+                        let (_, cursor_stride) = progression.get_or_insert((first, stride));
+                        if *cursor_stride != stride {
                             return None;
                         }
-                        progression = Some((first, stride));
                     }
                     Some(IndexedArgument { expression, array, first, stride, length })
                 }
@@ -209,7 +208,20 @@ impl IrGenerator<'_> {
                 Expr::Identifier(key)
             } else {
                 let mut expression = indexed.expression.clone();
-                expression.index = Box::new(Expr::Identifier(cursor_key.to_owned()));
+                let index = Expr::Identifier(cursor_key.to_owned());
+                let offset = indexed.first.abs_diff(start);
+                // Each original index was checked against its array length.
+                // These offsets therefore stay in range throughout the loop.
+                expression.index = Box::new(if offset == 0 {
+                    index
+                } else {
+                    Expr::Binary(BinaryExpr {
+                        op: if indexed.first > start { BinaryOp::Add } else { BinaryOp::Sub },
+                        left: Box::new(index),
+                        right: Box::new(Expr::Integer(offset as u128)),
+                        span: expression.span,
+                    })
+                });
                 Expr::Index(expression)
             };
             call.args[parameter] = argument;

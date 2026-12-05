@@ -1730,16 +1730,21 @@ fn repeated_wide_helpers_share_multiple_witness_projections() {
     let salts = [1u128, 1 << 88, 3, 5, 1 << 107, 13, 15, 21];
     let mask_bytes = masks.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<_>>();
     let salt_bytes = salts.iter().flat_map(|value| value.to_le_bytes()).collect::<Vec<_>>();
-    for (name, mask_order, salt_order, loop_reads) in [
-        ("common_witness_cursor", [2, 3, 4, 5, 6, 7], [2, 3, 4, 5, 6, 7], Some(2)),
-        ("fixed_and_changing_witness_projections", [0, 1, 2, 3, 4, 5], [7; 6], Some(1)),
-        ("fixed_witness_projections", [8; 6], [7; 6], Some(0)),
-        ("different_witness_cursors", [2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5], None),
-    ] {
+    let runs: &[(_, &[usize], &[usize], _)] = &[
+        ("common_witness_cursor", &[2, 3, 4, 5, 6, 7], &[2, 3, 4, 5, 6, 7], Some((2, 0))),
+        ("fixed_and_changing_witness_projections", &[0, 1, 2, 3, 4, 5], &[7; 6], Some((1, 0))),
+        ("fixed_witness_projections", &[8; 6], &[7; 6], Some((0, 0))),
+        ("different_witness_cursors", &[2, 3, 4, 5, 6, 7], &[0, 1, 2, 3, 4, 5], Some((1, 1))),
+        ("earlier_second_witness_cursor", &[0, 1, 2, 3, 4, 5], &[2, 3, 4, 5, 6, 7], Some((1, 1))),
+        ("offset_strided_witness_cursors", &[2, 4, 6, 8], &[1, 3, 5, 7], Some((1, 1))),
+        ("different_witness_strides", &[0, 2, 4, 6], &[0, 1, 2, 3], None),
+    ];
+    for &(name, mask_order, salt_order, loop_reads) in runs {
+        let sites = mask_order.len();
         let mut inline = String::new();
         let mut abstraction = String::new();
         let mut current = "seed".to_owned();
-        for (site, (mask, salt)) in mask_order.into_iter().zip(salt_order).enumerate() {
+        for (site, (&mask, &salt)) in mask_order.iter().zip(salt_order).enumerate() {
             let next = format!("value{site}");
             writeln!(inline, "let salt{site} = salts[{salt}]; let mask{site} = masks[{mask}];").unwrap();
             writeln!(inline, "let mixed{site} = {current} ^ salt{site};").unwrap();
@@ -1756,7 +1761,7 @@ fn repeated_wide_helpers_share_multiple_witness_projections() {
         let mut inputs = [(0, false), ((1 << 108) | 5, false), ((1 << 110) | 7, true)]
             .into_iter()
             .map(|(seed, wrong)| {
-                let expected = mask_order.into_iter().zip(salt_order).fold(seed, |value, (mask, salt)| {
+                let expected = mask_order.iter().zip(salt_order).fold(seed, |value, (&mask, &salt)| {
                     let mixed = value ^ salts[salt];
                     if mixed < masks[mask] {
                         mixed ^ masks[mask]
@@ -1777,7 +1782,7 @@ fn repeated_wide_helpers_share_multiple_witness_projections() {
             .collect::<Vec<_>>();
         inputs.push(Input {
             arguments: vec![
-                Arg::U128(u128::MAX - 3),
+                Arg::U128(u128::MAX - (sites as u128 - 1)),
                 Arg::U128(0),
                 Arg::Bytes(vec![0; salt_bytes.len()]),
                 Arg::Bytes(vec![0; mask_bytes.len()]),
@@ -1796,7 +1801,7 @@ fn repeated_wide_helpers_share_multiple_witness_projections() {
             abstraction: &abstraction,
             inputs,
         };
-        check_pair(&case, "adjust", 0, 6, true);
+        check_pair(&case, "adjust", 0, sites, true);
         let compiled = compile_case(&case, true, CompilerDiagnostics::default());
         let record = compiled.verified_lowering_record.as_ref().unwrap();
         let entry = record.typed_semantics.entries.iter().find(|entry| entry.name == "verify").unwrap();
@@ -1806,14 +1811,27 @@ fn repeated_wide_helpers_share_multiple_witness_projections() {
             .flat_map(|block| block.operations.iter().filter(|op| op.opcode == "index").map(|op| (block.id, &op.operands[1])));
         let cursor = entry.locals.iter().find(|local| local.name == "argument_index");
         let countdown = entry.locals.iter().any(|local| local.name == "remaining_calls");
-        if let Some(loop_reads) = loop_reads {
+        if let Some((direct_reads, shifted_reads)) = loop_reads {
+            let loop_reads = direct_reads + shifted_reads;
             assert_eq!(countdown, loop_reads == 0, "{name}");
             assert_eq!(cursor.is_some(), loop_reads != 0, "{name}");
             let (before_loop, in_loop): (Vec<_>, Vec<_>) = projections.partition(|(block, _)| *block == entry.entry_block);
             assert_eq!(before_loop.len(), 2 - loop_reads, "{name}");
             assert!(before_loop.iter().all(|(_, index)| index.local.is_none()), "{name}");
-            assert_eq!(in_loop.len(), loop_reads, "{name}");
-            assert!(in_loop.iter().all(|(_, index)| index.local == cursor.map(|local| local.id)), "{name}");
+            let (direct, shifted): (Vec<_>, Vec<_>) =
+                in_loop.into_iter().partition(|(_, index)| index.local == cursor.map(|local| local.id));
+            assert_eq!(direct.len(), direct_reads, "{name}");
+            assert_eq!(shifted.len(), shifted_reads, "{name}");
+            for (block, index) in shifted {
+                assert!(
+                    entry.blocks.iter().filter(|candidate| candidate.id == block).flat_map(|block| &block.operations).any(|op| {
+                        op.opcode == "binary"
+                            && op.destinations.first().copied() == index.local
+                            && op.operands.first().and_then(|operand| operand.local) == cursor.map(|local| local.id)
+                    }),
+                    "{name} projects using a cursor-relative index"
+                );
+            }
 
             let mut malformed = compiled.metadata.actions[0].entry_witness_args(&case.inputs.last().unwrap().arguments).unwrap();
             malformed.pop();
@@ -1824,7 +1842,7 @@ fn repeated_wide_helpers_share_multiple_witness_projections() {
             assert_eq!(execution.exit_code, CellScriptRuntimeError::EntryWitnessAbiInvalid as i64, "{name}");
         } else {
             assert!(cursor.is_none() && !countdown, "{name}");
-            assert_eq!(projections.count(), 12, "{name}");
+            assert_eq!(projections.count(), 2 * sites, "{name}");
         }
         println!("{name} {} lowering bytes", serde_json::to_vec(record).unwrap().len());
     }

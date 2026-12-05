@@ -78,6 +78,21 @@ executable section falls from 2,312 to 1,296 bytes. Both builds passed the
 standalone checker. Seven executions agreed on their exit codes, including a
 late overflow, a failed assertion, and short and overlong witnesses.
 
+Two immutable wide witness arrays can share a loop when their index sequences
+have equal positive strides and different starts. The first varying argument
+uses the loop index directly. The compiler adds or subtracts a constant offset
+for the other argument and retains its ordinary bounds check. Unequal strides
+keep the original straight-line lowering.
+
+The six-call sample with `salts[0..6]` and `masks[2..8]` reduces the executable
+section from 2,776 to 1,432 bytes and the lowering record from 102,502 to
+62,936 bytes relative to `d7e803914`. Both successful inputs fall from 9,334
+to 9,144 CKB-VM cycles. A four-call sample with stride two and an offset of
+one takes 8,918 cycles and 1,432 executable bytes, compared with 9,008 cycles
+and 2,200 bytes for the handwritten case. The standalone checker accepted the
+ELFs. The regression also exercises negative offsets, unequal strides,
+assertion failure, overflow on the final call, and truncated witnesses.
+
 The tracked comparison records measured samples and scoped compiler
 guarantees. The two collection cases still have residual cost on some paths.
 The wider loop composition and backend opportunities are recorded in
