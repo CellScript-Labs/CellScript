@@ -199,7 +199,7 @@ pub(crate) fn load_project_modules_for_entry_diagnostics(
 }
 
 pub(super) fn read_module_source(path: &Utf8Path) -> Result<String> {
-    std::fs::read_to_string(path)
+    crate::package::registry::read_regular_package_input(path.as_std_path(), MAX_SOURCE_BYTES)
         .map_err(|e| CompileError::new(format!("failed to read module '{}': {}", path, e), error::Span::default()))
 }
 
@@ -556,19 +556,21 @@ pub fn package_source_file_set(
     source_roots: &[String],
     entry: Option<&str>,
 ) -> Result<std::collections::BTreeSet<Utf8PathBuf>> {
+    let package_root = canonical_utf8_path(package_root)?;
     let mut roots = Vec::new();
     let mut seen_roots = HashSet::new();
 
     for source_root in source_roots {
-        let root = package_root.join(source_root);
-        if !root.exists() {
-            return Err(CompileError::new(format!("configured source root '{}' does not exist", root), error::Span::default()));
+        crate::package::validate_package_relative_path(source_root, "package source root")?;
+        let requested = package_root.join(source_root);
+        if !requested.exists() {
+            return Err(CompileError::new(format!("configured source root '{}' does not exist", requested), error::Span::default()));
         }
+        let root = confined_package_source_path(&package_root, &requested)?;
         if !root.is_dir() {
             return Err(CompileError::new(format!("configured source root '{}' is not a directory", root), error::Span::default()));
         }
 
-        let root = canonical_utf8_path(&root)?;
         if seen_roots.insert(root.clone()) {
             roots.push(root);
         }
@@ -577,7 +579,7 @@ pub fn package_source_file_set(
     if roots.is_empty() {
         let src_root = package_root.join("src");
         if src_root.exists() && src_root.is_dir() {
-            let src_root = canonical_utf8_path(&src_root)?;
+            let src_root = confined_package_source_path(&package_root, &src_root)?;
             if seen_roots.insert(src_root.clone()) {
                 roots.push(src_root);
             }
@@ -586,13 +588,17 @@ pub fn package_source_file_set(
 
     let mut explicit_entry = None;
     if let Some(entry) = entry {
-        let entry_path = package_root.join(entry);
-        if !entry_path.exists() {
-            return Err(CompileError::new(format!("package entry '{}' does not exist", entry_path), error::Span::default()));
+        crate::package::validate_package_relative_path(entry, "package entry")?;
+        let requested = package_root.join(entry);
+        if !requested.exists() {
+            return Err(CompileError::new(format!("package entry '{}' does not exist", requested), error::Span::default()));
         }
-        let entry_path = canonical_utf8_path(&entry_path)?;
+        let entry_path = confined_package_source_path(&package_root, &requested)?;
+        if !entry_path.is_file() {
+            return Err(CompileError::new(format!("package entry '{}' is not a regular file", entry_path), error::Span::default()));
+        }
         if let Some(entry_parent) = entry_path.parent() {
-            let entry_parent = canonical_utf8_path(entry_parent)?;
+            let entry_parent = entry_parent.to_owned();
             if seen_roots.insert(entry_parent.clone()) {
                 roots.push(entry_parent);
             }
@@ -603,6 +609,10 @@ pub fn package_source_file_set(
     let mut files = std::collections::BTreeSet::new();
     for root in roots {
         for file in collect_cell_files(&root)? {
+            if !file.starts_with(&package_root) {
+                return Err(CompileError::without_span(format!("package source '{}' resolves outside the package root", file))
+                    .with_code(error::DiagnosticCode::E2604));
+            }
             files.insert(file);
         }
     }
@@ -612,6 +622,15 @@ pub fn package_source_file_set(
     }
 
     Ok(files)
+}
+
+pub(super) fn confined_package_source_path(package_root: &Utf8Path, path: &Utf8Path) -> Result<Utf8PathBuf> {
+    let canonical = canonical_utf8_path(path)?;
+    if !canonical.starts_with(package_root) {
+        return Err(CompileError::without_span(format!("package source '{}' resolves outside the package root", path))
+            .with_code(error::DiagnosticCode::E2604));
+    }
+    Ok(canonical)
 }
 
 pub(super) fn collect_package_cell_files(package_root: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
@@ -717,12 +736,12 @@ pub(super) fn load_manifest(package_root: &Utf8Path) -> Result<PackageManifest> 
             .with_file(manifest_path));
     }
 
-    let manifest_source = std::fs::read_to_string(&manifest_path).map_err(|e| {
-        CompileError::new(format!("failed to read manifest '{}': {}", manifest_path, e), error::Span::default())
-            .with_category(error::CompileErrorCategory::Io)
-            .with_file(manifest_path.clone())
-            .with_source(e)
-    })?;
+    let manifest_source = crate::package::registry::read_regular_package_input(manifest_path.as_std_path(), MAX_SOURCE_BYTES)
+        .map_err(|e| {
+            CompileError::new(format!("failed to read manifest '{}': {}", manifest_path, e), error::Span::default())
+                .with_category(error::CompileErrorCategory::Io)
+                .with_file(manifest_path.clone())
+        })?;
     parse_package_manifest(&manifest_path, &manifest_source)
 }
 

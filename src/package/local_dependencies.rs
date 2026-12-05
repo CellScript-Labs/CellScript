@@ -19,7 +19,7 @@ impl PackageManager {
             return Err(CompileError::without_span(format!("Dependency '{}' not found at path '{}'", name, path)));
         }
 
-        let content = std::fs::read_to_string(&manifest_path)?;
+        let content = registry::read_regular_package_input(&manifest_path, crate::MAX_SOURCE_BYTES)?;
         let manifest: PackageManifest = toml::from_str(&content)?;
         validate_declarations(&manifest.artifacts)?;
         let source_hash = registry::compute_source_hash(&package_path)?;
@@ -55,7 +55,8 @@ impl PackageManager {
         url: &str,
         detailed: &DetailedDependency,
     ) -> Result<(ResolvedPackage, PackageManifest)> {
-        let cache_dir = self.git_cache_dir();
+        registry::validate_cache_path_component(name, "git dependency name")?;
+        let cache_dir = self.git_cache_dir()?;
         std::fs::create_dir_all(&cache_dir).map_err(|e| {
             CompileError::without_span(format!("failed to create git cache directory '{}': {}", cache_dir.display(), e))
         })?;
@@ -65,18 +66,13 @@ impl PackageManager {
         let cache_name = format!("{}-{:016x}", name, simple_hash(&cache_key));
         let clone_dir = cache_dir.join(&cache_name);
 
-        let git_result = if clone_dir.exists() && clone_dir.join(".git").exists() {
-            Self::git_update(&clone_dir)
-        } else {
-            let _ = std::fs::remove_dir_all(&clone_dir);
-            Self::git_clone(url, &clone_dir)
-        };
+        let git_result = registry::git_clone_or_update(url, &clone_dir);
 
         git_result.map_err(|e| CompileError::without_span(format!("git dependency '{}' from '{}' failed: {}", name, url, e)))?;
 
         if let Some(ref_str) = requested_ref {
             let checkout_ref = detailed.branch.as_ref().map(|branch| format!("origin/{branch}")).unwrap_or_else(|| ref_str.clone());
-            Self::git_checkout(&clone_dir, &checkout_ref).map_err(|e| {
+            registry::git_checkout(&clone_dir, &checkout_ref).map_err(|e| {
                 CompileError::without_span(format!("git dependency '{}' failed to checkout '{}': {}", name, checkout_ref, e))
             })?;
         }
@@ -91,7 +87,7 @@ impl PackageManager {
             )));
         }
         let immutable_dir = cache_dir.join(format!("{}-git-{}", name, revision));
-        if immutable_dir.exists() {
+        if registry::git_cache_checkout_exists(&immutable_dir).map_err(CompileError::without_span)? {
             let cached_revision = Self::git_revision(&immutable_dir).map_err(CompileError::without_span)?;
             if cached_revision != revision {
                 return Err(CompileError::without_span(format!(
@@ -115,7 +111,7 @@ impl PackageManager {
             )));
         }
 
-        let content = std::fs::read_to_string(&manifest_path)?;
+        let content = registry::read_regular_package_input(&manifest_path, crate::MAX_SOURCE_BYTES)?;
         let manifest: PackageManifest = toml::from_str(&content)?;
         validate_declarations(&manifest.artifacts)?;
         let source_hash = registry::compute_source_hash(&immutable_dir)?;
@@ -137,58 +133,24 @@ impl PackageManager {
         ))
     }
 
-    pub(super) fn git_cache_dir(&self) -> PathBuf {
-        self.root.join(".cell/git-cache")
-    }
-
-    pub(super) fn git_clone(url: &str, target: &Path) -> std::result::Result<(), String> {
-        let output = std::process::Command::new("git")
-            .args(["clone", url, &target.to_string_lossy()])
-            .output()
-            .map_err(|e| format!("failed to execute git: {}", e))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("git clone failed: {}", stderr.trim()));
+    pub(super) fn git_cache_dir(&self) -> Result<PathBuf> {
+        let root = canonical_path(&self.root)?;
+        let cell_dir = root.join(".cell");
+        let cache_dir = cell_dir.join("git-cache");
+        for directory in [&cell_dir, &cache_dir] {
+            match directory.symlink_metadata() {
+                Ok(metadata) if metadata.is_dir() => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) => {
+                    return Err(CompileError::without_span(format!(
+                        "git cache path '{}' must be a real directory",
+                        directory.display()
+                    )))
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
-
-        Ok(())
-    }
-
-    pub(super) fn git_update(clone_dir: &Path) -> std::result::Result<(), String> {
-        let output = std::process::Command::new("git")
-            .args(["fetch", "--tags", "--prune", "origin"])
-            .current_dir(clone_dir)
-            .output()
-            .map_err(|e| format!("failed to execute git: {}", e))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("git fetch failed for {}: {}", clone_dir.display(), stderr.trim()));
-        }
-
-        Ok(())
-    }
-
-    pub(super) fn git_checkout(clone_dir: &Path, ref_str: &str) -> std::result::Result<(), String> {
-        let _output = std::process::Command::new("git")
-            .args(["fetch", "origin", ref_str])
-            .current_dir(clone_dir)
-            .output()
-            .map_err(|e| format!("failed to execute git fetch: {}", e))?;
-
-        let output = std::process::Command::new("git")
-            .args(["checkout", ref_str])
-            .current_dir(clone_dir)
-            .output()
-            .map_err(|e| format!("failed to execute git checkout: {}", e))?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("git checkout {} failed: {}", ref_str, stderr.trim()));
-        }
-
-        Ok(())
+        Ok(cache_dir)
     }
 
     pub(super) fn git_revision(clone_dir: &Path) -> std::result::Result<String, String> {
@@ -206,43 +168,54 @@ impl PackageManager {
     }
 
     fn git_materialize_immutable(source: &Path, target: &Path, revision: &str) -> std::result::Result<(), String> {
-        let output = std::process::Command::new("git")
-            .args(["clone", "--no-checkout", "--no-hardlinks", &source.to_string_lossy(), &target.to_string_lossy()])
-            .output()
-            .map_err(|error| format!("failed to clone immutable cache: {error}"))?;
-        if !output.status.success() {
-            return Err(format!("git clone failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
-        }
-        let output = std::process::Command::new("git")
-            .args(["checkout", "--detach", revision])
-            .current_dir(target)
-            .output()
-            .map_err(|error| format!("failed to checkout immutable revision: {error}"))?;
-        if !output.status.success() {
-            let _ = std::fs::remove_dir_all(target);
-            return Err(format!("git checkout failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
-        }
-        Ok(())
+        Self::git_materialize_checkout(source.as_os_str(), target, revision)
     }
 
     pub(super) fn git_materialize_locked(url: &str, target: &Path, revision: &str) -> std::result::Result<(), String> {
-        let output = std::process::Command::new("git")
-            .args(["clone", "--no-checkout", url, &target.to_string_lossy()])
-            .output()
-            .map_err(|error| format!("failed to clone locked git source: {error}"))?;
-        if !output.status.success() {
-            return Err(format!("git clone failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
-        }
-        let output = std::process::Command::new("git")
-            .args(["checkout", "--detach", revision])
-            .current_dir(target)
-            .output()
-            .map_err(|error| format!("failed to checkout locked git revision: {error}"))?;
-        if !output.status.success() {
-            let _ = std::fs::remove_dir_all(target);
-            return Err(format!("git checkout failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
-        }
-        Ok(())
+        Self::git_materialize_checkout(std::ffi::OsStr::new(url), target, revision)
+    }
+
+    fn git_materialize_checkout(source: &std::ffi::OsStr, target: &Path, revision: &str) -> std::result::Result<(), String> {
+        let parent = target.parent().ok_or_else(|| "git checkout has no cache directory".to_owned())?;
+        let staging = (0..100)
+            .find_map(|attempt| {
+                let staging = parent.join(format!(".git-materialize-{}-{attempt}", std::process::id()));
+                match std::fs::create_dir(&staging) {
+                    Ok(()) => Some(Ok(staging)),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(error) => Some(Err(format!("failed to create git staging directory: {error}"))),
+                }
+            })
+            .ok_or_else(|| "could not allocate a git staging directory".to_owned())??;
+        let checkout = staging.join("checkout");
+        let result = (|| {
+            let output = registry::git_transport_command(None)?
+                .args(["clone", "--no-checkout", "--no-hardlinks", "--"])
+                .arg(source)
+                .arg(&checkout)
+                .output()
+                .map_err(|error| format!("failed to clone git source: {error}"))?;
+            if !output.status.success() {
+                return Err(format!("git clone failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+            }
+            let output = std::process::Command::new("git")
+                .args(["checkout", "--detach", revision, "--"])
+                .current_dir(&checkout)
+                .output()
+                .map_err(|error| format!("failed to checkout git revision: {error}"))?;
+            if !output.status.success() {
+                return Err(format!("git checkout failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
+            }
+            if let Err(error) = std::fs::rename(&checkout, target) {
+                if !registry::git_cache_checkout_exists(target)? || Self::git_revision(target)? != revision {
+                    return Err(format!("failed to install immutable git checkout: {error}"));
+                }
+            }
+            Ok(())
+        })();
+        // Only the exclusively created directory is eligible for cleanup.
+        let _ = std::fs::remove_dir_all(&staging);
+        result
     }
 
     pub fn get_resolved(&self) -> &BTreeMap<String, ResolvedPackage> {

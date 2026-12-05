@@ -80,8 +80,9 @@ services:
     volumes:
       - registry-objects:/objects
     networks:
-      - registry-internal
-      - stack-network
+      registry-internal:
+        aliases: [registry-release-api]
+      stack-network: {}
     read_only: true
     tmpfs:
       - /tmp:size=32m,mode=1777
@@ -149,6 +150,9 @@ services:
     depends_on:
       object-store-init:
         condition: service_completed_successfully
+      api:
+        condition: service_started
+        restart: true
     environment:
       VIRTUAL_HOST: registry.cellscript.dev
       VIRTUAL_PORT: "8080"
@@ -158,6 +162,7 @@ services:
       - registry-objects:/srv/registry:ro
       - ./registry-static.nginx.conf:/etc/nginx/conf.d/default.conf:ro
     networks:
+      - registry-internal
       - stack-network
     read_only: true
     tmpfs:

@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "cli")]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-#[cfg(feature = "cli")]
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -1007,11 +1006,11 @@ fn unpack_generated_source_snapshot(bytes: &[u8], destination: &Path, namespace:
 
 #[cfg(feature = "cli")]
 fn validated_snapshot_path(value: &str) -> Result<PathBuf> {
-    if value.is_empty() || value.len() > 1024 || value.starts_with('/') || value.ends_with('/') || value.contains('\\') {
+    if value.is_empty() || value.len() > 1024 || value.starts_with('/') || value.ends_with('/') {
         return Err(CompileError::without_span(format!("source snapshot path '{value}' is unsafe")));
     }
     let segments: Vec<_> = value.split('/').collect();
-    if segments.len() > 32 || segments.iter().any(|segment| segment.is_empty() || *segment == "." || *segment == "..") {
+    if segments.len() > 32 || segments.iter().any(|segment| validate_cache_path_component(segment, "snapshot path").is_err()) {
         return Err(CompileError::without_span(format!("source snapshot path '{value}' is unsafe")));
     }
     let allowed = value == "Cell.toml" || value == "Cell.lock" || value.ends_with(".cell");
@@ -1162,13 +1161,21 @@ pub struct RegistryPublishPayload {
     /// Optional for pre-lockfile publications and older protocol peers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lockfile_hash: Option<String>,
+    /// SHA-256 of the exact uploaded snapshot or artifact bundle bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_hash: Option<String>,
 }
 
 /// Hash the package's Cell.lock, if present, as `sha256:<hex>`.
 #[cfg(feature = "cli")]
 pub fn compute_lockfile_hash(package_root: &Path) -> Option<String> {
     let bytes = std::fs::read(package_root.join("Cell.lock")).ok()?;
-    Some(format!("sha256:{}", hex::encode(Sha256::digest(&bytes))))
+    Some(snapshot_sha256(&bytes))
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn snapshot_sha256(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1218,12 +1225,7 @@ impl DiscoveryIndex {
             CompileError::without_span(format!("failed to create registry cache directory '{}': {}", self.cache_dir.display(), e))
         })?;
 
-        if clone_dir.exists() && clone_dir.join(".git").exists() {
-            git_update(&clone_dir).map_err(CompileError::without_span)?;
-        } else {
-            let _ = std::fs::remove_dir_all(&clone_dir);
-            git_clone(&self.registry_url, &clone_dir).map_err(CompileError::without_span)?;
-        }
+        git_clone_or_update(&self.registry_url, &clone_dir).map_err(CompileError::without_span)?;
 
         Ok(clone_dir)
     }
@@ -1236,6 +1238,8 @@ impl DiscoveryIndex {
     ///    `github.com/<namespace>/<name>`. This makes the discovery index
     ///    an optional override mechanism, not a mandatory gate.
     pub fn lookup(&self, namespace: &str, name: &str) -> Result<DiscoveryEntry> {
+        validate_cache_path_component(namespace, "registry namespace")?;
+        validate_cache_path_component(name, "registry package")?;
         let fallback_source = format!("https://github.com/{}/{}", namespace, name);
         let fallback = || DiscoveryEntry { name: name.to_string(), namespace: namespace.to_string(), source: fallback_source.clone() };
 
@@ -1244,11 +1248,14 @@ impl DiscoveryIndex {
             Err(_) if self.registry_url == DEFAULT_REGISTRY_URL => return Ok(fallback()),
             Err(error) => return Err(error),
         };
-        let entry_path = clone_dir.join(namespace).join(format!("{}.json", name));
+        let namespace_path = clone_dir.join(namespace);
+        if namespace_path.symlink_metadata().is_ok_and(|metadata| !metadata.is_dir()) {
+            return Err(CompileError::without_span("registry discovery namespace must be a real directory"));
+        }
+        let entry_path = namespace_path.join(format!("{}.json", name));
 
         if entry_path.exists() {
-            let content = std::fs::read_to_string(&entry_path)
-                .map_err(|e| CompileError::without_span(format!("failed to read registry entry '{}': {}", entry_path.display(), e)))?;
+            let content = read_regular_package_input(&entry_path, crate::MAX_SOURCE_BYTES)?;
 
             let entry: DiscoveryEntry = serde_json::from_str(&content).map_err(|e| {
                 CompileError::without_span(format!("failed to parse registry entry '{}': {}", entry_path.display(), e))
@@ -1464,8 +1471,7 @@ impl RegistryIndex {
         if !path.exists() {
             return Err(CompileError::without_span(format!("registry.json not found in '{}'", repo_dir.display())));
         }
-        let content =
-            std::fs::read_to_string(&path).map_err(|e| CompileError::without_span(format!("failed to read registry.json: {}", e)))?;
+        let content = read_regular_package_input(&path, 5 * crate::MAX_SOURCE_BYTES)?;
         let index: Self =
             serde_json::from_str(&content).map_err(|e| CompileError::without_span(format!("failed to parse registry.json: {}", e)))?;
         index.ensure_current_schema()?;
@@ -1582,11 +1588,17 @@ fn default_registry_compiler_requirement() -> String {
 /// then returns blake2b-256 hex digest.
 pub fn compute_source_hash(root: &Path) -> Result<String> {
     let mut hasher = ckb_blake2b256_stream::Hasher::new();
+    let root = std::fs::canonicalize(root)?;
 
     let manifest_path = root.join("Cell.toml");
     let mut manifest = SourceHashManifest::default();
-    if manifest_path.exists() {
-        let content = std::fs::read_to_string(&manifest_path)?;
+    let manifest_present = match manifest_path.symlink_metadata() {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if manifest_present {
+        let content = read_regular_package_input(&manifest_path, crate::MAX_SOURCE_BYTES)?;
         manifest = toml::from_str(&content)
             .map_err(|e| CompileError::without_span(format!("failed to parse Cell.toml for source hashing: {}", e)))?;
         hasher.update(b"Cell.toml:");
@@ -1594,17 +1606,11 @@ pub fn compute_source_hash(root: &Path) -> Result<String> {
         hasher.update(b"\n");
     }
 
-    let mut files = collect_hash_source_files(root, &manifest)?;
-    files.sort();
-    files.dedup();
-    // The authoritative collector canonicalises every path; strip against a
-    // canonical root so the same tree hashes identically regardless of how
-    // the caller spelled the root (relative paths, symlinked temp roots).
-    let canonical_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    for file_path in &files {
-        let rel = file_path.strip_prefix(&canonical_root).unwrap_or(file_path);
-        let content = std::fs::read_to_string(file_path)
-            .map_err(|e| CompileError::without_span(format!("failed to read '{}': {}", file_path.display(), e)))?;
+    for file_path in collect_hash_source_files(&root, &manifest)? {
+        let rel = file_path
+            .strip_prefix(&root)
+            .map_err(|_| CompileError::without_span(format!("source '{}' resolves outside the package root", file_path.display())))?;
+        let content = read_regular_package_input(&file_path, crate::MAX_SOURCE_BYTES)?;
         hasher.update(rel.to_string_lossy().replace('\\', "/").as_bytes());
         hasher.update(b":");
         hasher.update(content.as_bytes());
@@ -1613,6 +1619,22 @@ pub fn compute_source_hash(root: &Path) -> Result<String> {
 
     let hash = hasher.finalize();
     Ok(crate::hex_encode(&hash))
+}
+
+pub(crate) fn read_regular_package_input(path: &Path, limit: usize) -> Result<String> {
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() > limit as u64 {
+        return Err(CompileError::without_span(format!(
+            "package input '{}' must be a regular file of at most {limit} bytes",
+            path.display()
+        )));
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)?.take(limit as u64 + 1).read_to_string(&mut text)?;
+    if text.len() > limit {
+        return Err(CompileError::without_span(format!("package input '{}' exceeds {limit} bytes", path.display())));
+    }
+    Ok(text)
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -1646,9 +1668,69 @@ fn collect_hash_source_files(root: &Path, manifest: &SourceHashManifest) -> Resu
 // Git helpers (reused from PackageManager)
 // ---------------------------------------------------------------------------
 
+pub(super) fn git_transport_command(directory: Option<&Path>) -> std::result::Result<std::process::Command, String> {
+    let mut git = std::process::Command::new("git");
+    let allowed = ["file", "git", "http", "https", "ssh"];
+    if let Some(directory) = directory {
+        git.current_dir(directory);
+    }
+    let mut protocols = Vec::new();
+    if let Some(policy) = std::env::var_os("GIT_ALLOW_PROTOCOL") {
+        let policy = policy.to_string_lossy();
+        protocols.extend(allowed.into_iter().filter(|protocol| policy.split(':').any(|item| item == *protocol)));
+    } else {
+        // Git's allowlist overrides protocol.* configuration. Carry forward
+        // any restrictions from the same configuration the transport would use.
+        let default = git_protocol_policy(directory, "protocol.allow")?;
+        let from_user = std::env::var("GIT_PROTOCOL_FROM_USER")
+            .map_or(true, |value| matches!(value.to_ascii_lowercase().as_str(), "1" | "yes" | "on" | "true"));
+        for protocol in allowed {
+            let policy = git_protocol_policy(directory, &format!("protocol.{protocol}.allow"))?;
+            let policy = policy.as_deref().or(default.as_deref()).unwrap_or(if protocol == "file" { "user" } else { "always" });
+            if policy == "always" || (policy == "user" && from_user) {
+                protocols.push(protocol);
+            }
+        }
+    }
+    git.env("GIT_ALLOW_PROTOCOL", protocols.join(":"));
+    Ok(git)
+}
+
+fn git_protocol_policy(directory: Option<&Path>, key: &str) -> std::result::Result<Option<String>, String> {
+    let mut git = std::process::Command::new("git");
+    if let Some(directory) = directory {
+        git.current_dir(directory);
+    }
+    let output =
+        git.args(["config", "--get", key]).output().map_err(|error| format!("failed to read Git protocol policy: {error}"))?;
+    match output.status.code() {
+        Some(0) => Ok(Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())),
+        Some(1) => Ok(None),
+        _ => Err(format!("failed to read Git protocol policy: {}", String::from_utf8_lossy(&output.stderr).trim())),
+    }
+}
+
+pub(super) fn git_cache_checkout_exists(path: &Path) -> std::result::Result<bool, String> {
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(metadata) if metadata.is_dir() && path.join(".git").symlink_metadata().is_ok_and(|dot_git| dot_git.is_dir()) => Ok(true),
+        Ok(_) => Err(format!("git cache path '{}' is occupied by an invalid checkout", path.display())),
+        Err(error) => Err(format!("failed to inspect git cache path '{}': {error}", path.display())),
+    }
+}
+
+pub(super) fn git_clone_or_update(url: &str, target: &Path) -> std::result::Result<(), String> {
+    if git_cache_checkout_exists(target)? {
+        git_update(target)
+    } else {
+        git_clone(url, target)
+    }
+}
+
 pub fn git_clone(url: &str, target: &Path) -> std::result::Result<(), String> {
-    let output = std::process::Command::new("git")
-        .args(["clone", url, &target.to_string_lossy()])
+    let output = git_transport_command(None)?
+        .args(["clone", "--", url])
+        .arg(target)
         .output()
         .map_err(|e| format!("failed to execute git: {}", e))?;
 
@@ -1661,9 +1743,8 @@ pub fn git_clone(url: &str, target: &Path) -> std::result::Result<(), String> {
 }
 
 pub fn git_update(clone_dir: &Path) -> std::result::Result<(), String> {
-    let output = std::process::Command::new("git")
+    let output = git_transport_command(Some(clone_dir))?
         .args(["fetch", "--tags", "--prune", "origin"])
-        .current_dir(clone_dir)
         .output()
         .map_err(|e| format!("failed to execute git: {}", e))?;
 
@@ -1676,14 +1757,28 @@ pub fn git_update(clone_dir: &Path) -> std::result::Result<(), String> {
 }
 
 pub fn git_checkout(clone_dir: &Path, ref_str: &str) -> std::result::Result<(), String> {
-    let _output = std::process::Command::new("git")
-        .args(["fetch", "origin", ref_str])
-        .current_dir(clone_dir)
+    if ref_str.starts_with('-')
+        || !std::process::Command::new("git")
+            .args(["check-ref-format", "--allow-onelevel", ref_str])
+            .output()
+            .map_err(|error| format!("failed to validate git ref: {error}"))?
+            .status
+            .success()
+    {
+        return Err(format!("invalid git ref '{ref_str}'"));
+    }
+    let _output = git_transport_command(Some(clone_dir))?
+        .args(["fetch", "--", "origin", ref_str])
         .output()
         .map_err(|e| format!("failed to execute git fetch: {}", e))?;
 
+    let revision = match resolve_git_commit(clone_dir, ref_str)? {
+        Some(revision) => revision,
+        None => resolve_git_commit(clone_dir, &format!("refs/remotes/origin/{ref_str}"))?
+            .ok_or_else(|| format!("git ref '{ref_str}' did not resolve to a 40-hex commit id"))?,
+    };
     let output = std::process::Command::new("git")
-        .args(["checkout", ref_str])
+        .args(["checkout", "--detach", &revision, "--"])
         .current_dir(clone_dir)
         .output()
         .map_err(|e| format!("failed to execute git checkout: {}", e))?;
@@ -1694,6 +1789,18 @@ pub fn git_checkout(clone_dir: &Path, ref_str: &str) -> std::result::Result<(), 
     }
 
     Ok(())
+}
+
+fn resolve_git_commit(clone_dir: &Path, reference: &str) -> std::result::Result<Option<String>, String> {
+    let resolved = std::process::Command::new("git")
+        .args(["rev-parse", "--verify", "--end-of-options", &format!("{reference}^{{commit}}")])
+        .current_dir(clone_dir)
+        .output()
+        .map_err(|error| format!("failed to resolve git ref '{reference}': {error}"))?;
+    let revision = String::from_utf8_lossy(&resolved.stdout);
+    let revision = revision.trim();
+    Ok((resolved.status.success() && revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| revision.to_owned()))
 }
 
 pub fn git_revision(clone_dir: &Path) -> std::result::Result<String, String> {
@@ -1731,7 +1838,7 @@ pub fn git_list_tags(clone_dir: &Path) -> std::result::Result<Vec<(String, Strin
         }
         // Get the commit hash for each tag
         let rev_output = std::process::Command::new("git")
-            .args(["rev-list", "-1", tag])
+            .args(["rev-list", "-1", &format!("refs/tags/{tag}"), "--"])
             .current_dir(clone_dir)
             .output()
             .map_err(|e| format!("failed to get revision for tag '{}': {}", tag, e))?;
@@ -1796,6 +1903,30 @@ mod ckb_blake2b256_stream {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn source_hash_requires_manifest_selections_to_stay_in_the_package() {
+        let package = tempfile::tempdir().unwrap();
+        let manifest = package.path().join("Cell.toml");
+        for selection in ["entry = \"../sibling.cell\"", "source_roots = [\"../sibling\"]"] {
+            std::fs::write(&manifest, format!("[package]\n{selection}\n")).unwrap();
+            let error = super::compute_source_hash(package.path()).unwrap_err();
+            assert!(error.to_string().contains("stays inside the package root"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_hash_checks_resolved_paths_before_reading_sources() {
+        let package = tempfile::tempdir().unwrap();
+        let sibling = tempfile::tempdir().unwrap();
+        let source = sibling.path().join("main.cell");
+        std::fs::write(&source, "module example;").unwrap();
+        std::os::unix::fs::symlink(source, package.path().join("main.cell")).unwrap();
+        std::fs::write(package.path().join("Cell.toml"), "[package]\nentry = \"main.cell\"\n").unwrap();
+        let error = super::compute_source_hash(package.path()).unwrap_err();
+        assert!(error.to_string().contains("resolves outside the package root"));
+    }
+
     use super::*;
 
     fn write_binding_fixture(root: &Path) {

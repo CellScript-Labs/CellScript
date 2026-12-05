@@ -279,6 +279,9 @@ pub fn check_bundle(
             ));
         }
         ensure_byte_budget("artifact", artifact.len(), budgets.artifact_bytes)?;
+        ensure_byte_budget("metadata", metadata_bytes.len(), budgets.record_bytes)?;
+        ensure_byte_budget("lowering record", lowering_record_bytes.len(), budgets.record_bytes)?;
+        ensure_byte_budget("source map", source_map_bytes.len(), budgets.source_map_bytes)?;
         let metadata: Value = serde_json::from_slice(metadata_bytes).map_err(|error| {
             CheckerError::new(CheckerRejectionCode::V2401MalformedJson, format!("failed to parse compile metadata: {error}"))
         })?;
@@ -296,6 +299,7 @@ pub fn check_bundle_values(
     source_map: &SourceArtifactMap,
     budgets: &CheckerBudgets,
 ) -> Result<CheckerReport, CheckerError> {
+    ensure_byte_budget("artifact", artifact.len(), budgets.artifact_bytes)?;
     validate_record_schema(record)?;
     validate_declared_limits(&record.limits, budgets)?;
     validate_counts(record, source_map, budgets)?;
@@ -1825,6 +1829,29 @@ fn map_elf_error(error: ElfParseError) -> CheckerError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn metadata_byte_budget_precedes_json_parsing() {
+        use super::*;
+        let budgets = CheckerBudgets { record_bytes: 2, ..CheckerBudgets::default() };
+        let result = check_bundle(b"", b"    ", b"{}", b"{}", &budgets).unwrap_err();
+        assert_eq!(result.code, CheckerRejectionCode::V2400BudgetExceeded);
+        assert!(result.message.contains("metadata"));
+        let result = check_bundle(b"", b"{}", b"{}", b"{}", &budgets).unwrap_err();
+        assert_ne!(result.code, CheckerRejectionCode::V2400BudgetExceeded);
+    }
+
+    #[test]
+    fn file_reader_checks_the_individual_byte_budget() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("metadata.json");
+        std::fs::write(&path, b"{}").unwrap();
+        assert_eq!(crate::read_bounded_input(&path, "metadata", 2).unwrap(), b"{}");
+        assert_eq!(
+            crate::read_bounded_input(&path, "metadata", 1).unwrap_err().code,
+            crate::CheckerRejectionCode::V2400BudgetExceeded
+        );
+    }
+
     #[test]
     fn witness_view_checker_admission_retains_trim_source_and_extent_rules() {
         let vectors: serde_json::Value = serde_json::from_str(crate::view_types::WITNESS_BYTES_VIEW_CONFORMANCE_VECTORS).unwrap();

@@ -1173,6 +1173,23 @@ branch = "main"
 }
 
 #[test]
+fn mutable_git_cache_rejects_non_component_dependency_names_before_touching_disk() {
+    let root = tempfile::tempdir().unwrap();
+    let manager = PackageManager::new(root.path());
+    let details: DetailedDependency = toml::from_str("").unwrap();
+    let error = manager.resolve_from_git("nested/name", "unused", &details).unwrap_err();
+    assert!(error.to_string().contains("single safe path component"));
+    assert!(!root.path().join(".cell").exists());
+}
+
+#[test]
+fn git_checkout_admission_checks_refs_before_fetching() {
+    let root = tempfile::tempdir().unwrap();
+    let error = registry::git_checkout(root.path(), "not a ref").unwrap_err();
+    assert!(error.contains("invalid git ref"));
+}
+
+#[test]
 fn git_package_rejects_incompatible_compiler_before_source_loading() {
     if std::process::Command::new("git").arg("--version").output().is_err() {
         return;

@@ -1010,6 +1010,26 @@ fn rejects_deeply_nested_expressions_without_stack_overflow() {
 }
 
 #[test]
+fn expression_wrapper_budget_counts_depth_across_expression_forms() {
+    let tokens = |expression: &str| lex(&format!("module test;\naction depth() -> u64 {{ return {expression}; }}")).unwrap();
+    let field_chain = format!("value{}", ".field".repeat(MAX_EXPRESSION_WRAPPER_DEPTH / 2));
+    let casts = " as u64".repeat(MAX_EXPRESSION_WRAPPER_DEPTH / 2);
+    assert!(parse(&tokens(&format!("({field_chain}){casts}"))).is_ok());
+    let too_deep = tokens(&format!("({field_chain}){casts} as u64"));
+    assert!(parse(&too_deep).unwrap_err().message.contains("expression wrapper depth"));
+    assert!(parse_diagnostics(&too_deep).unwrap_err().iter().any(|error| error.message.contains("expression wrapper depth")));
+    let wide = vec!["value.field"; MAX_EXPRESSION_WRAPPER_DEPTH + 1].join(", ");
+    assert!(parse(&tokens(&format!("f({wide})"))).is_ok());
+}
+
+#[test]
+fn if_expression_else_if_uses_the_parser_depth_budget() {
+    let chain = format!("{}{{ 1 }}", "if true { 1 } else ".repeat(MAX_PARSE_RECURSION_DEPTH + 1));
+    let tokens = lex(&format!("module test;\naction depth() -> u64 {{ return {chain}; }}")).unwrap();
+    assert!(parse(&tokens).unwrap_err().message.contains("if nesting exceeds"));
+}
+
+#[test]
 fn rejects_deeply_nested_unary_expressions_without_stack_overflow() {
     let expression = format!("{}1", "-".repeat(MAX_PARSE_RECURSION_DEPTH + 1));
     let input = format!("module test;\naction deep() -> i32 {{\n\nreturn {expression};\n}}");

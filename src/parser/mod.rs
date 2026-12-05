@@ -23,6 +23,7 @@ pub(crate) use action_policies::validate_action_surface;
 
 const MAX_PARSE_RECURSION_DEPTH: usize = 32;
 const MAX_BINARY_CHAIN_LINKS: usize = 256;
+const MAX_EXPRESSION_WRAPPER_DEPTH: usize = 64;
 const MAX_PARAM_COUNT: usize = 1024;
 
 pub struct Parser<'a> {
@@ -37,6 +38,7 @@ pub struct Parser<'a> {
     if_depth: usize,
     pattern_depth: usize,
     binary_chain_links: usize,
+    expression_wrapper_depth: usize,
     syntax_nodes: Vec<SyntaxNode>,
     record_syntax: bool,
     entry_outputs: Option<Vec<crate::ast::ActionOutput>>,
@@ -69,6 +71,7 @@ impl<'a> Parser<'a> {
             if_depth: 0,
             pattern_depth: 0,
             binary_chain_links: 0,
+            expression_wrapper_depth: 0,
             syntax_nodes: Vec::new(),
             record_syntax: false,
             entry_outputs: None,
@@ -88,6 +91,7 @@ impl<'a> Parser<'a> {
             if_depth: 0,
             pattern_depth: 0,
             binary_chain_links: 0,
+            expression_wrapper_depth: 0,
             syntax_nodes: Vec::new(),
             record_syntax: false,
             entry_outputs: None,

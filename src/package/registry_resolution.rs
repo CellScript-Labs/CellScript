@@ -16,6 +16,7 @@ impl PackageManager {
         consuming_namespace: Option<&str>,
         policy: registry::RegistryResolutionPolicy,
     ) -> Result<(ResolvedPackage, PackageManifest)> {
+        registry::validate_cache_path_component(name, "registry dependency name")?;
         // 1. Determine namespace: explicit > consuming package namespace > error
         let resolved_namespace = namespace
             .map(str::to_string)
@@ -45,7 +46,7 @@ impl PackageManager {
 
         // 3. Prepare the immutable Registry snapshot cache, or clone the
         //    explicitly selected legacy Git mirror.
-        let source_cache = self.git_cache_dir();
+        let source_cache = self.git_cache_dir()?;
         std::fs::create_dir_all(&source_cache)
             .map_err(|e| CompileError::without_span(format!("failed to create source cache directory: {}", e)))?;
         let public_registry_authoritative = authoritative_index.is_some();
@@ -55,12 +56,7 @@ impl PackageManager {
             let cache_key = format!("{}#{}", repository_url, version);
             let cache_name = format!("{}-{:016x}", name, simple_hash(&cache_key));
             let clone_dir = source_cache.join(&cache_name);
-            if clone_dir.exists() && clone_dir.join(".git").exists() {
-                registry::git_update(&clone_dir).map_err(CompileError::without_span)?;
-            } else {
-                let _ = std::fs::remove_dir_all(&clone_dir);
-                registry::git_clone(&repository_url, &clone_dir).map_err(CompileError::without_span)?;
-            }
+            registry::git_clone_or_update(&repository_url, &clone_dir).map_err(CompileError::without_span)?;
             Some(clone_dir)
         };
 

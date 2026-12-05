@@ -148,20 +148,15 @@ impl PackageManager {
             .ok_or_else(|| CompileError::without_span(format!("Cell.lock is missing dependency node '{}'", node_id)))?;
         let package_path = self.locked_source_path(locked, parent_options.offline)?;
         let manifest_path = package_path.join("Cell.toml");
-        let bytes = std::fs::read(&manifest_path).map_err(|error| {
-            CompileError::without_span(format!("failed to read locked dependency manifest '{}': {}", manifest_path.display(), error))
-        })?;
-        let digest = manifest_digest(&bytes);
+        let manifest_source = registry::read_regular_package_input(&manifest_path, crate::MAX_SOURCE_BYTES)?;
+        let digest = manifest_digest(manifest_source.as_bytes());
         if digest != locked.manifest_digest {
             return Err(CompileError::without_span(format!(
                 "locked dependency '{}' manifest digest mismatch: expected '{}', got '{}'",
                 node_id, locked.manifest_digest, digest
             )));
         }
-        let manifest_source = std::str::from_utf8(&bytes).map_err(|error| {
-            CompileError::without_span(format!("locked dependency manifest '{}' is not UTF-8: {}", manifest_path.display(), error))
-        })?;
-        let manifest: PackageManifest = toml::from_str(manifest_source).map_err(|error| {
+        let manifest: PackageManifest = toml::from_str(&manifest_source).map_err(|error| {
             CompileError::without_span(format!("failed to parse locked dependency manifest '{}': {}", manifest_path.display(), error))
         })?;
         self.validate_manifest_package_contract(&manifest).map_err(|error| {
@@ -316,6 +311,15 @@ impl PackageManager {
     pub(super) fn locked_source_path(&self, locked: &LockedDependency, offline: bool) -> Result<PathBuf> {
         match &locked.source {
             LockedSource::Path { path } => {
+                if super::verifier_dependency_scope_active() {
+                    super::validate_package_relative_path(path, "locked path dependency")?;
+                    let root = std::fs::canonicalize(&self.root)?;
+                    let dependency = std::fs::canonicalize(root.join(path))?;
+                    if !dependency.starts_with(&root) {
+                        return Err(CompileError::without_span("locked path dependency resolves outside the verifier snapshot"));
+                    }
+                    return Ok(dependency);
+                }
                 let path = self.root.join(path);
                 if !path.is_dir() {
                     return Err(CompileError::without_span(format!("locked path dependency '{}' does not exist", path.display())));
@@ -330,8 +334,9 @@ impl PackageManager {
                         locked.name
                     )));
                 }
-                let path = self.git_cache_dir().join(format!("{}-git-{}", locked.name, revision));
-                if !path.exists() {
+                let cache = self.git_cache_dir()?;
+                let path = cache.join(format!("{}-git-{}", locked.name, revision));
+                if !registry::git_cache_checkout_exists(&path).map_err(CompileError::without_span)? {
                     if offline {
                         return Err(CompileError::without_span(format!(
                             "offline mode cannot materialize missing git cache '{}' for {}",
@@ -339,7 +344,7 @@ impl PackageManager {
                             locked.name
                         )));
                     }
-                    std::fs::create_dir_all(self.git_cache_dir())?;
+                    std::fs::create_dir_all(cache)?;
                     Self::git_materialize_locked(url, &path, revision).map_err(CompileError::without_span)?;
                 }
                 let actual = Self::git_revision(&path).map_err(CompileError::without_span)?;
@@ -362,7 +367,11 @@ impl PackageManager {
                         locked.name
                     )));
                 }
-                let path = self.git_cache_dir().join(format!("{}-snapshot-{}", locked.name, suffix));
+                let cache = self.git_cache_dir()?;
+                let path = cache.join(format!("{}-snapshot-{}", locked.name, suffix));
+                if path.symlink_metadata().is_ok_and(|metadata| !metadata.is_dir()) {
+                    return Err(CompileError::without_span("locked Registry snapshot cache must be a real directory"));
+                }
                 if !path.exists() {
                     if offline {
                         return Err(CompileError::without_span(format!(
@@ -374,7 +383,7 @@ impl PackageManager {
                     registry::materialize_locked_public_source_snapshot(
                         url,
                         revision,
-                        &self.git_cache_dir(),
+                        &cache,
                         namespace,
                         &locked.name,
                         version,

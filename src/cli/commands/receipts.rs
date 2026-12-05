@@ -1,4 +1,5 @@
 use super::super::output::{read_json_value, CommandOutcome};
+use super::artifact_verification::{read_verification_artifact, read_verification_input};
 use super::receipt_records::{
     compile_receipt_json, compile_receipt_payload_hash, read_ed25519_pkcs8_key_arg, validate_compile_receipt_schema,
     validate_receipt_signature_role, verify_compile_receipt_against_metadata,
@@ -118,16 +119,16 @@ impl CommandExecutor {
     }
 
     pub(super) fn verify_receipt(args: VerifyReceiptArgs) -> Result<()> {
-        let receipt = read_json_value(&args.receipt)?;
-        let artifact_bytes = std::fs::read(&args.artifact).map_err(|error| {
-            crate::error::CompileError::without_span(format!("failed to read artifact '{}': {}", args.artifact.display(), error))
+        let budgets = crate::CheckerBudgets::default();
+        let receipt_bytes = read_verification_input(&args.receipt, "compile receipt", budgets.record_bytes)?;
+        let receipt = serde_json::from_slice(&receipt_bytes).map_err(|error| {
+            crate::error::CompileError::without_span(format!("failed to parse compile receipt '{}': {error}", args.receipt.display()))
         })?;
-        let metadata_bytes = std::fs::read(&args.metadata).map_err(|error| {
-            crate::error::CompileError::without_span(format!("failed to read metadata '{}': {}", args.metadata.display(), error))
-        })?;
+        let metadata_bytes = read_verification_input(&args.metadata, "metadata", budgets.record_bytes)?;
         let metadata: CompileMetadata = serde_json::from_slice(&metadata_bytes).map_err(|error| {
             crate::error::CompileError::without_span(format!("failed to parse metadata '{}': {}", args.metadata.display(), error))
         })?;
+        let artifact_bytes = read_verification_artifact(&args.artifact, &metadata, &budgets)?;
         let validated = validate_artifact_metadata(artifact_bytes, metadata)?;
         let report = verify_compile_receipt_against_metadata(&receipt, &validated.metadata)?;
 

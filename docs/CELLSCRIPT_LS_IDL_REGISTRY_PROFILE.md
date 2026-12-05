@@ -101,8 +101,9 @@ GET /v1/ckb/scripts/:code_hash/interfaces/ls-idl
 ```
 
 `data_hash` is mandatory for `hash_type=type`, where a type hash alone may not
-uniquely identify executable data. More than one matching deployment returns
-`409` instead of choosing arbitrarily.
+uniquely identify executable data. Matching releases that attest to identical
+hash type, executable data and verified interface digest resolve to one binding.
+More than one distinct binding returns `409`.
 
 The compatibility route is:
 

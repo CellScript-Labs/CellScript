@@ -55,7 +55,7 @@ const MAX_POLICY_CLAIMS: usize = 256;
 const MAX_MANIFEST_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_METADATA_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECORD_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

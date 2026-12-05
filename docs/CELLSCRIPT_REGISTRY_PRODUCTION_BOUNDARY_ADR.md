@@ -28,8 +28,8 @@ The production Registry uses:
    consumption mode;
 3. independent verification, deployment, and availability states;
 4. typed CKB wallet principals that authorise scoped delegated capabilities;
-5. Postgres as the write authority and immutable static objects as the normal
-   content transport;
+5. Postgres as the authority for release state and immutable static objects for
+   bundle bytes;
 6. an isolated, profile-aware verification worker;
 7. signed, live-RPC-verified CKB mainnet deployment evidence;
 8. an isolated Pudge Testnet Sandbox with separate origins, storage, signing,
@@ -129,7 +129,8 @@ route/payload equality, closed artifact descriptor, immutable coordinate,
 manifest/source hashes, signature, nonce, idempotency record, snapshot/bundle,
 and initial state claims.
 
-Immutable bundle and static release writes happen before database admission.
+The immutable bundle is written before database admission. The static release
+object is a best-effort projection of the committed state.
 The release, verifier job, capability use, audit event, nonce, and completed
 idempotency response commit transactionally. Admission reports verification as
 queued; it is not verification evidence.
@@ -230,11 +231,12 @@ LS-IDL adds a dynamic, chain-identity read at
 `/idl/:code_hash` alias. `hash_type=type` requires a data hash, and ambiguity
 fails closed rather than selecting one deployment.
 
-The static origin does not require Postgres. Objects include immutable bundle
-identity, artifact descriptor, all state axes, and accepted evidence. Consumers
-verify object, file, source, build, and deployment hashes independently.
+The direct release JSON route builds its response from Postgres and uses
+`Cache-Control: no-store`. The static origin still serves content-addressed
+bundle bytes independently. Consumers verify object, file, source, build, and
+deployment hashes independently.
 
-Public list/detail/evidence routes suppress quarantined releases. The API list
+Public list, detail, evidence, and direct release routes suppress quarantined releases. The API list
 supports explicit kind, verification, deployment, availability, namespace,
 query, and pagination filters.
 
@@ -303,7 +305,7 @@ Benefits:
 - deployed and undeployed executables are distinguishable;
 - publication cannot masquerade as verification;
 - mainnet deployment claims are independently checked against live Cells;
-- static content survives write-database incidents;
+- content-addressed bundle bytes remain available during database incidents;
 - wallet authority stays outside the Registry.
 
 Costs:

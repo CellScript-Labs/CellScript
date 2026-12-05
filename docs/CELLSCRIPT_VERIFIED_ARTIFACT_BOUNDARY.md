@@ -522,11 +522,15 @@ acceptance and exact-handle contracts are unchanged.
 
 ## Default Budgets
 
-The default v1 policy caps each artifact, lowering record, and source map at
+The default v1 policy caps each artifact, metadata, lowering record, and source map at
 4 MiB; entries at 2,048; blocks and proof records at 65,536; edges at 262,144;
 instructions at 1,048,576; call depth at 256; declared stack frames at 1 MiB;
 source-map intervals at 65,536; and one diagnostic at 16 KiB. A consumer may
 apply a stricter compatible policy.
+The lowering-record byte ceiling also applies independently to metadata.
+Native verification commands enforce the ceilings as they read the files.
+The assembly-only verification path has a separate 64 MiB artifact ceiling
+for text output.
 
 Budget exhaustion is `V2400`. Input-derived counts are checked before graph
 traversal, diagnostic text is bounded, and invalid input must return an error

@@ -393,6 +393,10 @@ right. `&&` stops at the first false operand and `||` stops at the first
 true operand. Each operator evaluates left to right and evaluates each
 reached operand once.
 
+The parser limits the combined depth of nested casts, calls, indexing, and
+field access to 64 wrappers per expression path. Sibling arguments and
+elements have independent paths through that limit.
+
 The `and { a, b, }` and `or { a, b, }` blocks use the same rule over two
 or more comma-separated terms. Pure Boolean combinations are valid in
 `require` and type validity predicates. Use separate requirement statements

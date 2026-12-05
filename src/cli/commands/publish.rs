@@ -124,6 +124,8 @@ impl CommandExecutor {
                 &result.metadata.public_interface,
                 &result.metadata.interface_hash,
             )?;
+            let (source_snapshot, snapshot_hash) =
+                build_registry_source_snapshot(args.source_snapshot.as_deref(), std::path::Path::new("."), &manifest, &source_hash)?;
             let payload = if let Some(payload_path) = args.payload.as_deref() {
                 read_registry_publish_payload(payload_path)?
             } else {
@@ -161,6 +163,7 @@ impl CommandExecutor {
                     source_hash: source_hash.clone(),
                     manifest_hash: crate::package::registry::compute_package_manifest_hash(&manifest)?,
                     lockfile_hash: crate::package::registry::compute_lockfile_hash(std::path::Path::new(".")),
+                    snapshot_hash: Some(snapshot_hash.clone()),
                     capability_key_id,
                     nonce,
                     issued_at,
@@ -179,6 +182,9 @@ impl CommandExecutor {
                 &result.metadata.public_interface,
                 &result.metadata.interface_hash,
             )?;
+            if payload.snapshot_hash.as_ref().is_some_and(|signed_hash| signed_hash != &snapshot_hash) {
+                return Err(crate::error::CompileError::without_span("source snapshot does not match the signed snapshot_hash"));
+            }
             let canonical_payload = registry_publish_canonical_payload(&payload)?;
 
             if args.print_payload {
@@ -207,8 +213,6 @@ impl CommandExecutor {
                 } else {
                     sign_registry_publish_payload(&payload.capability_key_id, &canonical_payload)?
                 };
-            let source_snapshot =
-                build_registry_source_snapshot(args.source_snapshot.as_deref(), std::path::Path::new("."), &manifest, &source_hash)?;
             let request = crate::package::registry::RegistryPublishRequest {
                 payload,
                 capability_signature: crate::package::registry::RegistryCapabilitySignature {

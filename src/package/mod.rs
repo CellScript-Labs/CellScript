@@ -461,6 +461,7 @@ impl Default for ResolutionOptions {
 
 thread_local! {
     static RESOLUTION_OPTIONS_STACK: RefCell<Vec<ResolutionOptions>> = const { RefCell::new(Vec::new()) };
+    static VERIFIER_DEPENDENCY_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static LOCKFILE_OVERRIDE_STACK: RefCell<Vec<(PathBuf, Lockfile)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -534,6 +535,22 @@ pub fn with_offline_dependencies<T>(operation: impl FnOnce() -> Result<T>) -> Re
     }
     let _guard = PopResolutionOptions;
     operation()
+}
+
+/// Compile an untrusted Registry snapshot with offline dependencies confined to its root.
+pub fn with_verifier_dependency_scope<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            VERIFIER_DEPENDENCY_SCOPE.set(self.0);
+        }
+    }
+    let _scope = Restore(VERIFIER_DEPENDENCY_SCOPE.replace(true));
+    with_offline_dependencies(operation)
+}
+
+fn verifier_dependency_scope_active() -> bool {
+    VERIFIER_DEPENDENCY_SCOPE.get()
 }
 
 pub struct PackageManager {
@@ -874,29 +891,30 @@ pub fn compiler_requirement_matches(requirement: &str, compiler_version: &str) -
 /// crafted manifest could read sources or write build outputs outside the
 /// package directory.
 pub fn validate_package_path_selection(manifest: &PackageManifest) -> Result<()> {
-    let check = |value: &str, label: &str| -> Result<()> {
-        let path = std::path::Path::new(value);
-        if value.is_empty()
-            || value.contains('\0')
-            || path.is_absolute()
-            || path.components().any(|component| !matches!(component, std::path::Component::Normal(_)))
-        {
-            return Err(CompileError::without_span(format!(
-                "{label} '{value}' must be a relative path that stays inside the package root"
-            ))
-            .with_code(crate::error::DiagnosticCode::E2604));
-        }
-        Ok(())
-    };
-    check(&manifest.package.entry, "package entry")?;
+    validate_package_relative_path(&manifest.package.entry, "package entry")?;
     for root in &manifest.package.source_roots {
-        check(root, "package source root")?;
+        validate_package_relative_path(root, "package source root")?;
     }
     for pattern in manifest.package.include.iter().chain(manifest.package.exclude.iter()) {
-        check(pattern, "package include/exclude path")?;
+        validate_package_relative_path(pattern, "package include/exclude path")?;
     }
     if let Some(out_dir) = &manifest.build.out_dir {
-        check(out_dir, "build out_dir")?;
+        validate_package_relative_path(out_dir, "build out_dir")?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_package_relative_path(value: &str, label: &str) -> Result<()> {
+    let path = Path::new(value);
+    if value.is_empty()
+        || value.contains('\0')
+        || path.is_absolute()
+        || path.components().any(|component| !matches!(component, std::path::Component::Normal(_)))
+    {
+        return Err(CompileError::without_span(format!(
+            "{label} '{value}' must be a relative path that stays inside the package root"
+        ))
+        .with_code(crate::error::DiagnosticCode::E2604));
     }
     Ok(())
 }
@@ -1226,7 +1244,7 @@ impl PackageManager {
                 .with_code(crate::error::DiagnosticCode::CLI0006));
         }
 
-        let content = std::fs::read_to_string(&manifest_path)?;
+        let content = registry::read_regular_package_input(&manifest_path, crate::MAX_SOURCE_BYTES)?;
         let manifest: PackageManifest = toml::from_str(&content)?;
         validate_declarations(&manifest.artifacts)?;
         validate_package_compiler_requirement(&manifest.package)?;

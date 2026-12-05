@@ -182,7 +182,11 @@ POST /v1/admin/artifacts/:namespace/:name/releases/:release/promote
 
 List filters are `q`, `namespace`, `kind`, `verification`, `deployment`,
 `availability`, `limit`, and `offset`. Quarantined releases are absent from
-public detail and evidence reads.
+public detail, evidence and direct release reads. The direct release route
+builds its response from current Registry state and uses `Cache-Control:
+no-store`. The static host proxies direct release reads to the Registry API.
+On deployment, invalidate previously cached `/artifacts/` responses at the
+edge. Content-addressed source snapshots keep their immutable cache policy.
 
 The canonical LS-IDL lookup returns
 `application/vnd.ckb.ls-idl+json` plus digest, coordinate, commitment, and
@@ -311,9 +315,16 @@ Admission requires:
 - matching route, signed payload, artifact descriptor, coordinate, release,
   source hash, manifest hash, and single-release nested entry;
 - a valid capability signature and unused nonce;
+- an exact match for a signed `snapshot_hash`, when supplied;
+- an exact match for a signed `lockfile_hash` against the root `Cell.lock`
+  in a CellScript source snapshot, when supplied;
 - a new release coordinate;
 - a non-empty immutable snapshot/bundle no larger than 5 MiB;
-- successful immutable-bundle and initial static-object writes.
+- a successful immutable-bundle write before transactional admission.
+
+Current `cellc` publishers sign the exact uploaded snapshot or artifact
+bundle digest. Requests from earlier clients can omit `snapshot_hash`. A
+declared lockfile digest always requires an exact lockfile match.
 
 Generic artifact profile contracts are closed and hash-bound. In particular,
 an `audited` security declaration requires an immutable `audit_report` bundle

@@ -117,6 +117,7 @@ export interface PublishPayload {
   source_hash: string;
   manifest_hash: string;
   lockfile_hash?: string;
+  snapshot_hash?: string;
   capability_key_id: string;
   nonce: string;
   issued_at: string;
@@ -778,6 +779,10 @@ export function validatePublishPayload(payload: unknown, registryOrigin: string,
   if (lockfileHash !== undefined && !/^sha256:[0-9a-f]{64}$/.test(lockfileHash)) {
     throw new ApiError(400, "invalid_lockfile_hash", "lockfile_hash must be sha256:<64 lowercase hex digits>");
   }
+  const snapshotHash = obj["snapshot_hash"] === undefined ? undefined : requireString(obj, "snapshot_hash");
+  if (snapshotHash !== undefined && !/^sha256:[0-9a-f]{64}$/.test(snapshotHash)) {
+    throw new ApiError(400, "invalid_snapshot_hash", "snapshot_hash must be sha256:<64 lowercase hex digits>");
+  }
   parseTimestamp(issuedAt, "issued_at");
   if (parseTimestamp(expiresAt, "expires_at").getTime() <= now.getTime()) {
     throw new ApiError(401, "publish_payload_expired", "publish payload has expired");
@@ -796,6 +801,7 @@ export function validatePublishPayload(payload: unknown, registryOrigin: string,
     source_hash: sourceHash,
     manifest_hash: manifestHash,
     ...(lockfileHash !== undefined ? { lockfile_hash: lockfileHash } : {}),
+    ...(snapshotHash !== undefined ? { snapshot_hash: snapshotHash } : {}),
     capability_key_id: capabilityKeyId,
     nonce,
     issued_at: issuedAt,
@@ -1443,6 +1449,59 @@ export function validateSnapshot(input: unknown, payload: PublishPayload, maxByt
     throw new ApiError(400, "snapshot_source_hash_mismatch", "snapshot source_hash must match publish payload source_hash");
   }
   return { content_base64: contentBase64, content_type: contentType, size_bytes: sizeBytes, source_hash: sourceHash };
+}
+
+export async function authenticatePublishSnapshot(payload: PublishPayload, snapshot: SourceSnapshotInput): Promise<{
+  bytes: Uint8Array;
+  hash: string;
+}> {
+  let bytes: Uint8Array;
+  try {
+    bytes = base64ToBytes(snapshot.content_base64);
+  } catch {
+    throw new ApiError(400, "invalid_source_snapshot", "source snapshot must use valid base64");
+  }
+  if (bytes.byteLength !== snapshot.size_bytes) {
+    throw new ApiError(400, "snapshot_size_mismatch", "snapshot size_bytes does not match decoded content");
+  }
+  const hash = `sha256:${await sha256Hex(bytes)}`;
+  if (payload.snapshot_hash !== undefined && payload.snapshot_hash !== hash) {
+    throw new ApiError(400, "snapshot_hash_mismatch", "uploaded snapshot does not match signed snapshot_hash");
+  }
+  if (payload.lockfile_hash !== undefined) {
+    if (payload.artifact.profile !== "cellscript_source" || snapshot.content_type !== "application/vnd.cellscript.source-snapshot+json") {
+      throw new ApiError(400, "invalid_snapshot_lockfile", "a signed lockfile requires a CellScript source snapshot");
+    }
+    let document: unknown;
+    try {
+      document = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      throw new ApiError(400, "invalid_source_snapshot", "source snapshot must be valid UTF-8 JSON");
+    }
+    const bundle = assertPlainObject(document, "invalid_source_snapshot");
+    const identity = assertPlainObject(bundle["package"], "invalid_source_snapshot");
+    const files = bundle["files"];
+    if (bundle["schema"] !== "cellscript-source-snapshot-v1" || !Array.isArray(files)
+        || identity["namespace"] !== payload.namespace || identity["name"] !== payload.name
+        || identity["version"] !== payload.version) {
+      throw new ApiError(400, "invalid_source_snapshot", "source snapshot schema and package must match the signed release");
+    }
+    const lockfiles = files.map((file) => assertPlainObject(file, "invalid_source_snapshot"))
+      .filter((file) => file["path"] === "Cell.lock");
+    if (lockfiles.length !== 1) {
+      throw new ApiError(400, "invalid_snapshot_lockfile", "source snapshot must contain exactly one root Cell.lock");
+    }
+    let lockfile: Uint8Array;
+    try {
+      lockfile = base64ToBytes(requireString(lockfiles[0]!, "content_base64"));
+    } catch {
+      throw new ApiError(400, "invalid_snapshot_lockfile", "snapshot lockfile must use valid base64");
+    }
+    if (`sha256:${await sha256Hex(lockfile)}` !== payload.lockfile_hash) {
+      throw new ApiError(400, "lockfile_hash_mismatch", "snapshot Cell.lock does not match signed lockfile_hash");
+    }
+  }
+  return { bytes, hash };
 }
 
 export async function verifyJoyidAuthorisationPayload(

@@ -91,7 +91,7 @@ const app = createApp({
 
 const server = createServer(async (request, response) => {
   const startedAt = Date.now();
-  const requestId = request.headers["x-request-id"]?.toString() ?? randomUUID();
+  const requestId = randomUUID();
   try {
     const protocol = firstHeader(request.headers["x-forwarded-proto"]) ?? "http";
     const host = firstHeader(request.headers.host) ?? `127.0.0.1:${port}`;
@@ -108,7 +108,6 @@ const server = createServer(async (request, response) => {
     // The shared Worker/Node handler consumes Cloudflare's canonical header.
     // Node must synthesize it only after discarding client-controlled copies.
     applyNodeClientIdentity(headers, request.socket.remoteAddress, request.headers["x-forwarded-for"], trustedProxyHops);
-    headers.set("x-request-id", requestId);
     const method = request.method ?? "GET";
     const body = method === "GET" || method === "HEAD" ? undefined : await readIncomingBody(request, maxIncomingBodyBytes);
     const requestInit: RequestInit = { method, headers };
@@ -122,7 +121,7 @@ const server = createServer(async (request, response) => {
       response.end(Buffer.from(await registryResponse.arrayBuffer()));
     }
     log("request.completed", {
-      request_id: requestId,
+      request_id: registryResponse.headers.get("x-request-id") ?? requestId,
       method,
       path: url.pathname,
       status: registryResponse.status,

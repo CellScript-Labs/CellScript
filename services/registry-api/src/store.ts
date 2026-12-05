@@ -2,10 +2,12 @@ import {
   ApiError,
   capabilityKeyId,
   canonicalJson,
+  scopeAllows,
   type ArtifactDescriptor,
   type ArtifactKind,
   type AvailabilityStatus,
   type CapabilityAuthorisationPayload,
+  type CapabilityScopeAction,
   type DeploymentStatus,
   type PrincipalType,
   type PublishPayload,
@@ -170,6 +172,7 @@ export interface PromotePackageVersionInput {
   request_id: string;
   admin_actor: string;
   capability_usage?: PublishAdmissionInput["capability_usage"];
+  authorization_clock?: () => Date;
   idempotency?: PublishAdmissionInput["idempotency"];
 }
 
@@ -189,10 +192,23 @@ export interface MaintenanceResult {
   used_nonces_deleted: number;
   idempotency_keys_deleted: number;
   quota_events_deleted: number;
+  public_failure_audit_events_deleted?: number;
   package_versions_expired?: number;
   authorisation_sessions_deleted?: number;
   static_objects?: SandboxObjectCandidate[];
   source_objects?: SandboxObjectCandidate[];
+}
+
+export const PUBLIC_FAILURE_AUDIT_EVENTS = ["auth.failure", "rate_limit.blocked", "request.failed"];
+export const PUBLIC_FAILURE_AUDIT_RETENTION_DAYS = 30;
+export const PUBLIC_AUTH_FAILURE_SOURCE_LIMIT = 20;
+export const PUBLIC_AUTH_FAILURE_WINDOW_SECONDS = 3600;
+
+export function publicFailureAuditTypes(event: AuditEventInput): string[] {
+  if (!PUBLIC_FAILURE_AUDIT_EVENTS.includes(event.event_type)) {
+    throw new Error("public failure audit requires a public failure event type");
+  }
+  return event.event_type === "auth.failure" ? ["auth.failure"] : ["rate_limit.blocked", "request.failed"];
 }
 
 export interface SandboxObjectCandidate {
@@ -321,6 +337,26 @@ export function assertPackageNamespace(
   }
 }
 
+export function assertPublisherAuthority(
+  capability: Pick<CapabilityRecord, "principal_type" | "principal_id" | "scopes" | "expires_at" | "revoked_at"> | undefined,
+  usage: PublishAdmissionInput["capability_usage"],
+  action: CapabilityScopeAction,
+  namespace: string,
+  name: string,
+  now: number,
+): void {
+  if (capability?.revoked_at) {
+    throw new ApiError(403, "capability_revoked", "capability was revoked before the write committed");
+  }
+  if (!capability || !(Date.parse(capability.expires_at) > now)
+      || capability.principal_type !== usage.principal_type || capability.principal_id !== usage.principal_id) {
+    throw new ApiError(403, "capability_inactive", "publisher capability is no longer active for this principal");
+  }
+  if (!scopeAllows(capability.scopes, action, namespace, name)) {
+    throw new ApiError(403, "capability_scope_denied", "publisher capability no longer grants this action");
+  }
+}
+
 export interface AuditEventRecord extends AuditEventInput {
   id: string;
   created_at: string;
@@ -347,6 +383,7 @@ export interface PublishAdmissionInput {
     name?: string;
     version?: string;
   };
+  authorization_clock?: () => Date;
   audit_event: AuditEventInput;
   idempotency?: {
     key: string;
@@ -354,6 +391,21 @@ export interface PublishAdmissionInput {
     response_status: number;
     response_body: Record<string, unknown>;
   };
+}
+
+export interface UpdatePackageVersionStatusInput {
+  namespace: string;
+  name: string;
+  version: string;
+  status: AvailabilityStatus;
+  reason?: string;
+  request_id: string;
+  admin_actor: string;
+  audit_event_type?: string;
+  capability_usage?: PublishAdmissionInput["capability_usage"];
+  authorization_clock?: () => Date;
+  idempotency?: PublishAdmissionInput["idempotency"];
+  allow_quarantine_transition?: boolean;
 }
 
 export interface ListAuditEventsInput {
@@ -500,20 +552,9 @@ export interface RegistryStore {
     name?: string;
     version?: string;
   }): Promise<void>;
-  updatePackageVersionStatus(input: {
-    namespace: string;
-    name: string;
-    version: string;
-    status: AvailabilityStatus;
-    reason?: string;
-    request_id: string;
-    admin_actor: string;
-    audit_event_type?: string;
-    capability_usage?: PublishAdmissionInput["capability_usage"];
-    idempotency?: PublishAdmissionInput["idempotency"];
-    allow_quarantine_transition?: boolean;
-  }): Promise<PackageVersionRecord>;
+  updatePackageVersionStatus(input: UpdatePackageVersionStatusInput): Promise<PackageVersionRecord>;
   appendAuditEvent(event: AuditEventInput): Promise<void>;
+  appendPublicFailureAuditEvent(event: AuditEventInput, limit: number, windowSeconds: number): Promise<void>;
   listAuditEvents(input: ListAuditEventsInput): Promise<AuditEventRecord[]>;
   countRecentQuotaEvents(quotaKey: string, bucket: string, sinceIso: string): Promise<number>;
   recordQuotaEvent(quotaKey: string, bucket: string): Promise<void>;
@@ -1013,26 +1054,32 @@ export class MemoryRegistryStore implements RegistryStore {
     });
   }
 
-  async ensurePackage(input: {
-    namespace: string;
-    name: string;
-    principal_type: PrincipalType;
-    principal_id: string;
-    source_repo?: string;
-    request_id: string;
-  }): Promise<void> {
-    return this.withAuthorisationSessionCompletionLock("authorisation-store", async () => {
-      assertPackageNamespace(this.namespaces.get(input.namespace), input);
-      this.appendAuditEventRecord({
-        request_id: input.request_id,
-        event_type: "package.ensure",
-        principal_type: input.principal_type,
-        principal_id: input.principal_id,
-        namespace: input.namespace,
-        name: input.name,
-        data: { source_repo: input.source_repo },
-      });
+  async ensurePackage(input: PublishAdmissionInput["package"]): Promise<void> {
+    return this.withAuthorisationSessionCompletionLock("authorisation-store", async () => this.ensurePackageRecord(input));
+  }
+
+  private ensurePackageRecord(input: PublishAdmissionInput["package"]): void {
+    assertPackageNamespace(this.namespaces.get(input.namespace), input);
+    this.appendAuditEventRecord({
+      request_id: input.request_id,
+      event_type: "package.ensure",
+      principal_type: input.principal_type,
+      principal_id: input.principal_id,
+      namespace: input.namespace,
+      name: input.name,
+      data: { source_repo: input.source_repo },
     });
+  }
+
+  private checkPublisher(
+    usage: PublishAdmissionInput["capability_usage"],
+    action: CapabilityScopeAction,
+    namespace: string,
+    name: string,
+    clock?: () => Date,
+  ): void {
+    assertPackageNamespace(this.namespaces.get(namespace), usage);
+    assertPublisherAuthority(this.capabilities.get(usage.key_id), usage, action, namespace, name, clock?.().getTime() ?? Date.now());
   }
 
   async recordSnapshot(input: SnapshotRecord): Promise<void> {
@@ -1174,18 +1221,23 @@ export class MemoryRegistryStore implements RegistryStore {
   }
 
   async admitPackageVersion(input: PublishAdmissionInput): Promise<PackageVersionRecord> {
+    return this.withAuthorisationSessionCompletionLock("authorisation-store", () => this.admitPackageVersionRecord(input));
+  }
+
+  private async admitPackageVersionRecord(input: PublishAdmissionInput): Promise<PackageVersionRecord> {
+    this.checkPublisher(input.capability_usage, "publish", input.version.namespace, input.version.name, input.authorization_clock);
     const versionKey = `${input.version.namespace}/${input.version.name}@${input.version.version}`;
     if (this.packageVersions.has(versionKey)) {
       throw new ApiError(409, "artifact_release_exists", "artifact release already exists and cannot be overwritten");
     }
     this.assertProcessingIdempotency(input.idempotency);
 
-    await this.ensurePackage(input.package);
+    this.ensurePackageRecord(input.package);
     await this.recordSnapshot(input.snapshot);
     await this.recordPackageVersion(input.version);
     this.enqueueVerificationJob(input.version, input.snapshot);
-    await this.recordCapabilityUsage(input.capability_usage);
-    await this.appendAuditEvent(input.audit_event);
+    this.recordCapabilityUsageRecord(input.capability_usage);
+    this.appendAuditEventRecord(input.audit_event);
     if (input.idempotency) {
       await this.completeIdempotencyKey(input.idempotency);
     }
@@ -1212,29 +1264,37 @@ export class MemoryRegistryStore implements RegistryStore {
     const normalize = (value: unknown): string => typeof value === "string" ? value.replace(/^0x/i, "").toLowerCase() : "";
     const codeHash = normalize(input.code_hash);
     const dataHash = input.data_hash ? normalize(input.data_hash) : undefined;
-    const candidates: ScriptInterfaceCandidate[] = [];
+    const candidates = new Map<string, ScriptInterfaceCandidate>();
+    const coordinate = ({ version }: ScriptInterfaceCandidate): string => `${version.namespace}/${version.name}@${version.version}`;
+    const compare = (left: ScriptInterfaceCandidate, right: ScriptInterfaceCandidate): number =>
+      right.deployment.created_at.localeCompare(left.deployment.created_at) || coordinate(left).localeCompare(coordinate(right));
     for (const version of this.packageVersions.values()) {
       if (!packageVersionIsPublic(version)
         || version.availability_status !== "active"
         || version.deployment_status !== "chain_verified"
+        || !["hash_bound", "verified", "evidence_required"].includes(version.verification_status)
         || version.artifact.kind !== "deployable_contract"
         || version.artifact.profile !== "ckb_executable") continue;
       const release = version.registry_entry.versions.find((entry) => entry.version === version.version) as Record<string, unknown> | undefined;
       const profileContract = release?.["profile_contract"] as Record<string, unknown> | undefined;
       const interfaceContract = profileContract?.["interface"] as Record<string, unknown> | undefined;
       if (interfaceContract?.["format"] !== "ls-idl") continue;
+      const commitment = interfaceContract["commitment"] as Record<string, unknown> | undefined;
       const evidence = await this.listPackageEvidence(version.namespace, version.name, version.version);
-      const deployment = evidence.filter((item) => item.kind === "deployed").at(-1);
+      const deployment = evidence.filter((item) => item.kind === "deployed")
+        .sort((left, right) => right.created_at.localeCompare(left.created_at) || left.evidence_hash.localeCompare(right.evidence_hash))[0];
       if (!deployment) continue;
       const value = deployment.evidence;
       if (value["network"] !== input.network
         || normalize(value["code_hash"]) !== codeHash
         || (input.hash_type && value["hash_type"] !== input.hash_type)
         || (dataHash && normalize(value["data_hash"]) !== dataHash)) continue;
-      candidates.push({ version, deployment });
-      if (candidates.length >= input.limit) break;
+      const key = JSON.stringify([value["hash_type"], normalize(value["data_hash"]), normalize(commitment?.["digest"])]);
+      const candidate = { version, deployment };
+      const previous = candidates.get(key);
+      if (!previous || compare(candidate, previous) < 0) candidates.set(key, candidate);
     }
-    return candidates.sort((left, right) => right.deployment.created_at.localeCompare(left.deployment.created_at));
+    return [...candidates.values()].sort(compare).slice(0, input.limit);
   }
 
   async promotePackageVersion(input: PromotePackageVersionInput): Promise<{
@@ -1303,6 +1363,13 @@ export class MemoryRegistryStore implements RegistryStore {
     version: PackageVersionRecord;
     evidence: PackageEvidenceRecord;
   }> {
+    return this.withAuthorisationSessionCompletionLock("authorisation-store", () => this.recordChainVerifiedDeploymentRecord(input));
+  }
+
+  private async recordChainVerifiedDeploymentRecord(input: PromotePackageVersionInput): Promise<{
+    version: PackageVersionRecord;
+    evidence: PackageEvidenceRecord;
+  }> {
     if (input.kind !== "deployed") {
       throw new ApiError(500, "invalid_deployment_evidence_kind", "chain-verified deployment evidence must use kind deployed");
     }
@@ -1310,6 +1377,12 @@ export class MemoryRegistryStore implements RegistryStore {
     const existing = this.packageVersions.get(versionKey);
     if (!existing) {
       throw new ApiError(404, "artifact_release_not_found", "artifact release is not known to the registry");
+    }
+    if (input.capability_usage) {
+      this.checkPublisher(input.capability_usage, "deployment", input.namespace, input.name, input.authorization_clock);
+      if (existing.availability_status === "quarantined") {
+        throw new ApiError(403, "quarantine_admin_required", "a quarantined release only accepts administrative transitions");
+      }
     }
     if (existing.deployment_status === "not_applicable") {
       throw new ApiError(409, "deployment_not_applicable", "this artifact profile cannot have a CKB deployment");
@@ -1341,7 +1414,7 @@ export class MemoryRegistryStore implements RegistryStore {
     };
     versionRecord.status = deriveRegistryEntryStatus(versionRecord, existing.status);
     this.packageVersions.set(versionKey, versionRecord);
-    await this.appendAuditEvent({
+    this.appendAuditEventRecord({
       request_id: input.request_id,
       event_type: "deployment.chain_verified",
       principal_type: existing.principal_type,
@@ -1353,7 +1426,7 @@ export class MemoryRegistryStore implements RegistryStore {
       data: { actor: input.admin_actor, evidence_hash: input.evidence_hash },
     });
     if (input.capability_usage) {
-      await this.recordCapabilityUsage(input.capability_usage);
+      this.recordCapabilityUsageRecord(input.capability_usage);
     }
     if (input.idempotency) {
       await this.completeIdempotencyKey(input.idempotency);
@@ -1396,48 +1469,36 @@ export class MemoryRegistryStore implements RegistryStore {
     return updated;
   }
 
-  async recordCapabilityUsage(input: {
-    key_id: string;
-    principal_type: PrincipalType;
-    principal_id: string;
-    request_id: string;
-    action: string;
-    namespace?: string;
-    name?: string;
-    version?: string;
-  }): Promise<void> {
-    return this.withAuthorisationSessionCompletionLock("authorisation-store", async () => {
-      const existing = this.capabilities.get(input.key_id);
-      if (existing) {
-        this.capabilities.set(input.key_id, { ...existing, last_used_at: nowIso() });
-      }
-      this.appendAuditEventRecord({
-        request_id: input.request_id,
-        event_type: "capability.used",
-        principal_type: input.principal_type,
-        principal_id: input.principal_id,
-        capability_key_id: input.key_id,
-        ...(input.namespace ? { namespace: input.namespace } : {}),
-        ...(input.name ? { name: input.name } : {}),
-        ...(input.version ? { version: input.version } : {}),
-        data: { action: input.action },
-      });
+  async recordCapabilityUsage(input: PublishAdmissionInput["capability_usage"]): Promise<void> {
+    return this.withAuthorisationSessionCompletionLock("authorisation-store", async () => this.recordCapabilityUsageRecord(input));
+  }
+
+  private recordCapabilityUsageRecord(input: PublishAdmissionInput["capability_usage"]): void {
+    const existing = this.capabilities.get(input.key_id);
+    if (existing) {
+      this.capabilities.set(input.key_id, { ...existing, last_used_at: nowIso() });
+    }
+    this.appendAuditEventRecord({
+      request_id: input.request_id,
+      event_type: "capability.used",
+      principal_type: input.principal_type,
+      principal_id: input.principal_id,
+      capability_key_id: input.key_id,
+      ...(input.namespace ? { namespace: input.namespace } : {}),
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.version ? { version: input.version } : {}),
+      data: { action: input.action },
     });
   }
 
-  async updatePackageVersionStatus(input: {
-    namespace: string;
-    name: string;
-    version: string;
-    status: AvailabilityStatus;
-    reason?: string;
-    request_id: string;
-    admin_actor: string;
-    audit_event_type?: string;
-    capability_usage?: PublishAdmissionInput["capability_usage"];
-    idempotency?: PublishAdmissionInput["idempotency"];
-    allow_quarantine_transition?: boolean;
-  }): Promise<PackageVersionRecord> {
+  async updatePackageVersionStatus(input: UpdatePackageVersionStatusInput): Promise<PackageVersionRecord> {
+    return this.withAuthorisationSessionCompletionLock("authorisation-store", () => this.updatePackageVersionStatusRecord(input));
+  }
+
+  private async updatePackageVersionStatusRecord(input: UpdatePackageVersionStatusInput): Promise<PackageVersionRecord> {
+    if (input.capability_usage) {
+      this.checkPublisher(input.capability_usage, "availability", input.namespace, input.name, input.authorization_clock);
+    }
     const key = `${input.namespace}/${input.name}@${input.version}`;
     const existing = this.packageVersions.get(key);
     if (!existing) {
@@ -1453,7 +1514,7 @@ export class MemoryRegistryStore implements RegistryStore {
     };
     updated.status = deriveRegistryEntryStatus(updated, existing.status);
     this.packageVersions.set(key, updated);
-    await this.appendAuditEvent({
+    this.appendAuditEventRecord({
       request_id: input.request_id,
       event_type: input.audit_event_type ?? "admin.package_version.status_updated",
       principal_type: existing.principal_type,
@@ -1465,7 +1526,7 @@ export class MemoryRegistryStore implements RegistryStore {
       data: { admin_actor: input.admin_actor, status: input.status, reason: input.reason ?? null },
     });
     if (input.capability_usage) {
-      await this.recordCapabilityUsage(input.capability_usage);
+      this.recordCapabilityUsageRecord(input.capability_usage);
     }
     if (input.idempotency) {
       await this.completeIdempotencyKey(input.idempotency);
@@ -1475,6 +1536,23 @@ export class MemoryRegistryStore implements RegistryStore {
 
   async appendAuditEvent(event: AuditEventInput): Promise<void> {
     return this.withAuthorisationSessionCompletionLock("authorisation-store", async () => {
+      this.appendAuditEventRecord(event);
+    });
+  }
+
+  async appendPublicFailureAuditEvent(event: AuditEventInput, limit: number, windowSeconds: number): Promise<void> {
+    const eventTypes = publicFailureAuditTypes(event);
+    return this.withAuthorisationSessionCompletionLock("authorisation-store", async () => {
+      const now = Date.now();
+      const cutoff = now - windowSeconds * 1000;
+      if (this.auditEvents.filter((row) => eventTypes.includes(row.event_type) && Date.parse(row.created_at) > cutoff).length >= limit) {
+        return;
+      }
+      const sourceCutoff = now - PUBLIC_AUTH_FAILURE_WINDOW_SECONDS * 1000;
+      if (event.event_type === "auth.failure" && this.auditEvents.filter((row) => row.event_type === event.event_type
+          && row.ip_hash === event.ip_hash && Date.parse(row.created_at) > sourceCutoff).length >= PUBLIC_AUTH_FAILURE_SOURCE_LIMIT) {
+        return;
+      }
       this.appendAuditEventRecord(event);
     });
   }
@@ -1685,6 +1763,10 @@ export class MemoryRegistryStore implements RegistryStore {
       }
       const quotaBefore = this.quotaEvents.length;
       this.quotaEvents = this.quotaEvents.filter((event) => Date.parse(event.at) >= quotaCutoff);
+      const auditBefore = this.auditEvents.length;
+      const auditCutoff = now - PUBLIC_FAILURE_AUDIT_RETENTION_DAYS * 24 * 60 * 60 * 1_000;
+      this.auditEvents = this.auditEvents.filter((event) =>
+        !PUBLIC_FAILURE_AUDIT_EVENTS.includes(event.event_type) || Date.parse(event.created_at) >= auditCutoff);
 
       for (const [key, record] of this.packageVersions.entries()) {
         if (record.expires_at && Date.parse(record.expires_at) <= now && !record.expired_at) {
@@ -1717,6 +1799,7 @@ export class MemoryRegistryStore implements RegistryStore {
         used_nonces_deleted: usedNoncesDeleted,
         idempotency_keys_deleted: idempotencyKeysDeleted,
         quota_events_deleted: quotaBefore - this.quotaEvents.length,
+        public_failure_audit_events_deleted: auditBefore - this.auditEvents.length,
         package_versions_expired: packageVersionsExpired,
         authorisation_sessions_deleted: authorisationSessionsDeleted,
         static_objects: staticObjects,

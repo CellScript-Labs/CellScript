@@ -331,6 +331,90 @@ describePostgres("SqlRegistryStore PostgreSQL contract", () => {
       });
       expect(restoredAfterVerification.status).toBe("verified_build");
 
+      const capability = {
+        key_id: "cap_fixturefixturefixturefixture12",
+        principal_type: "joyid_ckb" as const,
+        principal_id: "0x1111111111111111111111111111111111111111",
+        request_id: "publisher-write",
+        action: "set_availability",
+      };
+      const availability = {
+        namespace: "fixture",
+        name: "contract",
+        version: "1.0.0",
+        status: "deprecated" as const,
+        request_id: "publisher-write",
+        admin_actor: "fixture-publisher",
+        capability_usage: capability,
+      };
+      await expect(store.updatePackageVersionStatus(availability)).rejects.toMatchObject({ code: "capability_scope_denied" });
+      await client.query("update capabilities set scopes = array['availability:fixture/contract', 'deployment:fixture/contract'] where key_id = $1", [capability.key_id]);
+      expect((await store.updatePackageVersionStatus(availability)).availability_status).toBe("deprecated");
+      await client.query("begin");
+      await client.query("update capabilities set revoked_at = clock_timestamp() where key_id = $1", [capability.key_id]);
+      const afterRevocation = store.updatePackageVersionStatus({ ...availability, status: "active" });
+      const rejected = expect(afterRevocation).rejects.toMatchObject({ code: "capability_revoked" });
+      await client.query("commit");
+      await rejected;
+      await expect(store.recordChainVerifiedDeployment({
+        ...availability,
+        kind: "deployed",
+        evidence: {},
+        evidence_hash: `sha256:${"24".repeat(32)}`,
+        capability_usage: { ...capability, action: "record_deployment" },
+      })).rejects.toMatchObject({ code: "capability_revoked" });
+      expect((await store.getPackageVersion("fixture", "contract", "1.0.0"))?.availability_status).toBe("deprecated");
+      expect((await store.listPackageEvidence("fixture", "contract", "1.0.0")).some((record) =>
+        record.evidence_hash === `sha256:${"24".repeat(32)}`)).toBe(false);
+
+      const codeHash = `0x${"31".repeat(32)}`;
+      const distinctHash = `0x${"32".repeat(32)}`;
+      const codeDataHash = `0x${"33".repeat(32)}`;
+      await client.query(
+        `insert into packages(namespace, name)
+         select 'fixture', 'idl-' || n from generate_series(1, 21) n;
+         insert into package_versions(
+           namespace, name, version, status, artifact, verification_status, deployment_status,
+           availability_status, source_hash, manifest_hash, edition, compatibility_profile_hash,
+           capability_key_id, principal_type, principal_id, registry_entry, snapshot_hash, direct_url
+         )
+         select namespace, 'idl-' || n, '1.0.0', 'deployed', artifact, 'verified', 'chain_verified',
+           'active', source_hash, manifest_hash, edition, compatibility_profile_hash,
+           capability_key_id, principal_type, principal_id,
+           '{"versions":[{"profile_contract":{"interface":{"format":"ls-idl","commitment":{"digest":"${"45".repeat(32)}"}}}}]}'::jsonb,
+           snapshot_hash, direct_url
+         from package_versions cross join generate_series(1, 21) n
+         where namespace = 'fixture' and name = 'contract' and version = '1.0.0'`,
+      );
+      await client.query(
+        `insert into package_version_evidence(namespace, name, version, kind, evidence_hash, evidence, request_id, admin_actor, created_at)
+         select 'fixture', 'idl-' || n, '1.0.0', 'deployed', 'sha256:' || lpad(n::text, 64, '0'),
+           jsonb_build_object('network', 'mainnet', 'hash_type', 'type', 'code_hash', $1::text,
+                              'data_hash', case when n = 21 then $2::text else $3::text end),
+           'idl-test', 'fixture', '2026-06-23T12:00:00Z'::timestamptz - n * interval '1 second'
+         from generate_series(1, 21) n`,
+        [codeHash, distinctHash, codeDataHash],
+      );
+      const lookup = { code_hash: codeHash, network: "mainnet" as const, hash_type: "type" as const, limit: 2 };
+      expect((await store.findScriptInterfaceCandidates({ ...lookup, data_hash: codeDataHash })).map((item) => item.version.name))
+        .toEqual(["idl-1"]);
+      expect((await store.findScriptInterfaceCandidates(lookup)).map((item) => item.version.name)).toEqual(["idl-1", "idl-21"]);
+
+      for (const [index, eventType] of ["request.failed", "rate_limit.blocked", "request.failed"].entries()) {
+        await store.appendPublicFailureAuditEvent({ request_id: `audit-quota-${index}`, event_type: eventType }, 2, 60);
+      }
+      const failureRows = await client.query(
+        "select event_type from audit_events where request_id like 'audit-quota-%' order by request_id",
+      );
+      expect(failureRows.rows).toHaveLength(2);
+      expect(failureRows.rows).toEqual(expect.arrayContaining([{ event_type: "request.failed" }, { event_type: "rate_limit.blocked" }]));
+      await client.query("update audit_events set created_at = now() - interval '31 days' where request_id like 'audit-quota-%'");
+      const cleanup = await store.cleanupExpiredState({
+        now_iso: new Date().toISOString(),
+        quota_events_before_iso: new Date(0).toISOString(),
+      });
+      expect(cleanup.public_failure_audit_events_deleted).toBe(2);
+
       let releaseLease!: () => void;
       let announceLease!: () => void;
       const leaseAcquired = new Promise<void>((resolve) => { announceLease = resolve; });

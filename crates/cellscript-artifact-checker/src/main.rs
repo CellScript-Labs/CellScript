@@ -1,4 +1,4 @@
-use cellscript_artifact_checker::{check_bundle, CheckerBudgets};
+use cellscript_artifact_checker::{check_bundle, read_bounded_input, CheckerBudgets};
 use clap::Parser;
 use std::path::PathBuf;
 
@@ -38,9 +38,10 @@ fn main() {
 }
 
 fn run(args: Args) -> Result<cellscript_artifact_checker::CheckerReport, cellscript_artifact_checker::CheckerError> {
+    const MAX_POLICY_BYTES: u64 = 16 * 1024;
     let budgets = match args.policy {
         Some(path) => {
-            let bytes = std::fs::read(&path).map_err(|error| io_error("checker policy", &path, error))?;
+            let bytes = read_bounded_input(&path, "checker policy", MAX_POLICY_BYTES)?;
             serde_json::from_slice::<CheckerBudgets>(&bytes).map_err(|error| cellscript_artifact_checker::CheckerError {
                 code: cellscript_artifact_checker::CheckerRejectionCode::V2401MalformedJson,
                 message: format!("failed to parse checker policy '{}': {error}", path.display()),
@@ -48,16 +49,9 @@ fn run(args: Args) -> Result<cellscript_artifact_checker::CheckerReport, cellscr
         }
         None => CheckerBudgets::default(),
     };
-    let artifact = std::fs::read(&args.artifact).map_err(|error| io_error("artifact", &args.artifact, error))?;
-    let metadata = std::fs::read(&args.metadata).map_err(|error| io_error("metadata", &args.metadata, error))?;
-    let record = std::fs::read(&args.lowering_record).map_err(|error| io_error("lowering record", &args.lowering_record, error))?;
-    let source_map = std::fs::read(&args.source_map).map_err(|error| io_error("source map", &args.source_map, error))?;
+    let artifact = read_bounded_input(&args.artifact, "artifact", budgets.artifact_bytes)?;
+    let metadata = read_bounded_input(&args.metadata, "metadata", budgets.record_bytes)?;
+    let record = read_bounded_input(&args.lowering_record, "lowering record", budgets.record_bytes)?;
+    let source_map = read_bounded_input(&args.source_map, "source map", budgets.source_map_bytes)?;
     check_bundle(&artifact, &metadata, &record, &source_map, &budgets)
-}
-
-fn io_error(label: &str, path: &std::path::Path, error: std::io::Error) -> cellscript_artifact_checker::CheckerError {
-    cellscript_artifact_checker::CheckerError {
-        code: cellscript_artifact_checker::CheckerRejectionCode::V2401MalformedJson,
-        message: format!("failed to read {label} '{}': {error}", path.display()),
-    }
 }
