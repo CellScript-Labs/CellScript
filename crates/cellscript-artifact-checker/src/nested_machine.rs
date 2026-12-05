@@ -39,6 +39,7 @@ mod witness_resolver;
 
 pub(crate) use cell_read_hashes::validate_all as validate_cell_data_reads;
 pub(crate) use hash_fields::validate as validate_hash_property_runtime;
+pub(crate) use parameters::checked_incoming_stack_words;
 pub(crate) use scalar_status::validate_all as validate_scalar_status_calls;
 
 const PREFIX: &str = ".Lnested_param_codec_";

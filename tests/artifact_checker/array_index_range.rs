@@ -65,6 +65,7 @@ public action verify(witness index: u64, witness expected: u128, witness masks: 
     for (address, replacement) in [
         (guard - 4, (word(guard - 4) & 0xfff) | (9 << 20)),
         (guard, word(guard) ^ (1 << 13)),
+        (head, word(head) & 0x000f_ffff),
         (head + 24, word(head + 24) ^ (1 << 15)),
         (head + 28, word(head + 28) ^ (1 << 20)),
     ] {
@@ -72,6 +73,22 @@ public action verify(witness index: u64, witness expected: u128, witness masks: 
         changed.replace_machine_word(address, replacement);
         check_proof(&changed);
     }
+    // The exact-size guard still reads its original slot. Changing that slot's
+    // incoming ABI source must also invalidate the range proof.
+    let extent_offset = word(head) >> 20;
+    let spill = parsed
+        .instructions
+        .iter()
+        .find(|instruction| {
+            let word = instruction.word;
+            let offset = (word >> 25) << 5 | (word >> 7 & 31);
+            instruction.address < head && word & 0x01ff_f07f == 0x00e1_3023 && offset == extent_offset
+        })
+        .unwrap()
+        .address;
+    let mut changed = valid.clone();
+    changed.replace_machine_word(spill, (word(spill) & !(31 << 20)) | (12 << 20));
+    check_proof(&changed);
     let mut stripped = valid.clone();
     for block in &mut stripped.record.blocks {
         block.allocated_lifecycle_labels.retain(|label| !label.starts_with(MARKER));

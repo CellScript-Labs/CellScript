@@ -2,6 +2,25 @@
 //! Arena spills do not establish caller pointer provenance or borrowed reads.
 use super::*;
 
+/// Map private-frame offsets to the actual incoming ABI word spilled there.
+/// The entry prefix must be unavoidable and retain its decoded frame base.
+pub(crate) fn checked_incoming_stack_words(
+    record: &VerifiedLoweringRecord,
+    elf: &ParsedElf,
+    entry: &crate::LoweringEntry,
+    words: &BTreeMap<u64, u32>,
+) -> Result<BTreeMap<u32, u32>, CheckerError> {
+    let machine = finish_prefix(record, elf, entry, None, words)?;
+    Ok(machine
+        .memory
+        .into_iter()
+        .filter_map(|(offset, origin)| match origin {
+            Origin::Incoming(word) => Some((u32::try_from(offset + machine.frame).ok()?, word)),
+            _ => None,
+        })
+        .collect())
+}
+
 /// Resume after independently checked mixed-signature decoders, then interpret
 /// every remaining prologue instruction. No marker can authorize a spill bypass.
 pub(super) fn finish_prefix(

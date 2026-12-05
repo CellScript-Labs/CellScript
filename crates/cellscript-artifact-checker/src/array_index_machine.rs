@@ -13,6 +13,7 @@ fn invalid(message: &str) -> CheckerError {
 
 struct Projection {
     array: u32,
+    binding: u32,
     cursor: u32,
     dest: u32,
     len: u32,
@@ -34,7 +35,7 @@ impl Projection {
         if !(1..=2047).contains(&len) || local(*dest)?.ty != "u128" {
             return None;
         }
-        Some(Self { array: slot(array_id)?, cursor: slot(cursor.local?)?, dest: slot(*dest)?, len })
+        Some(Self { array: slot(array_id)?, binding: array_id, cursor: slot(cursor.local?)?, dest: slot(*dest)?, len })
     }
 }
 
@@ -69,20 +70,20 @@ impl Machine {
             && self.targets.get(&pc).and_then(|target| self.runtime_errors.get(target)) == Some(&code)
     }
 
-    fn extent_load(&self, head: u64, frame: u32) -> Option<u64> {
+    fn extent_load(&self, head: u64, frame: u32) -> Option<(u64, u32)> {
         let fits = |offset| offset % 8 == 0 && offset <= u64::from(frame.saturating_sub(24));
         let word = self.word(head)?;
         let offset = word >> 20;
         if offset <= 2040 && word == load(10, offset) && fits(u64::from(offset)) {
-            return Some(head + 4);
+            return Some((head + 4, offset));
         }
         let mut value = None;
         for n in 0..16 {
             let pc = head + 4 * n;
             let word = self.word(pc)?;
-            if word == 0x01f1_0fb3 && value.is_some_and(fits) && self.word(pc + 4)? == immediate(3, 3, 10, 31, 0) {
+            if word == 0x01f1_0fb3 && self.word(pc + 4)? == immediate(3, 3, 10, 31, 0) {
                 // add t6, sp, t6 followed by ld a0, 0(t6).
-                return Some(pc + 8);
+                return Some((pc + 8, u32::try_from(value.filter(|&offset| fits(offset))?).ok()?));
             }
             if word >> 7 & 31 != 31 {
                 break;
@@ -92,8 +93,8 @@ impl Machine {
         None
     }
 
-    fn extent_end(&self, head: u64, index: &Projection, frame: u32) -> Option<u64> {
-        let start = self.extent_load(head, frame)?;
+    fn extent_end(&self, head: u64, index: &Projection, frame: u32) -> Option<(u64, u32)> {
+        let (start, slot) = self.extent_load(head, frame)?;
         let mut value = None;
         for n in 0..16 {
             let pc = start + 4 * n;
@@ -105,22 +106,23 @@ impl Machine {
             if value == Some(u64::from(index.len) * 16) {
                 // sub a0, a0, a1 and beqz a0, +8 skip the exact-size error.
                 return (self.word(pc + 4)? == 0x40b5_0533 && self.word(pc + 8)? == 0x0005_0463 && self.checked_error(pc + 12, 4))
-                    .then_some(pc + 16);
+                    .then_some((pc + 16, slot));
             }
         }
         None
     }
 
-    fn projection(&self, head: u64, index: &Projection, frame: u32) -> Option<(u64, bool, bool)> {
+    fn projection(&self, head: u64, index: &Projection, frame: u32) -> Option<(u64, Option<u32>, bool)> {
         if [index.array, index.cursor, index.dest].into_iter().any(|slot| slot + 8 > frame.saturating_sub(16)) {
             return None;
         }
         let base = load(29, index.array);
-        let mut start = head;
-        let has_extent = self.word(start)? != base;
-        if has_extent {
-            start = self.extent_end(head, index, frame)?;
-        }
+        let (mut start, extent) = if self.word(head)? == base {
+            (head, None)
+        } else {
+            let (start, slot) = self.extent_end(head, index, frame)?;
+            (start, Some(slot))
+        };
         if self.word(start)? != base {
             return None;
         }
@@ -139,7 +141,7 @@ impl Machine {
         let expected = [immediate(0x13, 1, 6, cursor, 4), 0x006e_82b3, store(5, index.dest)];
         expected.iter().enumerate().all(|(i, word)| self.word(start + 4 * i as u64) == Some(*word)).then_some((
             start + 12,
-            has_extent,
+            extent,
             has_bounds,
         ))
     }
@@ -208,7 +210,7 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
             entry
                 .blocks
                 .iter()
-                .filter_map(move |block| Projection::first(entry, block).map(|index| ((entry.id.as_str(), block.id), index)))
+                .filter_map(move |block| Projection::first(entry, block).map(|index| ((entry.id.as_str(), block.id), (entry, index))))
         })
         .collect::<BTreeMap<_, _>>();
     let marked = record
@@ -230,15 +232,18 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
         targets: elf.control_flow.iter().map(|edge| (edge.address, edge.target)).collect(),
         runtime_errors: record.runtime_error_exits.iter().map(|exit| (exit.address, exit.code)).collect(),
     };
-    let frames = record.entries.iter().map(|entry| (entry.id.as_str(), entry.frame_size_bytes)).collect::<BTreeMap<_, _>>();
+    let entries = record.entries.iter().map(|entry| (entry.id.as_str(), entry)).collect::<BTreeMap<_, _>>();
     let machine_entries = record.entries.iter().map(|entry| entry.entry_block.as_str()).collect::<BTreeSet<_>>();
     let mut proved = BTreeSet::new();
+    let mut incoming_words = BTreeMap::new();
     for block in &record.blocks {
         let Some(id) = block.lowering_block_id else { continue };
-        let Some(index) = candidates.get(&(block.owner_entry.as_str(), id)) else { continue };
+        let owner = block.owner_entry.as_str();
+        let Some((typed, index)) = candidates.get(&(owner, id)) else { continue };
+        let entry = entries[owner];
         let head = block.range.start;
-        let (end, has_extent, has_bounds) = machine
-            .projection(head, index, frames[block.owner_entry.as_str()])
+        let (end, extent, has_bounds) = machine
+            .projection(head, index, entry.frame_size_bytes)
             .ok_or_else(|| invalid("projection differs from its typed local or runtime checks"))?;
         machine.no_side_entries(head, end)?;
         if has_bounds {
@@ -247,8 +252,23 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
         if !marked.contains(&head) {
             return Err(invalid("an unchecked projection lacks its machine range marker"));
         }
-        if !has_extent {
-            return Err(invalid("projection has no retained exact-size failure edge"));
+        let extent = extent.ok_or_else(|| invalid("projection has no retained exact-size failure edge"))?;
+        let words = match incoming_words.entry(owner) {
+            std::collections::btree_map::Entry::Occupied(cached) => cached.into_mut(),
+            std::collections::btree_map::Entry::Vacant(cached) => {
+                let words = crate::nested_machine::checked_incoming_stack_words(record, elf, entry, &machine.words)
+                    .map_err(|error| invalid(&format!("array parameter prologue is unproved: {error}")))?;
+                cached.insert(words)
+            }
+        };
+        let pointer_word =
+            typed.params.iter().take_while(|param| param.binding_id != index.binding).try_fold(0u32, |sum, param| {
+                sum.checked_add(crate::fixed_results::parameter_word_width(record, typed, param))
+                    .ok_or_else(|| invalid("array parameter ABI word overflows"))
+            })?;
+        let extent_word = pointer_word.checked_add(1).ok_or_else(|| invalid("array extent ABI word overflows"))?;
+        if words.get(&index.array) != Some(&pointer_word) || words.get(&extent) != Some(&extent_word) {
+            return Err(invalid("array pointer and extent do not match the typed incoming ABI words"));
         }
         let mut predecessors = machine.incoming.get(&head).map_or(0, Vec::len);
         for &source in machine.incoming.get(&head).into_iter().flatten() {
@@ -278,7 +298,7 @@ mod tests {
 
     #[test]
     fn an_inverted_branch_must_exclude_its_taken_edge_from_the_projection_jump() {
-        let index = Projection { array: 0, cursor: 8, dest: 16, len: 8 };
+        let index = Projection { array: 0, binding: 0, cursor: 8, dest: 16, len: 8 };
         let mut machine = Machine {
             words: [
                 (0x100, load(5, index.cursor)),
