@@ -1598,6 +1598,62 @@ action inspect() -> u64 {
 }
 
 #[test]
+fn cellc_gen_builder_distinguishes_frozen_finance_graph_and_build_identity() {
+    let fixture = fixtures::examples();
+    let root = fixture.path().join("finance/concentrated-pool");
+    let cellc = || {
+        let mut command = cellc_command();
+        command.current_dir(&root);
+        command
+    };
+    let report = |output: std::process::Output| {
+        assert!(output.status.success(), "{} {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    lock_package(&root);
+    let lock_path = root.join("Cell.lock");
+    let frozen_lock = std::fs::read_to_string(&lock_path).unwrap();
+    let frozen = report(cellc().args(["build", "--frozen", "--production", "--entry-action", "verify", "--json"]).output().unwrap());
+    assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), frozen_lock);
+    let metadata_path = frozen["metadata"].as_str().unwrap();
+    let artifact_path = frozen["artifact"].as_str().unwrap();
+    let metadata = std::fs::read(metadata_path).unwrap();
+    let elf = std::fs::read(artifact_path).unwrap();
+    let generate = |output, verify_lock| {
+        let mut command = cellc();
+        command.args(["gen-builder", "--metadata", metadata_path, "--target", "typescript", "--output", output, "--json"]);
+        if verify_lock {
+            command.args(["--lockfile", "Cell.lock"]);
+        }
+        command.output().unwrap()
+    };
+    let rejected = generate("rejected-sdk", true);
+    assert!(!rejected.status.success());
+    assert!(!root.join("rejected-sdk").exists());
+    let diagnostics: serde_json::Value = serde_json::from_slice(&rejected.stdout).unwrap();
+    let diagnostic = diagnostics["diagnostics"][0]["message"].as_str().unwrap();
+    assert!(diagnostic.contains("[package_build]") && diagnostic.contains("cellc build --locked --offline"), "{diagnostic}");
+    assert!(!diagnostic.contains("source_hash mismatch"), "{diagnostic}");
+    let metadata_only = report(generate("metadata-sdk", false));
+    assert_eq!(metadata_only["lockfile_verified"], false);
+
+    let locked = report(cellc().args(["build", "--locked", "--offline", "--production", "--entry-action", "verify", "--json"]).output().unwrap());
+    let verified = report(generate("verified-sdk", true));
+    assert_eq!(locked["artifact_hash"], frozen["artifact_hash"]);
+    assert_eq!(std::fs::read(artifact_path).unwrap(), elf);
+    assert_eq!(std::fs::read(metadata_path).unwrap(), metadata);
+    assert_eq!(verified["lockfile_verified"], true);
+    assert_eq!(verified["metadata_hash"], metadata_only["metadata_hash"]);
+    let mut written: toml::Value = toml::from_str(&std::fs::read_to_string(lock_path).unwrap()).unwrap();
+    assert_eq!(written.as_table_mut().unwrap().remove("package_build").unwrap()["artifact_hash"].as_str().unwrap(), frozen["artifact_hash"].as_str().unwrap());
+    let package = written.get_mut("package").unwrap().as_table_mut().unwrap();
+    let compiler_source_hash = package.remove("compiler_source_hash").unwrap();
+    assert_eq!(compiler_source_hash.as_str().unwrap(), frozen["source_hash"].as_str().unwrap());
+    assert_ne!(package["source_hash"], compiler_source_hash);
+    assert_eq!(written, toml::from_str::<toml::Value>(&frozen_lock).unwrap(), "locked build changed the dependency pin");
+}
+
+#[test]
 fn cellc_gen_builder_lockfile_identity_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

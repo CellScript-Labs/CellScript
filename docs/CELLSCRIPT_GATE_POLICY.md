@@ -1368,7 +1368,7 @@ For full devnet acceptance, every row must have at least one
 `onchain_deployments` empty and is therefore not external release evidence.
 
 Package identity must carry the same codec boundary explicitly. `Cell.lock`
-`[package.build]`, `Deployed.toml` `[build]`, deployment records, and generated
+`[package_build]`, `Deployed.toml` `[build]`, deployment records, and generated
 builder identity checks include `cell_data_codec_manifest_hash` alongside
 `artifact_hash`, `metadata_hash`, `schema_hash`, `abi_hash`, and
 `constraints_hash`. Registry and builder verification fail closed when this

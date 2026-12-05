@@ -2432,6 +2432,14 @@ fn verify_builder_lockfile_identity(
     metadata_hash: &str,
 ) -> Result<serde_json::Value> {
     let lockfile = read_lockfile_path(lockfile_path)?;
+    let build = lockfile.package_build.as_ref().ok_or_else(|| {
+        CompileError::without_span(format!(
+            "generated builder identity verification failed: lockfile '{}' has no [package_build]. \
+             --lockfile requires the selected artifact's build identity. Run 'cellc build --locked --offline' \
+             with the same build options and use its metadata, or generate from --metadata alone when build identity verification is unnecessary.",
+            lockfile_path.display()
+        ))
+    })?;
     let expected_build = locked_build_info_from_metadata(metadata)?;
     let mut violations = Vec::new();
     if lockfile.package.edition != metadata.edition {
@@ -2451,47 +2459,29 @@ fn verify_builder_lockfile_identity(
         (_, None) => violations.push("metadata has no source_hash".to_string()),
     }
 
-    match &lockfile.package_build {
-        Some(build) => {
-            push_missing_locked_build_identity("Cell.lock [package.build]", build, &mut violations);
-            if build.edition != metadata.edition {
-                violations.push(format!(
-                    "edition mismatch: Cell.lock build has '{}' but metadata has '{}'",
-                    build.edition, metadata.edition
-                ));
-            }
-            if build.compatibility_profile_hash != expected_build.compatibility_profile_hash {
-                violations.push(format!(
-                    "compatibility_profile_hash mismatch: Cell.lock has '{}', metadata has '{}'",
-                    build.compatibility_profile_hash, expected_build.compatibility_profile_hash
-                ));
-            }
-            compare_builder_identity_field(
-                "compiler_version",
-                &build.compiler_version,
-                &expected_build.compiler_version,
-                &mut violations,
-            );
-            compare_builder_identity_field("target_profile", &build.target_profile, &expected_build.target_profile, &mut violations);
-            compare_builder_identity_field("artifact_hash", &build.artifact_hash, &expected_build.artifact_hash, &mut violations);
-            compare_builder_identity_field("metadata_hash", &build.metadata_hash, &Some(metadata_hash.to_string()), &mut violations);
-            compare_builder_identity_field("schema_hash", &build.schema_hash, &expected_build.schema_hash, &mut violations);
-            compare_builder_identity_field(
-                "cell_data_codec_manifest_hash",
-                &build.cell_data_codec_manifest_hash,
-                &expected_build.cell_data_codec_manifest_hash,
-                &mut violations,
-            );
-            compare_builder_identity_field("abi_hash", &build.abi_hash, &expected_build.abi_hash, &mut violations);
-            compare_builder_identity_field(
-                "constraints_hash",
-                &build.constraints_hash,
-                &expected_build.constraints_hash,
-                &mut violations,
-            );
-        }
-        None => violations.push("Cell.lock has no [package.build]".to_string()),
+    push_missing_locked_build_identity("Cell.lock [package_build]", build, &mut violations);
+    if build.edition != metadata.edition {
+        violations.push(format!("edition mismatch: Cell.lock build has '{}' but metadata has '{}'", build.edition, metadata.edition));
     }
+    if build.compatibility_profile_hash != expected_build.compatibility_profile_hash {
+        violations.push(format!(
+            "compatibility_profile_hash mismatch: Cell.lock has '{}', metadata has '{}'",
+            build.compatibility_profile_hash, expected_build.compatibility_profile_hash
+        ));
+    }
+    compare_builder_identity_field("compiler_version", &build.compiler_version, &expected_build.compiler_version, &mut violations);
+    compare_builder_identity_field("target_profile", &build.target_profile, &expected_build.target_profile, &mut violations);
+    compare_builder_identity_field("artifact_hash", &build.artifact_hash, &expected_build.artifact_hash, &mut violations);
+    compare_builder_identity_field("metadata_hash", &build.metadata_hash, &Some(metadata_hash.to_string()), &mut violations);
+    compare_builder_identity_field("schema_hash", &build.schema_hash, &expected_build.schema_hash, &mut violations);
+    compare_builder_identity_field(
+        "cell_data_codec_manifest_hash",
+        &build.cell_data_codec_manifest_hash,
+        &expected_build.cell_data_codec_manifest_hash,
+        &mut violations,
+    );
+    compare_builder_identity_field("abi_hash", &build.abi_hash, &expected_build.abi_hash, &mut violations);
+    compare_builder_identity_field("constraints_hash", &build.constraints_hash, &expected_build.constraints_hash, &mut violations);
 
     if !violations.is_empty() {
         return Err(crate::error::CompileError::without_span(format!(
@@ -3628,7 +3618,7 @@ fn compare_optional_build_field(
         (Some(lock_value), Some(deployed_value)) => {
             violations.push(format!("{} mismatch: Cell.lock has '{}', Deployed.toml has '{}'", field, lock_value, deployed_value))
         }
-        (None, _) => violations.push(format!("Cell.lock [package.build] has no {}", field)),
+        (None, _) => violations.push(format!("Cell.lock [package_build] has no {}", field)),
         (_, None) => violations.push(format!("Deployed.toml [build] has no {}", field)),
     }
 }

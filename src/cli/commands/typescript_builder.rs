@@ -799,12 +799,12 @@ pub(super) fn typescript_builder_index(
              violations.push(\"Cell.lock has no [package]\");\n\
            } else {\n\
              compareRequiredIdentity(\"edition\", pkg.edition, GENERATED_EDITION, violations);\n\
-             compareRequiredIdentity(\"compiler_source_hash\", pkg.compiler_source_hash ?? pkg.source_hash, GENERATED_SOURCE_HASH, violations);\n\
            }\n\
            const build = lockfile.package_build;\n\
            if (!build) {\n\
-             violations.push(\"Cell.lock has no [package.build]\");\n\
+             violations.push(\"Cell.lock has no [package_build]. Run cellc build --locked --offline with the same build options.\");\n\
            } else {\n\
+             if (pkg) compareRequiredIdentity(\"compiler_source_hash\", pkg.compiler_source_hash ?? pkg.source_hash, GENERATED_SOURCE_HASH, violations);\n\
              compareRequiredIdentity(\"edition\", build.edition, GENERATED_EDITION, violations);\n\
              compareRequiredIdentity(\"compatibility_profile_hash\", build.compatibility_profile_hash, GENERATED_COMPATIBILITY_PROFILE_HASH, violations);\n\
              compareRequiredIdentity(\"compiler_version\", build.compiler_version, GENERATED_COMPILER_VERSION, violations);\n\

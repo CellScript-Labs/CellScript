@@ -95,14 +95,8 @@ pub fn observe(node: &Backend, programs: &Programs, pools: &mut [Pool]) -> Resul
     Ok(Market { origin, snapshots, inputs })
 }
 
-fn read_state(contract: &FixedCellContract, mut data: &[u8]) -> Result<(PoolState, u64)> {
-    ensure!(data.len() == contract.encoded_bytes as usize, "pool state differs from the compiler's fixed Cell width");
-    let mut fields = BTreeMap::new();
-    for field in &contract.fields {
-        let (value, remaining) = data.split_at_checked(field.width as usize).context("pool state field exceeds data width")?;
-        fields.insert(field.name.as_str(), value);
-        data = remaining;
-    }
+fn read_state(contract: &FixedCellContract, data: &[u8]) -> Result<(PoolState, u64)> {
+    let fields = contract.decode_fields(data)?;
     fn field<const N: usize>(fields: &BTreeMap<&str, &[u8]>, name: &str) -> Result<[u8; N]> {
         fields
             .get(name)

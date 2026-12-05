@@ -51,8 +51,8 @@ impl CommandExecutor {
         }
 
         match &lockfile.package_build {
-            Some(build) => push_missing_locked_build_identity("Cell.lock [package.build]", build, &mut violations),
-            None => violations.push("Cell.lock has no [package.build]".to_string()),
+            Some(build) => push_missing_locked_build_identity("Cell.lock [package_build]", build, &mut violations),
+            None => violations.push("Cell.lock has no [package_build]".to_string()),
         }
         match &deployed.build {
             Some(build) => push_missing_deployed_build_identity("Deployed.toml [build]", build, &mut violations),
@@ -270,8 +270,8 @@ impl CommandExecutor {
         }
 
         match &lockfile.package_build {
-            Some(build) => push_missing_locked_build_identity("Cell.lock [package.build]", build, &mut violations),
-            None => violations.push("Cell.lock has no [package.build]; run 'cellc build' to populate build identity".to_string()),
+            Some(build) => push_missing_locked_build_identity("Cell.lock [package_build]", build, &mut violations),
+            None => violations.push("Cell.lock has no [package_build]; run 'cellc build' to populate build identity".to_string()),
         }
 
         let computed_manifest_digest = crate::package::compute_manifest_digest(root)?;

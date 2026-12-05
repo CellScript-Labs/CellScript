@@ -772,7 +772,7 @@ impl CliParser {
                         Arg::new("lockfile")
                             .long("lockfile")
                             .value_name("FILE")
-                            .help("Verify generated builder identity against Cell.lock before writing"),
+                            .help("Verify the selected artifact against Cell.lock [package_build] before writing"),
                     )
                     .arg(
                         Arg::new("deployed")

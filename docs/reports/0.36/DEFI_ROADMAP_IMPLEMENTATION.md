@@ -232,11 +232,11 @@ bytes. The run's
 | Aggregate return ABI | Direct payload enum returns of 17, 33 and 66 bytes exceed the 16-byte limit. Wrapping the wide enum in a record still produced `E2102` in the linked quote probe. Ordinary records with an explicit acceptance flag pass production compilation. | Bind payload-bearing sum results using the fixed-result producer and consumer contracts. Cover cross-package layout identity, return-slot byte checking and independent rejection. |
 | Grammar | The numeric factor table using integer `match` patterns was rejected. Exponentiation by squaring is shorter and covers the same admitted tick domain. Boundary checks use `require` in the action and ordinary result values in the library. | The current quote library has no dependency on new grammar. Revisit literal patterns only if a later numeric dispatch site provides a concrete use case. |
 | Formatter file selection | A `cellc fmt` invocation naming a single standalone finance fixture rewrote 25 additional tracked fixtures in its parent directory. A two-file reproduction confirmed that `fmt a.cell` also rewrote `b.cell`. | Fixed explicit `.cell` selection for both check and write modes. Directories and `Cell.toml` still select the package's own sources. Regression coverage includes standalone and package-backed files, an invalid unselected sibling, and both package selectors. |
-| Package identity tooling | `gen-builder --lockfile Cell.lock` rejected the dependency lock from a successful frozen build because the lock had no `[package.build]` and its source digest differed from the entry artifact's digest. Generation from checked metadata produced matching TypeScript and native witness bytes. | Report which lock identity the flag expects and distinguish closure verification from artifact build identity. Add a CLI regression for the common path from a frozen package build to a generated SDK. |
+| Package identity tooling | A frozen build of `finance_concentrated_pool` left its dependency lock byte-for-byte intact. The lock held the package source digest. The emitted metadata held the selected entry's compiler source digest. | Builder verification names the missing `[package_build]` table and reports how to record it. The CLI regression builds the real DeFi package in frozen and locked offline modes, compares ELF and metadata bytes, verifies the resulting SDK identity and checks that the dependency graph stayed fixed. |
 
 | Transaction views | The 536-byte candidate state exceeded the 512-byte fixed-view limit. A deployment digest reduced the state to 472 bytes. The typed view also accepts a narrower aggregate field surface than ordinary fixed records, so the key prefix uses flat fields. | Evaluate read-only projections of externally stored fixed records. Require byte-layout and checker agreement before allowing larger or nested projections. |
 | Typed temporal access | The compiler warns on `ckb::input_since_at(source::input(0))` and suggests a field projection. For this untyped source selector the field projection fails because the selected operand is a `u64`. The pool needs the complete raw global `CellInput` even when the first Cell has no Type or data. | Provide a schema-free typed input metadata view or refine the warning by receiver type. Compare raw bytes to the CKB Molecule encoding for arbitrary input and group indices. |
-| Fixed Cell readers | The constant-product history replay and LP portfolio use fixed field offsets. The live split builder reads `PoolState` fields using compiler-emitted layout metadata and re-encodes the state with the admitted pool configuration. The [native Cell-data codec](../../../src/fixed_cell_builder.rs) validates schema widths and offers named-field encoding. | Expose a checked named-field reader from the same layout contract in native and generated clients. Round-trip actual pool and share states and reject wrong schema identity, lengths and noncanonical scalars. |
+| Fixed Cell codecs | Pool discovery decoded `PoolState` using a local reader over compiler-emitted layout metadata. A Node.js `Buffer` passed to the generated encoder remained aliased after `slice()`. | Added shared native and generated named-field readers and moved pool discovery to the native reader. Both check the exact size and canonical Boolean values. The generated encoder now copies each field's bytes before reading the next field. Archived pool history and LP portfolio readers still use their fixed offsets. [Native codec](../../../src/fixed_cell_builder.rs) · [Node.js Buffer behavior](https://nodejs.org/api/buffer.html#buffers-and-typedarrays) |
 | Builder composition | The native settlement uses one authored asset Type and two standard wallet Lock groups. The [ProtocolBundle materializer](../../../crates/cellscript-ckb-adapter/src/protocol_bundle.rs) requires at least two compiled artifacts. The fixture uses the ordinary signed transaction preflight for the three groups. | Evaluate a common live-resolution and receipt interface for transactions with one authored artifact and admitted external groups. Preserve the group's exact compiled artifact and CellDep bindings. |
 | Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. A production probe using `hash_pair` in this linked package returned checker `V2420` for a compression-helper write without private stack provenance. | Document the byte domains together. Isolate the pair-helper checker case and add independent compiler/checker parity coverage if the rejection persists in a minimal fixture. |
 
@@ -245,3 +245,22 @@ bytes. The run's
 
 Each observation comes from a source or execution probe. It is independent of
 the unresolved protocol items above.
+
+The concentrated-pool SDK workflow used the same `verify` entry and
+production options in both modes. The frozen build left `Cell.lock` unchanged.
+The locked offline build added the build identity and preserved the existing
+dependency pins and exact output bytes. The SDK reported `lockfile_verified`
+for artifact `0922bb818ec21edae953996266b6d1f6fb33740119509bc72b491197852479f9`
+and metadata `8b79d405968e90584aeef55cc0566a1b7a60ba4a9ff0d61a302aa340c6626616`.
+TypeScript 5.4.5 built the SDK offline. Ten generated tests passed and the
+bounded-output test was skipped because the selected entry has no such plan.
+The SDK also round-tripped both 472-byte, 27-field concentrated pool states
+spent by the recorded idle-donation transactions. The generated encoder
+preserved each original field when the caller later changed a Node.js buffer.
+
+The constant-product split fixture passed all 21 cases on the pinned node
+with the shared Rust decoder. All five splits retained their established
+amounts, including the rebuilt exact-output quote. The generated TypeScript
+codec decoded and re-encoded all 12 pool state inputs byte-for-byte.
+The resulting `finance-node-report.json` had SHA-256
+`217adfa436e1ee27c63c8ec7fb4654dda73cec32b95727f4262f254daa0d30af`.

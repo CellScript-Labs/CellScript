@@ -48,6 +48,17 @@ fn fixed_cell_codecs_match_source_order_and_reject_noncanonical_or_unsupported_i
     assert_eq!(encode(&fields).unwrap(), expected);
     let contracts = fixed_cell_contracts(&metadata).unwrap();
     assert_eq!(contracts.keys().collect::<Vec<_>>(), vec!["Packet", "__proto__"]);
+    let packet = &contracts["Packet"];
+    let decoded = packet.decode_fields(&expected).unwrap();
+    for (name, value) in &fields {
+        assert_eq!(decoded[name.as_str()], value.as_slice());
+    }
+    assert_eq!(contracts["__proto__"].decode_fields(&[7]).unwrap()["value"], &[7]);
+    assert!(packet.decode_fields(&expected[..expected.len() - 1]).is_err());
+    assert!(packet.decode_fields(&[expected.as_slice(), &[0]].concat()).is_err());
+    let mut invalid_wire = expected.clone();
+    invalid_wire[0] = 2;
+    assert!(packet.decode_fields(&invalid_wire).is_err());
     for name in fields.keys() {
         let mut short = fields.clone();
         short.get_mut(name).unwrap().pop();
@@ -110,6 +121,17 @@ assert.deepEqual([...sdk.encodeFixedCellData('__proto__', {value:Uint8Array.of(7
 const fields = Object.fromEntries(Object.entries(v.fields).reverse().map(([name, bytes]) => [name, Uint8Array.from(bytes)]));
 const encode = input => sdk.encodeFixedCellData('Packet', input);
 assert.deepEqual([...encode(fields)], v.expected);
+const cell = Buffer.from(v.expected);
+const decoded = sdk.decodeFixedCellData('Packet', cell);
+assert.deepEqual(decoded, fields);
+assert.deepEqual([...encode(decoded)], v.expected);
+cell[0] = 2;
+assert.equal(decoded.flag[0], 1);
+assert.throws(() => sdk.decodeFixedCellData('Packet', cell));
+assert.throws(() => sdk.decodeFixedCellData('Packet', cell.subarray(1)));
+assert.throws(() => sdk.decodeFixedCellData('Packet', Buffer.concat([Buffer.from(v.expected), Buffer.of(0)])));
+assert.throws(() => sdk.decodeFixedCellData('Packet', v.expected));
+assert.deepEqual(sdk.decodeFixedCellData('__proto__', Uint8Array.of(7)), {value: Uint8Array.of(7)});
 for (const name of Object.keys(fields)) {
   assert.throws(() => encode({...fields, [name]: fields[name].subarray(1)}));
   const missing = {...fields}; delete missing[name]; assert.throws(() => encode(missing));
@@ -119,11 +141,16 @@ assert.throws(() => encode({...fields, bytes: [1, 2, 3]}));
 assert.throws(() => encode({...fields, extra: new Uint8Array()}));
 assert.throws(() => encode({...fields, [Symbol('extra')]: 1}));
 assert.throws(() => encode(Object.create(fields)));
-for (const type of ['Plain','Aggregate','Dynamic','toString','Unknown']) assert.throws(() => sdk.encodeFixedCellData(type, fields));
+for (const type of ['Plain','Aggregate','Dynamic','toString','Unknown']) {
+  assert.throws(() => sdk.encodeFixedCellData(type, fields));
+  assert.throws(() => sdk.decodeFixedCellData(type, Uint8Array.from(v.expected)));
+}
 // A later field getter cannot change a field already validated and copied.
-const snapshot = {...fields, flag: Uint8Array.of(1)};
-Object.defineProperty(snapshot, 'asset', {enumerable:true, get() { snapshot.flag[0] = 2; return fields.asset; }});
-assert.deepEqual([...encode(snapshot)], v.expected);
+for (const original of [Uint8Array.of(1), Buffer.of(1)]) {
+  const snapshot = {...fields, flag: original};
+  Object.defineProperty(snapshot, 'asset', {enumerable:true, get() { snapshot.flag[0] = 2; return fields.asset; }});
+  assert.deepEqual([...encode(snapshot)], v.expected);
+}
 "#,
     )
     .unwrap();

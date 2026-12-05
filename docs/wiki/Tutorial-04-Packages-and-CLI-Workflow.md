@@ -445,9 +445,32 @@ cellc gen-builder . --target typescript --target-profile ckb --json
 
 `package verify` checks build identity as well as the dependency graph. A
 freshly cloned example intentionally carries a graph-only `Cell.lock`; run
-`cellc build --locked` first to populate `[package.build]`. A frozen build
+`cellc build --locked` first to populate `[package_build]`. A frozen build
 cannot add that local evidence because `--frozen` suppresses every lockfile
 write.
+
+For SDK generation with build identity verification, build the selected entry
+using the locked dependency graph and pass the resulting metadata and lockfile.
+For example, in `examples/finance/concentrated-pool` after `cellc lock`:
+
+```bash
+cellc build --locked --offline --production --entry-action verify
+cellc gen-builder --metadata build/main.elf.meta.json --lockfile Cell.lock --target typescript
+```
+
+Use the same entry, target and build options when recording the identity for a
+previous frozen build. A metadata-only generation can use the frozen sidecar
+directly and reports `lockfile_verified: false`. The package source digest in
+the dependency graph and the compiler source digest of the selected build
+are separate fields.
+
+For fixed Molecule Cells, the generated SDK exposes `fixedCellContracts` and
+`decodeFixedCellData(type, data)`. Select the type from the artifact's metadata
+after identifying the Cell. The codec returns named field bytes and checks
+the total width and canonical Boolean values. Re-encode Rust field bytes with
+`encode_fixed_cell_data` or TypeScript field bytes with `encodeFixedCellData`.
+The native `FixedCellContract::decode_fields` borrows slices from the input,
+and the generated TypeScript reader returns independent byte arrays.
 
 Legacy flat aliases such as `solve-tx`, `deploy-plan`, and
 `explain-assumptions` remain executable for compatibility, but they are hidden

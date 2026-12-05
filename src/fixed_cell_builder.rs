@@ -1,5 +1,5 @@
-//! Named-field encoding for fixed-width Cell schemas. This encodes bytes;
-//! it neither authorizes a transaction nor proves the supplied metadata's origin.
+//! Named-field codecs for fixed-width Cell schemas. Callers select the layout
+//! from their metadata and establish the Cell's identity separately.
 use crate::{
     error::{CompileError, Result},
     CompileMetadata, TypeMetadata,
@@ -19,6 +19,29 @@ pub struct FixedCellContract {
     pub schema_hash: String,
     pub encoded_bytes: u32,
     pub fields: Vec<FixedCellFieldContract>,
+}
+
+impl FixedCellContract {
+    /// Read the exact fields of this fixed Cell. Use a contract obtained from
+    /// the metadata for the selected artifact. Values borrow the input bytes.
+    pub fn decode_fields<'schema, 'data>(&'schema self, mut data: &'data [u8]) -> Result<BTreeMap<&'schema str, &'data [u8]>> {
+        if data.is_empty() || data.len() != self.encoded_bytes as usize {
+            return Err(invalid("fixed Cell data does not match the declared size"));
+        }
+        let mut fields = BTreeMap::new();
+        for field in &self.fields {
+            let (value, remaining) =
+                data.split_at_checked(field.width as usize).ok_or_else(|| invalid("fixed Cell field exceeds the declared size"))?;
+            if !is_canonical_field(field, value) || fields.insert(field.name.as_str(), value).is_some() {
+                return Err(invalid("fixed Cell field width, name or boolean value is not canonical"));
+            }
+            data = remaining;
+        }
+        if !data.is_empty() {
+            return Err(invalid("fixed Cell data contains bytes outside the declared fields"));
+        }
+        Ok(fields)
+    }
 }
 
 fn width(ty: &str) -> Option<u32> {
@@ -123,12 +146,16 @@ pub fn encode_fixed_cell_data(metadata: &CompileMetadata, ty: &str, fields: &BTr
     let mut bytes = Vec::with_capacity(contract.encoded_bytes as usize);
     for field in &contract.fields {
         let value = fields.get(&field.name).ok_or_else(|| invalid("fixed Cell is missing a declared field"))?;
-        if value.len() != field.width as usize || (field.ty == "bool" && value[0] > 1) {
+        if !is_canonical_field(field, value) {
             return Err(invalid("fixed Cell field width or boolean value is not canonical"));
         }
         bytes.extend_from_slice(value);
     }
     Ok(bytes)
+}
+
+fn is_canonical_field(field: &FixedCellFieldContract, value: &[u8]) -> bool {
+    !value.is_empty() && value.len() == field.width as usize && (field.ty != "bool" || matches!(value, [0] | [1]))
 }
 
 fn invalid(message: &str) -> CompileError {

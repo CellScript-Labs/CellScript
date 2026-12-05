@@ -633,8 +633,8 @@ fn bundled_scenario_basics_executes_positive_and_exact_negative_cases_on_both_ba
         Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(&root).args(["package", "verify", "--json"]).output().unwrap();
     assert!(!graph_only_verify.status.success());
     assert!(
-        String::from_utf8_lossy(&graph_only_verify.stdout).contains("Cell.lock has no [package.build]")
-            || String::from_utf8_lossy(&graph_only_verify.stderr).contains("Cell.lock has no [package.build]")
+        String::from_utf8_lossy(&graph_only_verify.stdout).contains("Cell.lock has no [package_build]")
+            || String::from_utf8_lossy(&graph_only_verify.stderr).contains("Cell.lock has no [package_build]")
     );
 
     let output = Command::new(env!("CARGO_BIN_EXE_cellc"))
