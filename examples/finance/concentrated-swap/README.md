@@ -89,6 +89,28 @@ assemble this form. Confirmed-history replay reads the first order from
 the receipt and the second from the trailer header, then reconstructs both
 transitions against the existing boundaries.
 
+## Donations in the ordered transcript
+
+Use receipt modes 8 through 11 when the same wallet donates before the
+first order, between the orders, or after the second. Subtract eight to
+obtain the first order's mode. Append six little-endian `u64` values to
+the 88-byte header before writing the step tapes.
+
+| Header offset | Donation amounts |
+| --- | --- |
+| 88, 96 | A and B before the first order |
+| 104, 112 | A and B between the orders |
+| 120, 128 | A and B after the second order |
+
+A zero pair skips that stage. Use modes 4 through 7 when all six
+amounts are zero. Each nonzero donation spends the wallet balance at that
+stage, adds the amount to the corresponding position fee inventory and
+increments the pool's Q64 fee growth using the active liquidity at that
+point. Crossing proofs incorporate the resulting growth when they update
+each tick. The full transaction still consumes one pool and two reserve
+predecessors and writes one final successor of each. The Rust builder and
+history reader use the same three-stage donation schedule as the receipt.
+
 ## Verification
 
 ```sh

@@ -274,7 +274,7 @@ fn collect(
     Ok(json!({"owner":prefixed(&position.opening.owner), "position_out_point":prefixed(collected[3].as_slice()), "fees":paid}))
 }
 
-fn position_transaction(
+pub(super) fn position_transaction(
     node: &mut Backend,
     programs: &Programs,
     wallet: &Wallet,

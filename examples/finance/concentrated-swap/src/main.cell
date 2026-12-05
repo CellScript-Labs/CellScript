@@ -32,6 +32,8 @@ private const STEP_BYTES: u64 = 1066;
 
 private const PAIR_HEADER_BYTES: u64 = 88;
 
+private const DONATING_PAIR_HEADER_BYTES: u64 = 136;
+
 public resource SwapReceipt has store {
     pool: Hash,
     owner: Hash,
@@ -45,6 +47,13 @@ private struct ReceiptOrigin has fixed, serializable {
     pool: Hash,
     previous_tx: Hash,
     previous_index: u32,
+}
+
+private struct DonationAccount has fixed {
+    accepted: bool,
+    wallet: u128,
+    fees: u128,
+    growth: u128,
 }
 
 public action verify(witness input_index: u64, witness output_index: u64) {
@@ -87,7 +96,7 @@ private fn valid_swap(input_index: u64, output_index: u64) -> bool {
         return false;
     }
     let receipt = ckb::output::<SwapReceipt>(receipt_index).data;
-    if ((receipt.mode > 7) || ((receipt.mode >= 4) && (input_index > 27))) {
+    if ((receipt.mode > 11) || ((receipt.mode >= 4) && (input_index > 27))) {
         return false;
     }
     ckb::require_cell_type_hash(receipt_view, ckb::current_script_hash());
@@ -149,9 +158,25 @@ private fn valid_order(price: u128, price_limit: u128, specified: u128, limit: u
     };
 }
 
+private fn donate(active: u128, root: Hash, amount: u128, wallet: u128, fees: u128, growth: u128) -> DonationAccount {
+    if (amount == 0) {
+        return new DonationAccount { accepted: true, wallet: wallet, fees: fees, growth: growth };
+    }
+    if ((active == 0) || (active > MAX_AMOUNT) || (root == Hash::zero()) || (amount > MAX_AMOUNT) || (amount > wallet)) {
+        return new DonationAccount { accepted: false, wallet: wallet, fees: fees, growth: growth };
+    }
+    return new DonationAccount {
+        accepted: true,
+        wallet: wallet - amount,
+        fees: fees + amount,
+        growth: growth + (amount * Q64) / active,
+    };
+}
+
 private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> bool {
     let receipt = ckb::output::<SwapReceipt>(receipt_index).data;
     let paired = receipt.mode >= 4;
+    let donating = receipt.mode >= 8;
     let mut a_to_b = (receipt.mode % 2) == 0;
     let mut exact_input = receipt.mode % 4 < 2;
     let mut remaining = receipt.specified as u128;
@@ -175,9 +200,11 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
     };
     let proof_index = cell_witnesses + output_index;
     let source_view = source::input(proof_index);
-    let tape = witness::bounded_output_type(source_view, 17144);
+    let tape = witness::bounded_output_type(source_view, 17192);
     let raw = witness::bounded_raw(source_view, 65536);
-    let header_bytes = if paired {
+    let header_bytes = if donating {
+        DONATING_PAIR_HEADER_BYTES
+    } else if paired {
         PAIR_HEADER_BYTES
     } else {
         0
@@ -231,6 +258,33 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
     let mut net = 0 as u128;
     let mut payout = 0 as u128;
     let mut stopped = false;
+    if (donating) {
+        let donation = beginning + PAIR_HEADER_BYTES;
+        let first_a = witness::u64_le(source_view, donation);
+        let first_b = witness::u64_le(source_view, donation + 8);
+        if and {
+            first_a == 0,
+            first_b == 0,
+            witness::u64_le(source_view, donation + 16) == 0,
+            witness::u64_le(source_view, donation + 24) == 0,
+            witness::u64_le(source_view, donation + 32) == 0,
+            witness::u64_le(source_view, donation + 40) == 0,
+        }
+        {
+            return false;
+        }
+        let a = donate(liquidity, root, first_a as u128, wallet_a, fees_a, growth_a);
+        let b = donate(liquidity, root, first_b as u128, wallet_b, fees_b, growth_b);
+        if ((!a.accepted) || (!b.accepted) || (principal_a + a.fees + retained_a > MAX_AMOUNT) || (principal_b + b.fees + retained_b > MAX_AMOUNT)) {
+            return false;
+        }
+        wallet_a = a.wallet;
+        wallet_b = b.wallet;
+        fees_a = a.fees;
+        fees_b = b.fees;
+        growth_a = a.growth;
+        growth_b = b.growth;
+    }
     for slot in 0..16 {
         if (slot >= slots) {
             break;
@@ -347,21 +401,8 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
                 return false;
             }
             let final_order = slot + 1 == slots;
-            if (final_order) {
-                if or {
-                    successor.sqrt_price != price,
-                    successor.tick_index != tick,
-                    successor.active_liquidity != liquidity,
-                    successor.tick_root != root,
-                    successor.fee_growth_a != growth_a,
-                    successor.fee_growth_b != growth_b,
-                }
-                {
-                    return false;
-                }
-            }
             if (!paired) {
-                return check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout);
+                return check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b) && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout);
             }
             let fee = gross - net;
             if (a_to_b) {
@@ -383,11 +424,26 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
                 principal_a = principal_a - payout;
                 fees_b = fees_b + fee;
             }
+            if (donating) {
+                let donation = beginning + PAIR_HEADER_BYTES + (if final_order { 32 } else { 16 });
+                let a = donate(liquidity, root, witness::u64_le(source_view, donation) as u128, wallet_a, fees_a, growth_a);
+                let b = donate(liquidity, root, witness::u64_le(source_view, donation + 8) as u128, wallet_b, fees_b, growth_b);
+                if ((!a.accepted) || (!b.accepted)) {
+                    return false;
+                }
+                wallet_a = a.wallet;
+                wallet_b = b.wallet;
+                fees_a = a.fees;
+                fees_b = b.fees;
+                growth_a = a.growth;
+                growth_b = b.growth;
+            }
             if ((principal_a + fees_a + retained_a > MAX_AMOUNT) || (principal_b + fees_b + retained_b > MAX_AMOUNT)) {
                 return false;
             }
             if (final_order) {
                 return and {
+                    check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b),
                     successor.principal_a == principal_a,
                     successor.principal_b == principal_b,
                     successor.position_fees_a == fees_a,
@@ -417,6 +473,18 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
         }
     }
     return false;
+}
+
+private fn check_successor(index: u64, price: u128, tick: u64, liquidity: u128, root: Hash, growth_a: u128, growth_b: u128) -> bool {
+    let successor = ckb::output::<PoolState>(index).data;
+    return and {
+        successor.sqrt_price == price,
+        successor.tick_index == tick,
+        successor.active_liquidity == liquidity,
+        successor.tick_root == root,
+        successor.fee_growth_a == growth_a,
+        successor.fee_growth_b == growth_b,
+    };
 }
 
 private fn same_accounting_scope(input_index: u64, output_index: u64) -> bool {

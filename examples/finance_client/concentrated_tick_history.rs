@@ -345,15 +345,25 @@ fn advance(
     if script.as_ref().is_some_and(|script| script.code_hash() == contracts.receipt_code && script.hash_type().as_slice() == [4]) {
         let output = output?;
         let data = tx.outputs_data().get(companion)?.raw_data();
-        let (paired, request) = read_order(contracts.receipt, &data, pool, script_hash(&output.lock()), key.fee)?;
+        let (mode, request) = read_order(contracts.receipt, &data, pool, script_hash(&output.lock()), key.fee)?;
         if script? != receipt_script(pool, &prior.state, contracts.receipt_code.clone()) {
             return None;
         }
         let witness_index = tx.inputs().len().max(tx.outputs().len()).checked_add(state_output)?;
         let proof = witness_output(tx, witness_index)??;
-        if paired {
+        if mode >= 4 {
             let transcript = PairProof::parse(&proof, key.fee)?;
-            let plan = prepare_swap_pair(pool, prior.balances, prior.index, transcript.opening, [request, transcript.second])?;
+            if (mode >= 8) != (transcript.donations != [[0; 2]; 3]) {
+                return None;
+            }
+            let plan = prepare_swap_pair(
+                pool,
+                prior.balances,
+                prior.index,
+                transcript.opening,
+                [request, transcript.second],
+                transcript.donations,
+            )?;
             let expected = PairProof::parse(&plan.proof, key.fee)?;
             let matches = transcript.first_tick == expected.first_tick
                 && transcript.tapes.into_iter().zip(expected.tapes).all(|(actual, expected)| same_swap_proof(actual, expected));
@@ -414,13 +424,13 @@ fn advance(
     prior.index.apply_range_update(&update)
 }
 
-fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Digest, fee_bps: u64) -> Option<(bool, Request)> {
+fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Digest, fee_bps: u64) -> Option<(u64, Request)> {
     let fields = layout.decode_fields(data).ok()?;
     if field::<32>(&fields, "pool")? != pool || field::<32>(&fields, "owner")? != owner {
         return None;
     }
     let mode = u64::from_le_bytes(field(&fields, "mode")?);
-    if mode > 7 {
+    if mode > 11 {
         return None;
     }
     let request = request_from_order(
@@ -430,7 +440,7 @@ fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Dige
         u128::from_le_bytes(field(&fields, "price_limit")?),
         fee_bps,
     )?;
-    Some((mode >= 4, request))
+    Some((mode, request))
 }
 
 fn witness_output(tx: &TransactionView, index: usize) -> Option<Option<Bytes>> {

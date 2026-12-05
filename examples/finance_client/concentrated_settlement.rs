@@ -13,6 +13,7 @@ pub const STEPS: usize = 8;
 pub const STEP_BYTES: usize = size_of::<u64>() + 2 * OPENING_BYTES + 32;
 const NO_TICK: u64 = MAX_TICK + 1;
 pub const PAIR_HEADER_BYTES: usize = 88;
+const DONATING_PAIR_HEADER_BYTES: usize = PAIR_HEADER_BYTES + 6 * size_of::<u64>();
 
 pub struct SwapExecution {
     pub successor: PoolBalances,
@@ -65,9 +66,10 @@ pub fn receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'stat
     ]
 }
 
-pub fn pair_receipt_fields(pool: Digest, owner: Digest, first: Request) -> [(&'static str, Vec<u8>); 6] {
+pub fn pair_receipt_fields(pool: Digest, owner: Digest, first: Request, donations: [[u64; 2]; 3]) -> [(&'static str, Vec<u8>); 6] {
+    let mode_offset = if donations == [[0; 2]; 3] { 4 } else { 8 };
     let mut fields = receipt_fields(pool, owner, first);
-    fields[2].1 = (order_words(first).0 + 4).to_le_bytes().to_vec();
+    fields[2].1 = (order_words(first).0 + mode_offset).to_le_bytes().to_vec();
     fields
 }
 
@@ -85,26 +87,42 @@ pub struct PairProof<'a> {
     pub first_tick: u64,
     pub second: Request,
     pub opening: [u128; 2],
+    pub donations: [[u64; 2]; 3],
     pub tapes: [&'a [u8]; 2],
 }
 
 impl<'a> PairProof<'a> {
     pub fn parse(proof: &'a [u8], fee_bps: u64) -> Option<Self> {
-        let (header, steps) = proof.split_at_checked(PAIR_HEADER_BYTES)?;
+        let header_size = match proof.len() % STEP_BYTES {
+            PAIR_HEADER_BYTES => PAIR_HEADER_BYTES,
+            DONATING_PAIR_HEADER_BYTES => DONATING_PAIR_HEADER_BYTES,
+            _ => return None,
+        };
+        let (header, steps) = proof.split_at_checked(header_size)?;
         let word = |offset| Some(u64::from_le_bytes(header.get(offset..offset + size_of::<u64>())?.try_into().ok()?));
         let wide = |offset| Some(u128::from_le_bytes(header.get(offset..offset + size_of::<u128>())?.try_into().ok()?));
         let first_steps = usize::try_from(word(0)?).ok()?;
-        if !(1..=STEPS).contains(&first_steps) || !steps.len().is_multiple_of(STEP_BYTES) {
+        if !(1..=STEPS).contains(&first_steps) {
             return None;
         }
         let (first, second) = steps.split_at_checked(first_steps * STEP_BYTES)?;
         if second.is_empty() || second.len() > STEPS * STEP_BYTES {
             return None;
         }
+        let mut donations = [[0; 2]; 3];
+        if header_size == DONATING_PAIR_HEADER_BYTES {
+            for (index, amount) in donations.iter_mut().flatten().enumerate() {
+                *amount = word(PAIR_HEADER_BYTES + index * size_of::<u64>())?;
+            }
+            if donations == [[0; 2]; 3] {
+                return None;
+            }
+        }
         Some(Self {
             first_tick: word(8)?,
             second: request_from_order(word(16)?, word(24)?, word(32)?, wide(40)?, fee_bps)?,
             opening: [wide(56)?, wide(72)?],
+            donations,
             tapes: [first, second],
         })
     }
@@ -118,27 +136,33 @@ pub struct PairExecution {
     pub index: TickIndex,
 }
 
+/// Donations apply before the first swap, between the swaps and after the second swap.
 pub fn prepare_swap_pair(
     pool: Digest,
     initial: PoolBalances,
     index: TickIndex,
     opening: [u128; 2],
     [first_request, second_request]: [Request; 2],
+    donations: [[u64; 2]; 3],
 ) -> Option<PairExecution> {
     if opening.iter().any(|&quantity| quantity > u128::from(MAX_AMOUNT)) || first_request.fee_bps != second_request.fee_bps {
         return None;
     }
+    let (initial, prefunded) = apply_donation(initial, opening, donations[0])?;
     let first = prepare_swap(pool, initial, index, first_request)?;
-    let intermediate = settle_balance(opening, first_request, &first)?;
+    let intermediate = settle_balance(prefunded, first_request, &first)?;
     let first_state = PoolBalances { revision: initial.revision, ..first.successor };
+    let (first_state, intermediate) = apply_donation(first_state, intermediate, donations[1])?;
     let second = prepare_swap(pool, first_state, first.index, second_request)?;
     let closing = settle_balance(intermediate, second_request, &second)?;
+    let (successor, closing) = apply_donation(second.successor, closing, donations[2])?;
     if closing.iter().any(|&quantity| quantity > u128::from(MAX_AMOUNT)) {
         return None;
     }
 
     let (mode, specified, limit) = order_words(second_request);
-    let mut proof = Vec::with_capacity(PAIR_HEADER_BYTES + first.proof.len() + second.proof.len());
+    let header_size = if donations == [[0; 2]; 3] { PAIR_HEADER_BYTES } else { DONATING_PAIR_HEADER_BYTES };
+    let mut proof = Vec::with_capacity(header_size + first.proof.len() + second.proof.len());
     proof.extend((first.proof.len() as u64 / STEP_BYTES as u64).to_le_bytes());
     proof.extend(first_state.tick.to_le_bytes());
     proof.extend(mode.to_le_bytes());
@@ -147,10 +171,13 @@ pub fn prepare_swap_pair(
     proof.extend(second_request.price_limit.to_le_bytes());
     proof.extend(opening[0].to_le_bytes());
     proof.extend(opening[1].to_le_bytes());
+    if header_size == DONATING_PAIR_HEADER_BYTES {
+        proof.extend(donations.into_iter().flatten().flat_map(u64::to_le_bytes));
+    }
     proof.extend(first.proof);
     proof.extend(second.proof);
     Some(PairExecution {
-        successor: second.successor,
+        successor,
         closing,
         amounts: [[first.input, first.output], [second.input, second.output]],
         proof,
@@ -158,17 +185,35 @@ pub fn prepare_swap_pair(
     })
 }
 
+fn apply_donation(mut state: PoolBalances, mut wallet: [u128; 2], amounts: [u64; 2]) -> Option<(PoolBalances, [u128; 2])> {
+    if amounts == [0; 2] {
+        return Some((state, wallet));
+    }
+    if !(1..=MAX_AMOUNT).contains(&state.liquidity) || state.root == [0; 32] || amounts.iter().any(|&amount| amount > MAX_AMOUNT) {
+        return None;
+    }
+    for (asset, amount) in amounts.map(u128::from).into_iter().enumerate() {
+        wallet[asset] = wallet[asset].checked_sub(amount)?;
+        state.position_fees[asset] = state.position_fees[asset].checked_add(amount)?;
+        state.growth[asset] = state.growth[asset].checked_add(amount.checked_mul(Q64)? / u128::from(state.liquidity))?;
+    }
+    reserves_fit(state).then_some((state, wallet))
+}
+
 fn settle_balance(mut opening: [u128; 2], request: Request, quote: &SwapExecution) -> Option<[u128; 2]> {
     let spent = usize::from(request.direction == Direction::BToA);
     opening[spent] = opening[spent].checked_sub(u128::from(quote.input))?;
     opening[1 - spent] = opening[1 - spent].checked_add(u128::from(quote.output))?;
-    for (asset, &principal) in quote.successor.principal.iter().enumerate() {
-        let reserve = principal.checked_add(quote.successor.position_fees[asset])?.checked_add(quote.successor.surplus[asset])?;
-        if reserve > u128::from(MAX_AMOUNT) {
-            return None;
-        }
-    }
-    Some(opening)
+    reserves_fit(quote.successor).then_some(opening)
+}
+
+fn reserves_fit(state: PoolBalances) -> bool {
+    state.principal.into_iter().enumerate().all(|(asset, principal)| {
+        principal
+            .checked_add(state.position_fees[asset])
+            .and_then(|reserve| reserve.checked_add(state.surplus[asset]))
+            .is_some_and(|reserve| reserve <= u128::from(MAX_AMOUNT))
+    })
 }
 
 pub struct SwapWitness<'a> {

@@ -36,7 +36,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) supplies those proofs and both openings for fee settlement. The deployed pool verifies paired changes from the spent root through an intermediate root to its successor. A live swap authenticates the nearest boundary, its changed leaf and the root used for the next step. The [tick history reader](../../../examples/finance_client/concentrated_tick_history.rs) reconstructs the complete nonempty index from confirmed funding and swap transactions. |
 | [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, origin identity and range. Signed VM transactions settle fees for identical, overlapping and disjoint positions. The pinned node accepts two separate owners at the same range, funding changes, full withdrawal, reopening, transfer and funded closure after the new owner collects the position's fees. Three positions also collect their own post-crossing fees in signed CKB-VM transactions. |
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Both node swaps build their proofs from the confirmed tick history. General route materialization remains open. |
-| [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Mixed liquidity and donation operations and multi-owner net settlement remain open. |
+| [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Atomic liquidity changes within the transcript and multi-owner net settlement remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [client claim ledger](../../../examples/finance_client/claim_accounting.rs) models deposit, holder transfer, claim-funded principal and redemption for distinct custody, chain and asset scopes. An independent journal covers two assets and two holders. The live custody, claim Type and settlement integration remain open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#native-ckb-and-token-settlement) executes four wallet-funded native/token swaps, rejects an underfunded output and verifies storage top-up and recovery by the same owner. Native pool custody, claim execution and stateful liquidity integration remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | Independent extension execution with a result bound to the specific operation, its position in the plan and its permissions. |
@@ -501,7 +501,7 @@ most eight authenticated tick steps. The receipt checks wallet funds and
 pool reserve limits after each order. Both real reserves and the pool state
 advance together in one transaction. The pool revision advances once.
 
-The signed VM case starts with zero asset A, crosses two boundaries in
+The original swap-only VM case starts with zero asset A, crosses two boundaries in
 each direction, and uses the first order's credit for the second. An
 independent quote reproduces both orders and the closing balances.
 The receipt rejects a false first-order tick, a claimed unfunded input,
@@ -511,16 +511,45 @@ that credit exists. The successful transaction uses 4,636,812 cycles,
 112,160 bytes and its independent lowering record occupies 2,649,184 bytes.
 A fresh CKB-VM context replays all 12 signed cases in the transcript archive.
 
-The pinned node confirms the first order spending 47 B and receiving 44 A.
+The original pinned-node case confirms the first order spending 47 B and receiving 44 A.
 The second spends 5 A for 4 B. Starting with zero A leaves 39 A after both
 orders. The SDK reconstructs the same final state and complete tick index
 from confirmed blocks. The transaction consumes 3,350,047 cycles and uses
 6,401 transaction bytes and 3,543 witness bytes. The full 38-case report has
 SHA-256 `9ff7e993af42441adacbce734b27d88d12ba75ca9cbaabffd198d33d739e83fe`.
 
-This profile covers two swaps under one wallet Lock. Mixed liquidity,
-donation and claim operations and settlement across different owners
-remain open.
+### Donations before, between and after swaps
+
+The same wallet can fund a donation at each of the three stages. The
+receipt uses the pool's active liquidity at the time of each donation to
+increment the corresponding global Q64 fee growth. The next swap carries
+that growth into its crossing proofs. The pool Type continues to bind the
+single custody predecessor and the final reserve Cells.
+
+The signed VM case donates `(0 A, 700 B)` before the first swap,
+`(23 A, 17 B)` between the swaps and `(13 A, 29 B)` afterwards. The
+wallet starts with zero A. Moving the intervening A donation before the
+first swap fails the wallet balance check. Moving it past the second swap
+keeps the same aggregate wallet balances and fee inventory but changes
+the tick root and fee growth. The receipt rejects the reordered witness
+when paired with the original final state. An independent quote checks
+both trades and all three donations. The signed case takes 4,731,322
+cycles, 9,610 transaction bytes and 6,789 witness bytes. Its receipt ELF
+is 125,872 bytes and its independent lowering record is 2,905,574 bytes.
+All 13 signed archive cases replay in fresh CKB-VM contexts.
+
+The pinned CKB node funds an adjacent range before the transcript so the
+first swap can cross into a second active range. The wallet donates 7 B,
+swaps 49 B for 44 A, donates 3 A in the second range, swaps 7 A for 4 B,
+then donates 1 A and 2 B in the original range. It finishes with 33 A and
+988,493 B. The SDK rebuilds the final tick root and revision from
+confirmed blocks. The committed transaction uses 3,772,645 cycles,
+7,515 transaction bytes and 4,657 witness bytes. The 39-case node report
+has SHA-256 `0a8cd1249de1a5c8429cd8e4c162040623c18966f0850e1c3e0386161fd6ca2d`.
+
+The receipt profile covers two swaps, donations while a range is active,
+and balances under one wallet Lock. Liquidity changes and claims within
+the transcript and settlement across different owners remain open.
 
 ### Concentrated price history
 
@@ -774,7 +803,7 @@ bytes. The run's
 | Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. A production probe using `hash_pair` in this linked package returned checker `V2420` for a compression-helper write without private stack provenance. | Document the byte domains together. Isolate the pair-helper checker case and add independent compiler/checker parity coverage if the rejection persists in a minimal fixture. |
 
 | Tagged Type-policy calls | A fixed-group `policy-witness-v1` probe rejected the linked tick validator with `E2101`. Its helper takes a fixed tick record and the call graph includes wide values. The ordinary single-entry action with the same validator passes production verification and VM tests. | Extend bounded policy call admission to checked fixed aggregate and wide arguments. Prove the same call ABI and byte bindings in both independent verification modes. |
-| Witness bound constants | `witness::bounded_output_type` rejects a named `u64` constant as its byte limit. A literal limit of 17,144 bytes and checked order counts admit the two-order receipt. | Accept resolved integer constants for bounded witness limits. Apply the same size and type checks and bind the evaluated limit in the independent artifact evidence. |
+| Witness bound constants | `witness::bounded_output_type` rejects a named `u64` constant as its byte limit. The receipt uses a literal 17,192-byte limit for two tapes of at most eight records and a 136-byte donation header. | Accept resolved integer constants for bounded witness limits. Apply the same size and type checks and bind the evaluated limit in the independent artifact evidence. |
 | Bundled package graph | The development gate returned `UPG3001` because the bundled package's lockfile still carried an older root-source fingerprint. | Refreshed the fixture through `cellc lock`. The offline schema-v2 update plan reports `ready`, retains canonical reverse-dependent build units and leaves the checked-in lockfile byte-for-byte intact. |
 | Variable proof payloads | A direct witness enum carrying a 14-hash proof passes production verification with a 449-byte fixed slot, including its empty variant. A `BoundedList` probe could not use length or indexing outside its lifecycle use, and a nested record rejected an array of hashes as a fixed field. | Exercise bounded variable-count fixed records through a general read-only witness interface. Specify canonical short/empty encoding, field and index bounds, and generated codec parity. |
 | Fixed record calls | A flat private swap-order record reached executable admission with each field marked unavailable after call inlining. Reading the admitted typed receipt and deriving the same scalar values inside the consuming helper compiles and passes independent verification. | Preserve checked field provenance when a fixed record is inlined into a loop caller. Cover wide and Boolean fields together with optimized and unoptimized artifact parity. |

@@ -78,13 +78,21 @@ pub(super) fn run(
     }
     let actual = [value(node, &points[4])? + value(node, &points[11])?, value(node, &points[5])? + value(node, &points[10])?];
     ensure!(actual == closing, "committed batch differs from the independent closing balances");
+    let adjacent = swap_transcript::fund_adjacent_range(
+        node,
+        programs,
+        second,
+        wallet,
+        [&points[6], &points[7], &points[8], &points[11], &points[5], &points[12]].map(Clone::clone),
+        second_live.position.boundaries[1],
+    )?;
     let same_pool = swap_transcript::run(
         node,
         programs,
         second,
         wallet,
-        [&points[6], &points[7], &points[8]].map(Clone::clone),
-        [points[12].clone(), points[5].clone()],
+        [&adjacent[0], &adjacent[1], &adjacent[2]].map(Clone::clone),
+        [adjacent[6].clone(), adjacent[5].clone()],
         second_live.position.boundaries,
     )?;
     Ok(json!({"pools":[prefixed(&script_hash(&first.identity)),prefixed(&script_hash(&second.identity))],
