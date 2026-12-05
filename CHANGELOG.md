@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Executable-surface analysis recognizes the zero-filled high limb when
+`u8`, `u16`, `u32` or `u64` values are extended to `u128`. Packed fixed records
+can use the extended field in hashing and comparisons.
+
 Bounded witness constructors accept `u64` module constants and imported
 constant aliases as byte limits. The resolved limit follows the existing
 literal path through lowering and artifact checking.

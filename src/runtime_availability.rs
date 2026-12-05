@@ -1168,6 +1168,19 @@ pub(super) fn metadata_prelude_availability(
                         availability.scalar_vars.insert(dest.id);
                         availability.fixed_value_vars.insert(dest.id);
                     }
+                    if dest.ty == ir::IrType::U128
+                        && (matches!(src, ir::IrOperand::Var(var) if matches!(var.ty, ir::IrType::U8 | ir::IrType::U16 | ir::IrType::U32 | ir::IrType::U64))
+                            || matches!(
+                                src,
+                                ir::IrOperand::Const(
+                                    ir::IrConst::U8(_) | ir::IrConst::U16(_) | ir::IrConst::U32(_) | ir::IrConst::U64(_)
+                                )
+                            ))
+                    {
+                        // The wide move writes the source to the low limb
+                        // and zeroes the high limb of its own stack slot.
+                        availability.fixed_value_vars.insert(dest.id);
+                    }
                     if let Some(width) = metadata_ir_type_fixed_width(&dest.ty, type_layouts)
                         && metadata_fixed_value_available_with_layout_width(src, &availability, width, type_layouts)
                     {

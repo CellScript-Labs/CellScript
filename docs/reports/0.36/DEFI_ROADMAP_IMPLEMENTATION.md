@@ -576,14 +576,20 @@ transaction admission for these two sequences remains open.
 
 An on-chain prototype that inlines both funding checks emitted a
 4,503,252-byte lowering record, above the independent checker's 4 MiB
-limit. Sharing the funding check across a bounded loop returned `E2105`
-for reads of `RangeLiquidityChange` after inlining, including its tick
-coordinates, wide liquidity fields and direction flag. A small fixed
-record passed through a bounded loop compiles, so the failure is specific
-to the larger composition tested here. The compact position authorization prototype
-reached 108,104 ELF bytes against the family's 106,496-byte ceiling. The
-current implementation keeps the existing bounds and uses the quote as
-an independent reference for the executable transcript work.
+limit. Sharing the funding check across a bounded loop exposed `E2105`
+in a fixed record constructed with a widening cast. The backend wrote
+both limbs of the `u128`, while executable-surface analysis saw only the
+source's eight-byte width. The analysis now records the destination as
+fully initialized for unsigned word extensions. A packed-record hash
+regression checks independent artifact validation and CKB-VM execution
+with and without optimization. It accepts a zero high limb for runtime
+values from zero through `u64::MAX` and rejects a forged nonzero limb.
+
+The resulting loop prototype passed executable-surface analysis and
+emitted a 4,918,820-byte lowering record, still above the independent
+limit. The compact position authorization prototype emitted a 107,264-byte
+ELF against the family's 106,496-byte ceiling. The SDK quote remains the
+reference for testing both sequences once they fit the executable budgets.
 
 ### Concentrated price history
 
