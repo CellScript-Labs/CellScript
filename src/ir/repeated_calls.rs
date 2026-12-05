@@ -96,7 +96,7 @@ impl IrGenerator<'_> {
                     let (array, first) = constant_array_index(expression)?;
                     let Expr::Index(next) = second.call.args.get(parameter)? else { return None };
                     let (next_array, next_index) = constant_array_index(next)?;
-                    let stride = next_index.checked_sub(first).filter(|step| *step > 0)?;
+                    let stride = next_index.checked_sub(first)?;
                     let var = vars.get(array)?;
                     let IrType::Array(_, length) = var.ty else { return None };
                     if !self.witness_wide_array_ids.contains(&var.id) || first >= length || next_array != array {
@@ -163,9 +163,9 @@ impl IrGenerator<'_> {
         vars: &mut HashMap<String, IrVar>,
     ) -> Option<BlockId> {
         let accumulated = self.materialize_owned_operand(chain.destination, chain.initial, self.block_mut(blocks, current));
-        // An indexed run already has a cursor. Advance it after each
+        // A changing indexed run already has a cursor. Advance it after each
         // successful invocation and use its exclusive end to stop the loop.
-        let (cursor_name, start, step, increment, comparison, end) = match &chain.indexed {
+        let (cursor_name, start, step, increment, comparison, end) = match chain.indexed.as_ref().filter(|index| index.stride > 0) {
             Some(indexed) => {
                 // Use the last accessed index plus one so the same bound
                 // also proves every load is inside the witness array.
@@ -174,7 +174,31 @@ impl IrGenerator<'_> {
             }
             None => ("remaining_calls", chain.count, BinaryOp::Sub, 1, BinaryOp::Ne, 0),
         };
+        let mut body_vars = vars.clone();
+        let mut call = chain.call.clone();
+        call.args[chain.carried] = Expr::Identifier(chain.destination.to_owned());
         let cursor = self.new_var(cursor_name, IrType::U64);
+        let mut current = current;
+        if let Some(indexed) = chain.indexed {
+            let key = "\0argument_index".to_owned();
+            let argument = if indexed.stride == 0 {
+                // This operand is an in-bounds constant projection of an
+                // immutable witness array already decoded at entry.
+                let lowered = self.lower_index_expr(indexed.expression, current, blocks, vars);
+                current = lowered.current?;
+                let IrOperand::Var(value) = lowered.operand else {
+                    unreachable!("witness array index must lower to a local");
+                };
+                body_vars.insert(key.clone(), value);
+                Expr::Identifier(key)
+            } else {
+                body_vars.insert(key.clone(), cursor.clone());
+                let mut expression = indexed.expression.clone();
+                expression.index = Box::new(Expr::Identifier(key));
+                Expr::Index(expression)
+            };
+            call.args[indexed.parameter] = argument;
+        }
         let repeat = self.push_block(blocks);
         let entry = self.block_mut(blocks, current);
         entry.instructions.push(IrInstruction::LoadConst { dest: cursor.clone(), value: IrConst::U64(start as u64) });
@@ -183,17 +207,7 @@ impl IrGenerator<'_> {
         self.mutable_local_ids.insert(accumulated.id);
         // This temporary is visible only in the generated loop. Its storage
         // has the source name of the final immutable result.
-        let mut body_vars = vars.clone();
         body_vars.insert(chain.destination.to_owned(), accumulated.clone());
-        let mut call = chain.call.clone();
-        call.args[chain.carried] = Expr::Identifier(chain.destination.to_owned());
-        if let Some(indexed) = chain.indexed {
-            let key = "\0argument_index".to_owned();
-            body_vars.insert(key.clone(), cursor.clone());
-            let mut expression = indexed.expression.clone();
-            expression.index = Box::new(Expr::Identifier(key));
-            call.args[indexed.parameter] = Expr::Index(expression);
-        }
         let first_result = self.var_counter;
         let lowered = self.lower_expr(&Expr::Call(call), repeat, blocks, &mut body_vars);
         self.mutable_local_ids.remove(&accumulated.id);

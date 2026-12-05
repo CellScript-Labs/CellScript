@@ -1641,6 +1641,7 @@ fn repeated_wide_helpers_share_regular_witness_array_reads() {
         ("contiguous_wide_masks_to_array_end", [2, 3, 4, 5, 6, 7], 8, true),
         ("strided_wide_masks", [1, 3, 5, 7, 9, 11], 16, true),
         ("strided_wide_masks_to_array_end", [0, 3, 6, 9, 12, 15], 16, true),
+        ("same_wide_mask", [7; 6], 8, false),
         ("reordered_wide_masks_with_regular_run", [1, 3, 2, 4, 6, 5], 8, true),
         ("reordered_wide_masks", [1, 3, 2, 6, 4, 5], 8, false),
     ] {
@@ -1708,6 +1709,16 @@ fn repeated_wide_helpers_share_regular_witness_array_reads() {
             shares_loop,
             "{name} in-range machine projection"
         );
+        if order.iter().all(|index| *index == order[0]) {
+            let entry = record.typed_semantics.entries.iter().find(|entry| entry.name == "verify").unwrap();
+            assert!(entry.locals.iter().any(|local| local.name == "remaining_calls"));
+            let projection_blocks = entry
+                .blocks
+                .iter()
+                .flat_map(|block| block.operations.iter().filter(|op| op.opcode == "index").map(|_| block.id))
+                .collect::<Vec<_>>();
+            assert_eq!(projection_blocks, [entry.entry_block], "{name} projects the witness operand once before the loop");
+        }
         let frame_bytes = record.entries.iter().map(|entry| entry.frame_size_bytes).max().unwrap();
         println!("{name} {frame_bytes} frame bytes, {} lowering bytes", serde_json::to_vec(record).unwrap().len());
     }
