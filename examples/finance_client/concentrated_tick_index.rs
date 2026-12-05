@@ -1,7 +1,7 @@
 //! Reconstruct the sparse index committed by an observed pool state.
 
 use super::{
-    concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_TICK},
+    concentrated_positions::{growth_after_crossing, FundingChange, TickRange, MAX_AMOUNT, MAX_TICK},
     concentrated_swaps,
 };
 use cellscript::ckb_blake2b256;
@@ -69,6 +69,14 @@ pub struct Opening {
 }
 
 impl Opening {
+    pub fn packed_bytes(&self) -> [u8; OPENING_BYTES] {
+        let mut bytes = [0; OPENING_BYTES];
+        let (leaf, path) = bytes.split_at_mut(TICK_BYTES);
+        leaf.copy_from_slice(&self.tick.packed_bytes());
+        self.encode_siblings(path);
+        bytes
+    }
+
     fn encode_siblings(&self, path: &mut [u8]) {
         for (destination, sibling) in path.chunks_exact_mut(32).zip(self.siblings) {
             destination.copy_from_slice(&sibling);
@@ -206,6 +214,28 @@ impl TickIndex {
         Ok(BoundaryProof { pivot: self.opening(pivot), next: next.map(|(&index, _)| self.opening(index)) })
     }
 
+    pub fn swap_boundary(&self, pivot: u64, increasing: bool) -> Result<BoundaryProof, IndexError> {
+        let mut proof = self.boundary(pivot, increasing)?;
+        if !increasing && proof.pivot.tick.gross != 0 {
+            proof.next = Some(self.opening(pivot));
+        }
+        Ok(proof)
+    }
+
+    pub fn cross(&self, opening: &Opening, growth: [u128; 2]) -> Option<(Tick, Self)> {
+        if opening.tick.gross == 0 || *opening != self.opening(opening.index) {
+            return None;
+        }
+        let tick = Tick { growth_outside: growth_after_crossing(growth, opening.tick.growth_outside)?, ..opening.tick };
+        let root = opening.changed_subtree(self.pool, tick, LEVELS);
+        let leaves = self.leaves.iter().map(|(&key, &old)| (key, if key == opening.index { tick } else { old }));
+        Some((tick, Self::reconstruct(self.pool, root, leaves).ok()?))
+    }
+
+    pub fn root_hash(&self) -> Digest {
+        self.root
+    }
+
     /// Preview both leaf updates against the reconstructed predecessor.
     /// The upper proof opens the intermediate tree after the lower change.
     pub fn range_liquidity_update(&self, change: RangeLiquidityChange) -> Option<RangeLiquidityUpdate> {
@@ -245,10 +275,7 @@ impl TickIndex {
     pub fn position_fee_proof(&self, range: TickRange) -> [u8; 2 * OPENING_BYTES] {
         let mut proof = [0; 2 * OPENING_BYTES];
         for (index, encoded) in range.bounds().into_iter().zip(proof.chunks_exact_mut(OPENING_BYTES)) {
-            let opening = self.opening(index);
-            let (leaf, path) = encoded.split_at_mut(TICK_BYTES);
-            leaf.copy_from_slice(&opening.tick.packed_bytes());
-            opening.encode_siblings(path);
+            encoded.copy_from_slice(&self.opening(index).packed_bytes());
         }
         proof
     }

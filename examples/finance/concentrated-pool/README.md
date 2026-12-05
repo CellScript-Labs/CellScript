@@ -1,6 +1,7 @@
 # Concentrated pool identity and reserve custody
 
-This package implements permissionless creation, funding for multiple positions, liquidity changes, reserve donations and position fee settlement for
+This package implements permissionless creation, funding for multiple positions,
+liquidity changes, reserve donations, fee settlement and wallet-funded swaps for
 the fixed-fee profile in [FIN-11](https://github.com/CellScript-Labs/CellScript/issues/61).
 Every pool shares one exact Type Script ELF. The transaction that creates the
 pool supplies its initial identity. Each continuing transaction spends that
@@ -16,7 +17,7 @@ tick spacing and extension permissions. The assets are distinct and sorted
 lexicographically by their raw Script hash bytes. Each asset uses the exact
 configured finance asset verifier with CKB `Data2` identity. The deployment
 digest is CKB BLAKE2b-256 of the asset, reserve Lock, state Lock and first-position
-Type ELF data hashes in that order.
+Type and swap receipt Type ELF data hashes in that order.
 
 Version 2 admits fixed fees from 0 to 1,000 basis points, tick spacing from 1
 to 4,096 and zero extension identity and permissions. Each genesis fixes the
@@ -91,9 +92,14 @@ rounding and the fee account against the same pool and witness. Withdrawals
 pay the owner using the same A and B output coordinates as fee collection.
 Fee inventory stays constant during a funding change.
 
+The [swap receipt](../concentrated-swap/README.md) verifies the wallet trade
+and the tick traversal against the same pool predecessor and successor. The
+pool continues to check both reserves and the exact custody transition.
+
 ## Reproduce
 
-Compile the asset Type, reserve Lock, concentrated state Lock and position Type. Pin their
+Compile the asset Type, reserve Lock, concentrated state Lock, position Type and
+swap receipt Type. Pin their
 actual data hashes and the selected network domain in
 [`concentrated-deployment`](../concentrated-deployment/src/lib.cell) before
 locking and freezing the pool. The tracked zero bindings fail admission.

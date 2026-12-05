@@ -391,3 +391,89 @@ increasing: bool) -> bool {
     }
     return true;
 }
+// A decreasing swap can cross the tick at its stored interval index.
+// The pivot opening rules out silently skipping that tick.
+public fn check_witness_swap_boundary(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, witness_index: u64,
+pivot_path: u64, candidate: u64, at_candidate: Tick, candidate_path: u64, increasing: bool) -> bool {
+    if or {
+        candidate > TICK_MAX,
+        increasing && (candidate <= pivot),
+        (!increasing) && (candidate > pivot),
+        (!increasing) && (candidate < pivot) && (at_pivot.gross != 0),
+        at_candidate.gross == 0,
+        !check_witness_tick_opening(pool, pivot, at_pivot, witness_index, pivot_path, committed_root),
+        !check_witness_tick_opening(pool, candidate, at_candidate, witness_index, candidate_path, committed_root),
+    }
+    {
+        return false;
+    }
+    let mut lower = if increasing {
+        pivot
+    } else {
+        candidate
+    };
+    let mut upper = if increasing {
+        candidate
+    } else {
+        pivot
+    };
+    let left_path = if increasing {
+        pivot_path
+    } else {
+        candidate_path
+    };
+    let right_path = if increasing {
+        candidate_path
+    } else {
+        pivot_path
+    };
+    for level in 0..PATH_LEVELS {
+        let parent_left = lower / 2;
+        let parent_right = upper / 2;
+        if (parent_left != parent_right) {
+            let view = source::input(witness_index);
+            if ((lower % 2 == 0) && (Hash::from_bytes(witness::bytes32(view, left_path + level * 32)) != Hash::zero())) {
+                return false;
+            }
+            if ((upper % 2 == 1) && (Hash::from_bytes(witness::bytes32(view, right_path + level * 32)) != Hash::zero())) {
+                return false;
+            }
+        }
+        lower = parent_left;
+        upper = parent_right;
+    }
+    return true;
+}
+
+public fn check_witness_swap_exhaustion(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick,
+witness_index: u64, pivot_path: u64, increasing: bool) -> bool {
+    if (((!increasing) && (at_pivot.gross != 0)) || (!check_witness_tick_opening(pool, pivot, at_pivot,
+    witness_index, pivot_path, committed_root))) {
+        return false;
+    }
+    let mut key = pivot;
+    for level in 0..PATH_LEVELS {
+        let on_right = (key % 2) == 1;
+        if ((on_right != increasing) && (Hash::from_bytes(witness::bytes32(source::input(witness_index),
+        pivot_path + level * 32)) != Hash::zero())) {
+            return false;
+        }
+        key = key / 2;
+    }
+    return true;
+}
+
+public fn check_witness_swap_crossing(pool: Hash, index: u64, tick: Tick, witness_index: u64, path: u64,
+growth_a: u128, growth_b: u128, next_root: Hash) -> bool {
+    if ((tick.growth_outside_a > growth_a) || (tick.growth_outside_b > growth_b)) {
+        return false;
+    }
+    let after = new Tick {
+        gross: tick.gross,
+        net: tick.net,
+        negative: tick.negative,
+        growth_outside_a: growth_a - tick.growth_outside_a,
+        growth_outside_b: growth_b - tick.growth_outside_b,
+    };
+    return check_witness_tick_opening(pool, index, after, witness_index, path, next_root);
+}

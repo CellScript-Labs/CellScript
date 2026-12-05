@@ -476,6 +476,16 @@ fn sdk_requires_complete_canonical_leaves_for_the_observed_root() {
         .flat_map(|boundary| index.at(boundary).bytes().into_iter().chain(index.proof(boundary).into_iter().flatten()))
         .collect::<Vec<_>>();
     assert_eq!(reconstructed.position_fee_proof(range).as_slice(), expected_fee_proof);
+    let descending = reconstructed.swap_boundary(64, false).unwrap();
+    let current = descending.next.as_ref().unwrap();
+    assert_eq!(current, &descending.pivot);
+    let prior = index.at(64);
+    let growth = [u128::MAX, prior.growth_b + 25];
+    let expected = Tick { growth_a: 64, growth_b: 25, ..prior };
+    let (crossed, after_cross) = reconstructed.cross(current, growth).unwrap();
+    assert_eq!(crossed.packed_bytes().as_slice(), expected.bytes());
+    assert_eq!(after_cross.root_hash(), index.changed(64, expected).root());
+    assert!(after_cross.cross(current, growth).is_none());
     assert_eq!(reconstructed.swap_ticks().iter().map(|tick| tick.index).collect::<Vec<_>>(), [0, 63, 64, LAST_TICK as u64]);
     assert!(matches!(
         TickIndex::reconstruct(POOL, index.root(), index.sdk_leaves().filter(|(index, _)| *index != 64)),

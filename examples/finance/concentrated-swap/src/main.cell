@@ -1,0 +1,380 @@
+module finance_concentrated_swap;
+
+use finance_concentrated_math::{
+    sqrt_price_at_tick,
+    swap_step
+};
+
+use finance_concentrated_position::PoolState;
+
+use finance_concentrated_tick_index::{
+    Tick,
+    check_witness_swap_boundary,
+    check_witness_swap_exhaustion,
+    check_witness_swap_crossing
+};
+
+use finance_layouts::AssetData;
+
+private const Q64: u128 = 18446744073709551616;
+
+private const MAX_AMOUNT: u128 = 1000000000000;
+
+private const MIN_PRICE: u128 = 2851554886;
+
+private const MAX_PRICE: u128 = 6469012454;
+
+private const MAX_TICK: u64 = 8192;
+
+private const NO_TICK: u64 = 8193;
+
+private const STEP_BYTES: u64 = 1066;
+
+public resource SwapReceipt has store {
+    pool: Hash,
+    owner: Hash,
+    mode: u64,
+    specified: u64,
+    limit: u64,
+    price_limit: u128,
+}
+
+private struct ReceiptOrigin has fixed, serializable {
+    pool: Hash,
+    previous_tx: Hash,
+    previous_index: u32,
+}
+
+public action verify(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if (inputs == 0) {
+        require outputs == 1;
+        require valid_swap(input_index, output_index);
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
+private fn valid_refund(input_index: u64, output_index: u64) -> bool {
+    if (input_index != output_index) {
+        return false;
+    }
+    let input = source::input(input_index);
+    let output = source::output(output_index);
+    if ((ckb::cell_data_size(input) != 104) || ckb::cell_has_type(output) || (ckb::cell_data_size(output) != 0)) {
+        return false;
+    }
+    ckb::require_cell_type_hash(input, ckb::current_script_hash());
+    let owner = ckb::input::<SwapReceipt>(input_index).data.owner;
+    ckb::require_cell_lock_hash(input, owner);
+    ckb::require_cell_lock_hash(output, owner);
+    return ckb::cell_capacity(input) == ckb::cell_capacity(output);
+}
+
+private fn valid_swap(input_index: u64, output_index: u64) -> bool {
+    if ((input_index > 28) || (output_index > 26)) {
+        return false;
+    }
+    let before = source::input(input_index);
+    let after = source::output(output_index);
+    let receipt_index = output_index + 3;
+    let receipt_view = source::output(receipt_index);
+    if ((ckb::cell_data_size(before) != 504) || (ckb::cell_data_size(after) != 504) || (ckb::cell_data_size(receipt_view) != 104)) {
+        return false;
+    }
+    let receipt = ckb::output::<SwapReceipt>(receipt_index).data;
+    if (receipt.mode > 3) {
+        return false;
+    }
+    ckb::require_cell_type_hash(receipt_view, ckb::current_script_hash());
+    ckb::require_cell_type_hash(before, receipt.pool);
+    ckb::require_cell_type_hash(after, receipt.pool);
+    ckb::require_cell_lock_hash(receipt_view, receipt.owner);
+    let identity = ckb::hash_data_packed(new ReceiptOrigin {
+        pool: receipt.pool,
+        previous_tx: ckb::input_out_point_tx_hash(before),
+        previous_index: ckb::input_out_point_index(before),
+    });
+    ckb::require_cell_type_args32(receipt_view, identity.0);
+    return check_execution(input_index, output_index, receipt_index, receipt.pool, receipt.owner);
+}
+
+private fn read_u128(index: u64, offset: u64) -> u128 {
+    let view = source::input(index);
+    return (witness::u64_le(view, offset) as u128) + (witness::u64_le(view, offset + 8) as u128) * Q64;
+}
+
+private fn read_tick(index: u64, offset: u64) -> Tick {
+    return new Tick {
+        gross: read_u128(index, offset),
+        net: read_u128(index, offset + 16),
+        negative: witness::byte(source::input(index), offset + 32) == 1,
+        growth_outside_a: read_u128(index, offset + 33),
+        growth_outside_b: read_u128(index, offset + 49),
+    };
+}
+
+private fn price_in_tick(price: u128, tick: u64) -> bool {
+    let lower = sqrt_price_at_tick(tick);
+    if ((!lower.accepted) || (price < lower.value)) {
+        return false;
+    }
+    if (tick == MAX_TICK) {
+        return price == lower.value;
+    }
+    let upper = sqrt_price_at_tick(tick + 1);
+    return upper.accepted && (price < upper.value);
+}
+
+private fn can_move_left(price: u128, liquidity: u128, remaining: u128, fee_bps: u64, exact_input: bool) -> bool {
+    if ((liquidity == 0) || (remaining == 0)) {
+        return false;
+    }
+    let movement = swap_step(price, price - 1, liquidity, remaining, fee_bps, true, exact_input);
+    return movement.accepted && (movement.price < price);
+}
+
+private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> bool {
+    let receipt = ckb::output::<SwapReceipt>(receipt_index).data;
+    let a_to_b = (receipt.mode % 2) == 0;
+    let exact_input = receipt.mode < 2;
+    let specified = receipt.specified as u128;
+    let limit = receipt.limit as u128;
+    let price_limit = receipt.price_limit;
+    let previous = ckb::input::<PoolState>(input_index).data;
+    let successor = ckb::output::<PoolState>(output_index).data;
+    let input_count = ckb::cell_count(source::input(0));
+    let output_count = ckb::cell_count(source::output(0));
+    let cell_witnesses = if input_count > output_count {
+        input_count
+    } else {
+        output_count
+    };
+    let proof_index = cell_witnesses + output_index;
+    let source_view = source::input(proof_index);
+    let tape = witness::bounded_output_type(source_view, 8528);
+    let tape_bytes = tape.size;
+    if or {
+        tape_bytes == 0,
+        tape_bytes % STEP_BYTES != 0,
+        specified == 0,
+        specified > MAX_AMOUNT,
+        limit > MAX_AMOUNT,
+        price_limit < MIN_PRICE,
+        price_limit > MAX_PRICE,
+        a_to_b && (previous.sqrt_price <= price_limit),
+        (!a_to_b) && (previous.sqrt_price >= price_limit),
+    }
+    {
+        return false;
+    }
+    let raw = witness::bounded_raw(source_view, 65536);
+    if (raw.size < tape_bytes) {
+        return false;
+    }
+    let beginning = raw.size - tape_bytes;
+    let mut remaining = specified;
+    let mut price = previous.sqrt_price;
+    let mut tick = previous.tick_index;
+    let mut liquidity = previous.active_liquidity;
+    let mut root = previous.tick_root;
+    let mut growth_a = previous.fee_growth_a;
+    let mut growth_b = previous.fee_growth_b;
+    let mut gross = 0 as u128;
+    let mut net = 0 as u128;
+    let mut payout = 0 as u128;
+    let mut stopped = false;
+    for slot in 0..8 {
+        let relative = slot * STEP_BYTES;
+        if (relative >= tape_bytes) {
+            break;
+        }
+        if (stopped || (remaining == 0) || (price == price_limit)) {
+            return false;
+        }
+        let offset = beginning + relative;
+        let boundary = witness::u64_le(source_view, offset);
+        if ((witness::byte(source_view, offset + 40) > 1) || (witness::byte(source_view, offset + 553) > 1)) {
+            return false;
+        }
+        let pivot = read_tick(proof_index, offset + 8);
+        let has_boundary = boundary != NO_TICK;
+        let mut boundary_price = price_limit;
+        let mut target = price_limit;
+        let candidate = read_tick(proof_index, offset + 521);
+        if (has_boundary) {
+            if (!check_witness_swap_boundary(pool, root, tick, pivot, proof_index, offset + 73, boundary,
+            candidate, offset + 586, !a_to_b)) {
+                return false;
+            }
+            let quote = sqrt_price_at_tick(boundary);
+            if (!quote.accepted) {
+                return false;
+            }
+            boundary_price = quote.value;
+            if ((a_to_b && (boundary_price > target)) || ((!a_to_b) && (boundary_price < target))) {
+                target = boundary_price;
+            }
+        } else if (!check_witness_swap_exhaustion(pool, root, tick, pivot, proof_index, offset + 73,
+        !a_to_b)) {
+            return false;
+        }
+        if (liquidity == 0) {
+            if ((!has_boundary) || (boundary_price != price)) {
+                return false;
+            }
+        } else {
+            let step = swap_step(price, target, liquidity, remaining, previous.fee_bps, a_to_b, exact_input);
+            let input = step.net_in + step.fee;
+            let consumed = if exact_input {
+                input
+            } else {
+                step.amount_out
+            };
+            if ((!step.accepted) || (consumed > remaining)) {
+                return false;
+            }
+            remaining = remaining - consumed;
+            gross = gross + input;
+            net = net + step.net_in;
+            payout = payout + step.amount_out;
+            price = step.price;
+            let growth = (step.fee * Q64) / liquidity;
+            if (a_to_b) {
+                growth_a = growth_a + growth;
+            } else {
+                growth_b = growth_b + growth;
+            }
+        }
+        let next_root = Hash::from_bytes(witness::bytes32(source_view, offset + 1034));
+        let mut crossed = false;
+        if (has_boundary && (price == boundary_price)) {
+            let updated = if candidate.negative == a_to_b {
+                liquidity + candidate.net
+            } else {
+                if (candidate.net > liquidity) {
+                    return false;
+                }
+                liquidity - candidate.net
+            };
+            if (updated > MAX_AMOUNT) {
+                return false;
+            }
+            // Descending arrives on the right side. Update the boundary only
+            // if the order can move at least one price unit into its left side.
+            crossed = (!a_to_b) || ((price > price_limit) && can_move_left(price, updated, remaining,
+            previous.fee_bps, exact_input));
+            if (crossed) {
+                if (!check_witness_swap_crossing(pool, boundary, candidate, proof_index, offset + 586,
+                growth_a, growth_b, next_root)) {
+                    return false;
+                }
+                liquidity = updated;
+                tick = if a_to_b {
+                    boundary - 1
+                } else {
+                    boundary
+                };
+                root = next_root;
+                stopped = liquidity == 0;
+            }
+        }
+        if (!crossed) {
+            if ((next_root != root) || (!price_in_tick(price, successor.tick_index))) {
+                return false;
+            }
+            tick = successor.tick_index;
+            stopped = true;
+        }
+    }
+    if or {
+        gross == 0,
+        gross > MAX_AMOUNT,
+        payout == 0,
+        payout > MAX_AMOUNT,
+        (!stopped) && (remaining != 0) && (price != price_limit),
+        exact_input && (payout < limit),
+        (!exact_input) && ((remaining != 0) || (gross > limit)),
+        successor.sqrt_price != price,
+        successor.tick_index != tick,
+        successor.active_liquidity != liquidity,
+        successor.tick_root != root,
+        successor.fee_growth_a != growth_a,
+        successor.fee_growth_b != growth_b,
+    }
+    {
+        return false;
+    }
+    return check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout);
+}
+
+private fn check_accounting(input_index: u64, output_index: u64, owner: Hash, a_to_b: bool, net: u128,
+gross: u128, payout: u128) -> bool {
+    let previous = ckb::input::<PoolState>(input_index).data;
+    let successor = ckb::output::<PoolState>(output_index).data;
+    let before = source::input(input_index);
+    let after = source::output(output_index);
+    if or {
+        ckb::cell_data_blake2b_span(before, 0, 200) != ckb::cell_data_blake2b_span(after, 0, 200),
+        ckb::cell_data_blake2b_span(before, 336, 96) != ckb::cell_data_blake2b_span(after, 336, 96),
+        ckb::cell_data_blake2b_span(before, 464, 32) != ckb::cell_data_blake2b_span(after, 464, 32),
+    }
+    {
+        return false;
+    }
+    let fee = gross - net;
+    let input_asset = if a_to_b {
+        previous.asset_a
+    } else {
+        previous.asset_b
+    };
+    let output_asset = if a_to_b {
+        previous.asset_b
+    } else {
+        previous.asset_a
+    };
+    if (a_to_b) {
+        if or {
+            successor.principal_a != previous.principal_a + net,
+            previous.principal_b < payout,
+            successor.principal_b != previous.principal_b - payout,
+            successor.position_fees_a != previous.position_fees_a + fee,
+            successor.position_fees_b != previous.position_fees_b,
+        }
+        {
+            return false;
+        }
+    } else {
+        if or {
+            successor.principal_b != previous.principal_b + net,
+            previous.principal_a < payout,
+            successor.principal_a != previous.principal_a - payout,
+            successor.position_fees_b != previous.position_fees_b + fee,
+            successor.position_fees_a != previous.position_fees_a,
+        }
+        {
+            return false;
+        }
+    }
+    let funding = source::input(input_index + 3);
+    if (ckb::cell_data_size(funding) != 16) {
+        return false;
+    }
+    ckb::require_cell_type_hash(funding, input_asset);
+    ckb::require_cell_lock_hash(funding, owner);
+    let amount = ckb::input::<AssetData>(input_index + 3).data.amount;
+    return (amount >= gross) && wallet_output(output_index + 4, owner, output_asset, payout) && ((amount == gross) || wallet_output(output_index + 5,
+    owner, input_asset, amount - gross));
+}
+
+private fn wallet_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {
+    let out = source::output(index);
+    if (ckb::cell_data_size(out) != 16) {
+        return false;
+    }
+    ckb::require_cell_type_hash(out, asset);
+    ckb::require_cell_lock_hash(out, owner);
+    return ckb::output::<AssetData>(index).data.amount == amount;
+}

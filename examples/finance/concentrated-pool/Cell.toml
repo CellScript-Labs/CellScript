@@ -10,6 +10,7 @@ finance_concentrated_deployment = { path = "../concentrated-deployment" }
 finance_concentrated_math = { path = "../concentrated-math" }
 finance_concentrated_position = { path = "../concentrated-position" }
 finance_concentrated_position_accounting = { path = "../concentrated-position-accounting" }
+finance_concentrated_swap = { path = "../concentrated-swap" }
 finance_concentrated_tick_index = { path = "../concentrated-tick-index" }
 finance_layouts = { path = "../layouts" }
 

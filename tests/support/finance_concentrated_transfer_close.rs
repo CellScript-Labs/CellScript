@@ -1,5 +1,5 @@
 use super::*;
-use pool_client::PositionCell;
+use concentrated_pool::PositionCell;
 
 fn check_wallet_operation(ledger: &Ledger, tx: &TransactionView, label: &str) {
     let cycles = ledger.context.verify_tx(tx, 1_900_000).unwrap_or_else(|error| panic!("{label}: {error:?}"));

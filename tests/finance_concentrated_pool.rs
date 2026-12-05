@@ -4,9 +4,13 @@
 #[path = "../examples/finance_client/cell_index.rs"]
 #[allow(dead_code)]
 mod cell_index;
+#[path = "../examples/finance_client/concentrated_pool.rs"]
+mod concentrated_pool;
 #[path = "../examples/finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_settlement.rs"]
+mod concentrated_settlement;
 #[path = "../examples/finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;
@@ -18,8 +22,6 @@ mod concentrated_tick_index;
 mod ledger;
 #[path = "support/finance_concentrated_multiple_positions.rs"]
 mod multiple_positions;
-#[path = "../examples/finance_client/concentrated_pool.rs"]
-mod pool_client;
 
 use cellscript::{ckb_blake2b256, EntryWitnessArg as Arg};
 use ckb_testtool::ckb_types::{
@@ -28,11 +30,11 @@ use ckb_testtool::ckb_types::{
     packed,
     prelude::*,
 };
+use concentrated_pool::{script_hash as hash, Digest, PoolBalances, PoolKey, PositionOpening, KEY_BYTES, STATE_BYTES};
 use concentrated_positions::{quote_donation, quote_principal, FeeAccount, FundingChange, TickRange};
 use concentrated_swaps::price_at_tick;
 use concentrated_tick_index::{RangeLiquidityChange, TickIndex};
 use ledger::{cell, copy_package, owner_lock, Cell, Ledger, Program};
-use pool_client::{script_hash as hash, Digest, PoolBalances, PoolKey, PositionOpening, KEY_BYTES, STATE_BYTES};
 use std::{fs, path::Path};
 
 const NETWORK: [u8; 32] = [0x11; 32];
@@ -54,6 +56,7 @@ struct Programs {
     lock: Program,
     pool: Program,
     position: Program,
+    swap: Program,
     deployment: Digest,
 }
 
@@ -69,11 +72,13 @@ impl Programs {
         let lock = Program::compile(&finance.join("concentrated-state-lock"), "range-state-lock", false);
         let position = Program::compile(&finance.join("concentrated-position"), "range-position", true);
         assert!(position.code().len() <= MAX_POSITION_ELF, "range position artifact grew to {}", position.code().len());
-        let hashes = [asset.code(), reserve.code(), lock.code(), position.code()].map(ckb_blake2b256);
+        let swap = Program::compile(&finance.join("concentrated-swap"), "range-swap", true);
+        let hashes = [asset.code(), reserve.code(), lock.code(), position.code(), swap.code()].map(ckb_blake2b256);
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
-        for (name, hash) in ["asset_code_hash", "reserve_code_hash", "state_lock_code_hash", "position_code_hash", "network_domain"]
-            .into_iter()
-            .zip(hashes.into_iter().chain([NETWORK]))
+        for (name, hash) in
+            ["asset_code_hash", "reserve_code_hash", "state_lock_code_hash", "position_code_hash", "swap_code_hash", "network_domain"]
+                .into_iter()
+                .zip(hashes.into_iter().chain([NETWORK]))
         {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
             bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
@@ -82,11 +87,11 @@ impl Programs {
         let pool = Program::compile(&finance.join("concentrated-pool"), "range-pool", true);
         assert!(pool.code().len() <= MAX_POOL_ELF, "range pool artifact grew to {}", pool.code().len());
         let deployment = ckb_blake2b256(&hashes.concat());
-        Self { _snapshot: snapshot, asset, reserve, lock, pool, position, deployment }
+        Self { _snapshot: snapshot, asset, reserve, lock, pool, position, swap, deployment }
     }
 
-    fn all(&self) -> [&Program; 5] {
-        [&self.asset, &self.reserve, &self.lock, &self.pool, &self.position]
+    fn all(&self) -> [&Program; 6] {
+        [&self.asset, &self.reserve, &self.lock, &self.pool, &self.position, &self.swap]
     }
 }
 

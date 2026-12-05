@@ -23,6 +23,8 @@ mod concentrated_pool;
 #[path = "../../finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
+#[path = "../../finance_client/concentrated_settlement.rs"]
+mod concentrated_settlement;
 #[path = "../../finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;

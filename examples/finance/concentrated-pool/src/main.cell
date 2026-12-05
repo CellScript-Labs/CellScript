@@ -5,10 +5,13 @@ use finance_concentrated_deployment::{
     asset_code_hash,
     reserve_code_hash,
     state_lock_code_hash,
-    position_code_hash
+    position_code_hash,
+    swap_code_hash
 };
 
 use finance_concentrated_math::sqrt_price_at_tick;
+
+use finance_concentrated_swap::SwapReceipt;
 
 use finance_concentrated_position::{
     PoolState,
@@ -67,6 +70,7 @@ private struct DeploymentCodes has fixed, serializable {
     reserve_code: Hash,
     state_code: Hash,
     position_code: Hash,
+    swap_code: Hash,
 }
 
 public action verify(witness state_input: u64, witness state_output: u64) {
@@ -90,13 +94,15 @@ private fn admitted_key(key: PoolKey) -> bool {
     let reserve_code = reserve_code_hash();
     let state_code = state_lock_code_hash();
     let position_code = position_code_hash();
+    let swap_code = swap_code_hash();
     let codes = new DeploymentCodes {
         asset_code: asset_code,
         reserve_code: reserve_code,
         state_code: state_code,
         position_code: position_code,
+        swap_code: swap_code,
     };
-    return (key.version == 2) && (key.fee_mode == 0) && (key.fee_bps <= 1000) && (key.tick_spacing > 0) && (key.tick_spacing <= 4096) && (key.hook == Hash::zero()) && (key.hook_permissions == 0) && (key.network != Hash::zero()) && (key.network == network_domain()) && (asset_code != Hash::zero()) && (reserve_code != Hash::zero()) && (state_code != Hash::zero()) && (position_code != Hash::zero()) && (key.deployment == ckb::hash_data_packed(codes));
+    return (key.version == 2) && (key.fee_mode == 0) && (key.fee_bps <= 1000) && (key.tick_spacing > 0) && (key.tick_spacing <= 4096) && (key.hook == Hash::zero()) && (key.hook_permissions == 0) && (key.network != Hash::zero()) && (key.network == network_domain()) && (asset_code != Hash::zero()) && (reserve_code != Hash::zero()) && (state_code != Hash::zero()) && (position_code != Hash::zero()) && (swap_code != Hash::zero()) && (key.deployment == ckb::hash_data_packed(codes));
 }
 
 private fn reserve_total(principal: u128, positions: u128, protocol: u128, extensions: u128, claims: u128,
@@ -203,6 +209,9 @@ pool: Hash, controller: Hash,) -> bool {
         if (!valid_position_mint(state_input, state_output, prior_view, next_view, pool)) {
             return false;
         }
+    } else if (swap_receipt(state_output + 3, pool)) {
+        // The exact receipt Type checks execution and the signed wallet Cells.
+        // The pool still verifies the continuing custody and reserve totals.
     } else if (prior.active_liquidity == 0) {
         // The prefix includes both growth counters and all other balances.
         if ((ckb::cell_data_blake2b_span(before, 0, STATE_BYTES - 40) != ckb::cell_data_blake2b_span(after,
@@ -221,6 +230,14 @@ pool: Hash, controller: Hash,) -> bool {
     return reserve_input(state_input + 1, state_output + 1, tx, index + 1, prior_a, pool, controller,
     next.asset_a) && reserve_input(state_input + 2, state_output + 2, tx, index + 2, prior_b, pool, controller,
     next.asset_b);
+}
+
+private fn swap_receipt(index: u64, pool: Hash) -> bool {
+    if (index >= ckb::cell_count(source::output(0))) {
+        return false;
+    }
+    let view = source::output(index);
+    return ckb::cell_has_type(view) && (ckb::cell_type_hash_type(view) == 4) && (ckb::cell_type_code_hash(view) == swap_code_hash()) && (ckb::cell_data_size(view) == 104) && (ckb::output::<SwapReceipt>(index).data.pool == pool);
 }
 
 private fn existing_position(index: u64) -> bool {

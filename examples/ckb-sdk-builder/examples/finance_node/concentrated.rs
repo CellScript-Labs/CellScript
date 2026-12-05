@@ -31,6 +31,7 @@ pub struct Programs {
     state_lock: Program,
     pool: Program,
     position: Program,
+    swap: Program,
 }
 
 impl Programs {
@@ -46,6 +47,7 @@ impl Programs {
         let reserve = compile("reserve", false)?;
         let state_lock = compile("concentrated-state-lock", false)?;
         let position = compile("concentrated-position", true)?;
+        let swap = compile("concentrated-swap", true)?;
         ensure!(position.code().len() <= 104 * 1024, "concentrated position exceeds its ELF budget");
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
@@ -53,6 +55,7 @@ impl Programs {
             ("reserve_code_hash", ckb_hash::blake2b_256(reserve.code())),
             ("state_lock_code_hash", ckb_hash::blake2b_256(state_lock.code())),
             ("position_code_hash", ckb_hash::blake2b_256(position.code())),
+            ("swap_code_hash", ckb_hash::blake2b_256(swap.code())),
             ("network_domain", node.network_domain),
         ] {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
@@ -61,11 +64,11 @@ impl Programs {
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool = compile("concentrated-pool", true)?;
         ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
-        Ok(Self { asset, reserve, state_lock, pool, position })
+        Ok(Self { asset, reserve, state_lock, pool, position, swap })
     }
 
-    pub fn all(&self) -> [&Program; 5] {
-        [&self.asset, &self.reserve, &self.state_lock, &self.pool, &self.position]
+    pub fn all(&self) -> [&Program; 6] {
+        [&self.asset, &self.reserve, &self.state_lock, &self.pool, &self.position, &self.swap]
     }
 
     fn outputs(&self, key: &PoolKey, identity: &packed::Script, revision: u64, surplus: [u128; 2]) -> Result<Vec<Cell>> {
@@ -89,7 +92,7 @@ struct Pool {
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
-    let funding = [16, 7, 4, 2];
+    let funding = [20, 7, 4, 2];
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
         deploy_and_fund(node, &programs.all(), std::array::from_fn(|index| (keys[index], funding[index])))?;
@@ -661,7 +664,7 @@ fn genesis(
     assets.sort_by_key(|(asset, _)| script_hash(asset));
     let [(a, a_point), (b, b_point)] = assets;
     let deployment = ckb_hash::blake2b_256(
-        [programs.asset.code(), programs.reserve.code(), programs.state_lock.code(), programs.position.code()]
+        [programs.asset.code(), programs.reserve.code(), programs.state_lock.code(), programs.position.code(), programs.swap.code()]
             .map(ckb_hash::blake2b_256)
             .concat(),
     );

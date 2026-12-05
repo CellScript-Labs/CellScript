@@ -354,6 +354,13 @@ and collect those fees before closing. Transfer and closure use the
 generated Position entry witness and the SDK's single-action transaction
 path. Both preserve the live pool and reserve Cells. Closure refunds
 the position's entire capacity to the recipient.
+The fixture then commits a wallet-funded exact-input swap that reaches the
+upper boundary and leaves zero active liquidity. An exact-output swap in
+the opposite direction crosses back into the funded range. It checks
+the pool, reserve, receipt and wallet outputs against the SDK-built Cells
+and spends each receipt to recover its capacity. The swap transaction and
+witness limits are 7,500 and 4,608 bytes with the same 5,000,000-cycle
+ceiling. [Swap package](../finance/concentrated-swap/README.md)
 The four initial pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The
 pool and position ELF ceilings are 128 and 104 KiB. Fee settlement uses

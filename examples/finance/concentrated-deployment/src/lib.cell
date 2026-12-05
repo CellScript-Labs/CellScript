@@ -19,3 +19,7 @@ public fn state_lock_code_hash() -> Hash {
 public fn position_code_hash() -> Hash {
     return Hash::zero();
 }
+
+public fn swap_code_hash() -> Hash {
+    return Hash::zero();
+}
