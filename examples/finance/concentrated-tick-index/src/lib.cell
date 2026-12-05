@@ -100,6 +100,11 @@ private fn root(index: u64, leaf: Hash, siblings: [Hash; 14]) -> Hash {
     }
     return child;
 }
+
+public fn check_tick_opening(pool: Hash, index: u64, tick: Tick, siblings: [Hash; 14], committed_root: Hash) -> bool {
+    return (index <= TICK_MAX) && canonical_tick(tick) && (root(index, leaf_hash(pool, index, tick),
+    siblings) == committed_root);
+}
 // One changed leaf must use the same adjacent subtrees for both roots.
 public fn check_tick_update(pool: Hash, index: u64, before: Tick, after: Tick, siblings: [Hash; 14],
 prior_root: Hash, next_root: Hash) -> bool {

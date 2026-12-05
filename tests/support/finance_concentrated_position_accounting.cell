@@ -1,0 +1,113 @@
+module finance_position_accounting_probe;
+
+use finance_concentrated_position_accounting::{
+    PositionBalance,
+    PositionSettlement,
+    PositionInventory,
+    check_position_funding,
+    check_position_realisation,
+    check_position_inventory
+};
+
+use finance_concentrated_tick_index::{
+    RangeLiquidityChange,
+    Tick
+};
+
+public action fund(witness pool: Hash, witness change: RangeLiquidityChange, witness lower_before: Tick,
+witness lower_after: Tick, witness lower_path: [Hash; 14], witness upper_before: Tick, witness upper_after: Tick,
+witness upper_path: [Hash; 14], witness prior_root: Hash, witness intermediate_root: Hash, witness next_root: Hash,
+witness before: PositionBalance, witness after: PositionBalance, witness amounts: PositionSettlement) {
+    require check_position_funding(pool, change, lower_before, lower_after, lower_path, upper_before,
+    upper_after, upper_path, prior_root, intermediate_root, next_root, before, after, amounts);
+}
+
+public action realise(witness pool: Hash, witness change: RangeLiquidityChange, witness lower: Tick,
+witness lower_path: [Hash; 14], witness upper: Tick, witness upper_path: [Hash; 14], witness committed_root: Hash,
+witness before: PositionBalance, witness after: PositionBalance, witness amounts: PositionSettlement) {
+    require check_position_realisation(pool, change, lower, lower_path, upper, upper_path, committed_root,
+    before, after, amounts);
+}
+
+public resource PoolAccounting has store {
+    tick: u64,
+    active: u128,
+    root: Hash,
+    price: u128,
+    growth_a: u128,
+    growth_b: u128,
+    principal_a: u128,
+    principal_b: u128,
+    fees_a: u128,
+    fees_b: u128,
+    spacing: u64,
+    pool: Hash,
+}
+
+public resource PositionAccounting has store {
+    liquidity: u128,
+    checkpoint_a: u128,
+    checkpoint_b: u128,
+    owed_a: u128,
+    owed_b: u128,
+    fraction_a: u64,
+    fraction_b: u64,
+}
+
+public action fund_cells(witness pool: Hash, witness change: RangeLiquidityChange, witness lower_before: Tick,
+witness lower_after: Tick, witness lower_path: [Hash; 14], witness upper_before: Tick, witness upper_after: Tick,
+witness upper_path: [Hash; 14], witness intermediate_root: Hash, witness amounts: PositionSettlement) {
+    let old_pool = ckb::input::<PoolAccounting>(0).data;
+    let new_pool = ckb::output::<PoolAccounting>(0).data;
+    let old_position = ckb::input::<PositionAccounting>(1).data;
+    let new_position = ckb::output::<PositionAccounting>(1).data;
+    require and {
+        old_pool.pool == pool,
+        new_pool.pool == pool,
+        change.spacing == old_pool.spacing,
+        old_pool.spacing == new_pool.spacing,
+        change.current == old_pool.tick,
+        old_pool.tick == new_pool.tick,
+        change.active_before == old_pool.active,
+        change.active_after == new_pool.active,
+        amounts.price == old_pool.price,
+        old_pool.price == new_pool.price,
+        change.global_a == old_pool.growth_a,
+        change.global_b == old_pool.growth_b,
+        old_pool.growth_a == new_pool.growth_a,
+        old_pool.growth_b == new_pool.growth_b,
+    };
+    let before = new PositionBalance {
+        liquidity: old_position.liquidity,
+        checkpoint_a: old_position.checkpoint_a,
+        checkpoint_b: old_position.checkpoint_b,
+        owed_a: old_position.owed_a,
+        owed_b: old_position.owed_b,
+        fraction_a: old_position.fraction_a,
+        fraction_b: old_position.fraction_b,
+    };
+    let after = new PositionBalance {
+        liquidity: new_position.liquidity,
+        checkpoint_a: new_position.checkpoint_a,
+        checkpoint_b: new_position.checkpoint_b,
+        owed_a: new_position.owed_a,
+        owed_b: new_position.owed_b,
+        fraction_a: new_position.fraction_a,
+        fraction_b: new_position.fraction_b,
+    };
+    require check_position_funding(pool, change, lower_before, lower_after, lower_path, upper_before,
+    upper_after, upper_path, old_pool.root, intermediate_root, new_pool.root, before, after, amounts);
+    let inventory_before = new PositionInventory {
+        principal_a: old_pool.principal_a,
+        principal_b: old_pool.principal_b,
+        fees_a: old_pool.fees_a,
+        fees_b: old_pool.fees_b,
+    };
+    let inventory_after = new PositionInventory {
+        principal_a: new_pool.principal_a,
+        principal_b: new_pool.principal_b,
+        fees_a: new_pool.fees_a,
+        fees_b: new_pool.fees_b,
+    };
+    require check_position_inventory(change.increase, amounts, inventory_before, inventory_after);
+}

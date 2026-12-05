@@ -34,7 +34,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | The [pool and client](../../../examples/finance/concentrated-pool/README.md) implement a canonical key, origin-bound permissionless genesis and reserve custody. Two independent pools using one deployed ELF pass complete VM and pinned private-node genesis and idle donations. The node fixture submits both disjoint donations before mining and reconstructs both pools from live blocks. Full acceptance and active positions and swaps remain open. |
 | [#62](https://github.com/CellScript-Labs/CellScript/issues/62) | The [math package](../../../examples/finance/concentrated-math/README.md) implements an admitted tick and price domain, range funding and one-step swap calculations. The independent model, generated TypeScript witness codec and native verifier agree on 8,516 VM executions. Pool integration belongs to #61 and #63–#65. |
 | [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) reconstructs the root from initialized ticks and supplies range updates, nearest boundaries and exhaustion paths. The node fixture reads both live idle pool roots. The deployed pool must bind nonempty proofs to its spent and successor states. |
-| [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [range updater](../../../examples/finance/concentrated-tick-index/README.md#range-liquidity-changes) checks both boundary changes, active liquidity and boundary fee growth in CKB-VM. The [position client](../../../examples/finance_client/concentrated_positions.rs) quotes principal, donation inventory, crossing fee growth and per-position accrual. A BigInt model checks 1,028 accrual vectors. Owner-bound position lifecycle, fee settlement and reserve movement still require live transaction integration. |
+| [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position accounting package](../../../examples/finance/concentrated-position-accounting/README.md) checks principal, accrued fees and paid amounts against authenticated tick openings. A synthetic CKB transaction binds the pool and position data and reconciles principal and fee inventory. The [client](../../../examples/finance_client/concentrated_positions.rs) also models donation inventory and crossing growth, and a BigInt model checks 1,028 accrual vectors. The deployed pool, owner-bound position Type and asset transfers still require integration. |
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. Complete swaps against live pool and reserve Cells still need an authorized transaction integration. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. General batch enforcement against live Cells and the concentrated-pool integration remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [client claim ledger](../../../examples/finance_client/claim_accounting.rs) models deposit, holder transfer, claim-funded principal and redemption for distinct custody, chain and asset scopes. An independent journal covers two assets and two holders. The live custody, claim Type and settlement integration remain open. |
@@ -84,6 +84,30 @@ one byte. The ELF hash was
 The live pool currently has no global fee-growth fields. Its position
 transition needs to bind those counts, the tick roots, the position and
 its reserve movements in the same transaction.
+
+### Concentrated position principal and fees
+
+The position accounting library composes both tick proofs with the existing
+price and funding formulas. It checks accrual at the old liquidity,
+fractional carry, close and reopen checkpoints, and the exact amount paid.
+Zero-delta realisation authenticates two openings against the same root and
+rejects a second payment after a full collection.
+
+The CKB-VM fixture executed 27 new cases across funding, fee realisation
+and funding from actual input and output Cell data. The Cell-data entry
+rejects changed pool roots, identity, spacing, principal, fee inventory
+and position liquidity with the original witness. Its ELF is 89,296 bytes,
+its witness payload is 1,445 bytes and the highest measured successful
+cost is 588,763 cycles. This exceeds the idle pool's existing 64 KiB
+fixture budget. The integrated profile needs a fresh size measurement,
+including opportunities to share repeated field reads, before fixing a
+production limit. The fixture uses existing grammar, typed Cell data
+views, bounded witness structs and frozen package dependencies.
+All three production builds preserved the four-node lockfile and passed
+independent source and artifact verification. The native CLI and generated
+TypeScript encoder produced the same 1,445-byte Cell-data witness. The
+Cell-data ELF hash was
+`0a3e13262789478dd66b742116eb576da9e9d32ef1e9b6c2226348eba0a6d8a3`.
 
 On the pinned CKB node, both idle donation successors entered block 114 at
 pool revision 1. The SDK decoded the confirmed Cells with the generated

@@ -1,7 +1,7 @@
 //! Independent full-tree model and VM checks for authenticated tick paths.
 #![cfg(all(feature = "cli", not(feature = "wasm")))]
 
-use std::{collections::BTreeMap, fs, path::Path, process::Command};
+use std::{collections::BTreeMap, fmt::Write, fs, path::Path, process::Command};
 
 use cellscript::{strip_vm_abi_trailer, CompileOptions, EntryWitnessArg as Arg};
 use ckb_testtool::{
@@ -20,6 +20,9 @@ mod concentrated_positions;
 mod concentrated_swaps;
 #[path = "../examples/finance_client/concentrated_tick_index.rs"]
 mod concentrated_tick_index;
+
+#[path = "support/finance_concentrated_position_accounting.rs"]
+mod position_accounting;
 
 use concentrated_tick_index::{IndexError, TickIndex};
 
@@ -135,11 +138,33 @@ impl Index {
     }
 }
 
+#[derive(Clone)]
 struct Case {
     label: &'static str,
     entry: &'static str,
     args: Vec<Arg>,
     accepts: bool,
+    cells: Option<CellDataTransition>,
+}
+
+#[derive(Clone)]
+struct CellDataTransition {
+    before: [Vec<u8>; 2],
+    after: [Vec<u8>; 2],
+}
+
+impl Case {
+    fn with_witness(&self, payload: Vec<u8>) -> ckb_script_runner::CkbVmFixture {
+        let Some(cells) = &self.cells else { return fixture(payload) };
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 2, 2);
+        for (cell, data) in fixture.inputs.iter_mut().zip(&cells.before).chain(fixture.outputs.iter_mut().zip(&cells.after)) {
+            cell.data = Bytes::copy_from_slice(data);
+        }
+        let witness = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build();
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.witnesses = vec![witness.as_bytes(), Bytes::new()];
+        fixture
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -224,6 +249,7 @@ fn range_case(label: &'static str, before: &Index, change: RangeChange, after_ti
             Arg::Hash(next.root()),
         ],
         accepts: true,
+        cells: None,
     }
 }
 
@@ -363,6 +389,7 @@ fn update_case(label: &'static str, before: &Index, after: &Index, index: usize)
             Arg::Hash(after.root()),
         ],
         accepts: true,
+        cells: None,
     }
 }
 
@@ -382,6 +409,7 @@ fn nearest_case(label: &'static str, tree: &Index, pivot: usize, candidate: usiz
             Arg::Bool(increasing),
         ],
         accepts: tree.nearest(pivot, increasing) == Some(candidate),
+        cells: None,
     }
 }
 
@@ -398,6 +426,7 @@ fn none_case(tree: &Index, pivot: usize, increasing: bool) -> Case {
             Arg::Bool(increasing),
         ],
         accepts: tree.nearest(pivot, increasing).is_none(),
+        cells: None,
     }
 }
 
@@ -423,7 +452,7 @@ fn sdk_boundary(label: &'static str, sdk: &TickIndex, oracle: &Index, pivot: usi
         "none"
     };
     args.push(Arg::Bool(increasing));
-    Case { label, entry, args, accepts: true }
+    Case { label, entry, args, accepts: true, cells: None }
 }
 
 #[test]
@@ -539,26 +568,27 @@ fn fixture(payload: Vec<u8>) -> ckb_script_runner::CkbVmFixture {
     fixture
 }
 
-#[test]
-fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
+fn locked_probe(name: &str, source: &str, dependencies: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let package = dir.path();
-    let index = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/finance/concentrated-tick-index");
+    let finance = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/finance");
     fs::create_dir(package.join("src")).unwrap();
-    fs::write(package.join("src/main.cell"), include_str!("support/finance_concentrated_tick_index.cell")).unwrap();
-    fs::write(
-        package.join("Cell.toml"),
-        format!(
-            "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"finance_concentrated_tick_index_vectors\"\nversion = \"0.1.0\"\n[dependencies]\nfinance_concentrated_tick_index = {{ path = \"{}\" }}\n",
-            index.display()
-        ),
-    )
-    .unwrap();
+    fs::write(package.join("src/main.cell"), source).unwrap();
+    let mut manifest = format!(
+        "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"{name}\"\nversion = \"0.1.0\"\n[dependencies]\n"
+    );
+    for (name, path) in dependencies {
+        writeln!(manifest, "{name} = {{ path = \"{}\" }}", finance.join(path).display()).unwrap();
+    }
+    fs::write(package.join("Cell.toml"), manifest).unwrap();
     let lock = Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(package).arg("lock").output().unwrap();
     assert!(lock.status.success(), "lock: {}", String::from_utf8_lossy(&lock.stderr));
+    dir
+}
+
+fn execute_cases(package: &Path, cases: &[Case], entries: &[(&str, usize, usize)]) {
     let pinned = fs::read(package.join("Cell.lock")).unwrap();
-    let cases = cases();
-    for entry in ["update", "nearest", "none", "range"] {
+    for &(entry, elf_limit, witness_limit) in entries {
         let compiled = cellscript::compile_path_with_entry_action(
             camino::Utf8Path::from_path(package).unwrap(),
             CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..CompileOptions::default() },
@@ -574,15 +604,14 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
         )
         .unwrap_or_else(|error| panic!("{entry} independent checker: {error}"));
         let elf = strip_vm_abi_trailer(&compiled.artifact_bytes);
-        assert!(elf.len() <= 32 * 1024, "{entry} ELF: {}", elf.len());
+        assert!(elf.len() <= elf_limit, "{entry} ELF: {}", elf.len());
         let action = compiled.metadata.actions.iter().find(|action| action.name == entry).unwrap();
         let mut max_cycles = 0;
         let mut max_payload = 0;
         let mut executed = 0;
         for case in cases.iter().filter(|case| case.entry == entry) {
             let encoded = action.entry_witness_args(&case.args).unwrap_or_else(|error| panic!("{}: {error}", case.label));
-            let max_witness_bytes = if entry == "range" { 1536 } else { 1200 };
-            assert!(encoded.len() <= max_witness_bytes);
+            assert!(encoded.len() <= witness_limit);
             max_payload = max_payload.max(encoded.len());
             if matches!(case.label, "forward across adjacent pages" | "adjacent endpoints share a parent") {
                 let mut extended = encoded.clone();
@@ -593,7 +622,7 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
                 let missing = ckb_script_runner::execute_cellscript_script_with_cycle_limit(elf, &fixture(truncated), MAX_CYCLES);
                 assert_ne!(missing.exit_code, 0, "missing proof bytes must reject");
             }
-            let result = ckb_script_runner::execute_cellscript_script_with_cycle_limit(elf, &fixture(encoded), MAX_CYCLES);
+            let result = ckb_script_runner::execute_cellscript_script_with_cycle_limit(elf, &case.with_witness(encoded), MAX_CYCLES);
             assert_eq!(result.exit_code, if case.accepts { 0 } else { 5 }, "{entry}/{}", case.label);
             if case.accepts {
                 max_cycles = max_cycles.max(result.cycles);
@@ -607,4 +636,18 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
         );
     }
     assert_eq!(fs::read(package.join("Cell.lock")).unwrap(), pinned);
+}
+
+#[test]
+fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
+    let dir = locked_probe(
+        "finance_concentrated_tick_index_vectors",
+        include_str!("support/finance_concentrated_tick_index.cell"),
+        &[("finance_concentrated_tick_index", "concentrated-tick-index")],
+    );
+    execute_cases(
+        dir.path(),
+        &cases(),
+        &[("update", 32768, 1200), ("nearest", 32768, 1200), ("none", 32768, 1200), ("range", 32768, 1536)],
+    );
 }

@@ -1,0 +1,226 @@
+module finance_concentrated_position_accounting;
+
+use finance_concentrated_math::{
+    range_amounts,
+    sqrt_price_at_tick,
+    tick_is_aligned
+};
+
+use finance_concentrated_tick_index::{
+    RangeLiquidityChange,
+    Tick,
+    check_range_liquidity,
+    check_tick_opening
+};
+
+private const MAX_LIQUIDITY: u128 = 1000000000000;
+
+private const LAST_TICK: u64 = 8192;
+
+private const Q64: u128 = 18446744073709551616;
+
+private const MAX_U128: u128 = 340282366920938463463374607431768211455;
+
+public struct PositionBalance has fixed, serializable {
+    liquidity: u128,
+    checkpoint_a: u128,
+    checkpoint_b: u128,
+    owed_a: u128,
+    owed_b: u128,
+    fraction_a: u64,
+    fraction_b: u64,
+}
+
+public struct PositionSettlement has fixed, serializable {
+    price: u128,
+    principal_a: u128,
+    principal_b: u128,
+    collect_a: u128,
+    collect_b: u128,
+}
+
+public struct PositionInventory has fixed, serializable {
+    principal_a: u128,
+    principal_b: u128,
+    fees_a: u128,
+    fees_b: u128,
+}
+
+private fn inventory_outflow(before: u128, after: u128, amount: u128) -> bool {
+    return (before >= after) && ((before - after) == amount);
+}
+
+public fn check_position_inventory(increase: bool, amounts: PositionSettlement, before: PositionInventory,
+after: PositionInventory) -> bool {
+    let principal_matches = if (increase) {
+        inventory_outflow(after.principal_a, before.principal_a, amounts.principal_a) && inventory_outflow(after.principal_b,
+        before.principal_b, amounts.principal_b)
+    } else {
+        inventory_outflow(before.principal_a, after.principal_a, amounts.principal_a) && inventory_outflow(before.principal_b,
+        after.principal_b, amounts.principal_b)
+    };
+    return principal_matches && inventory_outflow(before.fees_a, after.fees_a, amounts.collect_a) && inventory_outflow(before.fees_b,
+    after.fees_b, amounts.collect_b);
+}
+
+private struct Growth has fixed, serializable {
+    accepted: bool,
+    value: u128,
+}
+
+private fn inside_growth(change: RangeLiquidityChange, global: u128, lower: u128, upper: u128) -> Growth {
+    if ((lower > global) || (upper > global)) {
+        return new Growth {
+            accepted: false,
+            value: 0
+        };
+    }
+    let below = if (change.current < change.lower) {
+        global - lower
+    } else {
+        lower
+    };
+    let above = if (change.current >= change.upper) {
+        global - upper
+    } else {
+        upper
+    };
+    if (above > (global - below)) {
+        return new Growth {
+            accepted: false,
+            value: 0
+        };
+    }
+    return new Growth {
+        accepted: true,
+        value: global - below - above
+    };
+}
+
+private fn fees_match(liquidity: u128, inside: u128, checkpoint: u128, owed: u128, fraction: u64, paid: u128,
+next_owed: u128, next_fraction: u64) -> bool {
+    if (liquidity == 0) {
+        return (paid <= owed) && (next_owed == (owed - paid)) && (next_fraction == fraction);
+    }
+    if (inside < checkpoint) {
+        return false;
+    }
+    let growth = inside - checkpoint;
+    // The liquidity bound keeps both products below u128. Preserve the
+    // fractional part so multiple settlements equal one accumulated product.
+    let low = (growth % Q64) * liquidity + (fraction as u128);
+    let earned = (growth / Q64) * liquidity + (low / Q64);
+    if (owed > (MAX_U128 - earned)) {
+        return false;
+    }
+    let accrued = owed + earned;
+    return (paid <= accrued) && (next_owed == (accrued - paid)) && ((next_fraction as u128) == (low % Q64));
+}
+
+private fn position_equations(change: RangeLiquidityChange, amounts: PositionSettlement, before: PositionBalance,
+after: PositionBalance, lower_before: Tick, upper_before: Tick, lower_after: Tick, upper_after: Tick) -> bool {
+    if or {
+        before.liquidity > MAX_LIQUIDITY,
+        after.liquidity > MAX_LIQUIDITY,
+        before.liquidity > lower_before.gross,
+        before.liquidity > upper_before.gross,
+        after.liquidity > lower_after.gross,
+        after.liquidity > upper_after.gross,
+    }
+    {
+        return false;
+    }
+    if (change.increase) {
+        if (after.liquidity != (before.liquidity + change.amount)) {
+            return false;
+        }
+    } else {
+        if ((before.liquidity < change.amount) || (after.liquidity != (before.liquidity - change.amount))) {
+            return false;
+        }
+    }
+    let mut inside_a = before.checkpoint_a;
+    let mut inside_b = before.checkpoint_b;
+    if (before.liquidity != 0) {
+        let a = inside_growth(change, change.global_a, lower_before.growth_outside_a, upper_before.growth_outside_a);
+        let b = inside_growth(change, change.global_b, lower_before.growth_outside_b, upper_before.growth_outside_b);
+        if ((!a.accepted) || (!b.accepted)) {
+            return false;
+        }
+        inside_a = a.value;
+        inside_b = b.value;
+    }
+    let mut after_checkpoint_a = inside_a;
+    let mut after_checkpoint_b = inside_b;
+    if (before.liquidity == 0 && after.liquidity != 0) {
+        let a = inside_growth(change, change.global_a, lower_after.growth_outside_a, upper_after.growth_outside_a);
+        let b = inside_growth(change, change.global_b, lower_after.growth_outside_b, upper_after.growth_outside_b);
+        if ((!a.accepted) || (!b.accepted)) {
+            return false;
+        }
+        after_checkpoint_a = a.value;
+        after_checkpoint_b = b.value;
+    }
+    return and {
+        after.checkpoint_a == after_checkpoint_a,
+        after.checkpoint_b == after_checkpoint_b,
+        fees_match(before.liquidity, inside_a, before.checkpoint_a, before.owed_a, before.fraction_a,
+        amounts.collect_a, after.owed_a, after.fraction_a),
+        fees_match(before.liquidity, inside_b, before.checkpoint_b, before.owed_b, before.fraction_b,
+        amounts.collect_b, after.owed_b, after.fraction_b),
+    };
+}
+
+private fn price_at_current_tick(current: u64, price: u128) -> bool {
+    let tick_price = sqrt_price_at_tick(current);
+    if ((!tick_price.accepted) || (price < tick_price.value)) {
+        return false;
+    }
+    if (current == LAST_TICK) {
+        return price == tick_price.value;
+    }
+    let next_price = sqrt_price_at_tick(current + 1);
+    // A downward crossing may retain the preceding tick at the boundary price.
+    return next_price.accepted && (price <= next_price.value);
+}
+
+public fn check_position_funding(pool: Hash, change: RangeLiquidityChange, lower_before: Tick, lower_after: Tick,
+lower_path: [Hash; 14], upper_before: Tick, upper_after: Tick, upper_path: [Hash; 14], prior_root: Hash,
+intermediate_root: Hash, next_root: Hash, before: PositionBalance, after: PositionBalance, amounts: PositionSettlement) -> bool {
+    if ((!check_range_liquidity(pool, change, lower_before, lower_after, lower_path, upper_before, upper_after,
+    upper_path, prior_root, intermediate_root, next_root)) || (!price_at_current_tick(change.current,
+    amounts.price))) {
+        return false;
+    }
+    let lower = sqrt_price_at_tick(change.lower);
+    let upper = sqrt_price_at_tick(change.upper);
+    let principal = range_amounts(lower.value, upper.value, amounts.price, change.amount, change.increase);
+    return and {
+        lower.accepted,
+        upper.accepted,
+        principal.accepted,
+        principal.a == amounts.principal_a,
+        principal.b == amounts.principal_b,
+        position_equations(change, amounts, before, after, lower_before, upper_before, lower_after, upper_after),
+    };
+}
+
+public fn check_position_realisation(pool: Hash, change: RangeLiquidityChange, lower: Tick, lower_path: [Hash; 14],
+upper: Tick, upper_path: [Hash; 14], committed_root: Hash, before: PositionBalance, after: PositionBalance,
+amounts: PositionSettlement) -> bool {
+    return and {
+        change.amount == 0,
+        change.lower < change.upper,
+        change.current <= LAST_TICK,
+        change.active_before <= MAX_LIQUIDITY,
+        change.active_before == change.active_after,
+        tick_is_aligned(change.lower, change.spacing),
+        tick_is_aligned(change.upper, change.spacing),
+        amounts.price == 0,
+        amounts.principal_a == 0,
+        amounts.principal_b == 0,
+        check_tick_opening(pool, change.lower, lower, lower_path, committed_root),
+        check_tick_opening(pool, change.upper, upper, upper_path, committed_root),
+        position_equations(change, amounts, before, after, lower, upper, lower, upper),
+    };
+}
