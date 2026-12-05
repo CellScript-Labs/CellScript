@@ -26,7 +26,7 @@ use ckb_testtool::ckb_types::{
     packed,
     prelude::*,
 };
-use concentrated_positions::{quote_donation, quote_principal, FundingChange, TickRange};
+use concentrated_positions::{quote_donation, quote_principal, FeeAccount, FundingChange, TickRange};
 use concentrated_swaps::price_at_tick;
 use concentrated_tick_index::{RangeLiquidityChange, TickIndex};
 use ledger::{cell, copy_package, owner_lock, Cell, Ledger, Program};
@@ -38,7 +38,9 @@ const RESERVE_BYTES: usize = 112;
 const MAX_CYCLES: u64 = 5_000_000;
 const MAX_TX_BYTES: usize = 4096;
 const MAX_WITNESS_BYTES: usize = 512;
-const MAX_POOL_ELF: usize = 88 * 1024;
+const MAX_FEE_TX_BYTES: usize = 4352;
+const MAX_FEE_WITNESS_BYTES: usize = 1280;
+const MAX_POOL_ELF: usize = 128 * 1024;
 
 struct Programs {
     _snapshot: tempfile::TempDir,
@@ -203,10 +205,21 @@ fn replace_output_data(tx: &TransactionView, index: usize, mutate: impl FnOnce(&
 }
 
 fn check_budget(ledger: &Ledger, tx: &TransactionView, state_index: usize, label: &str) {
+    check_budget_with_limits(ledger, tx, state_index, label, MAX_TX_BYTES, MAX_WITNESS_BYTES);
+}
+
+fn check_budget_with_limits(
+    ledger: &Ledger,
+    tx: &TransactionView,
+    state_index: usize,
+    label: &str,
+    tx_limit: usize,
+    witness_limit: usize,
+) {
     let cycles = ledger.context.verify_tx(tx, MAX_CYCLES).unwrap_or_else(|error| panic!("{label}: {error:?}"));
     let bytes = tx.data().as_slice().len();
     let witness_bytes = tx.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
-    assert!(bytes <= MAX_TX_BYTES && witness_bytes <= MAX_WITNESS_BYTES, "{label}: {bytes} Tx bytes, {witness_bytes} witness bytes");
+    assert!(bytes <= tx_limit && witness_bytes <= witness_limit, "{label}: {bytes} Tx bytes, {witness_bytes} witness bytes");
     let state = tx.outputs().get(state_index).unwrap();
     let capacity = state.occupied_capacity(Capacity::bytes(STATE_BYTES).unwrap()).unwrap().as_u64();
     println!("{label}: {cycles} cycles, {bytes} tx bytes, {witness_bytes} witness bytes, {capacity} occupied state shannons");
@@ -251,10 +264,11 @@ fn first_position_and_active_donations_follow_the_signed_pool_lineage() {
     let pool = hash(&script);
     let liquidity = 7000;
     let boundaries = [4036, 4156];
+    let range = TickRange::new(boundaries[0], boundaries[1], key.spacing).unwrap();
     let change = TickIndex::reconstruct(pool, [0; 32], [])
         .unwrap()
         .range_liquidity_update(RangeLiquidityChange {
-            range: TickRange::new(boundaries[0], boundaries[1], key.spacing).unwrap(),
+            range,
             current: 4096,
             amount: liquidity,
             funding: FundingChange::Add,
@@ -318,7 +332,7 @@ fn first_position_and_active_donations_follow_the_signed_pool_lineage() {
     ledger.reject(&donation_with_position, &["Outputs[3].Type"], "position-needs-a-root-changing-pool-transition");
     check_budget(&ledger, &open, 0, "first funded position");
     let opened = ledger.commit(&open, "first-funded-position");
-    assert_eq!(ledger.live[&opened[3]].0.type_().to_opt(), Some(position_type));
+    assert_eq!(ledger.live[&opened[3]].0.type_().to_opt(), Some(position_type.clone()));
     let mut pool_inputs = opened[..3].to_vec();
     let mut wallet = [opened[4].clone(), opened[5].clone()];
     let mut donation_total = [0u128; 2];
@@ -362,8 +376,80 @@ fn first_position_and_active_donations_follow_the_signed_pool_lineage() {
         pool_inputs = points[..3].to_vec();
         state = successor;
     }
-    assert!(ledger.live.contains_key(&opened[3]));
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-position-open");
+    let index =
+        TickIndex::reconstruct(pool, state.root, [(boundaries[0], change.lower.after), (boundaries[1], change.upper.after)]).unwrap();
+    let fee_proof = index.position_fee_proof(range);
+    let accrued = FeeAccount::default().accrue(liquidity, state.growth).unwrap();
+    let (payment, collected) = accrued.quote_collection();
+    assert_eq!(payment, [60, 37]);
+    let mut position_input = opened[3].clone();
+    let coordinates = [Arg::U64(0), Arg::U64(0)];
+    for (round, (pay, fee_account)) in [([0, 0], accrued), (payment, collected)].into_iter().enumerate() {
+        let label = ["realise-position-fees", "collect-position-fees"][round];
+        let successor = PoolBalances {
+            revision: state.revision + 1,
+            position_fees: std::array::from_fn(|asset| state.position_fees[asset] - pay[asset]),
+            ..state
+        };
+        let mut outputs = successor.cells(&programs, &key, &script);
+        let position_data = programs.position.data("PositionState", &position.fields_with_fees(fee_account));
+        outputs.push(cell(owner_lock(owner), Some(position_type.clone()), position_data.clone()));
+        if round == 1 {
+            for (asset, quantity) in pay.into_iter().enumerate() {
+                outputs.push(wallet_asset(&programs.asset, &key.assets[asset], owner, quantity));
+            }
+        }
+        let change_index = outputs.len();
+        outputs.push(cell(owner_lock(owner), None, vec![]));
+        let funding = ledger.seed_funding(owner, 5 + round as u32);
+        let inputs = pool_inputs.iter().chain([&position_input, &funding]).cloned().collect::<Vec<_>>();
+        let seed = programs.pool.witness(&coordinates);
+        let pool_witness = packed::WitnessArgs::from_slice(&seed.raw_data()).unwrap();
+        let proof_witness = |encoded: &[u8]| {
+            pool_witness.clone().as_builder().output_type(Some(Bytes::copy_from_slice(encoded)).pack()).build().as_bytes().pack()
+        };
+        let witnesses = |proof: &[u8]| {
+            vec![
+                proof_witness(proof),
+                packed::WitnessArgs::default().as_bytes().pack(),
+                packed::WitnessArgs::default().as_bytes().pack(),
+                programs.position.witness(&coordinates),
+            ]
+        };
+        let tx = ledger.build(&inputs, outputs.clone(), change_index, witnesses(&fee_proof));
+        if round == 0 {
+            let mut bad_opening = fee_proof;
+            bad_opening[65] ^= 1;
+            let bad_path = ledger.build(&inputs, outputs.clone(), change_index, witnesses(&bad_opening));
+            ledger.reject(&bad_path, &["Inputs[0].Type"], "position-realisation-authenticates-both-tick-openings");
+            let short = ledger.build(&inputs, outputs, change_index, witnesses(&fee_proof[1..]));
+            ledger.reject(&short, &["Inputs[0].Type"], "position-realisation-rejects-truncated-opening");
+            let forged_position = replace_output_data(&tx, 3, |bytes| bytes[128] ^= 1);
+            ledger.reject(&forged_position, &["Inputs[0].Type"], "position-realisation-recomputes-owed-fees");
+        } else {
+            let mut redirected = outputs;
+            redirected[4].0 = redirected[4].0.clone().as_builder().lock(owner_lock(0x41)).build();
+            let redirected = ledger.build(&inputs, redirected, change_index, witnesses(&fee_proof));
+            ledger.reject(&redirected, &["Inputs[0].Type"], "position-collection-pays-the-recorded-owner");
+            let stale_checkpoint = replace_output_data(&tx, 3, |bytes| bytes[96..112].fill(0));
+            ledger.reject(&stale_checkpoint, &["Inputs[0].Type"], "position-collection-cannot-restore-spent-fee-growth");
+        }
+        check_budget_with_limits(&ledger, &tx, 0, label, MAX_FEE_TX_BYTES, MAX_FEE_WITNESS_BYTES);
+        let points = ledger.commit(&tx, label);
+        assert_eq!(ledger.live[&points[3]].1, position_data);
+        for asset in 0..2 {
+            assert_eq!(amount(&ledger, &points[asset + 1]), principal[asset] + successor.position_fees[asset]);
+            if pay[asset] != 0 {
+                assert_eq!(amount(&ledger, &points[asset + 4]), pay[asset]);
+            }
+        }
+        assert!(!ledger.live.contains_key(&position_input));
+        position_input = points[3].clone();
+        pool_inputs = points[..3].to_vec();
+        state = successor;
+    }
+    assert_eq!(state.position_fees, [1, 1]);
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-position-fees");
     ledger.archive(&directory, &programs.all());
 }
 

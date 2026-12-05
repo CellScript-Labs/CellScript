@@ -8,6 +8,7 @@ use cellscript::ckb_blake2b256;
 use std::{collections::BTreeMap, ops::Bound};
 
 const LEVELS: usize = 14;
+const POSITION_FEE_OPENING_BYTES: usize = 65 + LEVELS * 32;
 const EMPTY: Digest = [0; 32];
 type Digest = [u8; 32];
 
@@ -214,6 +215,19 @@ impl TickIndex {
             upper: BoundaryUpdate { before: upper, after: upper_after },
             active_after,
         })
+    }
+
+    pub fn position_fee_proof(&self, range: TickRange) -> [u8; 2 * POSITION_FEE_OPENING_BYTES] {
+        let mut proof = [0; 2 * POSITION_FEE_OPENING_BYTES];
+        for (index, encoded) in range.bounds().into_iter().zip(proof.chunks_exact_mut(POSITION_FEE_OPENING_BYTES)) {
+            let opening = self.opening(index);
+            let (leaf, path) = encoded.split_at_mut(65);
+            leaf.copy_from_slice(&opening.tick.packed_bytes());
+            for (destination, sibling) in path.chunks_exact_mut(32).zip(opening.siblings) {
+                destination.copy_from_slice(&sibling);
+            }
+        }
+        proof
     }
 
     fn opening(&self, index: u64) -> Opening {

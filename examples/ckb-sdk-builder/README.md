@@ -339,10 +339,13 @@ returns `NoLiquidity` for each observed window across the idle states.
 After reinclusion the fixture opens an owner-bound position on the first
 pool using the generated pool and position witnesses. It then submits
 an active donation and reconciles the committed growth counters, reserve
-Cells and still-live position.
+Cells and still-live position. A final signed transaction settles the
+position's fees from two boundary openings and checks the continuing
+position, custody reserves and owner asset outputs against the SDK quote.
 The four initial pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The pool
-ELF ceiling for the opening fixture is 88 KiB. See the [pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
+ELF ceiling for the settlement fixture is 128 KiB. Fee settlement uses
+transaction and witness ceilings of 4,352 and 1,280 bytes. See the [pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
 for the admitted lifecycle.
 
 ### Atomic split routes

@@ -67,9 +67,9 @@ public fn position_origin(pool: Hash, owner: Hash, lower: u64, upper: u64, previ
 }
 
 public action verify(witness pool_in: u64, witness pool_out: u64) {
-    require ckb::cell_count(source::group_input(0)) == 0;
     require ckb::cell_count(source::group_output(0)) == 1;
     require (pool_in <= 28) && (pool_out <= 28);
+    let group_inputs = ckb::cell_count(source::group_input(0));
     let prior = source::input(pool_in);
     let successor = source::output(pool_out);
     let position = source::output(pool_out + 3);
@@ -77,25 +77,47 @@ public action verify(witness pool_in: u64, witness pool_out: u64) {
     ckb::require_cell_type_hash(position, ckb::current_script_hash());
     ckb::require_cell_type_hash(prior, state.pool);
     ckb::require_cell_type_hash(successor, state.pool);
-    ckb::require_cell_lock_hash(source::input(pool_in + 3), state.owner);
     ckb::require_cell_lock_hash(position, state.owner);
     require (ckb::cell_data_size(prior) == 504) && (ckb::cell_data_size(successor) == 504);
+    let predecessor = source::input(pool_in + 3);
+    ckb::require_cell_lock_hash(predecessor, state.owner);
+    require ckb::cell_data_size(position) == 176;
+    if (group_inputs == 1) {
+        ckb::require_cell_type_hash(predecessor, ckb::current_script_hash());
+        require ckb::cell_data_size(predecessor) == 176;
+        require ckb::cell_data_blake2b_span(predecessor, 0, 96) == ckb::cell_data_blake2b_span(position,
+        0, 96);
+    } else {
+        require group_inputs == 0;
+        require valid_mint(pool_in, pool_out);
+    }
+}
+
+private fn valid_mint(pool_in: u64, pool_out: u64) -> bool {
+    let prior = source::input(pool_in);
+    let state = ckb::output::<PositionState>(pool_out + 3).data;
     let prior_pool = ckb::input::<PoolState>(pool_in).data;
     let successor_pool = ckb::output::<PoolState>(pool_out).data;
-    require (prior_pool.tick_root == Hash::zero()) && (prior_pool.active_liquidity == 0) && (successor_pool.tick_root != Hash::zero());
-    require and {
-        state.lower < state.upper,
-        state.upper <= 8192,
-        state.liquidity > 0,
-        state.liquidity <= 1000000000000,
-        state.checkpoint_a == 0,
-        state.checkpoint_b == 0,
-        state.owed_a == 0,
-        state.owed_b == 0,
-        state.fraction_a == 0,
-        state.fraction_b == 0,
-    };
+    if or {
+        prior_pool.tick_root != Hash::zero(),
+        prior_pool.active_liquidity != 0,
+        successor_pool.tick_root == Hash::zero(),
+        state.lower >= state.upper,
+        state.upper > 8192,
+        state.liquidity == 0,
+        state.liquidity > 1000000000000,
+        state.checkpoint_a != 0,
+        state.checkpoint_b != 0,
+        state.owed_a != 0,
+        state.owed_b != 0,
+        state.fraction_a != 0,
+        state.fraction_b != 0,
+    }
+    {
+        return false;
+    }
     let identity = position_origin(state.pool, state.owner, state.lower, state.upper, ckb::input_out_point_tx_hash(prior),
     ckb::input_out_point_index(prior));
-    ckb::require_cell_type_args32(position, identity.0);
+    ckb::require_cell_type_args32(source::output(pool_out + 3), identity.0);
+    return true;
 }

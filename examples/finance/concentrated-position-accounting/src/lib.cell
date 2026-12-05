@@ -10,7 +10,8 @@ use finance_concentrated_tick_index::{
     RangeLiquidityChange,
     Tick,
     check_range_liquidity,
-    check_tick_opening
+    check_tick_opening,
+    check_witness_tick_opening
 };
 
 private const MAX_LIQUIDITY: u128 = 1000000000000;
@@ -209,6 +210,15 @@ public fn check_position_realisation(pool: Hash, change: RangeLiquidityChange, l
 upper: Tick, upper_path: [Hash; 14], committed_root: Hash, before: PositionBalance, after: PositionBalance,
 amounts: PositionSettlement) -> bool {
     return and {
+        valid_realisation(change, amounts),
+        check_tick_opening(pool, change.lower, lower, lower_path, committed_root),
+        check_tick_opening(pool, change.upper, upper, upper_path, committed_root),
+        position_equations(change, amounts, before, after, lower, upper, lower, upper),
+    };
+}
+
+private fn valid_realisation(change: RangeLiquidityChange, amounts: PositionSettlement) -> bool {
+    return and {
         change.amount == 0,
         change.lower < change.upper,
         change.current <= LAST_TICK,
@@ -219,8 +229,51 @@ amounts: PositionSettlement) -> bool {
         amounts.price == 0,
         amounts.principal_a == 0,
         amounts.principal_b == 0,
-        check_tick_opening(pool, change.lower, lower, lower_path, committed_root),
-        check_tick_opening(pool, change.upper, upper, upper_path, committed_root),
-        position_equations(change, amounts, before, after, lower, upper, lower, upper),
+    };
+}
+
+private fn witness_u128(index: u64, offset: u64) -> u128 {
+    let source_view = source::input(index);
+    let low = witness::u64_le(source_view, offset) as u128;
+    let high = witness::u64_le(source_view, offset + 8) as u128;
+    return low + high * Q64;
+}
+
+private fn witness_tick(index: u64, offset: u64) -> Tick {
+    return new Tick {
+        gross: witness_u128(index, offset),
+        net: witness_u128(index, offset + 16),
+        negative: witness::byte(source::input(index), offset + 32) == 1,
+        growth_outside_a: witness_u128(index, offset + 33),
+        growth_outside_b: witness_u128(index, offset + 49),
+    };
+}
+// Molecule places output_type last. Recover its payload offset only after
+// the bounded field reader has validated the table and its exact extent.
+public fn check_witnessed_position_realisation(index: u64, pool: Hash, change: RangeLiquidityChange,
+committed_root: Hash, before: PositionBalance, after: PositionBalance, amounts: PositionSettlement) -> bool {
+    if (!valid_realisation(change, amounts)) {
+        return false;
+    }
+    let view = source::input(index);
+    let proof = witness::bounded_output_type(view, 1026);
+    if (proof.size != 1026) {
+        return false;
+    }
+    let raw = witness::bounded_raw(view, 65536);
+    if (raw.size < 1026) {
+        return false;
+    }
+    let lower = raw.size - 1026;
+    let upper = lower + 513;
+    if ((witness::byte(view, lower + 32) > 1) || (witness::byte(view, upper + 32) > 1)) {
+        return false;
+    }
+    let lower_tick = witness_tick(index, lower);
+    let upper_tick = witness_tick(index, upper);
+    return and {
+        check_witness_tick_opening(pool, change.lower, lower_tick, index, lower + 65, committed_root),
+        check_witness_tick_opening(pool, change.upper, upper_tick, index, upper + 65, committed_root),
+        position_equations(change, amounts, before, after, lower_tick, upper_tick, lower_tick, upper_tick),
     };
 }

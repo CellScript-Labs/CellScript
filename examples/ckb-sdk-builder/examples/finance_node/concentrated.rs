@@ -5,7 +5,7 @@ use super::{
     cell_index_rpc::sync_node_tip,
     concentrated_history::{read_concentrated_history, ConcentratedHistory, ConcentratedSample},
     concentrated_pool::{script_hash, PoolBalances, PoolKey, PositionOpening, KEY_BYTES, STATE_BYTES},
-    concentrated_positions::{quote_donation, quote_principal, FundingChange, TickRange, MAX_PRICE, MIN_PRICE},
+    concentrated_positions::{quote_donation, quote_principal, FeeAccount, FundingChange, TickRange, MAX_PRICE, MIN_PRICE},
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
     concentrated_tick_index::{RangeLiquidityChange, Tick, TickIndex},
     pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
@@ -18,7 +18,7 @@ use cellscript::{
     EntryWitnessArg as Arg,
 };
 use cellscript_ckb_adapter::CkbSdkAcceptance;
-use ckb_types::{core::TransactionView, packed, prelude::*, H256};
+use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*, H256};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
@@ -56,7 +56,7 @@ impl Programs {
         }
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool = compile("concentrated-pool", true)?;
-        ensure!(pool.code().len() <= 88 * 1024, "concentrated pool exceeds its ELF budget");
+        ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
         Ok(Self { asset, reserve, state_lock, pool, position })
     }
 
@@ -85,7 +85,7 @@ struct Pool {
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
-    let funding = [5, 2, 4, 2];
+    let funding = [6, 2, 4, 2];
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
         deploy_and_fund(node, &programs.all(), std::array::from_fn(|index| (keys[index], funding[index])))?;
@@ -203,11 +203,12 @@ fn open_and_donate(
     let price = wide("sqrt_price")?;
     let full_pool = script_hash(&pool.identity);
     let boundaries = [tick - pool.key.spacing, tick + pool.key.spacing];
+    let range = TickRange::new(boundaries[0], boundaries[1], pool.key.spacing).context("invalid first range")?;
     let liquidity = 7_000;
     let change = TickIndex::reconstruct(full_pool, root, [])
         .map_err(|error| anyhow::anyhow!("opening predecessor root: {error:?}"))?
         .range_liquidity_update(RangeLiquidityChange {
-            range: TickRange::new(boundaries[0], boundaries[1], pool.key.spacing).context("invalid first range")?,
+            range,
             current: tick,
             amount: liquidity,
             funding: FundingChange::Add,
@@ -287,7 +288,7 @@ fn open_and_donate(
             value(node, &opened[index + 4])?.checked_sub(u128::from(amounts[index])).context("wallet cannot fund donation")?;
         outputs.push(token_cell(&programs.asset, node, &pool.key.assets[index], wallet.key, remaining)?);
     }
-    outputs.push(cell(owner, None, vec![]));
+    outputs.push(cell(owner.clone(), None, vec![]));
     let inputs = [opened[0].clone(), opened[1].clone(), opened[2].clone(), opened[4].clone(), opened[5].clone(), wallet.funding()?];
     let donation = node.build(&inputs, outputs, 5, vec![programs.pool.witness(&coords)?])?;
     let (donation, admission) = submit(node, programs, &donation)?;
@@ -304,6 +305,41 @@ fn open_and_donate(
     }
     let (unchanged, archived_data) = node.refresh(&opened[3])?;
     ensure!(unchanged == issued && archived_data == issued_data, "donation changed the position");
+    let index =
+        TickIndex::reconstruct(full_pool, donated.root, [(boundaries[0], change.lower.after), (boundaries[1], change.upper.after)])
+            .map_err(|error| anyhow::anyhow!("settlement predecessor root: {error:?}"))?;
+    let proof = index.position_fee_proof(range);
+    let inside = range
+        .inside_growth(tick, donated.growth, change.lower.after.growth_outside, change.upper.after.growth_outside)
+        .context("could not calculate authenticated inside growth")?;
+    let (payout, fee_account) =
+        FeeAccount::default().accrue(liquidity, inside).context("could not accrue position fees")?.quote_collection();
+    let settled = PoolBalances {
+        position_fees: [donated.position_fees[0] - payout[0], donated.position_fees[1] - payout[1]],
+        revision: donated.revision + 1,
+        ..donated
+    };
+    let mut outputs = pool_cells(programs, pool, settled)?;
+    let position_data = programs.position.data("PositionState", &position.fields_with_fees(fee_account))?;
+    outputs.push(cell(owner.clone(), Some(position_type.clone()), position_data));
+    for (asset, amount) in payout.into_iter().enumerate() {
+        outputs.push(token_cell(&programs.asset, node, &pool.key.assets[asset], wallet.key, amount)?);
+    }
+    let expected = outputs.clone();
+    outputs.push(cell(owner, None, vec![]));
+    let inputs = [successor[0].clone(), successor[1].clone(), successor[2].clone(), opened[3].clone(), wallet.funding()?];
+    let witness = programs.pool.witness(&coords)?.as_builder().output_type(Some(Bytes::copy_from_slice(&proof)).pack()).build();
+    let collect = node.build(
+        &inputs,
+        outputs,
+        expected.len(),
+        vec![witness, packed::WitnessArgs::default(), packed::WitnessArgs::default(), programs.position.witness(&coords)?],
+    )?;
+    let (collect, admission) = submit_with_limits(node, programs, &collect, 4352, 1280)?;
+    let collected = node.complete_submitted(&collect, "concentrated-position-fee-collection", admission)?;
+    for (point, expected) in collected.iter().zip(expected) {
+        ensure!(node.refresh(point)? == expected, "settlement output differs from the signed claim");
+    }
     Ok(json!({
         "position_type":prefixed(&script_hash(&position_type)),
         "position_out_point":prefixed(opened[3].as_slice()),
@@ -311,6 +347,9 @@ fn open_and_donate(
         "pool_after_donation":prefixed(successor[0].as_slice()),
         "liquidity":liquidity, "ticks":boundaries, "tick_root":prefixed(&donated.root),
         "principal":principal, "donated":amounts, "fee_growth_q64":quote.growth.map(|value| value.to_string()),
+        "collection":{"pool_out_point":prefixed(collected[0].as_slice()), "position_out_point":prefixed(collected[3].as_slice()),
+            "amounts":payout, "remaining_position_inventory":settled.position_fees, "fractional_q64":fee_account.fraction,
+            "proof_bytes":proof.len()},
     }))
 }
 
@@ -535,6 +574,16 @@ fn donation(
 }
 
 fn submit(node: &Backend, programs: &Programs, tx: &TransactionView) -> Result<(TransactionView, Value)> {
+    submit_with_limits(node, programs, tx, 4096, 512)
+}
+
+fn submit_with_limits(
+    node: &Backend,
+    programs: &Programs,
+    tx: &TransactionView,
+    transaction_limit: usize,
+    witness_limit: usize,
+) -> Result<(TransactionView, Value)> {
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
     let (signed, signing) = prepared.sign(&programs.all(), node)?;
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
@@ -544,8 +593,8 @@ fn submit(node: &Backend, programs: &Programs, tx: &TransactionView) -> Result<(
     ensure!(
         dry.aggregate_cycles <= 5_000_000
             && pool.tx_pool_cycles <= 5_000_000
-            && signed.data().as_slice().len() <= 4096
-            && witness_bytes <= 512,
+            && signed.data().as_slice().len() <= transaction_limit
+            && witness_bytes <= witness_limit,
         "concentrated pool transaction exceeded its fixed fixture budget"
     );
     let submission = acceptance.submit_signed_protocol_bundle(&signed, &signing, &pool)?;

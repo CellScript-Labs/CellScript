@@ -1,5 +1,6 @@
 //! Pool identity and live candidate checks for the fixed-fee profile.
 
+use super::concentrated_positions::FeeAccount;
 use cellscript::ckb_blake2b256;
 use ckb_types::{bytes::Bytes, core::Capacity, packed, prelude::*};
 
@@ -43,18 +44,22 @@ impl PositionOpening {
     }
 
     pub fn fields(self) -> [(&'static str, Vec<u8>); 11] {
+        self.fields_with_fees(FeeAccount::default())
+    }
+
+    pub fn fields_with_fees(self, fees: FeeAccount) -> [(&'static str, Vec<u8>); 11] {
         [
             ("pool", self.pool.to_vec()),
             ("owner", self.owner.to_vec()),
             ("lower", self.boundaries[0].to_le_bytes().to_vec()),
             ("upper", self.boundaries[1].to_le_bytes().to_vec()),
             ("liquidity", u128::from(self.liquidity).to_le_bytes().to_vec()),
-            ("checkpoint_a", vec![0; 16]),
-            ("checkpoint_b", vec![0; 16]),
-            ("owed_a", vec![0; 16]),
-            ("owed_b", vec![0; 16]),
-            ("fraction_a", vec![0; 8]),
-            ("fraction_b", vec![0; 8]),
+            ("checkpoint_a", fees.checkpoint[0].to_le_bytes().to_vec()),
+            ("checkpoint_b", fees.checkpoint[1].to_le_bytes().to_vec()),
+            ("owed_a", fees.owed[0].to_le_bytes().to_vec()),
+            ("owed_b", fees.owed[1].to_le_bytes().to_vec()),
+            ("fraction_a", fees.fraction[0].to_le_bytes().to_vec()),
+            ("fraction_b", fees.fraction[1].to_le_bytes().to_vec()),
         ]
     }
 }
