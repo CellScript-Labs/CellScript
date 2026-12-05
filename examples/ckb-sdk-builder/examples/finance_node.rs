@@ -44,6 +44,8 @@ mod operations_limits;
 mod order;
 #[path = "../../finance_client/concentrated_pool.rs"]
 mod pool_client;
+#[path = "finance_node/pool_discovery.rs"]
+mod pool_discovery;
 #[path = "../../finance_client/pool_history.rs"]
 mod pool_history;
 #[path = "finance_node/portfolio.rs"]
@@ -62,6 +64,8 @@ mod recovery;
 mod resource_limits;
 #[path = "finance_node/route.rs"]
 mod route;
+#[path = "../../finance_client/route_quote_rpc.rs"]
+mod route_quote_rpc;
 #[path = "../../finance_client/route_search.rs"]
 #[allow(dead_code)]
 mod route_search;
@@ -321,6 +325,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
         ("finance_node/operations.rs", include_str!("finance_node/operations.rs")),
         ("finance_node/operations_limits.rs", include_str!("finance_node/operations_limits.rs")),
+        ("finance_node/pool_discovery.rs", include_str!("finance_node/pool_discovery.rs")),
         ("finance_node/route.rs", include_str!("finance_node/route.rs")),
         ("finance_node/split_route.rs", include_str!("finance_node/split_route.rs")),
         ("finance_node/temporal.rs", include_str!("finance_node/temporal.rs")),
@@ -332,6 +337,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/recovery.rs", include_str!("../../finance_client/recovery.rs")),
         ("finance_client/journal.rs", include_str!("../../finance_client/journal.rs")),
         ("finance_client/cell_index.rs", include_str!("../../finance_client/cell_index.rs")),
+        ("finance_client/cell_index_checkpoint.rs", include_str!("../../finance_client/cell_index_checkpoint.rs")),
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
@@ -342,6 +348,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/time_observation.rs", include_str!("../../finance_client/time_observation.rs")),
         ("finance_client/share_portfolio.rs", include_str!("../../finance_client/share_portfolio.rs")),
         ("finance_client/route_search.rs", include_str!("../../finance_client/route_search.rs")),
+        ("finance_client/route_quote_rpc.rs", include_str!("../../finance_client/route_quote_rpc.rs")),
         ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
     ];

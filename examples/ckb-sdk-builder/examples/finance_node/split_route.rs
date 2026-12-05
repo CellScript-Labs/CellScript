@@ -2,21 +2,21 @@
 
 use super::{
     backend::{cell, prefixed, Backend, Cell, CELL_CAPACITY, FEE},
-    bundle,
-    cell_index::{CellIndex, Filter},
-    cell_index_rpc::sync_node_tip,
-    checked_operation_with_budget, operations, protocol,
+    bundle, checked_operation_with_budget, operations, pool_discovery,
+    pool_discovery::Market,
+    protocol,
     protocol::{Pool, Programs, Wallet},
     quote::{self, Direction, SwapQuote},
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
+    route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{
-        discover, discover_split, ChainSnapshot, Costs, IndexedPool, Leg, PoolModel, Search, SplitQuote, SplitSearch, Trade,
+        discover, discover_split, ChainSnapshot, Costs, IndexedPool, Leg, Search, SplitQuote, SplitResult, SplitSearch, Trade,
     },
     CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::EntryWitnessArg as Arg;
-use cellscript_ckb_adapter::recovery::RecoverySubject;
+use cellscript_ckb_adapter::{recovery::RecoverySubject, CkbSdkAcceptance, ProtocolBundleLiveCellObservation};
 use ckb_types::{
     core::{Capacity, TransactionView},
     packed,
@@ -30,6 +30,12 @@ const SHARED_COSTS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 40_000
 const DIRECT_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 240_000_000_000, witness_bytes: 768, cycles: 10_000_000 };
 const HOP_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 340_000_000_000, witness_bytes: 1024, cycles: 14_000_000 };
 
+struct Execution {
+    trade: Trade,
+    hops: usize,
+    label: &'static str,
+}
+
 pub fn run(
     node: &mut Backend,
     programs: &Programs,
@@ -42,11 +48,12 @@ pub fn run(
         operations::initialise(node, programs, trader, assets.clone(), 801)?,
         operations::initialise(node, programs, second, assets.clone(), 802)?,
     ];
-    for trade in [Trade::ExactInput { gross: 3000, minimum_output: 12_900 }, Trade::ExactOutput { output: 5000, maximum_input: 1600 }]
-    {
-        execute(node, programs, &mut direct, trader, &assets, trade, 1)?;
+    for (trade, label) in [
+        (Trade::ExactInput { gross: 3000, minimum_output: 12_900 }, "atomic-split-exact-input"),
+        (Trade::ExactOutput { output: 5000, maximum_input: 1600 }, "atomic-split-exact-output"),
+    ] {
+        execute(node, programs, &mut direct, trader, &assets, Execution { trade, hops: 1, label })?;
     }
-
     let key = node.key_labels[2];
     let funding = (0..2).map(|_| trader.funding()).collect::<Result<Vec<_>>>()?;
     let mut issuer_payment = cell(node.owner(key), None, vec![]);
@@ -83,10 +90,13 @@ pub fn run(
             .values()
             .filter(|(output, _)| output.lock() == node.owner(trader.key) && output.type_().to_opt().as_ref() == Some(&middle)),
     )?;
-    let [one, _] = direct;
+    let [one, other] = direct;
     let mut mixed = [one, left, right];
-    for trade in [Trade::ExactInput { gross: 2500, minimum_output: 7000 }, Trade::ExactOutput { output: 5000, maximum_input: 2400 }] {
-        execute(node, programs, &mut mixed, trader, &assets, trade, 2)?;
+    for (trade, label) in [
+        (Trade::ExactInput { gross: 2500, minimum_output: 7000 }, "atomic-multihop-split-exact-input"),
+        (Trade::ExactOutput { output: 5000, maximum_input: 2400 }, "atomic-multihop-split-exact-output"),
+    ] {
+        execute(node, programs, &mut mixed, trader, &assets, Execution { trade, hops: 2, label })?;
     }
     let middle_total =
         protocol::sum_amounts(node.live.values().filter(|(output, _)| output.type_().to_opt().as_ref() == Some(&middle)))?;
@@ -99,7 +109,8 @@ pub fn run(
     ensure!(still_held == held_middle, "wallet intermediate balance changed");
     node.records.push(json!({"case":"split-intermediate-asset-accounting","status":"matched",
         "total":middle_total.to_string(),"wallet_before":held_middle.to_string(),"wallet_after":still_held.to_string()}));
-    Ok(())
+    let [one, _, _] = mixed;
+    stale_and_rebuild(node, programs, &mut [one, other], trader, second, &assets)
 }
 
 fn execute(
@@ -108,30 +119,18 @@ fn execute(
     pools: &mut [Pool],
     trader: &mut Wallet,
     assets: &[packed::Script; 2],
-    trade: Trade,
-    hops: usize,
+    execution: Execution,
 ) -> Result<()> {
-    let currencies = assets.each_ref().map(|asset| asset.calc_script_hash().unpack());
-    let (origin, snapshots) = read_pools(node, programs, pools)?;
-    let limits = if hops == 1 { DIRECT_LIMITS } else { HOP_LIMITS };
-    let search = SplitSearch {
-        currencies,
-        trade,
-        maximum_partitions: 127,
-        maximum_examined: 1024,
-        shared_costs: SHARED_COSTS,
-        costs: limits,
-        fee_units_per_shannon: (0, 1),
-    };
-    let result = node.measure_quote("wallet-signed-split", || {
-        discover_split(origin, &snapshots, hops, 256, search).map_err(|error| anyhow::anyhow!("split search: {error:?}"))
-    })?;
+    let Execution { trade, hops, label } = execution;
+    let market = pool_discovery::observe(node, programs, pools)?;
+    let search = search_for(assets, trade, hops);
+    let result = find_split(node, &market, search, hops)?;
     let plan = result.best.context("no split meets the requested limits")?;
     ensure!(plan.paths.iter().map(Vec::len).sum::<usize>() == hops + 1, "expected a direct leg and the requested second path");
     let [spent, received] = plan.amounts.map(u128::from);
-    let single = compare_single_route(origin, &snapshots, search, &plan, hops)?;
+    let single = compare_single_route(market.origin, &market.snapshots, search, &plan, hops)?;
     let before = [protocol::value(node, &trader.a)?, protocol::value(node, &trader.b)?];
-    let ready = build(node, programs, pools, trader, assets, &plan, trade)?;
+    let ready = build(node, programs, pools, trader, assets, BuildQuote { plan: &plan, inputs: &market.inputs(&plan)?, trade })?;
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &ready.transaction)?;
     let (mode, debit, credit, unused_input) = match trade {
         Trade::ExactInput { gross, minimum_output } => ("exact-input", u128::from(gross), u128::from(minimum_output), 0),
@@ -139,14 +138,13 @@ fn execute(
             ("exact-output", u128::from(maximum_input), u128::from(output), u128::from(maximum_input) - spent)
         }
     };
-    let label = if hops == 1 { format!("atomic-split-{mode}") } else { format!("atomic-multihop-split-{mode}") };
     let owner = node.owner(trader.key);
     let scope = ready.legs.iter().flat_map(|(index, _)| pools[*index].identity.as_slice()).copied().collect::<Vec<_>>();
     let intent = FinanceIntent::new(FinanceIntentParameters {
         operation_id: H256::from(ckb_hash::blake2b_256(
             [b"wallet-signed-split-v1".as_slice(), label.as_bytes(), &debit.to_le_bytes(), &credit.to_le_bytes(), &scope].concat(),
         )),
-        operation: label.clone(),
+        operation: label.to_owned(),
         owner: owner.clone(),
         recipient: owner,
         debits: vec![bound(&assets[0], debit), bound(&assets[1], 0)],
@@ -162,18 +160,20 @@ fn execute(
         maximum_capacity_debit_shannons: FEE,
         maximum_occupied_capacity_shannons: plan.costs.occupied_shannons,
     })?;
+    require_current(node, plan.origin, &prepared.observed_inputs)?;
     let points = checked_operation_with_budget(
         node,
         programs,
         &prepared,
         intent,
-        &label,
+        label,
         Some(CommitBudget {
             cycles: plan.costs.cycles,
             transaction_bytes: if hops == 1 { 8192 } else { 12288 },
             witness_bytes: plan.costs.witness_bytes as usize,
         }),
     )?;
+    ensure!(trader.funding()? == ready.funding, "split committed with a different funding Cell");
     let wallet_base = ready.legs.len() * 3;
     for (slot, (index, leg)) in ready.legs.into_iter().enumerate() {
         let pool = &mut pools[index];
@@ -203,7 +203,10 @@ fn execute(
         protocol::value(node, &trader.a)? == before[0] - spent && protocol::value(node, &trader.b)? == before[1] + received,
         "wallet settlement differs from quote"
     );
-    ensure!(!quote_is_current(node, pools, &plan)?, "previous quote still matches consumed predecessors");
+    ensure!(
+        matches!(observe_freshness(&node.rpc, plan.origin, &[])?, QuoteFreshness::TipChanged(_)),
+        "quote still has the original tip after commitment"
+    );
     for leg in plan.paths.iter().flatten() {
         ensure!(pools[pool_index(pools, leg)?].points[0] != leg.predecessor, "split reused a spent predecessor");
     }
@@ -222,8 +225,110 @@ fn execute(
         "actual_occupied_shannons":ready.occupied_shannons,"best_single_path":single,
         "candidate_evaluations":result.examined,"sampled_partitions":result.sampled_partitions,"budget_exhausted":result.budget_exhausted,
         "path_discovery_truncated":result.path_discovery_truncated,"previous_quote_stale":true,
+        "live_inputs_checked_before_signing":prepared.observed_inputs.len(),
     });
     Ok(())
+}
+
+fn stale_and_rebuild(
+    node: &mut Backend,
+    programs: &Programs,
+    pools: &mut [Pool; 2],
+    trader: &mut Wallet,
+    competitor: &mut Wallet,
+    assets: &[packed::Script; 2],
+) -> Result<()> {
+    const OUTPUT: u64 = 10_000;
+    const MAXIMUM: u64 = 4500;
+    let trade = Trade::ExactOutput { output: OUTPUT, maximum_input: MAXIMUM };
+    let market = pool_discovery::observe(node, programs, pools)?;
+    let initial = find_split(node, &market, search_for(assets, trade, 1), 1)?.best.context("missing original race quote")?;
+    let inputs = market.inputs(&initial)?;
+    let bound = BuildQuote { plan: &initial, inputs: &inputs, trade };
+    let funding_count = trader.funding.len();
+    let abandoned = build(node, programs, pools, trader, assets, bound)?;
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &abandoned.transaction)?;
+    require_current(node, initial.origin, &prepared.observed_inputs)?;
+
+    let predecessor = pools[1].points[0].clone();
+    let funding = competitor.funding()?;
+    let (unsigned, _, _) = protocol::swap(programs, node, &pools[1], competitor, funding, 300, Direction::AForB)?;
+    let signed = node.sign(&unsigned)?;
+    let hash = CkbSdkAcceptance::new(&node.rpc).send_transaction(&signed)?;
+    ensure!(hash.as_bytes() == signed.hash().as_slice(), "node returned a different competing hash");
+
+    let same_tip = observe_freshness(&node.rpc, initial.origin, &prepared.observed_inputs)?;
+    ensure!(
+        same_tip == QuoteFreshness::InputUnavailable(predecessor.clone()),
+        "expected a pool input conflict at the same tip: {same_tip:?}"
+    );
+    let rejected = build(node, programs, pools, trader, assets, bound).err().context("stale quote reached materialization")?;
+    ensure!(
+        rejected.to_string().contains("InputUnavailable") && trader.funding.len() == funding_count,
+        "stale quote changed wallet funding or missed the pool conflict"
+    );
+
+    let points = node.complete_submitted(&signed, "split-competing-swap-committed", json!({"competing_hash":hash}))?;
+    competitor.a = points[3].clone();
+    competitor.b = points[4].clone();
+    let mined = observe_freshness(&node.rpc, initial.origin, &inputs)?;
+    ensure!(matches!(mined, QuoteFreshness::TipChanged(_)), "committed successor should invalidate the original quote tip");
+    ensure!(pools[1].points[0] == predecessor, "rebuild should begin with the cached predecessor");
+    let label = "atomic-split-requoted-exact-output";
+    execute(node, programs, pools, trader, assets, Execution { trade, hops: 1, label })?;
+    let original_hash = prefixed(abandoned.transaction.hash().as_slice());
+    let original_status = node.node.rpc("get_transaction", vec![json!(original_hash)])?;
+    ensure!(
+        original_status.is_null() || original_status["tx_status"]["status"] == "unknown",
+        "abandoned transaction reached the node"
+    );
+    let replacement = prefixed(points[0].as_slice());
+    let rebuilt = node.records.last_mut().context("missing rebuilt split receipt")?;
+    let split = &rebuilt["split_route"];
+    ensure!(
+        split["paths"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|path| path.as_array())
+            .flatten()
+            .any(|leg| leg["predecessor"] == replacement),
+        "rebuilt route did not spend the observed replacement"
+    );
+    ensure!(
+        split["input_cap"].as_str().and_then(|amount| amount.parse().ok()) == Some(MAXIMUM)
+            && split["output_floor"].as_str().and_then(|amount| amount.parse().ok()) == Some(OUTPUT),
+        "rebuild changed the requested amount bounds"
+    );
+    rebuilt["quote_rebuild"] = json!({
+        "first_quote_height":initial.origin.height,
+        "first_quote_block":prefixed(&initial.origin.tip),
+        "first_quote_input":initial.amounts[0].to_string(),
+        "stale_predecessor":prefixed(predecessor.as_slice()),
+        "observed_replacement":replacement,
+        "original_unsigned_hash":original_hash,"original_node_status":original_status,
+        "original_signed":false,"original_submitted":false,
+        "before_competing_commit":"input-unavailable-at-same-tip","after_competing_commit":"tip-changed",
+    });
+    Ok(())
+}
+
+fn search_for(assets: &[packed::Script; 2], trade: Trade, hops: usize) -> SplitSearch {
+    SplitSearch {
+        currencies: assets.each_ref().map(|asset| asset.calc_script_hash().unpack()),
+        trade,
+        maximum_partitions: 127,
+        maximum_examined: 1024,
+        shared_costs: SHARED_COSTS,
+        costs: if hops == 1 { DIRECT_LIMITS } else { HOP_LIMITS },
+        fee_units_per_shannon: (0, 1),
+    }
+}
+
+fn find_split(node: &Backend, market: &Market, search: SplitSearch, hops: usize) -> Result<SplitResult> {
+    node.measure_quote("wallet-signed-split", || {
+        discover_split(market.origin, &market.snapshots, hops, 256, search).map_err(|error| anyhow::anyhow!("split search: {error:?}"))
+    })
 }
 
 fn compare_single_route(
@@ -265,37 +370,6 @@ fn compare_single_route(
     }
 }
 
-fn read_pools(node: &Backend, programs: &Programs, pools: &[Pool]) -> Result<(ChainSnapshot, Vec<IndexedPool<'static>>)> {
-    let filters = pools.iter().map(|pool| Filter::TypeHash(pool.identity.calc_script_hash().unpack())).collect();
-    let mut index = CellIndex::new(node.network_domain, filters, 64).map_err(|error| anyhow::anyhow!("pool index: {error:?}"))?;
-    let tip = sync_node_tip(&mut index, &node.rpc, 4096).map_err(|error| anyhow::anyhow!("pool index: {error:?}"))?;
-    let origin = ChainSnapshot { genesis: node.network_domain, tip: tip.hash, height: tip.height, confirmed: false };
-    let snapshots = pools
-        .iter()
-        .map(|pool| {
-            let predecessor = &pool.points[0];
-            let state = index.get(predecessor).context("pool predecessor is missing from the selected branch")?;
-            ensure!(
-                state.output.type_().to_opt().as_ref() == Some(&pool.identity)
-                    && state.output.lock() == pool.controller
-                    && state.data == protocol::pool_data(programs, node, pool, pool.state, pool.revision)?,
-                "indexed pool state differs from the builder predecessor"
-            );
-            let occupied_shannons = pool.points.iter().try_fold(0, |sum, point| {
-                Ok::<_, anyhow::Error>(sum + occupied(node.live.get(point).context("missing cached pool Cell")?)?)
-            })?;
-            Ok(IndexedPool {
-                identity: pool.identity.calc_script_hash().unpack(),
-                predecessor: predecessor.clone(),
-                currencies: pool.assets.each_ref().map(|asset| asset.calc_script_hash().unpack()),
-                model: PoolModel::ConstantProduct(pool.state),
-                costs: Costs { fee_shannons: 0, occupied_shannons, witness_bytes: 256, cycles: 4_000_000 },
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok((origin, snapshots))
-}
-
 fn pool_index(pools: &[Pool], leg: &Leg) -> Result<usize> {
     pools
         .iter()
@@ -303,35 +377,36 @@ fn pool_index(pools: &[Pool], leg: &Leg) -> Result<usize> {
         .context("quoted pool is missing from the builder")
 }
 
-fn quote_is_current(node: &Backend, pools: &[Pool], plan: &SplitQuote) -> Result<bool> {
-    let tip = node.rpc.get_tip_header()?;
-    if plan.origin.genesis != node.network_domain || tip.hash.as_bytes() != plan.origin.tip {
-        return Ok(false);
-    }
-    for leg in plan.paths.iter().flatten() {
-        if pools[pool_index(pools, leg)?].points.first() != Some(&leg.predecessor) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+fn require_current(node: &Backend, origin: ChainSnapshot, inputs: &[ProtocolBundleLiveCellObservation]) -> Result<()> {
+    let status = observe_freshness(&node.rpc, origin, inputs)?;
+    ensure!(status == QuoteFreshness::Current, "split quote is stale: {status:?}");
+    Ok(())
 }
 
 struct Candidate {
     transaction: TransactionView,
     legs: Vec<(usize, SwapQuote)>,
     occupied_shannons: u64,
+    funding: packed::OutPoint,
+}
+
+#[derive(Clone, Copy)]
+struct BuildQuote<'a> {
+    plan: &'a SplitQuote,
+    inputs: &'a [ProtocolBundleLiveCellObservation],
+    trade: Trade,
 }
 
 fn build(
     node: &mut Backend,
     programs: &Programs,
     pools: &[Pool],
-    trader: &mut Wallet,
+    trader: &Wallet,
     assets: &[packed::Script; 2],
-    plan: &SplitQuote,
-    trade: Trade,
+    quote: BuildQuote<'_>,
 ) -> Result<Candidate> {
-    ensure!(quote_is_current(node, pools, plan)?, "split quote is stale");
+    let BuildQuote { plan, inputs: observed, trade } = quote;
+    require_current(node, plan.origin, observed)?;
     let endpoints: [[u8; 32]; 2] = assets.each_ref().map(|asset| asset.calc_script_hash().unpack());
     for path in &plan.paths {
         ensure!(
@@ -394,8 +469,13 @@ fn build(
         }
         quotes.push((index, quoted));
     }
-    inputs.extend([trader.a.clone(), trader.b.clone(), trader.funding()?]);
-    for point in &inputs {
+    ensure!(inputs.iter().eq(observed.iter().map(|cell| &cell.out_point)), "builder pool inputs differ from the quote observation");
+    for cell in observed {
+        node.live.insert(cell.out_point.clone(), (cell.output.clone(), cell.data.clone()));
+    }
+    let funding = trader.funding.last().context("no remaining real funding Cell")?.clone();
+    inputs.extend([trader.a.clone(), trader.b.clone(), funding.clone()]);
+    for point in &inputs[observed.len()..] {
         node.refresh(point)?;
     }
     let remainder = protocol::value(node, &trader.a)?.checked_sub(u128::from(plan.amounts[0])).context("insufficient wallet input")?;
@@ -408,7 +488,7 @@ fn build(
     let occupied_shannons = outputs.iter().try_fold(0u64, |sum, cell| Ok::<_, anyhow::Error>(sum + occupied(cell)?))?;
     ensure!(occupied_shannons <= plan.costs.occupied_shannons, "output occupied capacity exceeds split quote");
     let transaction = node.build(&inputs, outputs, change, witnesses)?;
-    Ok(Candidate { transaction, legs: quotes, occupied_shannons })
+    Ok(Candidate { transaction, legs: quotes, occupied_shannons, funding })
 }
 
 fn occupied(cell: &Cell) -> Result<u64> {

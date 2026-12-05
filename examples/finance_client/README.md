@@ -130,6 +130,14 @@ leg alongside a two-hop route. Each split is one holder-signed transaction
 with a single funding change output and exact remaining asset balances.
 Extension-aware materialization remains open.
 
+[`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
+exact tip coordinates and compares the observed OutPoints, Cell outputs and
+data with the node's transaction-pool view. It rechecks the tip after the
+input reads. A same-tip spend, changed Cell bytes and a replaced tip have
+distinct results. The split fixture uses this check before building and
+again on every materialized input before signing. Requoting uses a fresh
+block replay and preserves the requested maximum input and exact output.
+
 [`cell_index.rs`](cell_index.rs) reconstructs matching live Cells from
 ordered CKB blocks. It preserves the full Cell bytes, OutPoint and creation
 block, supports exact Script identity or Type code filters, and reverses

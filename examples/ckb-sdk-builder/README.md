@@ -332,10 +332,12 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
 ```
 
 Use a fresh run directory. The fixture creates two constant-product pools
-for one asset pair, reads both exact state OutPoints from a bounded block
-replay and checks the state bytes before quoting. It then issues a third
-asset and adds pools for a two-hop route beside one of the direct pools.
-Each of the four trades considers 127 allocations. Generated witnesses
+for one asset pair. A bounded block replay locates the current pool state
+and both reserves for each admitted deployment. The reader decodes the
+state using compiler-emitted fixed Cell layout metadata and checks the
+configured Script identities and corresponding reserve data. The fixture
+then issues a third asset and adds pools for a two-hop route beside one of
+the direct pools. The route search considers 127 allocations. Generated witnesses
 invoke the existing composed-swap entry for every pool. The holder's
 standard signature binds the final wallet outputs. The checked
 ProtocolBundle resolves every Script group and CellDep against the node.
@@ -345,6 +347,14 @@ After inclusion it checks all continuing pools and the holder's balances
 and marks the prior quote stale. For the two-hop path, the intermediate
 asset moves between reserves with equal amounts. The transaction consumes
 and creates no intermediate asset in the trader's wallet.
+
+The final exact-output case prepares a quote, then sends a competing swap
+from a second wallet. The original quote becomes stale at the same tip
+because the transaction pool already uses one of its inputs. The builder
+refuses the old quote before spending any wallet funding. After the
+competing swap commits, discovery reads its live successor, requotes with
+the same input cap and output requirement, and checks the rebuilt
+candidate's full input bytes again before signing.
 
 The two-pool ceiling is 10,000,000 cycles, 8,192 transaction bytes, 768
 witness bytes and 240,000,000,000 shannons of occupied output capacity.
