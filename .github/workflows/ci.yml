@@ -51,8 +51,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
+
+      - name: Check out CI submodules
+        run: git submodule update --init --recursive -- editors/vscode-cellscript tests/benchmarks website
 
       - name: Install Node.js
         uses: actions/setup-node@v4
