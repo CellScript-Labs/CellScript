@@ -1617,14 +1617,34 @@ fn wide_result_coalescing_preserves_reborrow_and_the_first_failure() {
 }
 
 #[test]
-fn repeated_wide_helpers_share_contiguous_witness_array_reads() {
-    let masks = [7u128, (1 << 95) | 3, (1 << 117) | 1, (1 << 94) | 5, (1 << 116) | 7, (1 << 93) | 9, 0, 11];
-    let bytes = masks.iter().flat_map(|mask| mask.to_le_bytes()).collect::<Vec<_>>();
-    for (name, order, shares_loop) in [
-        ("contiguous_wide_masks", [1, 2, 3, 4, 5, 6], true),
-        ("contiguous_wide_masks_to_array_end", [2, 3, 4, 5, 6, 7], true),
-        ("reordered_wide_masks", [1, 3, 2, 4, 6, 5], false),
+fn repeated_wide_helpers_share_regular_witness_array_reads() {
+    let masks = [
+        7u128,
+        (1 << 95) | 3,
+        (1 << 117) | 1,
+        (1 << 94) | 5,
+        (1 << 116) | 7,
+        (1 << 93) | 9,
+        0,
+        11,
+        (1 << 110) | 13,
+        15,
+        (1 << 87) | 17,
+        19,
+        (1 << 96) | 21,
+        23,
+        (1 << 99) | 25,
+        27,
+    ];
+    for (name, order, length, shares_loop) in [
+        ("contiguous_wide_masks", [1, 2, 3, 4, 5, 6], 8, true),
+        ("contiguous_wide_masks_to_array_end", [2, 3, 4, 5, 6, 7], 8, true),
+        ("strided_wide_masks", [1, 3, 5, 7, 9, 11], 16, true),
+        ("strided_wide_masks_to_array_end", [0, 3, 6, 9, 12, 15], 16, true),
+        ("reordered_wide_masks_with_regular_run", [1, 3, 2, 4, 6, 5], 8, true),
+        ("reordered_wide_masks", [1, 3, 2, 6, 4, 5], 8, false),
     ] {
+        let bytes = masks[..length].iter().flat_map(|mask| mask.to_le_bytes()).collect::<Vec<_>>();
         let mut inline = String::new();
         let mut abstraction = String::new();
         let mut current = "seed".to_owned();
@@ -1641,7 +1661,7 @@ fn repeated_wide_helpers_share_contiguous_witness_array_reads() {
         }
         writeln!(inline, "require {current} == expected;").unwrap();
         writeln!(abstraction, "require {current} == expected;").unwrap();
-        let inputs = [((1 << 109) | 17, false), ((1 << 109) | 17, true), (u128::MAX, false), (0, false)]
+        let mut inputs = [((1 << 109) | 17, false), ((1 << 109) | 17, true), (u128::MAX, false), (0, false)]
             .into_iter()
             .map(|(seed, wrong)| {
                 let result = order.into_iter().try_fold(seed, |value, index| {
@@ -1659,11 +1679,15 @@ fn repeated_wide_helpers_share_contiguous_witness_array_reads() {
                 };
                 Input { arguments: vec![Arg::U128(seed), Arg::U128(expected), Arg::Bytes(bytes.clone())], exit_code }
             })
-            .collect();
+            .collect::<Vec<_>>();
+        inputs.push(Input {
+            arguments: vec![Arg::U128(u128::MAX - 3), Arg::U128(0), Arg::Bytes(vec![0; bytes.len()])],
+            exit_code: OVERFLOW,
+        });
         let case = Case {
             name,
             declarations: "",
-            parameters: "witness seed: u128, witness expected: u128, witness masks: [u128; 8]",
+            parameters: &format!("witness seed: u128, witness expected: u128, witness masks: [u128; {length}]"),
             helper: "private fn adjust(value: u128, mask: u128) -> u128 {
                          if value < mask { value ^ mask } else { (value | mask) + 1 }
                      }",
@@ -1676,6 +1700,16 @@ fn repeated_wide_helpers_share_contiguous_witness_array_reads() {
         let record = compiled.verified_lowering_record.as_ref().unwrap();
         let shared = record.typed_semantics.entries.iter().flat_map(|entry| &entry.locals).any(|local| local.name == "argument_index");
         assert_eq!(shared, shares_loop, "{name}");
+        assert_eq!(
+            record
+                .blocks
+                .iter()
+                .any(|block| block.allocated_lifecycle_labels.iter().any(|label| label.starts_with(".Lchecked_array_range_"))),
+            shares_loop,
+            "{name} in-range machine projection"
+        );
+        let frame_bytes = record.entries.iter().map(|entry| entry.frame_size_bytes).max().unwrap();
+        println!("{name} {frame_bytes} frame bytes, {} lowering bytes", serde_json::to_vec(record).unwrap().len());
     }
 }
 

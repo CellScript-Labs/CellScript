@@ -27,13 +27,18 @@ struct IndexedArgument<'a> {
     expression: &'a IndexExpr,
     array: &'a str,
     first: usize,
+    stride: usize,
     length: usize,
 }
 
 impl IndexedArgument<'_> {
+    fn at(&self, position: usize) -> Option<usize> {
+        self.first.checked_add(position.checked_mul(self.stride)?)
+    }
+
     fn matches(&self, argument: &Expr, position: usize) -> bool {
         let Expr::Index(index) = argument else { return false };
-        let Some(value) = self.first.checked_add(position) else { return false };
+        let Some(value) = self.at(position) else { return false };
         value < self.length && constant_array_index(index) == Some((self.array, value))
     }
 }
@@ -89,12 +94,15 @@ impl IrGenerator<'_> {
                 Expr::Bool(_) | Expr::Integer(_) => {}
                 Expr::Index(expression) if *ty == IrType::U128 && parameter != carried && indexed.is_none() => {
                     let (array, first) = constant_array_index(expression)?;
+                    let Expr::Index(next) = second.call.args.get(parameter)? else { return None };
+                    let (next_array, next_index) = constant_array_index(next)?;
+                    let stride = next_index.checked_sub(first).filter(|step| *step > 0)?;
                     let var = vars.get(array)?;
                     let IrType::Array(_, length) = var.ty else { return None };
-                    if !self.witness_wide_array_ids.contains(&var.id) || first >= length {
+                    if !self.witness_wide_array_ids.contains(&var.id) || first >= length || next_array != array {
                         return None;
                     }
-                    indexed = Some(IndexedArgument { parameter, expression, array, first, length });
+                    indexed = Some(IndexedArgument { parameter, expression, array, first, stride, length });
                 }
                 _ => return None,
             }
@@ -135,7 +143,8 @@ impl IrGenerator<'_> {
             last = step;
             count += 1;
         }
-        (count >= MIN_REPEATED_CALLS).then_some(RepeatedCalls {
+        // The cursor also advances after the final successful call.
+        (count >= MIN_REPEATED_CALLS && indexed.as_ref().is_none_or(|index| index.at(count).is_some())).then_some(RepeatedCalls {
             count,
             call,
             carried,
@@ -156,9 +165,14 @@ impl IrGenerator<'_> {
         let accumulated = self.materialize_owned_operand(chain.destination, chain.initial, self.block_mut(blocks, current));
         // An indexed run already has a cursor. Advance it after each
         // successful invocation and use its exclusive end to stop the loop.
-        let (cursor_name, start, step, comparison, end) = match &chain.indexed {
-            Some(indexed) => ("argument_index", indexed.first, BinaryOp::Add, BinaryOp::Lt, indexed.first + chain.count),
-            None => ("remaining_calls", chain.count, BinaryOp::Sub, BinaryOp::Ne, 0),
+        let (cursor_name, start, step, increment, comparison, end) = match &chain.indexed {
+            Some(indexed) => {
+                // Use the last accessed index plus one so the same bound
+                // also proves every load is inside the witness array.
+                let end = indexed.first + (chain.count - 1) * indexed.stride + 1;
+                ("argument_index", indexed.first, BinaryOp::Add, indexed.stride, BinaryOp::Lt, end)
+            }
+            None => ("remaining_calls", chain.count, BinaryOp::Sub, 1, BinaryOp::Ne, 0),
         };
         let cursor = self.new_var(cursor_name, IrType::U64);
         let repeat = self.push_block(blocks);
@@ -197,7 +211,7 @@ impl IrGenerator<'_> {
                 dest: cursor.clone(),
                 op: step,
                 left: IrOperand::Var(cursor.clone()),
-                right: IrOperand::Const(IrConst::U64(1)),
+                right: IrOperand::Const(IrConst::U64(increment as u64)),
             },
             IrInstruction::Binary {
                 dest: more.clone(),
