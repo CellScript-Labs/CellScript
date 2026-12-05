@@ -406,6 +406,31 @@ network fee. A rebalance using the same destination pool still requires
 the separate-transaction path. Repeated-pool atomic commands and
 authenticated alternative branches remain open.
 
+### CKB temporal admission
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane temporal \
+  --run-dir target/finance-node/temporal
+```
+
+Use a fresh run directory. The fixture funds standard wallet Cells on the
+pinned private node. It rejects a signed candidate with a reserved
+`since` flag. It then submits six separate signed payments, covering both
+modes for each of block number, epoch fraction and timestamp. Each payment
+is first rejected as immature. The test records the adjacent node tips
+where preflight last rejected and first accepted the original signed
+bytes, submits at first acceptance, and checks the lower bound against the
+actual inclusion block. Timestamp checks use the inclusion parent's median
+time and observe the node's RFC 0028 activation for relative timestamps.
+
+The fixture also preflights one self-payment with a known historical
+HeaderDep, observes its wallet timer expire, and preflights and includes
+the same signed bytes. The report retains both timestamps and the exact
+historical header hash. See [CKB RFC 0017](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0017-tx-valid-since/0017-tx-valid-since.md)
+and the [pinned verifier](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/verification/src/transaction_verifier.rs).
+
 The [whole-operation freeze history](resource-limits-history/whole-operation-decision-v1.json)
 retains pilot identities, the earlier shared scope-label defect and the exact
 identity-only correction. All case metrics, availability bindings and numeric

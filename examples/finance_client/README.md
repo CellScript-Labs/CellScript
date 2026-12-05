@@ -156,6 +156,14 @@ maturity are established by the node in its validation context. Wallet
 deadlines apply locally. Transaction `since` and `HeaderDep` provide no
 chain-enforced upper expiry. [CKB RFC 0017](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0017-tx-valid-since/0017-tx-valid-since.md)
 
+The [temporal node fixture](../ckb-sdk-builder/README.md#ckb-temporal-admission)
+checks all six modes with standard wallet payments. It records both sides
+of the pool-admission boundary and checks the actual committed block
+against the decoded lower bound. A separate payment uses an unchanged
+historical HeaderDep before and after a wallet-only cutoff. An application
+that requires an on-chain upper deadline needs an independently agreed
+source of current time or freshness.
+
 [`native_capacity.rs`](native_capacity.rs) measures the occupied capacity of
 each final Cell from its actual Lock, Type and data bytes. It reports
 occupied and available shannons by Lock and computes the network fee as

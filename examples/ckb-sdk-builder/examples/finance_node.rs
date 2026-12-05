@@ -68,6 +68,10 @@ mod settlement;
 mod settlement_batch;
 #[path = "finance_node/split_route.rs"]
 mod split_route;
+#[path = "finance_node/temporal.rs"]
+mod temporal;
+#[path = "../../finance_client/time_observation.rs"]
+mod time_observation;
 
 use anyhow::{bail, Context, Result};
 use ckb_types::prelude::*;
@@ -101,6 +105,7 @@ struct Options {
     split_route: bool,
     native_settlement: bool,
     migration: bool,
+    temporal: bool,
     c4: bool,
     resource_limits: Option<PathBuf>,
     operations_limits: Option<PathBuf>,
@@ -133,6 +138,7 @@ impl Options {
             split_route: false,
             native_settlement: false,
             migration: false,
+            temporal: false,
             c4: false,
             resource_limits: None,
             operations_limits: None,
@@ -159,11 +165,12 @@ impl Options {
                     value.split_route = next == "split-route";
                     value.native_settlement = next == "native-settlement";
                     value.migration = next == "liquidity-migration";
+                    value.temporal = next == "temporal";
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "native-settlement" | "liquidity-migration" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, native-settlement or liquidity-migration"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "native-settlement" | "liquidity-migration" | "temporal" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, native-settlement, liquidity-migration or temporal"),
                     }
                 }
                 "--profile" => {
@@ -182,7 +189,12 @@ impl Options {
         if value.observe_history && !value.operations {
             bail!("--observe-history requires the operations reorg fixture");
         }
-        if (value.operations || value.concentrated || value.split_route || value.native_settlement || value.migration)
+        if (value.operations
+            || value.concentrated
+            || value.split_route
+            || value.native_settlement
+            || value.migration
+            || value.temporal)
             && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000)
         {
             bail!("{} uses fixed fixture profiles", value.lane());
@@ -236,6 +248,8 @@ impl Options {
             "native-settlement"
         } else if self.migration {
             "liquidity-migration"
+        } else if self.temporal {
+            "temporal"
         } else if self.split_route {
             "split-route"
         } else if self.operations {
@@ -296,6 +310,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/operations_limits.rs", include_str!("finance_node/operations_limits.rs")),
         ("finance_node/route.rs", include_str!("finance_node/route.rs")),
         ("finance_node/split_route.rs", include_str!("finance_node/split_route.rs")),
+        ("finance_node/temporal.rs", include_str!("finance_node/temporal.rs")),
         ("finance_node/settlement.rs", include_str!("finance_node/settlement.rs")),
         ("finance_node/allocation.rs", include_str!("finance_node/allocation.rs")),
         ("finance_node/resource_limits.rs", include_str!("finance_node/resource_limits.rs")),
@@ -310,6 +325,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/native_capacity.rs", include_str!("../../finance_client/native_capacity.rs")),
         ("finance_client/liquidity_migration.rs", include_str!("../../finance_client/liquidity_migration.rs")),
         ("finance_client/settlement_batch.rs", include_str!("../../finance_client/settlement_batch.rs")),
+        ("finance_client/time_observation.rs", include_str!("../../finance_client/time_observation.rs")),
         ("finance_client/route_search.rs", include_str!("../../finance_client/route_search.rs")),
         ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
@@ -623,6 +639,10 @@ fn execute(options: &Options) -> Result<()> {
     let mut node = backend::Backend::start(options.ckb_repo.clone(), options.ckb_bin.clone(), options.run.clone(), keys)?;
     node.c4 = options.c4;
     let result = (|| -> Result<()> {
+        if options.temporal {
+            eprintln!("[finance-node] exercising the six CKB input time domains");
+            return temporal::run(&mut node);
+        }
         eprintln!("[finance-node] compiling public finance packages for genesis {}", node.genesis);
         if options.native_settlement {
             let asset = native_settlement::compile(&node, &options.root, &options.cellc)?;
@@ -861,6 +881,12 @@ fn execute(options: &Options) -> Result<()> {
         "cases":node.records,"total_wall_ms":started.elapsed().as_secs_f64()*1000.0,"frozen_financial_budgets":"separate measured namespaces: v2 case stages and whole-operation samples including canonical data/witness encoding; consult each validation result; node VM stack/memory unavailable",
         "external_developer_reproduction":"not-performed","security_review":"not-claimed","gates_ci":"not-run"});
     report["compiler_binary_origin"] = json!(options.cellc_origin);
+    if options.temporal {
+        report["elf_compiler"] = Value::Null;
+        report["compiler_cli_roles"] = json!([]);
+        report["signing"] = json!("upstream-secp256k1-sighash-wallet-groups");
+        report["bootstrap"] = json!("template funding is spent to create plain standard-wallet Cells");
+    }
     report["compiler_snapshot_initial_hash"] = json!(options.cellc_snapshot_hash);
     report["compiler_snapshot_unchanged"] = json!(file_hash(&options.cellc)? == options.cellc_snapshot_hash);
     report["application_binary_hash_scope"] = json!("running-process-inode-on-Linux");

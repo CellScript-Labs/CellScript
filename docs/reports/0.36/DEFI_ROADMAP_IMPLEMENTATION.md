@@ -42,7 +42,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | Independent extension execution with a result bound to the specific operation, its position in the plan and its permissions. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) models fixed and bounded fee quotes, LP and protocol splits, and extension charges and rebates separately. A BigInt search checks 2,160 rounding and amount cases. On-chain fee updates, extension results and fee collection remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
-| [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index, and applies a local wallet cutoff. Tests cover wire bounds, absent or reordered dependencies, and an unchanged historical dependency after wallet expiry. The existing typed runtime-view tests exercise the CKB-VM readers. CKB input `since` supplies lower bounds. A transaction-supplied HeaderDep is historical evidence. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
+| [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity from supplied samples. The independent model checks 820 irregular windows. The [node history adapter](../../../examples/finance_client/pool_history.rs) reconstructs actual constant-product prices and geometric reserve depth from committed Cell revisions and canonical block median time. It carries exact block and OutPoint provenance through rollback and reinclusion. On-chain history commitments, concentrated-pool observations and an external consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | Position lifecycle, ownership transfer, collection and non-custodial subscriptions exercised through the SDK and on-chain validation. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
@@ -144,6 +144,29 @@ with assertion error 5 before submission. The valid candidate was then
 included using the original live predecessors. The SHA-256 of the run's
 `finance-node-report.json` was
 `c6fd12fdce30cf945ac23b6eb1c375e5765fe9b8dada19d129fe66f4277db0b0`.
+
+The temporal fixture funded ordinary wallet Cells at block 47. It
+submitted each payment on its first observed pool admission and checked
+the resulting inclusion against its decoded lower bound. Pool admission
+is recorded at the current node tip. Block inclusion has its own height.
+
+| Input domain | Last immature tip | First admitted tip | Included at |
+| --- | ---: | ---: | ---: |
+| Absolute block | 55 | 56 | 59 |
+| Relative block | 55 | 56 | 59 |
+| Absolute epoch | 58 | 59 | 62 |
+| Relative epoch | 58 | 59 | 62 |
+| Absolute timestamp | 100 | 101 | 104 |
+| Relative timestamp | 102 | 103 | 106 |
+
+The SDK and node rejected a reserved flag. A separate signed self-payment
+referencing the header at block 47 remained admissible after the local
+wallet cutoff and was included at block 109. Each of the six time-locked
+payments was 425 bytes with 85 witness bytes. Peak admitted execution was
+1,659,285 cycles. The SHA-256 of the temporal run's `finance-node-report.json`
+was `3a197e47ecab06baeb3e8c2048405164cc13fa59d275032a8071e012cd9ce327`.
+The amounts and planned heights are fixture observations. The chain
+contract comes from [CKB RFC 0017](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0017-tx-valid-since/0017-tx-valid-since.md).
 
 ## Compiler, grammar and package tooling findings
 
