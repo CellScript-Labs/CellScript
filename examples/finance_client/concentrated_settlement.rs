@@ -200,14 +200,14 @@ fn apply_donation(mut state: PoolBalances, mut wallet: [u128; 2], amounts: [u64;
     reserves_fit(state).then_some((state, wallet))
 }
 
-fn settle_balance(mut opening: [u128; 2], request: Request, quote: &SwapExecution) -> Option<[u128; 2]> {
+pub(super) fn settle_balance(mut opening: [u128; 2], request: Request, quote: &SwapExecution) -> Option<[u128; 2]> {
     let spent = usize::from(request.direction == Direction::BToA);
     opening[spent] = opening[spent].checked_sub(u128::from(quote.input))?;
     opening[1 - spent] = opening[1 - spent].checked_add(u128::from(quote.output))?;
     reserves_fit(quote.successor).then_some(opening)
 }
 
-fn reserves_fit(state: PoolBalances) -> bool {
+pub(super) fn reserves_fit(state: PoolBalances) -> bool {
     state.principal.into_iter().enumerate().all(|(asset, principal)| {
         principal
             .checked_add(state.position_fees[asset])

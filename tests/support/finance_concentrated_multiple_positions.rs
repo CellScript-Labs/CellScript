@@ -20,6 +20,9 @@ struct Position {
     point: packed::OutPoint,
 }
 
+#[path = "finance_concentrated_range_settlement.rs"]
+mod range_settlement;
+
 struct PoolFixture<'a> {
     programs: &'a Programs,
     ledger: Ledger,

@@ -551,6 +551,40 @@ The receipt profile covers two swaps, donations while a range is active,
 and balances under one wallet Lock. Liquidity changes and claims within
 the transcript and settlement across different owners remain open.
 
+### Quotes for swaps and position funding in one pool
+
+The [range settlement SDK](../../../examples/finance_client/concentrated_range_settlement.rs)
+builds a quote for a swap followed by a deposit, or a withdrawal followed
+by a swap and redeposit, against an existing position. Each stage uses
+the preceding tick root, principal, fee growth and wallet balances.
+The SDK accrues fees at the old liquidity before changing the position's
+share. A position reopened after a full withdrawal starts from the new
+inside-growth checkpoint and retains the fees it already earned. The same
+funding calculation supplies principal and authenticated leaf updates for
+the private-node fixture's ordinary signed liquidity changes. All 39
+node cases retain their prior cycle counts, transaction sizes and witness
+sizes. The report has SHA-256
+`1c18186e4822b7e73fe251ab77df8315623c46d9e52065d6642dbc7380be8013`.
+
+The quote regression starts from pool and position Cells produced by
+signed CKB-VM transactions. An independent swap model and integer funding
+equations check the stage amounts and closing balances. The withdrawal
+case starts with zero wallet balances and uses its released principal to
+pay for the swap. The SDK rejects a spend before funding, an oversized
+withdrawal, an underfunded deposit, and a mismatched owner or pool. Atomic
+transaction admission for these two sequences remains open.
+
+An on-chain prototype that inlines both funding checks emitted a
+4,503,252-byte lowering record, above the independent checker's 4 MiB
+limit. Sharing the funding check across a bounded loop returned `E2105`
+for reads of `RangeLiquidityChange` after inlining, including its tick
+coordinates, wide liquidity fields and direction flag. A small fixed
+record passed through a bounded loop compiles, so the failure is specific
+to the larger composition tested here. The compact position authorization prototype
+reached 108,104 ELF bytes against the family's 106,496-byte ceiling. The
+current implementation keeps the existing bounds and uses the quote as
+an independent reference for the executable transcript work.
+
 ### Concentrated price history
 
 The concentrated history reader shares the constant-product replay of
