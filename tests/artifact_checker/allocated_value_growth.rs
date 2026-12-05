@@ -49,7 +49,7 @@ fn allocated_allocations_reject_rebound_budget_state_and_zeroing_mutations() {
                     Some(word ^ (1 << 20))
                 } else if instruction.address < first_store && matches!(opcode, 0x13 | 0x33 | 0x37 | 0x1b) && word >> 7 & 31 != 2 {
                     Some(0x00000013)
-                } else if [0x020f8513, 0x00050293, 0x00128293, 0xfff38393].contains(&word) {
+                } else if [0x020f8513, 0x00050293, 0x00828293, 0xff838393].contains(&word) {
                     // Result pointer +32, zero-loop pointer, stride and count.
                     Some(word ^ (1 << 20))
                 } else {
@@ -81,6 +81,13 @@ fn allocated_allocations_reject_rebound_budget_state_and_zeroing_mutations() {
 
             let loop_branch = body.iter().find(|i| i.word & 0x707f == 0x1063 && i.word >> 15 & 31 == 7).unwrap();
             let zero_loop = elf.control_flow.iter().find(|edge| edge.address == loop_branch.address).unwrap().target;
+            let zero_store = body
+                .iter()
+                .find(|i| (zero_loop..loop_branch.address).contains(&i.address) && i.word == 0x00083023)
+                .expect("zeroing loop stores a guarded aligned word");
+            let mut wrong_width = valid.clone();
+            wrong_width.replace_machine_word(zero_store.address, zero_store.word & !0x7000);
+            reject(&wrong_width);
             let outside = elf
                 .instructions
                 .iter()

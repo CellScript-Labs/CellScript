@@ -99,10 +99,12 @@ impl CodeGenerator {
         self.emit_store(StoreOp::Double, "t1", "t6", 24);
         self.emit_add_immediate("a0", "t6", RECORD);
         self.emit("mv t0, a0");
+        // The frame, record starts, header and rounded payload are all
+        // 16-byte aligned. Each guarded word stays in the admitted payload.
         self.emit_label(&zero);
-        self.emit_store(StoreOp::Byte, "zero", "t0", 0);
-        self.emit_add_immediate("t0", "t0", 1);
-        self.emit_add_immediate("t2", "t2", -1);
+        self.emit_store(StoreOp::Double, "zero", "t0", 0);
+        self.emit_add_immediate("t0", "t0", 8);
+        self.emit_add_immediate("t2", "t2", -8);
         self.emit(format!("bnez t2, {zero}"));
         self.emit(format!("j {done}"));
         self.emit_label(&bad);

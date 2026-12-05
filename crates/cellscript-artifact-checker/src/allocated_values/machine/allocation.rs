@@ -215,9 +215,20 @@ impl Machine<'_> {
         c.addi(10, 31, 32)?;
         c.addi(5, 10, 0)?;
         c.bind(zero)?;
-        self.store(&mut c, 0, 5, 0, true, region)?;
-        c.addi(5, 5, 1)?;
-        c.addi(7, 7, -1)?;
+        // The aligned frame address, cursor check, header extent, and rounded
+        // payload above prove an aligned base and a nonzero multiple of 16.
+        // Bind the actual store and guard width to both loop updates. A
+        // different width alone would leave bytes uncleared or overrun them.
+        let mut word = c.clone();
+        let stride = if self.store(&mut word, 0, 5, 0, false, region).is_ok() {
+            c = word;
+            8
+        } else {
+            self.store(&mut c, 0, 5, 0, true, region)?;
+            1
+        };
+        c.addi(5, 5, stride)?;
+        c.addi(7, 7, -stride)?;
         c.branch(1, 7, 0, zero)?;
         c.jump(done)?;
         c.bind(bad)?;
