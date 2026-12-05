@@ -1,6 +1,9 @@
 //! Signed CKB-VM transactions for pool identity and idle reserve accounting.
 #![cfg(all(feature = "cli", not(feature = "wasm")))]
 
+#[path = "../examples/finance_client/cell_index.rs"]
+#[allow(dead_code)]
+mod cell_index;
 #[path = "support/finance_ledger.rs"]
 #[allow(dead_code)]
 mod ledger;
@@ -369,7 +372,54 @@ fn independent_pool_origins_and_reserves_execute_under_shared_code() {
     );
     ledger.reject(&no_pool, &["Inputs[0].Lock"], "reserve-spend-without-pool-transition");
 
+    verify_indexed_pools(&programs, &ledger, &live_pools);
+
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-pool");
     ledger.archive(&directory, &programs.all());
     println!("{} archived complete-transaction VM cases", ledger.records.len());
+}
+
+fn verify_indexed_pools(programs: &Programs, ledger: &Ledger, pools: &[(Wallet, Pool)]) {
+    use cell_index::{CellIndex, Filter};
+    use ckb_testtool::ckb_types::core::{BlockBuilder, EpochNumberWithFraction, HeaderBuilder};
+    let transactions = |name: &str| {
+        ledger
+            .records
+            .iter()
+            .filter(|record| record["case"] == name && record["outcome"] == "accepted")
+            .map(|record| {
+                let bytes = hex::decode(record["transaction"].as_str().unwrap()).unwrap();
+                packed::Transaction::from_slice(&bytes).unwrap().into_view()
+            })
+            .collect::<Vec<_>>()
+    };
+    let created = transactions("permissionless-genesis");
+    let continued = transactions("idle-reserve-donation");
+    assert_eq!((created.len(), continued.len()), (2, 2));
+    // The transactions are the exact VM-accepted bytes from the fixture.
+    // The block containers give this test an independent index timeline.
+    let origin = BlockBuilder::default().transactions(created.clone()).build();
+    let header = HeaderBuilder::default().parent_hash(origin.hash()).number(1).epoch(EpochNumberWithFraction::new(0, 1, 10)).build();
+    let continuation = BlockBuilder::default().header(header).transactions(continued).build();
+    let filter = Filter::TypeCode { code_hash: programs.pool.script(&[]).code_hash().unpack(), hash_type: 4 };
+    let mut index = CellIndex::new(origin.hash().unpack(), vec![filter], 4).unwrap();
+    let creation_point = index.apply(&origin).unwrap();
+    let live_tip = index.apply(&continuation).unwrap();
+    assert_eq!(index.cells().count(), 2);
+    for (offset, (_, pool)) in pools.iter().enumerate() {
+        let cell = index.get(&pool.cells[0]).unwrap();
+        assert_eq!(cell.created_in, live_tip);
+        assert_eq!((&cell.output, &cell.data), (&ledger.live[&pool.cells[0]].0, &ledger.live[&pool.cells[0]].1));
+        let state_lock_code = programs.lock.script(&[]).code_hash();
+        let discovered = pool.key.inspect_candidate(NETWORK, &pool.script, &state_lock_code, &cell.output, &cell.data).unwrap();
+        assert_eq!(discovered.revision, pool.revision);
+        let prior = packed::OutPoint::new(created[offset].hash(), offset as u32);
+        assert!(index.get(&prior).is_none());
+    }
+    index.rollback_to(creation_point).unwrap();
+    for (offset, (tx, (_, pool))) in created.iter().zip(pools).enumerate() {
+        let prior = packed::OutPoint::new(tx.hash(), offset as u32);
+        assert_eq!(index.get(&prior).unwrap().created_in, creation_point);
+        assert!(index.get(&pool.cells[0]).is_none());
+    }
 }

@@ -90,8 +90,24 @@ or input plus estimated network fees. The caller supplies the conversion
 rate. Occupied capacity, witness bytes and cycles have separate quote
 budgets. Incomplete snapshots and unsupported extension configurations are
 returned as named unavailable entries. The routine works on the supplied
-snapshot set. Live indexing, split execution and transaction construction
-remain separate work.
+snapshot set. Split execution and transaction construction remain separate
+work.
+
+[`cell_index.rs`](cell_index.rs) reconstructs matching live Cells from
+ordered CKB blocks. It preserves the full Cell bytes, OutPoint and creation
+block, supports exact Script identity or Type code filters, and reverses
+changes in transaction order when following a replacement branch.
+[`cell_index_rpc.rs`](cell_index_rpc.rs) uses the existing CKB RPC client to
+select a tip and fetch its exact ancestry by block hash. Missing blocks,
+fetch ceilings and retained-journal limits have explicit errors. A failed
+branch update preserves the previous index. Applications can rebuild from
+genesis by advancing through bounded block ranges. [CKB block structure](https://docs.nervos.org/docs/tech-explanation/block)
+
+The index suite switches branches through a local RPC fixture and matches
+a clean rebuild. The concentrated-pool suite reconstructs both pools from
+the exact bytes of its signed VM transactions. The fixture's blocks provide
+a local observation timeline. Synchronization to a running node and
+persistent indexing of the full protocol state remain separate work.
 
 [`native_capacity.rs`](native_capacity.rs) measures the occupied capacity of
 each final Cell from its actual Lock, Type and data bytes. It reports
@@ -179,6 +195,7 @@ cargo test --locked -p cellscript --test finance_concentrated_positions --test f
 cargo test --locked -p cellscript --test finance_settlement_batch --test finance_price_history --test finance_route_search
 cargo test --locked -p cellscript --test finance_native_capacity --test finance_swap_fees --test finance_inventory_curve
 cargo test --locked -p cellscript --test finance_claim_accounting --test finance_liquidity_migration
+cargo test --locked -p cellscript --test finance_cell_index --test finance_concentrated_pool
 cargo test --locked -p cellscript --test finance_protocol migration_quote_matches_existing_signed_withdraw_swap_and_deposit_groups
 ```
 
