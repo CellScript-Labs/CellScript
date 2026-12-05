@@ -1,6 +1,6 @@
 # Concentrated pool identity and reserve custody
 
-This package implements permissionless creation and reserve donations for
+This package implements permissionless creation, first-position funding and reserve donations for
 the fixed-fee profile in [FIN-11](https://github.com/CellScript-Labs/CellScript/issues/61).
 Every pool shares one exact Type Script ELF. The transaction that creates the
 pool supplies its initial identity. Each continuing transaction spends that
@@ -15,8 +15,8 @@ little-endian `u64` fields are the key version, fee mode, fee in basis points,
 tick spacing and extension permissions. The assets are distinct and sorted
 lexicographically by their raw Script hash bytes. Each asset uses the exact
 configured finance asset verifier with CKB `Data2` identity. The deployment
-digest is CKB BLAKE2b-256 of the asset, reserve Lock and state Lock ELF data
-hashes in that order.
+digest is CKB BLAKE2b-256 of the asset, reserve Lock, state Lock and first-position
+Type ELF data hashes in that order.
 
 Version 2 admits fixed fees from 0 to 1,000 basis points, tick spacing from 1
 to 4,096 and zero extension identity and permissions. Each genesis fixes the
@@ -98,7 +98,7 @@ owner input groups with the CKB secp Lock and checks all participating groups.
 | Active donation with both assets | 2,003,138 | 2,670 | 193 |
 | Next active donation with one asset | 1,992,277 | 2,670 | 193 |
 
-The fixture pool ELF is 60,696 bytes. Occupied state capacity is
+The archived donation-only fixture pool ELF was 60,696 bytes. Occupied state capacity is
 64,200,000,000 shannons. The test bounds a transaction at 5,000,000 cycles,
 4,096 serialized bytes and 512 witness bytes, and the pool ELF at 64 KiB.
 The two donation transactions are built against the same live set and have
@@ -107,15 +107,17 @@ deployment identity, a missing pool CellDep, duplicate state, edits to raw
 `since`, reused identity from another OutPoint, a lookalike reserve, changes
 to fees or reserve capacity, reclassification as position fees, idle surplus
 redemption, and reserve spend without a pool transition.
-The active donation cases start from a seeded active predecessor whose
-root is built from a funded range. Subsequent signed transactions run the
-actual pool Type, state Lock, reserve Locks, asset Types and wallet Locks.
-They reject incorrect growth, liquidity or tick root and the use of idle
-surplus in place of position-fee inventory.
+The archived donation-only fixture started from a seeded active
+predecessor. The current [first-position path](../concentrated-position/README.md)
+builds the active predecessor by spending a real empty pool and both
+reserves. The pool computes the two funded boundary leaves directly
+through empty siblings. The exact position Type binds the owner and the
+consumed pool OutPoint. A following donation spends the opened pool and
+its reserves while keeping the position live.
 
 The fixture writes source, ELF, CellDep and signed transaction identities
 to `target/finance-protocol-evidence/concentrated-pool/` and
-`target/finance-protocol-evidence/concentrated-active-donations/`. The
+`target/finance-protocol-evidence/concentrated-position-open/`. The
 [archive replay procedure](../../../docs/CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
 verifies the bytes in a fresh CKB-VM context. The missing CellDep case
 checks the script loader separately.
@@ -160,6 +162,20 @@ capacity of 64,200,000,000 shannons. The SHA-256 of the run's
 The fixture checked the fixed cycle and size bounds. Frozen wall-clock
 timing profiles were outside this run's scope.
 
-Live active-position creation, swaps, extension execution and external
-review remain open in the
+The opening run on the same pinned CKB revision recorded 13 committed
+cases. After re-including the two idle donations, it opened the first
+range on pool A and then donated to its active liquidity.
+
+| Current opening fixture | Node cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| First owner-bound position | 2,275,016 | 3,166 | 237 |
+| Donation after opening | 1,980,250 | 2,744 | 193 |
+
+Both cases used the actual SDK-signed transactions. Dry-run and
+transaction-pool cycles agreed. The pool ELF is 87,816 bytes under an
+88 KiB opening-fixture ceiling. The SHA-256 of this node report is
+`39fb692d868685da899f8d52f9f9db125be1d07c01c28ac9e3e18b2ca0b3134f`.
+
+Additional positions, live withdrawal and fee collection, swaps,
+extension execution and external review remain open in the
 [roadmap record](../../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md).

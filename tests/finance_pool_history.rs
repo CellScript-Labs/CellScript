@@ -5,6 +5,7 @@ mod cell_index;
 #[allow(dead_code)]
 mod concentrated_history;
 #[path = "../examples/finance_client/concentrated_pool.rs"]
+#[allow(dead_code)]
 mod concentrated_pool;
 #[path = "../examples/finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]

@@ -1,0 +1,101 @@
+module finance_concentrated_position;
+
+public resource PoolState has store {
+    asset_a: Hash,
+    asset_b: Hash,
+    network: Hash,
+    deployment: Hash,
+    hook: Hash,
+    version: u64,
+    fee_mode: u64,
+    fee_bps: u64,
+    tick_spacing: u64,
+    hook_permissions: u64,
+    sqrt_price: u128,
+    tick_index: u64,
+    active_liquidity: u128,
+    tick_root: Hash,
+    principal_a: u128,
+    principal_b: u128,
+    position_fees_a: u128,
+    position_fees_b: u128,
+    protocol_fees_a: u128,
+    protocol_fees_b: u128,
+    extension_fees_a: u128,
+    extension_fees_b: u128,
+    claim_backing_a: u128,
+    claim_backing_b: u128,
+    fee_growth_a: u128,
+    fee_growth_b: u128,
+    idle_surplus_a: u128,
+    idle_surplus_b: u128,
+    revision: u64,
+}
+
+public resource PositionState has store {
+    pool: Hash,
+    owner: Hash,
+    lower: u64,
+    upper: u64,
+    liquidity: u128,
+    checkpoint_a: u128,
+    checkpoint_b: u128,
+    owed_a: u128,
+    owed_b: u128,
+    fraction_a: u64,
+    fraction_b: u64,
+}
+
+private struct PositionOrigin has fixed, serializable {
+    pool: Hash,
+    owner: Hash,
+    lower: u64,
+    upper: u64,
+    previous_tx: Hash,
+    previous_index: u32,
+}
+
+public fn position_origin(pool: Hash, owner: Hash, lower: u64, upper: u64, previous_tx: Hash, previous_index: u32) -> Hash {
+    return ckb::hash_data_packed(new PositionOrigin {
+        pool: pool,
+        owner: owner,
+        lower: lower,
+        upper: upper,
+        previous_tx: previous_tx,
+        previous_index: previous_index,
+    });
+}
+
+public action verify(witness pool_in: u64, witness pool_out: u64) {
+    require ckb::cell_count(source::group_input(0)) == 0;
+    require ckb::cell_count(source::group_output(0)) == 1;
+    require (pool_in <= 28) && (pool_out <= 28);
+    let prior = source::input(pool_in);
+    let successor = source::output(pool_out);
+    let position = source::output(pool_out + 3);
+    let state = ckb::group_output::<PositionState>(0).data;
+    ckb::require_cell_type_hash(position, ckb::current_script_hash());
+    ckb::require_cell_type_hash(prior, state.pool);
+    ckb::require_cell_type_hash(successor, state.pool);
+    ckb::require_cell_lock_hash(source::input(pool_in + 3), state.owner);
+    ckb::require_cell_lock_hash(position, state.owner);
+    require (ckb::cell_data_size(prior) == 504) && (ckb::cell_data_size(successor) == 504);
+    let prior_pool = ckb::input::<PoolState>(pool_in).data;
+    let successor_pool = ckb::output::<PoolState>(pool_out).data;
+    require (prior_pool.tick_root == Hash::zero()) && (prior_pool.active_liquidity == 0) && (successor_pool.tick_root != Hash::zero());
+    require and {
+        state.lower < state.upper,
+        state.upper <= 8192,
+        state.liquidity > 0,
+        state.liquidity <= 1000000000000,
+        state.checkpoint_a == 0,
+        state.checkpoint_b == 0,
+        state.owed_a == 0,
+        state.owed_b == 0,
+        state.fraction_a == 0,
+        state.fraction_b == 0,
+    };
+    let identity = position_origin(state.pool, state.owner, state.lower, state.upper, ckb::input_out_point_tx_hash(prior),
+    ckb::input_out_point_index(prior));
+    ckb::require_cell_type_args32(position, identity.0);
+}

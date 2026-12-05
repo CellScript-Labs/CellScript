@@ -4,10 +4,25 @@ use finance_concentrated_deployment::{
     network_domain,
     asset_code_hash,
     reserve_code_hash,
-    state_lock_code_hash
+    state_lock_code_hash,
+    position_code_hash
 };
 
-use finance_concentrated_math::sqrt_price_at_tick;
+use finance_concentrated_math::{
+    sqrt_price_at_tick,
+    range_amounts
+};
+
+use finance_concentrated_position::{
+    PoolState,
+    PositionState,
+    position_origin
+};
+
+use finance_concentrated_tick_index::{
+    RangeLiquidityChange,
+    check_first_range_root
+};
 
 use finance_layouts::ReserveData;
 
@@ -36,38 +51,6 @@ public struct PoolKey has fixed, serializable {
     hook_permissions: u64,
 }
 
-public resource PoolState has store {
-    asset_a: Hash,
-    asset_b: Hash,
-    network: Hash,
-    deployment: Hash,
-    hook: Hash,
-    version: u64,
-    fee_mode: u64,
-    fee_bps: u64,
-    tick_spacing: u64,
-    hook_permissions: u64,
-    sqrt_price: u128,
-    tick_index: u64,
-    active_liquidity: u128,
-    tick_root: Hash,
-    principal_a: u128,
-    principal_b: u128,
-    position_fees_a: u128,
-    position_fees_b: u128,
-    protocol_fees_a: u128,
-    protocol_fees_b: u128,
-    extension_fees_a: u128,
-    extension_fees_b: u128,
-    claim_backing_a: u128,
-    claim_backing_b: u128,
-    fee_growth_a: u128,
-    fee_growth_b: u128,
-    idle_surplus_a: u128,
-    idle_surplus_b: u128,
-    revision: u64,
-}
-
 private struct PoolIdentity has fixed, serializable {
     since: u64,
     tx_hash: Hash,
@@ -80,6 +63,7 @@ private struct DeploymentCodes has fixed, serializable {
     asset_code: Hash,
     reserve_code: Hash,
     state_code: Hash,
+    position_code: Hash,
 }
 
 public action verify(witness state_input: u64, witness state_output: u64) {
@@ -102,12 +86,14 @@ private fn admitted_key(key: PoolKey) -> bool {
     let asset_code = asset_code_hash();
     let reserve_code = reserve_code_hash();
     let state_code = state_lock_code_hash();
+    let position_code = position_code_hash();
     let codes = new DeploymentCodes {
         asset_code: asset_code,
         reserve_code: reserve_code,
         state_code: state_code,
+        position_code: position_code,
     };
-    return (key.version == 2) && (key.fee_mode == 0) && (key.fee_bps <= 1000) && (key.tick_spacing > 0) && (key.tick_spacing <= 4096) && (key.hook == Hash::zero()) && (key.hook_permissions == 0) && (key.network != Hash::zero()) && (key.network == network_domain()) && (asset_code != Hash::zero()) && (reserve_code != Hash::zero()) && (state_code != Hash::zero()) && (key.deployment == ckb::hash_data_packed(codes));
+    return (key.version == 2) && (key.fee_mode == 0) && (key.fee_bps <= 1000) && (key.tick_spacing > 0) && (key.tick_spacing <= 4096) && (key.hook == Hash::zero()) && (key.hook_permissions == 0) && (key.network != Hash::zero()) && (key.network == network_domain()) && (asset_code != Hash::zero()) && (reserve_code != Hash::zero()) && (state_code != Hash::zero()) && (position_code != Hash::zero()) && (key.deployment == ckb::hash_data_packed(codes));
 }
 
 private fn reserve_total(principal: u128, positions: u128, protocol: u128, extensions: u128, claims: u128,
@@ -201,7 +187,16 @@ pool: Hash, controller: Hash,) -> bool {
     if ((prior.revision == MAX_U64) || (next.revision != prior.revision + 1)) {
         return false;
     }
-    if (prior.active_liquidity == 0) {
+    let tx = ckb::input_out_point_tx_hash(before);
+    let index = ckb::input_out_point_index(before) as u64;
+    if (index > 4294967293) {
+        return false;
+    }
+    if ((prior.tick_root == Hash::zero()) && (next.tick_root != Hash::zero())) {
+        if (!valid_first_position(state_input, state_output, prior_view, next_view, pool)) {
+            return false;
+        }
+    } else if (prior.active_liquidity == 0) {
         // The prefix includes both growth counters and all other balances.
         if ((ckb::cell_data_blake2b_span(before, 0, STATE_BYTES - 40) != ckb::cell_data_blake2b_span(after,
         0, STATE_BYTES - 40)) || (next.idle_surplus_a < prior.idle_surplus_a) || (next.idle_surplus_b < prior.idle_surplus_b) || ((next.idle_surplus_a == prior.idle_surplus_a) && (next.idle_surplus_b == prior.idle_surplus_b))) {
@@ -212,11 +207,6 @@ pool: Hash, controller: Hash,) -> bool {
             return false;
         }
     }
-    let tx = ckb::input_out_point_tx_hash(before);
-    let index = ckb::input_out_point_index(before) as u64;
-    if (index > 4294967293) {
-        return false;
-    }
     let prior_a = reserve_total(prior.principal_a, prior.position_fees_a, prior.protocol_fees_a, prior.extension_fees_a,
     prior.claim_backing_a, prior.idle_surplus_a);
     let prior_b = reserve_total(prior.principal_b, prior.position_fees_b, prior.protocol_fees_b, prior.extension_fees_b,
@@ -224,6 +214,58 @@ pool: Hash, controller: Hash,) -> bool {
     return reserve_input(state_input + 1, state_output + 1, tx, index + 1, prior_a, pool, controller,
     next.asset_a) && reserve_input(state_input + 2, state_output + 2, tx, index + 2, prior_b, pool, controller,
     next.asset_b);
+}
+
+private fn valid_first_position(state_input: u64, state_output: u64, prior_view: InputView<PoolState>,
+next_view: OutputView<PoolState>, pool: Hash) -> bool {
+    let before = source::input(state_input);
+    let after = source::output(state_output);
+    let prior = prior_view.data;
+    let next = next_view.data;
+    if or {
+        state_input + 3 >= ckb::cell_count(source::input(0)),
+        state_output + 3 >= ckb::cell_count(source::output(0)),
+        prior.principal_a != 0,
+        prior.principal_b != 0,
+        prior.fee_growth_a != 0,
+        prior.fee_growth_b != 0,
+        ckb::cell_data_blake2b_span(before, 0, 224) != ckb::cell_data_blake2b_span(after, 0, 224),
+        ckb::cell_data_blake2b_span(before, 304, 192) != ckb::cell_data_blake2b_span(after, 304, 192),
+    }
+    {
+        return false;
+    }
+    let index = state_output + 3;
+    let output = source::output(index);
+    ckb::require_cell_type_script_hash_type(output, position_code_hash(), 4);
+    let position = ckb::output::<PositionState>(index).data;
+    if (position.pool != pool) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(source::input(state_input + 3), position.owner);
+    ckb::require_cell_lock_hash(output, position.owner);
+    let identity = position_origin(pool, position.owner, position.lower, position.upper, ckb::input_out_point_tx_hash(before),
+    ckb::input_out_point_index(before));
+    ckb::require_cell_type_args32(output, identity.0);
+    let range = new RangeLiquidityChange {
+        lower: position.lower,
+        upper: position.upper,
+        current: prior.tick_index,
+        spacing: prior.tick_spacing,
+        amount: position.liquidity,
+        increase: true,
+        active_before: prior.active_liquidity,
+        active_after: next.active_liquidity,
+        global_a: prior.fee_growth_a,
+        global_b: prior.fee_growth_b,
+    };
+    if (!check_first_range_root(pool, range, next.tick_root)) {
+        return false;
+    }
+    let lower = sqrt_price_at_tick(position.lower);
+    let upper = sqrt_price_at_tick(position.upper);
+    let funding = range_amounts(lower.value, upper.value, prior.sqrt_price, position.liquidity, true);
+    return lower.accepted && upper.accepted && funding.accepted && (funding.a == next.principal_a) && (funding.b == next.principal_b);
 }
 
 private fn donation_growth(active: u128, before: u128, after: u128, previous_growth: u128, next_growth: u128) -> bool {

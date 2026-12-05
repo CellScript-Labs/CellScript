@@ -7,6 +7,58 @@ pub const KEY_BYTES: usize = 200;
 pub const STATE_BYTES: usize = 504;
 pub type Digest = [u8; 32];
 
+#[derive(Clone, Copy)]
+pub struct PoolBalances {
+    pub price: u128,
+    pub tick: u64,
+    pub liquidity: u64,
+    pub root: Digest,
+    pub principal: [u128; 2],
+    pub position_fees: [u128; 2],
+    pub growth: [u128; 2],
+    pub surplus: [u128; 2],
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct PositionOpening {
+    pub pool: Digest,
+    pub owner: Digest,
+    pub boundaries: [u64; 2],
+    pub liquidity: u64,
+}
+
+impl PositionOpening {
+    pub fn script(self, code_hash: packed::Byte32, predecessor: &packed::OutPoint) -> packed::Script {
+        let mut origin = Vec::from(self.pool);
+        origin.extend(self.owner);
+        origin.extend(self.boundaries.into_iter().flat_map(u64::to_le_bytes));
+        origin.extend_from_slice(predecessor.tx_hash().as_slice());
+        origin.extend(u32::from(predecessor.index()).to_le_bytes());
+        packed::Script::new_builder()
+            .code_hash(code_hash)
+            .hash_type(4u8)
+            .args(Bytes::copy_from_slice(&ckb_blake2b256(&origin)).pack())
+            .build()
+    }
+
+    pub fn fields(self) -> [(&'static str, Vec<u8>); 11] {
+        [
+            ("pool", self.pool.to_vec()),
+            ("owner", self.owner.to_vec()),
+            ("lower", self.boundaries[0].to_le_bytes().to_vec()),
+            ("upper", self.boundaries[1].to_le_bytes().to_vec()),
+            ("liquidity", u128::from(self.liquidity).to_le_bytes().to_vec()),
+            ("checkpoint_a", vec![0; 16]),
+            ("checkpoint_b", vec![0; 16]),
+            ("owed_a", vec![0; 16]),
+            ("owed_b", vec![0; 16]),
+            ("fraction_a", vec![0; 8]),
+            ("fraction_b", vec![0; 8]),
+        ]
+    }
+}
+
 #[derive(Clone)]
 pub struct PoolKey {
     pub assets: [packed::Script; 2],
@@ -58,28 +110,42 @@ impl PoolKey {
 
     /// Encoder fields for the fixture's idle pool at tick zero and price one.
     pub fn idle_state_fields(&self, revision: u64, surplus: [u128; 2]) -> Vec<(&str, Vec<u8>)> {
+        self.state_fields(PoolBalances {
+            price: 1u128 << 32,
+            tick: 4096,
+            liquidity: 0,
+            root: [0; 32],
+            principal: [0; 2],
+            position_fees: [0; 2],
+            growth: [0; 2],
+            surplus,
+            revision,
+        })
+    }
+
+    pub fn state_fields(&self, state: PoolBalances) -> Vec<(&str, Vec<u8>)> {
         self.fields()
             .into_iter()
             .chain([
-                ("sqrt_price", (1u128 << 32).to_le_bytes().to_vec()),
-                ("tick_index", 4096u64.to_le_bytes().to_vec()),
-                ("active_liquidity", vec![0; 16]),
-                ("tick_root", vec![0; 32]),
-                ("principal_a", vec![0; 16]),
-                ("principal_b", vec![0; 16]),
-                ("position_fees_a", vec![0; 16]),
-                ("position_fees_b", vec![0; 16]),
+                ("sqrt_price", state.price.to_le_bytes().to_vec()),
+                ("tick_index", state.tick.to_le_bytes().to_vec()),
+                ("active_liquidity", u128::from(state.liquidity).to_le_bytes().to_vec()),
+                ("tick_root", state.root.to_vec()),
+                ("principal_a", state.principal[0].to_le_bytes().to_vec()),
+                ("principal_b", state.principal[1].to_le_bytes().to_vec()),
+                ("position_fees_a", state.position_fees[0].to_le_bytes().to_vec()),
+                ("position_fees_b", state.position_fees[1].to_le_bytes().to_vec()),
                 ("protocol_fees_a", vec![0; 16]),
                 ("protocol_fees_b", vec![0; 16]),
                 ("extension_fees_a", vec![0; 16]),
                 ("extension_fees_b", vec![0; 16]),
                 ("claim_backing_a", vec![0; 16]),
                 ("claim_backing_b", vec![0; 16]),
-                ("fee_growth_a", vec![0; 16]),
-                ("fee_growth_b", vec![0; 16]),
-                ("idle_surplus_a", surplus[0].to_le_bytes().to_vec()),
-                ("idle_surplus_b", surplus[1].to_le_bytes().to_vec()),
-                ("revision", revision.to_le_bytes().to_vec()),
+                ("fee_growth_a", state.growth[0].to_le_bytes().to_vec()),
+                ("fee_growth_b", state.growth[1].to_le_bytes().to_vec()),
+                ("idle_surplus_a", state.surplus[0].to_le_bytes().to_vec()),
+                ("idle_surplus_b", state.surplus[1].to_le_bytes().to_vec()),
+                ("revision", state.revision.to_le_bytes().to_vec()),
             ])
             .collect()
     }

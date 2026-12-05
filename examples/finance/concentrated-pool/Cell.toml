@@ -8,6 +8,8 @@ entry = "src/main.cell"
 [dependencies]
 finance_concentrated_deployment = { path = "../concentrated-deployment" }
 finance_concentrated_math = { path = "../concentrated-math" }
+finance_concentrated_position = { path = "../concentrated-position" }
+finance_concentrated_tick_index = { path = "../concentrated-tick-index" }
 finance_layouts = { path = "../layouts" }
 
 [build]

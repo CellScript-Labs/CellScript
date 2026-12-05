@@ -336,9 +336,13 @@ after re-including both original signed donations on a replacement branch.
 The report's `concentrated_pools.price_history` object records the revision,
 root, OutPoint, block and median time of each observation. The oracle query
 returns `NoLiquidity` for each observed window across the idle states.
+After reinclusion the fixture opens an owner-bound position on the first
+pool using the generated pool and position witnesses. It then submits
+an active donation and reconciles the committed growth counters, reserve
+Cells and still-live position.
 The four initial pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The pool
-ELF ceiling is 64 KiB. See the [pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
+ELF ceiling for the opening fixture is 88 KiB. See the [pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
 for the admitted lifecycle.
 
 ### Atomic split routes

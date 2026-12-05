@@ -4,10 +4,10 @@ use super::{
     cell_index::{BlockRef, CellIndex, Filter},
     cell_index_rpc::sync_node_tip,
     concentrated_history::{read_concentrated_history, ConcentratedHistory, ConcentratedSample},
-    concentrated_pool::{script_hash, PoolKey, KEY_BYTES, STATE_BYTES},
-    concentrated_positions::{MAX_PRICE, MIN_PRICE},
+    concentrated_pool::{script_hash, PoolBalances, PoolKey, PositionOpening, KEY_BYTES, STATE_BYTES},
+    concentrated_positions::{quote_donation, quote_principal, FundingChange, TickRange, MAX_PRICE, MIN_PRICE},
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
-    concentrated_tick_index::{Tick, TickIndex},
+    concentrated_tick_index::{RangeLiquidityChange, Tick, TickIndex},
     pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
     price_history::{HistoryError, MAX_OBSERVATIONS},
     protocol::{deploy_and_fund, issue_asset, reserve_cell, token_cell, value, Wallet},
@@ -27,6 +27,7 @@ pub struct Programs {
     reserve: Program,
     state_lock: Program,
     pool: Program,
+    position: Program,
 }
 
 impl Programs {
@@ -41,11 +42,13 @@ impl Programs {
         let asset = compile("asset", true)?;
         let reserve = compile("reserve", false)?;
         let state_lock = compile("concentrated-state-lock", false)?;
+        let position = compile("concentrated-position", true)?;
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
             ("asset_code_hash", ckb_hash::blake2b_256(asset.code())),
             ("reserve_code_hash", ckb_hash::blake2b_256(reserve.code())),
             ("state_lock_code_hash", ckb_hash::blake2b_256(state_lock.code())),
+            ("position_code_hash", ckb_hash::blake2b_256(position.code())),
             ("network_domain", node.network_domain),
         ] {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
@@ -53,12 +56,12 @@ impl Programs {
         }
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool = compile("concentrated-pool", true)?;
-        ensure!(pool.code().len() <= 64 * 1024, "concentrated pool exceeds its ELF budget");
-        Ok(Self { asset, reserve, state_lock, pool })
+        ensure!(pool.code().len() <= 88 * 1024, "concentrated pool exceeds its ELF budget");
+        Ok(Self { asset, reserve, state_lock, pool, position })
     }
 
-    pub fn all(&self) -> [&Program; 4] {
-        [&self.asset, &self.reserve, &self.state_lock, &self.pool]
+    pub fn all(&self) -> [&Program; 5] {
+        [&self.asset, &self.reserve, &self.state_lock, &self.pool, &self.position]
     }
 
     fn outputs(&self, key: &PoolKey, identity: &packed::Script, revision: u64, surplus: [u128; 2]) -> Result<Vec<Cell>> {
@@ -82,7 +85,7 @@ struct Pool {
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
-    let funding = [4, 2, 4, 2];
+    let funding = [5, 2, 4, 2];
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
         deploy_and_fund(node, &programs.all(), std::array::from_fn(|index| (keys[index], funding[index])))?;
@@ -113,7 +116,7 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let tip = sync_node_tip(&mut index, &node.rpc, 4096).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     ensure!(index.cells().count() == 2, "index should track two live states");
     let mut pools = Vec::new();
-    for (pool, outputs, reserves) in [(first_pool, first_outputs, [50, 20]), (second_pool, second_outputs, [51, 20])] {
+    for (pool, outputs, reserves) in [(&first_pool, &first_outputs, [50, 20]), (&second_pool, &second_outputs, [51, 20])] {
         let indexed = index.get(&outputs[0]).context("pool successor missing from block index")?;
         ensure!(index.get(&pool.state).is_none(), "spent pool predecessor still appears live");
         let (state, data) = node.refresh(&outputs[0])?;
@@ -163,9 +166,152 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "fee_growth_q64":growth.map(|value| value.to_string()),
             "tick_observation":observation}));
     }
+    let opening = open_and_donate(node, programs, &first_pool, &mut first, &first_outputs, &state_contract)?;
     Ok(json!({"pools":pools,"shared_pool_elf_bytes":programs.pool.code().len(),"index_tip_hash":prefixed(&tip.hash),
         "donation_inputs_disjoint":true,"both_donations_submitted_before_mining":true,
-        "price_history":histories}))
+        "price_history":histories,"first_position":opening}))
+}
+
+fn pool_cells(programs: &Programs, pool: &Pool, balances: PoolBalances) -> Result<Vec<Cell>> {
+    let lock = programs.state_lock.script(pool.identity.calc_script_hash().as_slice());
+    let mut outputs =
+        vec![cell(lock.clone(), Some(pool.identity.clone()), programs.pool.data("PoolState", &pool.key.state_fields(balances))?)];
+    for index in 0..2 {
+        let amount = balances.principal[index] + balances.position_fees[index] + balances.surplus[index];
+        outputs.push(reserve_cell(&programs.reserve, &pool.key.assets[index], &pool.identity, &lock, amount)?);
+    }
+    Ok(outputs)
+}
+
+fn open_and_donate(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    wallet: &mut Wallet,
+    idle: &[packed::OutPoint],
+    layout: &FixedCellContract,
+) -> Result<Value> {
+    let (_, idle_data) = node.refresh(&idle[0])?;
+    let fields = layout.decode_fields(&idle_data)?;
+    let wide = |field| -> Result<u128> {
+        let value = *fields.get(field).with_context(|| format!("missing pool state field {field}"))?;
+        Ok(u128::from_le_bytes(value.try_into()?))
+    };
+    let root: [u8; 32] = (*fields.get("tick_root").context("missing idle tick root")?).try_into()?;
+    let tick = u64::from_le_bytes((*fields.get("tick_index").context("missing current tick")?).try_into()?);
+    let revision = u64::from_le_bytes((*fields.get("revision").context("missing pool revision")?).try_into()?);
+    let price = wide("sqrt_price")?;
+    let full_pool = script_hash(&pool.identity);
+    let boundaries = [tick - pool.key.spacing, tick + pool.key.spacing];
+    let liquidity = 7_000;
+    let change = TickIndex::reconstruct(full_pool, root, [])
+        .map_err(|error| anyhow::anyhow!("opening predecessor root: {error:?}"))?
+        .range_liquidity_update(RangeLiquidityChange {
+            range: TickRange::new(boundaries[0], boundaries[1], pool.key.spacing).context("invalid first range")?,
+            current: tick,
+            amount: liquidity,
+            funding: FundingChange::Add,
+            active_before: 0,
+            growth: [0; 2],
+        })
+        .context("could not derive both funded tick leaves")?;
+    let principal = quote_principal(
+        [
+            range::price_at_tick(boundaries[0]).context("lower tick price")?,
+            range::price_at_tick(boundaries[1]).context("upper tick price")?,
+        ],
+        price,
+        liquidity,
+        FundingChange::Add,
+    )
+    .context("could not quote first range funding")?
+    .map(u128::from);
+    let prior_growth = [wide("fee_growth_a")?, wide("fee_growth_b")?];
+    let balances = PoolBalances {
+        price,
+        tick,
+        liquidity,
+        root: change.next_root,
+        principal,
+        position_fees: [0; 2],
+        growth: prior_growth,
+        surplus: [wide("idle_surplus_a")?, wide("idle_surplus_b")?],
+        revision: revision + 1,
+    };
+    let owner = node.owner(wallet.key);
+    let position = PositionOpening { pool: full_pool, owner: script_hash(&owner), boundaries, liquidity };
+    let position_type = position.script(programs.position.script(&[]).code_hash(), &idle[0]);
+    let position_data = programs.position.data("PositionState", &position.fields())?;
+    let mut outputs = pool_cells(programs, pool, balances)?;
+    outputs.push(cell(owner.clone(), Some(position_type.clone()), position_data.clone()));
+    for index in 0..2 {
+        let remaining = value(node, &idle[index + 3])?.checked_sub(principal[index]).context("wallet cannot fund its first range")?;
+        outputs.push(token_cell(&programs.asset, node, &pool.key.assets[index], wallet.key, remaining)?);
+    }
+    outputs.push(cell(owner.clone(), None, vec![]));
+    let mut inputs = idle[..5].to_vec();
+    inputs.push(wallet.funding()?);
+    let coords = [Arg::U64(0), Arg::U64(0)];
+    let open = node.build(
+        &inputs,
+        outputs,
+        6,
+        vec![
+            programs.pool.witness(&coords)?,
+            packed::WitnessArgs::default(),
+            packed::WitnessArgs::default(),
+            programs.position.witness(&coords)?,
+        ],
+    )?;
+    let (open, admission) = submit(node, programs, &open)?;
+    let opened = node.complete_submitted(&open, "concentrated-first-funded-position", admission)?;
+    let (issued, issued_data) = node.refresh(&opened[3])?;
+    ensure!(
+        issued.type_().to_opt().as_ref() == Some(&position_type)
+            && issued.lock() == owner
+            && issued_data.as_ref() == position_data.as_slice(),
+        "position differs from the signed opening"
+    );
+
+    let amounts = [61, 31];
+    let quote = quote_donation(prior_growth, liquidity, amounts).context("could not quote the active donation")?;
+    let donated = PoolBalances {
+        position_fees: quote.position_inventory.map(u128::from),
+        growth: quote.growth,
+        revision: balances.revision + 1,
+        ..balances
+    };
+    let mut outputs = pool_cells(programs, pool, donated)?;
+    for index in 0..2 {
+        let remaining =
+            value(node, &opened[index + 4])?.checked_sub(u128::from(amounts[index])).context("wallet cannot fund donation")?;
+        outputs.push(token_cell(&programs.asset, node, &pool.key.assets[index], wallet.key, remaining)?);
+    }
+    outputs.push(cell(owner, None, vec![]));
+    let inputs = [opened[0].clone(), opened[1].clone(), opened[2].clone(), opened[4].clone(), opened[5].clone(), wallet.funding()?];
+    let donation = node.build(&inputs, outputs, 5, vec![programs.pool.witness(&coords)?])?;
+    let (donation, admission) = submit(node, programs, &donation)?;
+    let successor = node.complete_submitted(&donation, "concentrated-active-donation-after-opening", admission)?;
+    let (output, data) = node.refresh(&successor[0])?;
+    let observed = pool
+        .key
+        .inspect_candidate(node.network_domain, &pool.identity, &programs.state_lock.script(&[]).code_hash(), &output, &data)
+        .context("active successor differs from the canonical profile")?;
+    ensure!(observed.fee_growth_q64 == quote.growth && observed.revision == donated.revision, "wrong live growth or revision");
+    let expected = pool_cells(programs, pool, donated)?;
+    for (point, cell) in successor.iter().zip(expected) {
+        ensure!(node.refresh(point)? == cell, "active state or custody reserve differs from the funded successor");
+    }
+    let (unchanged, archived_data) = node.refresh(&opened[3])?;
+    ensure!(unchanged == issued && archived_data == issued_data, "donation changed the position");
+    Ok(json!({
+        "position_type":prefixed(&script_hash(&position_type)),
+        "position_out_point":prefixed(opened[3].as_slice()),
+        "pool_after_open":prefixed(opened[0].as_slice()),
+        "pool_after_donation":prefixed(successor[0].as_slice()),
+        "liquidity":liquidity, "ticks":boundaries, "tick_root":prefixed(&donated.root),
+        "principal":principal, "donated":amounts, "fee_growth_q64":quote.growth.map(|value| value.to_string()),
+    }))
 }
 
 fn observe_donations(
@@ -327,7 +473,9 @@ fn genesis(
     assets.sort_by_key(|(asset, _)| script_hash(asset));
     let [(a, a_point), (b, b_point)] = assets;
     let deployment = ckb_hash::blake2b_256(
-        [programs.asset.code(), programs.reserve.code(), programs.state_lock.code()].map(ckb_hash::blake2b_256).concat(),
+        [programs.asset.code(), programs.reserve.code(), programs.state_lock.code(), programs.position.code()]
+            .map(ckb_hash::blake2b_256)
+            .concat(),
     );
     let key = PoolKey { assets: [a, b], network: node.network_domain, deployment, fee, spacing };
     let funding = wallet.funding()?;

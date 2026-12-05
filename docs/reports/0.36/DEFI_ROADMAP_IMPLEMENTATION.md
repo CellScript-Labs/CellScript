@@ -34,7 +34,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | The [pool and client](../../../examples/finance/concentrated-pool/README.md) implement a canonical key, origin-bound permissionless genesis and reserve custody. Version 2 stores two global fee-growth counters and verifies active donations from a seeded active predecessor in full signed CKB-VM transactions. The pinned node fixture checks concurrent idle donations and reconstructs both pools from live blocks. Live active positions and swaps remain open. |
 | [#62](https://github.com/CellScript-Labs/CellScript/issues/62) | The [math package](../../../examples/finance/concentrated-math/README.md) implements an admitted tick and price domain, range funding and one-step swap calculations. The independent model, generated TypeScript witness codec and native verifier agree on 8,516 VM executions. Pool integration belongs to #61 and #63–#65. |
 | [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) reconstructs the root from initialized ticks and supplies range updates, nearest boundaries and exhaustion paths. The node fixture reads both live idle pool roots. The deployed pool must bind nonempty proofs to its spent and successor states. |
-| [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position accounting package](../../../examples/finance/concentrated-position-accounting/README.md) checks principal, accrued fees and paid amounts against authenticated tick openings. A synthetic CKB transaction binds the pool and position data and reconciles principal and fee inventory. The [client](../../../examples/finance_client/concentrated_positions.rs) also models donation inventory and crossing growth, and a BigInt model checks 1,028 accrual vectors. The deployed pool, owner-bound position Type and asset transfers still require integration. |
+| [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [first-position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, owner, range and predecessor OutPoint. The real pool Type accepts an empty-to-active transition with rounded principal and both tick leaves, followed by an active donation on the pinned node. The [position accounting package](../../../examples/finance/concentrated-position-accounting/README.md) independently checks principal and accrued fees. Further positions, modification, live fee collection and closure remain open. |
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. Complete swaps against live pool and reserve Cells still need an authorized transaction integration. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. General batch enforcement against live Cells and the concentrated-pool integration remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [client claim ledger](../../../examples/finance_client/claim_accounting.rs) models deposit, holder transfer, claim-funded principal and redemption for distinct custody, chain and asset scopes. An independent journal covers two assets and two holders. The live custody, claim Type and settlement integration remain open. |
@@ -139,7 +139,40 @@ occupied capacity was 64,200,000,000 shannons per pool state. The report
 SHA-256 is
 `44db33c401a737fa9ae6ceeb20e1c2cb88d5125ee9d557f1d7d054d221e70a7e`.
 
-On the pinned CKB node, both idle donation successors entered block 114 at
+### First funded range in the pool Type
+
+The first-position path opens from an empty tick root and encodes the
+owner Lock and both bounds in the position identity. Its exact Type code
+hash joins the application deployment digest. The pool computes the
+initial root from both funded leaves and checks rounded-up principal in
+both continuing reserves. The position Type requires the same bound
+predecessor and an empty-to-nonempty root change in the transaction.
+The pool and position use existing typed Cell data and generated witness
+codecs.
+
+On the pinned private node, opening [4,036, 4,156) with 7,000 liquidity
+deposited 42 units of each asset. A subsequent transaction donated 61 A
+and 31 B to the same active position range. Newly committed pool and
+reserve Cells matched the SDK output bytes. The position record was
+observed after the donation. The opening consumed 2,275,016 cycles, with
+3,166 transaction bytes and 237 witness bytes. The donation consumed
+1,980,250 cycles, with 2,744 transaction bytes and 193 witness bytes.
+The pool ELF is 87,816 bytes. The archived idle-only fixture used a
+64 KiB ceiling. This candidate adds an 88 KiB fixture ceiling for the
+combined path. The 13-case node report SHA-256 is
+`39fb692d868685da899f8d52f9f9db125be1d07c01c28ac9e3e18b2ca0b3134f`.
+Fresh VM replay covered all 14 cases in the opening archive, with the
+Position Type among the checked script groups.
+
+The preceding backend run passed the stateful CKB lane and then stopped
+at the counter-node test because the gate did not pass the pinned
+checkout to that test. The backend wrapper gives both stages the same
+explicit or sibling checkout. The counter still checks the receipt,
+binary and source identities independently.
+The candidate business corpus was recalculated for the gate script edit
+over the same 94 evidence files.
+
+On the archived original pinned CKB node run, both idle donation successors entered block 114 at
 pool revision 1. The SDK decoded the confirmed Cells with the generated
 `PoolState` layout. Both committed roots were zero and both states held zero
 active liquidity at tick index 4,096. The fixture produced four 448-byte

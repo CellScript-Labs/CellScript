@@ -226,6 +226,88 @@ private fn empty_gap(lower: u64, upper: u64, lower_path: [Hash; 14], upper_path:
     }
     return true;
 }
+
+private fn extend_empty_subtree(index: u64, child: Hash) -> Hash {
+    if ((index % 2) == 0) {
+        return branch_hash(child, Hash::zero());
+    }
+    return branch_hash(Hash::zero(), child);
+}
+// Both paths start in an all-empty tree. Join them at their first shared
+// parent and extend that subtree through the remaining empty siblings.
+public fn check_first_range_root(pool: Hash, change: RangeLiquidityChange, next_root: Hash) -> bool {
+    if or {
+        change.lower >= change.upper,
+        change.upper > TICK_MAX,
+        change.current > TICK_MAX,
+        change.spacing == 0,
+        change.spacing > TICK_CENTER,
+        change.amount == 0,
+        change.amount > MAX_LIQUIDITY,
+        !change.increase,
+        change.active_before != 0,
+        change.active_after > MAX_LIQUIDITY,
+    }
+    {
+        return false;
+    }
+    if ((!aligned(change.lower, change.spacing)) || (!aligned(change.upper, change.spacing)) || (!active_liquidity_matches(change))) {
+        return false;
+    }
+    let lower = new Tick {
+        gross: change.amount,
+        net: change.amount,
+        negative: false,
+        growth_outside_a: if change.lower <= change.current {
+            change.global_a
+        } else {
+            0
+        },
+        growth_outside_b: if change.lower <= change.current {
+            change.global_b
+        } else {
+            0
+        },
+    };
+    let upper = new Tick {
+        gross: change.amount,
+        net: change.amount,
+        negative: true,
+        growth_outside_a: if change.upper <= change.current {
+            change.global_a
+        } else {
+            0
+        },
+        growth_outside_b: if change.upper <= change.current {
+            change.global_b
+        } else {
+            0
+        },
+    };
+    let mut left_index = change.lower;
+    let mut right_index = change.upper;
+    let mut left = leaf_hash(pool, left_index, lower);
+    let mut right = leaf_hash(pool, right_index, upper);
+    let mut joined = false;
+    for _ in 0..PATH_LEVELS {
+        let left_parent = left_index / 2;
+        let right_parent = right_index / 2;
+        if (joined) {
+            left = extend_empty_subtree(left_index, left);
+        } else {
+            if (left_parent == right_parent) {
+                left = branch_hash(left, right);
+                joined = true;
+            } else {
+                left = extend_empty_subtree(left_index, left);
+                right = extend_empty_subtree(right_index, right);
+            }
+        }
+        left_index = left_parent;
+        right_index = right_parent;
+    }
+    return joined && (left == next_root);
+}
 // Find the first initialized tick strictly after or before the pivot.
 public fn check_nearest_tick(pool: Hash, committed_root: Hash, pivot: u64, at_pivot: Tick, pivot_path: [Hash; 14],
 candidate: u64, at_candidate: Tick, candidate_path: [Hash; 14], increasing: bool) -> bool {
