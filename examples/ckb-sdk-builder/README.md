@@ -348,6 +348,35 @@ caller-supplied conversion for ranking. The
 [client documentation](../finance_client/README.md) describes the bounded
 search.
 
+### Native CKB and token settlement
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane native-settlement \
+  --run-dir target/finance-node/native-settlement
+```
+
+Use a fresh run directory. This fixture deploys the existing token Type
+and two owner wallets. It spends an untyped, provider-owned CKB inventory
+Cell and two token Cells. The trader uses fragmented CKB funding and pays
+the network fee. The two upstream secp Locks and the token Type run in
+every mixed settlement. Four signed swaps cover both amount modes and
+both native asset directions. The SDK builds the outputs from the quoted
+principal, preserves the provider's reserve storage deposit, and reconciles
+the actual node outputs and both wallets' capacity deltas.
+
+A signed candidate with one shannon missing from the token output is
+rejected by the SDK and the node. Two further transactions expand and
+contract the CKB inventory Cell's data. The same owner funds and recovers
+the 32 CKB storage difference, and each transaction pays its own fee.
+The transaction costs and per-Lock capacity deltas are retained in
+`finance-node-report.json`. The mixed settlement and storage operations
+are bounded by 5,000,000 cycles, 4,096 transaction bytes and 512 witness
+bytes. Wallet signatures authorize this fixture. Native pool custody,
+claim redemption and LP issuance require their own protocol paths.
+[CKB transaction and capacity rules](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0022-transaction-structure/0022-transaction-structure.md)
+
 The [whole-operation freeze history](resource-limits-history/whole-operation-decision-v1.json)
 retains pilot identities, the earlier shared scope-label defect and the exact
 identity-only correction. All case metrics, availability bindings and numeric

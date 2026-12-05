@@ -24,6 +24,11 @@ mod concentrated_swaps;
 mod history_observation;
 #[path = "finance_node/index_observation.rs"]
 mod index_observation;
+#[path = "../../finance_client/native_capacity.rs"]
+#[allow(dead_code)]
+mod native_capacity;
+#[path = "finance_node/native_settlement.rs"]
+mod native_settlement;
 #[path = "finance_node/operations.rs"]
 mod operations;
 #[path = "finance_node/operations_limits.rs"]
@@ -86,6 +91,7 @@ struct Options {
     observe_history: bool,
     concentrated: bool,
     split_route: bool,
+    native_settlement: bool,
     c4: bool,
     resource_limits: Option<PathBuf>,
     operations_limits: Option<PathBuf>,
@@ -116,6 +122,7 @@ impl Options {
             observe_history: false,
             concentrated: false,
             split_route: false,
+            native_settlement: false,
             c4: false,
             resource_limits: None,
             operations_limits: None,
@@ -140,11 +147,12 @@ impl Options {
                     value.operations = next == "operations";
                     value.concentrated = next == "concentrated-pool";
                     value.split_route = next == "split-route";
+                    value.native_settlement = next == "native-settlement";
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool or split-route"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "native-settlement" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route or native-settlement"),
                     }
                 }
                 "--profile" => {
@@ -163,7 +171,7 @@ impl Options {
         if value.observe_history && !value.operations {
             bail!("--observe-history requires the operations reorg fixture");
         }
-        if (value.operations || value.concentrated || value.split_route)
+        if (value.operations || value.concentrated || value.split_route || value.native_settlement)
             && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000)
         {
             bail!("{} uses fixed fixture profiles", value.lane());
@@ -213,6 +221,8 @@ impl Options {
     fn lane(&self) -> &'static str {
         if self.concentrated {
             "concentrated-pool"
+        } else if self.native_settlement {
+            "native-settlement"
         } else if self.split_route {
             "split-route"
         } else if self.operations {
@@ -265,6 +275,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
         ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
+        ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
         ("finance_node/operations.rs", include_str!("finance_node/operations.rs")),
@@ -282,6 +293,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),
+        ("finance_client/native_capacity.rs", include_str!("../../finance_client/native_capacity.rs")),
         ("finance_client/route_search.rs", include_str!("../../finance_client/route_search.rs")),
         ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
@@ -422,6 +434,16 @@ struct CommitBudget {
     witness_bytes: usize,
 }
 
+impl CommitBudget {
+    fn check(&self, transaction: &ckb_types::core::TransactionView, cycles: u64) -> Result<()> {
+        let witness_bytes = transaction.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
+        if cycles > self.cycles || transaction.data().as_slice().len() > self.transaction_bytes || witness_bytes > self.witness_bytes {
+            bail!("signed transaction is outside its cycle or byte budget");
+        }
+        Ok(())
+    }
+}
+
 fn checked_operation_with_budget(
     node: &mut backend::Backend,
     programs: &protocol::Programs,
@@ -454,13 +476,7 @@ fn checked_operation_with_budget(
     let started = Instant::now();
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
     if let Some(limit) = &budget {
-        let witness_bytes = signed.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
-        if dry.aggregate_cycles > limit.cycles
-            || signed.data().as_slice().len() > limit.transaction_bytes
-            || witness_bytes > limit.witness_bytes
-        {
-            bail!("signed transaction is outside its cycle or byte budget");
-        }
+        limit.check(&signed, dry.aggregate_cycles)?;
     }
     let execution_ms = started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
@@ -592,6 +608,12 @@ fn execute(options: &Options) -> Result<()> {
     node.c4 = options.c4;
     let result = (|| -> Result<()> {
         eprintln!("[finance-node] compiling public finance packages for genesis {}", node.genesis);
+        if options.native_settlement {
+            let asset = native_settlement::compile(&node, &options.root, &options.cellc)?;
+            protocol_elf_hashes.insert(asset.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(asset.code())));
+            eprintln!("[finance-node] validating native capacity and signed mixed settlements");
+            return native_settlement::run(&mut node, &asset);
+        }
         if options.concentrated {
             let programs = concentrated::Programs::compile(&node, &options.root, &options.cellc)?;
             for program in programs.all() {

@@ -38,7 +38,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. Complete swaps against live pool and reserve Cells still need an authorized transaction integration. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. General batch enforcement against live Cells and the concentrated-pool integration remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [client claim ledger](../../../examples/finance_client/claim_accounting.rs) models deposit, holder transfer, claim-funded principal and redemption for distinct custody, chain and asset scopes. An independent journal covers two assets and two holders. The live custody, claim Type and settlement integration remain open. |
-| [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. It provides both swap modes and native liquidity quotes. Signed native transfer and mixed CKB/token fixtures match the SDK in CKB-VM. Native pool custody, claim execution and stateful liquidity integration remain open. |
+| [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#native-ckb-and-token-settlement) executes four wallet-funded native/token swaps, rejects an underfunded output and verifies storage top-up and recovery by the same owner. Native pool custody, claim execution and stateful liquidity integration remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | Independent extension execution with a result bound to the specific operation, its position in the plan and its permissions. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) models fixed and bounded fee quotes, LP and protocol splits, and extension charges and rebates separately. A BigInt search checks 2,160 rounding and amount cases. On-chain fee updates, extension results and fee collection remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
@@ -102,6 +102,30 @@ The exact-output trade leaves 250 units of the 2,400 input cap unspent.
 The extended fixture's `finance-node-report.json` had SHA-256
 `20891202e1ef01ef75e00f03cf2aa58c77c029464c9ae32d7f177e304a616ed7`.
 
+The wallet-funded native settlement run committed nine transactions and
+observed one explicit node rejection before submission. The following
+transactions used the existing token Type and both owner Locks. All four
+had 1,336 serialized bytes, 222 witness bytes and 40,600,000,000 occupied
+output shannons. The trader paid the 100,000,000-shannon network fee.
+
+| Mode and direction | Native shannons transferred | Token units transferred | Pool-admission cycles |
+| --- | ---: | ---: | ---: |
+| Exact input, CKB to token | 8,500,000,000 | 28,985 | 3,288,144 |
+| Exact input, token to CKB | 3,222,615,133 | 10,000 | 3,324,133 |
+| Exact output, CKB to token | 5,746,688,854 | 17,000 | 3,275,741 |
+| Exact output, token to CKB | 4,000,000,000 | 11,540 | 3,323,756 |
+
+With the first exact-output case, 2,253,311,146 shannons of the input cap
+stayed in the trader's change. With the other exact-output case, 8,460
+units of the token input cap stayed in the trader's token Cell. The
+provider's reserve retained its 6,100,000,000-shannon storage deposit
+through all four swaps. Expansion and contraction added and released
+3,200,000,000 shannons respectively under the same Lock, preserving
+57,024,073,721 tradable shannons. The node rejected a token output one
+shannon below its occupied minimum. The native fixture's
+`finance-node-report.json` had SHA-256
+`fba21f14b12bc4ac36b7ed273ea3661f582d7af9493477d94669afa2741ff867`.
+
 ## Compiler, grammar and package tooling findings
 
 | Area | Observed in protocol packages | Proposed change |
@@ -115,6 +139,7 @@ The extended fixture's `finance-node-report.json` had SHA-256
 | Transaction views | The 536-byte candidate state exceeded the 512-byte fixed-view limit. A deployment digest reduced the state to 472 bytes. The typed view also accepts a narrower aggregate field surface than ordinary fixed records, so the key prefix uses flat fields. | Evaluate read-only projections of externally stored fixed records. Require byte-layout and checker agreement before allowing larger or nested projections. |
 | Typed temporal access | The compiler warns on `ckb::input_since_at(source::input(0))` and suggests a field projection. For this untyped source selector the field projection fails because the selected operand is a `u64`. The pool needs the complete raw global `CellInput` even when the first Cell has no Type or data. | Provide a schema-free typed input metadata view or refine the warning by receiver type. Compare raw bytes to the CKB Molecule encoding for arbitrary input and group indices. |
 | Fixed Cell readers | The constant-product replay validates the 264-byte state and reads the reserve and revision fields using fixed offsets. The [native Cell-data codec](../../../src/fixed_cell_builder.rs) validates schema widths and offers named-field encoding. | Expose the corresponding checked named-field reader from the same layout contract. Round-trip actual pool states and reject wrong schema identity, lengths and noncanonical scalars in native and generated clients. |
+| Builder composition | The native settlement uses one authored asset Type and two standard wallet Lock groups. The [ProtocolBundle materializer](../../../crates/cellscript-ckb-adapter/src/protocol_bundle.rs) requires at least two compiled artifacts. The fixture uses the ordinary signed transaction preflight for the three groups. | Evaluate a common live-resolution and receipt interface for transactions with one authored artifact and admitted external groups. Preserve the group's exact compiled artifact and CellDep bindings. |
 | Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. A production probe using `hash_pair` in this linked package returned checker `V2420` for a compression-helper write without private stack provenance. | Document the byte domains together. Isolate the pair-helper checker case and add independent compiler/checker parity coverage if the rejection persists in a minimal fixture. |
 
 | Tagged Type-policy calls | A fixed-group `policy-witness-v1` probe rejected the linked tick validator with `E2101`. Its helper takes a fixed tick record and the call graph includes wide values. The ordinary single-entry action with the same validator passes production verification and VM tests. | Extend bounded policy call admission to checked fixed aggregate and wide arguments. Prove the same call ABI and byte bindings in both independent verification modes. |

@@ -162,9 +162,15 @@ occupied and available shannons by Lock and computes the network fee as
 input capacity less output capacity. Change quotes leave the exact declared
 fee and report a sub-minimum remainder as an error. The CKB/token reserve
 quote splits capacity into the storage deposit, claim backing, fee
-liabilities and trading principal. Swap and liquidity quotes change only
-the trading principal. A storage expansion or contraction has its own
-capacity budget. [CKB capacity and transaction model](https://docs.nervos.org/docs/tech-explanation/cell)
+liabilities and trading principal. Swap and liquidity quotes change the
+trading principal. Storage changes have their own capacity budget.
+[CKB capacity and transaction model](https://docs.nervos.org/docs/tech-explanation/cell)
+
+The [private-node settlement fixture](../ckb-sdk-builder/README.md#native-ckb-and-token-settlement)
+funds native/token quotes from two wallets and verifies the four combinations
+of amount mode and trade direction on the pinned node. It also follows
+storage expansion and contraction under the same provider Lock. The
+fixture settles with existing wallet signatures and the ordinary token Type.
 
 The signed mixed-payment fixture executes the existing finance asset Type
 and both owner Locks in CKB-VM. Its quote and final bytes agree on native

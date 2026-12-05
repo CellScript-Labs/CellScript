@@ -405,6 +405,15 @@ impl Backend {
     }
 
     pub fn commit(&mut self, tx: &TransactionView, name: &str) -> Result<Vec<packed::OutPoint>> {
+        self.commit_with_budget(tx, name, None)
+    }
+
+    pub(super) fn commit_with_budget(
+        &mut self,
+        tx: &TransactionView,
+        name: &str,
+        budget: Option<&super::CommitBudget>,
+    ) -> Result<Vec<packed::OutPoint>> {
         self.node.wait_tx_pool_tip(name)?;
         let acceptance = cellscript_ckb_adapter::CkbSdkAcceptance::new(&self.rpc);
         let started = Instant::now();
@@ -413,6 +422,9 @@ impl Backend {
         let started = Instant::now();
         let pool = acceptance.test_tx_pool_accept(tx)?;
         let preflight_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if let Some(limit) = budget {
+            limit.check(tx, estimate.cycles.value().max(pool.cycles.value()))?;
+        }
         let started = Instant::now();
         let hash = prefixed(acceptance.send_transaction(tx)?.as_bytes());
         if hash != prefixed(tx.hash().as_slice()) {
