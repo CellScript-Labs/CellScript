@@ -1,0 +1,107 @@
+#[path = "../examples/finance_client/liquidity_migration.rs"]
+mod liquidity_migration;
+#[path = "../examples/finance_client/quote.rs"]
+#[allow(dead_code)]
+mod quote;
+#[path = "../examples/finance_client/settlement_batch.rs"]
+#[allow(dead_code)]
+mod settlement_batch;
+
+use ckb_types::{packed::OutPoint, prelude::*};
+use liquidity_migration::{quote_migration, MigrationError, PoolSnapshot, Rebalance, Request};
+use quote::PoolState;
+use settlement_batch::{Action, BatchError, Holding, Market};
+
+const A: [u8; 32] = [1; 32];
+const B: [u8; 32] = [2; 32];
+const OWNER: [u8; 32] = [3; 32];
+const OLD_LP: [u8; 32] = [10; 32];
+const NEW_LP: [u8; 32] = [11; 32];
+
+fn pools() -> (PoolSnapshot, PoolSnapshot) {
+    (
+        PoolSnapshot {
+            predecessor: OutPoint::new([4; 32].pack(), 0),
+            market: Market {
+                pool: [5; 32],
+                assets: [A, B],
+                lp_asset: OLD_LP,
+                state: PoolState { reserve_a: 100_000, reserve_b: 200_000, total_lp: 100_000, fee_bps: 0 },
+            },
+        },
+        PoolSnapshot {
+            predecessor: OutPoint::new([6; 32].pack(), 0),
+            market: Market {
+                pool: [7; 32],
+                assets: [B, A],
+                lp_asset: NEW_LP,
+                state: PoolState { reserve_a: 400_000, reserve_b: 100_000, total_lp: 150_000, fee_bps: 0 },
+            },
+        },
+    )
+}
+
+fn request() -> Request {
+    Request { owner: OWNER, shares_to_burn: 1000, minimum_withdrawal: [1000, 2000], minimum_new_shares: 750, rebalance: None }
+}
+
+#[test]
+fn quotes_liquidity_migration_between_reversed_pairs_without_extra_funding() {
+    let (source, destination) = pools();
+    let result = quote_migration(&source, &destination, request()).unwrap();
+    assert_eq!(result.predecessors, [source.predecessor, destination.predecessor]);
+    assert_eq!(result.returned, [0, 500]);
+    assert_eq!(result.new_shares, 750);
+    assert_eq!(result.candidates.steps.len(), 2);
+    assert_eq!(result.candidates.steps[0].after.total_lp, 99_000);
+    assert_eq!(result.candidates.steps[1].after.total_lp, 150_750);
+    assert_eq!(result.candidates.steps[1].after.reserve_a, 402_000);
+    assert_eq!(
+        result.candidates.holdings().collect::<Vec<_>>(),
+        [Holding { owner: OWNER, asset: A, amount: 500 }, Holding { owner: OWNER, asset: NEW_LP, amount: 750 }]
+    );
+}
+
+#[test]
+fn optional_rebalance_updates_destination_before_quoting_new_shares() {
+    let (source, destination) = pools();
+    let request = Request {
+        minimum_new_shares: 950,
+        rebalance: Some(Rebalance { currency_in: A, amount_in: 200, minimum_output: 700 }),
+        ..request()
+    };
+    let result = quote_migration(&source, &destination, request).unwrap();
+    assert_eq!(result.candidates.steps.len(), 3);
+    assert!(matches!(result.candidates.steps[1].operation.action, Action::SwapExactInput { .. }));
+    assert_eq!(result.candidates.steps[2].before, result.candidates.steps[1].after);
+    assert_eq!(result.new_shares, 1051);
+    assert_eq!(result.returned, [0, 97]);
+    let initial = [
+        source.market.state.reserve_a + destination.market.state.reserve_b,
+        source.market.state.reserve_b + destination.market.state.reserve_a,
+    ];
+    let source_after = result.candidates.steps[0].after;
+    let target_after = result.candidates.steps[2].after;
+    let closing = [
+        source_after.reserve_a + target_after.reserve_b + result.returned[1],
+        source_after.reserve_b + target_after.reserve_a + result.returned[0],
+    ];
+    assert_eq!(closing, initial);
+}
+
+#[test]
+fn migration_limits_and_snapshot_conflicts_are_explicit() {
+    let (source, mut destination) = pools();
+    let expensive = Request { rebalance: Some(Rebalance { currency_in: A, amount_in: 1001, minimum_output: 0 }), ..request() };
+    assert_eq!(quote_migration(&source, &destination, expensive), Err(MigrationError::InsufficientProceeds));
+    let too_few_shares = Request { minimum_new_shares: 751, ..request() };
+    assert!(matches!(
+        quote_migration(&source, &destination, too_few_shares),
+        Err(MigrationError::Batch(BatchError::Quote { step: 1, .. }))
+    ));
+    destination.predecessor = source.predecessor.clone();
+    assert_eq!(quote_migration(&source, &destination, request()), Err(MigrationError::RepeatedPool));
+    let (_, mut different) = pools();
+    different.market.assets[0] = [18; 32];
+    assert_eq!(quote_migration(&source, &different, request()), Err(MigrationError::DifferentCurrencies));
+}

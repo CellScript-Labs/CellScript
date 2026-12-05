@@ -6,6 +6,8 @@
 #[allow(dead_code)]
 mod cost_measurement;
 
+#[path = "support/finance_migration_scenario.rs"]
+mod finance_migration_scenario;
 #[path = "support/finance_pool_boundaries.rs"]
 mod finance_pool_boundaries;
 #[path = "support/finance_protocol_bundle.rs"]
@@ -16,6 +18,8 @@ mod finance_route;
 mod finance_settlement;
 #[path = "support/finance_ledger.rs"]
 mod ledger;
+#[path = "../examples/finance_client/liquidity_migration.rs"]
+mod liquidity_migration;
 #[path = "../examples/finance_client/quote.rs"]
 #[allow(dead_code)]
 mod quote;
@@ -536,7 +540,14 @@ fn unsolicited_reserve(programs: &Programs, ledger: &mut Ledger, pool: &Pool, do
     points[0].clone()
 }
 
-fn withdraw(programs: &Programs, ledger: &mut Ledger, pool: &mut Pool, wallet: &mut Wallet, step: &Value, ordinal: u32) {
+fn withdraw(
+    programs: &Programs,
+    ledger: &mut Ledger,
+    pool: &mut Pool,
+    wallet: &mut Wallet,
+    step: &Value,
+    ordinal: u32,
+) -> [packed::OutPoint; 2] {
     let funding = ledger.seed_funding(wallet.key, ordinal);
     let lp = wallet.lp.clone().unwrap();
     let burned = number(step, "burned");
@@ -578,6 +589,7 @@ fn withdraw(programs: &Programs, ledger: &mut Ledger, pool: &mut Pool, wallet: &
     pool.points = points[..3].to_vec();
     pool.revision += 1;
     wallet.lp = if remaining > 0 { Some(points[5].clone()) } else { None };
+    [points[3].clone(), points[4].clone()]
 }
 
 #[test]

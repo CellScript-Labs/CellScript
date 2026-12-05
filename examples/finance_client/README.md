@@ -130,6 +130,25 @@ reported with the next attainable amount. Independent unit-by-unit summation
 checks 12,096 quotes in both directions and amount modes. This calculator
 provides the numeric side of a pricing extension.
 
+[`claim_accounting.rs`](claim_accounting.rs) estimates one-to-one claim
+backing by network, custody Script and complete asset identity. It records
+deposits, transfers, settlement into the same vault's pool principal and
+redemption. Settlement burns the claim and reclassifies its backing as
+principal. Redemption burns the claim and releases the same units to the
+wallet. The opening and closing quotes keep reserve principal, fees,
+refunds and claim backing separate. A caller can combine observed Cell
+fragments by holder and claim; duplicate OutPoints are reported. An
+independent journal covers two assets and two holders.
+
+[`liquidity_migration.rs`](liquidity_migration.rs) previews a withdrawal,
+an optional rebalance on the destination pool and a final deposit. It
+preserves the supplied predecessor OutPoints and uses the ordered batch
+ledger for all intermediate amounts. The rebalance uses the withdrawal
+proceeds. Minimum withdrawal amounts, the swap limit and minimum target
+shares apply independently. In the CKB-VM fixture, the existing contracts
+execute the three steps as separate signed transactions. Exact final
+reserves, LP issuance and wallet refunds agree with the preview.
+
 Quotation is based on supplied state. Resolve the actual live predecessors and
 complete Script identities before construction, and bind the final signed
 transaction to the immutable user intent. The ordinary Type/Lock groups enforce
@@ -159,6 +178,8 @@ cargo test --locked -p cellscript --test finance_orders -- --nocapture
 cargo test --locked -p cellscript --test finance_concentrated_positions --test finance_concentrated_swaps
 cargo test --locked -p cellscript --test finance_settlement_batch --test finance_price_history --test finance_route_search
 cargo test --locked -p cellscript --test finance_native_capacity --test finance_swap_fees --test finance_inventory_curve
+cargo test --locked -p cellscript --test finance_claim_accounting --test finance_liquidity_migration
+cargo test --locked -p cellscript --test finance_protocol migration_quote_matches_existing_signed_withdraw_swap_and_deposit_groups
 ```
 
 `finance_quotes` uses an independently written Node BigInt model; exact-output
