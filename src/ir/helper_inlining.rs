@@ -19,6 +19,7 @@ use replay::InlineInvocation;
 // A body used once can move into its caller without duplicating its code.
 // Budget copies across multiple sites. Replay uses a heap continuation stack.
 const MAX_DUPLICATED_STEPS: usize = 16;
+const MAX_TRANSACTION_VIEW_STEPS: usize = 32;
 const MIN_WIDE_CHAIN_BODY_STEPS: usize = 7;
 
 #[derive(Clone, Default)]
@@ -354,6 +355,16 @@ impl InlineHelpers {
         if owns_arena && !inline_owned_arenas {
             return None;
         }
+        // Projected Cell data and fixed-byte fields reserve storage for the
+        // caller's whole invocation after replay. Bound view-heavy bodies
+        // even at single-use sites where code duplication has no cost.
+        let limit =
+            if function.params.iter().any(|param| matches!(param.ty, IrType::Context(ContextView::Input(_) | ContextView::Output(_))))
+            {
+                limit.min(MAX_TRANSACTION_VIEW_STEPS)
+            } else {
+                limit
+            };
         let parameters = function.params.iter().map(|param| param.ty.clone()).collect();
         let block = match function.body.blocks.as_slice() {
             [block] if !owns_arena && function.params.iter().all(|param| !param.is_mut) => block,
@@ -553,11 +564,11 @@ impl InlineHelpers {
         ))
     }
 
-    pub(super) fn prune(&self, module: &mut IrModule, fused: &HashSet<String>) -> Vec<String> {
+    pub(super) fn prune(&self, module: &mut IrModule, fused: &HashSet<String>) {
         if (self.0.is_empty() && fused.is_empty())
             || !module.items.iter().any(|item| matches!(item, IrItem::Action(_) | IrItem::Lock(_)))
         {
-            return Vec::new();
+            return;
         }
         let can_erase = |name: &str| self.0.contains_key(name) || fused.contains(name);
         let validity_calls = validity_call_targets(module);
@@ -580,15 +591,10 @@ impl InlineHelpers {
                 pending.extend(call_targets(body));
             }
         }
-        let mut erased = Vec::new();
         module.items.retain(|item| match item {
-            IrItem::Function(function) if can_erase(&function.name) && !used.contains(&function.name) => {
-                erased.push(function.name.clone());
-                false
-            }
+            IrItem::Function(function) => !can_erase(&function.name) || used.contains(&function.name),
             _ => true,
         });
-        erased
     }
 }
 

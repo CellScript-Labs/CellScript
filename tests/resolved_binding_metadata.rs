@@ -277,7 +277,7 @@ action inspect(
     read first_config: Config,
     witness ceiling: u64,
     input second: Token,
-    read second_config: &Config,
+    read second_config: Config,
 ) -> u64 {
 
         require ((tag == 1));
@@ -294,7 +294,7 @@ action inspect(
 const MIXED_READS: &str = r#"
 module resolved_bindings::mixed_reads;
 shared Config { value: u64, }
-action inspect(witness tag: u64, read first: Config, read second: &Config) -> u64 {
+action inspect(witness tag: u64, read first: Config, read second: Config) -> u64 {
 
         let third = read_ref::<Config>();
         let fourth = read_ref::<Config>();

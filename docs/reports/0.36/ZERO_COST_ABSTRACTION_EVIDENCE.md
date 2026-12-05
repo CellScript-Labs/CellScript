@@ -71,6 +71,13 @@ from about 87 KB to 58 KB, and the maximum frame is 5,376 bytes in both
 versions. The tests include a run ending at the final array element, a regular
 subsequence within a mixed order, and an overflow after several loop steps.
 
+The six-call fixed-index case reads the shared element before entering the
+loop. Compared with `dd010a69f` on the same native ELF entry and witness bytes,
+the high-limb success path falls from 6,102 to 5,854 CKB-VM cycles, and the
+executable section falls from 2,312 to 1,296 bytes. Both builds passed the
+standalone checker. Seven executions agreed on their exit codes, including a
+late overflow, a failed assertion, and short and overlong witnesses.
+
 The tracked comparison records measured samples and scoped compiler
 guarantees. The two collection cases still have residual cost on some paths.
 The wider loop composition and backend opportunities are recorded in

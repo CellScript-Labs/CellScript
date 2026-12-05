@@ -552,7 +552,7 @@ fn counter_proof_record_binds_vk_context_and_proof_width() {
     let metadata = serde_json::to_value(result.metadata).unwrap();
     let record = result.verified_lowering_record.unwrap();
     let map = result.source_artifact_map.unwrap();
-    for field in ["vk", "domain", "action", "profile"] {
+    for field in ["vk", "domain", "action", "profile", "constructor-capacity"] {
         let mut record = record.clone();
         let mut map = map.clone();
         let mut metadata = metadata.clone();
@@ -561,7 +561,15 @@ fn counter_proof_record_binds_vk_context_and_proof_width() {
             "vk" => policy.verification_key_hash = "aa".repeat(32),
             "domain" => policy.domain = "aa".repeat(32),
             "action" => policy.action = "aa".repeat(32),
-            _ => policy.profile = ExternalProofProfile::CompactPlonkCounter,
+            "profile" => policy.profile = ExternalProofProfile::CompactPlonkCounter,
+            "constructor-capacity" => {
+                let entry = record.typed_semantics.entries.iter_mut().find(|entry| entry.name == "verify").unwrap();
+                let block = entry.blocks.iter_mut().find(|block| block.id == entry.entry_block).unwrap();
+                let capacity = block.operations[0].operands[0].clone();
+                let constructor = block.operations.iter_mut().find(|operation| operation.opcode == "collection-new").unwrap();
+                constructor.operands.push(capacity);
+            }
+            _ => unreachable!(),
         }
         rebind(&mut record, &mut map, &mut metadata);
         let error = check_bundle_values(&result.artifact_bytes, &metadata, &record, &map, &CheckerBudgets::default()).unwrap_err();

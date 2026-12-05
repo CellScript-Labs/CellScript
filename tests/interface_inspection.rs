@@ -87,9 +87,15 @@ public action verify(witness choice: Choice<Hash>, witness pair: Pair<u64>, witn
         .unwrap_or_else(|error| panic!("opt={diagnostics}: {error}"));
         assert_eq!(inspected.declared(), &compiled.metadata.public_interface);
         inspected.validate_symbolic_declarations().unwrap();
-        for template in ["Pair", "Envelope", "Choice", "Tagged", "UnitFields", "MixedFields", "WithUnits", "first"] {
+        for template in ["Pair", "Envelope", "Choice", "Tagged", "UnitFields", "MixedFields", "WithUnits"] {
             assert!(inspected.effective().instantiations.iter().any(|instance| instance.template == template));
         }
+        assert!(inspected.declared().callables.iter().any(|callable| callable.name == "first"));
+        assert_eq!(
+            inspected.effective().instantiations.iter().any(|instance| instance.template == "first"),
+            diagnostics != cellscript::CompilerDiagnostics::default(),
+            "a specialization requires a retained helper body"
+        );
     }
 }
 
@@ -320,6 +326,15 @@ public action verify(witness pair: Pair<u64>) {
             )
             .unwrap_or_else(|error| panic!("opt={diagnostics}: {error}\n{source}"));
             assert_eq!(inspected.declared(), &compiled.metadata.public_interface);
+            if let Some(first) = inspected.declared().callables.iter().find(|callable| callable.name == "first") {
+                assert_eq!(first.params[0].name, "pair");
+                assert_eq!(first.params[0].r#type, "Pair<u64>");
+                assert_eq!(
+                    compiled.metadata.functions.iter().any(|function| function.name == "first"),
+                    diagnostics != cellscript::CompilerDiagnostics::default(),
+                    "the source declaration survives either lowering strategy"
+                );
+            }
         }
     }
 }

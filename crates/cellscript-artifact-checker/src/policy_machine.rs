@@ -1,12 +1,12 @@
 //! Logical view of the assembler's conditional-branch relaxation.
 //!
 //! A far conditional branch is encoded as the inverted condition skipping one
-//! JAL x0. Only the policy pattern matcher consumes this view. ELF decoding,
-//! byte digests, CFG coverage and source-map validation retain real addresses.
+//! JAL x0. Machine pattern matchers consume this view. ELF decoding, byte
+//! digests, CFG coverage and source-map validation retain real addresses.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{ParsedElf, VerifiedLoweringRecord};
+use crate::{MachineRange, ParsedElf, VerifiedLoweringRecord};
 
 pub(crate) fn normalize_relaxed_branches(
     record: &VerifiedLoweringRecord,
@@ -72,6 +72,11 @@ fn normalize(
         }
         address.checked_sub(4 * removed.range(..address).count() as u64).ok_or_else(|| "logical instruction address underflow".into())
     };
+    let relocate_range = |range: &mut MachineRange| -> Result<(), String> {
+        range.start = relocate(range.start)?;
+        range.end = relocate(range.end)?;
+        Ok(())
+    };
     let mut logical_elf = elf.clone();
     logical_elf.instructions.retain(|instruction| !removed.contains(&instruction.address));
     for instruction in &mut logical_elf.instructions {
@@ -101,11 +106,24 @@ fn normalize(
     logical_elf.text.size -= removed.len() as u64 * 4;
 
     let mut logical_record = record.clone();
-    logical_record.text_range.start = relocate(logical_record.text_range.start)?;
-    logical_record.text_range.end = relocate(logical_record.text_range.end)?;
+    relocate_range(&mut logical_record.text_range)?;
     for block in &mut logical_record.blocks {
-        block.range.start = relocate(block.range.start)?;
-        block.range.end = relocate(block.range.end)?;
+        relocate_range(&mut block.range)?;
+    }
+    for entry in &mut logical_record.entries {
+        if let Some(abi) = &mut entry.fixed_result_abi {
+            relocate_range(&mut abi.save_range)?;
+            for range in &mut abi.copy_ranges {
+                relocate_range(range)?;
+            }
+            for source in &mut abi.copy_sources {
+                relocate_range(&mut source.range)?;
+            }
+        }
+        for call in &mut entry.fixed_result_calls {
+            relocate_range(&mut call.setup_range)?;
+            relocate_range(&mut call.receive_range)?;
+        }
     }
     for site in &mut logical_record.syscall_sites {
         site.address = relocate(site.address)?;

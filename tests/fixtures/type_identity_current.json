@@ -207,7 +207,7 @@
       "checked_projection_sha256": "90a30d0a7605d2e54fc5060a3c6475ab0f741f82bb1bca4e9293fbe01cada11a",
       "declared_interface_hash": "c010514997bcb42419d0959d1fafdcbea959ebe21b3f128ab76f2e4daafc747a",
       "edition": "2027",
-      "elf_sha256": "1d843876c9a7aa0cf8e308894399e4c130b235dcf253d902980b26d190858d42",
+      "elf_sha256": "304f214cf9b84934a8dc3e0b05d5ff5961149275ca4cfe8e6a381c8e6647aa69",
       "instantiations": [
         {
           "cell_backed_layout_rejected": true,
@@ -317,7 +317,6 @@
       "typed_local_types": [
         "(u64, [u8; 2])",
         "Box__mono__287536342c5b75383b325d29",
-        "Box__mono__426f783c287536342c5b75383b325d293e",
         "[u8; 2]",
         "bool",
         "u64"

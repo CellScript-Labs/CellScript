@@ -4,28 +4,28 @@
       "case": "CELLS",
       "edition": "2027",
       "elf_sha256": "620d0bdb8942f2fab4629a62b5077fc389151080c49831b34133b2ad16f851bb",
-      "interface_hash": "f675d5c5766ed440199adafb9656b677451bebc037d8a3c23ad3a16e4a88e6ef",
+      "interface_hash": "a93da1253598f129ee325bd4386ab2e42b747d3164ba2f2fd0c57727e102ad30",
       "source": "module context_cells;\nresource Token has store { amount: u64, }\nfn inspect(input: InputView<Token>, output: OutputView<Token>) -> u64 {\n    return input.data.amount + output.data.amount;\n}\nfn shape(input: InputView<Token>, output: OutputView<Token>) -> bool {\n    return (input.capacity > 0) && (output.output_index == 0);\n}\naction verify() -> u64 {\n    \n    let input = ckb::group_input::<Token>(0);\n    let output = ckb::group_output::<Token>(0);\n    require shape(input, output);\n    require (inspect(input, output) == 84);\n    return 0;\n}\n",
       "source_sha256": "689f662a6f9e0cf8889919d10762e705a566b9abbbeb884496811797e05fd52d",
-      "typed_semantics_hash": "730de5c9fded2de7813804547dbe7001baf5368cc885a214a2cf7e560124c145"
+      "typed_semantics_hash": "784ab43444d373bd832f0805d8cd07dd92701336cc531ad5b6635aa78a15c4b1"
     },
     {
       "case": "FORWARD",
       "edition": "2027",
       "elf_sha256": "315a6180a66aa4fe6fbd8b826e8604458e73905ac9007f1c7b31bbeab29ab2e4",
-      "interface_hash": "f5490d19d93b243bd8e522382b65834371216624c605d9d0555f1c6a869c8c91",
+      "interface_hash": "937b728c125e5f4da5000d145a647bb82771e99b1c4f71f61fa4765624c1780e",
       "source": "module context_forward;\nresource Token has store { amount: u64, }\nfn capacity(input: InputView<Token>) -> u64 { return ckb::cell_capacity(input); }\nfn delegated(input: InputView<Token>) -> u64 { return capacity(input); }\nfn select_capacity(group: bool) -> u64 {\n    if group { return delegated(ckb::group_input::<Token>(0)); }\n    return delegated(ckb::input::<Token>(0));\n}\naction verify() -> u64 {\n    \n    require select_capacity(true) > 0;\n    require select_capacity(false) > 0;\n    return 0;\n}\n",
       "source_sha256": "d47c7fe2bd52fa542fd8873fb1f8f12444790e47ff0cf1e11e02d6b62a889f46",
-      "typed_semantics_hash": "b6b33051870c42bd9c6d21dbb5baaad29ba902343553a9d46a138447e40a64ff"
+      "typed_semantics_hash": "8e7147e77d51c3a6e7e3a2285a6487753058075eebcabdad705698cd85a14645"
     },
     {
       "case": "SOURCES",
       "edition": "2027",
       "elf_sha256": "e152de7a0e0f878e8a8aca7d617c05456e52416f9f3952538594806bf9900d84",
-      "interface_hash": "e7c3f1e3deb135c3ed61ad0ebe2c352a6a399d033aee23492f90a1951924773a",
+      "interface_hash": "a0ad2bd4070928fa877a09a17bce4cb66690d24163ddf0a5be7e5017fd4631cc",
       "source": "module context_sources;\nfn dep_size(dep: CellDepView) -> u64 { return dep.data_size; }\nfn witness_size(args: WitnessArgsView) -> u64 { return args.size; }\naction verify() -> u64 {\n    \n    require dep_size(ckb::cell_dep(0)) > 0;\n    require witness_size(witness::args(0)) > 0;\n    return 0;\n}\n",
       "source_sha256": "97b59cf67a2d55fe451360d2bb43be316d260ce5ce93c6bfb7ccc6422c17da88",
-      "typed_semantics_hash": "3f79472a4e27fe743c12c51500eae2f302fcb9740b626d46f10a874e183f49ca"
+      "typed_semantics_hash": "b5cdb2bbfc4386f44227c575bfb4aa41d3add65411933fc992913faa5a4d9d4f"
     }
   ],
   "edition": "2027",

@@ -61,7 +61,7 @@ pub(super) fn validate(
     };
     if !dep_hash(key, check_key, "1", &policy.verification_key_hash)
         || new.opcode != "collection-new"
-        || !matches!(new.operands.as_slice(), [cap] if integer(cap, "64"))
+        || !new.operands.is_empty()
         || bind.opcode != "move"
         || !matches!(bind.operands.as_slice(), [v] if feeds(new, v))
         || append.opcode != "collection-extend"

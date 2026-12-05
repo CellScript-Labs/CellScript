@@ -1139,7 +1139,7 @@ fn registry_example_uses_bounded_local_vec_helpers_without_collection_debt() {
     assert_eq!(membership_vec.element_ty, "Address");
     assert_eq!(membership_vec.element_width_bytes, 32);
     assert_eq!(membership_vec.max_elements, 8);
-    for helper in ["with_capacity", "push", "insert", "swap", "remove", "truncate", "set", "contains", "index"] {
+    for helper in ["new", "push", "insert", "swap", "remove", "truncate", "set", "contains", "index"] {
         assert!(
             membership_vec.helpers.contains(&helper.to_string()),
             "Vec<Address> metadata should expose helper {helper}: {:?}",
@@ -1147,8 +1147,8 @@ fn registry_example_uses_bounded_local_vec_helpers_without_collection_debt() {
         );
     }
     assert!(
-        !membership_vec.helpers.contains(&"new".to_string()),
-        "Vec<Address> metadata should preserve Vec::with_capacity instead of collapsing it to new: {:?}",
+        !membership_vec.helpers.contains(&"with_capacity".to_string()),
+        "fixed-capacity Vec<Address> should expose its source constructor: {:?}",
         membership_vec.helpers
     );
 
@@ -1688,7 +1688,7 @@ fn bundled_ckb_artifact_size_experiment_keeps_entry_artifacts_and_metadata_bound
 }
 
 #[test]
-fn ckb_scoped_entry_keeps_called_action_helpers() {
+fn ckb_scoped_entry_inlines_eligible_action_helpers() {
     let result = compile_file_with_entry_action(
         example_path("amm_pool.cell"),
         CompileOptions {
@@ -1701,7 +1701,7 @@ fn ckb_scoped_entry_keeps_called_action_helpers() {
     .expect("seed_pool scoped CKB artifact should compile");
     let assembly = std::str::from_utf8(&result.artifact_bytes).expect("assembly should be utf-8");
 
-    assert!(assembly.contains("\nisqrt:\n"), "scoped seed_pool artifact should retain called pure helper isqrt");
+    assert!(!assembly.contains("\nisqrt:\n"), "scoped seed_pool artifact should inline its pure isqrt helper");
     assert_eq!(result.metadata.constraints.target_profile, "ckb");
     assert!(result.metadata.constraints.ckb.is_some(), "CKB scoped artifact should expose CKB production constraints");
     assert!(result.metadata.constraints.ckb.is_some(), "CKB scoped artifact should report CKB constraints");
@@ -2682,8 +2682,8 @@ fn launch_seed_pool_composition_is_scheduler_visible() {
     let launch_token = result.metadata.actions.iter().find(|action| action.name == "launch_token").expect("launch_token metadata");
 
     assert!(
-        !asm.contains("\nseed_pool:\n") && asm.contains("\nisqrt:\n"),
-        "launch_token should materialise Pool outputs directly while retaining its local pure isqrt helper"
+        !asm.contains("\nseed_pool:\n") && !asm.contains("\nisqrt:\n"),
+        "launch_token should materialise Pool outputs and inline its local pure isqrt helper"
     );
     assert!(!asm.contains("\nadd_liquidity:\n"), "launch_token should not link unrelated AMM actions");
     assert!(!asm.contains("\nremove_liquidity:\n"), "launch_token should not link unrelated AMM actions");

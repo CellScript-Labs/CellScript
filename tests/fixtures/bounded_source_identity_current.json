@@ -2,7 +2,7 @@
   "cases": [
     {
       "edition": "2027",
-      "elf_sha256": "309aadf4843c4bfed725ea73d8aaa11a62859b22cca0a95f3e627c522b8030a8",
+      "elf_sha256": "8880200d10ca6fe5711ae84c0d2e88ab349625b9037f0182f8d527dd3167f31f",
       "interface_hash": "a759c7e2c604d5419cc814a4ee9b76a089586d39b06ebb9f05c8af05b19bb660",
       "name": "BOUNDED_CONSUME_RUNTIME_ENTRY",
       "source": "\nmodule bounded_consume_runtime_entry;\n\nresource Token has store, consume {\n    amount: u64,\n}\n\naction verify(input inputs: BoundedCellSet<Token, 2>) -> u64 {\n    \n        consume_each token in inputs {\n            require token.amount > 0;\n        }\n        return 0;\n}\n",
@@ -11,7 +11,7 @@
     },
     {
       "edition": "2027",
-      "elf_sha256": "f50527fc2884e1250d52d89b18e5284540f5019a06b494f89d5c92c2de9a8a6e",
+      "elf_sha256": "e64a7d8f6aa9da414d4201a768d5fcc91256ec313923132aa099b7b8ab9ec1da",
       "interface_hash": "3bbfb3eb7079d51e72849035222a54eff11bf5b5acd4842e53097bd0200ff1a8",
       "name": "BOUNDED_CREATE_RUNTIME_ENTRY",
       "source": "\nmodule bounded_create_runtime_entry;\n\nstruct Plan {\n    owner: Address,\n    amount: u64,\n}\n\nresource Token has store, create\nwith_capacity_floor(10000000000)\n{\n    amount: u64,\n}\n\naction verify(witness plans: BoundedList<Plan, 2>) -> u64 {\n    \n        create_each plan in plans {\n            require plan.amount > 0;\n            create Token { amount: plan.amount, } with_lock(plan.owner)\n        }\n        return 0;\n}\n",

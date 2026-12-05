@@ -78,6 +78,13 @@ const PROJECTED_WIDE_RECORD_LAYOUT: (&str, usize, &str) =
 const PRUNED_RECORD_STORAGE_LAYOUT: (&str, usize, &str) =
     ("wide_record_return/default", 1896, "23aafe6a02a0e2693f7c3c25a21134d93ffb2d765c604ec62d218c6375ff0c76");
 
+const COMPACT_WIDE_AND_NESTED_LAYOUTS: [(&str, usize, &str); 4] = [
+    ("document_product_sum_relation/default", 3312, "b20074b60270b11f4e0b22fcf90821fb0106e80aa7f23d8d588a034d136869dc"),
+    ("document_product_sum_relation/unoptimized", 4216, "5b7613e83b8e1d3ec3733487e1f21a98d1c9b367c10be0afeaa1a95f1773cc8d"),
+    ("nested_migration/default", 20184, "4228aba591c5bf2a13f6d3c12a9ca2406c92cb65cfa9567994c6c63569fb142f"),
+    ("nested_migration/unoptimized", 20424, "03febb6afca521f83184db1fc2600b06687b646e14aa73207d65d9ea2ad69081"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -181,6 +188,12 @@ fn ordinary_source_layout_matches_frozen_baseline() {
         entry["elf_sha256"] = json!(sha256);
     }
     for (name, bytes, sha256) in [PROJECTED_WIDE_RECORD_LAYOUT, PRUNED_RECORD_STORAGE_LAYOUT] {
+        let entry = cases.get_mut(name).unwrap();
+        assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap());
+        entry["elf_bytes"] = json!(bytes);
+        entry["elf_sha256"] = json!(sha256);
+    }
+    for (name, bytes, sha256) in COMPACT_WIDE_AND_NESTED_LAYOUTS {
         let entry = cases.get_mut(name).unwrap();
         assert!(u64::try_from(bytes).unwrap() < entry["elf_bytes"].as_u64().unwrap());
         entry["elf_bytes"] = json!(bytes);

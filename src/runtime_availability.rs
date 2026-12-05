@@ -680,6 +680,13 @@ pub(super) fn metadata_prelude_availability(
                         availability.aggregate_pointer_vars.insert(dest.id, MetadataAggregatePointerSource { ty: dest.ty.clone() });
                     }
                 }
+                ir::IrInstruction::Call { dest: Some(dest), func: ir::IrCallTarget::Function(_), .. }
+                    if dest.ty == ir::IrType::U128 =>
+                {
+                    // The ordinary helper ABI stores both return registers
+                    // into the caller's local wide-value buffer.
+                    availability.fixed_value_vars.insert(dest.id);
+                }
                 ir::IrInstruction::Call { dest: Some(dest), func, .. }
                     if func
                         .function_symbol()
@@ -858,8 +865,9 @@ pub(super) fn metadata_prelude_availability(
                             availability.u64_value_vars.insert(dest.id);
                             availability.u64_operand_vars.insert(dest.id);
                         }
-                    } else if metadata_fixed_byte_const_len(value)
-                        .is_some_and(|len| type_static_length(&dest.ty).is_some_and(|dest_len| dest_len == len))
+                    } else if matches!((value, &dest.ty), (ir::IrConst::U128(_), ir::IrType::U128))
+                        || metadata_fixed_byte_const_len(value)
+                            .is_some_and(|len| type_static_length(&dest.ty).is_some_and(|dest_len| dest_len == len))
                     {
                         availability.fixed_value_vars.insert(dest.id);
                     }
@@ -1131,6 +1139,15 @@ pub(super) fn metadata_prelude_availability(
                         availability.scalar_vars.insert(dest.id);
                         availability.u64_value_vars.insert(dest.id);
                         availability.u64_operand_vars.insert(dest.id);
+                    }
+                }
+                ir::IrInstruction::Binary { dest, left, right, .. } if ir::materialized_u128_destination(instruction).is_some() => {
+                    // Checked wide arithmetic creates a complete local value.
+                    // A record initializer can consume it after helper replay.
+                    if metadata_fixed_aggregate_part_available(left, &availability, type_layouts)
+                        && metadata_fixed_aggregate_part_available(right, &availability, type_layouts)
+                    {
+                        availability.fixed_value_vars.insert(dest.id);
                     }
                 }
                 ir::IrInstruction::Call { dest: Some(dest), func, args }

@@ -265,7 +265,9 @@ fn assert_same_contract(full: &CompileMetadata, metadata: &CompileMetadata) {
     assert_eq!(serde_json::to_value(&full.actions).unwrap(), serde_json::to_value(&metadata.actions).unwrap());
 }
 
-fn assert_imported_contract(metadata: &CompileMetadata) {
+const POSITIVE_HELPER: &str = "__cellscript.ext.706f6c6963795f696d706f7274733a3a68656c70657273.positive";
+
+fn assert_imported_contract(metadata: &CompileMetadata, inline: bool) {
     let typed = &metadata.typed_semantics;
     let EntryDispatchContract::PolicyWitnessV1(policy) = &typed.foundation.entry_contract.dispatch else {
         panic!("an imported policy must retain explicit dispatch");
@@ -284,23 +286,23 @@ fn assert_imported_contract(metadata: &CompileMetadata) {
     assert_eq!((policy.variants[0].input_count, policy.variants[0].output_count), (0, 1));
     assert_eq!((policy.variants[1].input_count, policy.variants[1].output_count), (1, 0));
     assert!(policy.common_checks.is_empty());
-    let helper = typed
-        .entries
-        .iter()
-        .find(|entry| entry.name == "__cellscript.ext.706f6c6963795f696d706f7274733a3a68656c70657273.positive")
-        .expect("imported scalar helper must remain in the checked dependency closure");
-    assert_eq!(helper.kind, "helper");
-    assert!(helper.cell_bindings.is_empty(), "scalar helper must not acquire entry Cell bindings");
-    assert!(!policy.variants.iter().any(|variant| variant.entry_id == helper.id || variant.entry_id.contains("imported_action")));
+    let helper = typed.entries.iter().find(|entry| entry.name == POSITIVE_HELPER);
+    assert_eq!(helper.is_none(), inline);
+    if let Some(helper) = helper {
+        assert_eq!(helper.kind, "helper");
+        assert!(helper.cell_bindings.is_empty());
+    }
+    assert!(!policy.variants.iter().any(|variant| variant.entry_id.contains("imported_action")));
     for name in ["mint", "burn"] {
         let entry = typed.entries.iter().find(|entry| entry.name == name).unwrap();
-        assert!(
+        assert_eq!(
             entry
                 .blocks
                 .iter()
                 .flat_map(|block| &block.operations)
-                .any(|operation| operation.call.as_ref().is_some_and(|call| call.target == helper.name)),
-            "{name} must call the retained imported helper"
+                .any(|operation| operation.call.as_ref().is_some_and(|call| call.target == POSITIVE_HELPER)),
+            !inline,
+            "{name} helper presence must match the lowering mode"
         );
         assert!(entry.cell_bindings.iter().all(|binding| {
             binding.ty == "Token"
@@ -326,7 +328,7 @@ fn virtual_policy_imports_preserve_resource_helper_and_explicit_exports_in_editi
         let metadata = compile_sources_artifact_metadata(&sources(), "src/main.cell", options(edition), declaration()).unwrap();
         full.validate().unwrap();
         assert_same_contract(&full.metadata, &metadata);
-        assert_imported_contract(&metadata);
+        assert_imported_contract(&metadata, false);
     }
 }
 
@@ -354,7 +356,7 @@ fn package_and_virtual_policy_imports_share_the_same_resolved_contract() {
         full.validate().unwrap();
         assert_same_contract(&full.metadata, &metadata);
         assert_same_contract(&metadata, &virtual_metadata);
-        assert_imported_contract(&metadata);
+        assert_imported_contract(&metadata, false);
         assert!(!root.join("build").exists(), "library compilation must not write build products");
     }
 }
@@ -383,21 +385,20 @@ fn imported_scalar_arithmetic_and_cast_guards_are_retained_across_compile_modes(
                 let metadata = compile_sources_artifact_metadata(&sources, "src/main.cell", options, declaration()).unwrap();
                 full.validate().unwrap();
                 assert_same_contract(&full.metadata, &metadata);
-                assert_imported_contract(&metadata);
-                let helper = metadata
-                    .typed_semantics
-                    .entries
-                    .iter()
-                    .find(|entry| entry.name == "__cellscript.ext.706f6c6963795f696d706f7274733a3a68656c70657273.positive")
-                    .unwrap();
-                assert!(helper.blocks.iter().flat_map(|block| &block.operations).any(|operation| {
-                    matches!(&operation.detail, TypedSemanticOperationDetail::BinaryOperator { operator: actual } if actual == operator)
-                }), "{edition:?} opt{diagnostics} must retain {operator} in the imported helper");
-                if cast_guard {
-                    assert!(
-                        helper.blocks.iter().any(|block| block.runtime_error.as_ref().is_some_and(|error| error.code == 20)),
-                        "a narrowing cast must retain its explicit numeric failure block"
-                    );
+                let inline = diagnostics.is_standard();
+                assert_imported_contract(&metadata, inline);
+                let owners: &[&str] = if inline { &["mint", "burn"] } else { &[POSITIVE_HELPER] };
+                for name in owners {
+                    let owner = metadata.typed_semantics.entries.iter().find(|entry| entry.name == *name).unwrap();
+                    assert!(owner.blocks.iter().flat_map(|block| &block.operations).any(|operation| {
+                        matches!(&operation.detail, TypedSemanticOperationDetail::BinaryOperator { operator: actual } if actual == operator)
+                    }), "{edition:?} opt{diagnostics} must retain {operator} in {name}");
+                    if cast_guard {
+                        assert!(
+                            owner.blocks.iter().any(|block| block.runtime_error.as_ref().is_some_and(|error| error.code == 20)),
+                            "{name} must retain the narrowing cast's numeric failure block"
+                        );
+                    }
                 }
             }
         }

@@ -207,10 +207,9 @@ pub(crate) fn build_with_resolver(
             }
             Item::Function(def) => {
                 let params = source_params(&renderer, &def.params);
-                let builder_contract_hash = function_metadata
-                    .get(name)
-                    .map(|item| hash_serializable(&(item.params.clone(), item.transaction_runtime_input_requirements.clone())))
-                    .unwrap_or_else(|| hash_serializable(&params));
+                // A function's helper frame is internal to the artifact.
+                // Transaction builders bind the selected action or Lock ABI.
+                let builder_contract_hash = hash_serializable(&params);
                 callables.push(InterfaceCallable {
                     identity,
                     name: name.to_string(),

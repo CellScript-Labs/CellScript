@@ -254,15 +254,16 @@ fn check_declaration_bindings(
         }
         let entries = metadata[family].as_array().ok_or_else(|| mismatch("interface callable metadata family is missing"))?;
         let matching: Vec<_> = entries.iter().filter(|entry| entry["name"].as_str() == Some(&callable.name)).collect();
-        let expected = match matching.as_slice() {
-            [entry] => {
+        let expected = match (callable.kind.as_str(), matching.as_slice()) {
+            ("function", [] | [_]) => declaration_hash(&callable.params)?,
+            (_, [entry]) => {
                 let params = entry.get("params").ok_or_else(|| mismatch("interface callable parameters are missing"))?;
                 let empty = serde_json::json!([]);
                 let requirements = entry.get("transaction_runtime_input_requirements").unwrap_or(&empty);
                 declaration_hash(&(params, requirements))?
             }
-            [] if callable.kind == "action" => declaration_hash(&(&callable.params, &callable.outputs))?,
-            [] => declaration_hash(&callable.params)?,
+            ("action", []) => declaration_hash(&(&callable.params, &callable.outputs))?,
+            (_, []) => declaration_hash(&callable.params)?,
             _ => return Err(mismatch("interface callable metadata is ambiguous")),
         };
         if callable.builder_contract_hash != expected {

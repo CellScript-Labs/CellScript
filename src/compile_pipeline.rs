@@ -8,7 +8,6 @@ mod runtime_binding_tests;
 pub(super) struct PreparedIr {
     pub optimized_ast: Option<ast::Module>,
     pub ir: ir::IrModule,
-    inline_declarations: Option<(ir::IrModule, BTreeSet<String>)>,
 }
 
 impl PreparedIr {
@@ -20,18 +19,9 @@ impl PreparedIr {
         profile: TargetProfile,
         options: &CompileOptions,
     ) -> Result<CompileMetadata> {
-        let build = |ir| compile_metadata_from_ir(ir, format, profile, options.edition, options.primitive_compat.as_deref());
-        let mut metadata = build(&self.ir);
-        let emitted = metadata.functions.len();
-        if let Some((source, names)) = &self.inline_declarations {
-            // The source interface still describes exported declarations that
-            // have no standalone machine body after inlining. Keep the same
-            // resolved parameter ABI and builder contract for these functions.
-            metadata.functions.extend(build(source).functions.into_iter().filter(|function| names.contains(&function.name)));
-        }
+        let mut metadata = compile_metadata_from_ir(&self.ir, format, profile, options.edition, options.primitive_compat.as_deref());
+        // The AST retains public declarations whose helper frames were erased.
         bind_public_interface(&mut metadata, ast, resolver)?;
-        // The checked artifact lists only the callable bodies it can bind.
-        metadata.functions.truncate(emitted);
         Ok(metadata)
     }
 }
@@ -97,25 +87,10 @@ fn prepare_compile_ir_with_arena_inlining(
     let lowering_ast = optimized_ast.as_ref().unwrap_or(ast);
 
     // 4. Generate IR
-    let mut inline_declarations = None;
     let replay_helpers =
         options.diagnostics.enabled(OptimizationPass::Inlining) && options.diagnostics.enabled(OptimizationPass::DeadCode);
     let ir = if replay_helpers {
-        let (optimized, erased) =
-            ir::generate_optimized(lowering_ast, resolver, &source_ir, options.diagnostics, inline_owned_arenas)?;
-        let exported = erased
-            .into_iter()
-            .filter(|name| {
-                ast.visibility_of(name).is_exported()
-                    && ast.items.iter().any(
-                        |item| matches!(item, ast::Item::Function(function) if &function.name == name && !item.is_specialization()),
-                    )
-            })
-            .collect::<BTreeSet<_>>();
-        if !exported.is_empty() {
-            inline_declarations = Some((entry_scope::select_compile_entry(source_ir, entry_scope)?, exported));
-        }
-        optimized
+        ir::generate_optimized(lowering_ast, resolver, &source_ir, options.diagnostics, inline_owned_arenas)?
     } else if optimized_ast.is_some() {
         generate_ir(lowering_ast)?
     } else {
@@ -153,7 +128,7 @@ fn prepare_compile_ir_with_arena_inlining(
         }
     }
     executable_surface::validate_ir_module(&ir)?;
-    Ok(PreparedIr { optimized_ast, ir, inline_declarations })
+    Ok(PreparedIr { optimized_ast, ir })
 }
 
 pub(super) fn compile_ast_with_build(

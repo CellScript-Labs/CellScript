@@ -61,8 +61,8 @@ mod type_visit;
 pub(crate) use type_visit::visit_instruction_variables;
 mod u128_storage;
 pub(crate) use u128_storage::{
-    extend_witness_index_displacements, owned_u128_locals, readonly_witness_u128, readonly_witness_u128_array_width,
-    visit_written_u128_locals,
+    extend_witness_index_displacements, materialized_u128_destination, owned_u128_locals, readonly_witness_u128,
+    readonly_witness_u128_array_width, visit_written_u128_locals,
 };
 mod validate;
 pub use generic_contract::{IrGenericContract, IrGenericDeclaration, IrGenericKind, IrGenericParameter, IrGenericValueParameter};
@@ -2721,7 +2721,7 @@ pub(crate) fn generate_optimized(
     source: &IrModule,
     diagnostics: crate::CompilerDiagnostics,
     inline_owned_arenas: bool,
-) -> Result<(IrModule, Vec<String>)> {
+) -> Result<IrModule> {
     let helpers = if diagnostics.enabled(crate::OptimizationPass::ExactCellEquality)
         || diagnostics.enabled(crate::OptimizationPass::SourceByteEquality)
     {
@@ -2745,9 +2745,9 @@ pub(crate) fn generate_optimized(
         }
     };
     let fused = helper_inlining::fuse_checked_adjustments(&mut ir);
-    let erased = helpers.prune(&mut ir, &fused);
+    helpers.prune(&mut ir, &fused);
     crate::effects::populate(&mut ir)?;
-    Ok((ir, erased))
+    Ok(ir)
 }
 
 pub fn generate_diagnostics(ast: &Module) -> std::result::Result<IrModule, Vec<CompileError>> {

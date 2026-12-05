@@ -29,7 +29,10 @@ consumer or Registry upgrade must preserve:
 - the `cellscript-ckb-temporal-interface-v1` fixed representation, RFC0017
   constructor/decoder inventory, distinct domain names, `since_abi`, and
   mechanical migration identity; and
-- generated-builder and deployment-contract hashes.
+- generated-builder and deployment-contract hashes. Ordinary functions
+  contribute their declared parameters to the builder digest. Actions and
+  Locks with checked machine entries bind the executable builder inputs and
+  transaction requirements.
 
 An Edition 2027 Type group artifact selects an ordinary `action`. Its
 semantic foundation records the Type group context separately from the

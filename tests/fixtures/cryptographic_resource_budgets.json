@@ -57,7 +57,7 @@
       "measured": {
         "cycles": 1373883,
         "elf_bytes": 10208,
-        "max_stack_frame_bytes": 1344,
+        "max_stack_frame_bytes": 1312,
         "witness_bytes": 65556,
         "transaction_bytes": 65896,
         "dependency_bytes": 0
@@ -129,8 +129,8 @@
         "tests/support/ckb_script_runner.rs"
       ],
       "measured": {
-        "cycles": 1721134,
-        "elf_bytes": 11576,
+        "cycles": 1721098,
+        "elf_bytes": 11504,
         "max_stack_frame_bytes": 7440,
         "witness_bytes": 65588,
         "transaction_bytes": 79700,

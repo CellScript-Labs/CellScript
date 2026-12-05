@@ -17,7 +17,7 @@ action main() -> u64 {  return 0; }
 const READ_PARAMETERS: &str = r#"
 module read_parameter_bindings;
 shared Config { value: u64, }
-action inspect(read first: Config, read second: &Config) -> u64 {
+action inspect(read first: Config, read second: Config) -> u64 {
 
         require (first.value == 11);
         require (second.value == 22);
@@ -41,7 +41,7 @@ action inspect() -> u64 {
 const MIXED_READS: &str = r#"
 module mixed_read_bindings;
 shared Config { value: u64, }
-action inspect(read first: Config, read second: &Config) -> u64 {
+action inspect(read first: Config, read second: Config) -> u64 {
 
         let third = read_ref::<Config>();
         let fourth = read_ref::<Config>();
@@ -56,7 +56,7 @@ action inspect(read first: Config, read second: &Config) -> u64 {
 const MIXED_READ_EQUALITY: &str = r#"
 module mixed_read_equality;
 shared Config { value: u64, }
-action inspect(read first: Config, read second: &Config) -> u64 {
+action inspect(read first: Config, read second: Config) -> u64 {
 
         let third = read_ref::<Config>();
         let fourth = read_ref::<Config>();

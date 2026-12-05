@@ -17,8 +17,11 @@ records the matched Rust and CellScript comparison and the remaining measured
 costs.
 
 Single-use helpers can inline large checked bodies without the duplicate-body
-budget. Scalar forwarding keeps argument evaluation in source order and
-skips snapshots of values the helper discards.
+budget. Helpers that take transaction views use a separate budget for replay
+because the caller reserves storage for the projected fields. Scalar
+forwarding keeps argument evaluation in source order and skips snapshots of
+values the helper discards. A counted chain can read a shared fixed witness
+array element once before the loop.
 Eligible wrappers can disappear while their shared callees retain the ordinary
 ABI. Stable borrowed arguments materialize references inside the retained call
 path.
