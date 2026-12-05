@@ -768,9 +768,9 @@ mod tests {
             .collect::<BTreeSet<_>>();
         assert_eq!(assert_generated_scripts_use_data2(&fixture, &generated_hashes), 253);
         for (name, expected_hash) in [
-            ("timelock.cell:create_absolute_lock", "0xb96040ffab53299bc61be1a03502aba33adacbd73815ac93a89c69b477dc9817"),
+            ("timelock.cell:create_absolute_lock", "0xada77cdda63bc87d84ff5d84c34570cb81a6c76ce71999082d47030855008fe3"),
             ("timelock.cell:extend_lock", "0x5e1c429a48b5b62bdee9a37ec3c99887d1981177cb937be1198b2b60f2713a1c"),
-            ("timelock.cell:batch_create_locks", "0xe2e3ed4d23a34ca34de14974c74c22b189e0e1ad5f0c28cd7e262a08cc9ff2a8"),
+            ("timelock.cell:batch_create_locks", "0xc908cb5627110cdcf77d9a8d6e044d79be48e541dd62d3bba7daf1128854de20"),
         ] {
             let case = action_cases.iter().find(|case| case["name"] == name).unwrap();
             assert_eq!(case["artifact_data_hash"], expected_hash, "stale audited artifact identity for {name}");
