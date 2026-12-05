@@ -142,10 +142,19 @@ genesis by advancing through bounded block ranges. [CKB block structure](https:/
 
 The index suite switches branches through a local RPC fixture and matches
 a clean rebuild. The concentrated-pool suite reconstructs both pools from
-the exact bytes of its signed VM transactions. The
-[private-node operations fixture](../ckb-sdk-builder/README.md) also checks
-live synchronization, rollback and reinclusion for one constant-product
-pool. Persistent indexing of the full protocol state remains open.
+the exact bytes of its signed VM transactions.
+
+[`cell_index_checkpoint.rs`](cell_index_checkpoint.rs) persists a scoped
+snapshot of the live Cells, block coordinates and retained rollback history.
+One writer atomically replaces the checkpoint after synchronization succeeds.
+Resume supplies the expected genesis, Script filters and rollback depth.
+The reader checks the format, checksum and rollback records and accepts files
+up to 16 MiB. Select a fresh node tip after loading the cache. A fork older
+than the retained ancestor requires a rebuild from node data.
+
+The [private-node operations fixture](../ckb-sdk-builder/README.md#finance-cell-index-restart)
+starts separate observer processes for inclusion, rollback and reinclusion.
+It compares the pool state, reserves and LP Cells against a clean replay.
 
 [`share_portfolio.rs`](share_portfolio.rs) reads ordinary constant-product
 LP Cells for an exact pool and owner Lock. A subscription compares complete

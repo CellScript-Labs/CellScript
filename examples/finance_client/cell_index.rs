@@ -6,19 +6,22 @@ use ckb_types::{
     packed::{CellOutput, OutPoint, Script},
     prelude::*,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub type Hash = [u8; 32];
-type PointKey = (Hash, u32);
+pub(super) type PointKey = (Hash, u32);
 const MAX_ROLLBACK_DEPTH: usize = 1024;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct BlockRef {
     pub hash: Hash,
     pub height: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
 pub enum Filter {
     LockHash(Hash),
     TypeHash(Hash),
@@ -26,7 +29,7 @@ pub enum Filter {
 }
 
 impl Filter {
-    fn accepts(self, output: &CellOutput) -> bool {
+    pub(super) fn accepts(self, output: &CellOutput) -> bool {
         let script_hash = |script: Script| -> Hash { script.calc_script_hash().unpack() };
         match self {
             Self::LockHash(expected) => script_hash(output.lock()) == expected,
@@ -60,15 +63,15 @@ pub enum IndexError {
 }
 
 #[derive(Clone, Debug)]
-enum Undo {
+pub(super) enum Undo {
     Remove(PointKey),
     Restore(PointKey, IndexedCell),
 }
 
 #[derive(Clone, Debug)]
-struct Journal {
-    block: BlockRef,
-    undo: Vec<Undo>,
+pub(super) struct Journal {
+    pub(super) block: BlockRef,
+    pub(super) undo: Vec<Undo>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -83,19 +86,21 @@ pub enum SyncError<E> {
 /// The caller selects the chain and supplies blocks in order.
 #[derive(Clone)]
 pub struct CellIndex {
-    genesis: Hash,
-    filters: Vec<Filter>,
-    max_depth: usize,
-    live: BTreeMap<PointKey, IndexedCell>,
-    journal: VecDeque<Journal>,
-    floor: Option<BlockRef>,
+    pub(super) genesis: Hash,
+    pub(super) filters: Vec<Filter>,
+    pub(super) max_depth: usize,
+    pub(super) live: BTreeMap<PointKey, IndexedCell>,
+    pub(super) journal: VecDeque<Journal>,
+    pub(super) floor: Option<BlockRef>,
 }
 
 impl CellIndex {
-    pub fn new(genesis: Hash, filters: Vec<Filter>, rollback_depth: usize) -> Result<Self, IndexError> {
+    pub fn new(genesis: Hash, mut filters: Vec<Filter>, rollback_depth: usize) -> Result<Self, IndexError> {
         if !(1..=MAX_ROLLBACK_DEPTH).contains(&rollback_depth) {
             return Err(IndexError::RollbackDepth);
         }
+        filters.sort_unstable();
+        filters.dedup();
         Ok(Self { genesis, filters, max_depth: rollback_depth, live: BTreeMap::new(), journal: VecDeque::new(), floor: None })
     }
 

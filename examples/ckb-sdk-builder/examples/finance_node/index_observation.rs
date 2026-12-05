@@ -2,83 +2,165 @@
 
 use super::{
     backend::{prefixed, Backend},
-    cell_index::{BlockRef, CellIndex, Filter},
+    cell_index::{BlockRef, CellIndex, Filter, IndexedCell},
     cell_index_rpc::sync_node_tip,
     protocol::Pool,
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{anyhow, ensure, Context, Result};
+use ckb_sdk::rpc::CkbRpcClient;
 use ckb_types::{packed::OutPoint, prelude::*};
 use serde_json::{json, Value};
-use std::fs;
+use std::{env, fs, path::PathBuf, process::Command};
 
 const FETCH_BUDGET: usize = 4096;
+const ROLLBACK_DEPTH: usize = 64;
+const CHECKPOINT: &str = "finance-cell-index.checkpoint";
 
 pub struct IndexObservation {
-    index: CellIndex,
-    filter: Filter,
-    predecessor: OutPoint,
+    filters: Vec<Filter>,
+    predecessors: Vec<OutPoint>,
+    initial: Vec<IndexedCell>,
     before: BlockRef,
-    included: Option<(OutPoint, BlockRef)>,
+    included: Option<(OutPoint, BlockRef, BlockRef)>,
     rollback: Option<BlockRef>,
 }
 
 impl IndexObservation {
     pub fn start(node: &Backend, pool: &Pool) -> Result<Self> {
-        let filter = Filter::TypeHash(pool.identity.calc_script_hash().unpack());
-        let mut index = CellIndex::new(node.network_domain, vec![filter], 64).map_err(|error| anyhow::anyhow!("{error:?}"))?;
-        let before = observe(node, &mut index)?;
-        let predecessor = pool.points[0].clone();
-        ensure!(index.get(&predecessor).is_some(), "index missed the exact pool predecessor");
-        Ok(Self { index, filter, predecessor, before, included: None, rollback: None })
+        ensure!(pool.points.len() == 3, "expected the pool state and two reserve Cells");
+        let mut filters =
+            vec![Filter::TypeHash(pool.identity.calc_script_hash().unpack()), Filter::TypeHash(pool.lp.calc_script_hash().unpack())];
+        for point in &pool.points[1..] {
+            let (output, _) = node.live.get(point).context("reserve predecessor missing from fixture")?;
+            filters.push(Filter::LockHash(output.lock().calc_script_hash().unpack()));
+        }
+        let mut index = CellIndex::new(node.network_domain, filters.clone(), ROLLBACK_DEPTH).map_err(|error| anyhow!("{error:?}"))?;
+        let before = observe(&node.rpc, &mut index)?;
+        for point in &pool.points {
+            ensure!(index.get(point).is_some(), "index missed a pool or reserve predecessor");
+        }
+        verify_live(node, &index, &filters)?;
+        index.save_checkpoint(&node.run_dir.join(CHECKPOINT))?;
+        Ok(Self {
+            filters,
+            predecessors: pool.points.clone(),
+            initial: index.cells().cloned().collect(),
+            before,
+            included: None,
+            rollback: None,
+        })
     }
 
     pub fn included(&mut self, node: &Backend, point: OutPoint, observed: &Value) -> Result<()> {
-        observe(node, &mut self.index)?;
-        ensure!(self.index.get(&self.predecessor).is_none(), "index still contains the spent pool predecessor");
-        let created = confirmed_creation(&self.index, &point, observed)?;
-        self.included = Some((point, created));
+        let index = self.resume(node, self.before)?;
+        for predecessor in &self.predecessors {
+            ensure!(index.get(predecessor).is_none(), "index still contains a spent pool or reserve predecessor");
+        }
+        verify_live(node, &index, &self.filters)?;
+        let created = confirmed_creation(&index, &point, observed)?;
+        self.included = Some((point, created, index.tip().context("missing first inclusion tip")?));
         Ok(())
     }
 
     pub fn rolled_back(&mut self, node: &Backend) -> Result<()> {
-        let rollback = observe(node, &mut self.index)?;
-        let (point, _) = self.included.as_ref().context("first inclusion was not observed")?;
-        ensure!(self.index.get(point).is_none(), "index still contains the orphaned pool successor");
-        ensure!(self.index.get(&self.predecessor).is_some(), "index missed the restored pool predecessor");
-        self.rollback = Some(rollback);
+        let (point, _, first_tip) = self.included.as_ref().context("first inclusion was not observed")?;
+        let index = self.resume(node, *first_tip)?;
+        ensure!(index.get(point).is_none(), "index still contains the orphaned pool successor");
+        ensure!(index.cells().eq(&self.initial), "rollback did not restore the pool, reserves and LP Cells exactly");
+        self.rollback = index.tip();
         Ok(())
     }
 
-    pub fn finish(mut self, node: &Backend, observed: &Value) -> Result<()> {
-        let after = observe(node, &mut self.index)?;
-        let (point, first) = self.included.context("first inclusion was not observed")?;
-        let second = confirmed_creation(&self.index, &point, observed)?;
+    pub fn finish(self, node: &Backend, observed: &Value) -> Result<()> {
+        let rollback = self.rollback.context("rollback was not observed")?;
+        let index = self.resume(node, rollback)?;
+        let after = index.tip().context("missing second inclusion tip")?;
+        let (point, first, _) = self.included.context("first inclusion was not observed")?;
+        let second = confirmed_creation(&index, &point, observed)?;
         ensure!(first != second, "index recorded the same block after reinclusion");
 
-        let mut clean = CellIndex::new(node.network_domain, vec![self.filter], 64).map_err(|error| anyhow::anyhow!("{error:?}"))?;
-        let rebuilt = observe(node, &mut clean)?;
+        verify_live(node, &index, &self.filters)?;
+        let mut clean =
+            CellIndex::new(node.network_domain, self.filters.clone(), ROLLBACK_DEPTH).map_err(|error| anyhow!("{error:?}"))?;
+        let rebuilt = observe(&node.rpc, &mut clean)?;
         ensure!(after == rebuilt, "node tip moved during index replay comparison");
-        ensure!(self.index.cells().eq(clean.cells()), "incremental index differs from a clean reconstruction");
+        ensure!(index.cells().eq(clean.cells()), "resumed index differs from a clean reconstruction");
         let record = json!({
-            "scope":"pinned-disposable-node-finance-pool-observation",
+            "scope":"pinned-disposable-node-finance-pool-reserve-and-lp-observation",
             "genesis_hash":node.genesis,
-            "predecessor": prefixed(self.predecessor.as_slice()),
+            "predecessor": prefixed(self.predecessors[0].as_slice()),
             "successor": prefixed(point.as_slice()),
+            "reserve_predecessors": self.predecessors[1..].iter().map(|point| prefixed(point.as_slice())).collect::<Vec<_>>(),
+            "lp_live_cells":clean.cells().filter(|cell| self.filters[1].accepts(&cell.output)).count(),
+            "filters":self.filters,
             "before": block_json(self.before),
             "first_inclusion": block_json(first),
-            "rollback": block_json(self.rollback.context("rollback was not observed")?),
+            "rollback": block_json(rollback),
             "second_inclusion": block_json(second),
             "rebuilt_tip": block_json(rebuilt),
             "live_cells":clean.cells().count(),
             "clean_replay_matches":true,
+            "checkpoint_resumed_processes":3,
+            "checkpoint_bytes":fs::metadata(node.run_dir.join(CHECKPOINT))?.len(),
         });
         fs::write(node.run_dir.join("finance-cell-index-reorg.json"), serde_json::to_vec_pretty(&record)?)?;
         Ok(())
     }
+
+    fn resume(&self, node: &Backend, expected_previous: BlockRef) -> Result<CellIndex> {
+        let path = node.run_dir.join(CHECKPOINT);
+        let output = Command::new(env::current_exe()?)
+            .arg("--index-observer")
+            .arg(&node.node.rpc_url)
+            .arg(&path)
+            .arg(hex::encode(node.network_domain))
+            .arg(serde_json::to_string(&self.filters)?)
+            .output()?;
+        ensure!(output.status.success(), "Cell index observer: {}", String::from_utf8_lossy(&output.stderr));
+        let (previous, selected): (BlockRef, BlockRef) = serde_json::from_slice(&output.stdout)?;
+        ensure!(previous == expected_previous, "observer resumed from a different checkpoint tip");
+        let index = CellIndex::load_checkpoint(&path, node.network_domain, self.filters.clone(), ROLLBACK_DEPTH)?;
+        ensure!(index.tip() == Some(selected), "observer did not persist its selected tip");
+        Ok(index)
+    }
 }
 
-fn observe(node: &Backend, index: &mut CellIndex) -> Result<BlockRef> {
-    sync_node_tip(index, &node.rpc, FETCH_BUDGET).map_err(|error| anyhow::anyhow!("index RPC observation: {error:?}"))
+pub fn run_observer(mut args: impl Iterator<Item = String>) -> Result<()> {
+    let rpc = args.next().context("missing observer RPC URL")?;
+    let path = PathBuf::from(args.next().context("missing observer checkpoint path")?);
+    let genesis: [u8; 32] = decode_hash(args.next().context("missing observer genesis hash")?)?;
+    let filters = serde_json::from_str(&args.next().context("missing observer filters")?)?;
+    ensure!(args.next().is_none(), "unexpected observer argument");
+    let client = CkbRpcClient::new(&rpc);
+    let node_genesis = client.get_block_hash(0u64.into())?.context("observer node has no genesis")?;
+    ensure!(node_genesis.as_bytes() == genesis, "observer node genesis differs from checkpoint scope");
+    let mut index = CellIndex::load_checkpoint(&path, genesis, filters, ROLLBACK_DEPTH)?;
+    let previous = index.tip().context("checkpoint has no observed tip")?;
+    let selected = observe(&client, &mut index)?;
+    index.save_checkpoint(&path)?;
+    println!("{}", serde_json::to_string(&(previous, selected))?);
+    Ok(())
+}
+
+fn decode_hash(text: String) -> Result<[u8; 32]> {
+    hex::decode(text)?.try_into().map_err(|_| anyhow!("observer hash must be 32 bytes"))
+}
+
+fn verify_live(node: &Backend, index: &CellIndex, filters: &[Filter]) -> Result<()> {
+    let mut expected = 0;
+    for (point, (output, data)) in &node.live {
+        if filters.iter().any(|filter| filter.accepts(output)) {
+            let cell = index.get(point).context("index missed a matching fixture Cell")?;
+            ensure!(cell.output == *output && cell.data == *data, "indexed Cell bytes differ from the committed fixture output");
+            expected += 1;
+        }
+    }
+    ensure!(index.cells().count() == expected, "index returned an unexpected live Cell");
+    Ok(())
+}
+
+fn observe(client: &CkbRpcClient, index: &mut CellIndex) -> Result<BlockRef> {
+    sync_node_tip(index, client, FETCH_BUDGET).map_err(|error| anyhow!("index RPC observation: {error:?}"))
 }
 
 fn confirmed_creation(index: &CellIndex, point: &OutPoint, observed: &Value) -> Result<BlockRef> {

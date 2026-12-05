@@ -47,7 +47,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. Range-position authority, fee collection and mandatory notifications remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
-| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits, carries predecessor and tick-root coordinates, and ranks routes using net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs) and [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) replay exact block paths and handle bounded fork rollback. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) signs and executes two direct legs and a mixed direct/two-hop split in both amount modes. Each split pays one transaction fee and reconciles participating reserves and the wallet. Persistent reconstruction of all protocol state and extension-aware materialization remain open. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits, carries predecessor and tick-root coordinates, and ranks routes using net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) signs and executes two direct legs and a mixed direct/two-hop split in both amount modes. Each split pays one transaction fee and reconciles participating reserves and the wallet. Decoding and associating live concentrated ticks, fee claims and extension policies with their pools, and extension-aware materialization, remain open. |
 
 The operations fixture ran 39 cases against pinned CKB source revision
 `f7fa4436737756f97a24e254f22c13a36316ecea`. The original signed pool
@@ -57,6 +57,19 @@ index and the clean replay both contained the same single live pool Cell.
 The resulting `finance-cell-index-reorg.json` had SHA-256
 `63b000b0ec280b7c0b1c90ca00935913649ece571743567e727fda0ef795366b`.
 This run used the operations fixture without its frozen timing comparison.
+
+The [restart fixture](../../../examples/ckb-sdk-builder/README.md#finance-cell-index-restart)
+passed all 39 operations cases on the same CKB revision. Three observer
+processes reopened the previous checkpoint at first inclusion, rollback
+and reinclusion. The transaction entered blocks 675 and 676 on either side
+of the rollback to 672. The final index and a clean replay agreed on six
+live Cells and their creation blocks, covering one pool state, two reserves
+and three LP Cells. The 45,000-byte checkpoint held 64 blocks of rollback
+history. The `finance-cell-index-reorg.json` and checkpoint SHA-256 values
+were `35d5e1de0b22e6c39c6d06e2fa6d60ba16f0648747e5d48ebd9e442136699d7a`
+and `24852ffc2fb1c685a631d9227d7a14e8c1894007853d02519a3ec076f9ab64d8`.
+The restart uses the existing SDK RPC and packed Cell interfaces. A fork
+past the retained ancestor requires reconstruction from node data.
 
 The price history fixture replayed 47 blocks from the confirmed creation at
 height 630 to the replacement tip at height 676. It recovered nine states

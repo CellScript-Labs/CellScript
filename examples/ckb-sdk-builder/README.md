@@ -233,14 +233,20 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
   --lane operations --run-dir target/finance-node/operations-pilot
 ```
 
-Add `--observe-index true` to observe the same recovery scenario with the
-finance Cell index. Use a fresh run directory. The fixture tracks the exact
-pool Type Script hash through the first inclusion, private-node rollback and
-reinclusion of the same signed transaction. It compares the resulting live
-Cells and their creation blocks with a clean replay from genesis.
-`finance-cell-index-reorg.json` records both inclusion hashes, the restored
-tip and the comparison result. The observation covers one constant-product
-pool. Timing from this run includes the additional RPC and replay work.
+#### Finance Cell index restart
+
+Add `--observe-index true` to the operations command and use a fresh run
+directory. The fixture saves `finance-cell-index.checkpoint` before the
+first inclusion. Separate observer processes load that file for the first
+inclusion, the private-node rollback and the reinclusion of the same signed
+transaction. They verify the node genesis and preserve exact pool and LP
+Type Script filters and both reserve Lock Script filters across restarts.
+After reinclusion the fixture compares all live Cells and their creation
+blocks with a new replay from genesis. `finance-cell-index-reorg.json`
+records both inclusion hashes, the restored tip, scope and replay result.
+Timing includes the additional RPC, subprocess and replay work.
+
+#### Pool price history
 
 Add `--observe-history true` to check the constant-product pool's
 time-weighted price across the same recovery scenario. The SDK follows the
@@ -252,6 +258,8 @@ compares each weighted price with an independent calculation over all
 observed reserves. `finance-pool-price-history.json` records the exact
 sample coordinates, window endpoints, fork observations and quotes.
 The reported time window excludes its end instant.
+
+#### Operations measurements
 
 `whole_operation_samples` start before quote/argument construction and canonical
 data/witness encoding, and cover actual live resolution, packing, adapter checks,

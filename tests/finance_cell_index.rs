@@ -1,5 +1,7 @@
 #[path = "../examples/finance_client/cell_index.rs"]
 mod cell_index;
+#[path = "../examples/finance_client/cell_index_checkpoint.rs"]
+mod cell_index_checkpoint;
 #[path = "../examples/finance_client/cell_index_rpc.rs"]
 mod cell_index_rpc;
 
@@ -69,6 +71,11 @@ fn reorg_discards_orphan_successors_and_matches_a_clean_block_replay() {
     assert_eq!(index.get(&orphan).unwrap().created_in, reference(&branch_a));
 
     assert_eq!(index.apply(&branch_b), Err(IndexError::BlockDoesNotExtendTip));
+    let directory = tempfile::tempdir().unwrap();
+    let checkpoint = directory.path().join("index.cache");
+    index.save_checkpoint(&checkpoint).unwrap();
+    drop(index);
+    let mut index = CellIndex::load_checkpoint(&checkpoint, genesis_ref.hash, filters.clone(), 3).unwrap();
     index.rollback_to(genesis_ref).unwrap();
     assert_eq!(index.get(&first).unwrap().created_in, genesis_ref);
     assert!(index.get(&orphan).is_none() && index.get(&a_mid).is_none());
@@ -117,15 +124,67 @@ fn rollback_stops_at_the_retained_anchor() {
     let a = block(Some(&genesis), 1, vec![first_tx]);
     let b = block(Some(&a), 2, vec![tx(std::slice::from_ref(&mid), vec![(output(1, 5, 4), 3)])]);
     let lock = output(1, 5, 4).lock().calc_script_hash().unpack();
-    let mut index = CellIndex::new(reference(&genesis).hash, vec![Filter::LockHash(lock)], 1).unwrap();
+    let filters = vec![Filter::LockHash(lock)];
+    let mut index = CellIndex::new(reference(&genesis).hash, filters.clone(), 1).unwrap();
     for block in [&genesis, &a, &b] {
         index.apply(block).unwrap();
     }
+    let directory = tempfile::tempdir().unwrap();
+    let checkpoint = directory.path().join("index.cache");
+    index.save_checkpoint(&checkpoint).unwrap();
+    drop(index);
+    let mut index = CellIndex::load_checkpoint(&checkpoint, reference(&genesis).hash, filters.clone(), 1).unwrap();
     assert_eq!(index.rollback_to(reference(&genesis)), Err(IndexError::UnknownAncestor));
     assert_eq!(index.tip(), Some(reference(&b)));
     index.rollback_to(reference(&a)).unwrap();
     assert_eq!(index.tip(), Some(reference(&a)));
     assert_eq!(index.get(&mid).unwrap().data.as_ref(), &[2]);
+    index.save_checkpoint(&checkpoint).unwrap();
+    let at_floor = CellIndex::load_checkpoint(&checkpoint, reference(&genesis).hash, filters, 1).unwrap();
+    assert_eq!(at_floor.tip(), Some(reference(&a)));
+    assert_eq!(at_floor.cells().collect::<Vec<_>>(), index.cells().collect::<Vec<_>>());
+}
+
+#[test]
+fn checkpoint_rejects_different_scope_corrupt_bytes_and_inconsistent_journal() {
+    use std::fs;
+
+    let initial = tx(&[], vec![(output(1, 5, 4), 9)]);
+    let block = block(None, 0, vec![initial]);
+    let genesis = reference(&block).hash;
+    let filters = vec![Filter::TypeCode { code_hash: CODE, hash_type: 4 }, Filter::LockHash([3; 32])];
+    let mut index = CellIndex::new(genesis, filters.clone(), 4).unwrap();
+    index.apply(&block).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let checkpoint = directory.path().join("index.cache");
+    index.save_checkpoint(&checkpoint).unwrap();
+    let bytes = fs::read(&checkpoint).unwrap();
+
+    let reordered = vec![filters[1], filters[0], filters[0]];
+    CellIndex::load_checkpoint(&checkpoint, genesis, reordered, 4).unwrap().save_checkpoint(&checkpoint).unwrap();
+    assert_eq!(fs::read(&checkpoint).unwrap(), bytes);
+    for (host, scope, depth) in [([42; 32], filters.clone(), 4), (genesis, vec![filters[1]], 4), (genesis, filters.clone(), 3)] {
+        let error = CellIndex::load_checkpoint(&checkpoint, host, scope, depth).err().unwrap();
+        assert!(error.to_string().contains("scope mismatch"));
+    }
+
+    let mut changed = bytes.clone();
+    *changed.last_mut().unwrap() ^= 1;
+    fs::write(&checkpoint, changed).unwrap();
+    let open = || CellIndex::load_checkpoint(&checkpoint, genesis, filters.clone(), 4);
+    assert!(open().err().unwrap().to_string().contains("checksum mismatch"));
+    fs::write(&checkpoint, &bytes[..12]).unwrap();
+    assert!(open().err().unwrap().to_string().contains("truncated"));
+
+    // The live set and rollback entries must agree even when the checksum matches.
+    let digest_start = bytes.iter().position(|&byte| byte == b'\n').unwrap() + 1;
+    let payload_start = digest_start + 32;
+    let mut payload: serde_json::Value = serde_json::from_slice(&bytes[payload_start..]).unwrap();
+    payload["live"] = serde_json::json!([]);
+    let payload = serde_json::to_vec(&payload).unwrap();
+    let digest = cellscript::ckb_blake2b256(&payload);
+    fs::write(&checkpoint, [&bytes[..digest_start], &digest, &payload].concat()).unwrap();
+    assert!(open().err().unwrap().to_string().contains("checkpoint undo"));
 }
 
 #[test]

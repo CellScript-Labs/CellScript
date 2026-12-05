@@ -10,6 +10,8 @@ mod bundle;
 #[path = "../../finance_client/cell_index.rs"]
 #[allow(dead_code)]
 mod cell_index;
+#[path = "../../finance_client/cell_index_checkpoint.rs"]
+mod cell_index_checkpoint;
 #[path = "../../finance_client/cell_index_rpc.rs"]
 mod cell_index_rpc;
 #[path = "finance_node/concentrated.rs"]
@@ -954,5 +956,9 @@ fn execute(options: &Options) -> Result<()> {
     Ok(())
 }
 fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("--index-observer") {
+        return index_observation::run_observer(args);
+    }
     execute(&Options::parse()?)
 }
