@@ -93,6 +93,32 @@ returned as named unavailable entries. The routine works on the supplied
 snapshot set. Live indexing, split execution and transaction construction
 remain separate work.
 
+[`native_capacity.rs`](native_capacity.rs) measures the occupied capacity of
+each final Cell from its actual Lock, Type and data bytes. It reports
+occupied and available shannons by Lock and computes the network fee as
+input capacity less output capacity. Change quotes leave the exact declared
+fee and report a sub-minimum remainder as an error. The CKB/token reserve
+quote splits capacity into the storage deposit, claim backing, fee
+liabilities and trading principal. Swap and liquidity quotes change only
+the trading principal. A storage expansion or contraction has its own
+capacity budget. [CKB capacity and transaction model](https://docs.nervos.org/docs/tech-explanation/cell)
+
+The signed mixed-payment fixture executes the existing finance asset Type
+and both owner Locks in CKB-VM. Its quote and final bytes agree on native
+principal, received tokens, occupied token Cell capacity, wallet change and
+the exact fee. Both amount modes and both directions have quote coverage.
+The fixture uses a signed provider wallet as its native inventory holder.
+
+[`swap_fees.rs`](swap_fees.rs) prices a fixed fee or a caller-supplied fee
+within an explicit bound. Exact-input and exact-output quotes calculate the
+minimum gross amount that supplies the rounded net input. The protocol
+share rounds down and the LP receives the remaining base fee. Extension
+charges enter their separate liability, and extension rebates use that
+liability. The upfront gross debit and final wallet debit are both exposed.
+The independent BigInt search checks 2,160 amount, fee and rounding vectors.
+The concentrated-liquidity fixture feeds only the LP portion into Q64 fee
+growth.
+
 Quotation is based on supplied state. Resolve the actual live predecessors and
 complete Script identities before construction, and bind the final signed
 transaction to the immutable user intent. The ordinary Type/Lock groups enforce
@@ -121,6 +147,7 @@ cargo test --locked -p cellscript --test finance_protocol -- --nocapture
 cargo test --locked -p cellscript --test finance_orders -- --nocapture
 cargo test --locked -p cellscript --test finance_concentrated_positions --test finance_concentrated_swaps
 cargo test --locked -p cellscript --test finance_settlement_batch --test finance_price_history --test finance_route_search
+cargo test --locked -p cellscript --test finance_native_capacity --test finance_swap_fees
 ```
 
 `finance_quotes` uses an independently written Node BigInt model; exact-output

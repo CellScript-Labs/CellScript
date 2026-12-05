@@ -1,0 +1,125 @@
+#[path = "../examples/finance_client/concentrated_positions.rs"]
+#[allow(dead_code)]
+mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_swaps.rs"]
+#[allow(dead_code)]
+mod concentrated_swaps;
+#[path = "../examples/finance_client/quote.rs"]
+#[allow(dead_code)]
+mod quote;
+#[path = "../examples/finance_client/swap_fees.rs"]
+mod swap_fees;
+
+use serde_json::json;
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
+use swap_fees::{Bucket, ExtensionAdjustment, FeeError, FeeMode, Liabilities, Schedule};
+
+fn fixed(bps: u16, protocol_share_bps: u16) -> Schedule {
+    Schedule { mode: FeeMode::Fixed { bps }, protocol_share_bps }
+}
+
+#[test]
+fn split_matches_independent_bigint_search_in_both_amount_modes() {
+    let caps = [1, 2, 91, 10_001, 999_999_999_999, 1_000_000_000_000];
+    let rates = [0, 1, 30, 1000, 9999, 10_000];
+    let shares = [0, 1, 2500, 9999, 10_000];
+    let mut vectors = Vec::new();
+    for cap in caps {
+        for rate in rates {
+            for share in shares {
+                for charge in [0, 1, 27] {
+                    for net in [None, Some(1), Some(100), Some(12_000_000)] {
+                        vectors.push((cap, net, rate, share, charge));
+                    }
+                }
+            }
+        }
+    }
+    let request = vectors
+        .iter()
+        .map(|&(cap, net, rate, share, charge)| {
+            json!([cap.to_string(), net.map(|amount: u128| amount.to_string()), rate, share, charge.to_string()])
+        })
+        .collect::<Vec<_>>();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/finance_fee_split_model.mjs");
+    let mut node = Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    node.stdin.take().unwrap().write_all(&serde_json::to_vec(&request).unwrap()).unwrap();
+    let output = node.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let estimates: Vec<Option<[String; 5]>> = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(estimates.len(), vectors.len());
+    for ((cap, net, rate, share, charge), expected) in vectors.into_iter().zip(estimates) {
+        let mode = fixed(rate, share);
+        let extension = ExtensionAdjustment::Charge(charge);
+        let result = if let Some(net) = net {
+            mode.for_required_net(net, cap, None, extension)
+        } else {
+            mode.for_gross_budget(cap, None, extension)
+        };
+        if let Some(expected) = expected {
+            let actual = result.unwrap();
+            assert_eq!(
+                [actual.gross_debit, actual.net_input, actual.lp, actual.protocol, actual.unused_input],
+                expected.map(|part| part.parse::<u128>().unwrap())
+            );
+            assert_eq!(actual.net_input + actual.lp + actual.protocol + charge, actual.gross_debit);
+        } else {
+            assert!(result.is_err(), "invalid fee vector {cap}/{net:?}/{rate}/{share}/{charge}");
+        }
+    }
+}
+
+#[test]
+fn fee_splits_keep_protocol_lp_and_extension_balances_distinct() {
+    let mode = fixed(30, 2500);
+    let charge = mode.for_gross_budget(10_000, None, ExtensionAdjustment::Charge(100)).unwrap();
+    assert_eq!((charge.net_input, charge.lp, charge.protocol), (9870, 23, 7));
+    assert_eq!(charge.wallet_delta(), Ok(-10_000));
+    let balances = Liabilities::default().after_swap(charge).unwrap();
+    assert_eq!(balances, Liabilities { lp: 23, protocol: 7, extension: 100 });
+
+    let rebate = mode.for_required_net(9870, 9900, None, ExtensionAdjustment::Rebate(40)).unwrap();
+    assert_eq!(rebate.wallet_delta(), Ok(-9860));
+    let balances = balances.after_swap(rebate).unwrap();
+    assert_eq!(balances, Liabilities { lp: 46, protocol: 14, extension: 60 });
+    let collected = balances.after_collection(Bucket::Protocol, 14).unwrap();
+    assert_eq!(collected, Liabilities { lp: 46, protocol: 0, extension: 60 });
+    assert_eq!(collected.after_collection(Bucket::Protocol, 14), Err(FeeError::InsufficientLiability));
+    assert_eq!(Liabilities::default().after_swap(rebate), Err(FeeError::InsufficientLiability));
+    assert_eq!(balances.after_collection(Bucket::Lp, 46).unwrap().lp, 0);
+    assert_eq!(balances.after_collection(Bucket::Extension, 60).unwrap().extension, 0);
+}
+
+#[test]
+fn fee_change_respects_amount_caps_and_reports_input_exhaustion() {
+    assert_eq!(fixed(30, 3000).for_gross_budget(10_000, Some(50), ExtensionAdjustment::None), Err(FeeError::OverrideOnFixed));
+    let schedule = Schedule { mode: FeeMode::Bounded { current_bps: 30, maximum_bps: 1000 }, protocol_share_bps: 2500 };
+    assert_eq!(schedule.for_required_net(1000, 1004, None, ExtensionAdjustment::None).unwrap().gross_debit, 1004);
+    assert_eq!(
+        schedule.for_required_net(1000, 1004, Some(100), ExtensionAdjustment::None),
+        Err(FeeError::GrossCap { maximum: 1004, required: 1011 })
+    );
+    assert_eq!(schedule.for_required_net(1000, 1100, Some(1001), ExtensionAdjustment::None), Err(FeeError::Rate));
+    assert_eq!(fixed(10_000, 2500).for_required_net(1, 1000, None, ExtensionAdjustment::None), Err(FeeError::FeeConsumesInput));
+    assert_eq!(fixed(30, 2500).for_gross_budget(100, None, ExtensionAdjustment::Charge(100)), Err(FeeError::FeeConsumesInput));
+    let dust = fixed(9999, 0).for_gross_budget(10_001, None, ExtensionAdjustment::None).unwrap();
+    assert_eq!((dust.net_input, dust.gross_debit, dust.unused_input), (1, 10_000, 1));
+}
+
+#[test]
+fn split_can_feed_only_the_lp_part_into_concentrated_fee_growth() {
+    let step =
+        concentrated_swaps::quote_step(1 << 32, 4_320_813_267, 300_000, 5000, 30, concentrated_swaps::Direction::BToA, true).unwrap();
+    let quote = fixed(30, 2500)
+        .for_required_net(u128::from(step.gross_input - step.fee), u128::from(step.gross_input), None, ExtensionAdjustment::None)
+        .unwrap();
+    assert_eq!((quote.lp, quote.protocol), (5, 1));
+    assert_eq!(quote.lp + quote.protocol, u128::from(step.fee));
+    let lp_growth = concentrated_positions::quote_donation([0; 2], 300_000, [0, quote.lp as u64]).unwrap();
+    assert_eq!(lp_growth.position_inventory, [0, 5]);
+    assert_eq!(lp_growth.growth[1], (5u128 << 64) / 300_000);
+}
