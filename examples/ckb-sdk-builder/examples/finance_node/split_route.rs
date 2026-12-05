@@ -5,7 +5,7 @@ use super::{
     bundle, checked_operation_with_budget, operations, pool_discovery,
     pool_discovery::Market,
     protocol,
-    protocol::{Pool, Programs, Wallet},
+    protocol::{Pool, Programs, SwapAmount, Wallet},
     quote::{self, Direction, SwapQuote},
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
     route_quote_rpc::{observe_freshness, QuoteFreshness},
@@ -15,7 +15,6 @@ use super::{
     CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
-use cellscript::EntryWitnessArg as Arg;
 use cellscript_ckb_adapter::{recovery::RecoverySubject, CkbSdkAcceptance, ProtocolBundleLiveCellObservation};
 use ckb_types::{
     core::{Capacity, TransactionView},
@@ -30,10 +29,10 @@ const SHARED_COSTS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 40_000
 const DIRECT_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 240_000_000_000, witness_bytes: 768, cycles: 10_000_000 };
 const HOP_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 340_000_000_000, witness_bytes: 1024, cycles: 14_000_000 };
 
-struct Execution {
-    trade: Trade,
-    hops: usize,
-    label: &'static str,
+pub(super) struct Execution {
+    pub(super) trade: Trade,
+    pub(super) hops: usize,
+    pub(super) label: &'static str,
 }
 
 pub fn run(
@@ -113,7 +112,7 @@ pub fn run(
     stale_and_rebuild(node, programs, &mut [one, other], trader, second, &assets)
 }
 
-fn execute(
+pub(super) fn execute(
     node: &mut Backend,
     programs: &Programs,
     pools: &mut [Pool],
@@ -432,10 +431,13 @@ fn build(
         let direction = if reverse { Direction::BForA } else { Direction::AForB };
         let [input, output] = leg.amounts.map(u128::from);
         let exact_output = matches!(trade, Trade::ExactOutput { .. });
-        let (mode, quoted) = if exact_output {
-            (7 + u64::from(reverse), quote::swap_exact_out(pool.state, direction, output, input)?)
+        let (amount, quoted) = if exact_output {
+            (SwapAmount::ExactOutput { output, maximum_input: input }, quote::swap_exact_out(pool.state, direction, output, input)?)
         } else {
-            (5 + u64::from(reverse), quote::swap_exact_in(pool.state, direction, input, output)?)
+            (
+                SwapAmount::ExactInput { gross: input, minimum_output: output },
+                quote::swap_exact_in(pool.state, direction, input, output)?,
+            )
         };
         ensure!((quoted.amount_in, quoted.amount_out) == (input, output), "leg amounts changed before materialization");
         let base = inputs.len() as u64;
@@ -447,21 +449,7 @@ fn build(
         ));
         outputs.push(protocol::reserve(programs, pool, 0, quoted.next.reserve_a)?);
         outputs.push(protocol::reserve(programs, pool, 1, quoted.next.reserve_b)?);
-        let specified_output = if exact_output { output } else { 0 };
-        let minimum_output = if exact_output { 0 } else { output };
-        let ((a, b), (min_a, min_b)) =
-            if reverse { ((specified_output, input), (minimum_output, 0)) } else { ((input, specified_output), (0, minimum_output)) };
-        witnesses.push(programs.pool.witness(&[
-            Arg::U64(mode),
-            Arg::U64(base),
-            Arg::U64(base),
-            Arg::U128(a),
-            Arg::U128(b),
-            Arg::U128(0),
-            Arg::U128(min_a),
-            Arg::U128(min_b),
-            Arg::Hash([0; 32]),
-        ])?);
+        witnesses.push(protocol::composed_swap_witness(programs, base, direction, amount)?);
         for asset in &pool.assets {
             let hash: [u8; 32] = asset.calc_script_hash().unpack();
             let witness = if witnessed_assets.insert(hash) { programs.asset.witness(&[])? } else { packed::WitnessArgs::default() };

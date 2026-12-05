@@ -237,6 +237,15 @@ The independent BigInt search checks 2,160 amount, fee and rounding vectors.
 The concentrated-liquidity fixture feeds only the LP portion into Q64 fee
 growth.
 
+Existing constant-product pools use the rational effective input in
+[`quote.rs`](quote.rs). For a gross input of 334 at 30 basis points, the
+effective input is `3329980 / 10000`, and the reserve receives all 334 units.
+The whole-unit fee schedule in `swap_fees.rs` prices a rounded net budget and
+leaves one unit of this cap unused. The
+[fixed-fee node fixture](../ckb-sdk-builder/README.md#fixed-pool-fee-tiers)
+checks the rational calculation and actual wallet and reserve Cells at three
+deployed fee tiers.
+
 [`inventory_curve.rs`](inventory_curve.rs) quotes an alternative discrete
 linear price curve. After each unit of B is sold, the price of the next unit
 rises by a fixed increment. Returning units releases their prices in reverse

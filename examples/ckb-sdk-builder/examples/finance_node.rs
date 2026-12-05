@@ -22,6 +22,8 @@ mod concentrated_positions;
 #[path = "../../finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;
+#[path = "finance_node/fee_tiers.rs"]
+mod fee_tiers;
 #[path = "finance_node/history_observation.rs"]
 mod history_observation;
 #[path = "finance_node/index_observation.rs"]
@@ -116,6 +118,7 @@ struct Options {
     observe_history: bool,
     concentrated: bool,
     split_route: bool,
+    fee_tiers: bool,
     native_settlement: bool,
     migration: bool,
     temporal: bool,
@@ -150,6 +153,7 @@ impl Options {
             observe_history: false,
             concentrated: false,
             split_route: false,
+            fee_tiers: false,
             native_settlement: false,
             migration: false,
             temporal: false,
@@ -178,6 +182,7 @@ impl Options {
                     value.operations = next == "operations";
                     value.concentrated = next == "concentrated-pool";
                     value.split_route = next == "split-route";
+                    value.fee_tiers = next == "fee-tiers";
                     value.native_settlement = next == "native-settlement";
                     value.migration = next == "liquidity-migration";
                     value.temporal = next == "temporal";
@@ -185,8 +190,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "native-settlement" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, native-settlement, liquidity-migration, temporal or lp-portfolio"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "native-settlement" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, native-settlement, liquidity-migration, temporal or lp-portfolio"),
                     }
                 }
                 "--profile" => {
@@ -208,6 +213,7 @@ impl Options {
         if (value.operations
             || value.concentrated
             || value.split_route
+            || value.fee_tiers
             || value.native_settlement
             || value.migration
             || value.temporal
@@ -271,6 +277,8 @@ impl Options {
             "lp-portfolio"
         } else if self.split_route {
             "split-route"
+        } else if self.fee_tiers {
+            "fee-tiers"
         } else if self.operations {
             "operations"
         } else if self.c4 {
@@ -319,6 +327,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/backend.rs", include_str!("finance_node/backend.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
+        ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
         ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
         ("finance_node/migration.rs", include_str!("finance_node/migration.rs")),
@@ -692,6 +701,10 @@ fn execute(options: &Options) -> Result<()> {
         let (mut wallet, mut secondary) = protocol::bootstrap(&programs, &mut node)?;
         eprintln!("[finance-node] issuing two genuinely enforcing assets");
         let assets = protocol::issue_assets(&programs, &mut node, &mut wallet, &mut secondary)?;
+        if options.fee_tiers {
+            eprintln!("[finance-node] comparing signed fixed-fee swaps and actual reserve accounting");
+            return fee_tiers::run(&mut node, &programs, &mut wallet, &mut secondary, assets);
+        }
         if options.lp_portfolio {
             eprintln!("[finance-node] exercising LP ownership and portfolio observations");
             return portfolio::run(&mut node, &programs, &mut wallet, &mut secondary, assets);

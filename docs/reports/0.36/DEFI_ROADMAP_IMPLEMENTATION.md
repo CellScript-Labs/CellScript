@@ -40,7 +40,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [client claim ledger](../../../examples/finance_client/claim_accounting.rs) models deposit, holder transfer, claim-funded principal and redemption for distinct custody, chain and asset scopes. An independent journal covers two assets and two holders. The live custody, claim Type and settlement integration remain open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#native-ckb-and-token-settlement) executes four wallet-funded native/token swaps, rejects an underfunded output and verifies storage top-up and recovery by the same owner. Native pool custody, claim execution and stateful liquidity integration remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | Independent extension execution with a result bound to the specific operation, its position in the plan and its permissions. |
-| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) models fixed and bounded fee quotes, LP and protocol splits, and extension charges and rebates separately. A BigInt search checks 2,160 rounding and amount cases. On-chain fee updates, extension results and fee collection remain open. |
+| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) reads live constant-product pool fees at 0, 30 and 1,000 basis points, settles both directions and amount modes and routes across the observed tiers. On-chain fee updates, extension results and fee collection remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity from supplied samples. The independent model checks 820 irregular windows. The [node history adapter](../../../examples/finance_client/pool_history.rs) reconstructs constant-product prices and geometric reserve depth from committed revisions through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds the window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. On-chain committed pages, concentrated-pool observations and an external on-chain consumer remain open. |
@@ -143,6 +143,33 @@ left 380 units of the cap unspent. Signed execution and transaction-pool
 admission both measured 4,386,701 cycles. The SHA-256 of
 `finance-node-report.json` was
 `9bce54927e81e3095cbc52d4e5dddb673712304b004336e2b1c0b590737e3cab`.
+
+The fixed-fee lane passed 23 cases on the pinned CKB node. It committed 12
+single-pool swaps across three fee tiers, two directions and both amount
+modes. The independent oracle searches the reserve product inequality for
+the limit amounts. Each trade reconciled the full gross input
+in the reserve, the payout in the wallet, unchanged LP supply and the fixed
+fee from the decoded pool state. The SDK rejected all six exact-output caps
+one unit below the minimum. Each single-pool transaction used 2,706 bytes
+and 321 witness bytes. The maximum measured execution cost was 3,019,900
+cycles.
+
+| Fee (bps) | A spent for the opening A-to-B trade | B received | Fee numerator over 10,000 |
+| ---: | ---: | ---: | ---: |
+| 0 | 334 | 1,616 | 0 |
+| 30 | 334 | 1,611 | 10,020 |
+| 1,000 | 334 | 1,459 | 334,000 |
+
+The final split considered all three pools and spent 3,000 units through
+the 0 and 30 basis-point pools, delivering 12,677 units. The best single
+path for those observed reserves delivered 11,245. The unselected pool's
+predecessor remained live. The split paid a single 100,000,000-shannon
+transaction fee and used 4,357,535 cycles, 4,164 transaction bytes and 517
+witness bytes. The `finance-node-report.json` SHA-256 was
+`a7a4b4c132df56814319ba40db639615543f55fe622f10b0fc17a26ba190a4c4`.
+The existing split lane also passed 21 cases and reproduced all five signed
+split transactions byte-for-byte after the witness builder was shared. Its
+report SHA-256 was `cde15918a84a18b6629f5918837ffc842509a5f2272330096ac6ea7e99dd8e65`.
 
 The wallet-funded native settlement run committed nine transactions and
 observed one explicit node rejection before submission. The following

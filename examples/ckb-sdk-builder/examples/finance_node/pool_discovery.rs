@@ -95,7 +95,7 @@ pub fn observe(node: &Backend, programs: &Programs, pools: &mut [Pool]) -> Resul
     Ok(Market { origin, snapshots, inputs })
 }
 
-fn read_state(contract: &FixedCellContract, data: &[u8]) -> Result<(PoolState, u64)> {
+pub(super) fn read_state(contract: &FixedCellContract, data: &[u8]) -> Result<(PoolState, u64)> {
     let fields = contract.decode_fields(data)?;
     fn field<const N: usize>(fields: &BTreeMap<&str, &[u8]>, name: &str) -> Result<[u8; N]> {
         fields

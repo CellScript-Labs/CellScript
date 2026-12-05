@@ -375,6 +375,34 @@ caller-supplied conversion for ranking. The
 [client documentation](../finance_client/README.md) describes the bounded
 search.
 
+### Fixed pool fee tiers
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane fee-tiers \
+  --run-dir target/finance-node/fee-tiers
+```
+
+The fixture creates constant-product pools at 0, 30 and 1,000 basis points
+with the same opening reserves. It reads each fee from the actual pool state
+before testing both directions and both amount modes through the existing
+Scripts. An independent search of the reserve product inequality determines
+the greatest output for a given input and the least input for a required output.
+The SDK rejects caps one unit below that minimum before building a transaction.
+
+The signed transaction receipts include the fee numerator in pricing units,
+the gross reserve credit, the paid output, any unused input cap and any
+whole output units retained by exact-output rounding. They reconcile the
+reserve and wallet Cells after inclusion. The pool retains the gross input
+in reserves, with the CKB transaction fee charged separately. These fixtures
+use fixed fees and establish balances only for the admitted pool and wallet
+roles.
+
+The lane then quotes the same pair across all three pools using live state.
+It signs the selected two-pool split and checks that the remaining pool's
+predecessor is still live after settlement.
+
 ### Native CKB and token settlement
 
 ```bash

@@ -302,8 +302,20 @@ pub(super) fn initialise_with_reserves(
     nonce: u64,
     reserves: [u128; 2],
 ) -> Result<Pool> {
+    initialise_at_fee(node, programs, wallet, assets, nonce, reserves, 30)
+}
+
+pub(super) fn initialise_at_fee(
+    node: &mut Backend,
+    programs: &Programs,
+    wallet: &mut Wallet,
+    assets: [packed::Script; 2],
+    nonce: u64,
+    reserves: [u128; 2],
+    fee_bps: u64,
+) -> Result<Pool> {
     let [a, b] = reserves;
-    let (mut pool, unsigned) = protocol::initialise(programs, node, wallet, assets, 30, nonce, a, b)?;
+    let (mut pool, unsigned) = protocol::initialise(programs, node, wallet, assets, fee_bps, nonce, a, b)?;
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &unsigned)?;
     let authorization = FinanceIntent::new(FinanceIntentParameters {
         operation_id: H256::from(ckb_hash::blake2b_256(pool.identity.as_slice())),

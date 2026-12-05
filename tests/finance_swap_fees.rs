@@ -95,6 +95,18 @@ fn fee_splits_keep_protocol_lp_and_extension_balances_distinct() {
 }
 
 #[test]
+fn constant_product_swap_prices_the_fractional_effective_input_and_deposits_the_full_gross() {
+    let state = quote::initialise(10_000, 50_000, 30, 1).unwrap().next;
+    let trade = quote::swap_exact_in(state, quote::Direction::AForB, 334, 1).unwrap();
+    assert_eq!(trade.fee_denominator, 10_000);
+    assert_eq!((trade.effective_input_numerator, trade.fee_numerator), (3_329_980, 10_020));
+    assert_eq!(trade.next.reserve_a - state.reserve_a, 334);
+    assert_eq!(trade.input_refund, 0);
+    let whole_unit = fixed(30, 0).for_gross_budget(334, None, ExtensionAdjustment::None).unwrap();
+    assert_eq!((whole_unit.gross_debit, whole_unit.net_input, whole_unit.unused_input), (333, 332, 1));
+}
+
+#[test]
 fn fee_change_respects_amount_caps_and_reports_input_exhaustion() {
     assert_eq!(fixed(30, 3000).for_gross_budget(10_000, Some(50), ExtensionAdjustment::None), Err(FeeError::OverrideOnFixed));
     let schedule = Schedule { mode: FeeMode::Bounded { current_bps: 30, maximum_bps: 1000 }, protocol_share_bps: 2500 };

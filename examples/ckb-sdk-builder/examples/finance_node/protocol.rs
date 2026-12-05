@@ -392,8 +392,60 @@ pub fn swap(
     input: u128,
     direction: quote::Direction,
 ) -> Result<(ckb_types::core::TransactionView, quote::PoolState, u128)> {
+    let (transaction, quoted) =
+        swap_trade(programs, backend, pool, wallet, funding, direction, SwapAmount::ExactInput { gross: input, minimum_output: 1 })?;
+    Ok((transaction, quoted.next, quoted.amount_out))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SwapAmount {
+    ExactInput { gross: u128, minimum_output: u128 },
+    ExactOutput { output: u128, maximum_input: u128 },
+}
+
+pub(super) fn composed_swap_witness(
+    programs: &Programs,
+    base: u64,
+    direction: quote::Direction,
+    amount: SwapAmount,
+) -> Result<packed::WitnessArgs> {
+    let (mode, sold, bought, minimum) = match amount {
+        SwapAmount::ExactInput { gross, minimum_output } => (5, gross, 0, minimum_output),
+        SwapAmount::ExactOutput { output, maximum_input } => (7, maximum_input, output, 0),
+    };
+    let (mode, a, b, min_a, min_b) =
+        if direction == quote::Direction::AForB { (mode, sold, bought, 0, minimum) } else { (mode + 1, bought, sold, minimum, 0) };
+    programs.pool.witness(&[
+        Arg::U64(mode),
+        Arg::U64(base),
+        Arg::U64(base),
+        Arg::U128(a),
+        Arg::U128(b),
+        Arg::U128(0),
+        Arg::U128(min_a),
+        Arg::U128(min_b),
+        Arg::Hash([0; 32]),
+    ])
+}
+
+pub(super) fn swap_trade(
+    programs: &Programs,
+    backend: &Backend,
+    pool: &Pool,
+    wallet: &Wallet,
+    funding: packed::OutPoint,
+    direction: quote::Direction,
+    amount: SwapAmount,
+) -> Result<(ckb_types::core::TransactionView, quote::SwapQuote)> {
     let forward = direction == quote::Direction::AForB;
-    let quoted = backend.measure_quote("pool-swap-exact-input", || quote::swap_exact_in(pool.state, direction, input, 1))?;
+    let quoted =
+        match amount {
+            SwapAmount::ExactInput { gross, minimum_output } => backend
+                .measure_quote("pool-swap-exact-input", || quote::swap_exact_in(pool.state, direction, gross, minimum_output))?,
+            SwapAmount::ExactOutput { output, maximum_input } => backend
+                .measure_quote("pool-swap-exact-output", || quote::swap_exact_out(pool.state, direction, output, maximum_input))?,
+        };
+    let input = quoted.amount_in;
     let held_a = value(backend, &wallet.a)?;
     let held_b = value(backend, &wallet.b)?;
     let (amount_a, amount_b) = if forward {
@@ -415,31 +467,23 @@ pub fn swap(
         token(programs, backend, &pool.assets[1], wallet.key, amount_b.context("swap asset B balance is outside the u128 range")?)?,
         cell(backend.owner(wallet.key), None, vec![]),
     ];
-    Ok((
-        backend.build(
-            &inputs,
-            outputs,
-            5,
-            vec![
-                witness(
-                    programs,
-                    backend,
-                    if forward { 1 } else { 2 },
-                    0,
-                    if forward { input } else { 0 },
-                    if forward { 0 } else { input },
-                    0,
-                    if forward { 0 } else { quoted.amount_out },
-                    if forward { quoted.amount_out } else { 0 },
-                    wallet.key,
-                )?,
-                programs.asset.witness(&[])?,
-                programs.asset.witness(&[])?,
-            ],
+    let pool_witness = match amount {
+        SwapAmount::ExactInput { .. } => witness(
+            programs,
+            backend,
+            if forward { 1 } else { 2 },
+            0,
+            if forward { input } else { 0 },
+            if forward { 0 } else { input },
+            0,
+            if forward { 0 } else { quoted.amount_out },
+            if forward { quoted.amount_out } else { 0 },
+            wallet.key,
         )?,
-        quoted.next,
-        quoted.amount_out,
-    ))
+        SwapAmount::ExactOutput { .. } => composed_swap_witness(programs, 0, direction, amount)?,
+    };
+    let witnesses = vec![pool_witness, programs.asset.witness(&[])?, programs.asset.witness(&[])?];
+    Ok((backend.build(&inputs, outputs, 5, witnesses)?, quoted))
 }
 
 pub fn withdraw(
