@@ -531,14 +531,16 @@ run_zk_child_research_check() {
     run node --experimental-strip-types --test src/cli/zk_builder_test.mjs
     run cargo fmt --manifest-path contracts/zk-transition-verifier/Cargo.toml -- --check
     run cargo fmt --manifest-path contracts/zk-transition-verifier/host/Cargo.toml -- --check
+    # The host harnesses and reproducibility check consume these two
+    # contract-local ELF directories, independently of the host target cache.
     run cargo build --locked --manifest-path contracts/zk-transition-verifier/Cargo.toml \
-        --target riscv64imac-unknown-none-elf --release
+        --target-dir "$ROOT_DIR/contracts/zk-transition-verifier/target" --target riscv64imac-unknown-none-elf --release
     run cargo test --locked --manifest-path contracts/zk-transition-verifier/host/Cargo.toml \
         --release -- --test-threads=1
     run cargo fmt --manifest-path contracts/zk-private-counter/Cargo.toml -- --check
     run cargo fmt --manifest-path contracts/zk-private-counter/script/Cargo.toml -- --check
     run cargo build --locked --manifest-path contracts/zk-private-counter/script/Cargo.toml \
-        --target riscv64imac-unknown-none-elf --release
+        --target-dir "$ROOT_DIR/contracts/zk-private-counter/script/target" --target riscv64imac-unknown-none-elf --release
     run cargo clippy --locked --release --manifest-path contracts/zk-private-counter/Cargo.toml --all-targets -- -D warnings
     run cargo clippy --locked --manifest-path contracts/zk-private-counter/script/Cargo.toml \
         --target riscv64imac-unknown-none-elf --release -- -D warnings
