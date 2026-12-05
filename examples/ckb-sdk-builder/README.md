@@ -242,6 +242,17 @@ Cells and their creation blocks with a clean replay from genesis.
 tip and the comparison result. The observation covers one constant-product
 pool. Timing from this run includes the additional RPC and replay work.
 
+Add `--observe-history true` to check the constant-product pool's
+time-weighted price across the same recovery scenario. The SDK follows the
+first committed pool state through the selected block, using canonical
+median time. The private node removes the original inclusion and then
+includes the same signed transaction in a different block. The SDK checks
+the restored revision, rejects the old snapshot under the new tip, and
+compares each weighted price with an independent calculation over all
+observed reserves. `finance-pool-price-history.json` records the exact
+sample coordinates, window endpoints, fork observations and quotes.
+The reported time window excludes its end instant.
+
 `whole_operation_samples` start before quote/argument construction and canonical
 data/witness encoding, and cover actual live resolution, packing, adapter checks,
 signing, submission and inclusion or an intended late rejection. Named C1/C3

@@ -14,6 +14,8 @@ mod cell_index;
 mod cell_index_rpc;
 #[path = "finance_node/concentrated.rs"]
 mod concentrated;
+#[path = "finance_node/history_observation.rs"]
+mod history_observation;
 #[path = "finance_node/index_observation.rs"]
 mod index_observation;
 #[path = "finance_node/operations.rs"]
@@ -24,6 +26,10 @@ mod operations_limits;
 mod order;
 #[path = "../../finance_client/concentrated_pool.rs"]
 mod pool_client;
+#[path = "../../finance_client/pool_history.rs"]
+mod pool_history;
+#[path = "../../finance_client/price_history.rs"]
+mod price_history;
 #[path = "finance_node/protocol.rs"]
 mod protocol;
 #[path = "../../finance_client/quote.rs"]
@@ -66,6 +72,7 @@ struct Options {
     include_orders: bool,
     operations: bool,
     observe_index: bool,
+    observe_history: bool,
     concentrated: bool,
     c4: bool,
     resource_limits: Option<PathBuf>,
@@ -94,6 +101,7 @@ impl Options {
             include_orders: true,
             operations: false,
             observe_index: false,
+            observe_history: false,
             concentrated: false,
             c4: false,
             resource_limits: None,
@@ -114,6 +122,7 @@ impl Options {
                 "--resource-limits" => value.resource_limits = Some(next.into()),
                 "--operations-limits" | "--whole-operation-limits" => value.operations_limits = Some(next.into()),
                 "--observe-index" => value.observe_index = next.parse().context("--observe-index expects true or false")?,
+                "--observe-history" => value.observe_history = next.parse().context("--observe-history expects true or false")?,
                 "--lane" => {
                     value.operations = next == "operations";
                     value.concentrated = next == "concentrated-pool";
@@ -136,6 +145,9 @@ impl Options {
         }
         if value.observe_index && !value.operations {
             bail!("--observe-index requires the operations reorg fixture");
+        }
+        if value.observe_history && !value.operations {
+            bail!("--observe-history requires the operations reorg fixture");
         }
         if (value.operations || value.concentrated)
             && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000)
@@ -235,6 +247,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/backend.rs", include_str!("finance_node/backend.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
+        ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
@@ -250,6 +263,8 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index.rs", include_str!("../../finance_client/cell_index.rs")),
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
+        ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
+        ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),
     ];
     sources
         .into_iter()
@@ -546,8 +561,15 @@ fn execute(options: &Options) -> Result<()> {
         eprintln!("[finance-node] issuing two genuinely enforcing assets");
         let assets = protocol::issue_assets(&programs, &mut node, &mut wallet, &mut secondary)?;
         if options.operations {
-            operational_recovery =
-                Some(operations::run(&mut node, &programs, &mut wallet, &mut secondary, assets, options.observe_index)?);
+            operational_recovery = Some(operations::run(
+                &mut node,
+                &programs,
+                &mut wallet,
+                &mut secondary,
+                assets,
+                options.observe_index,
+                options.observe_history,
+            )?);
             return Ok(());
         }
         eprintln!("[finance-node] creating authentic pool and LP supply");

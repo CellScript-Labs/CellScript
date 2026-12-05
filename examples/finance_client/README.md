@@ -78,6 +78,25 @@ sampling gaps and zero-liquidity intervals have distinct outcomes. A query
 uses the caller's explicit coverage watermark and freshness thresholds.
 The BigInt suite compares 820 distinct windows with a per-time-unit model.
 
+[`pool_history.rs`](pool_history.rs) reconstructs constant-product price
+history from the pool's committed creation OutPoint through a selected CKB
+block. Each revision must spend the previous state and retain the exact Type
+and Lock. The reader checks block ancestry, transaction commitments, state
+revision and the committed pool configuration. It uses the selected node's
+canonical block median time in milliseconds. The newest state at a shared
+median time applies to the next nonempty interval.
+
+The SDK weights the Q32 reserve ratio B per A and integer geometric reserve
+depth over a half-open window. The result carries the chain and pool identities,
+the selected tip and the first and last contributing state OutPoints and block
+hashes. It retains up to 256 observations and replays at most 4,096 blocks
+from creation per request, using one block read and one median-time read per
+height, plus genesis and selected tip checks. A different tip requires a new observation.
+Missing blocks, incomplete windows and stale coverage produce explicit
+errors. This query uses the selected node's observations. An on-chain
+consumer would need its own committed history and freshness proof.
+[CKB RPC median time](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/rpc/src/module/chain.rs#L1415-L1448)
+
 [`route_search.rs`](route_search.rs) searches simple currency paths across
 supplied snapshots of constant-product and concentrated pools. The search
 accepts up to 256 pools, four hops and a caller-specified exploration budget
@@ -203,6 +222,7 @@ cargo test --locked -p cellscript --test finance_protocol -- --nocapture
 cargo test --locked -p cellscript --test finance_orders -- --nocapture
 cargo test --locked -p cellscript --test finance_concentrated_positions --test finance_concentrated_swaps
 cargo test --locked -p cellscript --test finance_settlement_batch --test finance_price_history --test finance_route_search
+cargo test --locked -p cellscript --test finance_pool_history --test finance_time_observation
 cargo test --locked -p cellscript --test finance_native_capacity --test finance_swap_fees --test finance_inventory_curve
 cargo test --locked -p cellscript --test finance_claim_accounting --test finance_liquidity_migration
 cargo test --locked -p cellscript --test finance_cell_index --test finance_concentrated_pool

@@ -1,7 +1,9 @@
 //! Bounded real-node recovery experiments, separate from the frozen v2 lane.
 use super::{
     backend::{cell, prefixed, Backend, Program, CELL_CAPACITY, FEE},
-    bundle, checked_operation, order, original_observation, protocol,
+    bundle, checked_operation, history_observation, order, original_observation,
+    pool_history::PoolSource,
+    protocol,
     protocol::{Pool, Programs, Wallet},
     quote,
     recovery::{
@@ -797,6 +799,7 @@ fn rpc_fault_and_reorg(
     pool: &mut Pool,
     wallet: &mut Wallet,
     observe_index: bool,
+    history_source: Option<PoolSource>,
 ) -> Result<()> {
     let funding = wallet.funding()?;
     let (unsigned, next, _) = protocol::swap(programs, node, pool, wallet, funding, 100, quote::Direction::AForB)?;
@@ -861,14 +864,25 @@ fn rpc_fault_and_reorg(
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&pending)?)?;
     node.complete_submitted(&signed,"operations-original-commits-after-real-transport-error",json!({"journal":durable,"actual_node_forwarded_response":actual_response,"sdk_error":format!("{fault_error:?}"),"signed_node_execution":dry,"tx_pool":pool_evidence}))?;
     let first = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
+    let successor = packed::OutPoint::new(signed.hash(), 0);
     if let Some(observation) = &mut index_observation {
-        observation.included(node, packed::OutPoint::new(signed.hash(), 0), &first)?;
+        observation.included(node, successor.clone(), &first)?;
     }
+    let first_history =
+        history_source.as_ref().map(|source| history_observation::Observation::read(node, source, &successor)).transpose()?;
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&first)?)?;
     node.node.rpc("truncate", vec![pre_tip["hash"].clone()])?;
     if let Some(observation) = &mut index_observation {
         observation.rolled_back(node)?;
     }
+    let rollback_history = history_source
+        .as_ref()
+        .zip(first_history.as_ref())
+        .map(|(source, first)| {
+            first.confirm_orphaned(node)?;
+            history_observation::Observation::read(node, source, &pool.points[0])
+        })
+        .transpose()?;
     let absent = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&absent)?)?;
     if observer.state() != RecoveryState::Reorged {
@@ -887,6 +901,10 @@ fn rpc_fault_and_reorg(
     let second = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
     if let Some(observation) = index_observation {
         observation.finish(node, &second)?;
+    }
+    if let Some((source, (first, rollback))) = history_source.zip(first_history.zip(rollback_history)) {
+        let later = history_observation::Observation::read(node, &source, &successor)?;
+        first.save(node, &rollback, &later)?;
     }
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&second)?)?;
     if first["tx_status"]["block_hash"] == second["tx_status"]["block_hash"] {
@@ -920,10 +938,12 @@ pub fn run(
     second: &mut Wallet,
     assets: [packed::Script; 2],
     observe_index: bool,
+    observe_history: bool,
 ) -> Result<Value> {
     split_wallets(node, programs, first, second, &assets)?;
     let mut pools =
         [initialise(node, programs, first, assets.clone(), 801)?, initialise(node, programs, second, assets.clone(), 802)?];
+    let history_source = observe_history.then(|| history_observation::source(node, &pools[0])).transpose()?;
     deposit(node, programs, &mut pools[0], second)?;
     let mut samples = vec![];
     let mut windows = vec![];
@@ -949,7 +969,7 @@ pub fn run(
     samples.push(clock.finish(node, programs, "same-order-fill-versus-cancel", 1)?);
     mark(node);
     let clock = Clock::start(node, programs, &pools[0].points)?;
-    rpc_fault_and_reorg(node, programs, &mut pools[0], first, observe_index)?;
+    rpc_fault_and_reorg(node, programs, &mut pools[0], first, observe_index, history_source)?;
     samples.push(clock.finish(node, programs, "rpc-forward-drop-and-actual-reorg", 1)?);
     samples.extend(node.full_operation_samples.iter().cloned());
     let mut latencies =
