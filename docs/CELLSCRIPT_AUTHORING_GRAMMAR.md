@@ -405,6 +405,12 @@ comparison. `<<`, `>>` and other multi-character operators require contiguous
 source characters; comments cannot join separate operator tokens. Nested
 closing type arguments are parsed in type context.
 
+A decimal literal preceded by unary minus can take an explicitly expected
+`i32` type. This covers typed constants and initializers, function arguments
+and returns with an `i32` signature, and explicit casts such as
+`(-4096) as i32`. The signed range includes `-2147483648`. A literal below
+that bound is a source diagnostic.
+
 Decimal integers and `0x` hexadecimal integers admit single underscores only
 between digits and must fit unsigned 128-bit source values. Malformed suffixes,
 separators, hex digits and overflow reject as a complete offending literal.

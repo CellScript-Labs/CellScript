@@ -107,6 +107,37 @@ action inspect(witness input: [i32; 2], witness index: u64) -> u64 {
 }
 
 #[test]
+fn contextual_i32_literals_keep_their_signed_value_through_elf_and_calls() {
+    use cellscript::EntryWitnessArg as Arg;
+    let source = r#"module signed_bounds;
+private const LOWER: i32 = -4096;
+private const MINIMUM: i32 = -2147483648;
+
+private fn relay(value: i32) -> i32 { return value; }
+private fn minimum() -> i32 { return -2147483648; }
+
+public action inspect(witness tick: i32) -> u64 {
+    let lower: i32 = -4096;
+    let zero: i32 = -0;
+    let shifted: i32 = -4096 + 1;
+    let limits: [i32; 2] = [-4096, -2147483648];
+    let cast = (-4096) as i32;
+    if lower != LOWER || cast != LOWER || relay(-4096) != LOWER { return 61; }
+    if minimum() != MINIMUM || limits[1] != MINIMUM || limits[0] != LOWER { return 62; }
+    if zero != 0 || shifted <= LOWER || MINIMUM >= LOWER { return 63; }
+    if tick < lower { return 64; }
+    return 0;
+}"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let compiled = compile_checked(source, diagnostics);
+        for tick in [i32::MIN, -4097, -4096, -4095, -1, 0, i32::MAX] {
+            let outcome = execute_compiled(&compiled, &[Arg::I32(tick)]);
+            assert_eq!(outcome.exit_code, if tick < -4096 { 64 } else { 0 }, "{diagnostics}/tick={tick}: {outcome:?}");
+        }
+    }
+}
+
+#[test]
 fn allocated_scalar_comparisons_match_signed_unsigned_and_boolean_models() {
     use cellscript::EntryWitnessArg as A;
     for (ty, bits) in [("u8", 8), ("u16", 16), ("u32", 32), ("i32", 32), ("u64", 64), ("bool", 1)] {

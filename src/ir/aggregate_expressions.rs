@@ -115,6 +115,9 @@ impl IrGenerator<'_> {
         blocks: &mut Vec<IrBlock>,
         vars: &mut HashMap<String, IrVar>,
     ) -> LoweredExpr {
+        if let Some(operand) = self.contextual_integer_operand(expr, expected_ty, self.block_mut(blocks, current)) {
+            return LoweredExpr { operand, current: Some(current) };
+        }
         match expr {
             Expr::Tuple(items) if items.is_empty() && matches!(expected_ty, IrType::Unit) => {
                 LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: Some(current) }
@@ -124,13 +127,6 @@ impl IrGenerator<'_> {
                     && matches!(call.func.as_ref(), Expr::Identifier(name) if name == "Vec::new") =>
             {
                 self.lower_vec_constructor_expr(expected_ty.clone(), current, blocks)
-            }
-            Expr::Integer(value) => {
-                if let Some(operand) = self.integer_operand_for_expected_type(*value, expected_ty, self.block_mut(blocks, current)) {
-                    LoweredExpr { operand, current: Some(current) }
-                } else {
-                    self.lower_expr(expr, current, blocks, vars)
-                }
             }
             Expr::Array(items) if collection_item_ir_type(expected_ty).is_some() => {
                 self.lower_vec_literal_expr(items, expected_ty.clone(), current, blocks, vars)

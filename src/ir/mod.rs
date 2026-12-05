@@ -2176,14 +2176,14 @@ impl<'scope> IrGenerator<'scope> {
         operand.ty()
     }
 
-    fn lower_match_pattern_operand(&mut self, pattern: &str, span: Span) -> Option<IrOperand> {
+    fn lower_match_pattern_operand(&mut self, pattern: &str, span: Span, block: &mut IrBlock) -> Option<IrOperand> {
         if pattern == "_" {
             return Some(IrOperand::Const(IrConst::U64(0)));
         }
         if let Some((_, variant)) = self.lower_enum_variant(pattern) {
             return Some(variant);
         }
-        if let Some(constant) = self.lower_constant(pattern, span) {
+        if let Some(constant) = self.lower_constant(pattern, span, block) {
             return Some(constant);
         }
         self.record_error(format!("match pattern '{}' is not supported by IR lowering", pattern), span);

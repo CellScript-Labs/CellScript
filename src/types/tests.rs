@@ -84,9 +84,26 @@ module checked_casts;
 fn narrow(value: u64) -> u8 {
     return value as u8;
 }
+
 "#,
     );
     super::check(&module).expect("numeric narrowing is checked during lowering");
+}
+
+#[test]
+fn contextual_i32_literals_reject_a_magnitude_below_the_signed_minimum() {
+    for source in [
+        "private const BOUND: i32 = -2147483649;",
+        "private fn below() -> i32 { return -2147483649; }",
+        "public action check() { let bound: i32 = -2147483649; }",
+        "public action check() { let bound = (-2147483649) as i32; }",
+        "private fn identity(value: i32) -> i32 { return value; } public action check() { let bound = identity(-2147483649); }",
+    ] {
+        let program = format!("module literal_range;\n{source}");
+        let module = source_module(&program);
+        let error = super::check(&module).unwrap_err();
+        assert!(error.message.contains("integer literal -2147483649 does not fit expected type i32"), "{source}: {error}");
+    }
 }
 
 #[test]

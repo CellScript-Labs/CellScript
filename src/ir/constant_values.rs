@@ -4,25 +4,27 @@ use crate::error::Span;
 use std::collections::HashMap;
 
 impl IrGenerator<'_> {
-    pub(super) fn lower_constant(&mut self, name: &str, span: Span) -> Option<IrOperand> {
+    pub(super) fn lower_constant(&mut self, name: &str, span: Span, block: &mut IrBlock) -> Option<IrOperand> {
         let (value, expected_ty) = self.constants.get(name)?.clone();
         match value {
-            Expr::Integer(n) => Self::integer_const_for_expected_type(n, &expected_ty).map(IrOperand::Const).or_else(|| {
-                self.record_error(
-                    format!("constant '{}' integer literal does not fit declared IR type {:?}", name, expected_ty),
-                    span,
-                );
-                None
-            }),
+            Expr::Integer(n) => Self::integer_const_for_expected_type(n, &expected_ty)
+                .map(|value| self.typed_integer_operand(name, value, &expected_ty, block))
+                .or_else(|| {
+                    self.record_error(
+                        format!("constant '{name}' integer literal does not fit declared IR type {expected_ty:?}"),
+                        span,
+                    );
+                    None
+                }),
             Expr::Bool(b) => Some(IrOperand::Const(IrConst::Bool(b))),
             Expr::ByteString(bytes) => {
                 let items = bytes.into_iter().map(IrConst::U8).collect::<Vec<_>>();
                 Some(IrOperand::Const(IrConst::Array(items)))
             }
-            _ => {
-                self.record_error(format!("constant '{}' uses an expression IR lowering does not support", name), span);
+            _ => self.contextual_integer_operand(&value, &expected_ty, block).or_else(|| {
+                self.record_error(format!("constant '{name}' uses an expression IR lowering does not support"), span);
                 None
-            }
+            }),
         }
     }
 

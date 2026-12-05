@@ -156,6 +156,17 @@ Decimal literals preserve every value through `u128::MAX`. A literal larger
 than the target type is rejected at compile time instead of being truncated;
 values above `u128::MAX` are rejected by the lexer.
 
+Use an `i32` annotation for signed constants and locals.
+
+```cellscript
+private const MIN_TICK: i32 = -4096;
+let minimum: i32 = -2147483648;
+let lower = (-4096) as i32;
+```
+
+An `i32` function argument or result also supplies the expected type.
+`-2147483649` falls outside the range.
+
 Non-literal numeric values must keep their actual width at boundaries:
 
 ```text

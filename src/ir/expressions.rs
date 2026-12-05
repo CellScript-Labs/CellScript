@@ -21,18 +21,8 @@ impl IrGenerator<'_> {
             Expr::Identifier(name) => {
                 if let Some(var) = vars.get(name).cloned() {
                     LoweredExpr { operand: IrOperand::Var(var), current: Some(current) }
-                } else if let Some(constant) = self.lower_constant(name, Span::default()) {
-                    let operand = if self.constants.get(name).is_some_and(|(_, ty)| *ty == IrType::I32) {
-                        IrOperand::Var(self.materialize_operand_with_type(
-                            name,
-                            constant,
-                            IrType::I32,
-                            self.block_mut(blocks, current),
-                        ))
-                    } else {
-                        constant
-                    };
-                    LoweredExpr { operand, current: Some(current) }
+                } else if let Some(constant) = self.lower_constant(name, Span::default(), self.block_mut(blocks, current)) {
+                    LoweredExpr { operand: constant, current: Some(current) }
                 } else if let Some(zero) = self.lower_zero_value(name) {
                     LoweredExpr { operand: zero, current: Some(current) }
                 } else if let Some(lowered) = self.try_lower_enum_constructor_path(name, &[], current, blocks, vars, Span::default()) {

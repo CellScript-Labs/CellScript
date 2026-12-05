@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Negative decimal literals use the expected `i32` type in typed declarations,
+arguments, returns and explicit casts. The compiler accepts `-2147483648`
+and rejects magnitudes beyond the signed range.
+
 The standard compiler strategy erases eligible typed helper calls after
 resolving their concrete bodies, including linked functions and generic
 specializations. Checked ELF and CKB-VM comparisons cover compositions of

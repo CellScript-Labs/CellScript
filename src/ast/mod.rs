@@ -1428,6 +1428,14 @@ pub enum Expr {
 }
 
 impl Expr {
+    pub(crate) fn negated_integer_magnitude(&self) -> Option<u128> {
+        let Self::Unary(unary) = self else { return None };
+        match (unary.op, unary.expr.as_ref()) {
+            (UnaryOp::Neg, Self::Integer(magnitude)) => Some(*magnitude),
+            _ => None,
+        }
+    }
+
     /// Return the source span of this expression.
     pub fn span(&self) -> Span {
         match self {
@@ -1466,6 +1474,11 @@ impl Expr {
             Expr::StdlibCall(e) => e.span,
         }
     }
+}
+
+pub(crate) fn checked_negative_i32(magnitude: u128) -> Option<i32> {
+    let magnitude = i64::try_from(magnitude).ok()?;
+    i32::try_from(-magnitude).ok()
 }
 
 #[derive(Debug, Clone)]

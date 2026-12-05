@@ -389,11 +389,14 @@ impl Optimizer {
                 Ok(Expr::Binary(BinaryExpr { op: bin.op, left: Box::new(left), right: Box::new(right), span: bin.span }))
             }
             Expr::Unary(unary) => {
-                // Folding inside an unsigned negation can erase its checked
-                // u128 width: -(wide - wide + 1) must not become a wrapping
-                // u64 -1 after the operand turns into an untyped literal.
-                // Keep nonliteral operands for contextual typed lowering.
-                if unary.op == UnaryOp::Neg && !matches!(unary.expr.as_ref(), Expr::Integer(_)) {
+                // Keep the operand for typed lowering when the expression
+                // can have signed context or a checked, inferred wide type.
+                // Folding here would encode an untyped wrapping U64 value.
+                if unary.op == UnaryOp::Neg
+                    && expr
+                        .negated_integer_magnitude()
+                        .is_none_or(|magnitude| crate::ast::checked_negative_i32(magnitude).is_some_and(|value| value != 0))
+                {
                     return Ok(expr.clone());
                 }
                 let inner = self.optimize_expr(&unary.expr)?;

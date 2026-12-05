@@ -307,7 +307,8 @@ bytes. The run's
 
 | Area | Observed in protocol packages | Proposed change |
 | --- | --- | --- |
-| Numeric conversions | The compiler rejects `i32 as u64`, `u64 as i32` and even bounded `u128 as u64`. A negative `i32` constant written as `-4096` also fails. Tick math uses a checked offset index and preserves wide values. | Add business-neutral checked conversions and consistent signed constant lowering. Define constant and runtime behavior together, including unsigned overflow and signed extrema. |
+| Signed decimal literals | Both `private const MIN_TICK: i32 = -4096;` and `let minimum: i32 = -4096;` failed with a type mismatch because the unary expression inferred `u64`. | Fixed contextual `i32` literals and named constant lowering. Lowering uses the existing signed arithmetic representation. The `i32::MIN` case subtracts one from `-2147483647` in typed IR. |
+| Numeric conversions | The compiler rejects variable `i32 as u64`, `u64 as i32` and bounded `u128 as u64`. Tick math uses a checked offset index and preserves wide values. | Define checked numeric conversion across the compiler, simulator and independent checker, with exact bounds and error behavior. |
 | Aggregate return ABI | Direct payload enum returns of 17, 33 and 66 bytes exceed the 16-byte limit. Wrapping the wide enum in a record still produced `E2102` in the linked quote probe. Ordinary records with an explicit acceptance flag pass production compilation. | Bind payload-bearing sum results using the fixed-result producer and consumer contracts. Cover cross-package layout identity, return-slot byte checking and independent rejection. |
 | Grammar | The numeric factor table using integer `match` patterns was rejected. Exponentiation by squaring is shorter and covers the same admitted tick domain. Boundary checks use `require` in the action and ordinary result values in the library. | The current quote library has no dependency on new grammar. Revisit literal patterns only if a later numeric dispatch site provides a concrete use case. |
 | Formatter file selection | A `cellc fmt` invocation naming a single standalone finance fixture rewrote 25 additional tracked fixtures in its parent directory. A two-file reproduction confirmed that `fmt a.cell` also rewrote `b.cell`. | Fixed explicit `.cell` selection for both check and write modes. Directories and `Cell.toml` still select the package's own sources. Regression coverage includes standalone and package-backed files, an invalid unselected sibling, and both package selectors. |
@@ -324,6 +325,25 @@ bytes. The run's
 
 Each observation comes from a source or execution probe. It is independent of
 the unresolved protocol items above.
+
+The signed-literal regression checked seven witness values from `i32::MIN`
+through `i32::MAX` in CKB-VM, under both standard compilation and disabled
+optimization. The independently checked ELF exercised named constants,
+locals, a fixed array, a private call, a return and a cast. It also checked
+the boundary between tick values `-4097` and `-4096`. Source tests reject
+`-2147483649` in declarations, returns, arguments and casts. The source
+optimizer retains the unary literal until lowering can read its expected
+type. The simulator still needs named constant lookup and signed scalar
+evaluation for this fixture.
+
+The direct CLI builds for a named bound, an annotated local bound and
+the earlier spelling `-(4096 as i32)` emitted the same 1,440-byte ELF.
+Its SHA-256 was
+`d1625e507ee67148222400eb8b0ea8a4e23c681fc777a6ceaae674a787ba47ee`.
+The named and local artifacts both passed independent source and lowering
+verification. The compiler library, frontend boundaries, allocated runtime
+and concentrated math suites passed 1,342 tests in total. The browser
+language-service build check passed for `wasm32-unknown-unknown`.
 
 The concentrated-pool SDK workflow used the same `verify` entry and
 production options in both modes. The frozen build left `Cell.lock` unchanged.

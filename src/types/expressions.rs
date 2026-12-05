@@ -69,6 +69,7 @@ impl TypeChecker<'_> {
                     self.infer_expr(env, expr)
                 }
             }
+            Expr::Unary(_) if Self::contextual_negative_i32(expr, expected_ty)? => Ok(Type::I32),
             Expr::Binary(binary)
                 if matches!(
                     binary.op,
@@ -192,7 +193,9 @@ impl TypeChecker<'_> {
         expected_ty: &Type,
         span: Span,
     ) -> Result<Type> {
-        let left_ty = if matches!(binary.left.as_ref(), Expr::Integer(_) | Expr::Binary(_)) {
+        let left_ty = if matches!(binary.left.as_ref(), Expr::Integer(_) | Expr::Binary(_))
+            || matches!(expected_ty, Type::I32) && binary.left.negated_integer_magnitude().is_some()
+        {
             self.infer_expr_with_expected_type(env, &binary.left, expected_ty, expr_span(&binary.left))?
         } else {
             self.infer_expr(env, &binary.left)?
@@ -216,7 +219,9 @@ impl TypeChecker<'_> {
             return Ok(expected_ty.clone());
         }
 
-        let right_ty = if matches!(binary.right.as_ref(), Expr::Integer(_) | Expr::Binary(_)) {
+        let right_ty = if matches!(binary.right.as_ref(), Expr::Integer(_) | Expr::Binary(_))
+            || matches!(expected_ty, Type::I32) && binary.right.negated_integer_magnitude().is_some()
+        {
             self.infer_expr_with_expected_type(env, &binary.right, expected_ty, expr_span(&binary.right))?
         } else {
             self.infer_expr(env, &binary.right)?

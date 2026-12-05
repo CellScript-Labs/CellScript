@@ -292,11 +292,11 @@ impl IrGenerator<'_> {
                         });
                         self.lower_match_equality(IrOperand::Var(tag), IrOperand::Const(IrConst::U8(variant.tag)), current, blocks)
                     } else {
-                        let pattern_operand = self.lower_match_pattern_operand(path, span)?;
+                        let pattern_operand = self.lower_match_pattern_operand(path, span, self.block_mut(blocks, current))?;
                         self.lower_match_equality(operand.clone(), pattern_operand, current, blocks)
                     }
                 } else {
-                    let pattern_operand = self.lower_match_pattern_operand(path, span)?;
+                    let pattern_operand = self.lower_match_pattern_operand(path, span, self.block_mut(blocks, current))?;
                     self.lower_match_equality(operand.clone(), pattern_operand, current, blocks)
                 };
                 let mut conditions = vec![tag_condition];

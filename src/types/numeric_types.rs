@@ -4,10 +4,23 @@ use super::{
     CKB_EPOCH_NUMBER_TYPE, CKB_RELATIVE_BLOCK_SINCE_TYPE, CKB_RELATIVE_EPOCH_SINCE_TYPE, CKB_RELATIVE_TIMESTAMP_SINCE_TYPE,
     CKB_TIMESTAMP_MILLIS_TYPE,
 };
-use crate::ast::{Expr, Type};
+use crate::ast::{checked_negative_i32, Expr, Type};
 use crate::error::{CompileError, Result, Span};
 
 impl TypeChecker<'_> {
+    pub(super) fn contextual_negative_i32(expr: &Expr, ty: &Type) -> Result<bool> {
+        if !matches!(ty, Type::I32) {
+            return Ok(false);
+        }
+        let Some(magnitude) = expr.negated_integer_magnitude() else { return Ok(false) };
+        if checked_negative_i32(magnitude).is_some() {
+            Ok(true)
+        } else {
+            Err(crate::error::SourceDiagnosticCode::IntegerLiteralOutOfRange
+                .error(format!("integer literal -{magnitude} does not fit expected type i32"), expr.span()))
+        }
+    }
+
     pub(super) fn integer_literal_type_for_expected(value: u128, expected_ty: &Type, span: Span) -> Result<Option<Type>> {
         if !Self::is_integer_literal_target_type(expected_ty) {
             return Ok(None);
@@ -84,7 +97,7 @@ impl TypeChecker<'_> {
         if let Expr::Integer(value) = expr {
             return Self::integer_literal_type_for_expected(*value, expected_ty, span).map(|ty| ty.is_some());
         }
-        Ok(false)
+        Self::contextual_negative_i32(expr, expected_ty)
     }
 
     pub(super) fn binary_operand_types_compatible(
@@ -206,6 +219,9 @@ impl TypeChecker<'_> {
         if let Expr::Integer(value) = expr
             && Self::integer_literal_fits_expected_type(*value, target)
         {
+            return Ok(());
+        }
+        if Self::contextual_negative_i32(expr, target)? {
             return Ok(());
         }
 

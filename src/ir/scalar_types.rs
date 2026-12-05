@@ -2,7 +2,7 @@ use super::{
     checked_cast_maximum, unsigned_ir_bits, BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrTerminator, IrType,
     IrVar, LoweredExpr,
 };
-use crate::ast::{BinaryOp, CastExpr, Expr, UnaryOp};
+use crate::ast::{checked_negative_i32, BinaryOp, CastExpr, Expr, UnaryOp};
 use crate::runtime_errors::CellScriptRuntimeError;
 use std::collections::HashMap;
 
@@ -67,15 +67,55 @@ impl IrGenerator<'_> {
         expected_ty: &IrType,
         block: &mut IrBlock,
     ) -> Option<IrOperand> {
-        let value = IrOperand::Const(Self::integer_const_for_expected_type(value, expected_ty)?);
+        let value = Self::integer_const_for_expected_type(value, expected_ty)?;
+        Some(self.typed_integer_operand("i32_literal", value, expected_ty, block))
+    }
+
+    pub(super) fn contextual_integer_operand(&mut self, expr: &Expr, expected_ty: &IrType, block: &mut IrBlock) -> Option<IrOperand> {
+        if let Expr::Integer(value) = expr {
+            return self.integer_operand_for_expected_type(*value, expected_ty, block);
+        }
+        if *expected_ty != IrType::I32 {
+            return None;
+        }
+        let value = checked_negative_i32(expr.negated_integer_magnitude()?)?;
+        // The checked IR represents negative i32 values with signed
+        // arithmetic. A LoadConst carrying an arbitrary U32 bit pattern
+        // would leave the sign bit unextended and has no checker admission.
+        let magnitude = self.typed_integer_operand("i32_literal", IrConst::U32(value.saturating_abs() as u32), expected_ty, block);
+        let negative = self.new_var("negative_literal", IrType::I32);
+        block.instructions.push(IrInstruction::Unary { dest: negative.clone(), op: UnaryOp::Neg, operand: magnitude });
+        if value != i32::MIN {
+            return Some(IrOperand::Var(negative));
+        }
+
+        let one = self.typed_integer_operand("i32_literal", IrConst::U32(1), expected_ty, block);
+        let minimum = self.new_var("i32_minimum", IrType::I32);
+        block.instructions.push(IrInstruction::Binary {
+            dest: minimum.clone(),
+            op: BinaryOp::Sub,
+            left: IrOperand::Var(negative),
+            right: one,
+        });
+        Some(IrOperand::Var(minimum))
+    }
+
+    pub(super) fn typed_integer_operand(
+        &mut self,
+        name: &str,
+        value: IrConst,
+        expected_ty: &IrType,
+        block: &mut IrBlock,
+    ) -> IrOperand {
         // The constant encoding has no signed variant. Preserve the contextual
         // i32 type in a LoadConst destination before assignment, arithmetic or
         // helper transport can mistake its U32 encoding for an unsigned value.
-        Some(if *expected_ty == IrType::I32 {
-            IrOperand::Var(self.materialize_operand_with_type("i32_literal", value, IrType::I32, block))
+        let value = IrOperand::Const(value);
+        if *expected_ty == IrType::I32 {
+            IrOperand::Var(self.materialize_operand_with_type(name, value, IrType::I32, block))
         } else {
             value
-        })
+        }
     }
 
     pub(super) fn binary_result_type_for_operands(&self, op: BinaryOp, left: &IrOperand, right: &IrOperand) -> IrType {
@@ -155,11 +195,9 @@ impl IrGenerator<'_> {
         blocks: &mut Vec<IrBlock>,
         vars: &mut HashMap<String, IrVar>,
     ) -> LoweredExpr {
-        if let Expr::Integer(value) = cast.expr.as_ref() {
-            let target = self.convert_type(&cast.ty);
-            if let Some(operand) = self.integer_operand_for_expected_type(*value, &target, self.block_mut(blocks, current)) {
-                return LoweredExpr { operand, current: Some(current) };
-            }
+        let target_ty = self.convert_type(&cast.ty);
+        if let Some(operand) = self.contextual_integer_operand(&cast.expr, &target_ty, self.block_mut(blocks, current)) {
+            return LoweredExpr { operand, current: Some(current) };
         }
 
         let lowered = self.lower_expr(&cast.expr, current, blocks, vars);
@@ -167,7 +205,6 @@ impl IrGenerator<'_> {
             return lowered;
         };
         let source_ty = self.operand_type(&lowered.operand);
-        let target_ty = self.convert_type(&cast.ty);
         // Widening must retain the target type in typed IR even when both
         // values fit one register. u128 additionally changes representation
         // from a scalar to two stored limbs. Neither conversion needs a
