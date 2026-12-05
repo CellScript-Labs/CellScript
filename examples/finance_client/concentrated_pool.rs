@@ -1,8 +1,13 @@
 //! Pool identity and live candidate checks for the fixed-fee profile.
 
 use super::concentrated_positions::FeeAccount;
-use cellscript::ckb_blake2b256;
+use cellscript::{
+    ckb_blake2b256,
+    fixed_cell_builder::{encode_fixed_cell_data, fixed_cell_contracts},
+    CompileMetadata,
+};
 use ckb_types::{bytes::Bytes, core::Capacity, packed, prelude::*};
+use std::collections::BTreeMap;
 
 pub const KEY_BYTES: usize = 200;
 pub const STATE_BYTES: usize = 504;
@@ -61,6 +66,56 @@ impl PositionOpening {
             ("fraction_a", fees.fraction[0].to_le_bytes().to_vec()),
             ("fraction_b", fees.fraction[1].to_le_bytes().to_vec()),
         ]
+    }
+}
+
+/// A position decoded using the selected deployment's generated layout.
+pub struct PositionCell<'a> {
+    metadata: &'a CompileMetadata,
+    output: &'a packed::CellOutput,
+    fields: BTreeMap<String, &'a [u8]>,
+}
+
+impl<'a> PositionCell<'a> {
+    pub fn read(
+        metadata: &'a CompileMetadata,
+        output: &'a packed::CellOutput,
+        data: &'a [u8],
+        expected_position: &packed::Script,
+        expected_pool: Digest,
+    ) -> Option<Self> {
+        if output.type_().to_opt().as_ref() != Some(expected_position) {
+            return None;
+        }
+        let layout = fixed_cell_contracts(metadata).ok()?.remove("PositionState")?;
+        let fields: BTreeMap<_, _> =
+            layout.decode_fields(data).ok()?.into_iter().map(|(name, field)| (name.to_owned(), field)).collect();
+        if fields.get("pool")? != &expected_pool.as_slice() || fields.get("owner")? != &script_hash(&output.lock()).as_slice() {
+            return None;
+        }
+        Some(Self { metadata, output, fields })
+    }
+
+    pub fn transfer(&self, recipient: packed::Script) -> Option<(packed::CellOutput, Bytes)> {
+        let owner = script_hash(&recipient);
+        if self.fields.get("owner")? == &owner.as_slice() {
+            return None;
+        }
+        let mut fields = self.fields.clone();
+        fields.insert("owner".to_owned(), owner.as_slice());
+        let data = encode_fixed_cell_data(self.metadata, "PositionState", &fields).ok()?;
+        let output = self.output.clone().as_builder().lock(recipient).build();
+        Some((output, Bytes::from(data)))
+    }
+
+    pub fn close(&self) -> Option<(packed::CellOutput, Bytes)> {
+        for field in ["liquidity", "owed_a", "owed_b"] {
+            if self.fields.get(field)?.iter().any(|&byte| byte != 0) {
+                return None;
+            }
+        }
+        let refund = self.output.clone().as_builder().type_(None::<packed::Script>.pack()).build();
+        Some((refund, Bytes::new()))
     }
 }
 

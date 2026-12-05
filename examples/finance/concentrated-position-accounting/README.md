@@ -26,6 +26,9 @@ the committed global growth. The position carries an exact fractional
 remainder per asset. Splitting the product by its high and low Q64 halves
 keeps the intermediate products within `u128` under the existing liquidity
 bound. Repeated realisation at the same checkpoint accrues zero new fees.
+Collecting from a position whose liquidity is already zero preserves
+its checkpoint and fractional carry. Reopening establishes the new
+checkpoint separately from collection.
 
 Funding checks the Q32 price against the current tick interval. A downward
 crossing at the interval's upper boundary can retain the preceding active

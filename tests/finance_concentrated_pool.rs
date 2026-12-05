@@ -45,7 +45,7 @@ const MAX_FEE_WITNESS_BYTES: usize = 1280;
 const MAX_FUNDING_TX_BYTES: usize = 4608;
 const MAX_FUNDING_WITNESS_BYTES: usize = 1536;
 const MAX_POOL_ELF: usize = 128 * 1024;
-const MAX_POSITION_ELF: usize = 96 * 1024;
+const MAX_POSITION_ELF: usize = 104 * 1024;
 
 struct Programs {
     _snapshot: tempfile::TempDir,
@@ -484,7 +484,11 @@ fn first_position_and_active_donations_follow_the_signed_pool_lineage() {
         let accruing_ticks = if position.liquidity == 0 { next_ticks } else { ticks };
         let inside =
             range.inside_growth(state.tick, state.growth, accruing_ticks[0].growth_outside, accruing_ticks[1].growth_outside).unwrap();
-        account = account.accrue(position.liquidity, inside, state.growth).unwrap();
+        account = if position.liquidity == 0 {
+            FeeAccount { checkpoint: inside, ..account }
+        } else {
+            account.accrue(position.liquidity, inside, state.growth).unwrap()
+        };
         let funding = quote_principal(boundaries.map(|tick| price_at_tick(tick).unwrap()), state.price, delta, direction)
             .unwrap()
             .map(u128::from);

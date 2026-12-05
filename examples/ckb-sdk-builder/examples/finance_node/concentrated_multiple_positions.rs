@@ -1,4 +1,5 @@
 use super::*;
+use crate::{concentrated_pool::PositionCell, CommitBudget};
 
 const EARLY: [u64; 2] = [125, 250];
 const LATE: [u64; 2] = [250, 500];
@@ -48,10 +49,86 @@ pub(super) fn observe(
         node.refresh(&first_position.point)?.0.type_().to_opt() == Some(first_position.script.clone()),
         "collecting the second position changed the first"
     );
-    let first = collect(node, programs, pool, live, first, &first_position, (first_payment, "concentrated-collect-first-owner"))?;
+    let first_collection =
+        collect(node, programs, pool, live, first, &first_position, (first_payment, "concentrated-collect-first-owner"))?;
     ensure!(live.balances.position_fees == [1; 2], "shared fees did not preserve the earlier rounding residue");
-    Ok(json!({"opening":opening, "early_donation":EARLY, "late_donation":LATE, "active_liquidity":live.balances.liquidity,
-        "first":first, "second":second, "remaining_fee_inventory":live.balances.position_fees}))
+    let remaining_fee_inventory = live.balances.position_fees;
+    let shared_active_liquidity = live.balances.liquidity;
+    let lifecycle = transfer_and_close(node, programs, pool, live, first, peer)?;
+    Ok(json!({"opening":opening, "early_donation":EARLY, "late_donation":LATE, "active_liquidity":shared_active_liquidity,
+        "first":first_collection, "second":second, "remaining_fee_inventory":remaining_fee_inventory,
+        "transfer_and_close":lifecycle}))
+}
+
+fn transfer_and_close(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    live: &mut LivePosition,
+    sender: &mut Wallet,
+    recipient: &mut Wallet,
+) -> Result<Value> {
+    donate(node, programs, pool, live, sender, LATE, "concentrated-fund-fees-before-transfer")?;
+    let pool_before_transfer = observed_pool(node, live)?;
+    let (output, data) = node.refresh(&live.cells[3])?;
+    let observed = PositionCell::read(&programs.position.metadata, &output, &data, &live.script, live.position.pool)
+        .context("unbound position before transfer")?;
+    let receiver = node.owner(recipient.key);
+    let target = observed.transfer(receiver.clone()).context("could not encode position owner change")?;
+    ensure!(observed.close().is_none(), "funded position cannot be closed");
+    let former_point = live.cells[3].clone();
+    live.cells[3] = position_wallet_action(node, programs, sender, former_point, target, "concentrated-transfer-unclaimed-position")?;
+    ensure!(observed_pool(node, live)? == pool_before_transfer, "transfer changed the pool or reserves");
+    let transferred_point = live.cells[3].clone();
+    live.position.owner = script_hash(&receiver);
+
+    let liquidity = live.position.liquidity;
+    let withdrawal =
+        live.fund(node, programs, pool, recipient, (FundingChange::Remove, liquidity), "concentrated-recipient-withdraws-principal")?;
+    let owed = EARLY.map(u128::from);
+    ensure!(live.account.owed == owed, "unclaimed fees did not follow the transferred position");
+    ensure!(live.position.liquidity == 0 && live.balances.liquidity == 4000, "withdrawal changed the other owner's liquidity");
+    let position =
+        Position { opening: live.position, script: live.script.clone(), account: live.account, point: live.cells[3].clone() };
+    let collection =
+        collect(node, programs, pool, live, recipient, &position, (owed, "concentrated-recipient-collects-retired-fees"))?;
+    let (output, data) = node.refresh(&live.cells[3])?;
+    let observed = PositionCell::read(&programs.position.metadata, &output, &data, &live.script, live.position.pool)
+        .context("unbound position before close")?;
+    let refund = observed.close().context("position still has a payable liability")?;
+    let capacity = u64::from(refund.0.capacity());
+    let fractions = live.account.fraction;
+    let pool_before_close = observed_pool(node, live)?;
+    let closing_point = live.cells[3].clone();
+    let refund_point = position_wallet_action(node, programs, recipient, closing_point, refund, "concentrated-close-and-refund")?;
+    ensure!(observed_pool(node, live)? == pool_before_close, "close changed the pool or reserves");
+    Ok(json!({"transferred_position":prefixed(transferred_point.as_slice()), "withdrawal":withdrawal,
+        "fees_collected":collection, "capacity_refunded_shannons":capacity, "refund_out_point":prefixed(refund_point.as_slice()),
+        "fractional_q64_retired":fractions, "retained_pool_liquidity":live.balances.liquidity}))
+}
+
+fn observed_pool(node: &mut Backend, live: &LivePosition) -> Result<Vec<Cell>> {
+    live.cells[..3].iter().map(|point| node.refresh(point)).collect()
+}
+
+fn position_wallet_action(
+    node: &mut Backend,
+    programs: &Programs,
+    wallet: &mut Wallet,
+    input: packed::OutPoint,
+    target: Cell,
+    label: &str,
+) -> Result<packed::OutPoint> {
+    let inputs = [input, wallet.funding()?];
+    let change = cell(node.owner(wallet.key), None, vec![]);
+    let outputs = vec![target.clone(), change];
+    let witnesses = vec![programs.position.witness(&[Arg::U64(0), Arg::U64(0)])?];
+    let tx = node.build(&inputs, outputs, 1, witnesses)?;
+    let signed = node.sign(&tx)?;
+    let limits = CommitBudget { cycles: 1_900_000, transaction_bytes: 1800, witness_bytes: 256 };
+    let points = node.commit_with_budget(&signed, label, Some(&limits))?;
+    ensure!(node.refresh(&points[0])? == target, "committed wallet operation differs from the SDK output");
+    Ok(points[0].clone())
 }
 
 fn donate(

@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 const ALICE: u8 = 0x65;
 const BOB: u8 = 0x66;
 
+#[path = "finance_concentrated_transfer_close.rs"]
+mod transfer_close;
+
 struct Position {
     opening: PositionOpening,
     wallet: usize,
@@ -174,16 +177,14 @@ impl<'a> PoolFixture<'a> {
         self.check_reserves();
     }
 
-    fn settle(&mut self, position: &mut Position, expected: [u128; 2], label: &str) {
+    fn settle(&mut self, position: &mut Position, expected: [u128; 2], label: &str, previous_owner: Option<u8>) {
         let prior = self.balances;
         let [lower, upper] = position.opening.boundaries;
         let range = TickRange::new(lower, upper, self.key.spacing).unwrap();
-        let inside = range
-            .inside_growth(prior.tick, prior.growth, self.ticks[&lower].growth_outside, self.ticks[&upper].growth_outside)
-            .unwrap();
+        let [lower_tick, upper_tick] = [lower, upper].map(|tick| self.ticks.get(&tick).copied().unwrap_or_default());
+        let inside = range.inside_growth(prior.tick, prior.growth, lower_tick.growth_outside, upper_tick.growth_outside).unwrap();
         let (payout, after) = position.account.accrue(position.opening.liquidity, inside, prior.growth).unwrap().quote_collection();
         assert_eq!(payout, expected, "independent fee allocation disagrees with SDK for {label}");
-        assert_eq!(after.fraction, [0; 2]);
         let proof = self.index().position_fee_proof(range);
         let quantities = if expected == [0; 2] { [1; 2] } else { expected };
         let next = PoolBalances {
@@ -201,6 +202,12 @@ impl<'a> PoolFixture<'a> {
         outputs.push(cell(owner_lock(owner), None, vec![]));
         let funding = self.fee_input(owner);
         let inputs: Vec<_> = self.cells.iter().chain([&position.point, &funding]).cloned().collect();
+        if let Some(previous_owner) = previous_owner {
+            let mut redirected = outputs.clone();
+            redirected[4].0 = redirected[4].0.clone().as_builder().lock(owner_lock(previous_owner)).build();
+            let wrong = self.ledger.build(&inputs, redirected, 6, position_witnesses(self.programs, &proof));
+            self.ledger.reject(&wrong, &["Inputs[3].Type"], "former-owner-cannot-receive-transferred-accrual");
+        }
         let tx = self.ledger.build(&inputs, outputs, 6, position_witnesses(self.programs, &proof));
         if expected == [0; 2] {
             self.ledger.reject(&tx, &["Inputs[3].Type"], label);
@@ -257,11 +264,14 @@ fn independent_positions_share_only_the_donations_earned_in_their_ranges() {
     let overlap_payment = late.map(|value| u128::from(value * 3 / 8));
     let principal = fixture.balances.principal;
     let root = fixture.balances.root;
-    fixture.settle(&mut disjoint, [0; 2], "inactive-position-cannot-collect-donations");
-    fixture.settle(&mut same, same_payment, "identical-range-collects-only-after-its-mint");
-    fixture.settle(&mut same, [0; 2], "settled-position-cannot-collect-another-owners-inventory");
-    fixture.settle(&mut overlap, overlap_payment, "overlapping-range-claims-its-own-liquidity-share");
-    fixture.settle(&mut first, first_payment, "first-range-retains-its-earned-fees");
+    fixture.settle(&mut disjoint, [0; 2], "inactive-position-cannot-collect-donations", None);
+    fixture.settle(&mut same, same_payment, "identical-range-collects-only-after-its-mint", None);
+    fixture.settle(&mut same, [0; 2], "settled-position-cannot-collect-another-owners-inventory", None);
+    fixture.settle(&mut overlap, overlap_payment, "overlapping-range-claims-its-own-liquidity-share", None);
+    fixture.settle(&mut first, first_payment, "first-range-retains-its-earned-fees", None);
+    for position in [&first, &same, &overlap, &disjoint] {
+        assert_eq!(position.account.fraction, [0; 2]);
+    }
     assert_eq!(fixture.balances.position_fees, [0; 2]);
     assert_eq!(fixture.balances.principal, principal);
     assert_eq!(fixture.balances.root, root);

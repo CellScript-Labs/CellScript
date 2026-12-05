@@ -1,6 +1,6 @@
 # Concentrated liquidity position
 
-This Type Script validates independently owned positions, funding changes and fee settlement in the
+This Type Script validates independently owned positions, funding changes, fee settlement, transfers and closure in the
 [concentrated pool](../concentrated-pool/README.md) for
 [FIN-14](https://github.com/CellScript-Labs/CellScript/issues/64).
 The pool accepts the position Type at its exact pinned deployment
@@ -50,6 +50,32 @@ Withdrawing all liquidity retains the position Cell and its fee account.
 It clears each boundary whose gross liquidity reaches zero. Reopening this
 same position derives the new checkpoint from the new boundary leaves.
 
+## Ownership and capacity
+
+| Operation | Position group | Entry coordinates | Result |
+| --- | --- | --- | --- |
+| Open | Zero inputs and one output | Pool input and pool output | A new identity and inside fee checkpoint |
+| Fund or collect | One input and one output with the same Lock | Pool input and pool output | The same position Type and owner with verified balances |
+| Transfer | One input and one output with a changed Lock | Position input and position output | The original Type and capacity with the recipient's Lock and owner field |
+| Close | One input and zero outputs | Position input and untyped refund output at the same global index | The current owner receives the position's full capacity |
+
+The spent position's Lock authorizes transfer and closure. A transfer
+preserves the pool, range, liquidity, fee checkpoints, whole fees owed and
+fractional carry byte for byte. It can run without spending a pool Cell.
+The recipient can use the continuing position in a later principal or fee
+transaction with the pool.
+
+Closure requires zero liquidity and zero whole fees owed. A retired
+position can collect outstanding whole fees before closure, including when
+both boundaries have become empty. The owner gives up the remaining
+fraction of a token unit on closure. The pool's balances are unaffected.
+The refund has empty data and no Type, and its Lock matches the current
+owner. Matching the refund's global output index to the spent position's
+global input index gives each closure a separate refund. The fixture
+pays its transaction fee from a separate wallet input.
+
+## Execution
+
 The signed VM fixture creates an empty pool, opens the first range and
 spends the resulting active pool in two subsequent donations. It then realises
 and collects the fees in separate signed transactions. Its funding sequence
@@ -60,5 +86,7 @@ realisation and collection, followed by the same four funding operations.
 Separate VM coverage opens identical, overlapping and disjoint positions
 and settles the independently modelled fees. The node fixture also opens a
 second position at the identical range with a different owner after an
-earlier donation. Ownership transfer and disposal of the position Cell
-remain future transaction paths.
+earlier donation. A subsequent lifecycle transfers a funded position,
+collects the transferred entitlement and closes the position while a
+second position remains live. The separate CKB-VM lifecycle also collects
+fees after the pool's entire tick tree becomes empty before closing.

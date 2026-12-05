@@ -99,7 +99,7 @@ impl FeeAccount {
             return None;
         }
         if liquidity == 0 {
-            return Some(Self { checkpoint: inside, ..self });
+            return Some(self);
         }
         let accrue_asset = |asset: usize| {
             let observed: u128 = inside[asset];

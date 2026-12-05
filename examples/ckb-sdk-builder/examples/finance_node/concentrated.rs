@@ -46,7 +46,7 @@ impl Programs {
         let reserve = compile("reserve", false)?;
         let state_lock = compile("concentrated-state-lock", false)?;
         let position = compile("concentrated-position", true)?;
-        ensure!(position.code().len() <= 96 * 1024, "concentrated position exceeds its ELF budget");
+        ensure!(position.code().len() <= 104 * 1024, "concentrated position exceeds its ELF budget");
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
             ("asset_code_hash", ckb_hash::blake2b_256(asset.code())),
@@ -89,7 +89,7 @@ struct Pool {
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
-    let funding = [14, 4, 4, 2];
+    let funding = [16, 7, 4, 2];
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
         deploy_and_fund(node, &programs.all(), std::array::from_fn(|index| (keys[index], funding[index])))?;
@@ -424,8 +424,11 @@ impl LivePosition {
         let inside = range
             .inside_growth(balances.tick, balances.growth, accruing_ticks[0].growth_outside, accruing_ticks[1].growth_outside)
             .context("invalid inside fee growth")?;
-        let account =
-            self.account.accrue(self.position.liquidity, inside, balances.growth).context("invalid funding fee checkpoint")?;
+        let account = if self.position.liquidity == 0 {
+            FeeAccount { checkpoint: inside, ..self.account }
+        } else {
+            self.account.accrue(self.position.liquidity, inside, balances.growth).context("invalid funding fee checkpoint")?
+        };
         let principal = quote_principal(
             [range::price_at_tick(lower).context("lower price")?, range::price_at_tick(upper).context("upper price")?],
             balances.price,

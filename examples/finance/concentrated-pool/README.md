@@ -123,7 +123,8 @@ owner input groups with the CKB secp Lock and checks all participating groups.
 
 The archived donation-only fixture pool ELF was 60,696 bytes. The
 pool ELF with multiple positions is 120,864 bytes under a 128 KiB fixture
-ceiling. The position ELF is 97,960 bytes under its 96 KiB ceiling.
+ceiling. The position ELF with transfer and closure is 104,400 bytes under
+its 104 KiB ceiling.
 Occupied state capacity is 64,200,000,000 shannons. The test bounds a
 transaction at 5,000,000 cycles. The original paths retain the 4,096-byte
 transaction and 512-byte witness ceilings. Fee settlement uses 4,352 and
@@ -143,9 +144,10 @@ consumed pool OutPoint. A following donation spends the opened pool and
 its reserves while keeping the position live.
 
 The fixture writes source, ELF, CellDep and signed transaction identities
-to `target/finance-protocol-evidence/concentrated-pool/` and
-`target/finance-protocol-evidence/concentrated-position-funding/` and
-`target/finance-protocol-evidence/concentrated-multiple-positions/`. The
+to `target/finance-protocol-evidence/concentrated-pool/`,
+`target/finance-protocol-evidence/concentrated-position-funding/`,
+`target/finance-protocol-evidence/concentrated-multiple-positions/` and
+`target/finance-protocol-evidence/concentrated-transfer-close/`. The
 [archive replay procedure](../../../docs/CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
 verifies the bytes in a fresh CKB-VM context. The missing CellDep case
 checks the script loader separately.

@@ -82,7 +82,7 @@ fn position_accrual_agrees_with_full_bigint_products() {
     assert_eq!(estimates.len(), inputs.len());
     for (index, (input, estimate)) in inputs.into_iter().zip(estimates).enumerate() {
         let expected = estimate.map(|estimate| FeeAccount {
-            checkpoint: input.inside,
+            checkpoint: if input.liquidity == 0 { input.account.checkpoint } else { input.inside },
             owed: estimate.owed.map(|value| value.parse().unwrap()),
             fraction: estimate.fraction.map(|value| value.parse().unwrap()),
         });

@@ -88,32 +88,88 @@ public fn compact_opening(root: Hash, principal_a: u128, principal_b: u128, grow
     };
 }
 
-public action verify(witness pool_in: u64, witness pool_out: u64) {
-    require ckb::cell_count(source::group_output(0)) == 1;
-    require (pool_in <= 28) && (pool_out <= 28);
+public action verify(witness input_index: u64, witness output_index: u64) {
     let group_inputs = ckb::cell_count(source::group_input(0));
+    let group_outputs = ckb::cell_count(source::group_output(0));
+    if (group_outputs == 0) {
+        require group_inputs == 1;
+        require valid_close(input_index, output_index);
+    } else {
+        require (group_outputs == 1) && (group_inputs <= 1);
+        if ((group_inputs == 1) && (ckb::cell_lock_hash(source::group_input(0)) != ckb::cell_lock_hash(source::group_output(0)))) {
+            require valid_transfer(input_index, output_index);
+        } else {
+            require valid_pool_operation(input_index, output_index, group_inputs == 1);
+        }
+    }
+}
+
+private fn valid_transfer(input_index: u64, output_index: u64) -> bool {
+    let prior = source::input(input_index);
+    let next = source::output(output_index);
+    if ((ckb::cell_data_size(prior) != 176) || (ckb::cell_data_size(next) != 176)) {
+        return false;
+    }
+    let identity = ckb::current_script_hash();
+    ckb::require_cell_type_hash(prior, identity);
+    ckb::require_cell_type_hash(next, identity);
+    let old_owner = ckb::input::<PositionState>(input_index).data.owner;
+    let new_owner = ckb::output::<PositionState>(output_index).data.owner;
+    ckb::require_cell_lock_hash(prior, old_owner);
+    ckb::require_cell_lock_hash(next, new_owner);
+    return and {
+        old_owner != new_owner,
+        ckb::cell_capacity(prior) == ckb::cell_capacity(next),
+        ckb::cell_data_blake2b_span(prior, 0, 32) == ckb::cell_data_blake2b_span(next, 0, 32),
+        ckb::cell_data_blake2b_span(prior, 64, 112) == ckb::cell_data_blake2b_span(next, 64, 112),
+    };
+}
+
+private fn valid_close(input_index: u64, output_index: u64) -> bool {
+    // Different input positions cannot share one capacity refund.
+    if (input_index != output_index) {
+        return false;
+    }
+    let prior = source::input(input_index);
+    let refund = source::output(output_index);
+    if ((ckb::cell_data_size(prior) != 176) || ckb::cell_has_type(refund) || (ckb::cell_data_size(refund) != 0)) {
+        return false;
+    }
+    ckb::require_cell_type_hash(prior, ckb::current_script_hash());
+    let state = ckb::input::<PositionState>(input_index).data;
+    ckb::require_cell_lock_hash(prior, state.owner);
+    ckb::require_cell_lock_hash(refund, state.owner);
+    return and {
+        state.liquidity == 0,
+        state.owed_a == 0,
+        state.owed_b == 0,
+        ckb::cell_capacity(refund) == ckb::cell_capacity(prior),
+    };
+}
+
+private fn valid_pool_operation(pool_in: u64, pool_out: u64, update: bool) -> bool {
+    if ((pool_in > 28) || (pool_out > 28)) {
+        return false;
+    }
     let prior = source::input(pool_in);
     let successor = source::output(pool_out);
     let position = source::output(pool_out + 3);
-    let state = ckb::group_output::<PositionState>(0).data;
+    if ((ckb::cell_data_size(prior) != 504) || (ckb::cell_data_size(successor) != 504) || (ckb::cell_data_size(position) != 176)) {
+        return false;
+    }
     ckb::require_cell_type_hash(position, ckb::current_script_hash());
+    let state = ckb::output::<PositionState>(pool_out + 3).data;
     ckb::require_cell_type_hash(prior, state.pool);
     ckb::require_cell_type_hash(successor, state.pool);
     ckb::require_cell_lock_hash(position, state.owner);
-    require (ckb::cell_data_size(prior) == 504) && (ckb::cell_data_size(successor) == 504);
     let predecessor = source::input(pool_in + 3);
     ckb::require_cell_lock_hash(predecessor, state.owner);
-    require ckb::cell_data_size(position) == 176;
-    if (group_inputs == 1) {
+    if (update) {
         ckb::require_cell_type_hash(predecessor, ckb::current_script_hash());
-        require ckb::cell_data_size(predecessor) == 176;
-        require ckb::cell_data_blake2b_span(predecessor, 0, 80) == ckb::cell_data_blake2b_span(position,
-        0, 80);
-        require valid_position_update(pool_in, pool_out);
-    } else {
-        require group_inputs == 0;
-        require valid_mint(pool_in, pool_out);
+        return (ckb::cell_data_size(predecessor) == 176) && (ckb::cell_data_blake2b_span(predecessor,
+        0, 80) == ckb::cell_data_blake2b_span(position, 0, 80)) && valid_position_update(pool_in, pool_out);
     }
+    return valid_mint(pool_in, pool_out);
 }
 
 private fn owner_payout(index: u64, asset: Hash, owner: Hash, quantity: u128) -> bool {

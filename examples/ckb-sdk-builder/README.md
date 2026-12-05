@@ -348,13 +348,20 @@ position at 4,000. The SDK authenticates each two-boundary update and
 checks every resulting pool, reserve and position Cell after inclusion.
 It then funds a second owner, opens a separate position at the same range
 after an initial donation and settles both owners' independent fees after
-another donation.
+another donation. It funds further fees, transfers the original position
+to the other owner and verifies that the recipient can withdraw principal
+and collect those fees before closing. Transfer and closure use the
+generated Position entry witness and the SDK's single-action transaction
+path. Both preserve the live pool and reserve Cells. Closure refunds
+the position's entire capacity to the recipient.
 The four initial pool transactions each have a fixed ceiling
-of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The pool
-pool and position ELF ceilings are 128 and 96 KiB. Fee settlement uses
+of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The
+pool and position ELF ceilings are 128 and 104 KiB. Fee settlement uses
 transaction and witness ceilings of 4,352 and 1,280 bytes. Liquidity
 changes use 4,608 and 1,536 bytes. The pool package defines the admitted
-lifecycle. [Pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
+lifecycle. Standalone transfer and closure are bounded at 1,900,000 cycles,
+1,800 transaction bytes and 256 witness bytes in the fixture.
+[Pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
 
 ### Atomic split routes
 
