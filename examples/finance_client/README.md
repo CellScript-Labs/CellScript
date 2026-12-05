@@ -21,6 +21,12 @@ replace those encoders, the on-chain verifiers or node validation.
   overpayment is a donation, not credit against a subsequent fill. Zero
   entitlement increments reject, including terminal dust.
 
+[`concentrated_pool.rs`](concentrated_pool.rs) derives pool Type identity from
+the complete creation input, state output index and canonical configuration.
+It verifies the state key and exact Type and Lock of a live Cell candidate,
+then reads the fixed fee, tick spacing, revision and occupied capacity. Query
+the intended chain for the live Cell before using this result.
+
 Quotation is based on supplied state. Resolve the actual live predecessors and
 complete Script identities before construction, and bind the final signed
 transaction to the immutable user intent. The ordinary Type/Lock groups enforce

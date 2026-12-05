@@ -27,11 +27,11 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | #59, stale-state recovery and contention | The recovery protocol records local stale-state cases, costs and failed timing observations. [Recovery](../../CELLSCRIPT_FINANCE_RECOVERY.md) · [Resource record](../../CELLSCRIPT_FINANCE_RESOURCES.md) |
 | #60, bounded acceptance and reproducibility | The public update records 282 archived transaction replays and 60 committed local-node transactions. The existing finance profile retains independent review and final acceptance dispositions. [Roadmap milestone update](https://talk.nervos.org/t/cellscript-roadmap-expanding-the-frontier-of-ckb-native-defi/10936/6) · [Finance profile](../../CELLSCRIPT_FINANCE_PROFILE.md) |
 
-## Remaining protocol and SDK work
+## Protocol and SDK implementation status
 
-| Issue | Required executable evidence |
+| Issue | Executable evidence and remaining work |
 | --- | --- |
-| [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | Canonical key and genesis, permissionless creation and authenticated reserves for two independent pools using the same code. |
+| [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | The [pool and client](../../../examples/finance/concentrated-pool/README.md) implement a canonical key, origin-bound permissionless genesis and reserve custody. Two independent pools using one ELF pass complete VM genesis and idle donations. The client checks live candidates and fee, spacing and capacity. Node and wider acceptance remain pending. |
 | [#62](https://github.com/CellScript-Labs/CellScript/issues/62) | The [math package](../../../examples/finance/concentrated-math/README.md) implements an admitted tick and price domain, range funding and one-step swap calculations. The independent model, generated TypeScript witness codec and native verifier agree on 8,516 VM executions. Pool integration belongs to #61 and #63–#65. |
 | [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | Authenticated tick insertion and deletion, plus complete forward and reverse nearest-boundary proofs across pages. |
 | [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | Owner-bound range positions, removal and collection with independent fee-growth, liquidity and donation accounting. |
@@ -51,7 +51,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 
 ## Compiler, grammar and package tooling findings
 
-| Area | Observed during FIN-12 | Proposed change |
+| Area | Observed in protocol packages | Proposed change |
 | --- | --- | --- |
 | Numeric conversions | The compiler rejects `i32 as u64`, `u64 as i32` and even bounded `u128 as u64`. A negative `i32` constant written as `-4096` also fails. Tick math uses a checked offset index and preserves wide values. | Add business-neutral checked conversions and consistent signed constant lowering. Define constant and runtime behavior together, including unsigned overflow and signed extrema. |
 | Aggregate return ABI | Direct payload enum returns of 17, 33 and 66 bytes exceed the 16-byte limit. Wrapping the wide enum in a record still produced `E2102` in the linked quote probe. Ordinary records with an explicit acceptance flag pass production compilation. | Bind payload-bearing sum results using the fixed-result producer and consumer contracts. Cover cross-package layout identity, return-slot byte checking and independent rejection. |
@@ -59,5 +59,9 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | Package tooling | A `cellc fmt` invocation naming a single standalone fixture rewrote 25 additional tracked fixtures in its parent directory. The application dependency lock and frozen build succeeded independently. | Give explicit file arguments exact-file formatting semantics or an explicit file-only mode. Preserve package-wide formatting for a selected package and keep dependency sources outside the write scope. |
 | Package identity tooling | `gen-builder --lockfile Cell.lock` rejected the dependency lock from a successful frozen build because the lock had no `[package.build]` and its source digest differed from the entry artifact's digest. Generation from checked metadata produced matching TypeScript and native witness bytes. | Report which lock identity the flag expects and distinguish closure verification from artifact build identity. Add a CLI regression for the common path from a frozen package build to a generated SDK. |
 
-These observations come from the arithmetic package and its probes. Later
-protocol work will add any further changes supported by executable cases.
+| Transaction views | The 536-byte candidate state exceeded the 512-byte fixed-view limit. A deployment digest reduced the state to 472 bytes. The typed view also accepts a narrower aggregate field surface than ordinary fixed records, so the key prefix uses flat fields. | Evaluate read-only projections of externally stored fixed records. Require byte-layout and checker agreement before allowing larger or nested projections. |
+| Typed temporal access | The compiler warns on `ckb::input_since_at(source::input(0))` and suggests a field projection. For this untyped source selector the field projection fails because the selected operand is a `u64`. The pool needs the complete raw global `CellInput` even when the first Cell has no Type or data. | Provide a schema-free typed input metadata view or refine the warning by receiver type. Compare raw bytes to the CKB Molecule encoding for arbitrary input and group indices. |
+| Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. A production probe using `hash_pair` in this linked package returned checker `V2420` for a compression-helper write without private stack provenance. | Document the byte domains together. Isolate the pair-helper checker case and add independent compiler/checker parity coverage if the rejection persists in a minimal fixture. |
+
+Each observation comes from a source or execution probe. It is independent of
+the unresolved protocol items above.

@@ -12,7 +12,9 @@ compositors and admitted net-flow contracts.
 
 The separate [concentrated-liquidity arithmetic package](concentrated-math/README.md)
 defines tick conversion, range funding and single-step quotes for the next
-roadmap stage.
+roadmap stage. The [concentrated pool](concentrated-pool/README.md) uses shared
+code for permissionless genesis and authenticates each pool's own reserve
+inventory in idle-donation transactions.
 
 The pool's private `SwapResult` gives accepted quotes two `u128` amounts
 and gives rejected quotes no payload. The fixed-record return ABI carries

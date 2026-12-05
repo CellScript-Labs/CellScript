@@ -1,0 +1,17 @@
+module finance_concentrated_deployment;
+// Freeze the exact network and immutable code hashes in the deployment copy.
+public fn network_domain() -> Hash {
+    return Hash::zero();
+}
+
+public fn asset_code_hash() -> Hash {
+    return Hash::zero();
+}
+
+public fn reserve_code_hash() -> Hash {
+    return Hash::zero();
+}
+
+public fn state_lock_code_hash() -> Hash {
+    return Hash::zero();
+}
