@@ -330,7 +330,13 @@ for both pool states. From each live successor the SDK reads the committed
 tick root, price, tick and active liquidity using the generated Cell layout.
 It constructs directional exhaustion paths and attempts both quote modes
 in both directions. Each quote stops at zero active liquidity after the
-idle donation. The four pool transactions each have a fixed ceiling
+idle donation. The fixture reconstructs both pools' price histories at
+the initial inclusion, after rolling back to their creation states, and
+after re-including both original signed donations on a replacement branch.
+The report's `concentrated_pools.price_history` object records the revision,
+root, OutPoint, block and median time of each observation. The oracle query
+returns `NoLiquidity` for each observed window across the idle states.
+The four initial pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The pool
 ELF ceiling is 64 KiB. See the [pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
 for the admitted lifecycle.

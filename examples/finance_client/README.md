@@ -104,6 +104,17 @@ height, plus genesis and selected tip checks. A different tip requires a new obs
 Missing blocks, incomplete windows and stale coverage produce explicit
 errors. This query uses the selected node's observations. An on-chain
 consumer would need its own committed history and freshness proof.
+
+[`concentrated_history.rs`](concentrated_history.rs) follows the same
+bounded chain replay for the concentrated pool. It reads the square-root
+price, tick offset, active liquidity and tick root from the deployed
+artifact's fixed Cell layout. Each sample retains its OutPoint, block
+and revision. The query squares the Q32 square-root price and divides by
+\(2^{32}\) before weighting each interval. The tick uses the signed offset
+from 4,096 and active liquidity comes directly from the state. A price
+window that includes time with zero active liquidity returns `NoLiquidity`,
+including after a donation to idle reserves. The result binds both endpoint
+samples and the selected tip. A replacement branch requires a new replay.
 [CKB RPC median time](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/rpc/src/module/chain.rs#L1415-L1448)
 
 The [A-for-B wallet consumer](price_consumer.rs) binds a price window to the

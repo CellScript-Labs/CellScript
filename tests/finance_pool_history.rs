@@ -1,6 +1,17 @@
 #[path = "../examples/finance_client/cell_index.rs"]
 #[allow(dead_code)]
 mod cell_index;
+#[path = "../examples/finance_client/concentrated_history.rs"]
+#[allow(dead_code)]
+mod concentrated_history;
+#[path = "../examples/finance_client/concentrated_pool.rs"]
+mod concentrated_pool;
+#[path = "../examples/finance_client/concentrated_positions.rs"]
+#[allow(dead_code)]
+mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_swaps.rs"]
+#[allow(dead_code)]
+mod concentrated_swaps;
 #[path = "../examples/finance_client/pool_history.rs"]
 #[allow(dead_code)]
 mod pool_history;
@@ -10,14 +21,19 @@ mod price_consumer;
 mod price_history;
 
 use cell_index::BlockRef;
-use cellscript::ckb_blake2b256;
+use cellscript::{
+    ckb_blake2b256,
+    fixed_cell_builder::{FixedCellContract, FixedCellFieldContract},
+};
 use ckb_types::{
     bytes::Bytes,
     core::{BlockBuilder, EpochNumberWithFraction, HeaderBuilder, TransactionBuilder, TransactionView},
     packed,
     prelude::*,
 };
-use pool_history::{PoolHistory, PoolHistoryError, PoolSource, TimedBlock, MAX_REPLAY_BLOCKS};
+use concentrated_history::ConcentratedHistory;
+use concentrated_pool::{script_hash, PoolKey};
+use pool_history::{HistoryWindow, PoolHistory, PoolHistoryError, PoolSource, TimedBlock, MAX_REPLAY_BLOCKS};
 use price_consumer::{check_a_for_b, ConsumerError, ConsumerPolicy, Execution};
 use price_history::HistoryError;
 
@@ -132,6 +148,104 @@ fn block(parent: Option<&TimedBlock>, median_millis: u64, txs: Vec<TransactionVi
 
 fn reference(timed: &TimedBlock) -> BlockRef {
     BlockRef { hash: timed.block.hash().unpack(), height: timed.block.number() }
+}
+
+#[test]
+fn concentrated_history_weights_squared_prices_signed_ticks_and_active_liquidity() {
+    let asset = |tag: u8| packed::Script::new_builder().code_hash([tag; 32].pack()).hash_type(4u8).build();
+    let mut assets = [asset(3), asset(4)];
+    assets.sort_by_key(script_hash);
+    let key = PoolKey { assets, network: [5; 32], deployment: [6; 32], fee: 30, spacing: 60 };
+    let creation_input = packed::CellInput::new_builder().previous_output(packed::OutPoint::new([7; 32].pack(), 0)).build();
+    let pool_type = key.genesis_script([8; 32].pack(), &creation_input, 0);
+    let state_lock = packed::Script::new_builder()
+        .code_hash([9; 32].pack())
+        .hash_type(4u8)
+        .args(Bytes::copy_from_slice(&script_hash(&pool_type)).pack())
+        .build();
+    let output = packed::CellOutput::new_builder()
+        .capacity(61_000_000_000u64)
+        .lock(state_lock.clone())
+        .type_(Some(pool_type.clone()).pack())
+        .build();
+    let layout = FixedCellContract {
+        schema_hash: String::new(),
+        encoded_bytes: 472,
+        fields: key
+            .idle_state_fields(0, [0; 2])
+            .iter()
+            .map(|(name, value)| FixedCellFieldContract {
+                name: (*name).into(),
+                ty: match value.len() {
+                    8 => "u64",
+                    16 => "u128",
+                    32 => "Hash",
+                    _ => unreachable!(),
+                }
+                .into(),
+                width: value.len() as u32,
+            })
+            .collect(),
+    };
+    let state = |input, revision, tick_index, liquidity: u128, root: [u8; 32]| {
+        let price = concentrated_swaps::price_at_tick(tick_index).unwrap();
+        let fields = key.idle_state_fields(revision, [0; 2]);
+        let bytes = fields
+            .into_iter()
+            .flat_map(|(name, bytes)| match name {
+                "sqrt_price" => price.to_le_bytes().to_vec(),
+                "tick_index" => tick_index.to_le_bytes().to_vec(),
+                "active_liquidity" => liquidity.to_le_bytes().to_vec(),
+                "tick_root" => root.to_vec(),
+                _ => bytes,
+            })
+            .collect::<Vec<_>>();
+        TransactionBuilder::default().input(input).output(output.clone()).output_data(Bytes::from(bytes).pack()).build()
+    };
+    let child = |tx: &TransactionView| packed::CellInput::new_builder().previous_output(packed::OutPoint::new(tx.hash(), 0)).build();
+    let genesis = state(creation_input, 0, 4096, 0, [0; 32]);
+    let first = state(child(&genesis), 1, 4036, 55, [1; 32]);
+    let last = state(child(&first), 2, 4156, 95, [2; 32]);
+    let creation = packed::OutPoint::new(genesis.hash(), 0);
+    let last_point = packed::OutPoint::new(last.hash(), 0);
+    let b0 = block(None, 1, vec![genesis]);
+    let b1 = block(Some(&b0), 10, vec![first]);
+    let b2 = block(Some(&b1), 13, vec![last]);
+    let tip = block(Some(&b2), 20, vec![]);
+    let source = PoolSource { network: key.network, pool_type, state_lock, creation, creation_block: reference(&b0) };
+    let load = |height| {
+        let observed = [&b0, &b1, &b2, &tip][height as usize];
+        Ok::<_, PoolHistoryError>(TimedBlock { block: observed.block.clone(), median_millis: observed.median_millis })
+    };
+    let verified = ConcentratedHistory::replay(&source, &key, &layout, reference(&tip), 3, load).unwrap();
+    let window =
+        HistoryWindow { start_millis: 10, end_millis: 20, now_millis: 20, max_tip_lag_millis: 0, max_sample_gap_millis: None };
+    let quote = verified.quote(reference(&tip), window).unwrap();
+    let square = |index| concentrated_swaps::price_at_tick(index).unwrap().pow(2) / (1u128 << 32);
+    assert_eq!(quote.average.price_q32 as u128, (square(4036) * 3 + square(4156) * 7) / 10);
+    assert_ne!(quote.average.price_q32 as u128, (quote.first.sqrt_price_q32 * 3 + quote.last.sqrt_price_q32 * 7) / 10);
+    assert_eq!(quote.average.tick, 24);
+    assert_eq!(quote.average.active_liquidity, 83);
+    assert_eq!(quote.average.segments, 2);
+    assert_eq!(quote.market.network, key.network);
+    assert_eq!(quote.market.assets, key.assets.each_ref().map(script_hash));
+    assert_eq!(quote.first.tick_root, [1; 32]);
+    assert_eq!(quote.last.tick_root, [2; 32]);
+    assert_eq!(quote.last.point, last_point);
+    assert_eq!(verified.samples().len(), 3);
+    assert_eq!(verified.covered_millis(), 20);
+    assert_eq!(
+        verified.quote(reference(&tip), HistoryWindow { start_millis: 9, ..window }),
+        Err(PoolHistoryError::History(HistoryError::NoLiquidity { sequence: 0 }))
+    );
+    assert_eq!(verified.quote(reference(&b2), window), Err(PoolHistoryError::SnapshotChanged));
+    let short = ConcentratedHistory::replay(&source, &key, &layout, reference(&tip), 1, load).unwrap();
+    assert_eq!(short.quote(reference(&tip), window), Err(PoolHistoryError::History(HistoryError::InsufficientHistory)));
+    let wrong = PoolKey { fee: 31, ..key };
+    assert!(matches!(
+        ConcentratedHistory::replay(&source, &wrong, &layout, reference(&tip), 3, load),
+        Err(PoolHistoryError::InvalidState)
+    ));
 }
 
 fn replay(source: &PoolSource, blocks: &[&TimedBlock], retention: usize) -> Result<PoolHistory, PoolHistoryError> {

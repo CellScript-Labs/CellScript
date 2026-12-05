@@ -16,6 +16,10 @@ mod cell_index_checkpoint;
 mod cell_index_rpc;
 #[path = "finance_node/concentrated.rs"]
 mod concentrated;
+#[path = "../../finance_client/concentrated_history.rs"]
+mod concentrated_history;
+#[path = "../../finance_client/concentrated_pool.rs"]
+mod concentrated_pool;
 #[path = "../../finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
@@ -46,8 +50,6 @@ mod operations;
 mod operations_limits;
 #[path = "finance_node/order.rs"]
 mod order;
-#[path = "../../finance_client/concentrated_pool.rs"]
-mod pool_client;
 #[path = "finance_node/pool_discovery.rs"]
 mod pool_discovery;
 #[path = "../../finance_client/pool_history.rs"]
@@ -353,6 +355,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index_checkpoint.rs", include_str!("../../finance_client/cell_index_checkpoint.rs")),
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
+        ("finance_client/concentrated_history.rs", include_str!("../../finance_client/concentrated_history.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),
         ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),

@@ -1,18 +1,24 @@
 use super::{
     backend::{cell, copy_package, prefixed, Backend, Cell, Program},
     bundle,
-    cell_index::{CellIndex, Filter},
+    cell_index::{BlockRef, CellIndex, Filter},
     cell_index_rpc::sync_node_tip,
+    concentrated_history::{read_concentrated_history, ConcentratedHistory, ConcentratedSample},
+    concentrated_pool::{script_hash, PoolKey, KEY_BYTES, STATE_BYTES},
     concentrated_positions::{MAX_PRICE, MIN_PRICE},
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
     concentrated_tick_index::{Tick, TickIndex},
-    pool_client::{script_hash, PoolKey, KEY_BYTES, STATE_BYTES},
+    pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
+    price_history::{HistoryError, MAX_OBSERVATIONS},
     protocol::{deploy_and_fund, issue_asset, reserve_cell, token_cell, value, Wallet},
 };
 use anyhow::{ensure, Context, Result};
-use cellscript::{fixed_cell_builder::fixed_cell_contracts, EntryWitnessArg as Arg};
+use cellscript::{
+    fixed_cell_builder::{fixed_cell_contracts, FixedCellContract},
+    EntryWitnessArg as Arg,
+};
 use cellscript_ckb_adapter::CkbSdkAcceptance;
-use ckb_types::{core::TransactionView, packed, prelude::*};
+use ckb_types::{core::TransactionView, packed, prelude::*, H256};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
 
@@ -71,6 +77,7 @@ struct Pool {
     key: PoolKey,
     identity: packed::Script,
     state: packed::OutPoint,
+    creation_block: BlockRef,
     assets: [packed::OutPoint; 2],
 }
 
@@ -96,16 +103,15 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         !first_donation.input_pts_iter().any(|point| second_donation.input_pts_iter().any(|other| point == other)),
         "donations unexpectedly share an input"
     );
-    let (first_signed, first_admission) = submit(node, programs, &first_donation)?;
-    let (second_signed, second_admission) = submit(node, programs, &second_donation)?;
-    let first_outputs = node.complete_submitted(&first_signed, "concentrated-first-idle-donation", first_admission)?;
-    let second_outputs = node.complete_submitted(&second_signed, "concentrated-second-idle-donation", second_admission)?;
+    let state_contract = fixed_cell_contracts(&programs.pool.metadata)?.remove("PoolState").context("missing PoolState layout")?;
+    let donations = [submit(node, programs, &first_donation)?, submit(node, programs, &second_donation)?];
+    let ([first_outputs, second_outputs], histories) =
+        observe_donations(node, programs, [&first_pool, &second_pool], &state_contract, donations)?;
 
     let filters = [&first_pool, &second_pool].map(|pool| Filter::TypeHash(script_hash(&pool.identity)));
     let mut index = CellIndex::new(node.network_domain, filters.to_vec(), 64).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     let tip = sync_node_tip(&mut index, &node.rpc, 4096).map_err(|error| anyhow::anyhow!("{error:?}"))?;
     ensure!(index.cells().count() == 2, "index should track two live states");
-    let state_contract = fixed_cell_contracts(&programs.pool.metadata)?.remove("PoolState").context("missing PoolState layout")?;
     let mut pools = Vec::new();
     for (pool, outputs, reserves) in [(first_pool, first_outputs, [50, 20]), (second_pool, second_outputs, [51, 20])] {
         let indexed = index.get(&outputs[0]).context("pool successor missing from block index")?;
@@ -152,7 +158,124 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "tick_observation":observation}));
     }
     Ok(json!({"pools":pools,"shared_pool_elf_bytes":programs.pool.code().len(),"index_tip_hash":prefixed(&tip.hash),
-        "donation_inputs_disjoint":true,"both_donations_submitted_before_mining":true}))
+        "donation_inputs_disjoint":true,"both_donations_submitted_before_mining":true,
+        "price_history":histories}))
+}
+
+fn observe_donations(
+    node: &mut Backend,
+    programs: &Programs,
+    pools: [&Pool; 2],
+    layout: &FixedCellContract,
+    donations: [(TransactionView, Value); 2],
+) -> Result<([Vec<packed::OutPoint>; 2], Value)> {
+    let sources = pools.map(|pool| PoolSource {
+        network: node.network_domain,
+        pool_type: pool.identity.clone(),
+        state_lock: programs.state_lock.script(&script_hash(&pool.identity)),
+        creation: pool.state.clone(),
+        creation_block: pool.creation_block,
+    });
+    let observe = |node: &Backend, tip| -> Result<[ConcentratedHistory; 2]> {
+        let histories = sources
+            .each_ref()
+            .into_iter()
+            .zip(pools)
+            .map(|(source, pool)| read_concentrated_history(source, &pool.key, layout, tip, MAX_OBSERVATIONS, &node.rpc))
+            .collect::<Result<Vec<_>, _>>()?;
+        histories.try_into().map_err(|_| anyhow::anyhow!("expected two pool histories"))
+    };
+    let rollback_to = current_tip(node)?;
+    let live_before = node.live.clone();
+    let [(first_signed, first_admission), (second_signed, second_admission)] = donations;
+    let first_outputs = node.complete_submitted(&first_signed, "concentrated-first-idle-donation", first_admission)?;
+    let second_outputs = node.complete_submitted(&second_signed, "concentrated-second-idle-donation", second_admission)?;
+    let initial_tip = current_tip(node)?;
+    let initial = observe(node, initial_tip)?;
+    node.node.rpc("truncate", vec![json!(prefixed(&rollback_to.hash))])?;
+    let rewound_tip = current_tip(node)?;
+    ensure!(rewound_tip == rollback_to, "node restored a different tip");
+    ensure!(node.rpc.get_block_median_time(H256::from(initial_tip.hash))?.is_none(), "replaced tip still has a canonical node median");
+    let rewound = observe(node, rewound_tip)?;
+    node.live = live_before;
+    node.node.rpc("generate_block", vec![])?;
+    node.node.wait_tx_pool_tip("concentrated donation reinclusion")?;
+    let acceptance = CkbSdkAcceptance::new(&node.rpc);
+    acceptance.send_transaction(&first_signed)?;
+    acceptance.send_transaction(&second_signed)?;
+    let again = json!({"test_driver_action":"rebroadcast identical signed bytes after a test-chain reorganization"});
+    let first_replacement = node.complete_submitted(&first_signed, "concentrated-first-donation-reincluded", again.clone())?;
+    let second_replacement = node.complete_submitted(&second_signed, "concentrated-second-donation-reincluded", again)?;
+    ensure!(first_outputs == first_replacement && second_outputs == second_replacement, "signed successor identities changed");
+    let replacement_tip = current_tip(node)?;
+    let replacement = observe(node, replacement_tip)?;
+    let mut evidence = Vec::new();
+    for index in 0..2 {
+        let before = initial[index].samples();
+        let rollback = rewound[index].samples();
+        let after = replacement[index].samples();
+        ensure!(before.len() == 2 && rollback.len() == 1 && after.len() == 2, "unexpected pool revision counts");
+        ensure!(
+            before[0] == rollback[0]
+                && after[0] == rollback[0]
+                && before[1].point == after[1].point
+                && before[1].block != after[1].block,
+            "rollback or reinclusion changed the sampled pool lineage"
+        );
+        let expected = [&first_replacement[0], &second_replacement[0]][index];
+        ensure!(after[1].point == *expected, "last sample is not the re-included successor");
+        for sample in before.iter().chain(after) {
+            ensure!(
+                sample.observation.tick == 0
+                    && sample.observation.active_liquidity == 0
+                    && sample.observation.price_q32 == 1 << 32
+                    && sample.tick_root == [0; 32],
+                "admitted idle state was decoded as priced liquidity"
+            );
+        }
+        let initial_window = idle_window(&initial[index])?;
+        let replacement_window = idle_window(&replacement[index])?;
+        for (history, tip, window) in
+            [(&initial[index], initial_tip, initial_window), (&replacement[index], replacement_tip, replacement_window)]
+        {
+            ensure!(
+                matches!(history.quote(tip, window), Err(PoolHistoryError::History(HistoryError::NoLiquidity { .. }))),
+                "zero-liquidity window returned a price"
+            );
+        }
+        ensure!(
+            initial[index].quote(replacement_tip, initial_window) == Err(PoolHistoryError::SnapshotChanged),
+            "pre-rollback history was accepted for the replacement branch"
+        );
+        evidence.push(json!({"original": sample_json(&before[1]), "rollback":sample_json(&rollback[0]),
+            "replacement":sample_json(&after[1]), "first_window_ms":[initial_window.start_millis, initial_window.end_millis],
+            "replacement_window_ms":[replacement_window.start_millis,replacement_window.end_millis],
+            "quote_error":"NoLiquidity","original_history_reused_on_replacement":false}));
+    }
+    Ok((
+        [first_replacement, second_replacement],
+        json!({"pools":evidence,
+        "rollback_height":rewound_tip.height, "original_tip":prefixed(&initial_tip.hash), "replacement_tip":prefixed(&replacement_tip.hash)}),
+    ))
+}
+
+fn current_tip(node: &Backend) -> Result<BlockRef> {
+    let tip = node.rpc.get_tip_header()?;
+    Ok(BlockRef { hash: tip.hash.into(), height: tip.inner.number.value() })
+}
+
+fn idle_window(history: &ConcentratedHistory) -> Result<HistoryWindow> {
+    let start_millis = history.samples().front().context("missing concentrated creation")?.observation.time;
+    let end_millis = history.covered_millis();
+    ensure!(start_millis < end_millis, "node median created an empty price window");
+    Ok(HistoryWindow { start_millis, end_millis, now_millis: end_millis, max_tip_lag_millis: 0, max_sample_gap_millis: None })
+}
+
+fn sample_json(sample: &ConcentratedSample) -> Value {
+    json!({"point":prefixed(sample.point.as_slice()),"block_hash":prefixed(&sample.block.hash),"height":sample.block.height,
+        "revision":sample.observation.sequence,"median_millis":sample.observation.time,
+        "price_b_per_a_q32":sample.observation.price_q32,"sqrt_price_q32":sample.sqrt_price_q32,
+        "active_liquidity":sample.observation.active_liquidity,"signed_tick":sample.observation.tick,"tick_root":prefixed(&sample.tick_root)})
 }
 
 fn inspect_idle_ticks(ticks: &TickIndex, pivot: u64, state: Snapshot, fee_bps: u64) -> Result<Value> {
@@ -224,6 +347,7 @@ fn genesis(
         key,
         identity,
         state: points[state_index].clone(),
+        creation_block: current_tip(node)?,
         assets: [points[state_index + 3].clone(), points[state_index + 4].clone()],
     })
 }

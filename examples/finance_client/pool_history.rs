@@ -133,12 +133,8 @@ impl PoolHistory {
         source: &PoolSource,
         tip: BlockRef,
         capacity: usize,
-        mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+        fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
     ) -> Result<Self, E> {
-        let span = tip.height.checked_sub(source.creation_block.height).ok_or(PoolHistoryError::BlockRange)?;
-        if span >= MAX_REPLAY_BLOCKS as u64 {
-            return Err(PoolHistoryError::BlockRange.into());
-        }
         let pool_type_hash = source.pool_type.calc_script_hash().unpack();
         let mut history = Self {
             market: Market { network: source.network, pool_type_hash, assets: [[0; 32]; 2] },
@@ -147,91 +143,52 @@ impl PoolHistory {
             prices: PriceHistory::new(pool_type_hash, capacity).map_err(PoolHistoryError::from)?,
             samples: VecDeque::with_capacity(capacity),
         };
-        let mut previous = None;
-        for height in source.creation_block.height..=tip.height {
-            let timed = fetch(height)?;
-            let block = &timed.block;
-            let current = reference(block);
-            if current.height != height
-                || previous.map_or(current != source.creation_block, |parent: BlockRef| block.parent_hash().as_slice() != parent.hash)
-                || (height == tip.height && current != tip)
-            {
-                return Err(PoolHistoryError::BlockRange.into());
-            }
-            if block.header().data().calc_header_hash() != block.hash() || block.calc_transactions_root() != block.transactions_root()
-            {
-                return Err(PoolHistoryError::BlockCommitment.into());
-            }
-            if timed.median_millis < history.covered_millis {
-                return Err(PoolHistoryError::ClockOrder.into());
-            }
-            history.read_block(source, &timed, capacity)?;
-            if history.samples.is_empty() {
-                return Err(PoolHistoryError::MissingCreation.into());
-            }
-            history.covered_millis = timed.median_millis;
-            previous = Some(current);
-        }
+        history.covered_millis = replay_states(source, tip, fetch, |state| history.record(source, state, capacity))?;
         Ok(history)
     }
 
-    fn read_block(&mut self, source: &PoolSource, timed: &TimedBlock, capacity: usize) -> Result<(), PoolHistoryError> {
-        let block = reference(&timed.block);
-        for tx in timed.block.transactions() {
-            let last = self.samples.back();
-            let spends_current = last.is_some_and(|sample| tx.input_pts_iter().any(|point| point == sample.state));
-            let mut matching =
-                tx.outputs().into_iter().enumerate().filter(|(_, output)| output.type_().to_opt().as_ref() == Some(&source.pool_type));
-            let Some((index, output)) = matching.next() else {
-                if spends_current {
-                    return Err(PoolHistoryError::Lineage);
-                }
-                continue;
-            };
-            if matching.next().is_some() || last.is_some() != spends_current {
-                return Err(PoolHistoryError::Lineage);
-            }
-            let point = packed::OutPoint::new(tx.hash(), u32::try_from(index).map_err(|_| PoolHistoryError::InvalidState)?);
-            if last.is_none() && point != source.creation {
-                return Err(PoolHistoryError::MissingCreation);
-            }
-            let data = tx.outputs_data().get(index).ok_or(PoolHistoryError::InvalidState)?.raw_data();
-            if output.lock() != source.state_lock
-                || data.len() != STATE_BYTES
-                || data[..32] != self.market.pool_type_hash
-                || data[160..192] != source.network
-                || ckb_blake2b256(&data[..CONFIGURATION_END]).as_slice() != source.state_lock.args().raw_data().as_ref()
-            {
-                return Err(PoolHistoryError::InvalidState);
-            }
-            self.market.assets = [
-                data[32..64].try_into().expect("checked asset A hash width"),
-                data[64..96].try_into().expect("checked asset B hash width"),
-            ];
-            let revision = u64::from_le_bytes(data[256..264].try_into().expect("checked state length"));
-            if last.map_or(Some(0), |sample| sample.revision.checked_add(1)) != Some(revision) {
-                return Err(PoolHistoryError::Lineage);
-            }
-            let a = reserve(&data[208..224])?;
-            let b = reserve(&data[224..240])?;
-            let price = u64::try_from((u128::from(b) << 32) / u128::from(a)).map_err(|_| PoolHistoryError::PriceOutOfRange)?;
-            if price == 0 {
-                return Err(PoolHistoryError::PriceOutOfRange);
-            }
-            let depth = (u128::from(a) * u128::from(b)).isqrt() as u64;
-            self.prices.append(Observation {
-                sequence: revision,
-                time: timed.median_millis,
-                source: block.hash,
-                price_q32: price,
-                tick: 0,
-                active_liquidity: depth,
-            })?;
-            if self.samples.len() == capacity {
-                self.samples.pop_front();
-            }
-            self.samples.push_back(PoolSample { state: point, block, revision, median_millis: timed.median_millis, reserves: [a, b] });
+    fn record(&mut self, source: &PoolSource, state: StateTransition<'_>, capacity: usize) -> Result<(), PoolHistoryError> {
+        let data = state.data;
+        if data.len() != STATE_BYTES
+            || data[..32] != self.market.pool_type_hash
+            || data[160..192] != source.network
+            || ckb_blake2b256(&data[..CONFIGURATION_END]).as_slice() != source.state_lock.args().raw_data().as_ref()
+        {
+            return Err(PoolHistoryError::InvalidState);
         }
+        self.market.assets = [
+            data[32..64].try_into().expect("checked asset A hash width"),
+            data[64..96].try_into().expect("checked asset B hash width"),
+        ];
+        let revision = u64::from_le_bytes(data[256..264].try_into().expect("checked state length"));
+        if revision != state.revision {
+            return Err(PoolHistoryError::Lineage);
+        }
+        let a = reserve(&data[208..224])?;
+        let b = reserve(&data[224..240])?;
+        let price = u64::try_from((u128::from(b) << 32) / u128::from(a)).map_err(|_| PoolHistoryError::PriceOutOfRange)?;
+        if price == 0 {
+            return Err(PoolHistoryError::PriceOutOfRange);
+        }
+        let depth = (u128::from(a) * u128::from(b)).isqrt() as u64;
+        self.prices.append(Observation {
+            sequence: revision,
+            time: state.median_millis,
+            source: state.block.hash,
+            price_q32: price,
+            tick: 0,
+            active_liquidity: depth,
+        })?;
+        if self.samples.len() == capacity {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(PoolSample {
+            state: state.point,
+            block: state.block,
+            revision,
+            median_millis: state.median_millis,
+            reserves: [a, b],
+        });
         Ok(())
     }
 
@@ -301,11 +258,20 @@ pub fn read_node_history(
     capacity: usize,
     client: &CkbRpcClient,
 ) -> Result<PoolHistory, NodeHistoryError> {
+    read_at_node(source, tip, client, |fetch| PoolHistory::replay(source, tip, capacity, fetch))
+}
+
+pub(super) fn read_at_node<T>(
+    source: &PoolSource,
+    tip: BlockRef,
+    client: &CkbRpcClient,
+    replay: impl FnOnce(&mut dyn FnMut(u64) -> Result<TimedBlock, NodeHistoryError>) -> Result<T, NodeHistoryError>,
+) -> Result<T, NodeHistoryError> {
     let genesis = client.get_block_hash(0u64.into())?;
     if genesis != Some(H256::from(source.network)) {
         return Err(NodeHistoryError::WrongNetwork);
     }
-    let history = PoolHistory::replay(source, tip, capacity, |height| {
+    let history = replay(&mut |height| {
         let block: BlockView = client.get_block_by_number(height.into())?.ok_or(NodeHistoryError::MissingBlock(height))?.into();
         let median_millis = client
             .get_block_median_time(H256::from(reference(&block).hash))?
@@ -317,6 +283,86 @@ pub fn read_node_history(
         return Err(PoolHistoryError::SnapshotChanged.into());
     }
     Ok(history)
+}
+
+pub(super) struct StateTransition<'a> {
+    pub point: packed::OutPoint,
+    pub output: packed::CellOutput,
+    pub data: &'a [u8],
+    pub block: BlockRef,
+    pub revision: u64,
+    pub median_millis: u64,
+}
+
+pub(super) fn replay_states<E: From<PoolHistoryError>>(
+    source: &PoolSource,
+    tip: BlockRef,
+    mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    mut record: impl FnMut(StateTransition<'_>) -> Result<(), PoolHistoryError>,
+) -> Result<u64, E> {
+    let span = tip.height.checked_sub(source.creation_block.height).ok_or(PoolHistoryError::BlockRange)?;
+    if span >= MAX_REPLAY_BLOCKS as u64 {
+        return Err(PoolHistoryError::BlockRange.into());
+    }
+    let mut previous = None;
+    let mut covered_millis = 0;
+    let mut predecessor: Option<(packed::OutPoint, u64)> = None;
+    for height in source.creation_block.height..=tip.height {
+        let timed = fetch(height)?;
+        let block = &timed.block;
+        let current = reference(block);
+        if current.height != height
+            || previous.map_or(current != source.creation_block, |parent: BlockRef| block.parent_hash().as_slice() != parent.hash)
+            || (height == tip.height && current != tip)
+        {
+            return Err(PoolHistoryError::BlockRange.into());
+        }
+        if block.header().data().calc_header_hash() != block.hash() || block.calc_transactions_root() != block.transactions_root() {
+            return Err(PoolHistoryError::BlockCommitment.into());
+        }
+        if timed.median_millis < covered_millis {
+            return Err(PoolHistoryError::ClockOrder.into());
+        }
+        for tx in block.transactions() {
+            let spends_current = predecessor.as_ref().is_some_and(|(point, _)| tx.input_pts_iter().any(|input| input == *point));
+            let mut matching =
+                tx.outputs().into_iter().enumerate().filter(|(_, output)| output.type_().to_opt().as_ref() == Some(&source.pool_type));
+            let Some((index, output)) = matching.next() else {
+                if spends_current {
+                    return Err(PoolHistoryError::Lineage.into());
+                }
+                continue;
+            };
+            if matching.next().is_some() || predecessor.is_some() != spends_current {
+                return Err(PoolHistoryError::Lineage.into());
+            }
+            let point = packed::OutPoint::new(tx.hash(), u32::try_from(index).map_err(|_| PoolHistoryError::InvalidState)?);
+            if predecessor.is_none() && point != source.creation {
+                return Err(PoolHistoryError::MissingCreation.into());
+            }
+            if output.lock() != source.state_lock {
+                return Err(PoolHistoryError::InvalidState.into());
+            }
+            let revision =
+                predecessor.as_ref().map_or(Some(0), |(_, revision)| revision.checked_add(1)).ok_or(PoolHistoryError::Lineage)?;
+            let data = tx.outputs_data().get(index).ok_or(PoolHistoryError::InvalidState)?.raw_data();
+            record(StateTransition {
+                point: point.clone(),
+                output,
+                data: &data,
+                block: current,
+                revision,
+                median_millis: timed.median_millis,
+            })?;
+            predecessor = Some((point, revision));
+        }
+        if predecessor.is_none() {
+            return Err(PoolHistoryError::MissingCreation.into());
+        }
+        covered_millis = timed.median_millis;
+        previous = Some(current);
+    }
+    Ok(covered_millis)
 }
 
 fn reference(block: &BlockView) -> BlockRef {
