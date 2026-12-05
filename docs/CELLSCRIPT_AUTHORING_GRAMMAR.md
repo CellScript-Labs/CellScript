@@ -413,8 +413,12 @@ that bound is a source diagnostic.
 
 An explicit unsigned narrowing cast checks the full source value against
 the target range. This includes `u128` to `u8`, `u16`, `u32`, `u64`, and
-`usize` (64 bits in the CKB profile). An out-of-range value exits with
-runtime error 20 (`numeric-or-discriminant-invalid`).
+`usize` (64 bits in the CKB profile). An explicit cast between `i32` and
+one of those unsigned types or `u128` also checks that the value fits the
+destination. For example, `offset as u64` requires a nonnegative `i32`
+offset, and `index as i32` requires an unsigned index at most
+`2147483647`. An out-of-range value exits with runtime error 20
+(`numeric-or-discriminant-invalid`).
 
 Decimal integers and `0x` hexadecimal integers admit single underscores only
 between digits and must fit unsigned 128-bit source values. Malformed suffixes,

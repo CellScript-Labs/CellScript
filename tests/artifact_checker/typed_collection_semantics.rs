@@ -74,6 +74,30 @@ fn typed_semantics_binds_wide_narrowing_to_the_destination_range() {
 }
 
 #[test]
+fn typed_semantics_binds_i32_casts_to_the_signed_boundary() {
+    let valid = Fixture::from_source(
+        "module checker::signed_cast;\n\
+         action main(witness input: u128) -> u64 { return (input as i32) as u64; }",
+    );
+    valid.check().unwrap();
+    for (operator, replacement) in [("le", "lt"), ("ge", "gt")] {
+        let mut changed = valid.clone();
+        let comparison = changed
+            .record
+            .typed_semantics
+            .entries
+            .iter_mut()
+            .flat_map(|entry| &mut entry.blocks)
+            .flat_map(|block| &mut block.operations)
+            .find(|operation| matches!(&operation.detail, TypedSemanticOperationDetail::BinaryOperator { operator: op } if op == operator))
+            .expect("both conversions must have an inclusive range check");
+        comparison.detail = TypedSemanticOperationDetail::BinaryOperator { operator: replacement.to_string() };
+        changed.rebind_layered_identities();
+        assert_code(&changed, CheckerRejectionCode::V2419TypedSemanticsInvalid);
+    }
+}
+
+#[test]
 fn typed_semantics_rejects_cross_domain_epoch_since_comparison() {
     let valid = Fixture::from_source(
         r#"

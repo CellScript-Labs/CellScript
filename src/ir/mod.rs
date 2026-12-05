@@ -2342,30 +2342,36 @@ fn fixed_byte_width_for_script_args_operand(operand: &IrOperand, ty: &IrType) ->
     }
 }
 
-fn checked_cast_maximum(source: &IrType, target: &IrType) -> Option<IrConst> {
+#[derive(Debug, PartialEq, Eq)]
+enum CheckedCastRange {
+    AtMost(IrConst),
+    Nonnegative,
+}
+
+fn checked_cast_range(source: &IrType, target: &IrType) -> Option<CheckedCastRange> {
+    if *source == IrType::I32 {
+        return unsigned_ir_bits(target).filter(|width| *width >= 32).map(|_| CheckedCastRange::Nonnegative);
+    }
     let source_bits = unsigned_ir_bits(source)?;
-    let target_bits = unsigned_ir_bits(target)?;
+    let target_bits = if *target == IrType::I32 { 31 } else { unsigned_ir_bits(target)? };
     if target_bits >= source_bits {
         return None;
     }
     let maximum = (1u128 << target_bits) - 1;
-    match source {
+    let maximum = match source {
         IrType::U8 => u8::try_from(maximum).ok().map(IrConst::U8),
         IrType::U16 => u16::try_from(maximum).ok().map(IrConst::U16),
         IrType::U32 => u32::try_from(maximum).ok().map(IrConst::U32),
         IrType::U64 | IrType::Named(_) => u64::try_from(maximum).ok().map(IrConst::U64),
         IrType::U128 => Some(IrConst::U128(maximum)),
         _ => None,
-    }
+    }?;
+    Some(CheckedCastRange::AtMost(maximum))
 }
 
-pub(crate) fn wide_narrowing_maximum(source: &IrOperand, target: &IrType) -> Option<IrConst> {
-    match source {
-        IrOperand::Var(IrVar { ty: IrType::U128, .. }) | IrOperand::Const(IrConst::U128(_)) => {
-            checked_cast_maximum(&IrType::U128, target)
-        }
-        _ => None,
-    }
+pub(crate) fn is_wide_narrowing(source: &IrOperand, target: &IrType) -> bool {
+    matches!(source, IrOperand::Var(IrVar { ty: IrType::U128, .. }) | IrOperand::Const(IrConst::U128(_)))
+        && checked_cast_range(&IrType::U128, target).is_some()
 }
 
 pub(crate) fn unsigned_ir_bits(ty: &IrType) -> Option<u32> {

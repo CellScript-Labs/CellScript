@@ -1797,7 +1797,7 @@ impl CodeGenerator {
             return true;
         }
         if let IrOperand::Var(var) = src
-            && crate::ir::unsigned_ir_bits(&var.ty).is_some_and(|width| width <= 64)
+            && (var.ty == IrType::I32 || crate::ir::unsigned_ir_bits(&var.ty).is_some_and(|width| width <= 64))
         {
             self.emit("# cellscript abi: zero-extend unsigned scalar into u128 storage");
             self.emit_operand_to_register("t0", src);

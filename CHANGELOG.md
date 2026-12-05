@@ -6,6 +6,10 @@ Checked unsigned casts can narrow `u128` into `u8`, `u16`, `u32`, `u64`
 and `usize`. They compare the full input and preserve the existing
 numeric range error.
 
+Explicit casts between `i32` and unsigned integers check the destination
+range. The simulator evaluates signed scalar expressions and local signed
+literal constants used by tick-index calculations.
+
 Negative decimal literals use the expected `i32` type in typed declarations,
 arguments, returns and explicit casts. The compiler accepts `-2147483648`
 and rejects magnitudes beyond the signed range.

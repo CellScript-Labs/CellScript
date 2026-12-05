@@ -112,13 +112,13 @@ fn wide_narrowing_requires_the_exact_range_and_success_edge() {
     let blocks = &mut action(&mut changed).body.blocks;
     let Some(IrInstruction::Binary { right, .. }) = blocks[0].instructions.last_mut() else { panic!("missing cast guard") };
     *right = IrOperand::Const(IrConst::U128(1u128 << 64));
-    rejects(&changed, "narrows a u128 without its checked range branch");
+    rejects(&changed, "performs a numeric cast without its checked range branch");
 
     let mut changed = original;
     let blocks = &mut action(&mut changed).body.blocks;
     let IrTerminator::Branch { then_block, .. } = blocks[0].terminator else { panic!("missing cast branch") };
     blocks[0].terminator = IrTerminator::Jump(then_block);
-    rejects(&changed, "narrows a u128 without its checked range branch");
+    rejects(&changed, "performs a numeric cast without its checked range branch");
 }
 
 #[test]

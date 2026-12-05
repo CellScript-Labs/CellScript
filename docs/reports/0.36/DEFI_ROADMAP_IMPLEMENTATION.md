@@ -308,7 +308,7 @@ bytes. The run's
 | Area | Observed in protocol packages | Proposed change |
 | --- | --- | --- |
 | Signed decimal literals | Both `private const MIN_TICK: i32 = -4096;` and `let minimum: i32 = -4096;` failed with a type mismatch because the unary expression inferred `u64`. | Fixed contextual `i32` literals and named constant lowering. Lowering uses the existing signed arithmetic representation. The `i32::MIN` case subtracts one from `-2147483647` in typed IR. |
-| Numeric conversions | The original compiler rejected a checked `u128 as u64` even when the input was known to fit. The `usize` round trip also exposed a missing scalar-to-`u128` widening path in code generation. | Implemented guarded `u128` narrowing into the five unsigned target types and scalar `usize` widening. Variable conversions between signed and unsigned types still need a checked contract. |
+| Numeric conversions | The original compiler rejected a checked `u128 as u64` even when the input was known to fit. The `usize` round trip exposed a missing scalar-to-`u128` widening path and a lost type on `u64 as usize` at a private call. The simulator could not evaluate the signed tick offset. | Implemented guarded unsigned narrowing and explicit conversions between `i32` and all six unsigned types. Same-width `u64` and `usize` conversions retain the target type. The simulator evaluates signed scalar offsets before applying the destination range check. |
 | Aggregate return ABI | Direct payload enum returns of 17, 33 and 66 bytes exceed the 16-byte limit. Wrapping the wide enum in a record still produced `E2102` in the linked quote probe. Ordinary records with an explicit acceptance flag pass production compilation. | Bind payload-bearing sum results using the fixed-result producer and consumer contracts. Cover cross-package layout identity, return-slot byte checking and independent rejection. |
 | Grammar | The numeric factor table using integer `match` patterns was rejected. Exponentiation by squaring is shorter and covers the same admitted tick domain. Boundary checks use `require` in the action and ordinary result values in the library. | The current quote library has no dependency on new grammar. Revisit literal patterns only if a later numeric dispatch site provides a concrete use case. |
 | Formatter file selection | A `cellc fmt` invocation naming a single standalone finance fixture rewrote 25 additional tracked fixtures in its parent directory. A two-file reproduction confirmed that `fmt a.cell` also rewrote `b.cell`. | Fixed explicit `.cell` selection for both check and write modes. Directories and `Cell.toml` still select the package's own sources. Regression coverage includes standalone and package-backed files, an invalid unselected sibling, and both package selectors. |
@@ -333,8 +333,7 @@ locals, a fixed array, a private call, a return and a cast. It also checked
 the boundary between tick values `-4097` and `-4096`. Source tests reject
 `-2147483649` in declarations, returns, arguments and casts. The source
 optimizer retains the unary literal until lowering can read its expected
-type. The simulator still needs named constant lookup and signed scalar
-evaluation for this fixture.
+type.
 
 The direct CLI builds for a named bound, an annotated local bound and
 the earlier spelling `-(4096 as i32)` emitted the same 1,440-byte ELF.
@@ -360,6 +359,22 @@ the checked cast. The independent artifact checker rejected a recorded
 bound one unit above the destination maximum after the fixture's
 identities were recomputed. The compiler, allocated runtime, artifact
 checker and finance test targets passed 1,617 Rust tests in total.
+
+The signed conversion regression runs 200 cases in the simulator and the
+same 200 cases in independently checked CKB-VM artifacts. It covers both directions
+between `i32` and `u8`, `u16`, `u32`, `u64`, `usize` and `u128` with
+optimizations enabled and disabled. Inputs include the signed endpoints,
+negative offsets, the two smallest unsigned upper bounds, and values with
+nonzero upper limbs. The tick example computes a signed index from the
+named lower bound and converts a separate wide subtraction only after
+the subtraction has finished. The typed checker requires the inclusive
+comparison and its existing error-20 failure edge.
+
+A fresh submodule checkout was also attempted. The configured
+`dob-evo` remote refused to serve the pinned object
+`d4fbb963e64d5810bf132a2bed6cb56cbf8217bf`. The benchmark, website and
+editor pins checked out successfully. Reproducing the optional DOB profile
+from a clean clone requires making its pinned object available.
 
 The backend preflight also found a stale business corpus digest from
 earlier SDK changes. The native inventory tool recalculated it over the

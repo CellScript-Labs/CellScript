@@ -226,12 +226,10 @@ impl TypeChecker<'_> {
         }
 
         if self.is_numeric_type(source) && self.is_numeric_type(target) {
-            let source_signed = matches!(source, Type::I32) || matches!(source, Type::Named(name) if name == "isize");
-            let target_signed = matches!(target, Type::I32) || matches!(target, Type::Named(name) if name == "isize");
-            if source_signed || target_signed {
+            if [source, target].iter().any(|ty| matches!(ty, Type::Named(name) if name == "isize")) {
                 return Err(CompileError::new(
                     format!(
-                        "unsupported signed numeric cast from {} to {}; 0.22 casts must preserve signedness or use a checked conversion",
+                        "unsupported numeric cast from {} to {}; variable-width signed casts are not supported",
                         type_repr(source),
                         type_repr(target)
                     ),

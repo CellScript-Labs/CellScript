@@ -457,7 +457,7 @@ fn compact_scalar_body<'a>(
                 return None;
             }
             if let IrInstruction::Move { dest, src } = instruction
-                && (!scalar(&dest.ty) || checked_cast_maximum(&src.ty(), &dest.ty).is_some())
+                && (!scalar(&dest.ty) || checked_cast_range(&src.ty(), &dest.ty).is_some())
             {
                 return None;
             }
@@ -590,7 +590,7 @@ impl InlineControlFlow {
                         call_aliases.remove(&dest.id);
                     }
                     if let IrInstruction::Move { src: IrOperand::Var(source), .. } = instruction
-                        && checked_cast_maximum(&source.ty, &dest.ty).is_some()
+                        && checked_cast_range(&source.ty, &dest.ty).is_some()
                         && parameters.iter().any(|param| param.binding.id == source.id && !param.is_mut)
                     {
                         cast_sources.insert(source.id);

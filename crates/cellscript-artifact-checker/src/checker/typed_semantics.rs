@@ -1979,6 +1979,7 @@ pub(super) fn validate_typed_operation(
                 || (operand_type(0) == Some("Vec")
                     && destination_type(0).is_some_and(|destination| collection_element_type(destination).is_some()))
                 || checked_unsigned_narrowing_move(entry, block, operation, locals)
+                || checked_i32_conversion_move(entry, block, operation, locals)
                 || zero_sized_aggregate_sentinel;
             if !shape(1, 1) || !none_detail || !move_types_match || operation.call.is_some() {
                 return typed_error(format!(
@@ -2622,6 +2623,68 @@ pub(super) fn checked_unsigned_narrowing_move(
                     == Some(maximum)
         })
     })
+}
+
+fn checked_i32_conversion_move(
+    entry: &TypedSemanticEntry,
+    block: &TypedSemanticBlock,
+    operation: &TypedSemanticOperation,
+    locals: &BTreeMap<u32, &TypedSemanticLocal>,
+) -> bool {
+    let [source] = operation.operands.as_slice() else { return false };
+    let [destination] = operation.destinations.as_slice() else { return false };
+    let Some(destination) = locals.get(destination) else { return false };
+    let comparison_operator = if destination.ty == "i32" {
+        match unsigned_integer_width(&source.ty) {
+            Some(8 | 16) => return true,
+            Some(_) => "le",
+            None => return false,
+        }
+    } else if source.ty == "i32" && unsigned_integer_width(&destination.ty).is_some_and(|width| width >= 32) {
+        "ge"
+    } else {
+        return false;
+    };
+    let Some(source_id) = source.local else { return false };
+    if block.operations.first() != Some(operation) {
+        return false;
+    }
+
+    let mut incoming = entry.blocks.iter().filter(|candidate| candidate.successors.contains(&block.id));
+    let Some(guard) = incoming.next() else { return false };
+    let [success, failure] = guard.successors.as_slice() else { return false };
+    if incoming.next().is_some() || *success != block.id || *failure == block.id || guard.terminator != "branch" {
+        return false;
+    }
+    if !entry.blocks.iter().any(|candidate| {
+        candidate.id == *failure
+            && candidate.terminator == "verifier-failure"
+            && candidate
+                .runtime_error
+                .as_ref()
+                .is_some_and(|error| error.code == 20 && error.name == "numeric-or-discriminant-invalid")
+    }) {
+        return false;
+    }
+    let [prefix @ .., comparison, branch] = guard.operations.as_slice() else { return false };
+    let [result] = comparison.destinations.as_slice() else { return false };
+    let [left, right] = comparison.operands.as_slice() else { return false };
+    if !matches!(&comparison.detail, TypedSemanticOperationDetail::BinaryOperator { operator } if operator == comparison_operator)
+        || left.local != Some(source_id)
+        || branch.opcode != "branch-condition"
+        || branch.operands.first().and_then(|operand| operand.local) != Some(*result)
+    {
+        return false;
+    }
+    if destination.ty == "i32" {
+        return right.constant.as_ref().and_then(typed_constant_unsigned_value) == Some(i32::MAX as u128);
+    }
+    let Some(zero) = prefix.last() else { return false };
+    let [zero_id] = zero.destinations.as_slice() else { return false };
+    zero.opcode == "load-const"
+        && matches!(&zero.detail, TypedSemanticOperationDetail::Constant { value: TypedSemanticConstant::U32(value) } if value == "0")
+        && locals.get(zero_id).is_some_and(|local| local.ty == "i32")
+        && right.local == Some(*zero_id)
 }
 
 pub(super) fn unsigned_integer_width(ty: &str) -> Option<u32> {

@@ -1,6 +1,6 @@
 use super::{
-    checked_cast_maximum, unsigned_ir_bits, BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrTerminator, IrType,
-    IrVar, LoweredExpr,
+    checked_cast_range, unsigned_ir_bits, BlockId, CheckedCastRange, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand,
+    IrTerminator, IrType, IrVar, LoweredExpr,
 };
 use crate::ast::{checked_negative_i32, BinaryOp, CastExpr, Expr, UnaryOp};
 use crate::runtime_errors::CellScriptRuntimeError;
@@ -113,6 +113,10 @@ impl IrGenerator<'_> {
         let value = IrOperand::Const(value);
         if *expected_ty == IrType::I32 {
             IrOperand::Var(self.materialize_operand_with_type(name, value, IrType::I32, block))
+        } else if matches!(expected_ty, IrType::Named(name) if name == "usize") {
+            let literal = self.new_var("usize_literal", expected_ty.clone());
+            block.instructions.push(IrInstruction::Move { dest: literal.clone(), src: value });
+            IrOperand::Var(literal)
         } else {
             value
         }
@@ -201,38 +205,56 @@ impl IrGenerator<'_> {
         }
 
         let lowered = self.lower_expr(&cast.expr, current, blocks, vars);
-        let Some(active) = lowered.current else {
+        let Some(mut active) = lowered.current else {
             return lowered;
         };
-        let source_ty = self.operand_type(&lowered.operand);
-        // Widening must retain the target type in typed IR even when both
-        // values fit one register. u128 additionally changes representation
-        // from a scalar to two stored limbs. Neither conversion needs a
-        // range guard, but erasing it gives later operations the wrong type.
-        if unsigned_ir_bits(&source_ty).zip(unsigned_ir_bits(&target_ty)).is_some_and(|(source, target)| target > source) {
-            let cast_value = self.new_var("cast_value", target_ty);
-            self.block_mut(blocks, active).instructions.push(IrInstruction::Move { dest: cast_value.clone(), src: lowered.operand });
-            return LoweredExpr { operand: IrOperand::Var(cast_value), current: Some(active) };
+        let mut operand = lowered.operand;
+        if operand.ty() == IrType::I32 && unsigned_ir_bits(&target_ty).is_some_and(|width| width < 32) {
+            // Establish nonnegativity before applying the existing unsigned
+            // upper-bound check for a target smaller than i32.
+            (operand, active) = self.lower_checked_cast(operand, IrType::U64, CheckedCastRange::Nonnegative, active, blocks);
         }
-        let Some(maximum) = checked_cast_maximum(&source_ty, &target_ty) else {
-            return LoweredExpr { operand: lowered.operand, current: Some(active) };
-        };
+        let source = operand.ty();
+        if let Some(range) = checked_cast_range(&source, &target_ty) {
+            (operand, active) = self.lower_checked_cast(operand, target_ty, range, active, blocks);
+        } else if (source != target_ty
+            && unsigned_ir_bits(&source).zip(unsigned_ir_bits(&target_ty)).is_some_and(|(source, target)| target >= source))
+            || (target_ty == IrType::I32 && unsigned_ir_bits(&source).is_some_and(|width| width < 31))
+        {
+            // Widening retains the target type for subsequent operations.
+            let cast_value = self.new_var("cast_value", target_ty);
+            self.block_mut(blocks, active).instructions.push(IrInstruction::Move { dest: cast_value.clone(), src: operand });
+            operand = IrOperand::Var(cast_value);
+        }
+        LoweredExpr { operand, current: Some(active) }
+    }
 
-        let operand = match lowered.operand {
-            IrOperand::Const(_) => IrOperand::Var(self.materialize_operand_with_type(
-                "cast_source",
-                lowered.operand,
-                source_ty,
-                self.block_mut(blocks, active),
-            )),
-            value => value,
+    fn lower_checked_cast(
+        &mut self,
+        operand: IrOperand,
+        target: IrType,
+        range: CheckedCastRange,
+        active: BlockId,
+        blocks: &mut Vec<IrBlock>,
+    ) -> (IrOperand, BlockId) {
+        let source = operand.ty();
+        let operand = if matches!(operand, IrOperand::Const(_)) {
+            IrOperand::Var(self.materialize_operand_with_type("cast_source", operand, source, self.block_mut(blocks, active)))
+        } else {
+            operand
+        };
+        let (op, limit) = match range {
+            CheckedCastRange::AtMost(maximum) => (BinaryOp::Le, IrOperand::Const(maximum)),
+            CheckedCastRange::Nonnegative => {
+                (BinaryOp::Ge, self.typed_integer_operand("cast_zero", IrConst::U32(0), &IrType::I32, self.block_mut(blocks, active)))
+            }
         };
         let condition = self.new_var("cast_fits", IrType::Bool);
         self.block_mut(blocks, active).instructions.push(IrInstruction::Binary {
             dest: condition.clone(),
-            op: BinaryOp::Le,
+            op,
             left: operand.clone(),
-            right: IrOperand::Const(maximum),
+            right: limit,
         });
 
         let ok_block = self.push_block(blocks);
@@ -243,8 +265,8 @@ impl IrGenerator<'_> {
             IrTerminator::Return(Some(self.fail_closed_runtime_return_operand(CellScriptRuntimeError::NumericOrDiscriminantInvalid)));
         self.block_mut(blocks, fail_block).runtime_error = Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid);
 
-        let cast_value = self.new_var("cast_value", target_ty);
+        let cast_value = self.new_var("cast_value", target);
         self.block_mut(blocks, ok_block).instructions.push(IrInstruction::Move { dest: cast_value.clone(), src: operand });
-        LoweredExpr { operand: IrOperand::Var(cast_value), current: Some(ok_block) }
+        (IrOperand::Var(cast_value), ok_block)
     }
 }

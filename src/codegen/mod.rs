@@ -3386,7 +3386,7 @@ impl CodeGenerator {
             self.emit_materialize_u128_operand_to_var(dest, src);
             return Ok(());
         }
-        if crate::ir::wide_narrowing_maximum(src, &dest.ty).is_some() {
+        if crate::ir::is_wide_narrowing(src, &dest.ty) {
             // The checked cast branch has already compared both limbs to
             // the destination's maximum. Publish the numeric low limb.
             if self.emit_u128_operand_limbs("t0", "t1", "t6", "t4", src, "u128 narrowing") {

@@ -109,10 +109,10 @@ fn validate_body(module: &IrModule, name: &str, params: &[IrParam], body: &IrBod
             IrTerminator::Return(_) => {}
         }
     }
-    validate_wide_narrowing(name, body)
+    validate_checked_casts(name, body)
 }
 
-fn validate_wide_narrowing(callable: &str, body: &IrBody) -> Result<()> {
+fn validate_checked_casts(callable: &str, body: &IrBody) -> Result<()> {
     let moves = body
         .blocks
         .iter()
@@ -120,8 +120,13 @@ fn validate_wide_narrowing(callable: &str, body: &IrBody) -> Result<()> {
         .flat_map(|(block, value)| {
             value.instructions.iter().enumerate().filter_map(move |(index, instruction)| {
                 let IrInstruction::Move { dest, src } = instruction else { return None };
-                let bound = wide_narrowing_maximum(src, &dest.ty)?;
-                Some((block, index, src, bound))
+                let source = src.ty();
+                let range = checked_cast_range(&source, &dest.ty);
+                let signed_source = source == IrType::I32 && unsigned_ir_bits(&dest.ty).is_some();
+                if !signed_source && source != IrType::U128 && dest.ty != IrType::I32 {
+                    return None;
+                }
+                (signed_source || range.is_some()).then_some((block, index, src, range))
             })
         })
         .collect::<Vec<_>>();
@@ -135,8 +140,8 @@ fn validate_wide_narrowing(callable: &str, body: &IrBody) -> Result<()> {
             incoming[*target].push(predecessor);
         }
     }
-    for (block, index, source, bound) in moves {
-        let fail = || invalid(format!("callable '{callable}' narrows a u128 without its checked range branch"));
+    for (block, index, source, range) in moves {
+        let fail = || invalid(format!("callable '{callable}' performs a numeric cast without its checked range branch"));
         // The move must immediately follow the successful check. Entry and
         // alternate edges could otherwise reach it with a different value.
         let [predecessor] = incoming[block].as_slice() else { return Err(fail()) };
@@ -154,10 +159,23 @@ fn validate_wide_narrowing(callable: &str, body: &IrBody) -> Result<()> {
         {
             return Err(fail());
         }
-        if !matches!(predecessor.instructions.last(),
-            Some(IrInstruction::Binary { dest, op: BinaryOp::Le, left, right: IrOperand::Const(maximum) })
-                if dest.id == cond.id && left == source && *maximum == bound)
-        {
+        let [prefix @ .., IrInstruction::Binary { dest, op, left, right }] = predecessor.instructions.as_slice() else {
+            return Err(fail());
+        };
+        if dest.id != cond.id || left != source {
+            return Err(fail());
+        }
+        let matches_range = match range {
+            Some(CheckedCastRange::AtMost(maximum)) => *op == BinaryOp::Le && *right == IrOperand::Const(maximum),
+            Some(CheckedCastRange::Nonnegative) => {
+                *op == BinaryOp::Ge
+                    && matches!(prefix.last(),
+                        Some(IrInstruction::LoadConst { dest: zero, value: IrConst::U32(0) })
+                            if zero.ty == IrType::I32 && matches!(right, IrOperand::Var(var) if var.id == zero.id))
+            }
+            None => false,
+        };
+        if !matches_range {
             return Err(fail());
         }
     }
