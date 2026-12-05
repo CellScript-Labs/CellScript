@@ -119,6 +119,17 @@ The independent BigInt search checks 2,160 amount, fee and rounding vectors.
 The concentrated-liquidity fixture feeds only the LP portion into Q64 fee
 growth.
 
+[`inventory_curve.rs`](inventory_curve.rs) quotes an alternative discrete
+linear price curve. After each unit of B is sold, the price of the next unit
+rises by a fixed increment. Returning units releases their prices in reverse
+order. The supplied pricing reserve A equals the cumulative price of the
+units sold. Asset B inventory equals initial inventory less units sold.
+The quote applies the same separate fee buckets and reports unused input.
+An exact payout must match a discrete price increment, and any gap is
+reported with the next attainable amount. Independent unit-by-unit summation
+checks 12,096 quotes in both directions and amount modes. This calculator
+provides the numeric side of a pricing extension.
+
 Quotation is based on supplied state. Resolve the actual live predecessors and
 complete Script identities before construction, and bind the final signed
 transaction to the immutable user intent. The ordinary Type/Lock groups enforce
@@ -147,7 +158,7 @@ cargo test --locked -p cellscript --test finance_protocol -- --nocapture
 cargo test --locked -p cellscript --test finance_orders -- --nocapture
 cargo test --locked -p cellscript --test finance_concentrated_positions --test finance_concentrated_swaps
 cargo test --locked -p cellscript --test finance_settlement_batch --test finance_price_history --test finance_route_search
-cargo test --locked -p cellscript --test finance_native_capacity --test finance_swap_fees
+cargo test --locked -p cellscript --test finance_native_capacity --test finance_swap_fees --test finance_inventory_curve
 ```
 
 `finance_quotes` uses an independently written Node BigInt model; exact-output
