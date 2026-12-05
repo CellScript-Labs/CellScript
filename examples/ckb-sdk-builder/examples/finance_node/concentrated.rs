@@ -43,6 +43,7 @@ impl Programs {
         let reserve = compile("reserve", false)?;
         let state_lock = compile("concentrated-state-lock", false)?;
         let position = compile("concentrated-position", true)?;
+        ensure!(position.code().len() <= 92 * 1024, "concentrated position exceeds its ELF budget");
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
             ("asset_code_hash", ckb_hash::blake2b_256(asset.code())),
@@ -85,7 +86,7 @@ struct Pool {
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
-    let funding = [6, 2, 4, 2];
+    let funding = [10, 2, 4, 2];
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
         deploy_and_fund(node, &programs.all(), std::array::from_fn(|index| (keys[index], funding[index])))?;
@@ -340,6 +341,24 @@ fn open_and_donate(
     for (point, expected) in collected.iter().zip(expected) {
         ensure!(node.refresh(point)? == expected, "settlement output differs from the signed claim");
     }
+    let mut live = LivePosition {
+        position,
+        script: position_type.clone(),
+        account: fee_account,
+        balances: settled,
+        ticks: [change.lower.after, change.upper.after],
+        cells: collected[..4].to_vec(),
+        funding_cells: [successor[3].clone(), successor[4].clone()],
+    };
+    let mut funding_results = Vec::new();
+    for (label, direction, delta) in [
+        ("concentrated-position-increase", FundingChange::Add, 2_000),
+        ("concentrated-position-decrease", FundingChange::Remove, 3_000),
+        ("concentrated-position-full-withdrawal", FundingChange::Remove, 6_000),
+        ("concentrated-position-reopen", FundingChange::Add, 4_000),
+    ] {
+        funding_results.push(live.fund(node, programs, pool, wallet, (direction, delta), label)?);
+    }
     Ok(json!({
         "position_type":prefixed(&script_hash(&position_type)),
         "position_out_point":prefixed(opened[3].as_slice()),
@@ -350,7 +369,127 @@ fn open_and_donate(
         "collection":{"pool_out_point":prefixed(collected[0].as_slice()), "position_out_point":prefixed(collected[3].as_slice()),
             "amounts":payout, "remaining_position_inventory":settled.position_fees, "fractional_q64":fee_account.fraction,
             "proof_bytes":proof.len()},
+        "funding":funding_results,
     }))
+}
+
+struct LivePosition {
+    position: PositionOpening,
+    script: packed::Script,
+    account: FeeAccount,
+    balances: PoolBalances,
+    ticks: [Tick; 2],
+    cells: Vec<packed::OutPoint>,
+    funding_cells: [packed::OutPoint; 2],
+}
+
+impl LivePosition {
+    fn fund(
+        &mut self,
+        node: &mut Backend,
+        programs: &Programs,
+        pool: &Pool,
+        wallet: &mut Wallet,
+        (direction, delta): (FundingChange, u64),
+        label: &str,
+    ) -> Result<Value> {
+        let adding = direction == FundingChange::Add;
+        let [lower, upper] = self.position.boundaries;
+        let range = TickRange::new(lower, upper, pool.key.spacing).context("invalid live position range")?;
+        let balances = self.balances;
+        let index = TickIndex::reconstruct(
+            self.position.pool,
+            balances.root,
+            range.bounds().into_iter().zip(self.ticks).filter(|(_, tick)| tick.gross != 0),
+        )
+        .map_err(|error| anyhow::anyhow!("funding predecessor root: {error:?}"))?;
+        let update = index
+            .range_liquidity_update(RangeLiquidityChange {
+                range,
+                current: balances.tick,
+                amount: delta,
+                funding: direction,
+                active_before: balances.liquidity,
+                growth: balances.growth,
+            })
+            .context("could not derive the two funding paths")?;
+        let next_ticks = [update.lower.after, update.upper.after];
+        let accruing_ticks = if self.position.liquidity == 0 { next_ticks } else { self.ticks };
+        let inside = range
+            .inside_growth(balances.tick, balances.growth, accruing_ticks[0].growth_outside, accruing_ticks[1].growth_outside)
+            .context("invalid inside fee growth")?;
+        let account = self.account.accrue(self.position.liquidity, inside).context("invalid funding fee checkpoint")?;
+        let principal = quote_principal(
+            [range::price_at_tick(lower).context("lower price")?, range::price_at_tick(upper).context("upper price")?],
+            balances.price,
+            delta,
+            direction,
+        )
+        .context("invalid funding principal")?
+        .map(u128::from);
+        let [a, b] = [0, 1].map(|asset| {
+            if adding {
+                balances.principal[asset].checked_add(principal[asset])
+            } else {
+                balances.principal[asset].checked_sub(principal[asset])
+            }
+        });
+        let next = PoolBalances {
+            principal: [a.context("A reserve principal")?, b.context("B reserve principal")?],
+            liquidity: update.active_after,
+            root: update.next_root,
+            revision: balances.revision.checked_add(1).context("revision overflow")?,
+            ..balances
+        };
+        let liquidity = if adding { self.position.liquidity.checked_add(delta) } else { self.position.liquidity.checked_sub(delta) }
+            .context("invalid position liquidity")?;
+        let position = PositionOpening { liquidity, ..self.position };
+        let mut inputs = self.cells.clone();
+        if adding {
+            inputs.extend(self.funding_cells.iter().cloned());
+        }
+        inputs.push(wallet.funding()?);
+        let owner = node.owner(wallet.key);
+        let mut outputs = pool_cells(programs, pool, next)?;
+        let position_data = programs.position.data("PositionState", &position.fields_with_fees(account))?;
+        outputs.push(cell(owner.clone(), Some(self.script.clone()), position_data));
+        for (asset, funded) in principal.into_iter().enumerate() {
+            let amount = if adding {
+                value(node, &self.funding_cells[asset])?.checked_sub(funded).context("wallet principal funding")?
+            } else {
+                funded
+            };
+            outputs.push(token_cell(&programs.asset, node, &pool.key.assets[asset], wallet.key, amount)?);
+        }
+        let expected = outputs.clone();
+        outputs.push(cell(owner, None, vec![]));
+        let proof = update.position_funding_proof();
+        let coordinates = [Arg::U64(0), Arg::U64(0)];
+        let witness =
+            programs.pool.witness(&coordinates)?.as_builder().output_type(Some(Bytes::copy_from_slice(&proof)).pack()).build();
+        let transaction = node.build(
+            &inputs,
+            outputs,
+            expected.len(),
+            vec![witness, packed::WitnessArgs::default(), packed::WitnessArgs::default(), programs.position.witness(&coordinates)?],
+        )?;
+        let (signed, admission) = submit_with_limits(node, programs, &transaction, 4608, 1536)?;
+        let next_cells = node.complete_submitted(&signed, label, admission)?;
+        for (point, expected) in next_cells.iter().zip(expected) {
+            ensure!(node.refresh(point)? == expected, "funding output differs from the SDK result");
+        }
+        if adding {
+            self.funding_cells = [next_cells[4].clone(), next_cells[5].clone()];
+        }
+        self.cells = next_cells[..4].to_vec();
+        self.balances = next;
+        self.position = position;
+        self.account = account;
+        self.ticks = next_ticks;
+        Ok(json!({"case":label, "liquidity":liquidity, "principal_delta":principal, "reserve_principal":next.principal,
+            "root":prefixed(&next.root), "pool_out_point":prefixed(self.cells[0].as_slice()),
+            "position_out_point":prefixed(self.cells[3].as_slice()), "proof_bytes":proof.len()}))
+    }
 }
 
 fn observe_donations(

@@ -1,6 +1,6 @@
 # Concentrated liquidity position
 
-This Type Script validates the creation and fee settlement of a position in the
+This Type Script validates the creation, funding changes and fee settlement of a position in the
 [concentrated pool](../concentrated-pool/README.md) for
 [FIN-14](https://github.com/CellScript-Labs/CellScript/issues/64).
 The pool accepts the position Type at its exact pinned deployment
@@ -32,16 +32,26 @@ the two reserves. An idle donation cannot mint a position.
 
 For settlement the transaction spends the position immediately after the pool
 and its two reserve inputs. The continuing position occupies the same relative
-output position. Its complete Type, owner Lock, pool hash, range and liquidity
-are preserved. The owner Lock runs on the spent position. The pool checks the
-fee accrual against both current tick openings, preserves the Q64 carry and
-matches any fee payment to an output bearing the owner's Lock and the exact
-asset Type.
+output position. Its complete Type, owner Lock, pool hash and range are preserved.
+The owner Lock runs on the spent position. The pool authenticates the tick
+openings and reconciles both actual reserves. The position Type reads the
+same pool-input witness, computes the principal and fee balances, preserves
+the Q64 carry and matches any payment to an output bearing the owner's Lock
+and the exact asset Type.
+
+An increase rounds the amount funded up. A decrease rounds the amount
+withdrawn down and pays the owner from principal. Both accrue fees at the
+previous liquidity and leave fee collection to the zero-delta operation.
+Withdrawing all liquidity retains the position Cell and its fee account.
+It clears each boundary whose gross liquidity reaches zero. Reopening this
+same position derives the new checkpoint from the new boundary leaves.
 
 The signed VM fixture creates an empty pool, opens the first range and
 spends the resulting active pool in two subsequent donations. It then realises
-and collects the fees in separate signed transactions. The
+and collects the fees in separate signed transactions. Its funding sequence
+increases, decreases, withdraws all liquidity and reopens the same position. The
 [pinned node fixture](../../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 uses the generated entry codecs and SDK materialization for a combined
-realisation and collection. Liquidity changes, transfer and closure remain
-future transaction paths.
+realisation and collection, followed by the same four funding operations.
+Additional position creation, ownership transfer and disposal of the position
+Cell remain future transaction paths.

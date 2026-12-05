@@ -124,6 +124,12 @@ committed_root: Hash) -> bool {
     }
     return child == committed_root;
 }
+
+private fn check_witness_tick_update(pool: Hash, index: u64, before: Tick, after: Tick, witness_index: u64,
+offset: u64, prior_root: Hash, next_root: Hash) -> bool {
+    return (prior_root != next_root) && check_witness_tick_opening(pool, index, before, witness_index,
+    offset, prior_root) && check_witness_tick_opening(pool, index, after, witness_index, offset, next_root);
+}
 // One changed leaf must use the same adjacent subtrees for both roots.
 public fn check_tick_update(pool: Hash, index: u64, before: Tick, after: Tick, siblings: [Hash; 14],
 prior_root: Hash, next_root: Hash) -> bool {
@@ -194,32 +200,49 @@ negative_delta: bool) -> bool {
     }
     return (after.growth_outside_a == 0) && (after.growth_outside_b == 0);
 }
+
+private fn valid_range_change(change: RangeLiquidityChange) -> bool {
+    return and {
+        change.lower < change.upper,
+        change.upper <= TICK_MAX,
+        change.current <= TICK_MAX,
+        change.spacing != 0,
+        change.spacing <= TICK_CENTER,
+        change.amount != 0,
+        change.amount <= MAX_LIQUIDITY,
+        change.active_before <= MAX_LIQUIDITY,
+        change.active_after <= MAX_LIQUIDITY,
+        aligned(change.lower, change.spacing),
+        aligned(change.upper, change.spacing),
+        active_liquidity_matches(change),
+    };
+}
 // The lower path opens the predecessor. The upper path opens the tree
 // after the lower change, so both updates must agree on the same intermediate root.
 public fn check_range_liquidity(pool: Hash, change: RangeLiquidityChange, lower_before: Tick, lower_after: Tick,
 lower_path: [Hash; 14], upper_before: Tick, upper_after: Tick, upper_path: [Hash; 14], prior_root: Hash,
 intermediate_root: Hash, next_root: Hash) -> bool {
-    if or {
-        change.lower >= change.upper,
-        change.upper > TICK_MAX,
-        change.current > TICK_MAX,
-        change.spacing == 0,
-        change.spacing > TICK_CENTER,
-        change.amount == 0,
-        change.amount > MAX_LIQUIDITY,
-        change.active_before > MAX_LIQUIDITY,
-        change.active_after > MAX_LIQUIDITY,
-    }
-    {
-        return false;
-    }
-    if ((!aligned(change.lower, change.spacing)) || (!aligned(change.upper, change.spacing)) || (!active_liquidity_matches(change))) {
+    if (!valid_range_change(change)) {
         return false;
     }
     return and {
         check_tick_update(pool, change.lower, lower_before, lower_after, lower_path, prior_root, intermediate_root),
         check_tick_update(pool, change.upper, upper_before, upper_after, upper_path, intermediate_root,
         next_root),
+        boundary_liquidity_matches(change, change.lower, lower_before, lower_after, !change.increase),
+        boundary_liquidity_matches(change, change.upper, upper_before, upper_after, change.increase),
+    };
+}
+
+public fn check_witness_range_liquidity(pool: Hash, change: RangeLiquidityChange, lower_before: Tick,
+lower_after: Tick, upper_before: Tick, upper_after: Tick, witness_index: u64, lower_path: u64, upper_path: u64,
+prior_root: Hash, intermediate_root: Hash, next_root: Hash) -> bool {
+    return and {
+        valid_range_change(change),
+        check_witness_tick_update(pool, change.lower, lower_before, lower_after, witness_index, lower_path,
+        prior_root, intermediate_root),
+        check_witness_tick_update(pool, change.upper, upper_before, upper_after, witness_index, upper_path,
+        intermediate_root, next_root),
         boundary_liquidity_matches(change, change.lower, lower_before, lower_after, !change.increase),
         boundary_liquidity_matches(change, change.upper, upper_before, upper_after, change.increase),
     };

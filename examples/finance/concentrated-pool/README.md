@@ -1,6 +1,6 @@
 # Concentrated pool identity and reserve custody
 
-This package implements permissionless creation, first-position funding, reserve donations and position fee settlement for
+This package implements permissionless creation, first-position funding, liquidity changes, reserve donations and position fee settlement for
 the fixed-fee profile in [FIN-11](https://github.com/CellScript-Labs/CellScript/issues/61).
 Every pool shares one exact Type Script ELF. The transaction that creates the
 pool supplies its initial identity. Each continuing transaction spends that
@@ -73,16 +73,27 @@ two reserves. Its two current tick openings use the pool-input witness's
 `WitnessArgs.output_type` field. The field contains exactly 1,026 bytes in
 lower-then-upper order. Each opening contains a 65-byte packed tick and fourteen
 32-byte siblings in leaf-to-root order. The pool checks both paths against its
-predecessor root and recomputes the position's fee checkpoints, whole fees and
-fractional carry. A payment debits the corresponding fee inventory and
+predecessor root. The position Type computes the fee checkpoints, whole fees
+and fractional carry from those same openings. A payment debits the corresponding fee inventory and
 continuing reserve. Nonzero payments require an exact wallet asset Cell at
 global output `state_output + 4` for A and `state_output + 5` for B.
 Settlement preserves principal, liquidity, price, tick, root, global fee growth,
 other liabilities and all three custody Cell capacities.
 
+Liquidity changes to an existing position use a 1,188-byte payload in the same
+witness field. It contains the lower update, the upper update and the
+32-byte intermediate root. Each update contains the 65-byte predecessor
+tick, the 65-byte successor tick and fourteen 32-byte siblings. The lower
+path opens the predecessor root. The upper path opens the intermediate root
+after the lower change. The pool checks both paths and the active-liquidity
+delta against the actual state Cells. The position Type checks principal
+rounding and the fee account against the same pool and witness. Withdrawals
+pay the owner using the same A and B output coordinates as fee collection.
+Fee inventory stays constant during a funding change.
+
 ## Reproduce
 
-Compile the asset Type, reserve Lock and concentrated state Lock. Pin their
+Compile the asset Type, reserve Lock, concentrated state Lock and position Type. Pin their
 actual data hashes and the selected network domain in
 [`concentrated-deployment`](../concentrated-deployment/src/lib.cell) before
 locking and freezing the pool. The tracked zero bindings fail admission.
@@ -111,11 +122,12 @@ owner input groups with the CKB secp Lock and checks all participating groups.
 | Next active donation with one asset | 1,992,277 | 2,670 | 193 |
 
 The archived donation-only fixture pool ELF was 60,696 bytes. The
-settlement-capable ELF is 130,280 bytes under a 128 KiB fixture ceiling.
+funding-capable pool ELF is 130,056 bytes under a 128 KiB fixture ceiling.
+The position ELF is 93,792 bytes under its 92 KiB ceiling.
 Occupied state capacity is 64,200,000,000 shannons. The test bounds a
 transaction at 5,000,000 cycles. The original paths retain the 4,096-byte
-transaction and 512-byte witness ceilings. Settlement uses 4,352 and 1,280
-bytes respectively.
+transaction and 512-byte witness ceilings. Fee settlement uses 4,352 and
+1,280 bytes respectively. Funding changes use 4,608 and 1,536 bytes.
 The two donation transactions are built against the same live set and have
 disjoint inputs. Rejections cover reversed assets, cross-domain keys, wrong
 deployment identity, a missing pool CellDep, duplicate state, edits to raw
@@ -132,7 +144,7 @@ its reserves while keeping the position live.
 
 The fixture writes source, ELF, CellDep and signed transaction identities
 to `target/finance-protocol-evidence/concentrated-pool/` and
-`target/finance-protocol-evidence/concentrated-position-fees/`. The
+`target/finance-protocol-evidence/concentrated-position-funding/`. The
 [archive replay procedure](../../../docs/CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
 verifies the bytes in a fresh CKB-VM context. The missing CellDep case
 checks the script loader separately.

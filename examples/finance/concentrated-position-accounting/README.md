@@ -45,15 +45,15 @@ original witness.
 
 | Entry | VM cases | ELF bytes | Witness payload bytes | Max successful cycles |
 | --- | ---: | ---: | ---: | ---: |
-| Funding, authenticated ticks and position accounting | 10 | 66,472 | 1,709 | 549,107 |
-| Zero-delta fee realisation | 9 | 37,984 | 1,507 | 290,326 |
-| Funding with pool and position Cell data | 8 | 89,296 | 1,445 | 588,763 |
+| Funding, authenticated ticks and position accounting | 10 | 67,264 | 1,709 | 549,486 |
+| Zero-delta fee realisation | 9 | 38,056 | 1,507 | 290,372 |
+| Funding with pool and position Cell data | 8 | 90,088 | 1,445 | 589,142 |
 
 The independent artifact checker validates each ELF. The Cell-data run
-checks the accounting fields of a synthetic CKB transaction. Integration
-with the deployed pool still requires the position Type and owner
-authorisation, binding the version 2 pool's fee-growth counters to the
-proof and reconciling the actual reserve and recipient Cells. The
-accounting fixture's ELF exceeds
-the idle pool fixture's 64 KiB ceiling, so the integrated profile needs
-its own measured budget.
+checks accounting fields in a synthetic CKB transaction. The signed
+[pool fixture](../concentrated-pool/README.md#reproduce) adds execution of
+the deployed pool, position, owner and reserve scripts. Both application
+Types read the same bound witness and the exact state and position Cells.
+The pool verifies the roots and actual reserves. The position verifies
+principal, fee accounting and the recipient. Each deployed Type has a
+separately measured artifact budget.

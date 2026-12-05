@@ -8,7 +8,10 @@ use cellscript::ckb_blake2b256;
 use std::{collections::BTreeMap, ops::Bound};
 
 const LEVELS: usize = 14;
-const POSITION_FEE_OPENING_BYTES: usize = 65 + LEVELS * 32;
+const TICK_BYTES: usize = 65;
+const PATH_BYTES: usize = LEVELS * 32;
+const OPENING_BYTES: usize = TICK_BYTES + PATH_BYTES;
+const UPDATE_BYTES: usize = 2 * TICK_BYTES + PATH_BYTES;
 const EMPTY: Digest = [0; 32];
 type Digest = [u8; 32];
 
@@ -66,6 +69,12 @@ pub struct Opening {
 }
 
 impl Opening {
+    fn encode_siblings(&self, path: &mut [u8]) {
+        for (destination, sibling) in path.chunks_exact_mut(32).zip(self.siblings) {
+            destination.copy_from_slice(&sibling);
+        }
+    }
+
     fn changed_subtree(&self, pool: Digest, after: Tick, levels: usize) -> Digest {
         let leaf = if after.gross == 0 { EMPTY } else { after.leaf_hash(pool, self.index) };
         self.siblings[..levels].iter().enumerate().fold(leaf, |child, (level, &adjacent)| {
@@ -108,6 +117,22 @@ pub struct RangeLiquidityUpdate {
     pub lower: BoundaryUpdate,
     pub upper: BoundaryUpdate,
     pub active_after: u64,
+}
+
+impl RangeLiquidityUpdate {
+    pub fn position_funding_proof(&self) -> [u8; 2 * UPDATE_BYTES + 32] {
+        let mut proof = [0; 2 * UPDATE_BYTES + 32];
+        let (boundaries, root) = proof.split_at_mut(2 * UPDATE_BYTES);
+        for (update, encoded) in [&self.lower, &self.upper].into_iter().zip(boundaries.chunks_exact_mut(UPDATE_BYTES)) {
+            let (before, rest) = encoded.split_at_mut(TICK_BYTES);
+            let (after, path) = rest.split_at_mut(TICK_BYTES);
+            before.copy_from_slice(&update.before.tick.packed_bytes());
+            after.copy_from_slice(&update.after.packed_bytes());
+            update.before.encode_siblings(path);
+        }
+        root.copy_from_slice(&self.intermediate_root);
+        proof
+    }
 }
 
 #[derive(Debug)]
@@ -217,15 +242,13 @@ impl TickIndex {
         })
     }
 
-    pub fn position_fee_proof(&self, range: TickRange) -> [u8; 2 * POSITION_FEE_OPENING_BYTES] {
-        let mut proof = [0; 2 * POSITION_FEE_OPENING_BYTES];
-        for (index, encoded) in range.bounds().into_iter().zip(proof.chunks_exact_mut(POSITION_FEE_OPENING_BYTES)) {
+    pub fn position_fee_proof(&self, range: TickRange) -> [u8; 2 * OPENING_BYTES] {
+        let mut proof = [0; 2 * OPENING_BYTES];
+        for (index, encoded) in range.bounds().into_iter().zip(proof.chunks_exact_mut(OPENING_BYTES)) {
             let opening = self.opening(index);
-            let (leaf, path) = encoded.split_at_mut(65);
+            let (leaf, path) = encoded.split_at_mut(TICK_BYTES);
             leaf.copy_from_slice(&opening.tick.packed_bytes());
-            for (destination, sibling) in path.chunks_exact_mut(32).zip(opening.siblings) {
-                destination.copy_from_slice(&sibling);
-            }
+            opening.encode_siblings(path);
         }
         proof
     }

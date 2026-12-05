@@ -1,5 +1,16 @@
 module finance_concentrated_position;
 
+use finance_concentrated_position_accounting::{
+    PositionBalance,
+    PositionSettlement,
+    check_witnessed_funding_amounts,
+    check_witnessed_realised_amounts
+};
+
+use finance_concentrated_tick_index::RangeLiquidityChange;
+
+use finance_layouts::AssetData;
+
 public resource PoolState has store {
     asset_a: Hash,
     asset_b: Hash,
@@ -85,12 +96,118 @@ public action verify(witness pool_in: u64, witness pool_out: u64) {
     if (group_inputs == 1) {
         ckb::require_cell_type_hash(predecessor, ckb::current_script_hash());
         require ckb::cell_data_size(predecessor) == 176;
-        require ckb::cell_data_blake2b_span(predecessor, 0, 96) == ckb::cell_data_blake2b_span(position,
-        0, 96);
+        require ckb::cell_data_blake2b_span(predecessor, 0, 80) == ckb::cell_data_blake2b_span(position,
+        0, 80);
+        require valid_position_update(pool_in, pool_out);
     } else {
         require group_inputs == 0;
         require valid_mint(pool_in, pool_out);
     }
+}
+
+private fn owner_payout(index: u64, asset: Hash, owner: Hash, quantity: u128) -> bool {
+    if (quantity == 0) {
+        return true;
+    }
+    if (index >= ckb::cell_count(source::output(0))) {
+        return false;
+    }
+    let output = source::output(index);
+    if (ckb::cell_data_size(output) != 16) {
+        return false;
+    }
+    ckb::require_cell_type_hash(output, asset);
+    ckb::require_cell_lock_hash(output, owner);
+    return ckb::output::<AssetData>(index).data.amount == quantity;
+}
+
+private fn valid_position_update(pool_in: u64, pool_out: u64) -> bool {
+    let prior = ckb::input::<PoolState>(pool_in).data;
+    let next = ckb::output::<PoolState>(pool_out).data;
+    let position = ckb::input::<PositionState>(pool_in + 3).data;
+    let successor = ckb::output::<PositionState>(pool_out + 3).data;
+    let increase = successor.liquidity > position.liquidity;
+    let amount = if increase {
+        successor.liquidity - position.liquidity
+    } else {
+        position.liquidity - successor.liquidity
+    };
+    let change = new RangeLiquidityChange {
+        lower: position.lower,
+        upper: position.upper,
+        current: prior.tick_index,
+        spacing: prior.tick_spacing,
+        amount: amount,
+        increase: increase,
+        active_before: prior.active_liquidity,
+        active_after: next.active_liquidity,
+        global_a: prior.fee_growth_a,
+        global_b: prior.fee_growth_b,
+    };
+    let before_fees = new PositionBalance {
+        liquidity: position.liquidity,
+        checkpoint_a: position.checkpoint_a,
+        checkpoint_b: position.checkpoint_b,
+        owed_a: position.owed_a,
+        owed_b: position.owed_b,
+        fraction_a: position.fraction_a,
+        fraction_b: position.fraction_b,
+    };
+    let after_fees = new PositionBalance {
+        liquidity: successor.liquidity,
+        checkpoint_a: successor.checkpoint_a,
+        checkpoint_b: successor.checkpoint_b,
+        owed_a: successor.owed_a,
+        owed_b: successor.owed_b,
+        fraction_a: successor.fraction_a,
+        fraction_b: successor.fraction_b,
+    };
+    if (amount != 0) {
+        return valid_position_funding(pool_in, pool_out, position.owner, change, before_fees, after_fees);
+    }
+    if ((prior.position_fees_a < next.position_fees_a) || (prior.position_fees_b < next.position_fees_b)) {
+        return false;
+    }
+    let amounts = new PositionSettlement {
+        price: 0,
+        principal_a: 0,
+        principal_b: 0,
+        collect_a: prior.position_fees_a - next.position_fees_a,
+        collect_b: prior.position_fees_b - next.position_fees_b,
+    };
+    return check_witnessed_realised_amounts(pool_in, change, before_fees, after_fees, amounts) && owner_payout(pool_out + 4,
+    prior.asset_a, position.owner, amounts.collect_a) && owner_payout(pool_out + 5, prior.asset_b, position.owner,
+    amounts.collect_b);
+}
+
+private fn valid_position_funding(pool_in: u64, pool_out: u64, owner: Hash, change: RangeLiquidityChange,
+before_fees: PositionBalance, after_fees: PositionBalance) -> bool {
+    let prior = ckb::input::<PoolState>(pool_in).data;
+    let next = ckb::output::<PoolState>(pool_out).data;
+    let mut principal_a = 0 as u128;
+    let mut principal_b = 0 as u128;
+    if (change.increase) {
+        if ((next.principal_a < prior.principal_a) || (next.principal_b < prior.principal_b)) {
+            return false;
+        }
+        principal_a = next.principal_a - prior.principal_a;
+        principal_b = next.principal_b - prior.principal_b;
+    } else {
+        if ((prior.principal_a < next.principal_a) || (prior.principal_b < next.principal_b)) {
+            return false;
+        }
+        principal_a = prior.principal_a - next.principal_a;
+        principal_b = prior.principal_b - next.principal_b;
+    }
+    let amounts = new PositionSettlement {
+        price: prior.sqrt_price,
+        principal_a: principal_a,
+        principal_b: principal_b,
+        collect_a: 0,
+        collect_b: 0,
+    };
+    return check_witnessed_funding_amounts(pool_in, change, before_fees, after_fees, amounts) && (change.increase || (owner_payout(pool_out + 4,
+    prior.asset_a, owner, principal_a) && owner_payout(pool_out + 5, prior.asset_b, owner, principal_b)));
 }
 
 private fn valid_mint(pool_in: u64, pool_out: u64) -> bool {

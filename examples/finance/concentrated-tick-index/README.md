@@ -91,8 +91,10 @@ The SDK previews a range change from the reconstructed predecessor. It
 calculates both leaf values and repairs the upper authentication path at
 the one level where its sibling contains the lower leaf. The preview
 returns both openings, the intermediate and final roots, and the next
-active liquidity. A separate position lifecycle must check ownership,
-principal funding, position fee checkpoints and the live reserve Cells.
+active liquidity. The live pool uses the streaming proof entry and the
+position Type checks ownership, principal funding and position fee
+checkpoints. Both run in the same transaction as the reserve Scripts.
+[Live pool funding](../concentrated-pool/README.md#state-and-reserve-rules)
 
 ## Verification
 
@@ -113,7 +115,7 @@ duplicate endpoints, malformed liquidity and truncated or oversized proofs.
 | Single-leaf update | 9 | 15,608 | 698 | 224,443 |
 | Nearest initialized tick | 40 | 16,512 | 1,123 | 237,582 |
 | Directional exhaustion | 9 | 15,304 | 598 | 125,162 |
-| Range liquidity update | 25 | 32,672 | 1,425 | 463,769 |
+| Range liquidity update | 25 | 33,168 | 1,425 | 464,120 |
 
 The independent artifact checker validates all four fixtures. The full-tree
 oracle compares 39 SDK boundary proofs and 10 SDK range updates byte for

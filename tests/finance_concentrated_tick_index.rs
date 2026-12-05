@@ -282,6 +282,16 @@ fn sdk_range_case(label: &'static str, before: &Index, change: RangeChange, afte
         Arg::Hash(proof.next_root),
     ];
     assert_eq!(args, expected.args, "SDK and independent full-tree model disagree on {label}");
+    let [lower, upper] = change.bounds;
+    let intermediate = before.changed(lower, after_ticks[0]);
+    let wire: Vec<_> = [(before, lower, after_ticks[0]), (&intermediate, upper, after_ticks[1])]
+        .into_iter()
+        .flat_map(|(tree, index, after)| {
+            tree.at(index).bytes().into_iter().chain(after.bytes()).chain(tree.proof(index).into_iter().flatten())
+        })
+        .chain(intermediate.root())
+        .collect();
+    assert_eq!(proof.position_funding_proof().as_slice(), wire, "funding proof bytes differ on {label}");
     Case { args, ..expected }
 }
 
@@ -654,6 +664,6 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
     execute_cases(
         dir.path(),
         &cases(),
-        &[("update", 32768, 1200), ("nearest", 32768, 1200), ("none", 32768, 1200), ("range", 32768, 1536)],
+        &[("update", 32768, 1200), ("nearest", 32768, 1200), ("none", 32768, 1200), ("range", 33 * 1024, 1536)],
     );
 }

@@ -11,7 +11,8 @@ use finance_concentrated_tick_index::{
     Tick,
     check_range_liquidity,
     check_tick_opening,
-    check_witness_tick_opening
+    check_witness_tick_opening,
+    check_witness_range_liquidity
 };
 
 private const MAX_LIQUIDITY: u128 = 1000000000000;
@@ -188,9 +189,14 @@ private fn price_at_current_tick(current: u64, price: u128) -> bool {
 public fn check_position_funding(pool: Hash, change: RangeLiquidityChange, lower_before: Tick, lower_after: Tick,
 lower_path: [Hash; 14], upper_before: Tick, upper_after: Tick, upper_path: [Hash; 14], prior_root: Hash,
 intermediate_root: Hash, next_root: Hash, before: PositionBalance, after: PositionBalance, amounts: PositionSettlement) -> bool {
-    if ((!check_range_liquidity(pool, change, lower_before, lower_after, lower_path, upper_before, upper_after,
-    upper_path, prior_root, intermediate_root, next_root)) || (!price_at_current_tick(change.current,
-    amounts.price))) {
+    return check_range_liquidity(pool, change, lower_before, lower_after, lower_path, upper_before, upper_after,
+    upper_path, prior_root, intermediate_root, next_root) && funding_equations(change, amounts, before,
+    after, lower_before, lower_after, upper_before, upper_after);
+}
+
+private fn funding_equations(change: RangeLiquidityChange, amounts: PositionSettlement, before: PositionBalance,
+after: PositionBalance, lower_before: Tick, lower_after: Tick, upper_before: Tick, upper_after: Tick) -> bool {
+    if (!price_at_current_tick(change.current, amounts.price)) {
         return false;
     }
     let lower = sqrt_price_at_tick(change.lower);
@@ -218,6 +224,10 @@ amounts: PositionSettlement) -> bool {
 }
 
 private fn valid_realisation(change: RangeLiquidityChange, amounts: PositionSettlement) -> bool {
+    return valid_realisation_range(change) && (amounts.price == 0) && (amounts.principal_a == 0) && (amounts.principal_b == 0);
+}
+
+private fn valid_realisation_range(change: RangeLiquidityChange) -> bool {
     return and {
         change.amount == 0,
         change.lower < change.upper,
@@ -226,9 +236,6 @@ private fn valid_realisation(change: RangeLiquidityChange, amounts: PositionSett
         change.active_before == change.active_after,
         tick_is_aligned(change.lower, change.spacing),
         tick_is_aligned(change.upper, change.spacing),
-        amounts.price == 0,
-        amounts.principal_a == 0,
-        amounts.principal_b == 0,
     };
 }
 
@@ -250,21 +257,25 @@ private fn witness_tick(index: u64, offset: u64) -> Tick {
 }
 // Molecule places output_type last. Recover its payload offset only after
 // the bounded field reader has validated the table and its exact extent.
-public fn check_witnessed_position_realisation(index: u64, pool: Hash, change: RangeLiquidityChange,
-committed_root: Hash, before: PositionBalance, after: PositionBalance, amounts: PositionSettlement) -> bool {
-    if (!valid_realisation(change, amounts)) {
-        return false;
-    }
+private fn realisation_offset(index: u64) -> u64 {
     let view = source::input(index);
     let proof = witness::bounded_output_type(view, 1026);
     if (proof.size != 1026) {
-        return false;
+        return 0;
     }
     let raw = witness::bounded_raw(view, 65536);
     if (raw.size < 1026) {
+        return 0;
+    }
+    return raw.size - 1026;
+}
+
+public fn check_witnessed_realisation_ticks(index: u64, pool: Hash, change: RangeLiquidityChange, committed_root: Hash) -> bool {
+    let lower = realisation_offset(index);
+    if ((lower == 0) || (!valid_realisation_range(change))) {
         return false;
     }
-    let lower = raw.size - 1026;
+    let view = source::input(index);
     let upper = lower + 513;
     if ((witness::byte(view, lower + 32) > 1) || (witness::byte(view, upper + 32) > 1)) {
         return false;
@@ -274,6 +285,67 @@ committed_root: Hash, before: PositionBalance, after: PositionBalance, amounts: 
     return and {
         check_witness_tick_opening(pool, change.lower, lower_tick, index, lower + 65, committed_root),
         check_witness_tick_opening(pool, change.upper, upper_tick, index, upper + 65, committed_root),
-        position_equations(change, amounts, before, after, lower_tick, upper_tick, lower_tick, upper_tick),
     };
+}
+
+public fn check_witnessed_realised_amounts(index: u64, change: RangeLiquidityChange, before: PositionBalance,
+after: PositionBalance, amounts: PositionSettlement) -> bool {
+    let lower = realisation_offset(index);
+    if ((lower == 0) || (!valid_realisation(change, amounts))) {
+        return false;
+    }
+    let lower_tick = witness_tick(index, lower);
+    let upper_tick = witness_tick(index, lower + 513);
+    return position_equations(change, amounts, before, after, lower_tick, upper_tick, lower_tick, upper_tick);
+}
+
+private fn funding_offset(index: u64) -> u64 {
+    let view = source::input(index);
+    let proof = witness::bounded_output_type(view, 1188);
+    if (proof.size != 1188) {
+        return 0;
+    }
+    let raw = witness::bounded_raw(view, 65536);
+    if (raw.size < 1188) {
+        return 0;
+    }
+    return raw.size - 1188;
+}
+
+public fn check_witnessed_range_funding(index: u64, pool: Hash, change: RangeLiquidityChange, prior_root: Hash,
+next_root: Hash) -> bool {
+    let lower = funding_offset(index);
+    if (lower == 0) {
+        return false;
+    }
+    let view = source::input(index);
+    let upper = lower + 578;
+    if or {
+        witness::byte(view, lower + 32) > 1,
+        witness::byte(view, lower + 97) > 1,
+        witness::byte(view, upper + 32) > 1,
+        witness::byte(view, upper + 97) > 1,
+    }
+    {
+        return false;
+    }
+    let lower_before = witness_tick(index, lower);
+    let lower_after = witness_tick(index, lower + 65);
+    let upper_before = witness_tick(index, upper);
+    let upper_after = witness_tick(index, upper + 65);
+    let intermediate_root = Hash::from_bytes(witness::bytes32(view, upper + 578));
+    return check_witness_range_liquidity(pool, change, lower_before, lower_after, upper_before, upper_after,
+    index, lower + 130, upper + 130, prior_root, intermediate_root, next_root);
+}
+// The companion pool Type authenticates these exact four leaves against its
+// old and new tick roots. The position Type supplies its own balances.
+public fn check_witnessed_funding_amounts(index: u64, change: RangeLiquidityChange, before: PositionBalance,
+after: PositionBalance, amounts: PositionSettlement) -> bool {
+    let lower = funding_offset(index);
+    if (lower == 0) {
+        return false;
+    }
+    let upper = lower + 578;
+    return funding_equations(change, amounts, before, after, witness_tick(index, lower), witness_tick(index,
+    lower + 65), witness_tick(index, upper), witness_tick(index, upper + 65));
 }
