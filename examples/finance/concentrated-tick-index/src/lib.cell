@@ -2,6 +2,8 @@ module finance_concentrated_tick_index;
 
 private const TICK_MAX: u64 = 8192;
 
+private const TICK_CENTER: u64 = 4096;
+
 private const PATH_LEVELS: u64 = 14;
 
 private const MAX_LIQUIDITY: u128 = 1000000000000;
@@ -12,6 +14,19 @@ public struct Tick has fixed, serializable {
     negative: bool,
     growth_outside_a: u128,
     growth_outside_b: u128,
+}
+
+public struct RangeLiquidityChange has fixed, serializable {
+    lower: u64,
+    upper: u64,
+    current: u64,
+    spacing: u64,
+    amount: u128,
+    increase: bool,
+    active_before: u128,
+    active_after: u128,
+    global_a: u128,
+    global_b: u128,
 }
 
 private struct TickLeaf has fixed, serializable {
@@ -99,6 +114,91 @@ prior_root: Hash, next_root: Hash) -> bool {
     }
     return (root(index, leaf_hash(pool, index, before), siblings) == prior_root) && (root(index, leaf_hash(pool,
     index, after), siblings) == next_root);
+}
+
+private fn aligned(index: u64, spacing: u64) -> bool {
+    let distance = if (index < TICK_CENTER) {
+        TICK_CENTER - index
+    } else {
+        index - TICK_CENTER
+    };
+    return (distance % spacing) == 0;
+}
+
+private fn active_liquidity_matches(change: RangeLiquidityChange) -> bool {
+    if ((change.current < change.lower) || (change.current >= change.upper)) {
+        return change.active_after == change.active_before;
+    }
+    if (change.increase) {
+        return change.active_after == (change.active_before + change.amount);
+    }
+    return (change.active_before >= change.amount) && (change.active_after == (change.active_before - change.amount));
+}
+
+private fn boundary_net_matches(before: Tick, after: Tick, amount: u128, negative_delta: bool) -> bool {
+    if (before.negative == negative_delta) {
+        return (after.net == (before.net + amount)) && (after.negative == negative_delta);
+    }
+    if (before.net >= amount) {
+        return (after.net == (before.net - amount)) && (after.negative == (before.negative && (before.net > amount)));
+    }
+    return (after.net == (amount - before.net)) && (after.negative == negative_delta);
+}
+
+private fn boundary_liquidity_matches(change: RangeLiquidityChange, index: u64, before: Tick, after: Tick,
+negative_delta: bool) -> bool {
+    if (change.increase) {
+        if (after.gross != (before.gross + change.amount)) {
+            return false;
+        }
+    } else {
+        if ((before.gross < change.amount) || (after.gross != (before.gross - change.amount))) {
+            return false;
+        }
+    }
+    if ((!boundary_net_matches(before, after, change.amount, negative_delta)) || (before.growth_outside_a > change.global_a) || (before.growth_outside_b > change.global_b)) {
+        return false;
+    }
+    if (after.gross == 0) {
+        return true;
+    }
+    if (before.gross != 0) {
+        return (after.growth_outside_a == before.growth_outside_a) && (after.growth_outside_b == before.growth_outside_b);
+    }
+    if (index <= change.current) {
+        return (after.growth_outside_a == change.global_a) && (after.growth_outside_b == change.global_b);
+    }
+    return (after.growth_outside_a == 0) && (after.growth_outside_b == 0);
+}
+// The lower path opens the predecessor. The upper path opens the tree
+// after the lower change, so both updates must agree on the same intermediate root.
+public fn check_range_liquidity(pool: Hash, change: RangeLiquidityChange, lower_before: Tick, lower_after: Tick,
+lower_path: [Hash; 14], upper_before: Tick, upper_after: Tick, upper_path: [Hash; 14], prior_root: Hash,
+intermediate_root: Hash, next_root: Hash) -> bool {
+    if or {
+        change.lower >= change.upper,
+        change.upper > TICK_MAX,
+        change.current > TICK_MAX,
+        change.spacing == 0,
+        change.spacing > TICK_CENTER,
+        change.amount == 0,
+        change.amount > MAX_LIQUIDITY,
+        change.active_before > MAX_LIQUIDITY,
+        change.active_after > MAX_LIQUIDITY,
+    }
+    {
+        return false;
+    }
+    if ((!aligned(change.lower, change.spacing)) || (!aligned(change.upper, change.spacing)) || (!active_liquidity_matches(change))) {
+        return false;
+    }
+    return and {
+        check_tick_update(pool, change.lower, lower_before, lower_after, lower_path, prior_root, intermediate_root),
+        check_tick_update(pool, change.upper, upper_before, upper_after, upper_path, intermediate_root,
+        next_root),
+        boundary_liquidity_matches(change, change.lower, lower_before, lower_after, !change.increase),
+        boundary_liquidity_matches(change, change.upper, upper_before, upper_after, change.increase),
+    };
 }
 
 private fn empty_gap(lower: u64, upper: u64, lower_path: [Hash; 14], upper_path: [Hash; 14]) -> bool {

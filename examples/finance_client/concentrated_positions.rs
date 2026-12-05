@@ -25,7 +25,12 @@ impl TickRange {
     }
 
     pub fn contains(self, tick: u64) -> bool {
-        (self.lower..self.upper).contains(&tick)
+        let [lower, upper] = self.bounds();
+        (lower..upper).contains(&tick)
+    }
+
+    pub fn bounds(self) -> [u64; 2] {
+        [self.lower, self.upper]
     }
 
     pub fn inside_growth(

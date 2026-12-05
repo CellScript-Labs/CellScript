@@ -27,6 +27,7 @@ mod concentrated_positions;
 #[allow(dead_code)]
 mod concentrated_swaps;
 #[path = "../../finance_client/concentrated_tick_index.rs"]
+#[allow(dead_code)]
 mod concentrated_tick_index;
 #[path = "finance_node/fee_tiers.rs"]
 mod fee_tiers;

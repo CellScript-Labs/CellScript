@@ -52,8 +52,31 @@ The initial root is zero.
 Each path is exactly 448 bytes ordered from the leaf sibling to the root
 sibling. A nearest proof supplies two paths. The index fixes these per-proof
 costs even for a dense tree. The transaction caller owns the number of
-proofs per operation and checks tick spacing, liquidity deltas and fee
-semantics before accepting a new root.
+proofs per operation.
+
+### Range-liquidity changes
+
+`check_range_liquidity` binds both boundaries of one nonzero liquidity
+change for [FIN-14](https://github.com/CellScript-Labs/CellScript/issues/64).
+The lower proof opens the predecessor root and establishes an intermediate
+root. The upper proof opens that intermediate root and establishes the
+successor. Both proofs preserve every other subtree. The caller supplies
+the actual pool Type, predecessor and successor roots, tick spacing,
+current tick, active liquidity and global fee growth from the pool state.
+
+| Quantity | Increase by `d` | Decrease by `d` |
+| --- | --- | --- |
+| Gross liquidity at both boundaries | Add `d` | Subtract `d` |
+| Signed net at the lower boundary | Add `d` | Subtract `d` |
+| Signed net at the upper boundary | Subtract `d` | Add `d` |
+| Active liquidity when lower ≤ current < upper | Add `d` | Subtract `d` |
+| Active liquidity outside the range | Preserve | Preserve |
+
+An existing leaf keeps its outside fee growth. A newly initialized leaf
+at or below the current tick snapshots global growth, and a leaf above
+the current tick starts at zero. Deleting a leaf clears it. The checker
+requires canonical positive zero for a zero net and rejects transitions
+that exceed the gross or active liquidity bounds.
 
 The [Rust quote SDK](../../finance_client/concentrated_tick_index.rs)
 reconstructs this root from the complete initialized tick set and the pool's
@@ -63,6 +86,13 @@ reconstructed root against the observed pool state before exposing the
 ordered ticks or the path builder. An initialized set may have up to 8,193
 ticks under the current arithmetic domain. The root also covers each
 initialized tick's liquidity and both fee growth values.
+
+The SDK previews a range change from the reconstructed predecessor. It
+calculates both leaf values and repairs the upper authentication path at
+the one level where its sibling contains the lower leaf. The preview
+returns both openings, the intermediate and final roots, and the next
+active liquidity. A separate position lifecycle must check ownership,
+principal funding, position fee checkpoints and the live reserve Cells.
 
 ## Verification
 
@@ -80,13 +110,17 @@ duplicate endpoints, malformed liquidity and truncated or oversized proofs.
 
 | Entry | Model cases | ELF bytes | Max encoded witness payload bytes | Max successful VM cycles |
 | --- | ---: | ---: | ---: | ---: |
-| Single-leaf update | 9 | 15,416 | 698 | 224,302 |
+| Single-leaf update | 9 | 15,608 | 698 | 224,443 |
 | Nearest initialized tick | 40 | 16,512 | 1,123 | 237,582 |
 | Directional exhaustion | 9 | 15,304 | 598 | 125,162 |
+| Range liquidity update | 25 | 32,672 | 1,425 | 463,769 |
 
-The independent artifact checker validates all three fixtures. The full-tree
-oracle compares 39 SDK-produced boundary proof witnesses byte for byte before
-the VM executes them. A separate oversized and truncated witness check makes
-the total 60 CKB-VM executions. Complete financial transactions still need
-the pool to authorize tick mutations and bind their roots to the state
-Cell lifecycle.
+The independent artifact checker validates all four fixtures. The full-tree
+oracle compares 39 SDK boundary proofs and 10 SDK range updates byte for
+byte before VM execution. The range cases cover adjacent endpoints,
+retiring one or both leaves, a shared endpoint that changes its net sign,
+and changes in a fully initialized tree. Rejections include valid roots
+with incorrect accounting, a stale intermediate path and a changed fee
+snapshot. Oversized and truncated witness checks bring the total to 87
+CKB-VM executions. The live pool transition and its reserve and position
+Cell settlement remain separate integration work.

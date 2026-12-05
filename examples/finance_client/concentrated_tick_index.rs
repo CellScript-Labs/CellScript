@@ -1,7 +1,7 @@
 //! Reconstruct the sparse index committed by an observed pool state.
 
 use super::{
-    concentrated_positions::{MAX_AMOUNT, MAX_TICK},
+    concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_TICK},
     concentrated_swaps,
 };
 use cellscript::ckb_blake2b256;
@@ -10,6 +10,17 @@ use std::{collections::BTreeMap, ops::Bound};
 const LEVELS: usize = 14;
 const EMPTY: Digest = [0; 32];
 type Digest = [u8; 32];
+
+fn branch_hash(left: Digest, right: Digest) -> Digest {
+    if left == EMPTY && right == EMPTY {
+        return EMPTY;
+    }
+    let mut data = [0; 65];
+    data[0] = 1;
+    data[1..33].copy_from_slice(&left);
+    data[33..].copy_from_slice(&right);
+    ckb_blake2b256(&data)
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Tick {
@@ -53,10 +64,49 @@ pub struct Opening {
     pub siblings: [Digest; LEVELS],
 }
 
+impl Opening {
+    fn changed_subtree(&self, pool: Digest, after: Tick, levels: usize) -> Digest {
+        let leaf = if after.gross == 0 { EMPTY } else { after.leaf_hash(pool, self.index) };
+        self.siblings[..levels].iter().enumerate().fold(leaf, |child, (level, &adjacent)| {
+            if (self.index >> level) & 1 == 0 {
+                branch_hash(child, adjacent)
+            } else {
+                branch_hash(adjacent, child)
+            }
+        })
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct BoundaryProof {
     pub pivot: Opening,
     pub next: Option<Opening>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RangeLiquidityChange {
+    pub range: TickRange,
+    pub current: u64,
+    pub amount: u64,
+    pub funding: FundingChange,
+    pub active_before: u64,
+    pub growth: [u128; 2],
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct BoundaryUpdate {
+    pub before: Opening,
+    pub after: Tick,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct RangeLiquidityUpdate {
+    pub prior_root: Digest,
+    pub intermediate_root: Digest,
+    pub next_root: Digest,
+    pub lower: BoundaryUpdate,
+    pub upper: BoundaryUpdate,
+    pub active_after: u64,
 }
 
 #[derive(Debug)]
@@ -90,13 +140,9 @@ impl TickIndex {
             let mut parents = BTreeMap::new();
             for index in row.keys().map(|index| index >> 1) {
                 parents.entry(index).or_insert_with(|| {
-                    let left = row.get(&(index << 1)).unwrap_or(&EMPTY);
-                    let right = row.get(&((index << 1) + 1)).unwrap_or(&EMPTY);
-                    let mut data = [0; 65];
-                    data[0] = 1;
-                    data[1..33].copy_from_slice(left);
-                    data[33..].copy_from_slice(right);
-                    ckb_blake2b256(&data)
+                    let left = row.get(&(index << 1)).copied().unwrap_or(EMPTY);
+                    let right = row.get(&((index << 1) + 1)).copied().unwrap_or(EMPTY);
+                    branch_hash(left, right)
                 });
             }
             std::mem::replace(&mut row, parents)
@@ -134,6 +180,42 @@ impl TickIndex {
         Ok(BoundaryProof { pivot: self.opening(pivot), next: next.map(|(&index, _)| self.opening(index)) })
     }
 
+    /// Preview both leaf updates against the reconstructed predecessor.
+    /// The upper proof opens the intermediate tree after the lower change.
+    pub fn range_liquidity_update(&self, change: RangeLiquidityChange) -> Option<RangeLiquidityUpdate> {
+        if change.current > MAX_TICK || change.amount == 0 || change.amount > MAX_AMOUNT || change.active_before > MAX_AMOUNT {
+            return None;
+        }
+        let increase = change.funding == FundingChange::Add;
+        let mut active_after = change.active_before;
+        if change.range.contains(change.current) {
+            active_after =
+                if increase { active_after.checked_add(change.amount)? } else { active_after.checked_sub(change.amount)? };
+            if active_after > MAX_AMOUNT {
+                return None;
+            }
+        }
+        let [lower_index, upper_index] = change.range.bounds();
+        let [lower, mut upper] = [self.opening(lower_index), self.opening(upper_index)];
+        let amount = i64::try_from(change.amount).ok()?;
+        let lower_delta = if increase { amount } else { -amount };
+        let lower_after = updated_boundary(lower.tick, lower_index, change, lower_delta)?;
+        let upper_after = updated_boundary(upper.tick, upper_index, change, -lower_delta)?;
+        let intermediate_root = lower.changed_subtree(self.pool, lower_after, LEVELS);
+        // Only the sibling covering the changed lower leaf differs in the upper path.
+        let divergence_level = (lower_index ^ upper_index).ilog2() as usize;
+        upper.siblings[divergence_level] = lower.changed_subtree(self.pool, lower_after, divergence_level);
+        let next_root = upper.changed_subtree(self.pool, upper_after, LEVELS);
+        Some(RangeLiquidityUpdate {
+            prior_root: self.root,
+            intermediate_root,
+            next_root,
+            lower: BoundaryUpdate { before: lower, after: lower_after },
+            upper: BoundaryUpdate { before: upper, after: upper_after },
+            active_after,
+        })
+    }
+
     fn opening(&self, index: u64) -> Opening {
         Opening {
             index,
@@ -141,4 +223,30 @@ impl TickIndex {
             siblings: std::array::from_fn(|level| self.levels[level].get(&((index >> level) ^ 1)).copied().unwrap_or(EMPTY)),
         }
     }
+}
+
+fn updated_boundary(before: Tick, index: u64, change: RangeLiquidityChange, net_delta: i64) -> Option<Tick> {
+    let amount = u128::from(change.amount);
+    let gross = match change.funding {
+        FundingChange::Add => before.gross.checked_add(amount)?,
+        FundingChange::Remove => before.gross.checked_sub(amount)?,
+    };
+    let net = before.net.checked_add(net_delta)?;
+    if gross > u128::from(MAX_AMOUNT)
+        || u128::from(net.unsigned_abs()) > gross
+        || before.growth_outside.iter().zip(change.growth).any(|(&outside, global)| outside > global)
+    {
+        return None;
+    }
+    if gross == 0 {
+        return Some(Tick::default());
+    }
+    let growth_outside = if before.gross > 0 {
+        before.growth_outside
+    } else if index <= change.current {
+        change.growth
+    } else {
+        [0; 2]
+    };
+    Some(Tick { gross, net, growth_outside })
 }

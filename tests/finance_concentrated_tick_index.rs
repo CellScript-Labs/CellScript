@@ -142,8 +142,211 @@ struct Case {
     accepts: bool,
 }
 
+#[derive(Clone, Copy)]
+struct RangeChange {
+    bounds: [usize; 2],
+    current: usize,
+    spacing: u64,
+    amount: u128,
+    increase: bool,
+    active: u128,
+    growth: [u128; 2],
+}
+
+impl RangeChange {
+    fn after_tick(self, before: Tick, index: usize) -> Tick {
+        let amount = i128::try_from(self.amount).unwrap();
+        let change = if self.increase { amount } else { -amount };
+        let gross = u128::try_from(i128::try_from(before.gross).unwrap() + change).unwrap();
+        if gross == 0 {
+            return Tick::default();
+        }
+        let before_net = i128::try_from(before.net).unwrap() * if before.negative { -1 } else { 1 };
+        let net = before_net + if index == self.bounds[0] { change } else { -change };
+        let [growth_a, growth_b] = if before.gross > 0 {
+            [before.growth_a, before.growth_b]
+        } else if index <= self.current {
+            self.growth
+        } else {
+            [0, 0]
+        };
+        Tick { gross, net: net.unsigned_abs(), negative: net < 0, growth_a, growth_b }
+    }
+
+    fn next_active(self) -> u128 {
+        let [lower, upper] = self.bounds;
+        if !(lower..upper).contains(&self.current) {
+            return self.active;
+        }
+        if self.increase {
+            self.active + self.amount
+        } else {
+            self.active - self.amount
+        }
+    }
+
+    fn wire_arguments(self, active_after: u128) -> Arg {
+        let mut bytes = Vec::new();
+        for number in [self.bounds[0] as u64, self.bounds[1] as u64, self.current as u64, self.spacing] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend(self.amount.to_le_bytes());
+        bytes.push(u8::from(self.increase));
+        for number in [self.active, active_after, self.growth[0], self.growth[1]] {
+            bytes.extend(number.to_le_bytes());
+        }
+        Arg::Bytes(bytes)
+    }
+}
+
 fn proof_arg(proof: Proof) -> Arg {
     Arg::Bytes(proof.into_iter().flatten().collect())
+}
+
+fn range_case(label: &'static str, before: &Index, change: RangeChange, after_ticks: [Tick; 2]) -> Case {
+    let [lower, upper] = change.bounds;
+    let intermediate = before.changed(lower, after_ticks[0]);
+    let next = intermediate.changed(upper, after_ticks[1]);
+    Case {
+        label,
+        entry: "range",
+        args: vec![
+            Arg::Hash(POOL),
+            change.wire_arguments(change.next_active()),
+            Arg::Bytes(before.at(lower).bytes()),
+            Arg::Bytes(after_ticks[0].bytes()),
+            proof_arg(before.proof(lower)),
+            Arg::Bytes(before.at(upper).bytes()),
+            Arg::Bytes(after_ticks[1].bytes()),
+            proof_arg(intermediate.proof(upper)),
+            Arg::Hash(before.root()),
+            Arg::Hash(intermediate.root()),
+            Arg::Hash(next.root()),
+        ],
+        accepts: true,
+    }
+}
+
+fn sdk_range_case(label: &'static str, before: &Index, change: RangeChange, after_ticks: [Tick; 2]) -> Case {
+    use concentrated_positions::{FundingChange, TickRange};
+
+    let expected = range_case(label, before, change, after_ticks);
+    let index = TickIndex::reconstruct(POOL, before.root(), before.sdk_leaves()).unwrap();
+    let proof = index
+        .range_liquidity_update(concentrated_tick_index::RangeLiquidityChange {
+            range: TickRange::new(change.bounds[0] as u64, change.bounds[1] as u64, change.spacing).unwrap(),
+            current: change.current as u64,
+            amount: u64::try_from(change.amount).unwrap(),
+            funding: if change.increase { FundingChange::Add } else { FundingChange::Remove },
+            active_before: u64::try_from(change.active).unwrap(),
+            growth: change.growth,
+        })
+        .unwrap_or_else(|| panic!("SDK rejected {label}"));
+    let args = vec![
+        Arg::Hash(POOL),
+        change.wire_arguments(u128::from(proof.active_after)),
+        Arg::Bytes(proof.lower.before.tick.packed_bytes().to_vec()),
+        Arg::Bytes(proof.lower.after.packed_bytes().to_vec()),
+        proof_arg(proof.lower.before.siblings),
+        Arg::Bytes(proof.upper.before.tick.packed_bytes().to_vec()),
+        Arg::Bytes(proof.upper.after.packed_bytes().to_vec()),
+        proof_arg(proof.upper.before.siblings),
+        Arg::Hash(proof.prior_root),
+        Arg::Hash(proof.intermediate_root),
+        Arg::Hash(proof.next_root),
+    ];
+    assert_eq!(args, expected.args, "SDK and independent full-tree model disagree on {label}");
+    Case { args, ..expected }
+}
+
+fn range_cases(dense: &Index) -> Vec<Case> {
+    let empty = Index::new(BTreeMap::new());
+    let open =
+        RangeChange { bounds: [4036, 4156], current: 4096, spacing: 60, amount: 9, increase: true, active: 0, growth: [1 << 100, 7] };
+    let successor = |tree: &Index, change: RangeChange| change.bounds.map(|index| change.after_tick(tree.at(index), index));
+    let [lower, upper] = open.bounds;
+    let first_ticks = successor(&empty, open);
+    let first = empty.changed(lower, first_ticks[0]).changed(upper, first_ticks[1]);
+    let crossed = first.changed(upper, Tick { growth_a: open.growth[0], growth_b: open.growth[1], ..first.at(upper) });
+    let overlap = RangeChange { bounds: [4156, 4216], current: 4156, active: 0, amount: 9, growth: [1 << 101, 11], ..open };
+    let second_ticks = successor(&crossed, overlap);
+    let second = crossed.changed(overlap.bounds[0], second_ticks[0]).changed(overlap.bounds[1], second_ticks[1]);
+    let remove_first = RangeChange { current: 4156, active: 9, increase: false, growth: overlap.growth, ..open };
+    let removal = successor(&second, remove_first);
+    let remove_both = RangeChange { active: 9, increase: false, ..open };
+    let full = RangeChange { bounds: [0, LAST_TICK], spacing: 4096, amount: 1_000_000_000_000, ..open };
+    let below = RangeChange { bounds: [3976, 4036], amount: 11, ..open };
+    let flip = RangeChange { amount: 10, ..overlap };
+    let reinvest = RangeChange { amount: 4, active: 9, growth: [1 << 101, 13], ..open };
+    let adjacent = RangeChange { bounds: [4096, 4097], spacing: 1, ..open };
+    let dense_change = RangeChange { growth: [u128::MAX; 2], ..adjacent };
+    let mut cases = vec![
+        sdk_range_case("initialize both endpoints around the current tick", &empty, open, first_ticks),
+        sdk_range_case("shared endpoint cancels to canonical zero net", &crossed, overlap, second_ticks),
+        sdk_range_case("shared endpoint reverses sign with nonzero gross", &crossed, flip, successor(&crossed, flip)),
+        sdk_range_case("adding to the same range preserves both outside balances", &first, reinvest, successor(&first, reinvest)),
+        sdk_range_case("remove the lower leaf and preserve the shared upper leaf", &second, remove_first, removal),
+        sdk_range_case("clear both leaves and the last active position", &first, remove_both, successor(&first, remove_both)),
+        sdk_range_case("below-market range initializes both outside balances", &empty, below, successor(&empty, below)),
+        sdk_range_case("maximum liquidity and full width", &empty, full, successor(&empty, full)),
+        sdk_range_case("adjacent endpoints share a parent", &empty, adjacent, successor(&empty, adjacent)),
+        sdk_range_case(
+            "adjacent endpoints preserve all other initialized leaves",
+            dense,
+            dense_change,
+            successor(dense, dense_change),
+        ),
+    ];
+
+    let mut wrong_growth = first_ticks;
+    wrong_growth[0].growth_a -= 1;
+    let mut wrong_net = first_ticks;
+    wrong_net[1].negative = false;
+    let mut wrong_gross = first_ticks;
+    wrong_gross[1].gross += 1;
+    for (label, result) in [
+        ("valid roots with incorrect initialization growth", wrong_growth),
+        ("valid roots with incorrect upper net direction", wrong_net),
+        ("valid roots with incorrect upper gross change", wrong_gross),
+    ] {
+        let mut case = range_case(label, &empty, open, result);
+        case.accepts = false;
+        cases.push(case);
+    }
+    let mut changed_growth = successor(&first, reinvest);
+    changed_growth[1].growth_b += 1;
+    let mut changed_growth = range_case("valid roots that overwrite an existing fee balance", &first, reinvest, changed_growth);
+    changed_growth.accepts = false;
+    cases.push(changed_growth);
+
+    let invalid_change = [
+        ("unverified active liquidity", open, 8),
+        ("zero delta in the two-update path", RangeChange { amount: 0, ..open }, 0),
+        ("spacing misalignment", RangeChange { spacing: 7, ..open }, 9),
+        ("invalid current tick", RangeChange { current: LAST_TICK + 1, ..open }, 0),
+        ("duplicate endpoint", RangeChange { bounds: [lower, lower], ..open }, 0),
+        ("reversed endpoints", RangeChange { bounds: [upper, lower], ..open }, 0),
+        ("amount beyond admitted range", RangeChange { amount: full.amount + 1, ..open }, full.amount),
+    ];
+    for (label, input, next_active) in invalid_change {
+        let mut case = range_case(label, &empty, open, first_ticks);
+        case.args[1] = input.wire_arguments(next_active);
+        case.accepts = false;
+        cases.push(case);
+    }
+
+    for (label, offset, arg) in [
+        ("upper path from the predecessor instead of the intermediate", 7, proof_arg(empty.proof(upper))),
+        ("stale intermediate root", 9, Arg::Hash(empty.root())),
+        ("successor omits the upper update", 10, Arg::Hash(empty.changed(lower, first_ticks[0]).root())),
+        ("different pool", 0, Arg::Hash([7; 32])),
+    ] {
+        let mut case = range_case(label, &empty, open, first_ticks);
+        case.args[offset] = arg;
+        case.accepts = false;
+        cases.push(case);
+    }
+    cases
 }
 
 fn update_case(label: &'static str, before: &Index, after: &Index, index: usize) -> Case {
@@ -325,6 +528,7 @@ fn cases() -> Vec<Case> {
             vectors.push(sdk_boundary("sparse oracle boundary", &sdk_sparse, &sparse, pivot, increasing));
         }
     }
+    vectors.extend(range_cases(&dense));
     vectors
 }
 
@@ -354,7 +558,7 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
     assert!(lock.status.success(), "lock: {}", String::from_utf8_lossy(&lock.stderr));
     let pinned = fs::read(package.join("Cell.lock")).unwrap();
     let cases = cases();
-    for entry in ["update", "nearest", "none"] {
+    for entry in ["update", "nearest", "none", "range"] {
         let compiled = cellscript::compile_path_with_entry_action(
             camino::Utf8Path::from_path(package).unwrap(),
             CompileOptions { target: Some("riscv64-elf".into()), target_profile: Some("ckb".into()), ..CompileOptions::default() },
@@ -377,9 +581,10 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
         let mut executed = 0;
         for case in cases.iter().filter(|case| case.entry == entry) {
             let encoded = action.entry_witness_args(&case.args).unwrap_or_else(|error| panic!("{}: {error}", case.label));
-            assert!(encoded.len() <= 1200);
+            let max_witness_bytes = if entry == "range" { 1536 } else { 1200 };
+            assert!(encoded.len() <= max_witness_bytes);
             max_payload = max_payload.max(encoded.len());
-            if case.label == "forward across adjacent pages" {
+            if matches!(case.label, "forward across adjacent pages" | "adjacent endpoints share a parent") {
                 let mut extended = encoded.clone();
                 extended.extend([0; 32]);
                 let excess = ckb_script_runner::execute_cellscript_script_with_cycle_limit(elf, &fixture(extended), MAX_CYCLES);
@@ -395,6 +600,7 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
             }
             executed += 1;
         }
+        assert_ne!(executed, 0);
         println!(
             "{entry}: {executed} VM cases, {} ELF bytes, {max_payload} max payload bytes, {max_cycles} max successful cycles",
             elf.len()

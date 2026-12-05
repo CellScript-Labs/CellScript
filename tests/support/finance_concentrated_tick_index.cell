@@ -1,6 +1,13 @@
 module finance_tick_index_probe;
 
-use finance_concentrated_tick_index::{Tick, check_tick_update, check_nearest_tick, check_no_tick};
+use finance_concentrated_tick_index::{
+    Tick,
+    RangeLiquidityChange,
+    check_tick_update,
+    check_nearest_tick,
+    check_no_tick,
+    check_range_liquidity
+};
 
 public action update(witness pool: Hash, witness index: u64, witness before: Tick, witness after: Tick,
 witness siblings: [Hash; 14], witness prior_root: Hash, witness next_root: Hash) {
@@ -17,4 +24,11 @@ witness increasing: bool) {
 public action none(witness pool: Hash, witness committed_root: Hash, witness pivot: u64, witness at_pivot: Tick,
 witness pivot_path: [Hash; 14], witness increasing: bool) {
     require check_no_tick(pool, committed_root, pivot, at_pivot, pivot_path, increasing);
+}
+
+public action range(witness pool: Hash, witness change: RangeLiquidityChange, witness lower_before: Tick,
+witness lower_after: Tick, witness lower_path: [Hash; 14], witness upper_before: Tick, witness upper_after: Tick,
+witness upper_path: [Hash; 14], witness prior_root: Hash, witness intermediate_root: Hash, witness next_root: Hash) {
+    require check_range_liquidity(pool, change, lower_before, lower_after, lower_path, upper_before,
+    upper_after, upper_path, prior_root, intermediate_root, next_root);
 }
