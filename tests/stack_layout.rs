@@ -8,6 +8,47 @@ use ckb_testtool::{ckb_hash::blake2b_256, ckb_types::bytes::Bytes};
 mod ckb_script_runner;
 
 #[test]
+fn scalar_leaf_requires_only_local_slots_and_linkage() {
+    use cellscript::{runtime_errors::CellScriptRuntimeError as Error, EntryWitnessArg};
+    use ckb_testtool::ckb_types::{packed, prelude::*};
+
+    let source = "module scalar_leaf_frame;
+        action inspect(witness value: u64, witness divisor: u64, witness expected: u64) {
+            require value / divisor == expected;
+        }";
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let compiled = compile_with_executable_surface_policy(
+            source,
+            CompileOptions {
+                edition: CellScriptEdition::Edition2027,
+                diagnostics,
+                target: Some("riscv64-elf".into()),
+                ..Default::default()
+            },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        compiled.validate().unwrap();
+        let entry = compiled.verified_lowering_record.as_ref().unwrap().entries.iter().find(|entry| entry.name == "inspect").unwrap();
+        assert!(entry.frame_size_bytes <= 64 && entry.frame_size_bytes % 16 == 0, "{diagnostics}: {entry:?}");
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        for (divisor, expected, exit) in
+            [(4, 3, 0), (4, 4, Error::AssertionFailed as i64), (0, 3, Error::NumericOrDiscriminantInvalid as i64)]
+        {
+            let args = [12, divisor, expected].map(EntryWitnessArg::U64);
+            let witness = compiled.metadata.actions[0].entry_witness_args(&args).unwrap();
+            fixture.witnesses =
+                vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(witness)).pack()).build().as_bytes()];
+            assert_eq!(
+                ckb_script_runner::execute_cellscript_script(&compiled.artifact_bytes, &fixture).exit_code,
+                exit,
+                "{diagnostics}"
+            );
+        }
+    }
+}
+
+#[test]
 fn incoming_stack_arguments_cross_the_signed_immediate_boundary() {
     let parameters = (0..270).map(|index| format!("p{index}: u64")).collect::<Vec<_>>().join(", ");
     let arguments = (0..270).map(|index| (index + 100).to_string()).collect::<Vec<_>>().join(", ");

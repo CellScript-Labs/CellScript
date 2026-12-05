@@ -303,7 +303,24 @@ impl CodeGenerator {
             self.record_terminator_var(&block.terminator, &mut scalar_ids);
         }
 
-        let scalar_slots = match scalar_slots::allocate(body, params, &self.callable_abis, &self.local_callable_names) {
+        let scalar_slots = scalar_slots::allocate(body, params, &self.callable_abis, &self.local_callable_names);
+        // The scalar slot analysis already excludes cells, borrows, aggregates
+        // and unclassified instructions. A leaf in that domain has no emitter
+        // operation that needs the reserved expression or syscall buffers.
+        self.storage.compact_scalar_leaf = scalar_slots.is_some()
+            && params.iter().all(|param| matches!(param.source, ParamSource::Default | ParamSource::Witness | ParamSource::LockArgs))
+            && self.current_function.as_ref().is_some_and(|name| {
+                self.callable_abis.get(name).is_some_and(|abi| abi.layout.outgoing_stack_bytes == 0)
+                    && !self.auto_aggregate_runtime_helpers_by_action.get(name).is_some_and(|helpers| !helpers.is_empty())
+            })
+            && self.current_return_buffer_bytes().is_none()
+            && !(self.current_function_owns_exact_read_cache && self.module_uses_exact_read_cache)
+            && !body
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .any(|instruction| matches!(instruction, IrInstruction::Call { .. }));
+        let scalar_slots = match scalar_slots {
             Some(slots) => slots,
             None => scalar_ids
                 .iter()
@@ -934,7 +951,9 @@ impl CodeGenerator {
             self.exact_selection_offset = Some(next_cell_slot);
             next_cell_slot += shared_selection_bytes;
         }
-        let unaligned = crate::ir::checked_fixed_size(next_cell_slot.checked_add(RUNTIME_EXPR_TEMP_SIZE + RUNTIME_SCRATCH_SIZE + 16))?;
+        let (expression_temporary_bytes, scratch_bytes) =
+            if self.storage.compact_scalar_leaf { (0, 0) } else { (RUNTIME_EXPR_TEMP_SIZE, RUNTIME_SCRATCH_SIZE) };
+        let unaligned = crate::ir::checked_fixed_size(next_cell_slot.checked_add(expression_temporary_bytes + scratch_bytes + 16))?;
         self.storage.frame_size = crate::ir::checked_fixed_size(unaligned.checked_add(15).map(|size| size & !15))?;
         self.bounded_index_heads = self.bounded_index_heads_for(body, params);
         let outgoing_bytes = body
@@ -954,8 +973,8 @@ impl CodeGenerator {
             local_end: next_cell_slot,
             cache,
             collection_bytes,
-            expression_temporary_bytes: RUNTIME_EXPR_TEMP_SIZE,
-            scratch_bytes: RUNTIME_SCRATCH_SIZE,
+            expression_temporary_bytes,
+            scratch_bytes,
             outgoing_bytes,
         })?;
         Ok(())
@@ -1005,6 +1024,7 @@ impl CodeGenerator {
     }
 
     pub(super) fn runtime_scratch_size_offset(&self) -> usize {
+        assert!(!self.storage.compact_scalar_leaf, "compact scalar leaf cannot use runtime scratch storage");
         self.storage.frame_size - 16 - RUNTIME_SCRATCH_SIZE
     }
 

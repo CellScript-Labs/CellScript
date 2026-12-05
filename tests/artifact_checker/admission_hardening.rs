@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn compact_scalar_frame_rejects_a_rebound_prologue_adjustment() {
+    let valid = Fixture::from_result(
+        compile(
+            "module compact_frame;
+             action inspect(witness left: u64, witness right: u64) { require left == right; }",
+            CompileOptions { edition: CURRENT_EDITION, target: Some("riscv64-elf".into()), ..Default::default() },
+        )
+        .unwrap(),
+    );
+    assert_eq!(valid.check(), Ok(()));
+    let entry = valid.record.entries.iter().find(|entry| entry.name == "inspect").unwrap();
+    assert_eq!(entry.frame_size_bytes, 32);
+    let block = valid.record.blocks.iter().find(|block| block.id == entry.entry_block).unwrap();
+    let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+    let allocation = elf.stack_adjustments.iter().find(|adjustment| block.range.contains(adjustment.address)).unwrap();
+    assert_eq!(allocation.delta, -32);
+    let mut invalid = valid.clone();
+    invalid.replace_machine_word(allocation.address, 0xfd010113); // addi sp, sp, -48
+    assert_eq!(invalid.check(), Err(CheckerRejectionCode::V2407AbiOrStackInvalid));
+}
+
+#[test]
 fn unadmitted_section_names_are_rejected_before_any_string_copy() {
     let valid = Fixture::new();
     let mut bad = valid.clone();

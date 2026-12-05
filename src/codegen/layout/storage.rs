@@ -94,6 +94,7 @@ pub(in crate::codegen) struct StorageBoundaries {
 #[derive(Debug, Clone)]
 pub(in crate::codegen) struct FunctionStoragePlan {
     pub(in crate::codegen) frame_size: usize,
+    pub(in crate::codegen) compact_scalar_leaf: bool,
     pub(in crate::codegen) scalar_region_bytes: usize,
     pub(in crate::codegen) scalar_slot_offsets: BTreeMap<usize, usize>,
     pub(in crate::codegen) fixed_byte_local_offsets: HashMap<usize, usize>,
@@ -113,6 +114,7 @@ impl Default for FunctionStoragePlan {
     fn default() -> Self {
         Self {
             frame_size: 16,
+            compact_scalar_leaf: false,
             scalar_region_bytes: 0,
             scalar_slot_offsets: BTreeMap::new(),
             fixed_byte_local_offsets: HashMap::new(),
