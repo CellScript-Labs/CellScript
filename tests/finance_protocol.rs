@@ -19,6 +19,9 @@ mod ledger;
 #[path = "../examples/finance_client/quote.rs"]
 #[allow(dead_code)]
 mod quote;
+#[path = "../examples/finance_client/settlement_batch.rs"]
+#[allow(dead_code)]
+mod settlement_batch;
 
 use cellscript::EntryWitnessArg as Arg;
 use ckb_testtool::ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
@@ -201,12 +204,15 @@ fn number(step: &Value, field: &str) -> u128 {
 }
 
 fn quoted_state(ledger: &Ledger, pool: &Pool) -> quote::PoolState {
-    let data = &ledger.live[&pool.points[0]].1;
+    decode_quoted_state(&ledger.live[&pool.points[0]].1, pool.fee)
+}
+
+fn decode_quoted_state(data: &[u8], fee_bps: u64) -> quote::PoolState {
     quote::PoolState {
         reserve_a: u128::from_le_bytes(data[208..224].try_into().unwrap()),
         reserve_b: u128::from_le_bytes(data[224..240].try_into().unwrap()),
         total_lp: u128::from_le_bytes(data[240..256].try_into().unwrap()),
-        fee_bps: pool.fee,
+        fee_bps,
     }
 }
 

@@ -177,7 +177,60 @@ fn candidate(
             route.witness(&[Arg::U64(mode), Arg::U64(8), Arg::U64(9)]),
         ],
     );
+    assert_batch_snapshot(ledger, pools, intent, &tx, mode, quotations);
     (tx, reference)
+}
+
+fn assert_batch_snapshot(
+    ledger: &Ledger,
+    pools: &[Pool; 2],
+    intent: &Intent,
+    tx: &TransactionView,
+    mode: u64,
+    quotations: [quote::SwapQuote; 2],
+) {
+    use settlement_batch::{quote_batch, Action, Holding, Market, Operation};
+    let owner = intent.controller.calc_script_hash().unpack();
+    let markets = pools.each_ref().map(|pool| Market {
+        pool: pool.identity.calc_script_hash().unpack(),
+        assets: pool.assets.each_ref().map(|asset| asset.calc_script_hash().unpack()),
+        lp_asset: pool.lp.calc_script_hash().unpack(),
+        state: quoted_state(ledger, pool),
+    });
+    let opening = [Holding { owner, asset: markets[0].assets[0], amount: value(ledger, &intent.points[0]) }];
+    let operations = std::array::from_fn::<_, 2, _>(|index| {
+        let step = quotations[index];
+        let action = if mode == 0 {
+            Action::SwapExactInput { direction: step.direction, amount: step.amount_in, minimum_output: step.amount_out }
+        } else {
+            Action::SwapExactOutput { direction: step.direction, output: step.amount_out, maximum_input: step.amount_in }
+        };
+        Operation { owner, pool: markets[index].pool, action }
+    });
+    let batch = quote_batch(&markets, &opening, &operations).unwrap();
+    let final_markets = std::array::from_fn::<_, 2, _>(|index| {
+        let output = tx.outputs().get(index * 3).unwrap();
+        assert_eq!(output.type_().to_opt().unwrap().calc_script_hash().as_slice(), &markets[index].pool);
+        let data = tx.outputs_data().get(index * 3).unwrap().raw_data();
+        let state = decode_quoted_state(&data, markets[index].state.fee_bps);
+        for (offset, reserve) in [state.reserve_a, state.reserve_b].into_iter().enumerate() {
+            let data = tx.outputs_data().get(index * 3 + 1 + offset).unwrap().raw_data();
+            assert_eq!(u128::from_le_bytes(data[..16].try_into().unwrap()), reserve);
+        }
+        Market { state, ..markets[index] }
+    });
+    let final_holdings = (6..=7)
+        .map(|index| {
+            let output = tx.outputs().get(index).unwrap();
+            let data = tx.outputs_data().get(index).unwrap().raw_data();
+            Holding {
+                owner: output.lock().calc_script_hash().unpack(),
+                asset: output.type_().to_opt().unwrap().calc_script_hash().unpack(),
+                amount: u128::from_le_bytes(data.as_ref().try_into().unwrap()),
+            }
+        })
+        .collect::<Vec<_>>();
+    batch.reconcile(&final_markets, &final_holdings).unwrap();
 }
 
 fn outputs(tx: &TransactionView) -> Vec<Cell> {

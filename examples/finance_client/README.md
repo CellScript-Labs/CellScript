@@ -50,6 +50,34 @@ pages. A three-step fixture quotes 4,864 gross input, 4,752 output and 16
 fee units at 30 basis points. The complete transaction path for concentrated
 swaps remains a separate roadmap item.
 
+[`settlement_batch.rs`](settlement_batch.rs) replays up to 32 ordered
+constant-product operations from market and wallet snapshots. Each step uses
+the previous result for that pool. The ledger records unsigned debit or
+credit magnitudes by full owner and currency Script hash. It applies each
+debit against the same wallet's available balance. Prior proceeds can fund a
+later step. LP issuance and burn follow the supply changes returned by the
+existing deposit and withdrawal quotes. The final reconciliation compares
+all supplied market states and wallet balances in the batch scope. The
+existing signed two-pool route cases use it to reconcile actual pool,
+reserve and wallet output bytes for exact input and exact output. Liquidity
+changes and repeated use of a pool have independent model coverage in the
+client suite.
+
+[`price_history.rs`](price_history.rs) estimates time-weighted price, signed
+tick and active liquidity from a caller-supplied history. Each observation
+stores a linear Q32 price, sequence, timestamp, source and active liquidity.
+Consumers using concentrated pool sqrt-prices square the Q32 sqrt-price
+and divide by \(2^{32}\) before constructing an observation. Samples use one
+caller-selected time scale. The 256-record ceiling bounds query work and
+the ring evicts the oldest records. The final observation at a timestamp
+governs the following interval. Quotes use a half-open window, round price
+and liquidity down, and round signed tick toward negative infinity. The
+result includes both endpoint observations and the supplied snapshot
+identity. Sequence gaps at append, insufficient lookback, stale coverage,
+sampling gaps and zero-liquidity intervals have distinct outcomes. A query
+uses the caller's explicit coverage watermark and freshness thresholds.
+The BigInt suite compares 820 distinct windows with a per-time-unit model.
+
 Quotation is based on supplied state. Resolve the actual live predecessors and
 complete Script identities before construction, and bind the final signed
 transaction to the immutable user intent. The ordinary Type/Lock groups enforce
@@ -77,6 +105,7 @@ cargo test --locked -p cellscript --test finance_quotes -- --nocapture
 cargo test --locked -p cellscript --test finance_protocol -- --nocapture
 cargo test --locked -p cellscript --test finance_orders -- --nocapture
 cargo test --locked -p cellscript --test finance_concentrated_positions --test finance_concentrated_swaps
+cargo test --locked -p cellscript --test finance_settlement_batch --test finance_price_history
 ```
 
 `finance_quotes` uses an independently written Node BigInt model; exact-output
