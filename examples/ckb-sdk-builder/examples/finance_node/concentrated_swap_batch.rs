@@ -78,10 +78,19 @@ pub(super) fn run(
     }
     let actual = [value(node, &points[4])? + value(node, &points[11])?, value(node, &points[5])? + value(node, &points[10])?];
     ensure!(actual == closing, "committed batch differs from the independent closing balances");
+    let same_pool = swap_transcript::run(
+        node,
+        programs,
+        second,
+        wallet,
+        [&points[6], &points[7], &points[8]].map(Clone::clone),
+        [points[12].clone(), points[5].clone()],
+        second_live.position.boundaries,
+    )?;
     Ok(json!({"pools":[prefixed(&script_hash(&first.identity)),prefixed(&script_hash(&second.identity))],
         "amounts":[first_quote,second_quote],"wallet_before":opening,"wallet_after":closing,
         "pool_out_points":[prefixed(points[0].as_slice()),prefixed(points[6].as_slice())],
-        "crossings":[first_plan.crossings,second_plan.crossings]}))
+        "crossings":[first_plan.crossings,second_plan.crossings],"same_pool":same_pool}))
 }
 
 fn quote(pool: &Pool, live: &LivePosition, request: Request) -> Result<(SwapExecution, [u64; 2])> {

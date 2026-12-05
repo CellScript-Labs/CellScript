@@ -7,6 +7,9 @@ use super::{
     concentrated_pool::{script_hash, PoolBalances, PoolKey, PositionOpening, KEY_BYTES, STATE_BYTES},
     concentrated_positions::{quote_donation, quote_principal, FeeAccount, FundingChange, TickRange, MAX_PRICE, MIN_PRICE},
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
+    concentrated_tick_history::{
+        read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, ReplayLimits, TickCheckpoint, TickContracts, TickSnapshot,
+    },
     concentrated_tick_index::{RangeLiquidityChange, Tick, TickIndex},
     pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
     price_history::{HistoryError, MAX_OBSERVATIONS},
@@ -26,6 +29,16 @@ use std::{fs, path::Path};
 mod multiple_positions;
 #[path = "concentrated_swap_batch.rs"]
 mod swap_batch;
+#[path = "concentrated_swap_transcript.rs"]
+mod swap_transcript;
+
+const COLD_REPLAY: ReplayLimits = ReplayLimits { window_blocks: 4, max_windows: 128 };
+
+enum TickRead<'a> {
+    Cold,
+    Checkpoint(&'a Path),
+    Historical,
+}
 
 pub struct Programs {
     asset: Program,
@@ -848,4 +861,32 @@ fn submit_with_limits(
         signed,
         json!({"formal_bundle":prepared.report,"signing":signing,"signed_node_execution":dry,"tx_pool":pool,"submission":submission}),
     ))
+}
+
+fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef, mode: TickRead<'_>) -> Result<TickSnapshot> {
+    let source = PoolSource {
+        network: node.network_domain,
+        pool_type: pool.identity.clone(),
+        state_lock: programs.state_lock.script(&script_hash(&pool.identity)),
+        creation: pool.state.clone(),
+        creation_block: pool.creation_block,
+    };
+    let layout = |program: &Program, name| {
+        fixed_cell_contracts(&program.metadata)?.remove(name).with_context(|| format!("missing {name} layout"))
+    };
+    let contracts = TickContracts {
+        pool: &layout(&programs.pool, "PoolState")?,
+        position: &layout(&programs.position, "PositionState")?,
+        receipt: &layout(&programs.swap, "SwapReceipt")?,
+        reserve_code: programs.reserve.script(&[]).code_hash(),
+        position_code: programs.position.script(&[]).code_hash(),
+        receipt_code: programs.swap.script(&[]).code_hash(),
+    };
+    match mode {
+        TickRead::Cold => Ok(read_ticks_paginated(&source, &pool.key, &contracts, tip, COLD_REPLAY, &node.rpc)?),
+        TickRead::Checkpoint(path) => {
+            Ok(read_ticks_from_checkpoint(&source, &pool.key, &contracts, tip, TickCheckpoint::load(path)?, &node.rpc)?)
+        }
+        TickRead::Historical => Ok(read_ticks(&source, &pool.key, &contracts, tip, &node.rpc)?),
+    }
 }

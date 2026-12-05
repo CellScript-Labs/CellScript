@@ -163,3 +163,135 @@ fn swaps_cross_live_boundaries_in_both_directions_and_amount_modes() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-swap-settlement");
     fixture.ledger.archive(&directory, &programs.all());
 }
+
+#[test]
+fn accepts_two_ordered_swaps_against_one_pool_with_interim_wallet_credit() {
+    use concentrated_settlement::{pair_receipt_fields, prepare_swap_pair, PairProof};
+
+    let programs = Programs::compile();
+    let mut fixture = PoolFixture::create(&programs);
+    fixture.mint(0, [4036, 4156], 50_000, "ordered-swap-first-range");
+    fixture.mint(1, [4096, 4216], 50_000, "ordered-swap-middle-range");
+    fixture.mint(0, [4156, 4336], 50_000, "ordered-swap-last-range");
+    let previous = fixture.balances;
+    let pool = hash(&fixture.script);
+    let owner = owner_lock(ALICE);
+    let orders = [
+        Request {
+            direction: Direction::BToA,
+            amount: Amount::ExactInput { gross: 20_000, minimum_output: 1000 },
+            price_limit: price_at_tick(4270).unwrap(),
+            fee_bps: 30,
+            step_limit: STEPS,
+        },
+        Request {
+            direction: Direction::AToB,
+            amount: Amount::ExactOutput { output: 1050, maximum_input: 2500 },
+            price_limit: price_at_tick(4100).unwrap(),
+            fee_bps: 30,
+            step_limit: STEPS,
+        },
+    ];
+    let funding = fixture.wallets[0].assets[1].clone();
+    let opening = [0, amount(&fixture.ledger, &funding)];
+    let paired = prepare_swap_pair(pool, previous, fixture.index(), opening, orders).unwrap();
+    let snapshot = Snapshot {
+        price: previous.price,
+        liquidity: previous.liquidity,
+        principal: previous.principal,
+        fee_inventory: previous.position_fees,
+        growth: previous.growth,
+    };
+    let mut ticks = fixture.index().swap_ticks().to_vec();
+    let forward = quote_swap(snapshot, &ticks, orders[0]).unwrap();
+    for crossing in &forward.crossings {
+        *ticks.iter_mut().find(|tick| tick.index == crossing.index).unwrap() = *crossing;
+    }
+    let reverse = quote_swap(forward.state, &ticks, orders[1]).unwrap();
+    assert_eq!(forward.crossings.iter().map(|tick| tick.index).collect::<Vec<_>>(), [4156, 4216]);
+    assert_eq!(reverse.crossings.iter().map(|tick| tick.index).collect::<Vec<_>>(), [4216, 4156]);
+    assert!(reverse.gross_input > 0 && reverse.gross_input <= forward.output);
+    assert_eq!(paired.amounts, [[forward.gross_input, forward.output], [reverse.gross_input, reverse.output]]);
+    assert_eq!(
+        paired.closing,
+        [u128::from(forward.output - reverse.gross_input), opening[1] - u128::from(forward.gross_input) + u128::from(reverse.output)]
+    );
+    assert_eq!((paired.successor.price, paired.successor.liquidity), (reverse.state.price, reverse.state.liquidity));
+    assert_eq!(paired.successor.principal, reverse.state.principal);
+    assert_eq!(paired.successor.position_fees, reverse.state.fee_inventory);
+    assert_eq!(paired.successor.growth, reverse.state.growth);
+    assert_eq!(paired.successor.revision, previous.revision + 1);
+    assert!(paired.index.matches(pool, paired.successor.root));
+    let parsed = PairProof::parse(&paired.proof, orders[0].fee_bps).unwrap();
+    assert_eq!(parsed.first_tick, 4270);
+    assert_eq!(parsed.opening, opening);
+    assert_eq!(parsed.second.amount, orders[1].amount);
+    assert_eq!(parsed.tapes.map(|tape| tape.len()), [3 * STEP_BYTES; 2]);
+
+    let receipt_type = receipt_script(pool, &fixture.cells[0], programs.swap.script(&[]).code_hash());
+    let mut outputs = paired.successor.cells(&programs, &fixture.key, &fixture.script);
+    let receipt = programs.swap.data("SwapReceipt", &pair_receipt_fields(pool, hash(&owner), orders[0]));
+    outputs.push(cell(owner.clone(), Some(receipt_type), receipt));
+    outputs.extend((0..2).map(|asset| {
+        if paired.closing[asset] == 0 {
+            cell(owner.clone(), None, vec![])
+        } else {
+            wallet_asset(&programs.asset, &fixture.key.assets[asset], ALICE, paired.closing[asset])
+        }
+    }));
+    outputs.push(cell(owner.clone(), None, vec![]));
+    let untyped = fixture.fee_input(ALICE);
+    assert!(fixture.ledger.live[&untyped].0.type_().is_none());
+    let inputs = [&fixture.cells[..], &[untyped, funding]].concat();
+    let encode = |proof: &[u8]| swap_witnesses(&programs, proof, inputs.len(), outputs.len());
+    let transaction = fixture.ledger.build(&inputs, outputs.clone(), 6, encode(&paired.proof));
+
+    for (name, offset, bytes) in [
+        ("ordered-swap-rejects-false-intermediate-tick", 8, 4216u64.to_le_bytes().to_vec()),
+        ("ordered-swap-rejects-unfunded-opening-asset", 56, 1u128.to_le_bytes().to_vec()),
+        ("ordered-swap-enforces-second-maximum-input", 32, (reverse.gross_input - 1).to_le_bytes().to_vec()),
+    ] {
+        let mut proof = paired.proof.clone();
+        proof[offset..offset + bytes.len()].copy_from_slice(&bytes);
+        let changed = fixture.ledger.build(&inputs, outputs.clone(), 6, encode(&proof));
+        fixture.ledger.reject(&changed, &["Outputs[3].Type"], name);
+    }
+
+    // Build a mathematically executable order that would use A before the
+    // wallet has earned it. The transaction actually supplies zero A.
+    let earlier = Request {
+        direction: Direction::AToB,
+        amount: Amount::ExactOutput { output: 60, maximum_input: 1000 },
+        price_limit: price_at_tick(4040).unwrap(),
+        ..orders[0]
+    };
+    let later = Request {
+        direction: Direction::BToA,
+        amount: Amount::ExactInput { gross: 100, minimum_output: 1 },
+        price_limit: price_at_tick(4120).unwrap(),
+        ..orders[1]
+    };
+    assert!(prepare_swap_pair(pool, previous, fixture.index(), opening, [earlier, later]).is_none());
+    let mut insolvent = prepare_swap_pair(pool, previous, fixture.index(), [1000, opening[1]], [earlier, later]).unwrap();
+    insolvent.proof[56..72].copy_from_slice(&0u128.to_le_bytes());
+    let mut changed = outputs.clone();
+    changed[3].1 = programs.swap.data("SwapReceipt", &pair_receipt_fields(pool, hash(&owner), earlier)).into();
+    let unpaid = fixture.ledger.build(&inputs, changed, 6, encode(&insolvent.proof));
+    fixture.ledger.reject(&unpaid, &["Outputs[3].Type"], "ordered-swap-rejects-spending-future-credit");
+
+    let cycles = fixture.ledger.context.verify_tx(&transaction, 10_000_000).unwrap();
+    let bytes = transaction.data().as_slice().len();
+    let witnesses = transaction.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
+    assert!(bytes <= 12_288 && witnesses <= 8192);
+    println!("same-pool two-order transcript: {cycles} cycles, {bytes} tx bytes, {witnesses} witness bytes");
+    let points = fixture.ledger.commit(&transaction, "same-pool-two-order-swap-uses-first-order-credit");
+    for asset in 0..2 {
+        assert_eq!(amount(&fixture.ledger, &points[4 + asset]), paired.closing[asset]);
+        assert_eq!(
+            amount(&fixture.ledger, &points[1 + asset]),
+            paired.successor.principal[asset] + paired.successor.position_fees[asset]
+        );
+    }
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-swap-transcript");
+    fixture.ledger.archive(&directory, &programs.all());
+}

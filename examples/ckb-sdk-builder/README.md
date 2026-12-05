@@ -376,6 +376,13 @@ fee. One wallet supplies both inputs and receives both payouts and refunds
 in a single transaction. The fixture checks each pool successor and
 reconciles the wallet's closing balance per asset. It applies limits of
 5,000,000 cycles, 12,288 transaction bytes and 6,144 witness bytes to the batch.
+
+The fixture also settles two ordered swaps in one of those pools. The wallet
+starts with zero A and uses the first swap's A proceeds to fund the second
+swap. The fixture checks the two amounts, one pool revision increment and
+the closing wallet, then rebuilds the final tick root from confirmed blocks.
+This case is bounded at 5,000,000 cycles, 12,288 transaction bytes and 8,192
+witness bytes.
 The four initial pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The
 pool and position ELF ceilings are 128 and 104 KiB. Fee settlement uses

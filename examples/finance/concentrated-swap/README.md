@@ -61,6 +61,34 @@ keeps the right-side liquidity and root. Descending execution from that exact
 price crosses into the left side when the remaining amount can move the
 price. A tape that ends with executable work remaining fails admission.
 
+## Two orders against one pool
+
+Use receipt modes 4 through 7 for two consecutive trades. Subtract four to
+obtain the first order's mode. The receipt fields still encode the first
+order's amounts and price limit. The trailing proof begins with an 88-byte
+header followed by the first and second ordered tapes.
+
+| Header offset | Field |
+| --- | --- |
+| 0 | First order's step count as a little-endian `u64` |
+| 8 | First order's terminal tick as a little-endian `u64` |
+| 16, 24, 32 | Second order's mode, amount and amount limit as little-endian `u64` values |
+| 40 | Second order's price limit as a little-endian `u128` |
+| 56, 72 | Actual opening wallet amounts of A and B as little-endian `u128` values |
+
+Put the wallet inputs A and B at `state_input + 3` and `state_input + 4`.
+Put the final wallet outputs A and B at `state_output + 4` and
+`state_output + 5`. A zero balance uses a plain Cell under the same wallet
+Lock with no Type and empty data. The receipt compares both opening amounts
+with the actual Cells, checks that each order can pay from the wallet
+balance at that step, and binds the final payout and reserve balances. The
+pool Type requires one revision increment for the complete transaction.
+
+The Rust builder uses `prepare_swap_pair` and `pair_receipt_fields` to
+assemble this form. Confirmed-history replay reads the first order from
+the receipt and the second from the trailer header, then reconstructs both
+transitions against the existing boundaries.
+
 ## Verification
 
 ```sh

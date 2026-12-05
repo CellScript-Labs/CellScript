@@ -12,6 +12,7 @@ use ckb_types::{bytes::Bytes, packed, prelude::*};
 pub const STEPS: usize = 8;
 pub const STEP_BYTES: usize = size_of::<u64>() + 2 * OPENING_BYTES + 32;
 const NO_TICK: u64 = MAX_TICK + 1;
+pub const PAIR_HEADER_BYTES: usize = 88;
 
 pub struct SwapExecution {
     pub successor: PoolBalances,
@@ -44,19 +45,130 @@ pub fn receipt_script(pool: Digest, predecessor: &packed::OutPoint, code: packed
     packed::Script::new_builder().hash_type(4u8).code_hash(code).args(Bytes::from(ckb_blake2b256(&bytes).to_vec()).pack()).build()
 }
 
-pub fn receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'static str, Vec<u8>); 6] {
+fn order_words(request: Request) -> (u64, u64, u64) {
     let (exact_input, specified, limit) = match request.amount {
         Amount::ExactInput { gross, minimum_output } => (true, gross, minimum_output),
         Amount::ExactOutput { output, maximum_input } => (false, output, maximum_input),
     };
+    (u64::from(request.direction == Direction::BToA) + 2 * u64::from(!exact_input), specified, limit)
+}
+
+pub fn receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'static str, Vec<u8>); 6] {
+    let (mode, specified, limit) = order_words(request);
     [
         ("pool", pool.to_vec()),
         ("owner", owner.to_vec()),
-        ("mode", (u64::from(request.direction == Direction::BToA) + 2 * u64::from(!exact_input)).to_le_bytes().to_vec()),
+        ("mode", mode.to_le_bytes().to_vec()),
         ("specified", specified.to_le_bytes().to_vec()),
         ("limit", limit.to_le_bytes().to_vec()),
         ("price_limit", request.price_limit.to_le_bytes().to_vec()),
     ]
+}
+
+pub fn pair_receipt_fields(pool: Digest, owner: Digest, first: Request) -> [(&'static str, Vec<u8>); 6] {
+    let mut fields = receipt_fields(pool, owner, first);
+    fields[2].1 = (order_words(first).0 + 4).to_le_bytes().to_vec();
+    fields
+}
+
+pub fn request_from_order(mode: u64, specified: u64, limit: u64, price_limit: u128, fee_bps: u64) -> Option<Request> {
+    let amount = match mode {
+        0 | 1 => Amount::ExactInput { gross: specified, minimum_output: limit },
+        2 | 3 => Amount::ExactOutput { output: specified, maximum_input: limit },
+        _ => return None,
+    };
+    let direction = if mode.is_multiple_of(2) { Direction::AToB } else { Direction::BToA };
+    Some(Request { amount, direction, price_limit, fee_bps, step_limit: STEPS })
+}
+
+pub struct PairProof<'a> {
+    pub first_tick: u64,
+    pub second: Request,
+    pub opening: [u128; 2],
+    pub tapes: [&'a [u8]; 2],
+}
+
+impl<'a> PairProof<'a> {
+    pub fn parse(proof: &'a [u8], fee_bps: u64) -> Option<Self> {
+        let (header, steps) = proof.split_at_checked(PAIR_HEADER_BYTES)?;
+        let word = |offset| Some(u64::from_le_bytes(header.get(offset..offset + size_of::<u64>())?.try_into().ok()?));
+        let wide = |offset| Some(u128::from_le_bytes(header.get(offset..offset + size_of::<u128>())?.try_into().ok()?));
+        let first_steps = usize::try_from(word(0)?).ok()?;
+        if !(1..=STEPS).contains(&first_steps) || !steps.len().is_multiple_of(STEP_BYTES) {
+            return None;
+        }
+        let (first, second) = steps.split_at_checked(first_steps * STEP_BYTES)?;
+        if second.is_empty() || second.len() > STEPS * STEP_BYTES {
+            return None;
+        }
+        Some(Self {
+            first_tick: word(8)?,
+            second: request_from_order(word(16)?, word(24)?, word(32)?, wide(40)?, fee_bps)?,
+            opening: [wide(56)?, wide(72)?],
+            tapes: [first, second],
+        })
+    }
+}
+
+pub struct PairExecution {
+    pub successor: PoolBalances,
+    pub closing: [u128; 2],
+    pub amounts: [[u64; 2]; 2],
+    pub proof: Vec<u8>,
+    pub index: TickIndex,
+}
+
+pub fn prepare_swap_pair(
+    pool: Digest,
+    initial: PoolBalances,
+    index: TickIndex,
+    opening: [u128; 2],
+    [first_request, second_request]: [Request; 2],
+) -> Option<PairExecution> {
+    if opening.iter().any(|&quantity| quantity > u128::from(MAX_AMOUNT)) || first_request.fee_bps != second_request.fee_bps {
+        return None;
+    }
+    let first = prepare_swap(pool, initial, index, first_request)?;
+    let intermediate = settle_balance(opening, first_request, &first)?;
+    let first_state = PoolBalances { revision: initial.revision, ..first.successor };
+    let second = prepare_swap(pool, first_state, first.index, second_request)?;
+    let closing = settle_balance(intermediate, second_request, &second)?;
+    if closing.iter().any(|&quantity| quantity > u128::from(MAX_AMOUNT)) {
+        return None;
+    }
+
+    let (mode, specified, limit) = order_words(second_request);
+    let mut proof = Vec::with_capacity(PAIR_HEADER_BYTES + first.proof.len() + second.proof.len());
+    proof.extend((first.proof.len() as u64 / STEP_BYTES as u64).to_le_bytes());
+    proof.extend(first_state.tick.to_le_bytes());
+    proof.extend(mode.to_le_bytes());
+    proof.extend(specified.to_le_bytes());
+    proof.extend(limit.to_le_bytes());
+    proof.extend(second_request.price_limit.to_le_bytes());
+    proof.extend(opening[0].to_le_bytes());
+    proof.extend(opening[1].to_le_bytes());
+    proof.extend(first.proof);
+    proof.extend(second.proof);
+    Some(PairExecution {
+        successor: second.successor,
+        closing,
+        amounts: [[first.input, first.output], [second.input, second.output]],
+        proof,
+        index: second.index,
+    })
+}
+
+fn settle_balance(mut opening: [u128; 2], request: Request, quote: &SwapExecution) -> Option<[u128; 2]> {
+    let spent = usize::from(request.direction == Direction::BToA);
+    opening[spent] = opening[spent].checked_sub(u128::from(quote.input))?;
+    opening[1 - spent] = opening[1 - spent].checked_add(u128::from(quote.output))?;
+    for (asset, &principal) in quote.successor.principal.iter().enumerate() {
+        let reserve = principal.checked_add(quote.successor.position_fees[asset])?.checked_add(quote.successor.surplus[asset])?;
+        if reserve > u128::from(MAX_AMOUNT) {
+            return None;
+        }
+    }
+    Some(opening)
 }
 
 pub struct SwapWitness<'a> {

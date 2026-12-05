@@ -2,23 +2,13 @@ use super::*;
 use crate::{
     backend::FEE,
     concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, SwapWitness, STEPS},
-    concentrated_tick_history::{
-        read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, ReplayLimits, TickCheckpoint, TickContracts, TickSnapshot,
-    },
     pool_history::NodeHistoryError,
     route_search::{discover, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, Trade},
 };
 
 use ckb_types::core::Capacity;
 
-const COLD_REPLAY: ReplayLimits = ReplayLimits { window_blocks: 4, max_windows: 128 };
 const ROUTE_COSTS: Costs = Costs { fee_shannons: FEE, cycles: 5_000_000, witness_bytes: 4_608, occupied_shannons: 200_000_000_000 };
-
-enum TickRead<'a> {
-    Cold,
-    Checkpoint(&'a Path),
-    Historical,
-}
 
 pub(super) fn observe(
     node: &mut Backend,
@@ -244,32 +234,4 @@ fn quote_from_confirmed_index(pool: &Pool, observed: &TickSnapshot, request: Req
     );
     ensure!(route.origin == origin, "route quote did not retain its confirmed tip");
     Ok(route.amounts)
-}
-
-fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef, mode: TickRead<'_>) -> Result<TickSnapshot> {
-    let source = PoolSource {
-        network: node.network_domain,
-        pool_type: pool.identity.clone(),
-        state_lock: programs.state_lock.script(&script_hash(&pool.identity)),
-        creation: pool.state.clone(),
-        creation_block: pool.creation_block,
-    };
-    let layout = |program: &Program, name| {
-        fixed_cell_contracts(&program.metadata)?.remove(name).with_context(|| format!("missing {name} layout"))
-    };
-    let contracts = TickContracts {
-        pool: &layout(&programs.pool, "PoolState")?,
-        position: &layout(&programs.position, "PositionState")?,
-        receipt: &layout(&programs.swap, "SwapReceipt")?,
-        reserve_code: programs.reserve.script(&[]).code_hash(),
-        position_code: programs.position.script(&[]).code_hash(),
-        receipt_code: programs.swap.script(&[]).code_hash(),
-    };
-    match mode {
-        TickRead::Cold => Ok(read_ticks_paginated(&source, &pool.key, &contracts, tip, COLD_REPLAY, &node.rpc)?),
-        TickRead::Checkpoint(path) => {
-            Ok(read_ticks_from_checkpoint(&source, &pool.key, &contracts, tip, TickCheckpoint::load(path)?, &node.rpc)?)
-        }
-        TickRead::Historical => Ok(read_ticks(&source, &pool.key, &contracts, tip, &node.rpc)?),
-    }
 }
