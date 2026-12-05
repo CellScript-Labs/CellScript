@@ -325,6 +325,13 @@ positions of `NestedValues`, `NestedBytesView`, `NestedRecordView`,
 their distinct admission, ownership, source and codec contracts. Ordinary
 nominal/generic applications continue to take type arguments.
 
+The `maximum_bytes` argument of `witness::bounded_raw`, `witness::bounded_lock`,
+`witness::bounded_entry` and `witness::bounded_output_type` also accepts a
+`u64` module constant. It follows the same constant-reference rules within
+the inclusive range `0..=65536`. The active lexical binding for a named bound
+must be a module constant. An annotation such as `WitnessBytesView<output_type,
+LIMIT>` must resolve to the same owner and bound as the constructor.
+
 Named bounds normalize to the existing literal type/policy nodes before layout,
 specialization and artifact admission. They introduce no new encoded format or
 V0 hash spelling. Formatting preserves the authored constant names and comments;

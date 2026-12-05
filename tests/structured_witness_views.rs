@@ -23,10 +23,15 @@ fn structured_witness_owners_preserve_inferred_bytes_and_execute_explicit_annota
             let edition = CellScriptEdition::Edition2027;
             for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
                 let mut baseline = None;
-                for annotation in [String::new(), format!(": WitnessBytesView<{owner}, 64>")] {
+                for (annotation, limit) in [
+                    (String::new(), "64"),
+                    (format!(": WitnessBytesView<{owner}, 64>"), "64"),
+                    (format!(": WitnessBytesView<{owner}, LIMIT>"), "LIMIT"),
+                ] {
                     let source = format!(
-                        "module structured_witness;\naction verify() -> u64 {{ \n\
-                         let args = witness::args(0);\nlet view{annotation} = witness::bounded_{owner}(args, 64);\n\
+                        "module structured_witness;\nprivate const WIDTH: u64 = 64;\nprivate const LIMIT: u64 = WIDTH;\n\
+                         action verify() -> u64 {{ \n\
+                         let args = witness::args(0);\nlet view{annotation} = witness::bounded_{owner}(args, {limit});\n\
                          require view.size == {length};\nrequire witness::u64_le(view, 0) == {expected};\nreturn 0;\n}}"
                     );
                     let result = cellscript::compile_with_executable_surface_policy(
@@ -48,6 +53,51 @@ fn structured_witness_owners_preserve_inferred_bytes_and_execute_explicit_annota
                 }
             }
         }
+    }
+}
+
+#[test]
+fn witness_bound_constants_resolve_in_their_defining_module() {
+    let root = tempfile::tempdir().unwrap();
+    let library = root.path().join("library.cell");
+    let entry = root.path().join("main.cell");
+    let library_source = "module library; private const WIDTH: u64 = 64; public const LIMIT: u64 = WIDTH;";
+    std::fs::write(&library, library_source).unwrap();
+    let entry_source = |bound: &str| {
+        format!(
+            "module consumer;
+         use library::LIMIT as IMPORTED;
+         const WIDTH: u64 = 3;
+         action inspect() {{
+             let field = witness::bounded_output_type(source::input(0), {bound});
+             require field.size == 8;
+         }}"
+        )
+    };
+    let options = CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() };
+    let compile = |source: &str| {
+        std::fs::write(&entry, source).unwrap();
+        cellscript::compile_file(entry.to_str().unwrap(), options.clone())
+    };
+    let literal = compile(&entry_source("64")).unwrap();
+    for bound in ["IMPORTED", "library::LIMIT"] {
+        let named = compile(&entry_source(bound)).unwrap();
+        named.validate().unwrap();
+        assert_eq!(named.artifact_bytes, literal.artifact_bytes, "{bound}");
+    }
+    let shadowed = entry_source("IMPORTED").replace("action inspect()", "action inspect(witness IMPORTED: u64)");
+    for (source, message) in [
+        (entry_source("library::WIDTH"), "maximum_bytes: u64"),
+        (shadowed, "maximum_bytes must be an integer literal or a u64 module constant"),
+    ] {
+        let sources = [
+            cellscript::InMemorySource { path: "library.cell".into(), source: library_source.into(), role: None },
+            cellscript::InMemorySource { path: "main.cell".into(), source, role: None },
+        ];
+        let report =
+            cellscript::compile_sources_metadata_with_diagnostics(&sources, "main.cell", CellScriptEdition::Edition2027, None);
+        assert!(report.metadata.is_none());
+        assert!(report.diagnostics.iter().any(|error| error.message.contains(message)), "{:?}", report.diagnostics);
     }
 }
 

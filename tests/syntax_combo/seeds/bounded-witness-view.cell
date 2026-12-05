@@ -1,13 +1,15 @@
 // audit: phase=accept
 module cellscript::audit::seed_bounded_witness_view;
 
+private const FIELD_BYTES: u64 = 1024;
+
 action inspect() -> u64 {
 
         let witness_args = witness::args(0);
         let raw = witness::bounded_raw(witness_args, 4096);
-        let lock: WitnessBytesView<lock, 1024> = witness::bounded_lock(witness_args, 1024);
+        let lock: WitnessBytesView<lock, FIELD_BYTES> = witness::bounded_lock(witness_args, FIELD_BYTES);
         let entry = witness::bounded_entry(witness_args, 4096);
-        let output_type = witness::bounded_output_type(witness_args, 1024);
+        let output_type = witness::bounded_output_type(witness_args, FIELD_BYTES);
         let digest = witness::blake2b(raw);
         let transaction_hash = ckb::transaction_hash();
         require lock.size <= 1024;

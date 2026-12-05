@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 impl IrGenerator<'_> {
     pub(super) fn lower_constant(&mut self, name: &str, span: Span, block: &mut IrBlock) -> Option<IrOperand> {
-        let (value, expected_ty) = self.constants.get(name)?.clone();
-        match value {
+        let constant = self.constants.get(name)?.clone();
+        let expected_ty = self.convert_type(&constant.ty);
+        match constant.value {
             Expr::Integer(n) => Self::integer_const_for_expected_type(n, &expected_ty)
                 .map(|value| self.typed_integer_operand(name, value, &expected_ty, block))
                 .or_else(|| {
@@ -21,7 +22,7 @@ impl IrGenerator<'_> {
                 let items = bytes.into_iter().map(IrConst::U8).collect::<Vec<_>>();
                 Some(IrOperand::Const(IrConst::Array(items)))
             }
-            _ => self.contextual_integer_operand(&value, &expected_ty, block).or_else(|| {
+            value => self.contextual_integer_operand(&value, &expected_ty, block).or_else(|| {
                 self.record_error(format!("constant '{name}' uses an expression IR lowering does not support"), span);
                 None
             }),

@@ -1060,6 +1060,27 @@ action inspect(witness maximum: u64) -> u64 {
         assert!(error.message.contains("maximum_bytes"), "unexpected bounded-witness diagnostic: {error}");
     }
 
+    for (declarations, prelude, bound, message) in [
+        ("const LIMIT: u64 = 65537;", "", "LIMIT", "0..=65536"),
+        ("const LIMIT: u64 = 18446744073709551616;", "", "LIMIT", "declared scalar type"),
+        ("const LIMIT: u64 = 32 + 32;", "", "LIMIT", "expressions are not evaluated"),
+        ("const LIMIT: u64 = OTHER; const OTHER: u64 = LIMIT;", "", "LIMIT", "cyclic unsigned bound"),
+        ("", "let maximum = 64;", "maximum", "u64 module constant"),
+        ("const LIMIT: u32 = 64;", "", "LIMIT", "maximum_bytes: u64"),
+    ] {
+        let source = format!(
+            "module invalid_bound; {declarations}
+            action inspect() -> u64 {{
+                {prelude}
+                let bytes = witness::bounded_raw(witness::args(0), {bound});
+                return bytes.size;
+            }}"
+        );
+        let report = cellscript::compile_metadata_with_diagnostics(&source, CellScriptEdition::Edition2027, None);
+        assert!(report.metadata.is_none(), "{source}");
+        assert!(report.diagnostics.iter().any(|error| error.message.contains(message)), "{source}: {:?}", report.diagnostics);
+    }
+
     let error = compile_failure(
         r#"module runtime_views::unbounded_witness_hash;
 

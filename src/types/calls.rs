@@ -33,7 +33,7 @@ impl TypeChecker<'_> {
                 if let Some(view_type) = self.infer_transaction_view_constructor(name, call, arg_types)? {
                     return Ok(view_type);
                 }
-                if let Some(view_type) = Self::witness_bytes_view_type(name, call, arg_types)? {
+                if let Some(view_type) = self.witness_bytes_view_type(env, name, call, arg_types)? {
                     return Ok(view_type);
                 }
                 if name == crate::commitment_contract::COMMIT_FUNCTION {

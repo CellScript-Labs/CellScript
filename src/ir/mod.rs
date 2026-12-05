@@ -1440,7 +1440,7 @@ pub struct IrGenerator<'a> {
     type_validity: HashMap<String, Vec<IrValidityPredicate>>,
     enum_variants: HashMap<String, HashMap<String, u64>>,
     enum_definitions: HashMap<String, EnumDef>,
-    constants: HashMap<String, (Expr, IrType)>,
+    constants: HashMap<String, crate::ast::ConstDef>,
     function_param_types: HashMap<String, Vec<IrType>>,
     external_function_param_types: HashMap<String, Vec<IrType>>,
     function_return_types: HashMap<String, Option<IrType>>,
@@ -1845,7 +1845,7 @@ impl<'scope> IrGenerator<'scope> {
                 self.type_field_order.insert(name.clone(), fields.iter().map(|field| field.name.clone()).collect());
             }
             if let Item::Const(c) = item {
-                self.constants.insert(c.name.clone(), (c.value.clone(), self.convert_type(&c.ty)));
+                self.constants.insert(c.name.clone(), c.clone());
             }
             match item {
                 Item::Resource(r) => {

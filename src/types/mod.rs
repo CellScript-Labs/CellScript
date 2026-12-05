@@ -170,6 +170,11 @@ impl TypeEnv {
         self.vars.get(name).or_else(|| self.parent.as_ref().and_then(|p| p.lookup(name)))
     }
 
+    /// The outer module environment contains constant declarations only.
+    fn has_callable_binding(&self, name: &str) -> bool {
+        self.parent.as_ref().is_some_and(|parent| self.vars.contains_key(name) || parent.has_callable_binding(name))
+    }
+
     pub fn is_mutable(&self, name: &str) -> bool {
         self.mutability.get(name).copied().or_else(|| self.parent.as_ref().map(|p| p.is_mutable(name))).unwrap_or(false)
     }

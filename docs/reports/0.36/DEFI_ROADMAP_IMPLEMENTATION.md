@@ -803,7 +803,7 @@ bytes. The run's
 | Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. A production probe using `hash_pair` in this linked package returned checker `V2420` for a compression-helper write without private stack provenance. | Document the byte domains together. Isolate the pair-helper checker case and add independent compiler/checker parity coverage if the rejection persists in a minimal fixture. |
 
 | Tagged Type-policy calls | A fixed-group `policy-witness-v1` probe rejected the linked tick validator with `E2101`. Its helper takes a fixed tick record and the call graph includes wide values. The ordinary single-entry action with the same validator passes production verification and VM tests. | Extend bounded policy call admission to checked fixed aggregate and wide arguments. Prove the same call ABI and byte bindings in both independent verification modes. |
-| Witness bound constants | `witness::bounded_output_type` rejects a named `u64` constant as its byte limit. The receipt uses a literal 17,192-byte limit for two tapes of at most eight records and a 136-byte donation header. | Accept resolved integer constants for bounded witness limits. Apply the same size and type checks and bind the evaluated limit in the independent artifact evidence. |
+| Witness bound constants | `witness::bounded_output_type` originally rejected a named `u64` constant as its byte limit. The receipt needs 17,192 bytes for two tapes of at most eight records and a 136-byte donation header. | Bounded witness constructors resolve `u64` module constants through the existing closed unsigned-bound evaluator. The receipt now uses `MAX_TAPE_BYTES`. The resolved owner and size use the same checked lowering as a literal. |
 | Bundled package graph | The development gate returned `UPG3001` because the bundled package's lockfile still carried an older root-source fingerprint. | Refreshed the fixture through `cellc lock`. The offline schema-v2 update plan reports `ready`, retains canonical reverse-dependent build units and leaves the checked-in lockfile byte-for-byte intact. |
 | Variable proof payloads | A direct witness enum carrying a 14-hash proof passes production verification with a 449-byte fixed slot, including its empty variant. A `BoundedList` probe could not use length or indexing outside its lifecycle use, and a nested record rejected an array of hashes as a fixed field. | Exercise bounded variable-count fixed records through a general read-only witness interface. Specify canonical short/empty encoding, field and index bounds, and generated codec parity. |
 | Fixed record calls | A flat private swap-order record reached executable admission with each field marked unavailable after call inlining. Reading the admitted typed receipt and deriving the same scalar values inside the consuming helper compiles and passes independent verification. | Preserve checked field provenance when a fixed record is inlined into a loop caller. Cover wide and Boolean fields together with optimized and unoptimized artifact parity. |
@@ -815,6 +815,13 @@ bytes. The run's
 
 Each observation comes from a source or execution probe. It is independent of
 the unresolved protocol items above.
+
+The bounded-witness constant probe produced the same ELF as the previous
+compiler's literal form. All four witness owners execute in CKB-VM under
+standard compilation and with optimizations disabled. Imported aliases
+resolve in the module that declares them. The `MAX_TAPE_BYTES` receipt ELF
+matches the literal-bound receipt deployed by the pinned node, with
+SHA-256 `e868c8a7e599091609e1bfe15b63955faf51b3ef3fcaaa5d42964a14b0697086`.
 
 The signed-literal regression checked seven witness values from `i32::MIN`
 through `i32::MAX` in CKB-VM, under both standard compilation and disabled

@@ -1,5 +1,5 @@
 use super::{witness_bytes_view_parts, BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrType, IrVar, LoweredExpr};
-use crate::ast::{CallExpr, Expr};
+use crate::ast::CallExpr;
 use std::collections::HashMap;
 
 impl IrGenerator<'_> {
@@ -19,12 +19,18 @@ impl IrGenerator<'_> {
             "witness::bounded_output_type" => WitnessBytesOwner::OutputType,
             _ => return None,
         };
-        let Expr::Integer(maximum) = call.args.get(1)? else {
-            return None;
-        };
+        let maximum =
+            match crate::source_bounds::witness_maximum(name, call, &self.module.name, self.nested_resolver, &self.constants, |path| {
+                vars.contains_key(path)
+            }) {
+                Ok(maximum) => maximum,
+                Err(error) => {
+                    self.errors.borrow_mut().push(error);
+                    return None;
+                }
+            };
         let lowered = self.lower_expr(&call.args[0], current, blocks, vars);
         let active = lowered.current?;
-        let maximum = u64::try_from(*maximum).ok()?;
         let dest =
             self.new_var(format!("bounded_witness_{}", owner.as_str()), IrType::WitnessBytes(WitnessBytesViewType { owner, maximum }));
         self.block_mut(blocks, active).instructions.push(IrInstruction::Move { dest: dest.clone(), src: lowered.operand });

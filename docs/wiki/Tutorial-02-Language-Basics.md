@@ -807,6 +807,7 @@ interchangeable.
 selected field to be exactly 32 bytes. Larger sibling fields are allowed.
 For variable-length signatures or other payloads, use
 `witness::bounded_lock(input, maximum_bytes)` and read or hash the complete view.
+The byte maximum can be an integer literal or a `u64` module constant.
 The former truncating and zero-padding projections have been removed.
 
 `lock_args Address` is already bound to the executing lock script's typed

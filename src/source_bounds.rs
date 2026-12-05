@@ -1,16 +1,60 @@
 //! Closed unsigned scalar resolution for source bounds. This admits literal
 //! constants and references to such constants, not general constant evaluation.
-use crate::ast::{BoundReference, Expr, Item, Module, Type, TypeArgument, UnsignedBound, ValueCollectionKind};
+use crate::ast::{BoundReference, CallExpr, ConstDef, Expr, Item, Module, Type, TypeArgument, UnsignedBound, ValueCollectionKind};
 use crate::error::{CompileError, DiagnosticCode, Result, Span};
-use crate::resolve::ModuleResolver;
+use crate::resolve::{ConstantDef, ModuleResolver};
+use std::collections::HashMap;
 
 const MAX_BOUND_REFERENCE_DEPTH: usize = 32;
 
 pub(crate) fn resolve(bound: &UnsignedBound, module: &str, resolver: &ModuleResolver) -> Result<u128> {
     match bound {
         UnsignedBound::Literal(value) => Ok(*value),
-        UnsignedBound::Reference(reference) => resolve_reference(reference, module, resolver, &mut Vec::new()),
+        UnsignedBound::Reference(reference) => {
+            resolve_reference(reference, module, &|scope, path| resolver.resolve_constant_with_module(scope, path), &mut Vec::new())
+                .map(|(_, value)| value)
+        }
     }
+}
+
+pub(crate) fn witness_maximum(
+    name: &str,
+    call: &CallExpr,
+    module: &str,
+    resolver: Option<&ModuleResolver>,
+    local_constants: &HashMap<String, ConstDef>,
+    is_local_binding: impl Fn(&str) -> bool,
+) -> Result<u64> {
+    let maximum = match call.args.get(1) {
+        Some(Expr::Integer(value)) => *value,
+        Some(Expr::Identifier(path)) if !is_local_binding(path) => {
+            let lookup = |scope: &str, path: &str| {
+                if scope == module {
+                    let local = path.strip_prefix(module).and_then(|suffix| suffix.strip_prefix("::")).unwrap_or(path);
+                    if let Some(constant) = local_constants.get(local) {
+                        return Some((
+                            module.to_string(),
+                            ConstantDef { name: constant.name.clone(), ty: constant.ty.clone(), value: constant.value.clone() },
+                        ));
+                    }
+                }
+                resolver?.resolve_constant_with_module(scope, path)
+            };
+            let reference = BoundReference { path: path.clone(), span: call.span };
+            let (ty, value) = resolve_reference(&reference, module, &lookup, &mut Vec::new())
+                .map_err(|cause| error(format!("{name} maximum_bytes: {}", cause.message), call.span))?;
+            if ty != Type::U64 {
+                return Err(error(format!("{name} maximum_bytes constant must have type u64"), call.span));
+            }
+            value
+        }
+        _ => return Err(error(format!("{name} maximum_bytes must be an integer literal or a u64 module constant"), call.span)),
+    };
+    let limit = crate::ast::MAX_WITNESS_BYTES_VIEW;
+    if maximum > u128::from(limit) {
+        return Err(error(format!("{name} maximum_bytes must be in 0..={limit}"), call.span));
+    }
+    Ok(maximum as u64)
 }
 
 fn error(message: impl Into<String>, span: Span) -> CompileError {
@@ -20,14 +64,13 @@ fn error(message: impl Into<String>, span: Span) -> CompileError {
 fn resolve_reference(
     reference: &BoundReference,
     module: &str,
-    resolver: &ModuleResolver,
+    lookup: &impl Fn(&str, &str) -> Option<(String, ConstantDef)>,
     active: &mut Vec<(String, String)>,
-) -> Result<u128> {
+) -> Result<(Type, u128)> {
     if active.len() >= MAX_BOUND_REFERENCE_DEPTH {
         return Err(error(format!("unsigned bound references exceed the depth limit of {MAX_BOUND_REFERENCE_DEPTH}"), reference.span));
     }
-    let (owner, constant) = resolver
-        .resolve_constant_with_module(module, &reference.path)
+    let (owner, constant) = lookup(module, &reference.path)
         .ok_or_else(|| error(format!("unsigned bound '{}' must name an accessible constant", reference.path), reference.span))?;
     let identity = (owner.clone(), constant.name.clone());
     if active.contains(&identity) {
@@ -49,7 +92,9 @@ fn resolve_reference(
     active.push(identity);
     let value = match constant.value {
         Expr::Integer(value) => Ok(value),
-        Expr::Identifier(path) => resolve_reference(&BoundReference { path, span: reference.span }, &owner, resolver, active),
+        Expr::Identifier(path) => {
+            resolve_reference(&BoundReference { path, span: reference.span }, &owner, lookup, active).map(|(_, value)| value)
+        }
         _ => Err(error(
             format!(
                 "unsigned bound '{}::{}' requires an integer literal or constant reference; expressions are not evaluated",
@@ -63,7 +108,7 @@ fn resolve_reference(
     if value > maximum {
         return Err(error(format!("unsigned bound '{}::{}' exceeds its declared scalar type", owner, constant.name), reference.span));
     }
-    Ok(value)
+    Ok((constant.ty, value))
 }
 
 /// The constructor owns its argument kinds. Ordinary nominal applications

@@ -34,6 +34,8 @@ private const PAIR_HEADER_BYTES: u64 = 88;
 
 private const DONATING_PAIR_HEADER_BYTES: u64 = 136;
 
+private const MAX_TAPE_BYTES: u64 = 17192;
+
 public resource SwapReceipt has store {
     pool: Hash,
     owner: Hash,
@@ -200,7 +202,7 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
     };
     let proof_index = cell_witnesses + output_index;
     let source_view = source::input(proof_index);
-    let tape = witness::bounded_output_type(source_view, 17192);
+    let tape = witness::bounded_output_type(source_view, MAX_TAPE_BYTES);
     let raw = witness::bounded_raw(source_view, 65536);
     let header_bytes = if donating {
         DONATING_PAIR_HEADER_BYTES

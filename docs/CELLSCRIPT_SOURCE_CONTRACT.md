@@ -36,7 +36,8 @@ entry and deployment ABIs.
 Named unsigned bounds retain a source reference until lexical constant
 resolution, then normalize to the existing literal types and policy limits.
 Supported arrays, named `data_shape`/`collections`/`cell_roles` bounds and closed
-builtin numeric type arguments share that rule. Only unsigned scalar literals
+builtin numeric type arguments share that rule. Bounded witness constructors
+also accept resolved `u64` module constants for their byte maximum. Only unsigned scalar literals
 and constant-reference chains are admitted; calls and computed expressions do
 not acquire compile-time execution. Declaration widths, visibility, reference
 depth and the original domain-specific limits remain checked. See the

@@ -1,8 +1,8 @@
 use super::{
-    type_repr, TypeChecker, CKB_CELL_DEP_VIEW_TYPE, CKB_HEADER_DEP_VIEW_TYPE, CKB_INPUT_VIEW_TYPE, CKB_OUTPUT_VIEW_TYPE,
+    type_repr, TypeChecker, TypeEnv, CKB_CELL_DEP_VIEW_TYPE, CKB_HEADER_DEP_VIEW_TYPE, CKB_INPUT_VIEW_TYPE, CKB_OUTPUT_VIEW_TYPE,
     CKB_OUT_POINT_TYPE, CKB_SCRIPT_VIEW_TYPE, CKB_WITNESS_ARGS_VIEW_TYPE, CKB_WITNESS_BYTES_MAX,
 };
-use crate::ast::{CallExpr, Expr, Type};
+use crate::ast::{CallExpr, Type};
 use crate::error::{CompileError, Result};
 
 impl TypeChecker<'_> {
@@ -23,7 +23,13 @@ impl TypeChecker<'_> {
         (view.maximum <= CKB_WITNESS_BYTES_MAX).then(|| (view.owner.as_str().to_string(), view.maximum))
     }
 
-    pub(super) fn witness_bytes_view_type(name: &str, call: &CallExpr, arg_types: &[Type]) -> Result<Option<Type>> {
+    pub(super) fn witness_bytes_view_type(
+        &self,
+        env: &TypeEnv,
+        name: &str,
+        call: &CallExpr,
+        arg_types: &[Type],
+    ) -> Result<Option<Type>> {
         use cellscript_artifact_checker::view_types::WitnessBytesOwner;
         let owner = match name {
             "witness::bounded_raw" => WitnessBytesOwner::Raw,
@@ -38,15 +44,14 @@ impl TypeChecker<'_> {
         if !Self::is_witness_args_view_type(&arg_types[0]) || arg_types[1] != Type::U64 {
             return Err(CompileError::new(format!("{} expects (witness_view, maximum_bytes: u64)", name), call.span));
         }
-        let maximum = match call.args.get(1) {
-            Some(Expr::Integer(value)) if *value <= u128::from(CKB_WITNESS_BYTES_MAX) => *value as u64,
-            Some(Expr::Integer(_)) => {
-                return Err(CompileError::new(format!("{} maximum_bytes must be in 0..={}", name, CKB_WITNESS_BYTES_MAX), call.span));
-            }
-            _ => {
-                return Err(CompileError::new(format!("{} maximum_bytes must be an integer literal", name), call.span));
-            }
-        };
+        let maximum = crate::source_bounds::witness_maximum(
+            name,
+            call,
+            self.current_module.as_deref().unwrap_or_default(),
+            self.resolver,
+            &self.constants,
+            |path| env.has_callable_binding(path),
+        )?;
         Ok(Some(Type::witness_bytes_view(owner, maximum)))
     }
 
