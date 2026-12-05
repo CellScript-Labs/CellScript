@@ -42,6 +42,7 @@ jobs:
           --health-retries 10
     env:
       CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "1"
       WRANGLER_HIDE_BANNER: "true"
       WRANGLER_SEND_METRICS: "false"
       CARGO_TARGET_DIR: /tmp/cellscript-ci-target
