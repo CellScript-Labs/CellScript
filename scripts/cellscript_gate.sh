@@ -882,6 +882,9 @@ run_backend_gate() {
     fi
     require_cmd cargo
     require_cmd rg
+    # The final counter test consumes the receipt made by the stateful
+    # scenario command and needs the same pinned checkout.
+    local -x CELLSCRIPT_CKB_REPO="${CELLSCRIPT_CKB_REPO:-$ROOT_DIR/../ckb}"
 
     prepare_novaseal_checkout
     check_source_policy
