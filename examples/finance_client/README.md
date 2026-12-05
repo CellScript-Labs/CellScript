@@ -78,6 +78,21 @@ sampling gaps and zero-liquidity intervals have distinct outcomes. A query
 uses the caller's explicit coverage watermark and freshness thresholds.
 The BigInt suite compares 820 distinct windows with a per-time-unit model.
 
+[`route_search.rs`](route_search.rs) searches simple currency paths across
+supplied snapshots of constant-product and concentrated pools. The search
+accepts up to 256 pools, four hops and a caller-specified exploration budget
+up to 1,024 paths. It reports when that budget truncates the search. Quotes
+carry the supplied chain and reference block, the chosen predecessor
+OutPoints, and tick roots for concentrated legs. Exact-output paths quote
+backward, and both modes require each intermediate amount to be consumed
+by the following leg. The rank uses output net of estimated network fees,
+or input plus estimated network fees. The caller supplies the conversion
+rate. Occupied capacity, witness bytes and cycles have separate quote
+budgets. Incomplete snapshots and unsupported extension configurations are
+returned as named unavailable entries. The routine works on the supplied
+snapshot set. Live indexing, split execution and transaction construction
+remain separate work.
+
 Quotation is based on supplied state. Resolve the actual live predecessors and
 complete Script identities before construction, and bind the final signed
 transaction to the immutable user intent. The ordinary Type/Lock groups enforce
@@ -105,7 +120,7 @@ cargo test --locked -p cellscript --test finance_quotes -- --nocapture
 cargo test --locked -p cellscript --test finance_protocol -- --nocapture
 cargo test --locked -p cellscript --test finance_orders -- --nocapture
 cargo test --locked -p cellscript --test finance_concentrated_positions --test finance_concentrated_swaps
-cargo test --locked -p cellscript --test finance_settlement_batch --test finance_price_history
+cargo test --locked -p cellscript --test finance_settlement_batch --test finance_price_history --test finance_route_search
 ```
 
 `finance_quotes` uses an independently written Node BigInt model; exact-output

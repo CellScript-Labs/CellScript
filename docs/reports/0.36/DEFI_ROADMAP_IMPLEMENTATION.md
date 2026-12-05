@@ -47,7 +47,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | Position lifecycle, ownership transfer, collection and non-custodial subscriptions exercised through the SDK and on-chain validation. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | Bounded command plans and authorized liquidity migration, with complete signing, execution and settlement evidence. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
-| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | Authenticated indexing, extension-aware quotes and route discovery that reproduce the proposed transition using exact deployed identities. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded paths from supplied constant-product and concentrated snapshots, carries predecessor and tick-root coordinates, and ranks routes using net amounts and fee estimates. It reports incomplete observations and unsupported extensions. Node indexing and reorg recovery, split execution and extension-aware transaction construction remain open. |
 
 ## Compiler, grammar and package tooling findings
 
