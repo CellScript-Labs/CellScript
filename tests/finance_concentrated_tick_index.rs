@@ -486,6 +486,20 @@ fn sdk_requires_complete_canonical_leaves_for_the_observed_root() {
     assert_eq!(crossed.packed_bytes().as_slice(), expected.bytes());
     assert_eq!(after_cross.root_hash(), index.changed(64, expected).root());
     assert!(after_cross.cross(current, growth).is_none());
+    let update = after_cross
+        .range_liquidity_update(concentrated_tick_index::RangeLiquidityChange {
+            range: concentrated_positions::TickRange::new(64, LAST_TICK as u64, 1).unwrap(),
+            current: 64,
+            amount: 20,
+            funding: concentrated_positions::FundingChange::Add,
+            active_before: 0,
+            growth: [u128::MAX; 2],
+        })
+        .unwrap();
+    let completed = after_cross.apply_range_update(&update).unwrap();
+    assert!(completed.matches(POOL, update.next_root));
+    assert_eq!(completed.boundary(64, false).unwrap().pivot.tick, update.lower.after);
+
     assert_eq!(reconstructed.swap_ticks().iter().map(|tick| tick.index).collect::<Vec<_>>(), [0, 63, 64, LAST_TICK as u64]);
     assert!(matches!(
         TickIndex::reconstruct(POOL, index.root(), index.sdk_leaves().filter(|(index, _)| *index != 64)),

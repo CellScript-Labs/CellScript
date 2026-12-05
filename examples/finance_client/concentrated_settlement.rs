@@ -4,13 +4,13 @@ use super::{
     concentrated_pool::{Digest, PoolBalances},
     concentrated_positions::{MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE, Q64},
     concentrated_swaps::{price_at_tick, quote_step, Amount, Direction, Request},
-    concentrated_tick_index::TickIndex,
+    concentrated_tick_index::{TickIndex, OPENING_BYTES},
 };
 use cellscript::ckb_blake2b256;
 use ckb_types::{bytes::Bytes, packed, prelude::*};
 
 pub const STEPS: usize = 8;
-pub const STEP_BYTES: usize = 1066;
+pub const STEP_BYTES: usize = size_of::<u64>() + 2 * OPENING_BYTES + 32;
 const NO_TICK: u64 = MAX_TICK + 1;
 
 pub struct SwapExecution {
@@ -158,7 +158,7 @@ pub fn prepare_swap(pool: Digest, initial: PoolBalances, mut index: TickIndex, r
         }
         tape.extend_from_slice(&candidate.map_or(NO_TICK, |opening| opening.index).to_le_bytes());
         tape.extend_from_slice(&boundary.pivot.packed_bytes());
-        tape.extend_from_slice(&candidate.map(|opening| opening.packed_bytes()).unwrap_or([0; 513]));
+        tape.extend_from_slice(&candidate.map(|opening| opening.packed_bytes()).unwrap_or([0; OPENING_BYTES]));
         tape.extend_from_slice(&next.root);
     }
     if gross == 0

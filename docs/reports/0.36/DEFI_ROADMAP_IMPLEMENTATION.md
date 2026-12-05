@@ -33,9 +33,9 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | --- | --- |
 | [#61](https://github.com/CellScript-Labs/CellScript/issues/61) | The [pool and client](../../../examples/finance/concentrated-pool/README.md) implement a canonical key, origin-bound permissionless genesis and reserve custody. Version 2 stores two global fee-growth counters. The pinned node fixture checks concurrent idle donations, reconstructs both pools from live blocks and commits independently owned active positions and fee settlements. The wallet-funded swap uses the same pool and reserve custody path. |
 | [#62](https://github.com/CellScript-Labs/CellScript/issues/62) | The [math package](../../../examples/finance/concentrated-math/README.md) implements an admitted tick and price domain, range funding and one-step swap calculations. The independent model, generated TypeScript witness codec and native verifier agree on 8,516 VM executions. Pool integration belongs to #61 and #63–#65. |
-| [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) supplies those proofs and both openings for fee settlement. The deployed pool verifies paired changes from the spent root through an intermediate root to its successor. A live swap authenticates the nearest boundary, its changed leaf and the root used for the next step. |
+| [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) supplies those proofs and both openings for fee settlement. The deployed pool verifies paired changes from the spent root through an intermediate root to its successor. A live swap authenticates the nearest boundary, its changed leaf and the root used for the next step. The [tick history reader](../../../examples/finance_client/concentrated_tick_history.rs) reconstructs the complete nonempty index from confirmed funding and swap transactions. |
 | [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, origin identity and range. Signed VM transactions settle fees for identical, overlapping and disjoint positions. The pinned node accepts two separate owners at the same range, funding changes, full withdrawal, reopening, transfer and funded closure after the new owner collects the position's fees. Three positions also collect their own post-crossing fees in signed CKB-VM transactions. |
-| [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Discovery of nonempty tick history and general route materialization remain open. |
+| [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Both node swaps build their proofs from the confirmed tick history. General route materialization remains open. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. General batch enforcement against live Cells and the concentrated-pool integration remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [client claim ledger](../../../examples/finance_client/claim_accounting.rs) models deposit, holder transfer, claim-funded principal and redemption for distinct custody, chain and asset scopes. An independent journal covers two assets and two holders. The live custody, claim Type and settlement integration remain open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#native-ckb-and-token-settlement) executes four wallet-funded native/token swaps, rejects an underfunded output and verifies storage top-up and recovery by the same owner. Native pool custody, claim execution and stateful liquidity integration remain open. |
@@ -47,7 +47,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. Subscriptions, delegation, notifications and independent integrator reproduction remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
-| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Discovery of nonempty tick history, fee claims and extension policies, and extension-aware materialization, remain open. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. A confirmed concentrated tick index is available from block replay. General multi-pool materialization, recovery checkpoints for older pools, fee claims and extension policies remain open. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -383,6 +383,37 @@ and 2,877,897 aggregate dry-run cycles, 4,181 and 5,247 transaction bytes,
 and 1,323 and 2,389 witness bytes. The receipt ELF is 90,104 bytes and its
 independent lowering record is 2,151,400 bytes. The node report has SHA-256
 `0da05a5fb3c545d9678a0ed6d2f7cb23f9e0c1460345f7ba5f90bbfdc7885424`.
+
+### Confirmed tick history for live quotes
+
+The [SDK reader](../../../examples/finance_client/concentrated_tick_history.rs)
+recovers initialized leaves, outside growth and the exact pool predecessor
+from committed blocks. It checks the selected network, the five-component
+deployment digest, the full pool Type and Lock, header and transaction
+commitments, and consecutive revisions. The first range can be rebuilt from
+its committed position output. Later funding witnesses must reproduce both
+updates and their intermediate root. The reader derives each swap's side,
+amount and limits from the bound receipt, reconstructs the proof for that
+transaction's actual coordinate, and checks its successor state.
+
+The synthetic block regression places the pool at nonzero input and output
+indices, processes two funding transactions in one block, and replays a
+crossing after a branch replacement. It rejects wrong code pins, a changed
+funding witness, a changed crossing root and an attempt to read the original
+tip through the replacement branch.
+
+The pinned node runs both swaps using an index rebuilt from blocks. On the
+second swap it rolls back to the prior committed state, rejects the replaced
+tip and re-includes the same signed transaction on a new branch. The two
+initialized leaves, the resulting state OutPoint and the resulting root
+agree after re-inclusion. Both receipt capacity refunds still commit.
+The 34-case replay and settlement node report has SHA-256
+`07652f22b2cdd4d70cc7d6f31f9b606f90794bad4da7cc34cb3649c90ef47797`.
+
+The reader uses the shared 4,096-block limit from the pool's creation and
+rebuilds from the creation state on each call. Resuming from a verified
+checkpoint would extend this workflow to older pools and avoid repeated
+history scans.
 
 ### Concentrated price history
 

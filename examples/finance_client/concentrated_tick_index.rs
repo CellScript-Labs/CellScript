@@ -8,10 +8,11 @@ use cellscript::ckb_blake2b256;
 use std::{collections::BTreeMap, ops::Bound};
 
 const LEVELS: usize = 14;
-const TICK_BYTES: usize = 65;
+pub const TICK_BYTES: usize = 65;
 const PATH_BYTES: usize = LEVELS * 32;
-const OPENING_BYTES: usize = TICK_BYTES + PATH_BYTES;
+pub const OPENING_BYTES: usize = TICK_BYTES + PATH_BYTES;
 const UPDATE_BYTES: usize = 2 * TICK_BYTES + PATH_BYTES;
+pub const FUNDING_PROOF_BYTES: usize = 2 * UPDATE_BYTES + 32;
 const EMPTY: Digest = [0; 32];
 type Digest = [u8; 32];
 
@@ -128,8 +129,8 @@ pub struct RangeLiquidityUpdate {
 }
 
 impl RangeLiquidityUpdate {
-    pub fn position_funding_proof(&self) -> [u8; 2 * UPDATE_BYTES + 32] {
-        let mut proof = [0; 2 * UPDATE_BYTES + 32];
+    pub fn position_funding_proof(&self) -> [u8; FUNDING_PROOF_BYTES] {
+        let mut proof = [0; FUNDING_PROOF_BYTES];
         let (boundaries, root) = proof.split_at_mut(2 * UPDATE_BYTES);
         for (update, encoded) in [&self.lower, &self.upper].into_iter().zip(boundaries.chunks_exact_mut(UPDATE_BYTES)) {
             let (before, rest) = encoded.split_at_mut(TICK_BYTES);
@@ -270,6 +271,20 @@ impl TickIndex {
             upper: BoundaryUpdate { before: upper, after: upper_after },
             active_after,
         })
+    }
+
+    pub fn apply_range_update(mut self, update: &RangeLiquidityUpdate) -> Option<Self> {
+        if update.prior_root != self.root {
+            return None;
+        }
+        for change in [&update.lower, &update.upper] {
+            if change.after.gross == 0 {
+                self.leaves.remove(&change.before.index);
+            } else {
+                self.leaves.insert(change.before.index, change.after);
+            }
+        }
+        Self::reconstruct(self.pool, update.next_root, self.leaves).ok()
     }
 
     pub fn position_fee_proof(&self, range: TickRange) -> [u8; 2 * OPENING_BYTES] {

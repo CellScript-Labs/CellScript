@@ -6,7 +6,12 @@ use super::{
 };
 use cellscript::ckb_blake2b256;
 use ckb_sdk::rpc::{CkbRpcClient, RpcError};
-use ckb_types::{core::BlockView, packed, prelude::*, H256};
+use ckb_types::{
+    core::{BlockView, TransactionView},
+    packed,
+    prelude::*,
+    H256,
+};
 use std::{collections::VecDeque, fmt};
 
 pub const MAX_REPLAY_BLOCKS: usize = 4096;
@@ -73,6 +78,8 @@ pub enum PoolHistoryError {
     ClockOrder,
     MissingCreation,
     InvalidState,
+    TickDeployment,
+    TickTransition { revision: u64 },
     Lineage,
     PriceOutOfRange,
     SnapshotChanged,
@@ -292,6 +299,8 @@ pub(super) struct StateTransition<'a> {
     pub block: BlockRef,
     pub revision: u64,
     pub median_millis: u64,
+    pub transaction: &'a TransactionView,
+    pub input_index: Option<usize>,
 }
 
 pub(super) fn replay_states<E: From<PoolHistoryError>>(
@@ -324,16 +333,16 @@ pub(super) fn replay_states<E: From<PoolHistoryError>>(
             return Err(PoolHistoryError::ClockOrder.into());
         }
         for tx in block.transactions() {
-            let spends_current = predecessor.as_ref().is_some_and(|(point, _)| tx.input_pts_iter().any(|input| input == *point));
+            let input_index = predecessor.as_ref().and_then(|(point, _)| tx.input_pts_iter().position(|input| input == *point));
             let mut matching =
                 tx.outputs().into_iter().enumerate().filter(|(_, output)| output.type_().to_opt().as_ref() == Some(&source.pool_type));
             let Some((index, output)) = matching.next() else {
-                if spends_current {
+                if input_index.is_some() {
                     return Err(PoolHistoryError::Lineage.into());
                 }
                 continue;
             };
-            if matching.next().is_some() || predecessor.is_some() != spends_current {
+            if matching.next().is_some() || predecessor.is_some() != input_index.is_some() {
                 return Err(PoolHistoryError::Lineage.into());
             }
             let point = packed::OutPoint::new(tx.hash(), u32::try_from(index).map_err(|_| PoolHistoryError::InvalidState)?);
@@ -353,6 +362,8 @@ pub(super) fn replay_states<E: From<PoolHistoryError>>(
                 block: current,
                 revision,
                 median_millis: timed.median_millis,
+                transaction: &tx,
+                input_index,
             })?;
             predecessor = Some((point, revision));
         }

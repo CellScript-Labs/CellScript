@@ -1,0 +1,240 @@
+//! Reconstruct an authenticated tick index from committed concentrated pool transactions.
+
+use super::{
+    cell_index::BlockRef,
+    concentrated_pool::{script_hash, Digest, PoolBalances, PoolKey, PositionOpening},
+    concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
+    concentrated_settlement::{prepare_swap, receipt_script, STEPS, STEP_BYTES},
+    concentrated_swaps::{Amount, Direction, Request},
+    concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
+    pool_history::{read_at_node, replay_states, NodeHistoryError, PoolHistoryError, PoolSource, StateTransition, TimedBlock},
+};
+use cellscript::{ckb_blake2b256, fixed_cell_builder::FixedCellContract};
+use ckb_sdk::rpc::CkbRpcClient;
+use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
+use std::collections::BTreeMap;
+
+#[derive(Clone)]
+pub struct TickContracts<'a> {
+    pub pool: &'a FixedCellContract,
+    pub position: &'a FixedCellContract,
+    pub receipt: &'a FixedCellContract,
+    pub reserve_code: packed::Byte32,
+    pub position_code: packed::Byte32,
+    pub receipt_code: packed::Byte32,
+}
+
+#[derive(Debug)]
+pub struct TickSnapshot {
+    pub tip: BlockRef,
+    pub state: packed::OutPoint,
+    pub balances: PoolBalances,
+    pub index: TickIndex,
+}
+
+impl TickSnapshot {
+    pub fn replay<E: From<PoolHistoryError>>(
+        source: &PoolSource,
+        key: &PoolKey,
+        contracts: &TickContracts<'_>,
+        tip: BlockRef,
+        fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    ) -> Result<Self, E> {
+        let asset = key.assets[0].code_hash();
+        let codes = [
+            asset.clone(),
+            contracts.reserve_code.clone(),
+            source.state_lock.code_hash(),
+            contracts.position_code.clone(),
+            contracts.receipt_code.clone(),
+        ];
+        let hashes = codes.iter().flat_map(|code| code.as_slice().iter().copied()).collect::<Vec<_>>();
+        if key.assets[1].code_hash() != asset || key.deployment != ckb_blake2b256(&hashes) {
+            return Err(PoolHistoryError::TickDeployment.into());
+        }
+        let pool_hash = script_hash(&source.pool_type);
+        let mut current: Option<Self> = None;
+        replay_states(source, tip, fetch, |state| {
+            let live = key
+                .inspect_candidate(source.network, &source.pool_type, &source.state_lock.code_hash(), &state.output, state.data)
+                .ok_or(PoolHistoryError::InvalidState)?;
+            let balances = read_balances(contracts.pool, state.data).ok_or(PoolHistoryError::InvalidState)?;
+            if live.revision != state.revision || live.revision != balances.revision {
+                return Err(PoolHistoryError::Lineage);
+            }
+            let index = if let Some(prior) = current.take() {
+                advance(prior, balances, &state, contracts, pool_hash, key)
+            } else {
+                TickIndex::reconstruct(pool_hash, balances.root, []).ok().filter(|_| balances.liquidity == 0)
+            }
+            .ok_or(PoolHistoryError::TickTransition { revision: state.revision })?;
+            current = Some(Self { tip, state: state.point, balances, index });
+            Ok(())
+        })?;
+        current.ok_or_else(|| PoolHistoryError::MissingCreation.into())
+    }
+}
+
+pub fn read_ticks(
+    source: &PoolSource,
+    key: &PoolKey,
+    contracts: &TickContracts<'_>,
+    tip: BlockRef,
+    client: &CkbRpcClient,
+) -> Result<TickSnapshot, NodeHistoryError> {
+    read_at_node(source, tip, client, |fetch| TickSnapshot::replay(source, key, contracts, tip, fetch))
+}
+
+fn field<const N: usize>(fields: &BTreeMap<&str, &[u8]>, name: &str) -> Option<[u8; N]> {
+    (*fields.get(name)?).try_into().ok()
+}
+
+fn read_balances(layout: &FixedCellContract, data: &[u8]) -> Option<PoolBalances> {
+    let fields = layout.decode_fields(data).ok()?;
+    let wide = |name| Some(u128::from_le_bytes(field(&fields, name)?));
+    let price = wide("sqrt_price")?;
+    let tick = u64::from_le_bytes(field(&fields, "tick_index")?);
+    let liquidity = u64::try_from(wide("active_liquidity")?).ok()?;
+    if !(MIN_PRICE..=MAX_PRICE).contains(&price) || tick > MAX_TICK || liquidity > MAX_AMOUNT {
+        return None;
+    }
+    Some(PoolBalances {
+        price,
+        tick,
+        liquidity,
+        root: field(&fields, "tick_root")?,
+        principal: [wide("principal_a")?, wide("principal_b")?],
+        position_fees: [wide("position_fees_a")?, wide("position_fees_b")?],
+        growth: [wide("fee_growth_a")?, wide("fee_growth_b")?],
+        surplus: [wide("idle_surplus_a")?, wide("idle_surplus_b")?],
+        revision: u64::from_le_bytes(field(&fields, "revision")?),
+    })
+}
+
+fn advance(
+    prior: TickSnapshot,
+    balances: PoolBalances,
+    state: &StateTransition<'_>,
+    contracts: &TickContracts<'_>,
+    pool: Digest,
+    key: &PoolKey,
+) -> Option<TickIndex> {
+    let tx = state.transaction;
+    let state_output = usize::try_from(u32::from(state.point.index())).ok()?;
+    let companion = state_output + 3;
+    let output = tx.outputs().get(companion);
+    let script = output.as_ref().and_then(|cell| cell.type_().to_opt());
+    if script.as_ref().is_some_and(|script| script.code_hash() == contracts.receipt_code && script.hash_type().as_slice() == [4]) {
+        let output = output?;
+        let data = tx.outputs_data().get(companion)?.raw_data();
+        let request = read_order(contracts.receipt, &data, pool, script_hash(&output.lock()), key.fee)?;
+        if script? != receipt_script(pool, &prior.state, contracts.receipt_code.clone()) {
+            return None;
+        }
+        let witness_index = tx.inputs().len().max(tx.outputs().len()).checked_add(state_output)?;
+        let proof = witness_output(tx, witness_index)??;
+        let plan = prepare_swap(pool, prior.balances, prior.index, request)?;
+        return (plan.successor == balances && same_swap_proof(&proof, &plan.proof)).then_some(plan.index);
+    }
+    if balances.root == prior.balances.root {
+        return (balances.tick == prior.balances.tick
+            && balances.price == prior.balances.price
+            && balances.liquidity == prior.balances.liquidity)
+            .then_some(prior.index);
+    }
+
+    let script = script?;
+    if script.code_hash() != contracts.position_code || script.hash_type().as_slice() != [4] {
+        return None;
+    }
+    let data = tx.outputs_data().get(companion)?.raw_data();
+    let fields = contracts.position.decode_fields(&data).ok()?;
+    let opening = PositionOpening {
+        pool: field(&fields, "pool")?,
+        owner: field(&fields, "owner")?,
+        boundaries: [u64::from_le_bytes(field(&fields, "lower")?), u64::from_le_bytes(field(&fields, "upper")?)],
+        liquidity: u64::try_from(u128::from_le_bytes(field(&fields, "liquidity")?)).ok()?,
+    };
+    if opening.pool != pool || opening.owner != script_hash(&output?.lock()) || opening.liquidity > MAX_AMOUNT {
+        return None;
+    }
+    let position = TickRange::new(opening.boundaries[0], opening.boundaries[1], key.spacing)?;
+    let compact = prior.balances.root == [0; 32]
+        && prior.balances.principal == [0; 2]
+        && prior.balances.growth == [0; 2]
+        && script == opening.script(contracts.position_code.clone(), &prior.state);
+    let proof = if compact { None } else { Some(witness_output(tx, state.input_index?)??) };
+    let (funding, amount) = match &proof {
+        None => (FundingChange::Add, opening.liquidity),
+        Some(bytes) => funding_amount(bytes)?,
+    };
+    let update = prior.index.range_liquidity_update(RangeLiquidityChange {
+        range: position,
+        current: prior.balances.tick,
+        amount,
+        funding,
+        active_before: prior.balances.liquidity,
+        growth: prior.balances.growth,
+    })?;
+    if balances.root != update.next_root
+        || balances.liquidity != update.active_after
+        || balances.tick != prior.balances.tick
+        || balances.price != prior.balances.price
+        || balances.growth != prior.balances.growth
+        || proof.is_some_and(|proof| proof.as_ref() != update.position_funding_proof())
+    {
+        return None;
+    }
+    prior.index.apply_range_update(&update)
+}
+
+fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Digest, fee_bps: u64) -> Option<Request> {
+    let fields = layout.decode_fields(data).ok()?;
+    if field::<32>(&fields, "pool")? != pool || field::<32>(&fields, "owner")? != owner {
+        return None;
+    }
+    let mode = u64::from_le_bytes(field(&fields, "mode")?);
+    let specified = u64::from_le_bytes(field(&fields, "specified")?);
+    let limit = u64::from_le_bytes(field(&fields, "limit")?);
+    let amount = match mode {
+        0 | 1 => Amount::ExactInput { gross: specified, minimum_output: limit },
+        2 | 3 => Amount::ExactOutput { output: specified, maximum_input: limit },
+        _ => return None,
+    };
+    let direction = if mode % 2 == 0 { Direction::AToB } else { Direction::BToA };
+    Some(Request { amount, direction, price_limit: u128::from_le_bytes(field(&fields, "price_limit")?), fee_bps, step_limit: STEPS })
+}
+
+fn witness_output(tx: &TransactionView, index: usize) -> Option<Option<Bytes>> {
+    let raw = tx.witnesses().get(index)?.raw_data();
+    let witness = packed::WitnessArgs::from_slice(&raw).ok()?;
+    Some(witness.output_type().to_opt().map(|value| value.raw_data()))
+}
+
+fn funding_amount(proof: &[u8]) -> Option<(FundingChange, u64)> {
+    if proof.len() != FUNDING_PROOF_BYTES {
+        return None;
+    }
+    let before = u128::from_le_bytes(proof[..size_of::<u128>()].try_into().ok()?);
+    let after = u128::from_le_bytes(proof[TICK_BYTES..TICK_BYTES + size_of::<u128>()].try_into().ok()?);
+    let direction = if after > before { FundingChange::Add } else { FundingChange::Remove };
+    Some((direction, u64::try_from(after.abs_diff(before)).ok()?))
+}
+
+fn same_swap_proof(proof: &[u8], expected: &[u8]) -> bool {
+    const CANDIDATE_OFFSET: usize = size_of::<u64>() + OPENING_BYTES;
+    const CANDIDATE_SIGN: usize = CANDIDATE_OFFSET + 2 * size_of::<u128>();
+    const ROOT_OFFSET: usize = CANDIDATE_OFFSET + OPENING_BYTES;
+    if proof.len() != expected.len() {
+        return false;
+    }
+    proof.chunks_exact(STEP_BYTES).zip(expected.chunks_exact(STEP_BYTES)).all(|(actual, step)| {
+        // The receipt checks only the sign byte of an absent candidate.
+        let absent = step[..size_of::<u64>()] == (MAX_TICK + 1).to_le_bytes();
+        actual == step
+            || (absent
+                && actual[..CANDIDATE_OFFSET] == step[..CANDIDATE_OFFSET]
+                && actual[CANDIDATE_SIGN] <= 1
+                && actual[ROOT_OFFSET..] == step[ROOT_OFFSET..])
+    })
+}

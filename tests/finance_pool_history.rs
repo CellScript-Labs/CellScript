@@ -10,9 +10,18 @@ mod concentrated_pool;
 #[path = "../examples/finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_settlement.rs"]
+#[allow(dead_code)]
+mod concentrated_settlement;
 #[path = "../examples/finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;
+#[path = "../examples/finance_client/concentrated_tick_history.rs"]
+#[allow(dead_code)]
+mod concentrated_tick_history;
+#[path = "../examples/finance_client/concentrated_tick_index.rs"]
+#[allow(dead_code)]
+mod concentrated_tick_index;
 #[path = "../examples/finance_client/pool_history.rs"]
 #[allow(dead_code)]
 mod pool_history;
@@ -37,6 +46,9 @@ use concentrated_pool::{script_hash, PoolKey};
 use pool_history::{HistoryWindow, PoolHistory, PoolHistoryError, PoolSource, TimedBlock, MAX_REPLAY_BLOCKS};
 use price_consumer::{check_a_for_b, ConsumerError, ConsumerPolicy, Execution};
 use price_history::HistoryError;
+
+#[path = "support/finance_concentrated_tick_history.rs"]
+mod tick_history;
 
 struct Fixture {
     source: PoolSource,
@@ -151,6 +163,27 @@ fn reference(timed: &TimedBlock) -> BlockRef {
     BlockRef { hash: timed.block.hash().unpack(), height: timed.block.number() }
 }
 
+fn contract(fields: &[(&str, Vec<u8>)]) -> FixedCellContract {
+    FixedCellContract {
+        schema_hash: String::new(),
+        encoded_bytes: fields.iter().map(|(_, value)| value.len() as u32).sum(),
+        fields: fields
+            .iter()
+            .map(|(name, value)| FixedCellFieldContract {
+                name: (*name).into(),
+                ty: match value.len() {
+                    8 => "u64",
+                    16 => "u128",
+                    32 => "Hash",
+                    _ => unreachable!(),
+                }
+                .into(),
+                width: value.len() as u32,
+            })
+            .collect(),
+    }
+}
+
 #[test]
 fn concentrated_history_weights_squared_prices_signed_ticks_and_active_liquidity() {
     let asset = |tag: u8| packed::Script::new_builder().code_hash([tag; 32].pack()).hash_type(4u8).build();
@@ -169,25 +202,7 @@ fn concentrated_history_weights_squared_prices_signed_ticks_and_active_liquidity
         .lock(state_lock.clone())
         .type_(Some(pool_type.clone()).pack())
         .build();
-    let layout = FixedCellContract {
-        schema_hash: String::new(),
-        encoded_bytes: 504,
-        fields: key
-            .idle_state_fields(0, [0; 2])
-            .iter()
-            .map(|(name, value)| FixedCellFieldContract {
-                name: (*name).into(),
-                ty: match value.len() {
-                    8 => "u64",
-                    16 => "u128",
-                    32 => "Hash",
-                    _ => unreachable!(),
-                }
-                .into(),
-                width: value.len() as u32,
-            })
-            .collect(),
-    };
+    let layout = contract(&key.idle_state_fields(0, [0; 2]));
     let state = |input, revision, tick_index, liquidity: u128, root: [u8; 32]| {
         let price = concentrated_swaps::price_at_tick(tick_index).unwrap();
         let fields = key.idle_state_fields(revision, [0; 2]);

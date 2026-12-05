@@ -13,7 +13,7 @@ pub const KEY_BYTES: usize = 200;
 pub const STATE_BYTES: usize = 504;
 pub type Digest = [u8; 32];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PoolBalances {
     pub price: u128,
     pub tick: u64,

@@ -28,6 +28,8 @@ mod concentrated_settlement;
 #[path = "../../finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;
+#[path = "../../finance_client/concentrated_tick_history.rs"]
+mod concentrated_tick_history;
 #[path = "../../finance_client/concentrated_tick_index.rs"]
 #[allow(dead_code)]
 mod concentrated_tick_index;

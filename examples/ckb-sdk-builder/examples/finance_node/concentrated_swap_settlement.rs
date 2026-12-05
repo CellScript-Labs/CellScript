@@ -1,5 +1,8 @@
 use super::*;
-use crate::concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, STEPS};
+use crate::{
+    concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, STEPS},
+    concentrated_tick_history::{read_ticks, TickContracts, TickSnapshot},
+};
 
 pub(super) fn observe(
     node: &mut Backend,
@@ -35,10 +38,10 @@ fn settle(
     request: Request,
     label: &str,
 ) -> Result<Value> {
+    let before = observe_ticks(node, programs, pool, current_tip(node)?)?;
+    ensure!(before.state == live.cells[0] && before.balances == live.balances, "{label} replayed a different pool predecessor");
     let hash = script_hash(&pool.identity);
-    let index = TickIndex::reconstruct(hash, live.balances.root, live.position.boundaries.into_iter().zip(live.ticks))
-        .map_err(|error| anyhow::anyhow!("swap predecessor root: {error:?}"))?;
-    let plan = prepare_swap(hash, live.balances, index, request).with_context(|| format!("{label} swap quote"))?;
+    let plan = prepare_swap(hash, before.balances, before.index, request).with_context(|| format!("{label} swap quote"))?;
     ensure!(plan.crossings == [live.position.boundaries[1]], "{label} did not cross the live upper tick");
     let source_asset = usize::from(request.direction == Direction::BToA);
     let wallet_input = &live.funding_cells[source_asset];
@@ -63,16 +66,54 @@ fn settle(
         outputs.len(),
     );
     let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
+    let before_reorg = (request.direction == Direction::AToB).then(|| node.live.clone());
     let (signed, admission) = submit_with_limits(node, programs, &tx, 7500, 4608)?;
     let points = node.complete_submitted(&signed, label, admission)?;
     for (point, output) in points.iter().zip(&expected) {
         ensure!(node.refresh(point)? == *output, "{label} committed a different Cell than the SDK built");
     }
+    let mut after = observe_ticks(node, programs, pool, current_tip(node)?)?;
+    ensure!(after.state == points[0] && after.balances == plan.successor, "{label} replayed a different successor");
+    ensure!(after.index.swap_ticks() == plan.index.swap_ticks(), "{label} replayed different boundary changes");
+    let mut reorganization = Value::Null;
+    if let Some(saved_live) = before_reorg {
+        node.node.rpc("truncate", vec![json!(prefixed(&before.tip.hash))])?;
+        let reverted_tip = current_tip(node)?;
+        ensure!(reverted_tip == before.tip, "{label} rolled back to a different tip");
+        ensure!(observe_ticks(node, programs, pool, after.tip).is_err(), "{label} accepted the replaced tip");
+        let reverted = observe_ticks(node, programs, pool, reverted_tip)?;
+        ensure!(reverted.state == before.state && reverted.balances == before.balances, "{label} retained a reverted tick root");
+
+        node.live = saved_live;
+        node.node.rpc("generate_block", vec![])?;
+        node.node.wait_tx_pool_tip("concentrated swap reinclusion")?;
+        CkbSdkAcceptance::new(&node.rpc).send_transaction(&signed)?;
+        let rebroadcast = json!({"test_driver_action":"rebroadcast identical signed swap bytes after a test-chain reorganization"});
+        let repeated = node.complete_submitted(&signed, &format!("{label}-reincluded"), rebroadcast)?;
+        let replacement = observe_ticks(node, programs, pool, current_tip(node)?)?;
+        ensure!(
+            repeated == points && replacement.state == after.state && replacement.tip != after.tip,
+            "{label} reinclusion changed the transaction state or reused the replaced tip"
+        );
+        ensure!(
+            replacement.balances == after.balances && replacement.index.swap_ticks() == after.index.swap_ticks(),
+            "{label} reinclusion reconstructed a different tick index"
+        );
+        reorganization = json!({
+            "original_tip":prefixed(&after.tip.hash),
+            "rollback_tip":prefixed(&reverted.tip.hash),
+            "rollback_root":prefixed(&reverted.balances.root),
+            "replacement_tip":prefixed(&replacement.tip.hash),
+            "replacement_root":prefixed(&replacement.balances.root),
+        });
+        after = replacement;
+    }
+
     live.cells[..3].clone_from_slice(&points[..3]);
     live.funding_cells[source_asset] = points[5].clone();
     live.balances = plan.successor;
     for (current, bound) in live.ticks.iter_mut().zip(live.position.boundaries) {
-        *current = plan.index.boundary(bound, true).map_err(|error| anyhow::anyhow!("committed swap tick: {error:?}"))?.pivot.tick;
+        *current = after.index.boundary(bound, true).map_err(|error| anyhow::anyhow!("committed swap tick: {error:?}"))?.pivot.tick;
     }
     let receipt_capacity = expected[3].0.capacity();
     let mut refund = cell(owner, None, vec![]);
@@ -80,6 +121,29 @@ fn settle(
     let refund_point = wallet_action(node, &programs.swap, wallet, points[3].clone(), refund, &format!("{label}-refund"))?;
     Ok(json!({"case":label, "pay_in":plan.input, "receive":plan.output, "crossings":plan.crossings,
         "tick":live.balances.tick, "active_liquidity":live.balances.liquidity,
-        "proof_bytes":plan.proof.len(), "tick_root":prefixed(&live.balances.root),
-        "receipt_capacity_refund":prefixed(refund_point.as_slice())}))
+        "proof_bytes":plan.proof.len(), "tick_root":prefixed(&live.balances.root), "replay_tip":prefixed(&after.tip.hash),
+        "replayed_state":prefixed(after.state.as_slice()), "initialized_ticks":after.index.swap_ticks().len(),
+        "reorganization":reorganization, "receipt_capacity_refund":prefixed(refund_point.as_slice())}))
+}
+
+fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef) -> Result<TickSnapshot> {
+    let source = PoolSource {
+        network: node.network_domain,
+        pool_type: pool.identity.clone(),
+        state_lock: programs.state_lock.script(&script_hash(&pool.identity)),
+        creation: pool.state.clone(),
+        creation_block: pool.creation_block,
+    };
+    let layout = |program: &Program, name| {
+        fixed_cell_contracts(&program.metadata)?.remove(name).with_context(|| format!("missing {name} layout"))
+    };
+    let contracts = TickContracts {
+        pool: &layout(&programs.pool, "PoolState")?,
+        position: &layout(&programs.position, "PositionState")?,
+        receipt: &layout(&programs.swap, "SwapReceipt")?,
+        reserve_code: programs.reserve.script(&[]).code_hash(),
+        position_code: programs.position.script(&[]).code_hash(),
+        receipt_code: programs.swap.script(&[]).code_hash(),
+    };
+    Ok(read_ticks(&source, &pool.key, &contracts, tip, &node.rpc)?)
 }

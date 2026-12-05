@@ -29,6 +29,11 @@ Lock includes this trailing witness in its signature. The
 [Rust builder](../../finance_client/concentrated_settlement.rs) assembles the
 single-pool transaction proof from an index reconstructed at the predecessor
 root.
+The [tick history SDK](../../finance_client/concentrated_tick_history.rs)
+can reconstruct that index from the selected node's confirmed blocks and
+return the paired state OutPoint and tip. The private-node fixture rebuilds
+the proof input before each swap and checks the index again after re-inclusion
+of an identical signed swap on a replacement branch.
 
 The proof consists of one to eight 1,066-byte records. Each record contains an
 eight-byte little-endian boundary index, a 513-byte pivot opening, a 513-byte
