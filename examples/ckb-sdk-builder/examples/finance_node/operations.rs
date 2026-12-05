@@ -791,7 +791,13 @@ fn signer_callbacks(
     Ok(())
 }
 
-fn rpc_fault_and_reorg(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &mut Wallet) -> Result<()> {
+fn rpc_fault_and_reorg(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &mut Pool,
+    wallet: &mut Wallet,
+    observe_index: bool,
+) -> Result<()> {
     let funding = wallet.funding()?;
     let (unsigned, next, _) = protocol::swap(programs, node, pool, wallet, funding, 100, quote::Direction::AForB)?;
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &unsigned)?;
@@ -823,6 +829,7 @@ fn rpc_fault_and_reorg(node: &mut Backend, programs: &Programs, pool: &mut Pool,
     let pool_evidence = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
     let durable = client.begin_submission(&pool_evidence, &journal)?;
     let pre_tip = node.node.rpc("get_tip_header", vec![])?;
+    let mut index_observation = observe_index.then(|| super::index_observation::IndexObservation::start(node, pool)).transpose()?;
     let live_before = node.live.clone();
     let (proxy, forwarded) = forward_then_drop(&node.node.rpc_url)?;
     let fault_client = CkbRpcClient::new_with_timeout(&proxy, Duration::from_millis(100))?;
@@ -854,8 +861,14 @@ fn rpc_fault_and_reorg(node: &mut Backend, programs: &Programs, pool: &mut Pool,
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&pending)?)?;
     node.complete_submitted(&signed,"operations-original-commits-after-real-transport-error",json!({"journal":durable,"actual_node_forwarded_response":actual_response,"sdk_error":format!("{fault_error:?}"),"signed_node_execution":dry,"tx_pool":pool_evidence}))?;
     let first = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
+    if let Some(observation) = &mut index_observation {
+        observation.included(node, packed::OutPoint::new(signed.hash(), 0), &first)?;
+    }
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&first)?)?;
     node.node.rpc("truncate", vec![pre_tip["hash"].clone()])?;
+    if let Some(observation) = &mut index_observation {
+        observation.rolled_back(node)?;
+    }
     let absent = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&absent)?)?;
     if observer.state() != RecoveryState::Reorged {
@@ -872,6 +885,9 @@ fn rpc_fault_and_reorg(node: &mut Backend, programs: &Programs, pool: &mut Pool,
         json!({"test_driver_action":"rebroadcast-identical-original-after-actual-truncate; observer-has-no-send-api"}),
     )?;
     let second = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
+    if let Some(observation) = index_observation {
+        observation.finish(node, &second)?;
+    }
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&second)?)?;
     if first["tx_status"]["block_hash"] == second["tx_status"]["block_hash"] {
         bail!("inclusion did not change");
@@ -903,6 +919,7 @@ pub fn run(
     first: &mut Wallet,
     second: &mut Wallet,
     assets: [packed::Script; 2],
+    observe_index: bool,
 ) -> Result<Value> {
     split_wallets(node, programs, first, second, &assets)?;
     let mut pools =
@@ -932,7 +949,7 @@ pub fn run(
     samples.push(clock.finish(node, programs, "same-order-fill-versus-cancel", 1)?);
     mark(node);
     let clock = Clock::start(node, programs, &pools[0].points)?;
-    rpc_fault_and_reorg(node, programs, &mut pools[0], first)?;
+    rpc_fault_and_reorg(node, programs, &mut pools[0], first, observe_index)?;
     samples.push(clock.finish(node, programs, "rpc-forward-drop-and-actual-reorg", 1)?);
     samples.extend(node.full_operation_samples.iter().cloned());
     let mut latencies =

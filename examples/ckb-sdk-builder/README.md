@@ -233,6 +233,15 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
   --lane operations --run-dir target/finance-node/operations-pilot
 ```
 
+Add `--observe-index true` to observe the same recovery scenario with the
+finance Cell index. Use a fresh run directory. The fixture tracks the exact
+pool Type Script hash through the first inclusion, private-node rollback and
+reinclusion of the same signed transaction. It compares the resulting live
+Cells and their creation blocks with a clean replay from genesis.
+`finance-cell-index-reorg.json` records both inclusion hashes, the restored
+tip and the comparison result. The observation covers one constant-product
+pool. Timing from this run includes the additional RPC and replay work.
+
 `whole_operation_samples` start before quote/argument construction and canonical
 data/witness encoding, and cover actual live resolution, packing, adapter checks,
 signing, submission and inclusion or an intended late rejection. Named C1/C3

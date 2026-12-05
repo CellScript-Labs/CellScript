@@ -27,6 +27,7 @@ impl Programs {
         let artifacts = run.join("artifacts");
         let compile = |name: &str, action| {
             Program::compile(&packages.join("finance").join(name), name, action, cellc, &backend.chain, &backend.genesis, &artifacts)
+                .with_context(|| format!("compile the {name} package for the private node"))
         };
         let asset = compile("asset", true)?;
         let reserve = compile("reserve", false)?;
@@ -46,7 +47,7 @@ impl Programs {
             let mut source = String::from("module finance_deployment;\n");
             for (name, hash) in values {
                 let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-                source.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\") }}\n"));
+                source.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
             }
             fs::write(packages.join("finance/deployment/src/lib.cell"), source)?;
             Ok(())

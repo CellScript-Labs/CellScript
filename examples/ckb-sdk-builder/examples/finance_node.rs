@@ -7,6 +7,13 @@ mod allocation;
 mod backend;
 #[path = "finance_node/bundle.rs"]
 mod bundle;
+#[path = "../../finance_client/cell_index.rs"]
+#[allow(dead_code)]
+mod cell_index;
+#[path = "../../finance_client/cell_index_rpc.rs"]
+mod cell_index_rpc;
+#[path = "finance_node/index_observation.rs"]
+mod index_observation;
 #[path = "finance_node/operations.rs"]
 mod operations;
 #[path = "finance_node/operations_limits.rs"]
@@ -54,6 +61,7 @@ struct Options {
     second: bool,
     include_orders: bool,
     operations: bool,
+    observe_index: bool,
     c4: bool,
     resource_limits: Option<PathBuf>,
     operations_limits: Option<PathBuf>,
@@ -80,6 +88,7 @@ impl Options {
             second: false,
             include_orders: true,
             operations: false,
+            observe_index: false,
             c4: false,
             resource_limits: None,
             operations_limits: None,
@@ -98,6 +107,7 @@ impl Options {
                 "--reserve-b" => value.b = next.parse()?,
                 "--resource-limits" => value.resource_limits = Some(next.into()),
                 "--operations-limits" | "--whole-operation-limits" => value.operations_limits = Some(next.into()),
+                "--observe-index" => value.observe_index = next.parse().context("--observe-index expects true or false")?,
                 "--lane" => {
                     value.operations = next == "operations";
                     value.c4 = next == "complete-c4";
@@ -116,6 +126,9 @@ impl Options {
                 }
                 _ => bail!("unknown option {argument}"),
             }
+        }
+        if value.observe_index && !value.operations {
+            bail!("--observe-index requires the operations reorg fixture");
         }
         if value.operations && (value.second || value.fee != 30 || value.nonce != 1 || value.a != 100_000 || value.b != 500_000) {
             bail!("operations lane uses the fixed reference profile; parameters for its experiments are recorded separately");
@@ -198,6 +211,7 @@ fn application_source_hashes() -> Value {
         ("finance_node.rs", include_str!("finance_node.rs")),
         ("finance_node/backend.rs", include_str!("finance_node/backend.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
+        ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
         ("finance_node/operations.rs", include_str!("finance_node/operations.rs")),
@@ -209,6 +223,8 @@ fn application_source_hashes() -> Value {
         ("finance_client/quote.rs", include_str!("../../finance_client/quote.rs")),
         ("finance_client/recovery.rs", include_str!("../../finance_client/recovery.rs")),
         ("finance_client/journal.rs", include_str!("../../finance_client/journal.rs")),
+        ("finance_client/cell_index.rs", include_str!("../../finance_client/cell_index.rs")),
+        ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
     ];
     sources
         .into_iter()
@@ -501,7 +517,8 @@ fn execute(options: &Options) -> Result<()> {
         eprintln!("[finance-node] issuing two genuinely enforcing assets");
         let assets = protocol::issue_assets(&programs, &mut node, &mut wallet, &mut secondary)?;
         if options.operations {
-            operational_recovery = Some(operations::run(&mut node, &programs, &mut wallet, &mut secondary, assets)?);
+            operational_recovery =
+                Some(operations::run(&mut node, &programs, &mut wallet, &mut secondary, assets, options.observe_index)?);
             return Ok(());
         }
         eprintln!("[finance-node] creating authentic pool and LP supply");

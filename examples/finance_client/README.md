@@ -105,9 +105,19 @@ genesis by advancing through bounded block ranges. [CKB block structure](https:/
 
 The index suite switches branches through a local RPC fixture and matches
 a clean rebuild. The concentrated-pool suite reconstructs both pools from
-the exact bytes of its signed VM transactions. The fixture's blocks provide
-a local observation timeline. Synchronization to a running node and
-persistent indexing of the full protocol state remain separate work.
+the exact bytes of its signed VM transactions. The
+[private-node operations fixture](../ckb-sdk-builder/README.md) also checks
+live synchronization, rollback and reinclusion for one constant-product
+pool. Persistent indexing of the full protocol state remains open.
+
+[`time_observation.rs`](time_observation.rs) decodes the original transaction
+input `since` field as a lower bound or a relative delay. It checks that
+supplied Header bytes hash to the `HeaderDep` at the requested transaction
+index. Header timestamps and wallet deadlines use milliseconds. Encoded
+`since` timestamp values use seconds. Chain membership and transaction
+maturity are established by the node in its validation context. Wallet
+deadlines apply locally. Transaction `since` and `HeaderDep` provide no
+chain-enforced upper expiry. [CKB RFC 0017](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0017-tx-valid-since/0017-tx-valid-since.md)
 
 [`native_capacity.rs`](native_capacity.rs) measures the occupied capacity of
 each final Cell from its actual Lock, Type and data bytes. It reports
@@ -196,6 +206,7 @@ cargo test --locked -p cellscript --test finance_settlement_batch --test finance
 cargo test --locked -p cellscript --test finance_native_capacity --test finance_swap_fees --test finance_inventory_curve
 cargo test --locked -p cellscript --test finance_claim_accounting --test finance_liquidity_migration
 cargo test --locked -p cellscript --test finance_cell_index --test finance_concentrated_pool
+cargo test --locked -p cellscript --test finance_time_observation --test typed_runtime_views
 cargo test --locked -p cellscript --test finance_protocol migration_quote_matches_existing_signed_withdraw_swap_and_deposit_groups
 ```
 
