@@ -1,11 +1,16 @@
 use super::*;
-use concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, STEPS, STEP_BYTES};
+use concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, SwapWitness, STEPS, STEP_BYTES};
 use concentrated_swaps::{quote_swap, Amount, Direction, Estimate, Request, Snapshot};
 
-fn swap_witnesses(programs: &Programs, proof: &[u8], inputs: usize, outputs: usize) -> Vec<packed::Bytes> {
-    let coordinates = [Arg::U64(0), Arg::U64(0)];
+pub(super) fn witness_leg<'a>(programs: &Programs, proof: &'a [u8], state_input: usize, state_output: usize) -> SwapWitness<'a> {
+    let coordinates = [Arg::U64(state_input as u64), Arg::U64(state_output as u64)];
     let entry = |program: &Program| packed::WitnessArgs::from_slice(&program.witness(&coordinates).raw_data()).unwrap();
-    concentrated_settlement::swap_witnesses(entry(&programs.pool), entry(&programs.swap), proof, inputs, outputs)
+    SwapWitness { state_input, state_output, pool_entry: entry(&programs.pool), receipt_entry: entry(&programs.swap), proof }
+}
+
+fn swap_witnesses(programs: &Programs, proof: &[u8], inputs: usize, outputs: usize) -> Vec<packed::Bytes> {
+    concentrated_settlement::swap_witnesses([witness_leg(programs, proof, 0, 0)], inputs, outputs)
+        .unwrap()
         .into_iter()
         .map(|witness| witness.as_bytes().pack())
         .collect()

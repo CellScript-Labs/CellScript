@@ -59,19 +59,56 @@ pub fn receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'stat
     ]
 }
 
-pub fn swap_witnesses(
-    pool_entry: packed::WitnessArgs,
-    receipt_entry: packed::WitnessArgs,
-    proof: &[u8],
+pub struct SwapWitness<'a> {
+    pub state_input: usize,
+    pub state_output: usize,
+    pub pool_entry: packed::WitnessArgs,
+    pub receipt_entry: packed::WitnessArgs,
+    pub proof: &'a [u8],
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum SwapWitnessError {
+    MissingSwap,
+    CellCount,
+    InvalidCoordinates { input: usize, output: usize },
+    ReusedSlot(usize),
+}
+
+/// Place each entry and its signed trailing tape at the coordinates used
+/// by the corresponding pool and receipt groups.
+pub fn swap_witnesses<'a>(
+    swaps: impl IntoIterator<Item = SwapWitness<'a>>,
     input_count: usize,
     output_count: usize,
-) -> Vec<packed::WitnessArgs> {
-    let mut witnesses = vec![packed::WitnessArgs::default(); input_count.max(output_count)];
-    witnesses[0] = pool_entry;
-    witnesses[3] = receipt_entry;
-    let tape = packed::WitnessArgs::new_builder().output_type(Some(Bytes::copy_from_slice(proof)).pack()).build();
-    witnesses.push(tape);
-    witnesses
+) -> Result<Vec<packed::WitnessArgs>, SwapWitnessError> {
+    const MAX_CELLS: usize = 32;
+    let entry_count = input_count.max(output_count);
+    if entry_count > MAX_CELLS {
+        return Err(SwapWitnessError::CellCount);
+    }
+    let mut witnesses = vec![None; entry_count];
+    let mut has_swap = false;
+    for swap in swaps {
+        let input = swap.state_input;
+        let output = swap.state_output;
+        if input > 28 || output > 26 || input + 3 >= input_count || output + 4 >= output_count {
+            return Err(SwapWitnessError::InvalidCoordinates { input, output });
+        }
+        let tape = packed::WitnessArgs::new_builder().output_type(Some(Bytes::copy_from_slice(swap.proof)).pack()).build();
+        let tape_index = entry_count + output;
+        witnesses.resize(witnesses.len().max(tape_index + 1), None);
+        for (index, witness) in [(input, swap.pool_entry), (output + 3, swap.receipt_entry), (tape_index, tape)] {
+            if witnesses[index].replace(witness).is_some() {
+                return Err(SwapWitnessError::ReusedSlot(index));
+            }
+        }
+        has_swap = true;
+    }
+    if !has_swap {
+        return Err(SwapWitnessError::MissingSwap);
+    }
+    Ok(witnesses.into_iter().map(Option::unwrap_or_default).collect())
 }
 
 pub fn prepare_swap(pool: Digest, initial: PoolBalances, mut index: TickIndex, request: Request) -> Option<SwapExecution> {

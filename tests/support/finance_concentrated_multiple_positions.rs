@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 const ALICE: u8 = 0x65;
 const BOB: u8 = 0x66;
 
+#[path = "finance_concentrated_swap_batch.rs"]
+mod swap_batch;
 #[path = "finance_concentrated_swap_settlement.rs"]
 mod swap_settlement;
 #[path = "finance_concentrated_transfer_close.rs"]

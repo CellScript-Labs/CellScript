@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     backend::FEE,
-    concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, STEPS},
+    concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, SwapWitness, STEPS},
     concentrated_tick_history::{
         read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, ReplayLimits, TickCheckpoint, TickContracts, TickSnapshot,
     },
@@ -92,13 +92,15 @@ fn settle(
     let mut inputs = live.cells[..3].to_vec();
     inputs.extend([wallet_input.clone(), wallet.funding()?]);
     let coordinates = [Arg::U64(0), Arg::U64(0)];
-    let witnesses = swap_witnesses(
-        programs.pool.witness(&coordinates)?,
-        programs.swap.witness(&coordinates)?,
-        &plan.proof,
-        inputs.len(),
-        outputs.len(),
-    );
+    let leg = SwapWitness {
+        state_input: 0,
+        state_output: 0,
+        pool_entry: programs.pool.witness(&coordinates)?,
+        receipt_entry: programs.swap.witness(&coordinates)?,
+        proof: &plan.proof,
+    };
+    let witnesses = swap_witnesses([leg], inputs.len(), outputs.len())
+        .map_err(|error| anyhow::anyhow!("concentrated swap witness layout: {error:?}"))?;
     let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
     let before_reorg = (request.direction == Direction::AToB).then(|| node.live.clone());
     let (signed, admission) = submit_with_limits(node, programs, &tx, 7500, ROUTE_COSTS.witness_bytes as usize)?;

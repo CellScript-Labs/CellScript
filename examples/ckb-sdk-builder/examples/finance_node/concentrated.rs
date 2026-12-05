@@ -24,6 +24,8 @@ use std::{fs, path::Path};
 
 #[path = "concentrated_multiple_positions.rs"]
 mod multiple_positions;
+#[path = "concentrated_swap_batch.rs"]
+mod swap_batch;
 
 pub struct Programs {
     asset: Program,
@@ -92,7 +94,7 @@ struct Pool {
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
-    let funding = [20, 7, 4, 2];
+    let funding = [23, 7, 4, 2];
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
         deploy_and_fund(node, &programs.all(), std::array::from_fn(|index| (keys[index], funding[index])))?;
@@ -173,10 +175,38 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "fee_growth_q64":growth.map(|value| value.to_string()),
             "tick_observation":observation}));
     }
-    let opening = open_and_donate(node, programs, &first_pool, &mut first, &mut first_issuer, &first_outputs, &state_contract)?;
+    let (opening, active) =
+        open_and_donate(node, programs, &first_pool, &mut first, &mut first_issuer, &first_outputs, &state_contract)?;
+    let batch_key = PoolKey { fee: 90, ..first_pool.key.clone() };
+    let batch_pool = genesis_from_assets(
+        node,
+        programs,
+        &mut first,
+        0,
+        batch_key,
+        active.funding_cells.clone(),
+        "concentrated-batch-second-pool-genesis",
+    )?;
+    let batch_seed = [
+        batch_pool.state.clone(),
+        packed::OutPoint::new(batch_pool.state.tx_hash(), 1),
+        packed::OutPoint::new(batch_pool.state.tx_hash(), 2),
+        batch_pool.assets[0].clone(),
+        batch_pool.assets[1].clone(),
+    ];
+    let other = open_position(
+        node,
+        programs,
+        &batch_pool,
+        &mut first,
+        &batch_seed,
+        &state_contract,
+        "concentrated-batch-second-pool-funding",
+    )?;
+    let batch = swap_batch::run(node, programs, &mut first, [(&first_pool, &active), (&batch_pool, &other)])?;
     Ok(json!({"pools":pools,"shared_pool_elf_bytes":programs.pool.code().len(),"index_tip_hash":prefixed(&tip.hash),
         "donation_inputs_disjoint":true,"both_donations_submitted_before_mining":true,
-        "price_history":histories,"first_position":opening}))
+        "price_history":histories,"first_position":opening,"swap_batch":batch}))
 }
 
 fn pool_cells(programs: &Programs, pool: &Pool, balances: PoolBalances) -> Result<Vec<Cell>> {
@@ -190,15 +220,15 @@ fn pool_cells(programs: &Programs, pool: &Pool, balances: PoolBalances) -> Resul
     Ok(outputs)
 }
 
-fn open_and_donate(
+fn open_position(
     node: &mut Backend,
     programs: &Programs,
     pool: &Pool,
     wallet: &mut Wallet,
-    peer: &mut Wallet,
     idle: &[packed::OutPoint],
     layout: &FixedCellContract,
-) -> Result<Value> {
+    label: &str,
+) -> Result<LivePosition> {
     let (_, idle_data) = node.refresh(&idle[0])?;
     let fields = layout.decode_fields(&idle_data)?;
     let wide = |field| -> Result<u128> {
@@ -273,7 +303,7 @@ fn open_and_donate(
         ],
     )?;
     let (open, admission) = submit(node, programs, &open)?;
-    let opened = node.complete_submitted(&open, "concentrated-first-funded-position", admission)?;
+    let opened = node.complete_submitted(&open, label, admission)?;
     let (issued, issued_data) = node.refresh(&opened[3])?;
     ensure!(
         issued.type_().to_opt().as_ref() == Some(&position_type)
@@ -281,6 +311,39 @@ fn open_and_donate(
             && issued_data.as_ref() == position_data.as_slice(),
         "position differs from the signed opening"
     );
+
+    Ok(LivePosition {
+        position,
+        script: position_type,
+        account: FeeAccount::default(),
+        balances,
+        ticks: [change.lower.after, change.upper.after],
+        cells: opened[..4].to_vec(),
+        funding_cells: [opened[4].clone(), opened[5].clone()],
+    })
+}
+
+fn open_and_donate(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    wallet: &mut Wallet,
+    peer: &mut Wallet,
+    idle: &[packed::OutPoint],
+    layout: &FixedCellContract,
+) -> Result<(Value, LivePosition)> {
+    let LivePosition { position, script: position_type, balances, ticks, cells: opened, funding_cells, .. } =
+        open_position(node, programs, pool, wallet, idle, layout, "concentrated-first-funded-position")?;
+    let (issued, issued_data) = node.refresh(&opened[3])?;
+    let owner = node.owner(wallet.key);
+    let boundaries = position.boundaries;
+    let full_pool = position.pool;
+    let liquidity = position.liquidity;
+    let prior_growth = balances.growth;
+    let principal = balances.principal;
+    let tick = balances.tick;
+    let range = TickRange::new(boundaries[0], boundaries[1], pool.key.spacing).context("invalid first range")?;
+    let coords = [Arg::U64(0), Arg::U64(0)];
 
     let amounts = [61, 31];
     let quote = quote_donation(prior_growth, liquidity, amounts).context("could not quote the active donation")?;
@@ -293,11 +356,18 @@ fn open_and_donate(
     let mut outputs = pool_cells(programs, pool, donated)?;
     for index in 0..2 {
         let remaining =
-            value(node, &opened[index + 4])?.checked_sub(u128::from(amounts[index])).context("wallet cannot fund donation")?;
+            value(node, &funding_cells[index])?.checked_sub(u128::from(amounts[index])).context("wallet cannot fund donation")?;
         outputs.push(token_cell(&programs.asset, node, &pool.key.assets[index], wallet.key, remaining)?);
     }
     outputs.push(cell(owner.clone(), None, vec![]));
-    let inputs = [opened[0].clone(), opened[1].clone(), opened[2].clone(), opened[4].clone(), opened[5].clone(), wallet.funding()?];
+    let inputs = [
+        opened[0].clone(),
+        opened[1].clone(),
+        opened[2].clone(),
+        funding_cells[0].clone(),
+        funding_cells[1].clone(),
+        wallet.funding()?,
+    ];
     let donation = node.build(&inputs, outputs, 5, vec![programs.pool.witness(&coords)?])?;
     let (donation, admission) = submit(node, programs, &donation)?;
     let successor = node.complete_submitted(&donation, "concentrated-active-donation-after-opening", admission)?;
@@ -313,12 +383,11 @@ fn open_and_donate(
     }
     let (unchanged, archived_data) = node.refresh(&opened[3])?;
     ensure!(unchanged == issued && archived_data == issued_data, "donation changed the position");
-    let index =
-        TickIndex::reconstruct(full_pool, donated.root, [(boundaries[0], change.lower.after), (boundaries[1], change.upper.after)])
-            .map_err(|error| anyhow::anyhow!("settlement predecessor root: {error:?}"))?;
+    let index = TickIndex::reconstruct(full_pool, donated.root, [(boundaries[0], ticks[0]), (boundaries[1], ticks[1])])
+        .map_err(|error| anyhow::anyhow!("settlement predecessor root: {error:?}"))?;
     let proof = index.position_fee_proof(range);
     let inside = range
-        .inside_growth(tick, donated.growth, change.lower.after.growth_outside, change.upper.after.growth_outside)
+        .inside_growth(tick, donated.growth, ticks[0].growth_outside, ticks[1].growth_outside)
         .context("could not calculate authenticated inside growth")?;
     let (payout, fee_account) =
         FeeAccount::default().accrue(liquidity, inside, donated.growth).context("could not accrue position fees")?.quote_collection();
@@ -353,7 +422,7 @@ fn open_and_donate(
         script: position_type.clone(),
         account: fee_account,
         balances: settled,
-        ticks: [change.lower.after, change.upper.after],
+        ticks,
         cells: collected[..4].to_vec(),
         funding_cells: [successor[3].clone(), successor[4].clone()],
     };
@@ -367,19 +436,22 @@ fn open_and_donate(
         funding_results.push(live.fund(node, programs, pool, wallet, (direction, delta), label)?);
     }
     let shared = multiple_positions::observe(node, programs, pool, &mut live, wallet, peer)?;
-    Ok(json!({
-        "position_type":prefixed(&script_hash(&position_type)),
-        "position_out_point":prefixed(opened[3].as_slice()),
-        "pool_after_open":prefixed(opened[0].as_slice()),
-        "pool_after_donation":prefixed(successor[0].as_slice()),
-        "liquidity":liquidity, "ticks":boundaries, "tick_root":prefixed(&donated.root),
-        "principal":principal, "donated":amounts, "fee_growth_q64":quote.growth.map(|value| value.to_string()),
-        "collection":{"pool_out_point":prefixed(collected[0].as_slice()), "position_out_point":prefixed(collected[3].as_slice()),
-            "amounts":payout, "remaining_position_inventory":settled.position_fees, "fractional_q64":fee_account.fraction,
-            "proof_bytes":proof.len()},
-        "funding":funding_results,
-        "shared_range":shared,
-    }))
+    Ok((
+        json!({
+            "position_type":prefixed(&script_hash(&position_type)),
+            "position_out_point":prefixed(opened[3].as_slice()),
+            "pool_after_open":prefixed(opened[0].as_slice()),
+            "pool_after_donation":prefixed(successor[0].as_slice()),
+            "liquidity":liquidity, "ticks":boundaries, "tick_root":prefixed(&donated.root),
+            "principal":principal, "donated":amounts, "fee_growth_q64":quote.growth.map(|value| value.to_string()),
+            "collection":{"pool_out_point":prefixed(collected[0].as_slice()), "position_out_point":prefixed(collected[3].as_slice()),
+                "amounts":payout, "remaining_position_inventory":settled.position_fees, "fractional_q64":fee_account.fraction,
+                "proof_bytes":proof.len()},
+            "funding":funding_results,
+            "shared_range":shared,
+        }),
+        live,
+    ))
 }
 
 struct LivePosition {
@@ -669,21 +741,43 @@ fn genesis(
             .concat(),
     );
     let key = PoolKey { assets: [a, b], network: node.network_domain, deployment, fee, spacing };
+
+    genesis_from_assets(
+        node,
+        programs,
+        wallet,
+        state_index,
+        key,
+        [a_point, b_point],
+        &format!("concentrated-genesis-at-output-{state_index}"),
+    )
+}
+
+fn genesis_from_assets(
+    node: &mut Backend,
+    programs: &Programs,
+    wallet: &mut Wallet,
+    state_index: usize,
+    key: PoolKey,
+    assets: [packed::OutPoint; 2],
+    label: &str,
+) -> Result<Pool> {
     let funding = wallet.funding()?;
     let origin = packed::CellInput::new_builder().previous_output(funding.clone()).build();
     let identity = key.genesis_script(programs.pool.script(&[]).code_hash(), &origin, state_index as u64);
     let mut outputs = vec![cell(node.owner(wallet.key), None, vec![]); state_index];
     outputs.extend(programs.outputs(&key, &identity, 0, [0, 0])?);
-    for point in [&a_point, &b_point] {
+    for point in &assets {
         outputs.push(node.refresh(point)?);
     }
     let change = outputs.len();
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
     let mut witnesses = vec![packed::WitnessArgs::default(); state_index];
     witnesses.push(programs.pool.witness(&[Arg::U64(0), Arg::U64(state_index as u64)])?);
-    let tx = node.build(&[funding, a_point, b_point], outputs, change, witnesses)?;
+    let [a, b] = assets;
+    let tx = node.build(&[funding, a, b], outputs, change, witnesses)?;
     let (signed, admission) = submit(node, programs, &tx)?;
-    let points = node.complete_submitted(&signed, &format!("concentrated-genesis-at-output-{state_index}"), admission)?;
+    let points = node.complete_submitted(&signed, label, admission)?;
     let (state, data) = node.refresh(&points[state_index])?;
     let observed = key
         .inspect_candidate(node.network_domain, &identity, &programs.state_lock.script(&[]).code_hash(), &state, &data)

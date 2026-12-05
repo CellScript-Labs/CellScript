@@ -39,6 +39,12 @@ replays subsequent transactions, and checks that the final pool Cell is live.
 The private-node fixture resumes from disk and checks the index again after
 re-inclusion of an identical signed swap on a replacement branch.
 
+For a prefunded batch, supply one `SwapWitness` per trade to `swap_witnesses`
+and pass the transaction's input and output counts. It places each pool
+entry, receipt entry and proof at its own coordinates and rejects reused
+witness slots. Each trade spends its own wallet funding Cell and creates
+its own payout and any refund.
+
 The proof consists of one to eight 1,066-byte records. Each record contains an
 eight-byte little-endian boundary index, a 513-byte pivot opening, a 513-byte
 candidate opening and a 32-byte successor root. An opening contains the
