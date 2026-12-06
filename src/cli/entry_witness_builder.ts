@@ -32,6 +32,7 @@ export interface EntryWitnessContracts {
   readonly payload_abi: string;
   readonly placement_abi: string;
   readonly placement_field: string;
+  readonly max_serialized_witness_bytes: number;
   readonly magic: readonly number[];
   readonly entries: readonly EntryWitnessEntry[];
 }
@@ -106,4 +107,26 @@ export function encodeEntryWitness(kind: "action" | "lock", name: string, args: 
 
 export function encodeLockEntryWitness(name: string, args: readonly EntryWitnessInput[]): Uint8Array {
   return encodeEntryWitness("lock", name, args);
+}
+
+/** Check ordinary input_type placement with the final sibling lengths.
+ * Supply the lock signature placeholder and output_type when present.
+ * An empty but present sibling still uses a four-byte Molecule Bytes count. */
+export function validateEntryWitnessSize(
+  payload: Uint8Array,
+  siblings: { readonly lock?: Uint8Array; readonly outputType?: Uint8Array } = {},
+): void {
+  const tableHeader = 16;
+  const bytesHeader = 4;
+  const optionalBytes = (field?: Uint8Array) => field === undefined ? 0 : bytesHeader + field.length;
+  const placementOverhead = tableHeader + bytesHeader + optionalBytes(siblings.lock) + optionalBytes(siblings.outputType);
+  const maxWitness = entryWitnessContracts.max_serialized_witness_bytes;
+  const maxPayload = Math.max(0, maxWitness - placementOverhead);
+  const witnessBytes = placementOverhead + payload.length;
+  if (witnessBytes > maxWitness) {
+    throw new Error(
+      `CellScript entry payload is ${payload.length} bytes (maximum ${maxPayload} with these fields); `
+      + `serialized WitnessArgs is ${witnessBytes} bytes (maximum ${maxWitness})`,
+    );
+  }
 }

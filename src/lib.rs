@@ -401,6 +401,8 @@ pub(crate) const ENTRY_WITNESS_ABI_MAGIC: &[u8; 8] = b"CSARGv1\0";
 pub const ENTRY_WITNESS_PLACEMENT_ABI: &str = "cellscript-witnessargs-input-type-v2";
 /// Canonical `WitnessArgs` field owned by the CellScript entry placement ABI.
 pub const ENTRY_WITNESS_PLACEMENT_FIELD: &str = "input_type";
+/// Maximum serialized Molecule WitnessArgs read by an ordinary CKB entry.
+pub const MAX_ENTRY_WITNESS_ARGS_BYTES: usize = 4096;
 /// Script-group-relative witness lookup order used by generated CKB entries.
 pub const ENTRY_WITNESS_PLACEMENT_SOURCE: &str = "group-input-0-then-group-output-0";
 pub const CKB_DEFAULT_HASH_PERSONALIZATION: &[u8; 16] = b"ckb-default-hash";

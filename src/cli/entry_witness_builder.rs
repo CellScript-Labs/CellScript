@@ -38,6 +38,7 @@ pub(super) fn contracts(metadata: &CompileMetadata, actions: &[&crate::ActionMet
         .collect::<Vec<_>>();
     json!({"schema":"cellscript-generated-entry-witness-contract-v1","payload_abi":crate::ENTRY_WITNESS_ABI,
         "placement_abi":crate::ENTRY_WITNESS_PLACEMENT_ABI,"placement_field":crate::ENTRY_WITNESS_PLACEMENT_FIELD,
+        "max_serialized_witness_bytes":crate::MAX_ENTRY_WITNESS_ARGS_BYTES,
         "magic":crate::ENTRY_WITNESS_ABI_MAGIC,"entries":entries})
 }
 

@@ -1178,7 +1178,7 @@ and after the parser change.
 | Bundled package graph | The development gate returned `UPG3001` because the bundled package's lockfile still carried an older root-source fingerprint. | Refreshed the fixture through `cellc lock`. The offline schema-v2 update plan reports `ready`, retains canonical reverse-dependent build units and leaves the checked-in lockfile byte-for-byte intact. |
 | Variable proof payloads | A direct witness enum carrying a 14-hash proof passes production verification with a 449-byte fixed slot, including its empty variant. A `BoundedList` probe could not use length or indexing outside its lifecycle use, and a nested record rejected an array of hashes as a fixed field. | Exercise bounded variable-count fixed records through a general read-only witness interface. Specify canonical short/empty encoding, field and index bounds, and generated codec parity. |
 | Fixed record calls | A flat private swap-order record reached executable admission with each field marked unavailable after call inlining. Reading the admitted typed receipt and deriving the same scalar values inside the consuming helper compiles and passes independent verification. | Preserve checked field provenance when a fixed record is inlined into a loop caller. Cover wide and Boolean fields together with optimized and unoptimized artifact parity. |
-| Entry witness size | A 4,264-byte proof in the pool entry witness failed with runtime error 25. The entry decoder bounds the entire outer WitnessArgs at 4,096 bytes. The checked proof fits the independent trailing witness and remains covered by the standard wallet signature. | Expose the outer Molecule and entry-payload limits separately in generated builder diagnostics and preserve the existing entry ABI. |
+| Entry witness size | A 4,264-byte proof in the pool entry witness failed with runtime error 25. The existing decoder bounds the full serialized `WitnessArgs` at 4,096 bytes. The deployed package carries the checked proof in a signed trailing witness. | Fixed SDK placement diagnostics. The Rust adapter checks the packed witness before inserting the payload. Generated TypeScript exposes `max_serialized_witness_bytes` and `validateEntryWitnessSize(payload, { lock, outputType })` for ordinary `input_type` placement. Both report the raw payload budget and full envelope size. |
 | Witness hash paths | The bounded output witness validates the field extent, while exact 32-byte reads address the raw witness. This requires deriving the final field's payload offset from the full Molecule length. Local fixed-array writes also require constant indices. The streaming Merkle fold avoids writing an array. | Add exact 32-byte reads relative to the selected bounded witness field, with the field-relative byte range bound through code generation and the independent checker. Measure fixed-array materialisation separately if a future caller needs it. |
 | Checked module projection size | The combined range proof, position accounting and custody verifier hit the 4 MiB lowering-file limit while its ELF was 169,888 bytes. The actual pool and Position Types fit after dividing their existing transaction obligations. | Profile retained block and edge records and measure whether shared checked helpers can reduce evidence growth. Keep the same byte limit and independent verification when measuring a compact representation. |
 | Reusing transaction-view predicates | A public helper taking `InputView<PoolState>` reached V2419 during frozen interface projection. A helper accepting a raw `u64` source selector reached E1016 when it tried to query the Type. The authored position package keeps the index-to-source conversion in its owning helper and passes fixed values across the package interface. | Diagnose unsupported public view parameters before interface projection and identify the source-owning parameter boundary in the raw-selector diagnostic. Preserve current source and owner checks. |
@@ -1186,6 +1186,15 @@ and after the parser change.
 
 Each observation comes from a source or execution probe. It is independent of
 the unresolved protocol items above.
+
+An ordinary `input_type` payload can use up to 4,076 bytes when both sibling
+fields are absent. With a 65-byte Lock placeholder and a present empty
+`output_type`, it can use 4,003 bytes. The Rust regression serializes a packed
+CKB witness at the 4,096-byte boundary. The generated SDK checks the same
+boundary and reports both byte limits for a one-byte overrun. Supply the final
+signature placeholder length when planning the envelope. These checks move a
+known runtime failure into the builder. The VM decoder, witness placement and
+signed trailing proof continue to use their established formats.
 
 The bounded-witness constant probe produced the same ELF as the previous
 compiler's literal form. All four witness owners execute in CKB-VM under

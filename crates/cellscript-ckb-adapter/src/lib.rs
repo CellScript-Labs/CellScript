@@ -434,6 +434,7 @@ pub struct ScriptCodeDepEvidence {
 
 pub const ENTRY_WITNESS_PLACEMENT_ABI: &str = "cellscript-witnessargs-input-type-v2";
 pub const ENTRY_WITNESS_PAYLOAD_MAGIC: &[u8; 8] = b"CSARGv1\0";
+const MAX_ENTRY_WITNESS_ARGS_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum EntryWitnessPlacementAbi {
@@ -1738,6 +1739,19 @@ pub fn place_entry_witness_payload_before_signing(
             if base.input_type().to_opt().is_some() {
                 bail!("refusing to overwrite WitnessArgs.input_type");
             }
+            // Inserting Bytes into an absent BytesOpt adds its four-byte count
+            // plus the payload. The packed base already accounts for the table
+            // and every present sibling field, including the signer placeholder.
+            let placement_overhead = base.as_slice().len().saturating_add(4);
+            let witness_bytes = placement_overhead.saturating_add(payload.len());
+            if witness_bytes > MAX_ENTRY_WITNESS_ARGS_BYTES {
+                let max_payload = MAX_ENTRY_WITNESS_ARGS_BYTES.saturating_sub(placement_overhead);
+                let payload_bytes = payload.len();
+                bail!(
+                    "CellScript entry payload is {payload_bytes} bytes (maximum {max_payload} with these fields); \
+                     serialized WitnessArgs is {witness_bytes} bytes (maximum {MAX_ENTRY_WITNESS_ARGS_BYTES})"
+                );
+            }
             Ok(base.clone().as_builder().input_type(Some(payload).pack()).build())
         }
     }
@@ -3035,6 +3049,24 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("must start with CSARGv1"), "{error}");
+    }
+
+    #[test]
+    fn ordinary_entry_placement_checks_complete_molecule_witness_size() {
+        let base =
+            WitnessArgs::new_builder().lock(Some(Bytes::from(vec![0u8; 65])).pack()).output_type(Some(Bytes::new()).pack()).build();
+        let placement = EntryWitnessPlacementAbi::WitnessArgsInputTypeV2;
+        let mut payload = ENTRY_WITNESS_PAYLOAD_MAGIC.to_vec();
+        payload.resize(4003, 0);
+        let witness = place_entry_witness_payload_before_signing(&base, placement, Bytes::from(payload.clone())).unwrap();
+        assert_eq!(witness.as_slice().len(), 4096);
+        assert!(witness.output_type().to_opt().is_some());
+        payload.push(0);
+        let error = place_entry_witness_payload_before_signing(&base, placement, Bytes::from(payload)).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "CellScript entry payload is 4004 bytes (maximum 4003 with these fields); serialized WitnessArgs is 4097 bytes (maximum 4096)"
+        );
     }
 
     #[test]
