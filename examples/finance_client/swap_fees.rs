@@ -56,6 +56,39 @@ pub enum FeeError {
     InsufficientLiability,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConstantProductFeeSplit {
+    /// The rational input to the pricing equation over FEE_DENOMINATOR.
+    pub priced_input_numerator: u128,
+    pub whole_fee: u128,
+    pub protocol_credit: u128,
+    pub reserve_credit: u128,
+}
+
+/// Route a share of a constant-product trade's whole-unit fee into a
+/// separate treasury while retaining rational pricing precision.
+pub fn split_constant_product_fee(gross: u128, fee_bps: u64, share_bps: u64) -> Result<ConstantProductFeeSplit, FeeError> {
+    let rate = u128::from(fee_bps);
+    let share = u128::from(share_bps);
+    if rate > FEE_DENOMINATOR || share > FEE_DENOMINATOR {
+        return Err(FeeError::Rate);
+    }
+    if rate == FEE_DENOMINATOR {
+        return Err(FeeError::FeeConsumesInput);
+    }
+    if gross == 0 || gross > MAX_AMOUNT {
+        return Err(FeeError::Amount);
+    }
+    let whole_fee = gross * rate / FEE_DENOMINATOR;
+    let protocol_credit = whole_fee * share / FEE_DENOMINATOR;
+    Ok(ConstantProductFeeSplit {
+        priced_input_numerator: gross * (FEE_DENOMINATOR - rate),
+        whole_fee,
+        protocol_credit,
+        reserve_credit: gross - protocol_credit,
+    })
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Liabilities {
     pub lp: u128,

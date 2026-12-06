@@ -22,6 +22,8 @@ for (const operation of request.operations) {
   const before = { a: x, b: y, supply };
   const fee = BigInt(operation.fee ?? request.fee);
   if (fee < 0n || fee >= 10000n) throw new Error('invalid trading fee');
+  const share = BigInt(operation.protocol_share ?? 0);
+  if (share < 0n || share > 10000n) throw new Error('invalid protocol share');
   if (operation.kind === 'deposit') {
     const a = BigInt(operation.a), b = BigInt(operation.b);
     const fromA = floor(a, supply, x), fromB = floor(b, supply, y);
@@ -33,18 +35,22 @@ for (const operation of request.operations) {
     const input = BigInt(operation.amount);
     const net = input * (10000n - fee);
     const received = operation.kind === 'swap_a' ? y * net / (x * 10000n + net) : x * net / (y * 10000n + net);
-    if (operation.kind === 'swap_a') { x += input; y -= received; }
-    else { y += input; x -= received; }
-    trace.push({ operation: operation.kind, before, a: x, b: y, supply, input, received });
+    const protocol = floor(floor(input, fee, 10000n), share, 10000n);
+    if (operation.kind === 'swap_a') { x += input - protocol; y -= received; }
+    else { y += input - protocol; x -= received; }
+    trace.push({ operation: operation.kind, before, a: x, b: y, supply, input, received,
+      ...(operation.protocol_share === undefined ? {} : { protocol }) });
   } else if (operation.kind === 'swap_a_out' || operation.kind === 'swap_b_out') {
     const received = BigInt(operation.amount);
     const forward = operation.kind === 'swap_a_out';
     const [sold, bought] = forward ? [x, y] : [y, x];
     if (received <= 0n || received >= bought) throw new Error('invalid exact output');
     const input = ceil(sold * 10000n, received, (bought - received) * (10000n - fee));
-    if (forward) { x += input; y -= received; }
-    else { y += input; x -= received; }
-    trace.push({ operation: operation.kind, before, a: x, b: y, supply, input, received });
+    const protocol = floor(floor(input, fee, 10000n), share, 10000n);
+    if (forward) { x += input - protocol; y -= received; }
+    else { y += input - protocol; x -= received; }
+    trace.push({ operation: operation.kind, before, a: x, b: y, supply, input, received,
+      ...(operation.protocol_share === undefined ? {} : { protocol }) });
   } else if (operation.kind === 'withdraw') {
     const burned = operation.shares === 'circulating' ? supply - 1000n : BigInt(operation.shares);
     const paidA = floor(burned, x, supply), paidB = floor(burned, y, supply);

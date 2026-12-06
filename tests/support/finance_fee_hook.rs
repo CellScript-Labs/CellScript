@@ -9,9 +9,25 @@ use ckb_testtool::ckb_types::core::Capacity;
 const TRADER: u8 = 0x61;
 const GOVERNOR: u8 = 0x73;
 
-fn bind_pool(programs: &mut Programs, callback: Option<&Program>, state: &Program, hold: &Program) {
+#[path = "finance_protocol_fees.rs"]
+mod treasury;
+
+fn bind_pool(
+    programs: &mut Programs,
+    callback: Option<&Program>,
+    state: &Program,
+    hold: &Program,
+    treasury: Option<&treasury::Deployment<'_>>,
+) {
     let root = programs._directory.path().join("finance/pool");
     let manager = PackageManager::new(&root);
+    if treasury.is_some() {
+        let path = root.join("Cell.toml");
+        let manifest = std::fs::read_to_string(&path).unwrap();
+        let text =
+            manifest.replacen("[dependencies]\n", "[dependencies]\nfinance_protocol_fees = { path = \"../protocol-fees\" }\n", 1);
+        std::fs::write(path, text).unwrap();
+    }
     let mut manifest = manager.read_manifest().unwrap();
     let check_rate = if let Some(callback) = callback {
         let mut binding = trusted(callback, "fee_callback");
@@ -30,6 +46,42 @@ fn bind_pool(programs: &mut Programs, callback: Option<&Program>, state: &Progra
     let policy_hash = hash_literal(&ckb_blake2b256(state.code()));
     let hold_hash = hash_literal(hold.script(&[]).calc_script_hash().as_slice());
     let governor = hash_literal(owner_lock(GOVERNOR).calc_script_hash().as_slice());
+    let (treasury_genesis, charges) = if let Some(treasury) = treasury {
+        let type_hash = hash_literal(&ckb_blake2b256(treasury.state.code()));
+        let vault_hash = hash_literal(&ckb_blake2b256(treasury.vault.code()));
+        let beneficiary = hash_literal(owner_lock(treasury.beneficiary).calc_script_hash().as_slice());
+        let share_bps = treasury.share_bps;
+        (
+            format!(
+                r#"
+        let treasury = source::output(9);
+        ckb::require_cell_type_script_hash_type(treasury, {type_hash}, 4);
+        ckb::require_cell_type_args32(treasury, ckb::cell_type_hash(pool).0);
+        ckb::require_cell_lock_hash(treasury, {hold_hash});
+        require ckb::cell_data_size(treasury) == 200;
+        let terms = ckb::output::<ProtocolState>(9).data;
+        require (terms.beneficiary == {beneficiary}) && (terms.share_bps == {share_bps});
+        let vault = source::output(10);
+        ckb::require_cell_lock_script_hash_type(vault, {vault_hash}, 4);
+        ckb::require_cell_lock_args32(vault, ckb::cell_type_hash(treasury).0);
+        ckb::require_cell_lock_hash(source::output(11), ckb::cell_lock_hash(vault));
+"#
+            ),
+            format!(
+                r#"
+    let treasury = source::input(7);
+    ckb::require_cell_type_script_hash_type(treasury, {type_hash}, 4);
+    ckb::require_cell_type_args32(treasury, ckb::cell_type_hash(source::input(0)).0);
+    ckb::require_cell_type_hash(source::output(7), ckb::cell_type_hash(treasury));
+    let gross = protocol_gross();
+    require gross != 0;
+    let charges = SwapFee::Protocol(new SwapCharges {{ bps: quoted_fee, gross, share_bps: {share_bps} }});
+"#
+            ),
+        )
+    } else {
+        (String::new(), "let charges = SwapFee::Authenticated(quoted_fee);".to_string())
+    };
     let entry = format!(
         r#"
 public lock verify_fee(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
@@ -46,6 +98,7 @@ public lock verify_fee(witness mode: u64, witness input_base: u64, witness outpu
         ckb::require_cell_lock_hash(policy, {hold_hash});
         require ckb::cell_data_size(policy) == 144;
         require Hash::from_bytes(ckb::cell_data_bytes32(policy, 32)) == {governor};
+        {treasury_genesis}
         require check_pool(mode, input_base, output_base, amounts, owner);
         return true;
     }}
@@ -57,13 +110,18 @@ public lock verify_fee(witness mode: u64, witness input_base: u64, witness outpu
     ckb::require_cell_type_args32(old, ckb::cell_type_hash(source::input(0)).0);
     ckb::require_cell_type_hash(next, ckb::cell_type_hash(old));
     {check_rate}
-    require check_pool_execution(mode, input_base, output_base, amounts, owner, false, SwapFee::Authenticated(quoted_fee));
+    {charges}
+    require check_pool_execution(mode, input_base, output_base, amounts, owner, false, charges);
     return true;
 }}
 "#
     );
     let source = root.join("src/main.cell");
     let mut content = std::fs::read_to_string(&source).unwrap();
+    if treasury.is_some() {
+        content = content
+            .replace("module finance_pool;", "module finance_pool;\nuse finance_protocol_fees::{ProtocolState, protocol_gross};");
+    }
     content.push_str(&entry);
     std::fs::write(source, content).unwrap();
     programs.pool = Program::compile_entry(&root, "fee-pool", false, "verify_fee");
@@ -157,7 +215,34 @@ fn swap_candidate(
     quote: &Quote,
     tighten: bool,
 ) -> (TransactionView, quote::SwapQuote) {
-    let settled = quote.settle(quoted_state(ledger, pool));
+    swap_with_split(programs, ledger, pool, wallet, funding, quote, tighten, None)
+}
+
+fn swap_with_split(
+    programs: &Programs,
+    ledger: &Ledger,
+    pool: &Pool,
+    wallet: &Wallet,
+    funding: &packed::OutPoint,
+    quote: &Quote,
+    tighten: bool,
+    share: Option<u64>,
+) -> (TransactionView, quote::SwapQuote) {
+    let mut settled = quote.settle(quoted_state(ledger, pool));
+    let mut entry_witness = quote.witness(&programs.pool, &settled, tighten);
+    if let Some(share) = share {
+        let protocol = treasury::protocol_cut(settled.amount_in, quote.bps, share);
+        if quote.forward() {
+            settled.next.reserve_a -= protocol;
+        } else {
+            settled.next.reserve_b -= protocol;
+        }
+        let raw = entry_witness.raw_data();
+        let args = packed::WitnessArgs::from_slice(&raw).unwrap();
+        let mut cut_witness = b"CSCUTv1\0".to_vec();
+        cut_witness.extend(u64::try_from(settled.amount_in).unwrap().to_le_bytes());
+        entry_witness = args.as_builder().output_type(Some(Bytes::from(cut_witness)).pack()).build().as_bytes().pack();
+    }
     let mut outputs = vec![
         cell(
             pool.controller.clone(),
@@ -180,12 +265,7 @@ fn swap_candidate(
     ]);
     let mut inputs = pool.points.clone();
     inputs.extend([funding.clone(), wallet.a.clone(), wallet.b.clone()]);
-    let tx = ledger.build(
-        &inputs,
-        outputs,
-        5,
-        vec![quote.witness(&programs.pool, &settled, tighten), programs.asset.witness(&[]), programs.asset.witness(&[])],
-    );
+    let tx = ledger.build(&inputs, outputs, 5, vec![entry_witness, programs.asset.witness(&[]), programs.asset.witness(&[])]);
     (tx, settled)
 }
 
@@ -245,7 +325,7 @@ fn run(child: bool) -> Effects {
     let entry = if child { "child_policy" } else { "receipt_policy" };
     let state = Program::compile_entry(&root, "fee-policy", true, entry);
     let hold = Program::compile_entry(&root, "fee-hold", false, "hold");
-    bind_pool(&mut programs, callback.as_ref(), &state, &hold);
+    bind_pool(&mut programs, callback.as_ref(), &state, &hold, None);
     let executables = programs.all().into_iter().chain([&state, &hold]).collect::<Vec<_>>();
     let mut ledger = Ledger::new(&programs.all(), &[TRADER, GOVERNOR, 0x71, 0x72]);
     assert_eq!(ledger.deps.len(), 7);

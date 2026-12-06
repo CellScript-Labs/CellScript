@@ -420,7 +420,11 @@ fn finish_initialisation(
         7,
         tx.witnesses().into_iter().collect(),
     );
-    ledger.reject(&wrong_anchor, &["Outputs[0].Type", "Outputs[8].Type"], "pool-creation-rejects-a-different-real-funding-anchor");
+    let mut anchor_groups = vec!["Outputs[0].Type", "Outputs[8].Type"];
+    if tx.outputs().len() == 12 {
+        anchor_groups.push("Outputs[9].Type");
+    }
+    ledger.reject(&wrong_anchor, &anchor_groups, "pool-creation-rejects-a-different-real-funding-anchor");
     let points = checked_commit_with(namespace, programs, ledger, tx, "initialise-authentic-pool-and-lp");
     pool.points = points[..3].to_vec();
     wallet.a = points[3].clone();

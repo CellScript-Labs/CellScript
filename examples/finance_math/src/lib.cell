@@ -5,6 +5,11 @@ public fn mul_div_floor(a: u128, b: u128, d: u128) -> u128 {
     return product / d;
 }
 
+public fn protocol_fee_cut(gross: u128, fee_bps: u64, share_bps: u64) -> u128 {
+    let whole_fee = mul_div_floor(gross, fee_bps as u128, 10000);
+    return mul_div_floor(whole_fee, share_bps as u128, 10000);
+}
+
 public fn mul_div_ceil(a: u128, b: u128, d: u128) -> u128 {
     let product = a * b;
     let quotient = product / d;

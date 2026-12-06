@@ -40,7 +40,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. Delegated authority remains open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
-| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. Protocol fee collection, extension balances and concentrated-pool integration remain open. |
+| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) accrues and collects the beneficiary's fee in separate token vaults. Extension balances and concentrated-pool integration remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
@@ -1654,7 +1654,75 @@ state commits epoch 2 with 250 CKB of occupied capacity. The State Type
 route saves one child CellDep, 37 transaction bytes and 97,876–155,291
 cycles per swap. Both use 353 witness bytes. The trading fee remains in the
 pool reserves. Protocol and extension fee liabilities are zero in this
-profile. Beneficiary accounting and collection, concentrated fee growth and
-private-node commitment remain open.
+profile. [Measured governed-fee revision](https://github.com/CellScript-Labs/CellScript/commit/a19fde5d1acfe4e6fd084ecf3b6f47fcee5e79d6)
+
+### Protocol beneficiary accrual and collection
+
+The protocol treasury is a separate Type with two asset vaults. The pool
+pins all three cells at its native Type ID genesis and fixes the beneficiary
+Lock and protocol share for that deployment. Fee governance continues to
+control the trading rates through the distinct FeeState. The vault Lock
+requires the exact ProtocolState Type as an input, and that Type checks
+the two spent vaults against the spent ProtocolState OutPoint. A token
+output with the same Lock, Type and amount cannot substitute for either
+vault.
+
+The pool uses rational input pricing and credits the sold reserve with
+gross input less the protocol cut. The cut is the floored protocol share
+of the whole-unit fee. The treasury Type checks this exact increase in the
+sold asset's vault and leaves the other vault unchanged. The pool and
+treasury both check the committed gross input, including the amount
+actually solved by the exact-output quote. The treasury receipt commits
+the bounded gross input witness and the FeeState successor so the signed
+output binds both decisions to this transaction. The corresponding SDK
+function exposes the priced-input numerator, whole fee, protocol credit
+and incoming reserve credit. [Protocol treasury and equations](../../../examples/finance/protocol-fees/README.md)
+
+Collection spends the protocol custody under the beneficiary's own Lock
+and pays the exact accrued amounts or a partial withdrawal. The pool and
+FeeState remain live during collection. The two vaults retain their
+capacity, Type and Lock. Both hook architectures use the same protocol
+accounting, LP treatment and collection rules. Separate custody removes
+the pool reserves from the beneficiary's authority. It adds three live
+Cells per pool and makes a collection and a swap against the same treasury
+predecessor mutually exclusive. These costs apply to both hook routes.
+The extra child dependency belongs to how the child route executes the
+fee policy. The receipt and gross-input witness use existing fixed and
+bounded ABI facilities.
+
+The signed fixture uses a 2,500 bps protocol share and compares both routes
+to the same independent BigInt model. The LP column counts the whole-unit
+fee remaining in reserves. Any fractional fee also stays in the reserve.
+
+| Operation | Fee in bps | Gross input | Output | Whole LP fee | Protocol credit | Child cycles | State Type cycles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A-for-B exact input | 75 | 3,000 | 14,457 | 17 | 5 A | 3,496,210 | 3,398,278 |
+| B-for-A exact input | 75 | 2,500 | 523 | 14 | 4 B | 3,522,816 | 3,362,102 |
+| A-for-B exact output | 125 | 1,093 | 5,085 | 10 | 3 A | 3,522,221 | 3,377,035 |
+| B-for-A exact output | 125 | 5,898 | 1,234 | 55 | 18 B | 3,484,646 | 3,379,014 |
+| A-for-B below the protocol rounding threshold | 75 | 8 | 37 | 0 | 0 | 3,504,565 | 3,355,650 |
+
+The State Type route saves one callback CellDep, 37 serialized bytes and
+97,932–160,714 cycles per swap. Both routes use 421 witness bytes per swap.
+Both finish with 102,336 A and 488,797 B in the pool and 223,606 LP units
+outstanding. The beneficiary collects 3 A and 2 B first, then 5 A and 20 B.
+Both routes use 3 A from the first payout to fund a fully backed claim.
+The state and vaults retain 61,400,000,002 shannons through final
+collection. The four collections use 1,756,995–1,775,398 cycles and 165
+witness bytes each. The fixture carries the child route's unused callback
+CellDep into collection, giving 2,248 transaction bytes instead of 2,211.
+The signed negative cases cover a different funding origin, missing
+custody, substitution of an equal-looking vault, over-accrual, an incorrect
+gross amount with a recomputed receipt, collection by the rate governor,
+payout redirection, a vault spend without ProtocolState, capacity
+extraction and collection after depletion.
+
+The fixture compiles and freezes the deployment-specific Pool Lock for
+each route and checks the resulting artifacts through the existing
+ProtocolBundle path. The profile covers fixed-role wallet swaps and
+treasury collection. A reusable deployment builder, LP operations on the
+opted-in pool, native-capacity treasury evidence, extension balances,
+concentrated settlement and private-node commitment remain open. This
+round required no compiler, grammar, verifier or package resolver change.
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

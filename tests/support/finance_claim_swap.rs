@@ -17,6 +17,7 @@ struct Vault {
     asset: packed::Script,
     supply: u128,
     points: Vec<packed::OutPoint>,
+    holder: u8,
 }
 
 impl Vault {
@@ -37,10 +38,10 @@ impl Vault {
 
     fn change(&self, claims: &Program, amount: u128) -> Cell {
         if amount == 0 {
-            return cell(owner_lock(HOLDER), None, vec![]);
+            return cell(owner_lock(self.holder), None, vec![]);
         }
         cell(
-            owner_lock(HOLDER),
+            owner_lock(self.holder),
             Some(self.cells.claim_type.clone()),
             claims.data("ClaimData", &[("amount", amount.to_le_bytes().to_vec())]),
         )
@@ -88,21 +89,34 @@ fn open_and_fund(
     claim_programs: &ClaimPrograms,
     ledger: &mut Ledger,
 ) -> Vault {
+    open_and_fund_for(asset, funding, supply, ordinal, programs, claim_programs, ledger, HOLDER)
+}
+
+fn open_and_fund_for(
+    asset: &packed::Script,
+    funding: &packed::OutPoint,
+    supply: u128,
+    ordinal: u32,
+    programs: &Programs,
+    claim_programs: &ClaimPrograms,
+    ledger: &mut Ledger,
+    holder: u8,
+) -> Vault {
     let claims = &claim_programs.claims;
     let cells = claim_programs.deployment.open(asset, funding, 0).unwrap();
-    let mut vault = Vault { cells, asset: asset.clone(), supply, points: Vec::new() };
+    let mut vault = Vault { cells, asset: asset.clone(), supply, points: Vec::new(), holder };
     let entry = claims.witness(&[Arg::U64(0), Arg::U64(0)]);
-    let fee = ledger.seed_funding(HOLDER, ordinal);
+    let fee = ledger.seed_funding(holder, ordinal);
     let mut genesis = vault.outputs(claims, &programs.reserve, 0, 0);
-    genesis.extend([ledger.live[funding].clone(), cell(owner_lock(HOLDER), None, vec![])]);
+    genesis.extend([ledger.live[funding].clone(), cell(owner_lock(holder), None, vec![])]);
     let tx = ledger.build(&[funding.clone(), fee], genesis, 3, vec![entry.clone()]);
     let points = ledger.commit(&tx, "open-amm-funding-vault");
-    let fee = ledger.seed_funding(HOLDER, ordinal + 1);
+    let fee = ledger.seed_funding(holder, ordinal + 1);
     let mut deposit = vault.outputs(claims, &programs.reserve, supply, 1);
     deposit.extend([
         vault.change(claims, supply),
-        token(&programs.asset, asset, HOLDER, value(ledger, &points[2]) - supply),
-        cell(owner_lock(HOLDER), None, vec![]),
+        token(&programs.asset, asset, holder, value(ledger, &points[2]) - supply),
+        cell(owner_lock(holder), None, vec![]),
     ]);
     let tx = ledger.build(
         &[points[0].clone(), points[1].clone(), points[2].clone(), fee],
@@ -112,6 +126,29 @@ fn open_and_fund(
     );
     vault.points = ledger.commit(&tx, "fund-amm-claim-from-real-asset");
     vault
+}
+
+pub(super) fn back_collected_asset(
+    programs: &Programs,
+    ledger: &mut Ledger,
+    asset: &packed::Script,
+    paid: &packed::OutPoint,
+    holder: u8,
+) -> u128 {
+    let supply = value(ledger, paid);
+    let installed = claim_programs(programs);
+    for program in [&installed.control, &installed.claims] {
+        let out_point = ledger.context.deploy_cell(Bytes::copy_from_slice(program.code()));
+        ledger.deps.push(packed::CellDep::new_builder().out_point(out_point).build());
+    }
+    let vault = open_and_fund_for(asset, paid, supply, 560, programs, &installed, ledger, holder);
+    assert!(!ledger.live.contains_key(paid));
+    assert_eq!(value(ledger, &vault.points[1]), supply);
+    assert_eq!(value(ledger, &vault.points[2]), supply);
+    let claim = &ledger.live[&vault.points[2]].0;
+    assert_eq!(claim.lock(), owner_lock(holder));
+    assert_eq!(claim.type_().to_opt(), Some(vault.cells.claim_type));
+    supply
 }
 
 #[test]

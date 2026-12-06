@@ -1,0 +1,271 @@
+module finance_protocol_fees;
+
+use finance_layouts::{
+    AssetData,
+    PoolState
+};
+
+use finance_math::protocol_fee_cut;
+
+private const STATE_BYTES: u64 = 200;
+
+private const POOL_BYTES: u64 = 264;
+
+private const POOL_ENTRY_BYTES: u64 = 160;
+
+private const POOL_ENTRY_MAGIC: u64 = 0x0031764752415343;
+
+private const CUT_ENTRY_BYTES: u64 = 16;
+
+private const CUT_ENTRY_MAGIC: u64 = 0x0031765455435343;
+
+private const MAX_AMOUNT: u128 = 1000000000000;
+
+public resource ProtocolState has store {
+    pool: Hash,
+    beneficiary: Hash,
+    asset_a: Hash,
+    asset_b: Hash,
+    share_bps: u64,
+    accrued_a: u128,
+    accrued_b: u128,
+    transcript: Hash,
+}
+
+private struct TypeIdOrigin has fixed, serializable {
+    since: u64,
+    tx_hash: Hash,
+    index: u32,
+    output_index: u64,
+}
+
+private struct AccrualReceipt has fixed, serializable {
+    version: u8,
+    pool: Hash,
+    pool_predecessor_tx: Hash,
+    pool_predecessor_index: u32,
+    pool_successor: Hash,
+    policy_predecessor_tx: Hash,
+    policy_predecessor_index: u32,
+    policy_predecessor_data: Hash,
+    fee_successor: Hash,
+    cut_witness: Hash,
+}
+
+public fn protocol_gross() -> u64 {
+    let witness = witness::bounded_output_type(source::input(0), CUT_ENTRY_BYTES);
+    if (witness.size != CUT_ENTRY_BYTES) || (witness::u64_le(witness, 0) != CUT_ENTRY_MAGIC) {
+        return 0;
+    }
+    return witness::u64_le(witness, 8);
+}
+// Both fungible vault inputs are checked by the exact continuing Type.
+public lock hold_vault() {
+    require ckb::cell_count(source::group_input(0)) == 2;
+    let collection = ckb::cell_count(source::input(0)) == 4;
+    let authority_index = if collection {
+        1
+    } else {
+        7
+    };
+    let vault = source::group_input(0);
+    let args = ckb::cell_lock_args32(vault);
+    ckb::require_cell_lock_args32(vault, args);
+    ckb::require_cell_type_hash(source::input(authority_index), Hash::from_bytes(args));
+    return true;
+}
+
+private fn has_input_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
+    let cell = source::input(index);
+    if (ckb::cell_data_size(cell) != 16) || (balance > MAX_AMOUNT) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(cell, lock);
+    if ckb::input::<AssetData>(index).data.amount != balance {
+        return false;
+    }
+    if asset == Hash::zero() {
+        return !ckb::cell_has_type(cell) && (ckb::cell_capacity(cell) as u128 == ckb::cell_occupied_capacity(cell) as u128 + balance);
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    return true;
+}
+
+private fn has_output_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
+    let cell = source::output(index);
+    if (ckb::cell_data_size(cell) != 16) || (balance > MAX_AMOUNT) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(cell, lock);
+    if ckb::output::<AssetData>(index).data.amount != balance {
+        return false;
+    }
+    if asset == Hash::zero() {
+        return !ckb::cell_has_type(cell) && (ckb::cell_capacity(cell) as u128 == ckb::cell_occupied_capacity(cell) as u128 + balance);
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    return true;
+}
+
+private fn check_genesis() -> bool {
+    let funding = source::input(0);
+    let pool = source::output(0);
+    let policy = source::output(9);
+    let vault_a = source::output(10);
+    let pool_id = ckb::cell_type_hash(pool);
+    let type_id = Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
+    ckb::require_cell_type_script_hash_type(pool, type_id, 1);
+    let origin = ckb::hash_data_packed(new TypeIdOrigin {
+        since: ckb::input_since_at(funding),
+        tx_hash: ckb::input_out_point_tx_hash(funding),
+        index: ckb::input_out_point_index(funding),
+        output_index: 0,
+    });
+    ckb::require_cell_type_args32(pool, origin.0);
+    let own_type = ckb::current_script_hash();
+    ckb::require_cell_type_hash(policy, own_type);
+    ckb::require_cell_type_args32(policy, pool_id.0);
+    ckb::require_cell_lock_args32(vault_a, own_type.0);
+    if (ckb::cell_data_size(pool) != POOL_BYTES) || (ckb::cell_data_size(policy) != STATE_BYTES) {
+        return false;
+    }
+    let state = ckb::output::<ProtocolState>(9).data;
+    let pool_state = ckb::output::<PoolState>(0).data;
+    if (state.pool != pool_id) || (pool_state.pool != pool_id) || (pool_state.revision != 0) || (state.asset_a != pool_state.asset_a) || (state.asset_b != pool_state.asset_b) || (state.beneficiary == Hash::zero()) || (state.share_bps > 10000) || (state.accrued_a != 0) || (state.accrued_b != 0) || (state.transcript != Hash::zero()) {
+        return false;
+    }
+    let lock = ckb::cell_lock_hash(vault_a);
+    return has_output_vault(10, state.asset_a, 0, lock) && has_output_vault(11, state.asset_b, 0, lock);
+}
+
+private fn same_authority(input_index: u64, output_index: u64) -> bool {
+    let input = source::input(input_index);
+    let output = source::output(output_index);
+    let own_type = ckb::current_script_hash();
+    ckb::require_cell_type_hash(input, own_type);
+    ckb::require_cell_type_hash(output, own_type);
+    ckb::require_cell_lock_hash(output, ckb::cell_lock_hash(input));
+    if (ckb::cell_data_size(input) != STATE_BYTES) || (ckb::cell_data_size(output) != STATE_BYTES) || (ckb::cell_capacity(input) != ckb::cell_capacity(output)) {
+        return false;
+    }
+    let prior = ckb::input::<ProtocolState>(input_index).data;
+    let next = ckb::output::<ProtocolState>(output_index).data;
+    return (prior.pool == next.pool) && (prior.beneficiary == next.beneficiary) && (prior.asset_a == next.asset_a) && (prior.asset_b == next.asset_b) && (prior.share_bps == next.share_bps);
+}
+
+private fn check_vaults(input_index: u64, output_index: u64) -> bool {
+    let input = source::input(input_index);
+    let vault_a = source::input(input_index + 1);
+    let vault_b = source::input(input_index + 2);
+    let hash = ckb::input_out_point_tx_hash(input);
+    let prior_index = ckb::input_out_point_index(input) as u64;
+    if prior_index > 4294967293 {
+        return false;
+    }
+    ckb::require_input_out_point(vault_a, hash, prior_index + 1);
+    ckb::require_input_out_point(vault_b, hash, prior_index + 2);
+    let prior = ckb::input::<ProtocolState>(input_index).data;
+    let next = ckb::output::<ProtocolState>(output_index).data;
+    let lock = ckb::cell_lock_hash(vault_a);
+    if ((prior.asset_a != Hash::zero()) && (ckb::cell_capacity(vault_a) != ckb::cell_capacity(source::output(output_index + 1)))) || ((prior.asset_b != Hash::zero()) && (ckb::cell_capacity(vault_b) != ckb::cell_capacity(source::output(output_index + 2)))) {
+        return false;
+    }
+    return has_input_vault(input_index + 1, prior.asset_a, prior.accrued_a, lock) && has_input_vault(input_index + 2,
+    prior.asset_b, prior.accrued_b, lock) && has_output_vault(output_index + 1, next.asset_a, next.accrued_a,
+    lock) && has_output_vault(output_index + 2, next.asset_b, next.accrued_b, lock);
+}
+
+private fn check_paid_out(index: u64, asset: Hash, amount: u128, beneficiary: Hash) -> bool {
+    let output = source::output(index);
+    ckb::require_cell_lock_hash(output, beneficiary);
+    if asset == Hash::zero() {
+        return !ckb::cell_has_type(output) && (ckb::cell_data_size(output) == 0) && (ckb::cell_capacity(output) as u128 == ckb::cell_occupied_capacity(output) as u128 + amount);
+    }
+    ckb::require_cell_type_hash(output, asset);
+    return (ckb::cell_data_size(output) == 16) && (ckb::output::<AssetData>(index).data.amount == amount);
+}
+
+private fn check_collection() -> bool {
+    if (ckb::cell_count(source::output(0)) != 6) || !same_authority(1, 0) || !check_vaults(1, 0) {
+        return false;
+    }
+    let funding = source::input(0);
+    let change = source::output(5);
+    let prior = ckb::input::<ProtocolState>(1).data;
+    let next = ckb::output::<ProtocolState>(0).data;
+    ckb::require_cell_lock_hash(funding, prior.beneficiary);
+    ckb::require_cell_lock_hash(change, prior.beneficiary);
+    if ckb::cell_has_type(funding) || (ckb::cell_data_size(funding) != 0) || ckb::cell_has_type(change) || (ckb::cell_data_size(change) != 0) || (prior.transcript != next.transcript) || (prior.accrued_a < next.accrued_a) || (prior.accrued_b < next.accrued_b) || ((prior.accrued_a == next.accrued_a) && (prior.accrued_b == next.accrued_b)) {
+        return false;
+    }
+    return check_paid_out(3, prior.asset_a, prior.accrued_a - next.accrued_a, prior.beneficiary) && check_paid_out(4,
+    prior.asset_b, prior.accrued_b - next.accrued_b, prior.beneficiary);
+}
+
+private fn check_trade() -> bool {
+    if !same_authority(7, 7) || !check_vaults(7, 7) {
+        return false;
+    }
+    let pool_input = source::input(0);
+    let pool_output = source::output(0);
+    let policy = source::input(7);
+    let prior = ckb::input::<ProtocolState>(7).data;
+    let next = ckb::output::<ProtocolState>(7).data;
+    ckb::require_cell_type_hash(pool_input, prior.pool);
+    ckb::require_cell_type_hash(pool_output, prior.pool);
+    ckb::require_cell_lock_hash(pool_output, ckb::cell_lock_hash(pool_input));
+    let entry = witness::bounded_entry(pool_input, POOL_ENTRY_BYTES);
+    if (entry.size != POOL_ENTRY_BYTES) || (witness::u64_le(entry, 0) != POOL_ENTRY_MAGIC) || (witness::u64_le(entry,
+    16) != 0) || (witness::u64_le(entry, 24) != 0) {
+        return false;
+    }
+    let mode = witness::u64_le(entry, 8);
+    let fee = witness::u64_le(entry, 144);
+    let gross = protocol_gross() as u128;
+    if ((mode != 1) && (mode != 2) && (mode != 10) && (mode != 11)) || (fee > 1000) || (prior.share_bps > 10000) || (gross == 0) || (gross > MAX_AMOUNT) {
+        return false;
+    }
+    let cut = protocol_fee_cut(gross, fee, prior.share_bps);
+    let forward = (mode == 1) || (mode == 10);
+    if (next.accrued_a != prior.accrued_a + (if forward {
+        cut
+    } else {
+        0 as u128
+    })) || (next.accrued_b != prior.accrued_b + (if forward {
+        0 as u128
+    } else {
+        cut
+    })) {
+        return false;
+    }
+    let cut_witness = witness::bounded_output_type(pool_input, CUT_ENTRY_BYTES);
+    let transcript = ckb::hash_data_packed(new AccrualReceipt {
+        version: 1,
+        pool: prior.pool,
+        pool_predecessor_tx: ckb::input_out_point_tx_hash(pool_input),
+        pool_predecessor_index: ckb::input_out_point_index(pool_input),
+        pool_successor: ckb::cell_data_hash_field(pool_output),
+        policy_predecessor_tx: ckb::input_out_point_tx_hash(policy),
+        policy_predecessor_index: ckb::input_out_point_index(policy),
+        policy_predecessor_data: ckb::cell_data_hash_field(policy),
+        fee_successor: ckb::cell_data_hash_field(source::output(6)),
+        cut_witness: witness::blake2b(cut_witness),
+    });
+    return next.transcript == transcript;
+}
+
+public action verify() -> u64 {
+    let inputs = ckb::cell_count(source::group_input(0));
+    require ckb::cell_count(source::group_output(0)) == 1;
+    if inputs == 0 {
+        require check_genesis();
+        return 0;
+    }
+    require inputs == 1;
+    if ckb::cell_count(source::input(0)) == 4 {
+        require check_collection();
+        return 0;
+    }
+    require check_trade();
+    return 0;
+}

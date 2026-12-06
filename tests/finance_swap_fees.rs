@@ -16,10 +16,23 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
-use swap_fees::{Bucket, ExtensionAdjustment, FeeError, FeeMode, Liabilities, Schedule};
+use swap_fees::{split_constant_product_fee, Bucket, ExtensionAdjustment, FeeError, FeeMode, Liabilities, Schedule};
 
 fn fixed(bps: u16, protocol_share_bps: u16) -> Schedule {
     Schedule { mode: FeeMode::Fixed { bps }, protocol_share_bps }
+}
+
+#[test]
+fn treasury_share_rounds_the_whole_fee_before_allocation() {
+    let rounded = split_constant_product_fee(3000, 75, 2500).unwrap();
+    assert_eq!(
+        (rounded.priced_input_numerator, rounded.whole_fee, rounded.protocol_credit, rounded.reserve_credit),
+        (29_775_000, 22, 5, 2995)
+    );
+    let dust = split_constant_product_fee(8, 75, 2500).unwrap();
+    assert_eq!((dust.priced_input_numerator, dust.whole_fee, dust.protocol_credit, dust.reserve_credit), (79_400, 0, 0, 8));
+    assert_eq!(split_constant_product_fee(100, 10_000, 2500), Err(FeeError::FeeConsumesInput));
+    assert_eq!(split_constant_product_fee(100, 75, 10_001), Err(FeeError::Rate));
 }
 
 #[test]

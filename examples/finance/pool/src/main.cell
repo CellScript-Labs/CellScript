@@ -18,7 +18,8 @@ use finance_deployment::{
 use finance_math::{
     mul_div_floor,
     mul_div_ceil,
-    isqrt
+    isqrt,
+    protocol_fee_cut
 };
 // Mode numbers are the public witness ABI.
 private const INITIALIZE: u64 = 0;
@@ -590,7 +591,7 @@ private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, 
 }
 
 private fn check_swap(mode: u64, input_base: u64, output_base: u64, assets: PoolAssets, prior: PoolBalances,
-next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash) -> bool {
+next: PoolBalances, amounts: WitnessAmounts, charges: SwapCharges, owner: Hash) -> bool {
     if (amounts.shares != 0) || (next.total_lp != prior.total_lp) {
         return false;
     }
@@ -615,15 +616,22 @@ next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash) -> bool {
     let exact_input = wallet_exact_input || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_B_FOR_A);
     let sold = if a_to_b { side_a } else { side_b };
     let bought = if a_to_b { side_b } else { side_a };
-    let swap = verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: fee).result;
+    let swap = verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: charges.bps).result;
     return match swap {
         SwapResult::Rejected => false,
         SwapResult::Accepted(quote) => {
             let SwapAmounts { amount_in, amount_out } = quote;
+            if (charges.gross != 0) && (amount_in != charges.gross as u128) {
+                return false;
+            }
+            let protocol = if charges.share_bps == 0 { 0 as u128 } else {
+                protocol_fee_cut(amount_in, charges.bps, charges.share_bps)
+            };
+            let reserve_credit = amount_in - protocol;
             let expected = new PoolBalances {
                 ..prior,
-                reserve_a: if a_to_b { prior.reserve_a + amount_in } else { prior.reserve_a - amount_out },
-                reserve_b: if a_to_b { prior.reserve_b - amount_out } else { prior.reserve_b + amount_in },
+                reserve_a: if a_to_b { prior.reserve_a + reserve_credit } else { prior.reserve_a - amount_out },
+                reserve_b: if a_to_b { prior.reserve_b - amount_out } else { prior.reserve_b + reserve_credit },
             };
             if next != expected {
                 false
@@ -664,6 +672,13 @@ owner: Hash, allow_donation: bool,) -> bool {
 private enum SwapFee {
     Fixed,
     Authenticated(u64),
+    Protocol(SwapCharges),
+}
+
+private struct SwapCharges {
+    bps: u64,
+    gross: u64,
+    share_bps: u64,
 }
 
 private fn check_pool_execution(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
@@ -724,11 +739,13 @@ owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
     {
         return false;
     }
-    let fee = match swap_fee {
-        SwapFee::Fixed => committed.fee,
-        SwapFee::Authenticated(rate) => rate,
+    let charges = match swap_fee {
+        SwapFee::Fixed => new SwapCharges { bps: committed.fee, gross: 0, share_bps: 0 },
+        SwapFee::Authenticated(rate) => new SwapCharges { bps: rate, gross: 0, share_bps: 0 },
+        SwapFee::Protocol(accounting) => accounting,
     };
-    if (committed.fee > 1000) || (fee > 1000) {
+    if (committed.fee > 1000) || (charges.bps > 1000) || (charges.share_bps > FEE_DENOMINATOR)
+        || (charges.gross as u128 > MAX_AMOUNT) {
         return false;
     }
     ckb::require_cell_type_hash(after, assets.pool);
@@ -831,5 +848,5 @@ owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
         }
     }
     return check_swap(mode, input_base, output_base, assets, prior_balances, next_balances, amounts,
-    fee, owner);
+    charges, owner);
 }
