@@ -13,7 +13,7 @@ pub const KEY_BYTES: usize = 200;
 pub const STATE_BYTES: usize = 504;
 pub type Digest = [u8; 32];
 
-/// Data1 code digests committed by the concentrated pool at genesis.
+/// Data2 code digests committed by the concentrated pool at genesis.
 pub struct SettlementDeployment {
     pub base: Digest,
     pub funding: Digest,

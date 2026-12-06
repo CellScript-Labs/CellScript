@@ -15,9 +15,11 @@ domain, the deployment digest and the extension identity. The five following
 little-endian `u64` fields are the key version, fee mode, fee in basis points,
 tick spacing and extension permissions. The assets are distinct and sorted
 lexicographically by their raw Script hash bytes. Each asset uses the exact
-configured finance asset verifier with CKB `Data2` identity. The deployment
-digest is CKB BLAKE2b-256 of the asset, reserve Lock, state Lock and first-position
-Type and swap receipt Type ELF data hashes in that order.
+configured finance asset verifier with CKB `Data2` identity. Start the
+deployment digest with CKB BLAKE2b-256 of the asset, reserve Lock, state
+Lock and position Type ELF data hashes in that order. Hash the result
+followed by the funding receipt Type ELF data hash. Hash that result
+followed by the swap receipt Type ELF data hash.
 
 Version 2 admits fixed fees from 0 to 1,000 basis points, tick spacing from 1
 to 4,096 and zero extension identity and permissions. Each genesis fixes the
@@ -98,9 +100,9 @@ pool continues to check both reserves and the exact custody transition.
 
 ## Reproduce
 
-Compile the asset Type, reserve Lock, concentrated state Lock, position Type and
-swap receipt Type. Pin their
-actual data hashes and the selected network domain in
+Compile the asset Type, reserve Lock, concentrated state Lock, position
+Type and both [settlement entries](../concentrated-swap/README.md#swap-and-fund-an-existing-position).
+Pin their actual data hashes and the selected network domain in
 [`concentrated-deployment`](../concentrated-deployment/src/lib.cell) before
 locking and freezing the pool. The tracked zero bindings fail admission.
 Keep the pinned source, lock, compiler and checker identities, checked

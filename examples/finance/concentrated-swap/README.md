@@ -114,7 +114,7 @@ history reader use the same three-stage donation schedule as the receipt.
 ## Swap and fund an existing position
 
 Select `verify` for the swap Type and `verify_funding` from the same package
-for the funding Type. Deploy both as Data1 scripts. The pool deployment
+for the funding Type. Deploy both as Data2 scripts. The pool deployment
 commits to the funding code digest and then the swap code digest, starting
 from the digest of the exact asset, reserve, state Lock and position code.
 The 136-byte `RangeSwapReceipt` uses modes 12 through 15. Subtract 12 to
