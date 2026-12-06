@@ -15,3 +15,7 @@ public fn reserve_code_hash() -> Hash {
 public fn state_lock_code_hash() -> Hash {
     return Hash::zero();
 }
+
+public fn swap_pool_code_hash() -> Hash {
+    return Hash::zero();
+}

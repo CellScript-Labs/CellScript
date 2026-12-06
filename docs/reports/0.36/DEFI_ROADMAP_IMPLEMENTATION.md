@@ -37,7 +37,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, origin identity and range. Signed VM transactions settle fees for identical, overlapping and disjoint positions. The pinned node accepts two separate owners at the same range, funding changes, full withdrawal, reopening, transfer and funded closure after the new owner collects the position's fees. Three positions also collect their own post-crossing fees in signed CKB-VM transactions. |
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Both node swaps build their proofs from the confirmed tick history. General route materialization remains open. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. Delegated payment, claim-funded operations and general multi-owner net settlement remain open. |
-| [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. A signed CKB transaction exchanges two assets directly by burning claims against their respective vaults and paying the two named recipients. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles the resulting claims, backing and wallet balances. Claim-funded AMM swaps, liquidity changes, delegated authority and native-CKB vaults remain open. |
+| [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders. Signed CKB-VM transactions also use a claim to fund either direction of an existing constant-product pool. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. Private-node execution of the AMM composition, claim-funded liquidity changes, delegated authority and native-CKB vaults remain open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#native-ckb-and-token-settlement) executes four wallet-funded native/token swaps, rejects an underfunded output and verifies storage top-up and recovery by the same owner. Native pool custody, claim execution and stateful liquidity integration remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | Independent extension execution with a result bound to the specific operation, its position in the plan and its permissions. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) reads live constant-product pool fees at 0, 30 and 1,000 basis points, settles both directions and amount modes and routes across the observed tiers. On-chain fee updates, extension results and fee collection remain open. |
@@ -712,6 +712,45 @@ live reserves and outstanding supplies are 300 A and 325 B. That last
 holder also recovers 100,000,000,000 shannons from the closed claim Cell.
 The node report has SHA-256
 `864efbfa348811bfa9ccb66b39501a7ee95971a0db869465600aa04543488202`.
+
+#### Claim-funded constant-product swaps
+
+The same signed transaction decreases the claim and its vault reserve,
+increases the matching pool reserve, and transfers the bought asset from
+the pool to the holder. The claim verifier admits an explicitly bound pool
+Lock deployment, checks both reserve deltas against the exact adjacent pool
+transition, and preserves the claim Cell's capacity in the residual claim
+or refund. The existing pool verifier checks the price, the actual reserve
+siblings and unchanged LP supply through its composed-swap entry. This
+uses the current source grammar and the existing Cell and witness layouts.
+The deployment source binds the compiled pool Lock data hash before
+`cellc lock` freezes the claim package.
+
+Both directions execute signed CKB-VM transactions against the independent
+integer model. Selling 1,234 A leaves a backed residual claim of 766 A.
+Selling the entire 4,321 B claim returns its capacity and leaves the B
+vault at zero supply. A second pool for the same pair keeps its live state.
+The verifier rejects an incorrect recipient, a payout split to underpay
+the selected output and a successor from that unrelated pool.
+
+| Signed CKB-VM operation | Cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Claim-funded exact-input A for B | 3,237,755 | 3,421 | 401 |
+| Claim-funded exact-input B for A | 3,212,776 | 3,320 | 401 |
+
+Both swaps pass the formal ProtocolBundle checks and reproduce the signed
+bytes through the CKB adapter. All 17 cases in the new archive replay in
+fresh VM contexts. The archive identity is
+`040bac36f87eee18d50071d7bb30466c8fcaa2c853730cdc4e40287edbf3e074`.
+
+The swap feature also exposed an artifact-size optimization opportunity.
+The checked ELF is 65,640 bytes with either a bound pool hash or a zero
+hash. Both builds retain 2,023 lowering blocks and 79 syscall sites.
+Before the swap path was added, the claims ELF was 51,904 bytes.
+Propagating a fixed `Hash` result from the linked deployment function
+would let the compiler prove the optional branch unreachable for the
+zero binding and remove its code. The current package keeps a single
+explicit deployment hash and accepts the measured size increase.
 
 ### Concentrated price history
 

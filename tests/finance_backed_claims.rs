@@ -44,6 +44,7 @@ impl Programs {
             ("asset_code_hash", ckb_blake2b256(asset.code())),
             ("reserve_code_hash", ckb_blake2b256(reserve.code())),
             ("state_lock_code_hash", ckb_blake2b256(state_lock.code())),
+            ("swap_pool_code_hash", [0; 32]),
             ("network_domain", NETWORK),
         ] {
             let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();

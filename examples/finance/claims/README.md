@@ -50,6 +50,34 @@ release returns the residual claim and its capacity to the same holder. A full
 release returns that capacity in an empty untyped Cell under the holder's Lock.
 The signed transaction accounts separately for payment Cell funding and fees.
 
+### Constant-product swap
+
+Set `swap_pool_code_hash` to the exact deployed finance pool Lock binary's
+CKB data hash. The pool and the vault use the same network domain. A zero
+binding disables swap payments. The ordinary redemption path remains
+available in either deployment.
+
+The signed claim input funds an existing composed pool-swap mode. The
+transaction transfers backing directly from the vault reserve into the
+sold-side pool reserve. The bought-side pool reserve pays the claim holder.
+
+| Vault-relative offset | Inputs | Outputs |
+| --- | --- | --- |
+| 0 | Vault | Continuing vault |
+| 1 | Vault reserve | Continuing vault reserve |
+| 2 | Holder's claim | Bought asset under the holder's input Lock |
+| 3 | Pool state | Residual claim or empty capacity refund |
+| 4 | Pool reserve A | Continuing pool state |
+| 5 | Pool reserve B | Continuing pool reserve A |
+| 6 | Optional fee funding | Continuing pool reserve B |
+
+Give the pool witness the absolute bases of its input and output state.
+Use its composed swap mode with the signed trade direction, amount and
+slippage bound. The claim verifier checks the exact pool identity across the
+transition, the actual reserve deltas, the holder's payment and unchanged LP
+supply. The pool verifier checks its own quote and continuing reserve Cells.
+The holder signs the transaction containing those outputs.
+
 The verifier admits at most 32 inputs and 32 outputs, with a maximum amount of
 `1,000,000,000,000` base units per Cell or vault. The SDK exposes typed vault,
 reserve and claim identities and field encodings. The accounting model matches
@@ -61,6 +89,7 @@ observed custody, outstanding claims and wallet amounts.
 
 ```sh
 cargo test --locked -p cellscript --test finance_backed_claims --test finance_claim_accounting -- --nocapture
+cargo test --locked -p cellscript --test finance_protocol backed_claims_pay_both_directions -- --nocapture
 ```
 
 The [roadmap report](../../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)
