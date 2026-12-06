@@ -1,0 +1,227 @@
+module finance_fee_hook;
+
+use finance_layouts::PoolState;
+
+private const STATE_BYTES: u64 = 144;
+
+private const POOL_BYTES: u64 = 264;
+
+private const FEE_ENTRY_BYTES: u64 = 160;
+
+private const ENTRY_MAGIC: u64 = 0x0031764752415343;
+
+private const MAX_FEE_BPS: u64 = 1000;
+
+private const REJECTED_RATE: u64 = 1001;
+
+private const PER_SWAP_FEE: u64 = 1;
+
+public resource FeeState has store {
+    pool: Hash,
+    governor: Hash,
+    permissions: u64,
+    epoch: u64,
+    base_bps: u64,
+    exact_output_bps: u64,
+    last_pool_revision: u64,
+    last_bps: u64,
+    transcript: Hash,
+}
+
+private struct TypeIdOrigin has fixed, serializable {
+    since: u64,
+    tx_hash: Hash,
+    index: u32,
+    output_index: u64,
+}
+
+private struct FeeQuote has fixed, serializable {
+    mode: u64,
+    bps: u64,
+    epoch: u64,
+}
+
+private struct FeeReceipt has fixed, serializable {
+    version: u8,
+    pool: Hash,
+    pool_input_tx: Hash,
+    pool_input_index: u32,
+    pool_input_data: Hash,
+    pool_output_data: Hash,
+    fee_input_tx: Hash,
+    fee_input_index: u32,
+    fee_input_data: Hash,
+    epoch: u64,
+    bps: u64,
+    entry_hash: Hash,
+}
+// The exact Type authenticates every spend. The holding Lock adds no
+// signature requirement to a trade.
+public lock hold() {
+    true
+}
+
+private fn read_quote(entry: WitnessBytesView<entry, FEE_ENTRY_BYTES>) -> FeeQuote {
+    if (entry.size != FEE_ENTRY_BYTES) || (witness::u64_le(entry, 0) != ENTRY_MAGIC) || (witness::u64_le(entry,
+    16) != 0) || (witness::u64_le(entry, 24) != 0) {
+        return new FeeQuote {
+            mode: 255,
+            bps: REJECTED_RATE,
+            epoch: 0
+        };
+    }
+    return new FeeQuote {
+        mode: witness::u64_le(entry, 8),
+        bps: witness::u64_le(entry, 144),
+        epoch: witness::u64_le(entry, 152),
+    };
+}
+
+private fn valid_mode(mode: u64) -> bool {
+    return (mode == 1) || (mode == 2) || (mode == 10) || (mode == 11);
+}
+
+private fn policy_rate(mode: u64, base: u64, exact_output: u64) -> u64 {
+    if (mode == 10) || (mode == 11) {
+        return exact_output;
+    }
+    return base;
+}
+
+private fn check_genesis() -> bool {
+    let funding = source::input(0);
+    let pool = source::output(0);
+    let output = source::output(8);
+    let pool_id = ckb::cell_type_hash(pool);
+    let type_id = Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
+    ckb::require_cell_type_script_hash_type(pool, type_id, 1);
+    let origin = ckb::hash_data_packed(new TypeIdOrigin {
+        since: ckb::input_since_at(funding),
+        tx_hash: ckb::input_out_point_tx_hash(funding),
+        index: ckb::input_out_point_index(funding),
+        output_index: 0,
+    });
+    ckb::require_cell_type_args32(pool, origin.0);
+    ckb::require_cell_type_hash(output, ckb::current_script_hash());
+    ckb::require_cell_type_args32(output, pool_id.0);
+    if (ckb::cell_data_size(output) != STATE_BYTES) || (ckb::cell_data_size(pool) != POOL_BYTES) {
+        return false;
+    }
+    let initial = ckb::output::<FeeState>(8).data;
+    let pool_data = ckb::output::<PoolState>(0).data;
+    return (initial.pool == pool_id) && (pool_data.pool == pool_id) && (pool_data.revision == 0) && (initial.governor != Hash::zero()) && (initial.permissions == PER_SWAP_FEE) && (initial.epoch == 0) && (initial.base_bps == pool_data.fee) && (initial.exact_output_bps == initial.base_bps) && (initial.base_bps <= MAX_FEE_BPS) && (initial.last_pool_revision == 0) && (initial.last_bps == 0) && (initial.transcript == Hash::zero());
+}
+
+private fn same_cell(input_index: u64, output_index: u64) -> bool {
+    let input = source::input(input_index);
+    let output = source::output(output_index);
+    let own_type = ckb::current_script_hash();
+    ckb::require_cell_type_hash(input, own_type);
+    ckb::require_cell_type_hash(output, own_type);
+    ckb::require_cell_lock_hash(output, ckb::cell_lock_hash(input));
+    return (ckb::cell_data_size(input) == STATE_BYTES) && (ckb::cell_data_size(output) == STATE_BYTES) && (ckb::cell_capacity(input) == ckb::cell_capacity(output));
+}
+
+private fn check_update() -> bool {
+    if (ckb::cell_count(source::input(0)) != 2) || (ckb::cell_count(source::output(0)) != 2) || !same_cell(1,
+    0) {
+        return false;
+    }
+    let funding = source::input(0);
+    let change = source::output(1);
+    let old = ckb::input::<FeeState>(1).data;
+    let next = ckb::output::<FeeState>(0).data;
+    ckb::require_cell_lock_hash(funding, old.governor);
+    ckb::require_cell_lock_hash(change, old.governor);
+    return !ckb::cell_has_type(funding) && (ckb::cell_data_size(funding) == 0) && !ckb::cell_has_type(change) && (ckb::cell_data_size(change) == 0) && (old.pool == next.pool) && (old.governor == next.governor) && (old.permissions == next.permissions) && (next.epoch > old.epoch) && (next.epoch - old.epoch == 1) && (next.base_bps <= MAX_FEE_BPS) && (next.exact_output_bps <= MAX_FEE_BPS) && (old.last_pool_revision == next.last_pool_revision) && (old.last_bps == next.last_bps) && (old.transcript == next.transcript);
+}
+
+private fn check_swap(evaluate_rate: bool) -> bool {
+    if !same_cell(6, 6) {
+        return false;
+    }
+    let pool_input = source::input(0);
+    let pool_output = source::output(0);
+    let fee_input = source::input(6);
+    let pool_id = ckb::cell_type_hash(pool_input);
+    ckb::require_cell_type_args32(fee_input, pool_id.0);
+    ckb::require_cell_type_hash(pool_output, pool_id);
+    ckb::require_cell_lock_hash(pool_output, ckb::cell_lock_hash(pool_input));
+    if (ckb::cell_data_size(pool_input) != POOL_BYTES) || (ckb::cell_data_size(pool_output) != POOL_BYTES) {
+        return false;
+    }
+    let old = ckb::input::<FeeState>(6).data;
+    let next = ckb::output::<FeeState>(6).data;
+    let successor = ckb::output::<PoolState>(0).data;
+    let entry = witness::bounded_entry(pool_input, FEE_ENTRY_BYTES);
+    let quote = read_quote(entry);
+    if !valid_mode(quote.mode) || (quote.bps > MAX_FEE_BPS) || (quote.epoch != old.epoch) || (old.permissions != PER_SWAP_FEE) || (old.pool != pool_id) || (next.pool != pool_id) || (old.governor != next.governor) || (old.permissions != next.permissions) || (old.epoch != next.epoch) || (old.base_bps != next.base_bps) || (old.exact_output_bps != next.exact_output_bps) || (old.last_pool_revision >= successor.revision) || (next.last_pool_revision != successor.revision) || (next.last_bps != quote.bps) {
+        return false;
+    }
+    if evaluate_rate && (policy_rate(quote.mode, old.base_bps, old.exact_output_bps) != quote.bps) {
+        return false;
+    }
+    let transcript = ckb::hash_data_packed(new FeeReceipt {
+        version: 1,
+        pool: pool_id,
+        pool_input_tx: ckb::input_out_point_tx_hash(pool_input),
+        pool_input_index: ckb::input_out_point_index(pool_input),
+        pool_input_data: ckb::cell_data_hash_field(pool_input),
+        pool_output_data: ckb::cell_data_hash_field(pool_output),
+        fee_input_tx: ckb::input_out_point_tx_hash(fee_input),
+        fee_input_index: ckb::input_out_point_index(fee_input),
+        fee_input_data: ckb::cell_data_hash_field(fee_input),
+        epoch: quote.epoch,
+        bps: quote.bps,
+        entry_hash: witness::blake2b(entry),
+    });
+    return next.transcript == transcript;
+}
+
+private fn verify_state(evaluate_rate: bool) -> bool {
+    let inputs = ckb::cell_count(source::group_input(0));
+    if ckb::cell_count(source::group_output(0)) != 1 {
+        return false;
+    }
+    if inputs == 0 {
+        return check_genesis();
+    }
+    if inputs != 1 {
+        return false;
+    }
+    if ckb::cell_type_hash(source::output(0)) == ckb::current_script_hash() {
+        return check_update();
+    }
+    return check_swap(evaluate_rate);
+}
+
+public action child_policy() -> u64 {
+    require verify_state(false);
+    return 0;
+}
+
+public action receipt_policy() -> u64 {
+    require verify_state(true);
+    return 0;
+}
+
+private fn effective_rate() -> u64 {
+    let entry = witness::bounded_entry(source::input(0), FEE_ENTRY_BYTES);
+    let quote = read_quote(entry);
+    let fee = source::input(6);
+    if !valid_mode(quote.mode) || (ckb::cell_data_size(fee) != STATE_BYTES) {
+        return REJECTED_RATE;
+    }
+    let state = ckb::input::<FeeState>(6).data;
+    if (state.permissions != PER_SWAP_FEE) || (state.epoch != quote.epoch) {
+        return REJECTED_RATE;
+    }
+    return policy_rate(quote.mode, state.base_bps, state.exact_output_bps);
+}
+
+public action fee_callback() -> u64 {
+    let fd = inherited_fd(0);
+    require pipe_write(fd, effective_rate()) == 0;
+    require close(fd) == 0;
+    return 0;
+}

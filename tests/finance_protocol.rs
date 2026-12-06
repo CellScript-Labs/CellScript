@@ -8,6 +8,8 @@ mod cost_measurement;
 
 #[path = "support/finance_claim_swap.rs"]
 mod finance_claim_swap;
+#[path = "support/finance_fee_hook.rs"]
+mod finance_fee_hook;
 #[path = "support/finance_hook_comparison.rs"]
 mod finance_hook_comparison;
 #[path = "support/finance_hook_lifecycle.rs"]
@@ -250,7 +252,11 @@ fn model_with_reserves([a, b]: [u128; 2], operations: &[Value]) -> Value {
 }
 
 fn witness(program: &Program, mode: u64, ib: u64, a: u128, b: u128, shares: u128, min_a: u128, min_b: u128, key: u8) -> packed::Bytes {
-    program.witness(&[
+    program.witness(&witness_args(mode, ib, a, b, shares, min_a, min_b, key))
+}
+
+fn witness_args(mode: u64, ib: u64, a: u128, b: u128, shares: u128, min_a: u128, min_b: u128, key: u8) -> [Arg; 9] {
+    [
         Arg::U64(mode),
         Arg::U64(ib),
         Arg::U64(0),
@@ -260,7 +266,7 @@ fn witness(program: &Program, mode: u64, ib: u64, a: u128, b: u128, shares: u128
         Arg::U128(min_a),
         Arg::U128(min_b),
         Arg::Hash(owner_lock(key).calc_script_hash().unpack()),
-    ])
+    ]
 }
 
 fn checked_commit(programs: &Programs, ledger: &mut Ledger, tx: &TransactionView, name: &str) -> Vec<packed::OutPoint> {
@@ -317,8 +323,21 @@ fn initialise_candidate(
     assets: [packed::Script; 2],
     wallet: &Wallet,
     step: &Value,
+    config: [u64; 2],
+    ordinal: u32,
+) -> (Pool, TransactionView) {
+    initialise_candidate_with_quote(programs, ledger, assets, wallet, step, config, ordinal, None)
+}
+
+fn initialise_candidate_with_quote(
+    programs: &Programs,
+    ledger: &mut Ledger,
+    assets: [packed::Script; 2],
+    wallet: &Wallet,
+    step: &Value,
     [fee, nonce]: [u64; 2],
     ordinal: u32,
+    fee_quote: Option<[u64; 2]>,
 ) -> (Pool, TransactionView) {
     let funding = ledger.seed_funding(wallet.key, ordinal);
     let bootstrap_funding = ledger.seed_funding(wallet.key, ordinal + 1);
@@ -356,6 +375,8 @@ fn initialise_candidate(
         vec![],
     );
     let bootstrap = ledger.commit(&bootstrap, "create-pool-bootstrap")[0].clone();
+    let mut entry = witness_args(0, 1, a, b, supply - 1000, 0, 0, wallet.key).to_vec();
+    entry.extend(fee_quote.into_iter().flatten().map(Arg::U64));
     let tx = ledger.build(
         &[funding, bootstrap, wallet.a.clone(), wallet.b.clone()],
         vec![
@@ -371,7 +392,7 @@ fn initialise_candidate(
         7,
         vec![
             Bytes::new().pack(),
-            witness(&programs.pool, 0, 1, a, b, supply - 1000, 0, 0, wallet.key),
+            programs.pool.witness(&entry),
             programs.asset.witness(&[]),
             programs.asset.witness(&[]),
             Bytes::new().pack(),

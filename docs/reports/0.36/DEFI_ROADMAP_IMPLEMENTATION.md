@@ -40,7 +40,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. Delegated authority remains open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
-| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) reads live constant-product pool fees at 0, 30 and 1,000 basis points, settles both directions and amount modes and routes across the observed tiers. On-chain fee updates, extension results and fee collection remain open. |
+| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. Protocol fee collection, extension balances and concentrated-pool integration remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
@@ -1598,9 +1598,63 @@ capacity. The state Type route saves two CellDeps and 74 serialized bytes
 on each transaction. It saves 248,332 to 296,315 cycles for these operations.
 The fixture covers one hooked pool at fixed transaction roles. Cross-pool
 Hook composition requires its own scope and transcript evidence.
+[Measured lifecycle revision](https://github.com/CellScript-Labs/CellScript/commit/8fa2c45aafb618cc466671961287088254212880)
 
 Private-node commitment and the additional return permissions are open.
 Fee and balance changes and signed intents keep their own protocol
 requirements.
+
+### Governed and per-swap fees
+
+The opt-in constant-product deployment binds an immutable governor Lock and
+the exact FeeState Type at pool genesis. A governance update consumes that
+FeeState and a signed governor funding Cell, increases the epoch by one,
+and preserves the Type, Lock, capacity and the latest trade record. The two
+configured rates are bounded to 0–1,000 basis points. Exact-input swaps use
+the current base rate. The fee permission selects the configured
+exact-output rate for an authenticated exact-output operation.
+
+The user signs the rate and epoch together with the ordinary limit and role
+fields. The receipt commits the full entry payload, the authentic pool and
+FeeState predecessors, and the actual pool successor. The child architecture
+uses the exact hash-bound `u64` callback result. The Type architecture checks
+the same decision in the mandatory continuation of the FeeState Type. Both
+use the ordinary constant-product rounding and custody checks after choosing
+the rate. The fee selection is a private typed input to pool settlement, and
+the existing fixed-fee Lock selects its committed rate.
+[Fee policy and independent equations](../../../examples/finance/fee-hook/README.md)
+
+The fee decision uses the existing checked child result and bounded witness
+transport. The fee Type checks the exact version and byte length of the
+signed entry. A typed peer witness projection could derive the mode, rate
+and epoch fields from the frozen ABI when other pool layouts are admitted.
+
+Each deployment executes two signed policy updates and six signed swaps in
+CKB-VM. The fixture reconstructs the signed transaction bytes through
+ProtocolBundle and compares the amounts against the independent BigInt model.
+The fixed-fee control rejects a balanced settlement priced at another rate,
+including a version with appended dynamic quote words. Both dynamic routes
+reject unauthorized updates, skipped or stale epochs, governor changes,
+a fee that would consume the entire input, an unauthorized rate on an
+otherwise balanced swap, a replayed receipt and a violation of the signed
+input or output limit.
+
+| Epoch and operation | Fee in bps | Gross input | Output | LP fee numerator over 10,000 | Child cycles | State Type cycles |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 · A-for-B exact input | 75 | 3,000 | 14,457 | 225,000 | 3,276,609 | 3,135,862 |
+| 1 · B-for-A exact input | 75 | 2,500 | 523 | 187,500 | 3,274,122 | 3,140,830 |
+| 1 · A-for-B exact output | 125 | 1,093 | 5,085 | 136,625 | 3,282,078 | 3,147,666 |
+| 1 · B-for-A exact output | 125 | 5,898 | 1,234 | 737,250 | 3,242,905 | 3,145,029 |
+| 2 · A-for-B exact input | 0 | 877 | 4,153 | 0 | 3,277,231 | 3,147,873 |
+| 2 · B-for-A exact output | 1,000 | 2,912 | 555 | 2,912,000 | 3,281,173 | 3,125,882 |
+
+Both deployments finish with reserves of 102,658 A and 487,615 B, wallet
+balances of 9,897,342 A and 9,512,385 B, and LP supply of 223,606. The fee
+state commits epoch 2 with 250 CKB of occupied capacity. The State Type
+route saves one child CellDep, 37 transaction bytes and 97,876–155,291
+cycles per swap. Both use 353 witness bytes. The trading fee remains in the
+pool reserves. Protocol and extension fee liabilities are zero in this
+profile. Beneficiary accounting and collection, concentrated fee growth and
+private-node commitment remain open.
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

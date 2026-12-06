@@ -658,6 +658,16 @@ next: PoolBalances, amounts: WitnessAmounts, owner: Hash,) -> bool {
 
 private fn check_pool_lifecycle(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
 owner: Hash, allow_donation: bool,) -> bool {
+    return check_pool_execution(mode, input_base, output_base, amounts, owner, allow_donation, SwapFee::Fixed);
+}
+
+private enum SwapFee {
+    Fixed,
+    Authenticated(u64),
+}
+
+private fn check_pool_execution(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
+owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) || ((mode > SWAP_EXACT_OUTPUT_B_FOR_A) && ((!allow_donation) || (mode != DONATE_LIQUIDITY))) {
@@ -714,8 +724,11 @@ owner: Hash, allow_donation: bool,) -> bool {
     {
         return false;
     }
-    let fee = committed.fee;
-    if (fee > 1000) {
+    let fee = match swap_fee {
+        SwapFee::Fixed => committed.fee,
+        SwapFee::Authenticated(rate) => rate,
+    };
+    if (committed.fee > 1000) || (fee > 1000) {
         return false;
     }
     ckb::require_cell_type_hash(after, assets.pool);

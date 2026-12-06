@@ -17,10 +17,11 @@ function sqrt(n) {
 
 let x = BigInt(request.a), y = BigInt(request.b);
 let supply = sqrt(x * y);
-const fee = BigInt(request.fee);
 const trace = [{ operation: 'initialise', a: x, b: y, supply, minted: supply - 1000n }];
 for (const operation of request.operations) {
   const before = { a: x, b: y, supply };
+  const fee = BigInt(operation.fee ?? request.fee);
+  if (fee < 0n || fee >= 10000n) throw new Error('invalid trading fee');
   if (operation.kind === 'deposit') {
     const a = BigInt(operation.a), b = BigInt(operation.b);
     const fromA = floor(a, supply, x), fromB = floor(b, supply, y);
