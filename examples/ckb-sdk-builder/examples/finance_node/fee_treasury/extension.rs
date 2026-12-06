@@ -2,9 +2,10 @@
 
 use super::super::{
     backend::{cell, Backend, Cell, Program},
+    bundle::submit_checked_with_budget,
     fee_deployment::ExtensionTerms,
     native_capacity::{AmountMode, LiquidityChange},
-    native_pool::{self, submit_checked_with_budget, wallet_output, wallet_principal, Pool},
+    native_pool::{self, wallet_output, wallet_principal, Pool},
     protocol::{self, Programs as FinancePrograms},
     quote::Direction,
     swap_fees::{constant_product_extension_settlement, ExtensionAdjustment},

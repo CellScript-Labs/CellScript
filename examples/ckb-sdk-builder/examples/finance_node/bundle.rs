@@ -1,7 +1,11 @@
 //! Application composition through the existing public ProtocolBundle path.
 
-use super::backend::{prefixed, Backend, Program};
-use anyhow::{bail, Context, Result};
+use super::{
+    backend::{prefixed, Backend, Program, FEE},
+    native_capacity::capacity_report,
+    CommitBudget,
+};
+use anyhow::{bail, ensure, Context, Result};
 use cellscript::protocol_bundle::{check_protocol_bundle, ProtocolBundleInput};
 use cellscript_ckb_adapter::*;
 use ckb_sdk::{
@@ -287,4 +291,27 @@ impl Prepared {
             dependency_resolution: &self.dependencies,
         }
     }
+}
+
+pub(super) fn submit_checked_with_budget(
+    node: &mut Backend,
+    installed: &[&Program],
+    tx: &TransactionView,
+    label: &str,
+    budget: &CommitBudget,
+) -> Result<Vec<packed::OutPoint>> {
+    let prepared = prepare(&node.run_dir.join("artifacts"), installed, node, tx)?;
+    let (signed, signing) = prepared.sign(installed, node)?;
+    let capacity = capacity_report(&signed, &prepared.observed_inputs)
+        .map_err(|error| anyhow::anyhow!("signed transaction capacity: {error:?}"))?;
+    ensure!(capacity.fee == FEE, "signed transaction fee differs from the funding plan");
+    let points = node.commit_with_budget(&signed, label, Some(budget))?;
+    let record = node.records.last_mut().context("missing committed transaction")?;
+    record["formal_bundle"] = prepared.report;
+    record["signing"] = serde_json::to_value(signing)?;
+    record["capacity"] = json!({
+        "input_occupied_shannons":capacity.inputs.occupied,"output_occupied_shannons":capacity.outputs.occupied,
+        "input_total_shannons":capacity.inputs.total,"output_total_shannons":capacity.outputs.total,"fee_shannons":capacity.fee,
+    });
+    Ok(points)
 }

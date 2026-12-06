@@ -1,11 +1,11 @@
 //! Signed native CKB/token pool transactions on the pinned disposable node.
 
 use super::{
-    backend::{cell, Backend, Cell, Program, FEE},
-    bundle,
+    backend::{cell, Backend, Cell, Program},
+    bundle::submit_checked_with_budget,
     native_capacity::{
-        capacity_report, measure, quote_native_liquidity, quote_native_swap, AmountMode, LiquidityChange, LiquidityQuote,
-        NativeReserve, ReserveCommitments,
+        measure, quote_native_liquidity, quote_native_swap, AmountMode, LiquidityChange, LiquidityQuote, NativeReserve,
+        ReserveCommitments,
     },
     native_pool_cells::{native_output, NativePoolCells, NativePoolDeployment},
     protocol::{self, Programs, Wallet},
@@ -105,29 +105,6 @@ pub(super) fn submit_checked(
     label: &str,
 ) -> Result<Vec<packed::OutPoint>> {
     submit_checked_with_budget(node, installed, tx, label, &BUDGET)
-}
-
-pub(super) fn submit_checked_with_budget(
-    node: &mut Backend,
-    installed: &[&Program],
-    tx: &TransactionView,
-    label: &str,
-    budget: &CommitBudget,
-) -> Result<Vec<packed::OutPoint>> {
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, tx)?;
-    let (signed, signing) = prepared.sign(installed, node)?;
-    let capacity =
-        capacity_report(&signed, &prepared.observed_inputs).map_err(|error| anyhow::anyhow!("native pool capacity: {error:?}"))?;
-    ensure!(capacity.fee == FEE, "native pool transaction fee differs from the funding plan");
-    let points = node.commit_with_budget(&signed, label, Some(budget))?;
-    let record = node.records.last_mut().context("missing native pool receipt")?;
-    record["formal_bundle"] = prepared.report;
-    record["signing"] = serde_json::to_value(signing)?;
-    record["capacity"] = json!({
-        "input_occupied_shannons":capacity.inputs.occupied,"output_occupied_shannons":capacity.outputs.occupied,
-        "input_total_shannons":capacity.inputs.total,"output_total_shannons":capacity.outputs.total,"fee_shannons":capacity.fee,
-    });
-    Ok(points)
 }
 
 fn initialise(node: &mut Backend, programs: &Programs, token: packed::Script, provider: &mut Wallet) -> Result<Pool> {

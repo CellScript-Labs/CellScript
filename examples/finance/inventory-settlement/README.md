@@ -48,8 +48,13 @@ signed transactions, fixture inputs, and verifier evidence under
 `target/finance-protocol-evidence/inventory-live-{direct,child,receipt}`.
 [Archive replay](../../../docs/CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
 
-The scoped deployment covers
-trades with both signature roles present. LP deposit and withdrawal, vault
-withdrawal, permission changes and node admission are separate acceptance
-work.
+The pinned-node lane uses the same controller template and runs a sequence
+of signed trades over actual live successors. It checks a separate
+off-chain quote before building each transaction and records the balances
+read from the committed outputs.
+[Pinned-node command](../../ckb-sdk-builder/README.md#alternate-curve-inventory-settlement)
+
+The scoped deployment covers trades with both signature roles present.
+LP deposit and withdrawal, vault withdrawal and permission changes remain
+outside this deployment's accepted operations.
 [Signed fixture](../../../tests/support/finance_inventory_settlement.rs)

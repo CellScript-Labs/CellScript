@@ -1,10 +1,12 @@
 //! Signed swaps with enforcing asset Types and a pool-bound custody Lock.
 
 use super::*;
-use cellscript::package::PackageManager;
 use ckb_testtool::ckb_types::core::Capacity;
-use finance_hook_comparison::{hash_literal, trusted};
 use finance_inventory_hooks::{book_for_rate, digest, quote_payload, receipt_payload};
+
+#[path = "../../examples/finance_client/inventory_deployment.rs"]
+mod inventory_deployment;
+use inventory_deployment::{write_controller, DeploymentCode, QuoteDelivery};
 
 const TRADER: u8 = 0x61;
 const AUTHORITY: u8 = 0x65;
@@ -21,49 +23,18 @@ enum Delivery {
 
 fn compile_controller(root: &Path, custody: &Program, asset: &Program, hook: &Program, route: Delivery) -> Program {
     let package = root.join("inventory-settlement-parent");
-    std::fs::create_dir_all(package.join("src")).unwrap();
-    std::fs::write(
-        package.join("Cell.toml"),
-        "[package]\ncellscript_version = \">=0.33.0-alpha.2\"\nedition = \"2027\"\nname = \"finance_inventory_settlement_parent\"\nversion = \"0.1.0\"\nentry = \"src/main.cell\"\n\n[dependencies]\nfinance_inventory_hook = { path = \"../inventory-hook\" }\nfinance_inventory_settlement = { path = \"../inventory-settlement\" }\n\n[build]\ntarget = \"riscv64-elf\"\ntarget_profile = \"ckb\"\n",
-    )
-    .unwrap();
-    let hook_code = hash_literal(&digest(hook.code()));
-    let (imports, check) = match route {
-        Delivery::Direct => (
-            "use finance_inventory_hook::direct_inventory_quote_hash;",
-            "require direct_inventory_quote_hash() == expected;".into(),
-        ),
-        Delivery::Child => {
-            let manager = PackageManager::new(&package);
-            let mut manifest = manager.read_manifest().unwrap();
-            let mut binding = trusted(hook, "inventory-live");
-            binding.scope = "action:verify".into();
-            binding.adapter = "bytes-output-v1:81".into();
-            binding.source_identity = "finance_inventory_hook::child".into();
-            binding.applicability = "fixed-role alternate-curve swap and signed asset settlement".into();
-            binding.guarantees = vec!["returns the exact packed quote for the spent book and signed request".into()];
-            manifest.deploy.ckb.get_or_insert_with(Default::default).trusted_external_verifiers = vec![binding];
-            manager.write_manifest(&manifest).unwrap();
-            (
-                "",
-                format!("let result = ckb::trusted_spawn_read_cell_dep_bytes(3, {hook_code}, 81);\n    require ckb::hash_data_packed(result) == expected;"),
-            )
-        }
-        Delivery::Receipt => (
-            "use finance_inventory_hook::inventory_operation_hash;",
-            format!(
-                "let receipt = source::output(14);\n    ckb::require_cell_type_script_hash_type(receipt, {hook_code}, 4);\n    ckb::require_cell_type_args32(receipt, own.0);\n    require ckb::cell_data_size(receipt) == 113;\n    require ckb::cell_data_blake2b_span(receipt, 0, 32) == ckb::hash_data_packed(inventory_operation_hash());\n    require ckb::cell_data_blake2b_span(receipt, 32, 81) == expected;"
-            ),
-        ),
+    let deployment = DeploymentCode {
+        custody: digest(custody.code()),
+        asset: digest(asset.code()),
+        signer: owner_lock(TRADER).code_hash().as_slice().try_into().unwrap(),
     };
-    let source = include_str!("finance_inventory_settlement_parent.cell")
-        .replace("// INVENTORY_IMPORTS", imports)
-        .replace("require false; // INVENTORY_CONSUMER", &check)
-        .replace("Hash::zero(), // CUSTODY_CODE", &format!("{},", hash_literal(&digest(custody.code()))))
-        .replace("Hash::zero(), // ASSET_CODE", &format!("{},", hash_literal(&digest(asset.code()))))
-        .replace("Hash::zero(), // SIGNER_CODE", &format!("{},", hash_literal(owner_lock(TRADER).code_hash().as_slice())))
-        .replace("== 14; // OUTPUT_COUNT", if route == Delivery::Receipt { "== 15;" } else { "== 14;" });
-    std::fs::write(package.join("src/main.cell"), source).unwrap();
+    let code = digest(hook.code());
+    let delivery = match route {
+        Delivery::Direct => QuoteDelivery::Direct,
+        Delivery::Child => QuoteDelivery::Child { code, dependency_index: 3 },
+        Delivery::Receipt => QuoteDelivery::Receipt { code },
+    };
+    write_controller(&package, deployment, delivery).unwrap();
     Program::compile(&package, "inventory-settlement-parent", true)
 }
 

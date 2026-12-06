@@ -611,6 +611,25 @@ records the rejecting verifier and reconciles actual reserves, liabilities,
 wallet proceeds and occupied capacity for the confirmed transactions.
 [Extension rules](../finance/extension-fees/README.md)
 
+### Alternate-curve inventory settlement
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned-ckb-binary \
+  --cellc target/debug/cellc --lane inventory-settlement \
+  --run-dir target/finance-node/inventory-settlement
+```
+
+Use a fresh run directory and the pinned sibling Rust SDK checkout at
+`v5.1.0`. The direct, child and receipt Type routes use the same controller
+template, participant roles and amount-limit checks as the signed VM fixture.
+The lane initializes a separate pool for each route, then builds each new
+trade from the prior confirmed inventory book and sibling vaults. The
+upstream SDK signs the trader and extension authority independently.
+The report records the signed bytes, code Cells, pool admission and
+confirmation, and the balances read from the live successor Cells.
+[Inventory settlement contract](../finance/inventory-settlement/README.md)
+
 ### Native CKB and token settlement
 
 ```bash

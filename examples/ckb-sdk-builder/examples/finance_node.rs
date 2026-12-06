@@ -52,6 +52,12 @@ mod fee_treasury;
 mod history_observation;
 #[path = "finance_node/index_observation.rs"]
 mod index_observation;
+#[path = "finance_node/inventory.rs"]
+mod inventory;
+#[path = "../../finance_client/inventory_curve.rs"]
+mod inventory_curve;
+#[path = "../../finance_client/inventory_deployment.rs"]
+mod inventory_deployment;
 #[path = "../../finance_client/liquidity_migration.rs"]
 #[allow(dead_code)]
 mod liquidity_migration;
@@ -149,6 +155,7 @@ struct Options {
     split_route: bool,
     fee_tiers: bool,
     fee_treasury: Option<fee_treasury::Lane>,
+    inventory: bool,
     native_settlement: bool,
     native_pool: bool,
     backed_claims: bool,
@@ -187,6 +194,7 @@ impl Options {
             split_route: false,
             fee_tiers: false,
             fee_treasury: None,
+            inventory: false,
             native_settlement: false,
             native_pool: false,
             backed_claims: false,
@@ -223,6 +231,7 @@ impl Options {
                         "fee-extension" => Some(fee_treasury::Lane::Extension),
                         _ => None,
                     };
+                    value.inventory = next == "inventory-settlement";
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
                     value.backed_claims = next == "backed-claims";
@@ -232,8 +241,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, fee-treasury, fee-extension, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
                     }
                 }
                 "--profile" => {
@@ -257,6 +266,7 @@ impl Options {
             || value.split_route
             || value.fee_tiers
             || value.fee_treasury.is_some()
+            || value.inventory
             || value.native_settlement
             || value.native_pool
             || value.backed_claims
@@ -330,6 +340,8 @@ impl Options {
             "fee-tiers"
         } else if let Some(lane) = self.fee_treasury {
             lane.name()
+        } else if self.inventory {
+            "inventory-settlement"
         } else if self.operations {
             "operations"
         } else if self.c4 {
@@ -389,6 +401,13 @@ fn application_source_hashes() -> Value {
         ("finance_client/swap_fees.rs", include_str!("../../finance_client/swap_fees.rs")),
         ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
+        ("finance_node/inventory.rs", include_str!("finance_node/inventory.rs")),
+        ("finance_client/inventory_curve.rs", include_str!("../../finance_client/inventory_curve.rs")),
+        ("finance_client/inventory_deployment.rs", include_str!("../../finance_client/inventory_deployment.rs")),
+        (
+            "finance/inventory-settlement/controller-template.cell",
+            include_str!("../../finance/inventory-settlement/controller-template.cell"),
+        ),
         ("finance_node/migration.rs", include_str!("finance_node/migration.rs")),
         ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
         ("finance_node/native_pool.rs", include_str!("finance_node/native_pool.rs")),
@@ -715,13 +734,14 @@ fn consolidate_wallet(
 
 fn execute(options: &Options) -> Result<()> {
     let started = Instant::now();
+    let (fee, a, b) = if options.inventory { (u64::from(inventory::RATE), 65, 90) } else { (options.fee, options.a, options.b) };
     let profile = resource_limits::Profile {
         name: if options.second { "second" } else { "reference" }.into(),
         lane: options.lane().into(),
-        fee_bps: options.fee,
+        fee_bps: fee,
         pool_nonce: options.nonce,
-        reserve_a: options.a.to_string(),
-        reserve_b: options.b.to_string(),
+        reserve_a: a.to_string(),
+        reserve_b: b.to_string(),
     };
     let limits = options.resource_limits.as_ref().map(|path| resource_limits::Limits::load(path, &profile)).transpose()?;
     let operations_limits = options.operations_limits.as_ref().map(|path| operations_limits::Limits::load(path)).transpose()?;
@@ -749,6 +769,9 @@ fn execute(options: &Options) -> Result<()> {
         eprintln!("[finance-node] compiling public finance packages for genesis {}", node.genesis);
         if let Some(lane) = options.fee_treasury {
             return fee_treasury::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
+        }
+        if options.inventory {
+            return inventory::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes);
         }
         if options.native_settlement {
             let asset = native_settlement::compile(&node, &options.root, &options.cellc)?;
@@ -996,7 +1019,7 @@ fn execute(options: &Options) -> Result<()> {
         "elf_compiler":"cellscript::package::frozen_interface::compile_module-linked-into-application-binary",
         "compiler_cli_roles":["intentional-snapshot-lock-repin","generated-typescript-sdk-manifests"],
         "application_binary_hash":running_application_hash()?,"application_compiled_source_hashes":application_source_hashes(),
-        "profile":if options.second{"second"}else{"reference"},"fee_bps":options.fee,"pool_nonce":options.nonce,
+        "profile":if options.second{"second"}else{"reference"},"fee_bps":fee,"pool_nonce":options.nonce,
         "selected_lane":options.lane(),
         "profile_parameters":profile,"protocol_elf_hashes":protocol_elf_hashes,"resource_checker_source_hash":resource_limits::checker_source_hash(),
         "quote_events":node.quote_events.borrow().as_slice(),"packing_build_events":node.packing_build_events.borrow().as_slice(),
