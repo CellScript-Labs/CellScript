@@ -652,8 +652,8 @@ initially exceeded the lowering record budget. The compiler now omits empty
 machine-block inventories in large records, and the checker restores and
 validates the full block set. A separate catalog fix omits the entry-only
 actions and locks of dependencies when they would exhaust the 128-callable
-bound. There are no changes to the CellScript grammar or package format for
-this profile. [Assurance changes](ARTIFACT_ASSURANCE_ARCHITECTURE.md#admission-for-the-current-range-settlement)
+bound. This profile uses Edition 2027 and the current frozen package format.
+[Assurance changes](ARTIFACT_ASSURANCE_ARCHITECTURE.md#admission-for-the-current-range-settlement)
 
 | Signed CKB-VM sequence | Architecture | Cycles | Transaction bytes | Witness bytes |
 | --- | --- | ---: | ---: | ---: |
@@ -665,9 +665,10 @@ this profile. [Assurance changes](ARTIFACT_ASSURANCE_ARCHITECTURE.md#admission-f
 The fixtures use the same initial holdings, signer, limits and independent
 funding equations. Both agree on stage amounts, wallet balances, principal,
 position liquidity, accrued fees and every initialized tick. The four
-signed archives contain 32 accepted and 32 rejected transactions. The split
-variants additionally reject an absent or unrelated companion Type. Both
-reject altered proofs, mismatched receipts and redirected wallet outputs.
+signed archives contain 32 accepted and 32 rejected transactions. The
+independent archive runner reproduced all 64 outcomes from frozen bytes.
+Both reject altered proofs, mismatched receipts and redirected wallet
+outputs. The split variants also reject an absent or unrelated companion Type.
 
 The one-Type architecture saves one receipt output, one code dependency
 and one entry witness in each measured settlement. Its 223,064-byte receipt
@@ -676,6 +677,28 @@ ELF combines the checks in the 157,896- and 101,184-byte split ELFs. Its
 as the split records of 3,582,677 and 2,278,584 bytes. The split entries
 continue to support separate deployment and verification of the two checks.
 [Matched fixture](../../../tests/support/finance_concentrated_range_settlement.rs)
+
+The same pinned SDK and CKB binaries committed both mixed cases in each
+architecture. Both node paths independently verified the deployed ELFs and
+reconstructed the post-settlement tick roots. The balances and Position data
+match after accounting for the deployment-specific identifiers. Dry runs and
+transaction-pool admission agree on every cycle count in the table.
+
+| Committed CKB transaction | Architecture | Cycles | Transaction bytes | Witness bytes |
+| --- | --- | ---: | ---: | ---: |
+| Swap, then deposit | Two Types | 3,386,424 | 6,658 | 2,959 |
+| Swap, then deposit | One Type | 3,308,088 | 6,271 | 2,915 |
+| Withdraw, swap, then reinvest | Two Types | 4,053,152 | 8,022 | 4,323 |
+| Withdraw, swap, then reinvest | One Type | 3,961,491 | 7,635 | 4,279 |
+
+The split report SHA-256 is
+`da3881d90caf4b6ef1e62ee8792a7566b73a7400b8169dc96b2d1aa95c031dca`.
+The unified report SHA-256 is
+`a63517fd447708f9fe391f893e86e869e68c2910bb4f8c78dcac5d121ee2d3df`.
+The unified run confirmed both mixed settlements before a later two-wallet
+step reached a split-specific output assumption in the SDK. The range
+builder now returns the committed pool, reserve and wallet OutPoints for
+that step. [Node fixture](../../../examples/ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
 
 #### Matched Position hash implementations
 

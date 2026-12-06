@@ -2,6 +2,11 @@ use super::*;
 use crate::concentrated_range_settlement::{funding_receipt_fields, prepare_range_swap, range_receipt_fields, RangeSwapPlan};
 use crate::concentrated_settlement::{receipt_script, swap_witnesses, RangeSwapWitness, SwapWitness, STEPS};
 
+pub(super) struct RangeSettlementOutputs {
+    pub(super) pool_and_reserves: [packed::OutPoint; 3],
+    pub(super) wallet: [packed::OutPoint; 2],
+}
+
 pub(super) fn run(
     node: &mut Backend,
     programs: &Programs,
@@ -10,7 +15,7 @@ pub(super) fn run(
     live: &LivePosition,
     custody: [packed::OutPoint; 3],
     funding_a: packed::OutPoint,
-) -> Result<(Value, Vec<packed::OutPoint>)> {
+) -> Result<(Value, RangeSettlementOutputs)> {
     let mut custody = [custody[0].clone(), custody[1].clone(), custody[2].clone(), live.cells[3].clone()];
     let mut position = PositionFunding { opening: live.position, account: live.account };
     let owner = node.owner(wallet.key);
@@ -75,6 +80,7 @@ pub(super) fn run(
                 funding.data("RangeFundingReceipt", &funding_receipt_fields(pool_hash, owner_hash, deployment.base))?,
             ));
         }
+        let wallet_index = outputs.len();
         for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
             outputs.push(if quantity == 0 {
                 cell(owner.clone(), None, vec![])
@@ -119,7 +125,10 @@ pub(super) fn run(
             "amounts":execution.swap_amounts,"withdrawn_liquidity":plan.withdraw,"added_liquidity":plan.deposit,
             "pool_out_point":prefixed(points[0].as_slice()),"position_out_point":prefixed(points[3].as_slice()),
             "tick_root":prefixed(&closing.root),"revision":closing.revision}));
-        final_outputs = Some(points);
+        final_outputs = Some(RangeSettlementOutputs {
+            pool_and_reserves: std::array::from_fn(|index| points[index].clone()),
+            wallet: std::array::from_fn(|index| points[wallet_index + index].clone()),
+        });
     }
     Ok((json!(cases), final_outputs.context("no ordered range outputs")?))
 }

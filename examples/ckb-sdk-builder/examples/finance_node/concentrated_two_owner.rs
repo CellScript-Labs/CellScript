@@ -1,3 +1,4 @@
+use super::range_settlement::RangeSettlementOutputs;
 use super::*;
 use crate::concentrated_settlement::{
     prepare_two_owner_swaps, receipt_script, swap_witnesses, two_owner_receipt_fields, SwapWitness, STEPS,
@@ -8,11 +9,10 @@ pub(super) fn run(
     programs: &Programs,
     pool: &Pool,
     [first, second, sponsor]: [&mut Wallet; 3],
-    final_outputs: &[packed::OutPoint],
+    final_outputs: &RangeSettlementOutputs,
 ) -> Result<Value> {
-    let [state, reserve_a, reserve_b, _, _, _, won_a, won_b, _] = final_outputs else {
-        anyhow::bail!("unexpected range settlement outputs");
-    };
+    let [state, reserve_a, reserve_b] = &final_outputs.pool_and_reserves;
+    let [won_a, won_b] = &final_outputs.wallet;
     let [first_lock, second_lock, sponsor_lock] = [first.key, second.key, sponsor.key].map(|key| node.owner(key));
     let transfer = node.build(
         &[won_a.clone(), first.funding()?],
