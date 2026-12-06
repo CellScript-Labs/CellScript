@@ -5,7 +5,9 @@ mod instance_document;
 #[path = "support/instance_pool.rs"]
 mod instance_pool;
 use camino::Utf8Path;
-use cellscript::package::frozen_interface::{compile_module, freeze_module_catalog, EntrySelection, FrozenPackageModule};
+use cellscript::package::frozen_interface::{
+    compile_module, compile_ordinary_module, freeze_module_catalog, EntrySelection, FrozenPackageModule,
+};
 use cellscript::CompileOptions;
 use serde_json::Value;
 use std::path::Path;
@@ -114,6 +116,13 @@ fn frozen_context_binds_actual_sources_and_pinned_environment_without_lock_write
     let mut identity = None;
     for opt in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         let compiled = compile(directory.path(), opt);
+        let ordinary = compile_ordinary_module(
+            Utf8Path::from_path(directory.path()).unwrap(),
+            "dev",
+            CompileOptions { diagnostics: opt, ..Default::default() },
+            EntrySelection::Action("verify".into()),
+        )
+        .unwrap();
         let value = context(&compiled);
         assert_eq!(value["entry_module"], "client");
         assert_eq!(value["chain_id"], "test-chain");
@@ -124,6 +133,20 @@ fn frozen_context_binds_actual_sources_and_pinned_environment_without_lock_write
         assert_eq!(value["packages"][package_id]["source"]["kind"], "root-snapshot");
         assert!(!String::from_utf8(compiled.context_bytes().unwrap()).unwrap().contains(directory.path().to_str().unwrap()));
         let bytes = compiled.bundle();
+        assert_eq!(ordinary.context_identity(), compiled.context_identity());
+        assert_eq!(ordinary.context_bytes().unwrap(), compiled.context_bytes().unwrap());
+        assert_eq!(ordinary.artifact(), bytes[0]);
+        assert_eq!(ordinary.metadata().verified_artifact.state, cellscript::VerifiedArtifactState::NotRequested);
+        assert!(ordinary.metadata().verified_artifact.verified_bundle_id.is_none());
+        let forged_pairing = cellscript_artifact_checker::check_bundle(
+            bytes[0],
+            &serde_json::to_vec(ordinary.metadata()).unwrap(),
+            bytes[2],
+            bytes[3],
+            &cellscript_artifact_checker::CheckerBudgets::default(),
+        )
+        .unwrap_err();
+        assert_eq!(forged_pairing.code, cellscript_artifact_checker::CheckerRejectionCode::V2410MetadataBindingMismatch);
         cellscript_artifact_checker::check_bundle(
             bytes[0],
             bytes[1],
@@ -141,6 +164,206 @@ fn frozen_context_binds_actual_sources_and_pinned_environment_without_lock_write
         }
         assert_eq!(std::fs::read(directory.path().join("Cell.lock")).unwrap(), lock_bytes);
     }
+}
+
+#[test]
+fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
+    use ckb_sdk::{
+        traits::{OffchainTransactionDependencyProvider, SecpCkbRawKeySigner},
+        types::ScriptId,
+        unlock::{ScriptUnlocker, SecpSighashScriptSigner, SecpSighashUnlocker},
+        SECP256K1,
+    };
+    use ckb_testtool::ckb_types::{bytes::Bytes, core::ScriptHashType, packed, prelude::*};
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    package(&root.join("app"), "app", "module app; public action verify() { require true; }", "");
+    lock(&root.join("app"));
+    let source = compile_ordinary_module(
+        Utf8Path::from_path(&root.join("app")).unwrap(),
+        "dev",
+        CompileOptions::default(),
+        EntrySelection::Action("verify".into()),
+    )
+    .unwrap();
+    let metadata = serde_json::to_vec(source.metadata()).unwrap();
+    std::fs::write(root.join("app.elf"), source.artifact()).unwrap();
+    std::fs::write(root.join("app.meta.json"), &metadata).unwrap();
+    let builder = common::cellc_command()
+        .current_dir(root)
+        .args(["gen-builder", "--metadata", "app.meta.json", "--target", "typescript", "--output", "sdk"])
+        .output()
+        .unwrap();
+    assert!(builder.status.success(), "{}{}", String::from_utf8_lossy(&builder.stdout), String::from_utf8_lossy(&builder.stderr));
+    let (chain_id, genesis_hash) = source.deployment_network();
+    let network = serde_json::json!({"chain_id":chain_id,"genesis_hash":genesis_hash});
+    let hex = |bytes: &[u8]| format!("0x{}", cellscript_artifact_checker::hex_encode(bytes));
+    let point =
+        |point: &packed::OutPoint| serde_json::json!({"tx_hash":hex(point.tx_hash().as_slice()),"index":u32::from(point.index())});
+    let mut context = ckb_testtool::context::Context::new_with_deterministic_rng();
+    let app_dep = context.deploy_cell(Bytes::copy_from_slice(source.artifact()));
+    let lock_code = ckb_system_scripts_v0_6_0::BUNDLED_CELL.get("specs/cells/secp256k1_blake160_sighash_all").unwrap();
+    let secp_data = ckb_system_scripts_v0_6_0::BUNDLED_CELL.get("specs/cells/secp256k1_data").unwrap();
+    let lock_dep = context.deploy_cell(Bytes::copy_from_slice(&lock_code));
+    let secp_dep = context.deploy_cell(Bytes::copy_from_slice(&secp_data));
+    let secret = secp256k1::SecretKey::from_slice(&[0x37; 32]).unwrap();
+    let owner = cellscript::ckb_blake2b256(&secp256k1::PublicKey::from_secret_key(&SECP256K1, &secret).serialize());
+    let type_script = packed::Script::new_builder()
+        .code_hash(cellscript::ckb_blake2b256(source.artifact()).pack())
+        .hash_type(ScriptHashType::Data2)
+        .build();
+    let lock_script = packed::Script::new_builder()
+        .code_hash(cellscript::ckb_blake2b256(&lock_code).pack())
+        .hash_type(ScriptHashType::Data2)
+        .args(Bytes::copy_from_slice(&owner[..20]).pack())
+        .build();
+    let script = |script: &packed::Script| serde_json::json!({"code_hash":hex(script.code_hash().as_slice()),"hash_type":"data2","args":hex(&script.args().raw_data())});
+    let input_cell = packed::CellOutput::new_builder()
+        .capacity(100_000_000_000u64)
+        .lock(lock_script.clone())
+        .type_(Some(type_script.clone()).pack())
+        .build();
+    let input = context.create_cell(input_cell.clone(), Bytes::new());
+    let dep = |point_value: &packed::OutPoint| serde_json::json!({"out_point":point(point_value),"dep_type":"code"});
+    let lock_bytes = [0u8; 65];
+    let manifest = serde_json::json!({
+        "schema":"cellscript-protocol-bundle-input-v1","network":network,
+        "artifacts":[{
+            "id":"app","package_coordinate":source.package_coordinate(),"lock_node_id":source.lock_node_identity(),
+            "entry":{"kind":"action","name":"verify"},"script_role":"type",
+            "files":{"artifact":"app.elf","metadata":"app.meta.json","builder_manifest":"sdk/cellscript-builder-manifest.json"},
+            "compiled_source":{"package":"app","environment":"dev"},
+            "deployment":{"network":network,"artifact_hash":source.metadata().artifact_hash,
+                "script":script(&type_script),"code_cell_dep":dep(&app_dep)}
+        }],
+        "roles":[{"artifact":"app","name":"input","location":"input","index":0,"ownership":"shared-read","expected_type":script(&type_script)}],
+        "transaction":{
+            "version":0,
+            "inputs":[{"cell_commitment":format!("0x{}","00".repeat(32)),"capacity":100_000_000_000u64,
+                "lock":script(&lock_script),"type":script(&type_script),"data":"0x","out_point":point(&input),"since":0}],
+            "outputs":[{"cell_commitment":format!("0x{}","01".repeat(32)),"capacity":99_000_000_000u64,
+                "lock":script(&lock_script),"type":script(&type_script),"data":"0x"}],
+            "witnesses":[{"lock":hex(&cellscript::ckb_blake2b256(&lock_bytes)),"lock_bytes":hex(&lock_bytes)}],
+            "cell_deps":[dep(&app_dep),dep(&lock_dep),dep(&secp_dep)],"header_deps":[],
+            "fee_policy_hash":format!("0x{}","02".repeat(32)),"change_policy_hash":format!("0x{}","03".repeat(32))
+        }
+    });
+    let path = root.join("bundle.json");
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    assert!(cellscript::protocol_bundle::check_protocol_bundle_file(&path).is_err());
+    let checked = common::cellc_command()
+        .current_dir(root)
+        .args(["protocol", "bundle", "check", "bundle.json", "--artifact-assurance", "compiled", "--json"])
+        .output()
+        .unwrap();
+    assert!(checked.status.success(), "{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+    let report: Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(report["evidence"]["structural_verification"], "not-provided");
+    assert!(report["bundle"]["artifacts"][0].get("exact_handle").is_none());
+    assert!(cellscript_ckb_adapter::materialize_protocol_bundle_report(&checked.stdout).is_err());
+    let expected_hash = report["bundle_hash"].as_str().unwrap();
+    assert!(cellscript_ckb_adapter::materialize_compiled_protocol_bundle_report(&checked.stdout, &"00".repeat(32)).is_err());
+    let (tx, evidence) = cellscript_ckb_adapter::materialize_compiled_protocol_bundle_report(&checked.stdout, expected_hash).unwrap();
+    assert_eq!(evidence.artifact_assurance, "compiled-source");
+    assert_eq!(evidence.script_groups.len(), 1);
+    let independent = compile_module(
+        Utf8Path::from_path(&root.join("app")).unwrap(),
+        "dev",
+        CompileOptions::default(),
+        EntrySelection::Action("verify".into()),
+    )
+    .unwrap();
+    let [elf, checked_metadata, lowering, source_map] = independent.bundle();
+    assert_eq!(elf, source.artifact());
+    for (filename, bytes) in
+        [("checked.meta.json", checked_metadata), ("checked.lowering.json", lowering), ("checked.sourcemap.json", source_map)]
+    {
+        std::fs::write(root.join(filename), bytes).unwrap();
+    }
+    let independent_builder = common::cellc_command()
+        .current_dir(root)
+        .args(["gen-builder", "--metadata", "checked.meta.json", "--target", "typescript", "--output", "checked-sdk"])
+        .output()
+        .unwrap();
+    assert!(independent_builder.status.success(), "{}", String::from_utf8_lossy(&independent_builder.stderr));
+    let mut independent_manifest = manifest;
+    let binding = independent_manifest["artifacts"][0].as_object_mut().unwrap();
+    binding.remove("compiled_source").unwrap();
+    binding.insert(
+        "files".into(),
+        serde_json::json!({
+            "artifact":"app.elf","metadata":"checked.meta.json",
+            "lowering_record":"checked.lowering.json","source_map":"checked.sourcemap.json",
+            "builder_manifest":"checked-sdk/cellscript-builder-manifest.json"
+        }),
+    );
+    let independent_path = root.join("checked-bundle.json");
+    std::fs::write(&independent_path, serde_json::to_vec(&independent_manifest).unwrap()).unwrap();
+    let independent_report = cellscript::protocol_bundle::check_protocol_bundle_file(&independent_path).unwrap();
+    let (independent_tx, independent_evidence) =
+        cellscript_ckb_adapter::materialize_protocol_bundle_report(&serde_json::to_vec(&independent_report).unwrap()).unwrap();
+    assert_eq!(independent_evidence.artifact_assurance, "independent");
+    assert_eq!(tx.data().as_slice(), independent_tx.data().as_slice());
+
+    let provider = OffchainTransactionDependencyProvider {
+        tx_tip_num_map: Default::default(),
+        txs: Default::default(),
+        cells: [((input.tx_hash().unpack(), input.index().unpack()), (input_cell.clone(), Bytes::new()))].into(),
+    };
+    let signer = SecpSighashScriptSigner::new(Box::new(SecpCkbRawKeySigner::new_with_secret_keys(vec![secret])));
+    let unlockers = std::collections::HashMap::from([(
+        ScriptId::new(lock_script.code_hash().unpack(), ScriptHashType::Data2),
+        Box::new(SecpSighashUnlocker::new(signer)) as Box<dyn ScriptUnlocker>,
+    )]);
+    let sign = |tx: &ckb_testtool::ckb_types::core::TransactionView,
+                evidence: &cellscript_ckb_adapter::ProtocolBundleMaterializationEvidence| {
+        let live_cells = [(input_cell.clone(), Bytes::new())];
+        let live = cellscript_ckb_adapter::protocol_bundle_live_resolution_evidence(tx, evidence, chain_id, genesis_hash, &live_cells)
+            .unwrap();
+        let (code_output, code_data) = context.get_cell(&app_dep).unwrap();
+        let resolved = cellscript_ckb_adapter::protocol_bundle_dependency_resolution_evidence(
+            tx,
+            evidence,
+            &live,
+            &[cellscript_ckb_adapter::ProtocolBundleCellDepObservation {
+                transaction_cell_dep_index: 0,
+                root: cellscript_ckb_adapter::ProtocolBundleLiveCellObservation {
+                    out_point: app_dep.clone(),
+                    output: code_output,
+                    data: code_data,
+                },
+                dep_group_members: vec![],
+            }],
+        )
+        .unwrap();
+        let ready = cellscript_ckb_adapter::protocol_bundle_ready_to_sign_evidence(tx, evidence, &live, &resolved).unwrap();
+        cellscript_ckb_adapter::unlock_protocol_bundle_transaction(tx, &ready, &provider, &unlockers).unwrap()
+    };
+    let (signed, signing) = sign(&tx, &evidence);
+    let (independent_signed, independent_signing) = sign(&independent_tx, &independent_evidence);
+    assert_eq!(signing.artifact_assurance, "compiled-source");
+    assert_eq!(independent_signing.artifact_assurance, "independent");
+    assert_eq!(signed.data().as_slice(), independent_signed.data().as_slice());
+    assert!(context.verify_tx(&tx, 3_000_000).is_err());
+    let cycles = context.verify_tx(&signed, 3_000_000).unwrap();
+    assert!(cycles > 0);
+    assert_eq!(context.verify_tx(&independent_signed, 3_000_000).unwrap(), cycles);
+    assert!(signing.entry_witness_fields_preserved && independent_signing.entry_witness_fields_preserved);
+
+    let mut hostile = report;
+    hostile["bundle"]["artifacts"][0]["verified_bundle_id"] = serde_json::json!("00".repeat(32));
+    let rebound =
+        cellscript_artifact_checker::canonical_hash(cellscript::protocol_bundle::PROTOCOL_COMPILED_BUNDLE_SCHEMA, &hostile["bundle"])
+            .unwrap();
+    hostile["bundle_hash"] = serde_json::json!(rebound);
+    assert!(
+        cellscript_ckb_adapter::materialize_compiled_protocol_bundle_report(&serde_json::to_vec(&hostile).unwrap(), &rebound).is_err()
+    );
+    let mut wrong_metadata: Value = serde_json::from_slice(&metadata).unwrap();
+    wrong_metadata["interface_hash"] = serde_json::json!("00".repeat(32));
+    std::fs::write(root.join("app.meta.json"), serde_json::to_vec(&wrong_metadata).unwrap()).unwrap();
+    assert!(cellscript::protocol_bundle::check_compiled_protocol_bundle_file(&path).unwrap_err().message.contains("does not match"));
 }
 
 #[test]

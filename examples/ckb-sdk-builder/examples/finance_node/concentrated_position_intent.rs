@@ -289,15 +289,7 @@ pub(crate) fn run(
         ckb_hash::blake2b_256(programs.pool.code()),
     )
     .map_err(anyhow::Error::msg)?;
-    let intent = Program::compile(
-        &package,
-        "signed-position-intent",
-        false,
-        cellc,
-        &node.chain,
-        &node.genesis,
-        &node.run_dir.join("artifacts"),
-    )?;
+    let intent = Program::compile(&package, "signed-position-intent", false, cellc, node, &node.run_dir.join("artifacts"))?;
     let sources = [&programs.asset, &programs.reserve, &programs.state_lock, &programs.pool, &programs.position, &intent];
     let mut deployment = sources.iter().map(|p| (p.name.as_str(), p.code())).collect::<Vec<_>>();
     deployment.insert(5, (VERIFIER_NAME, &verifier));

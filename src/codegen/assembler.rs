@@ -315,7 +315,6 @@ pub(super) fn assemble_generated_elf_with_evidence(
     Ok((bytes, evidence))
 }
 
-#[cfg(test)]
 pub(super) fn assemble_generated_elf(lines: &[String]) -> Result<Vec<u8>> {
     let plan =
         MachineLayoutPlan::build_production(lines).map_err(|error| with_codegen_code(error, crate::error::DiagnosticCode::E2201))?;

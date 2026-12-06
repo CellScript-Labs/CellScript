@@ -215,6 +215,16 @@ use resolve::ModuleResolver;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+/// Selects the independent machine verification product for ELF compilation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
+pub enum ArtifactAssurance {
+    Compiled,
+    #[default]
+    Independent,
+}
+
 /// Compile options
 #[derive(Debug, Clone, Default)]
 pub struct CompileOptions {
@@ -232,6 +242,8 @@ pub struct CompileOptions {
     /// This supplies evidence; it does not authorize compatibility or deployment.
     /// Required nominal-alias and interface-handle evidence is retained regardless of this option.
     pub source_contracts: bool,
+    /// The executable, entry ABI and source rules are the same in either mode.
+    pub artifact_assurance: ArtifactAssurance,
     /// Target artifact
     pub target: Option<String>,
     /// Target chain/profile. Only CKB is supported.
@@ -1690,23 +1702,9 @@ pub fn validate_compile_result(result: &CompileResult) -> Result<()> {
         }
         None => return Err(CompileError::without_span("metadata is missing artifact_hash")),
     }
-    match result.metadata.artifact_size_bytes {
-        Some(size) if size == result.artifact_bytes.len() => {}
-        Some(size) => {
-            return Err(CompileError::without_span(format!(
-                "metadata artifact_size_bytes {} does not match artifact size {}",
-                size,
-                result.artifact_bytes.len()
-            )));
-        }
-        None => return Err(CompileError::without_span("metadata is missing artifact_size_bytes")),
-    }
-
+    validate_artifact_image(&result.artifact_bytes, result.artifact_format, &result.metadata)?;
     match result.artifact_format {
         ArtifactFormat::RiscvAssembly => {
-            if vm_abi_trailer_version(&result.artifact_bytes)?.is_some() {
-                return Err(CompileError::without_span("RISC-V assembly artifacts must not embed a VM ABI trailer"));
-            }
             if result.metadata.verified_artifact.state != VerifiedArtifactState::NotEmittedNonElf
                 || result.verified_lowering_record.is_some()
                 || result.source_artifact_map.is_some()
@@ -1717,33 +1715,16 @@ pub fn validate_compile_result(result: &CompileResult) -> Result<()> {
             }
         }
         ArtifactFormat::RiscvElf => {
-            if !result.artifact_bytes.starts_with(b"\x7fELF") {
-                return Err(CompileError::without_span("RISC-V ELF artifact does not start with ELF magic"));
-            }
-            match vm_abi_trailer_version(&result.artifact_bytes)? {
-                Some(trailer_version) if result.metadata.runtime.vm_abi.embedded_in_artifact => {
-                    if trailer_version != result.metadata.runtime.vm_abi.version {
-                        return Err(CompileError::without_span(format!(
-                            "ELF VM ABI trailer version 0x{:04x} does not match metadata runtime.vm_abi.version 0x{:04x}",
-                            trailer_version, result.metadata.runtime.vm_abi.version
-                        )));
-                    }
-                    if !strip_vm_abi_trailer(&result.artifact_bytes).starts_with(b"\x7fELF") {
-                        return Err(CompileError::without_span("stripped RISC-V ELF artifact does not start with ELF magic"));
-                    }
-                }
-                Some(_) => {
+            if result.metadata.verified_artifact.state == VerifiedArtifactState::NotRequested {
+                if result.verified_lowering_record.is_some() || result.source_artifact_map.is_some() {
                     return Err(CompileError::without_span(
-                        "RISC-V ELF artifact embeds a VM ABI trailer but metadata says this profile must not embed one",
+                        "compiled-only ELF carries contradictory independent verification evidence",
                     ));
                 }
-                None if result.metadata.runtime.vm_abi.embedded_in_artifact => {
-                    return Err(CompileError::without_span("RISC-V ELF artifact is missing its VM ABI trailer"));
-                }
-                None => {}
+                return Ok(());
             }
             if result.metadata.verified_artifact.state != VerifiedArtifactState::Emitted {
-                return Err(CompileError::without_span("RISC-V ELF metadata does not claim emitted verified-artifact sidecars"));
+                return Err(CompileError::without_span("RISC-V ELF metadata has an incompatible artifact assurance state"));
             }
             let record = result
                 .verified_lowering_record
@@ -1757,6 +1738,61 @@ pub fn validate_compile_result(result: &CompileResult) -> Result<()> {
         }
     }
 
+    Ok(())
+}
+
+fn validate_artifact_image(bytes: &[u8], format: ArtifactFormat, metadata: &CompileMetadata) -> Result<()> {
+    if metadata.verified_artifact.state == VerifiedArtifactState::NotRequested
+        && (format != ArtifactFormat::RiscvElf || metadata.verified_artifact != VerifiedArtifactMetadata::not_requested())
+    {
+        return Err(CompileError::without_span("compiled-only metadata carries contradictory artifact verification claims"));
+    }
+    match metadata.artifact_size_bytes {
+        Some(size) if size == bytes.len() => {}
+        Some(size) => {
+            return Err(CompileError::without_span(format!(
+                "metadata artifact_size_bytes {} does not match artifact size {}",
+                size,
+                bytes.len()
+            )));
+        }
+        None => return Err(CompileError::without_span("metadata is missing artifact_size_bytes")),
+    }
+
+    match format {
+        ArtifactFormat::RiscvAssembly => {
+            if vm_abi_trailer_version(bytes)?.is_some() {
+                return Err(CompileError::without_span("RISC-V assembly artifacts must not embed a VM ABI trailer"));
+            }
+        }
+        ArtifactFormat::RiscvElf => {
+            if !bytes.starts_with(b"\x7fELF") {
+                return Err(CompileError::without_span("RISC-V ELF artifact does not start with ELF magic"));
+            }
+            match vm_abi_trailer_version(bytes)? {
+                Some(trailer_version) if metadata.runtime.vm_abi.embedded_in_artifact => {
+                    if trailer_version != metadata.runtime.vm_abi.version {
+                        return Err(CompileError::without_span(format!(
+                            "ELF VM ABI trailer version 0x{:04x} does not match metadata runtime.vm_abi.version 0x{:04x}",
+                            trailer_version, metadata.runtime.vm_abi.version
+                        )));
+                    }
+                    if !strip_vm_abi_trailer(bytes).starts_with(b"\x7fELF") {
+                        return Err(CompileError::without_span("stripped RISC-V ELF artifact does not start with ELF magic"));
+                    }
+                }
+                Some(_) => {
+                    return Err(CompileError::without_span(
+                        "RISC-V ELF artifact embeds a VM ABI trailer but metadata says this profile must not embed one",
+                    ));
+                }
+                None if metadata.runtime.vm_abi.embedded_in_artifact => {
+                    return Err(CompileError::without_span("RISC-V ELF artifact is missing its VM ABI trailer"));
+                }
+                None => {}
+            }
+        }
+    }
     Ok(())
 }
 
@@ -2512,6 +2548,9 @@ impl CompileResult {
             self.source_artifact_map = None;
             return Ok(());
         }
+        if self.metadata.verified_artifact.state == VerifiedArtifactState::NotRequested {
+            return Ok(());
+        }
         let draft = self.verified_artifact_draft.as_ref().ok_or_else(|| {
             CompileError::without_span("RISC-V ELF result is missing the verified-artifact draft")
                 .with_code(crate::error::DiagnosticCode::E2400)
@@ -2532,6 +2571,19 @@ impl CompileResult {
     /// Write artifact to file
     pub fn write_to_path(&self, output_path: &Utf8Path) -> Result<()> {
         self.validate()?;
+        self.write_executable(output_path)
+    }
+
+    /// Write the executable, metadata, and any independent evidence after
+    /// validating the immutable output bundle once.
+    pub fn write_bundle_to_path(&self, artifact_path: &Utf8Path) -> Result<Option<(Utf8PathBuf, Utf8PathBuf)>> {
+        self.validate()?;
+        self.write_executable(artifact_path)?;
+        self.write_metadata(&self.default_metadata_path(artifact_path))?;
+        self.write_sidecars(artifact_path)
+    }
+
+    fn write_executable(&self, output_path: &Utf8Path) -> Result<()> {
         if let Some(parent) = output_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
                 CompileError::new(format!("failed to create output directory '{}': {}", parent, e), error::Span::default())
@@ -2566,6 +2618,13 @@ impl CompileResult {
             return Ok(None);
         }
         self.validate()?;
+        self.write_sidecars(artifact_path)
+    }
+
+    fn write_sidecars(&self, artifact_path: &Utf8Path) -> Result<Option<(Utf8PathBuf, Utf8PathBuf)>> {
+        if self.metadata.verified_artifact.state != VerifiedArtifactState::Emitted {
+            return Ok(None);
+        }
         let record = self.verified_lowering_record.as_ref().ok_or_else(|| {
             CompileError::without_span("ELF result is missing verified lowering record").with_code(crate::error::DiagnosticCode::E2400)
         })?;
@@ -2605,6 +2664,10 @@ impl CompileResult {
 
     pub fn write_metadata_to_path(&self, output_path: &Utf8Path) -> Result<()> {
         self.validate()?;
+        self.write_metadata(output_path)
+    }
+
+    fn write_metadata(&self, output_path: &Utf8Path) -> Result<()> {
         if let Some(parent) = output_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
                 CompileError::new(format!("failed to create metadata directory '{}': {}", parent, e), error::Span::default())
@@ -2655,7 +2718,7 @@ impl ValidatedArtifact {
             }
         }
 
-        Ok(())
+        validate_artifact_image(&self.artifact_bytes, self.artifact_format, &self.metadata)
     }
 }
 

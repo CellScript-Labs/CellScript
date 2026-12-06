@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthStr;
 
 use cellscript::{
     compile_path, compile_path_metadata_with_diagnostics, compile_path_with_entry_action, compile_path_with_entry_lock,
-    default_metadata_path_for_artifact, default_output_path_for_input, resolve_input_path, CompileOptions,
+    default_metadata_path_for_artifact, default_output_path_for_input, resolve_input_path, ArtifactAssurance, CompileOptions,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
@@ -65,6 +65,10 @@ struct Cli {
 
     #[arg(long)]
     target_profile: Option<String>,
+
+    /// Select compiled output or add independent ELF verification.
+    #[arg(long, value_enum)]
+    artifact_assurance: Option<ArtifactAssurance>,
 
     #[arg(long, value_name = "VERSION", conflicts_with = "primitive_strict")]
     primitive_compat: Option<String>,
@@ -289,6 +293,7 @@ fn main() {
     let output = cli.output.clone();
     let options = CompileOptions {
         source_contracts: false,
+        artifact_assurance: cli.artifact_assurance.unwrap_or_default(),
         edition: cellscript::CURRENT_EDITION,
         diagnostics: cellscript::CompilerDiagnostics::default(),
         output: output.clone(),
@@ -322,16 +327,9 @@ fn main() {
                 .unwrap_or_else(|| default_output_path_for_input(Utf8Path::new(&input_file), &resolved_input, result.artifact_format))
                 .unwrap_or_else(|e| terminate_cli_error(&e, message_format, None, None));
 
-            if let Err(e) = result.write_to_path(&output_path) {
-                terminate_cli_error(&e, message_format, None, None);
-            }
             let metadata_path = default_metadata_path_for_artifact(&output_path);
-            if let Err(e) = result.write_metadata_to_path(&metadata_path) {
-                terminate_cli_error(&e, message_format, None, None);
-            }
-            let verified_sidecars = result
-                .write_verified_artifact_sidecars(&output_path)
-                .unwrap_or_else(|e| terminate_cli_error(&e, message_format, None, None));
+            let verified_sidecars =
+                result.write_bundle_to_path(&output_path).unwrap_or_else(|e| terminate_cli_error(&e, message_format, None, None));
 
             if message_format == MessageFormat::Json {
                 let payload = serde_json::json!({
@@ -343,6 +341,7 @@ fn main() {
                     "source_map": verified_sidecars.as_ref().map(|paths| paths.1.as_str()),
                     "artifact_format": result.artifact_format.display_name(),
                     "target_profile": result.metadata.target_profile.name,
+                    "artifact_assurance": result.metadata.verified_artifact.state,
                     "artifact_hash": result.metadata.artifact_hash,
                     "artifact_size_bytes": result.artifact_bytes.len(),
                     "warnings": result.metadata.constraints.warnings,
@@ -830,6 +829,7 @@ fn print_top_level_help() {
     println!("  -d, --debug                      Include debug metadata where supported");
     println!("  -t, --target <TARGET>            Target: riscv64-asm or riscv64-elf");
     println!("      --target-profile <PROFILE>   Target profile: ckb");
+    println!("      --artifact-assurance <MODE>  Select compiled or independent ELF output");
     println!("      --json                       Emit one JSON result on stdout for success or failure");
     println!("      --color <WHEN>               Colour output: auto, always, or never [default: auto]");
     println!("      --entry-action <ACTION>      Compile one action as entrypoint");

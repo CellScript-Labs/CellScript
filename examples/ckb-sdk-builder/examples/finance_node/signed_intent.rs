@@ -263,8 +263,7 @@ pub(super) fn run(
     let (verifier, verifier_hash) = pinned_verifier(verifier_path)?;
     let package = node.run_dir.join("packages/finance/signed-intent");
     freeze_deployment(&package, node.network_domain, node.secp_code.unpack(), verifier_hash).map_err(anyhow::Error::msg)?;
-    let intent =
-        Program::compile(&package, "signed-intent", false, cellc, &node.chain, &node.genesis, &node.run_dir.join("artifacts"))?;
+    let intent = Program::compile(&package, "signed-intent", false, cellc, node, &node.run_dir.join("artifacts"))?;
     let admitted = [&programs.asset, &programs.reserve, &programs.lp, &programs.minimum, &programs.pool, &intent];
     let mut deployment = admitted.iter().map(|program| (program.name.as_str(), program.code())).collect::<Vec<_>>();
     deployment.insert(5, (VERIFIER_NAME, &verifier));

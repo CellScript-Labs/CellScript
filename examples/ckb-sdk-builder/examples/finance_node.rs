@@ -144,6 +144,7 @@ struct Options {
     cellc: PathBuf,
     cellc_origin: PathBuf,
     cellc_snapshot_hash: String,
+    artifact_assurance: cellscript::ArtifactAssurance,
     fee: u64,
     nonce: u64,
     a: u128,
@@ -190,6 +191,7 @@ impl Options {
             cellc: root.join("target/debug/cellc"),
             cellc_origin: root.join("target/debug/cellc"),
             cellc_snapshot_hash: String::new(),
+            artifact_assurance: cellscript::ArtifactAssurance::Compiled,
             root,
             fee: 30,
             nonce: 1,
@@ -231,6 +233,13 @@ impl Options {
                 "--ckb-repo" => value.ckb_repo = next.into(),
                 "--ckb-bin" => value.ckb_bin = next.into(),
                 "--cellc" => value.cellc = next.into(),
+                "--artifact-assurance" => {
+                    value.artifact_assurance = match next.as_str() {
+                        "compiled" => cellscript::ArtifactAssurance::Compiled,
+                        "independent" => cellscript::ArtifactAssurance::Independent,
+                        _ => bail!("--artifact-assurance expects compiled or independent"),
+                    }
+                }
                 "--bip340-elf" => value.bip340_elf = Some(next.into()),
                 "--fee-bps" => value.fee = next.parse()?,
                 "--pool-nonce" => value.nonce = next.parse()?,
@@ -817,7 +826,13 @@ fn execute(options: &Options) -> Result<()> {
         keys.push(0x68);
     }
     eprintln!("[finance-node] starting disposable pinned node");
-    let mut node = backend::Backend::start(options.ckb_repo.clone(), options.ckb_bin.clone(), options.run.clone(), keys)?;
+    let mut node = backend::Backend::start(
+        options.ckb_repo.clone(),
+        options.ckb_bin.clone(),
+        options.run.clone(),
+        keys,
+        options.artifact_assurance,
+    )?;
     node.c4 = options.c4;
     let result = (|| -> Result<()> {
         if options.temporal {
@@ -1097,7 +1112,11 @@ fn execute(options: &Options) -> Result<()> {
         "error":result.as_ref().err().map(|error|format!("{error:#}")),"chain_id":node.chain,"genesis_header_hash":node.genesis,"network_domain":backend::prefixed(&node.network_domain),
         "ckb_repo":options.ckb_repo,"ckb_binary":options.ckb_bin,"ckb_binary_hash":file_hash(&options.ckb_bin)?,
         "compiler_binary":options.cellc,"compiler_binary_hash":file_hash(&options.cellc)?,"compiler_version":cellscript::VERSION,
-        "elf_compiler":"cellscript::package::frozen_interface::compile_module-linked-into-application-binary",
+        "artifact_assurance":options.artifact_assurance,
+        "elf_compiler":match options.artifact_assurance {
+            cellscript::ArtifactAssurance::Compiled => "cellscript::package::frozen_interface::compile_ordinary_module",
+            cellscript::ArtifactAssurance::Independent => "cellscript::package::frozen_interface::compile_module",
+        },
         "compiler_cli_roles":["intentional-snapshot-lock-repin","generated-typescript-sdk-manifests"],
         "application_binary_hash":running_application_hash()?,"application_compiled_source_hashes":application_source_hashes(),
         "profile":if options.second{"second"}else{"reference"},"fee_bps":fee,"pool_nonce":options.nonce,

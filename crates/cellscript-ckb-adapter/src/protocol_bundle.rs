@@ -28,6 +28,8 @@ const PROTOCOL_BUNDLE_SELECTION_SCHEMA: &str = "cellscript-protocol-bundle-v2";
 const PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA: &str = "cellscript-protocol-bundle-report-v2";
 const PROTOCOL_BUNDLE_REPORT_SCHEMA: &str = "cellscript-protocol-bundle-report-v1";
 const PROTOCOL_BUNDLE_SCHEMA: &str = "cellscript-protocol-bundle-v1";
+const PROTOCOL_COMPILED_BUNDLE_SCHEMA: &str = "cellscript-protocol-bundle-compiled-v1";
+const PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA: &str = "cellscript-protocol-bundle-compiled-report-v1";
 #[cfg(test)]
 const PROTOCOL_BUNDLE_HASH_DOMAIN: &str = "cellscript-protocol-bundle-v1";
 const PROTOCOL_BUNDLE_MATERIALIZATION_SCHEMA: &str = "cellscript-protocol-bundle-materialization-v1";
@@ -108,6 +110,7 @@ pub struct ProtocolBundleMaterializationEvidence {
         std::collections::BTreeMap<String, Vec<cellscript_artifact_checker::cell_selection::transaction::Selection>>,
     pub schema: &'static str,
     pub state: &'static str,
+    pub artifact_assurance: &'static str,
     pub bundle_hash: String,
     pub network_chain_id: String,
     pub network_genesis_hash: String,
@@ -250,6 +253,7 @@ pub struct ProtocolBundleDependencyResolutionEvidence {
 pub struct ProtocolBundleReadyToSignEvidence {
     pub schema: &'static str,
     pub state: &'static str,
+    pub artifact_assurance: &'static str,
     pub bundle_hash: String,
     pub raw_transaction_hash: String,
     pub unsigned_serialized_transaction_hash: String,
@@ -267,6 +271,7 @@ pub struct ProtocolBundleReadyToSignEvidence {
 pub struct ProtocolBundleSignedTransactionEvidence {
     pub schema: &'static str,
     pub state: &'static str,
+    pub artifact_assurance: &'static str,
     pub bundle_hash: String,
     pub raw_transaction_hash: String,
     pub unsigned_serialized_transaction_hash: String,
@@ -425,6 +430,8 @@ struct NetworkWire {
 struct ArtifactWire {
     #[serde(default)]
     exact_role_contracts: Option<cellscript_artifact_checker::cell_selection::transaction::Catalog>,
+    #[serde(default)]
+    compiled_source_context: Option<String>,
     id: String,
     entry: EntryWire,
     script_role: ScriptRoleWire,
@@ -551,12 +558,31 @@ enum CellLocationWire {
 /// exact dependency/header/witness ordering, and proves that each selected
 /// Lock or Type artifact belongs to a concrete Script Group in the transaction.
 pub fn materialize_protocol_bundle_report(bytes: &[u8]) -> Result<(TransactionView, ProtocolBundleMaterializationEvidence)> {
+    materialize_bundle_report(bytes, None)
+}
+
+/// Materialize ordinary composition using the expected bundle hash returned
+/// by a trusted local source admission. The report cannot supply its own trust root.
+pub fn materialize_compiled_protocol_bundle_report(
+    bytes: &[u8],
+    expected_compiled_hash: &str,
+) -> Result<(TransactionView, ProtocolBundleMaterializationEvidence)> {
+    materialize_bundle_report(bytes, Some(expected_compiled_hash))
+}
+
+fn materialize_bundle_report(
+    bytes: &[u8],
+    expected_compiled_hash: Option<&str>,
+) -> Result<(TransactionView, ProtocolBundleMaterializationEvidence)> {
     if bytes.len() > MAX_PROTOCOL_BUNDLE_REPORT_BYTES {
         bail!("ProtocolBundle report exceeds {MAX_PROTOCOL_BUNDLE_REPORT_BYTES} bytes");
     }
     let report: ReportWire = serde_json::from_slice(bytes).context("failed to parse ProtocolBundle report")?;
-    validate_report_boundary(&report)?;
-    let bundle_schema = if report.schema == PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA {
+    let compiled = expected_compiled_hash.is_some();
+    validate_report_boundary(&report, compiled)?;
+    let bundle_schema = if compiled {
+        PROTOCOL_COMPILED_BUNDLE_SCHEMA
+    } else if report.schema == PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA {
         PROTOCOL_BUNDLE_SELECTION_SCHEMA
     } else {
         PROTOCOL_BUNDLE_SCHEMA
@@ -565,6 +591,27 @@ pub fn materialize_protocol_bundle_report(bytes: &[u8]) -> Result<(TransactionVi
         .map_err(|error| anyhow::anyhow!("failed to recompute ProtocolBundle hash: {error}"))?;
     if expected_hash != report.bundle_hash {
         bail!("ProtocolBundle report bundle_hash does not match the canonical resolved bundle");
+    }
+    if let Some(trusted_hash) = expected_compiled_hash {
+        if expected_hash != trusted_hash {
+            bail!("compiled ProtocolBundle report differs from the trusted source admission");
+        }
+        let artifacts = report.bundle["artifacts"].as_array().context("compiled ProtocolBundle has no artifacts")?;
+        if artifacts.iter().any(|artifact| {
+            [
+                "verified_bundle_id",
+                "exact_handle_receipt",
+                "exact_handle",
+                "exact_handle_hash",
+                "lowering_record_hash",
+                "source_map_hash",
+            ]
+            .iter()
+            .any(|&key| artifact.get(key).is_some())
+        }) || report.bundle.get("closed_roles").is_some()
+        {
+            bail!("compiled ProtocolBundle cannot claim independent admission or closed roles");
+        }
     }
 
     let bundle: BundleWire = serde_json::from_value(report.bundle).context("failed to parse resolved ProtocolBundle")?;
@@ -577,7 +624,11 @@ pub fn materialize_protocol_bundle_report(bytes: &[u8]) -> Result<(TransactionVi
     if matches!(bundle.artifacts.as_slice(), [only] if matches!(only.script_role, ScriptRoleWire::SpawnedVerifier)) {
         bail!("a one-artifact ProtocolBundle requires a direct Lock or Type group");
     }
-    validate_evidence_coverage(&report.evidence, &bundle)?;
+    if compiled {
+        validate_compiled_admission(&report.evidence, &bundle)?;
+    } else {
+        validate_evidence_coverage(&report.evidence, &bundle)?;
+    }
     if bundle.transaction.version != 0 {
         bail!("ProtocolBundle materialization supports only transaction version 0");
     }
@@ -603,6 +654,7 @@ pub fn materialize_protocol_bundle_report(bytes: &[u8]) -> Result<(TransactionVi
             exact_role_selections,
             schema: PROTOCOL_BUNDLE_MATERIALIZATION_SCHEMA,
             state: "MaterializedProtocolBundleTx",
+            artifact_assurance: if compiled { "compiled-source" } else { "independent" },
             bundle_hash: report.bundle_hash,
             network_chain_id: bundle.network.chain_id,
             network_genesis_hash: bundle.network.genesis_hash,
@@ -1134,6 +1186,7 @@ pub fn protocol_bundle_ready_to_sign_evidence(
     Ok(ProtocolBundleReadyToSignEvidence {
         schema: "cellscript-protocol-bundle-ready-to-sign-v1",
         state: "ReadyToSignProtocolBundleTx",
+        artifact_assurance: materialization.artifact_assurance,
         bundle_hash: materialization.bundle_hash.clone(),
         raw_transaction_hash: materialization.raw_transaction_hash.clone(),
         unsigned_serialized_transaction_hash: materialization.serialized_transaction_hash.clone(),
@@ -1188,6 +1241,7 @@ pub(crate) fn protocol_bundle_signed_transaction_evidence(
     Ok(ProtocolBundleSignedTransactionEvidence {
         schema: "cellscript-protocol-bundle-signed-transaction-v1",
         state: "SignedProtocolBundleTx",
+        artifact_assurance: preparation.artifact_assurance,
         bundle_hash: preparation.bundle_hash.clone(),
         raw_transaction_hash: preparation.raw_transaction_hash.clone(),
         unsigned_serialized_transaction_hash: preparation.unsigned_serialized_transaction_hash.clone(),
@@ -1662,15 +1716,21 @@ fn dep_type_name(dep_type: ckb_types::packed::Byte) -> Result<&'static str> {
     }
 }
 
-fn validate_report_boundary(report: &ReportWire) -> Result<()> {
-    if report.schema != PROTOCOL_BUNDLE_REPORT_SCHEMA && report.schema != PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA {
+fn validate_report_boundary(report: &ReportWire, compiled: bool) -> Result<()> {
+    let schema_matches = if compiled {
+        report.schema == PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA
+    } else {
+        report.schema == PROTOCOL_BUNDLE_REPORT_SCHEMA || report.schema == PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA
+    };
+    if !schema_matches {
         bail!("unsupported ProtocolBundle report schema {}", report.schema);
     }
     if report.status != "ok" || !report.conflicts.is_empty() {
         bail!("ProtocolBundle must pass offline conflict checking before materialization");
     }
-    if report.evidence.get("structural_verification").and_then(Value::as_str) != Some("verified") {
-        bail!("ProtocolBundle structural verification is not verified");
+    let structural_status = if compiled { "not-provided" } else { "verified" };
+    if report.evidence.get("structural_verification").and_then(Value::as_str) != Some(structural_status) {
+        bail!("ProtocolBundle structural verification does not match its admission policy");
     }
     if report.evidence.get("transaction_serialization").and_then(Value::as_str) != Some("not-executed") {
         bail!("ProtocolBundle report is not at the offline pre-materialization boundary");
@@ -1687,7 +1747,40 @@ fn validate_report_boundary(report: &ReportWire) -> Result<()> {
     Ok(())
 }
 
+fn validate_compiled_admission(evidence: &Value, bundle: &BundleWire) -> Result<()> {
+    if !bundle.open_handles.is_empty() || !bundle.deployment_lines.is_empty() {
+        bail!("compiled ProtocolBundle cannot authorize open handles or deployment lines");
+    }
+    let compiled = evidence["compiled_source_admission"].as_object().context("compiled bundle has no source admission records")?;
+    let checks = evidence["metadata_transaction_validation"].as_object().context("compiled bundle has no metadata validation")?;
+    let independent = evidence["artifact_admission"].as_object().context("compiled bundle has no artifact admission inventory")?;
+    if !independent.is_empty() || compiled.len() != bundle.artifacts.len() || checks.len() != bundle.artifacts.len() {
+        bail!("compiled ProtocolBundle source admission does not cover exactly the authored artifacts");
+    }
+    let mut ids = HashSet::new();
+    for artifact in &bundle.artifacts {
+        let context = artifact.compiled_source_context.as_deref().context("missing frozen source context identity")?;
+        parse_raw_hash32("compiled source context", context)?;
+        if !ids.insert(&artifact.id)
+            || artifact.exact_role_contracts.is_some()
+            || matches!(artifact.script_role, ScriptRoleWire::SpawnedVerifier)
+            || artifact.target_profile != "ckb"
+            || artifact.deployment.script.hash_type == "type"
+            || compiled.get(&artifact.id).and_then(Value::as_str) != Some(context)
+            || checks.get(&artifact.id).and_then(|value| value["status"].as_str()) != Some("ok")
+        {
+            bail!("compiled ProtocolBundle artifact has invalid or contradictory source admission");
+        }
+    }
+    Ok(())
+}
+
 fn validate_evidence_coverage(evidence: &Value, bundle: &BundleWire) -> Result<()> {
+    if evidence.get("compiled_source_admission").is_some()
+        || bundle.artifacts.iter().any(|artifact| artifact.compiled_source_context.is_some())
+    {
+        bail!("independent ProtocolBundle cannot use compiled-source admission");
+    }
     let artifact_ids = bundle.artifacts.iter().map(|artifact| artifact.id.as_str()).collect::<HashSet<_>>();
     if artifact_ids.len() != bundle.artifacts.len() {
         bail!("resolved ProtocolBundle contains duplicate artifact identities");

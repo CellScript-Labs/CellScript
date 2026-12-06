@@ -26,7 +26,7 @@ pub fn compile(node: &Backend, root: &Path, cellc: &Path) -> Result<Program> {
     for name in ["asset", "layouts"] {
         copy_package(&root.join("examples/finance").join(name), &finance.join(name))?;
     }
-    Program::compile(&finance.join("asset"), "asset", true, cellc, &node.chain, &node.genesis, &node.run_dir.join("artifacts"))
+    Program::compile(&finance.join("asset"), "asset", true, cellc, node, &node.run_dir.join("artifacts"))
 }
 
 pub fn run(node: &mut Backend, asset: &Program) -> Result<()> {

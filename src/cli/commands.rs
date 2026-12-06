@@ -158,6 +158,7 @@ pub enum Command {
 #[derive(Debug, Default)]
 pub struct BuildArgs {
     pub source_contracts: bool,
+    pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub release: bool,
     pub target: Option<String>,
     pub target_profile: Option<String>,
@@ -188,6 +189,7 @@ pub struct BuildArgs {
 #[derive(Debug, Default)]
 pub struct TestArgs {
     pub filter: Option<String>,
+    pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub backend: Option<String>,
     pub jobs: Option<usize>,
     pub release: bool,
@@ -353,6 +355,7 @@ pub struct ResolveGraphArgs {
 #[derive(Debug, Default)]
 pub struct BuildPlanArgs {
     pub source_contracts: bool,
+    pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub input: Option<PathBuf>,
     pub package: Option<String>,
     pub scope: String,
@@ -671,6 +674,7 @@ pub struct VerifyReceiptArgs {
 #[derive(Debug, Default)]
 pub struct VerifyArtifactArgs {
     pub artifact: PathBuf,
+    pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub metadata: Option<PathBuf>,
     pub lowering_record: Option<PathBuf>,
     pub source_map: Option<PathBuf>,
@@ -692,6 +696,7 @@ pub struct VerifyArtifactArgs {
 #[derive(Debug, Default)]
 pub struct ProtocolBundleCheckArgs {
     pub manifest: PathBuf,
+    pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub open_admission: Option<PathBuf>,
     pub output: Option<PathBuf>,
     pub json: bool,
@@ -2902,6 +2907,7 @@ fn deployment_plan_json(metadata: &CompileMetadata) -> serde_json::Value {
             "format": metadata.artifact_format,
             "hash": metadata.artifact_hash,
             "size_bytes": metadata.artifact_size_bytes,
+            "verification_evidence": metadata.verified_artifact.state,
         },
         "target_profile": metadata.target_profile,
         "code_cell_manifest": {
@@ -3050,6 +3056,7 @@ fn inspect_build_plan_for_build(input: &Path, args: &BuildArgs) -> Result<crate:
         &graph,
         &crate::package::inspection::BuildPlanOptions {
             source_contracts: args.source_contracts,
+            artifact_assurance: args.artifact_assurance.unwrap_or_default(),
             target: args.target.clone(),
             target_profile: args.target_profile.clone(),
             release: args.release,

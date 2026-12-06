@@ -36,13 +36,13 @@ pub mod recovery;
 pub mod zk;
 
 pub use protocol_bundle::{
-    materialize_protocol_bundle_report, protocol_bundle_confirmation_evidence, protocol_bundle_dependency_resolution_evidence,
-    protocol_bundle_dry_run_evidence, protocol_bundle_live_resolution_evidence, protocol_bundle_ready_to_sign_evidence,
-    protocol_bundle_signed_dry_run_evidence, protocol_bundle_submission_evidence, protocol_bundle_tx_pool_evidence,
-    ProtocolBundleCellDepObservation, ProtocolBundleCodeCellDepExpectation, ProtocolBundleCodeCellEvidence,
-    ProtocolBundleConfirmationEvidence, ProtocolBundleDependencyResolutionEvidence, ProtocolBundleDeploymentLineCellEvidence,
-    ProtocolBundleDeploymentLineCellExpectation, ProtocolBundleDryRunEvidence, ProtocolBundleGroupDryRunEvidence,
-    ProtocolBundleIndexBinding, ProtocolBundleLiveCellObservation, ProtocolBundleLiveInputEvidence,
+    materialize_compiled_protocol_bundle_report, materialize_protocol_bundle_report, protocol_bundle_confirmation_evidence,
+    protocol_bundle_dependency_resolution_evidence, protocol_bundle_dry_run_evidence, protocol_bundle_live_resolution_evidence,
+    protocol_bundle_ready_to_sign_evidence, protocol_bundle_signed_dry_run_evidence, protocol_bundle_submission_evidence,
+    protocol_bundle_tx_pool_evidence, ProtocolBundleCellDepObservation, ProtocolBundleCodeCellDepExpectation,
+    ProtocolBundleCodeCellEvidence, ProtocolBundleConfirmationEvidence, ProtocolBundleDependencyResolutionEvidence,
+    ProtocolBundleDeploymentLineCellEvidence, ProtocolBundleDeploymentLineCellExpectation, ProtocolBundleDryRunEvidence,
+    ProtocolBundleGroupDryRunEvidence, ProtocolBundleIndexBinding, ProtocolBundleLiveCellObservation, ProtocolBundleLiveInputEvidence,
     ProtocolBundleLiveInputExpectation, ProtocolBundleLiveResolutionEvidence, ProtocolBundleMaterializationEvidence,
     ProtocolBundleReadyToSignEvidence, ProtocolBundleScriptGroupEvidence, ProtocolBundleSignedDryRunEvidence,
     ProtocolBundleSignedTransactionEvidence, ProtocolBundleSubmissionEvidence, ProtocolBundleTxPoolEvidence,

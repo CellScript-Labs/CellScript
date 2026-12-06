@@ -38,8 +38,7 @@ impl Programs {
         let pool = protocol::Programs::compile(root, &node.run_dir, cellc, node, false)?;
         let finance = node.run_dir.join("packages/finance");
         let artifacts = node.run_dir.join("artifacts");
-        let compile =
-            |name, action| Program::compile(&finance.join(name), name, action, cellc, &node.chain, &node.genesis, &artifacts);
+        let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let lock = compile("concentrated-state-lock", false)?;
         let mut bindings = String::from("module finance_claim_deployment;\n");
         for (name, digest) in [

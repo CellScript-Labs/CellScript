@@ -72,7 +72,7 @@ impl Programs {
     ) -> Result<Self> {
         let artifacts = node.run_dir.join("artifacts");
         let compile = |package: &Path, name: &str, entry| {
-            Program::compile_entry(package, name, EntrySelection::Action(entry), cellc, &node.chain, &node.genesis, &artifacts)
+            Program::compile_entry(package, name, EntrySelection::Action(entry), cellc, node, &artifacts)
         };
         let callback = match route {
             Route::Direct => None,
@@ -520,11 +520,10 @@ pub(super) fn run(
         "inventory-custody",
         EntrySelection::Lock("hold".into()),
         cellc,
-        &node.chain,
-        &node.genesis,
+        node,
         &artifacts,
     )?;
-    let asset = Program::compile(&root.join("asset"), "inventory-asset", true, cellc, &node.chain, &node.genesis, &artifacts)?;
+    let asset = Program::compile(&root.join("asset"), "inventory-asset", true, cellc, node, &artifacts)?;
     let genesis_dependencies = node.deps.clone();
     let mut reference = None;
     for route in [Route::Direct, Route::Child, Route::Receipt] {

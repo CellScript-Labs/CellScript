@@ -30,6 +30,7 @@ impl CommandExecutor {
         }
         test_inputs.sort();
         scenario_inputs.sort();
+        let artifact_assurance = args.artifact_assurance.unwrap_or_default();
         let backends = if args.no_run {
             Vec::new()
         } else {
@@ -49,6 +50,7 @@ impl CommandExecutor {
                 ".",
                 CompileOptions {
                     source_contracts: false,
+                    artifact_assurance,
                     edition: crate::CURRENT_EDITION,
                     diagnostics: crate::CompilerDiagnostics::default(),
                     output: None,
@@ -105,6 +107,7 @@ impl CommandExecutor {
                 utf8,
                 CompileOptions {
                     source_contracts: false,
+                    artifact_assurance,
                     edition: crate::CURRENT_EDITION,
                     diagnostics: crate::CompilerDiagnostics::default(),
                     output: None,
@@ -168,7 +171,7 @@ impl CommandExecutor {
         if !args.no_run {
             for scenario in &scenario_inputs {
                 for backend in &backends {
-                    match crate::cli::test_runner::run_scenario(scenario, *backend) {
+                    match crate::cli::test_runner::run_scenario(scenario, *backend, artifact_assurance) {
                         Ok(report) => scenario_reports.push(report),
                         Err(error) => {
                             let message = format!("{}: {}", scenario.display(), error);

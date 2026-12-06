@@ -209,12 +209,19 @@ fn main() -> Result<()> {
     let vault = export.freeze("protocol-fees", EntrySelection::Lock("hold_vault".into()), "protocol-vault")?;
     let deployment = FeeDeployment {
         rate: match &callback {
-            Some((callback, index)) => RateRoute::Child { policy: &policy, callback, cell_dep_index: *index },
-            None => RateRoute::StateType { policy: &policy },
+            Some((callback, index)) => {
+                RateRoute::Child { policy: (&policy).into(), callback: callback.into(), cell_dep_index: *index }
+            }
+            None => RateRoute::StateType { policy: (&policy).into() },
         },
-        hold: &hold,
+        hold: (&hold).into(),
         governor: options.governor,
-        treasury: Some(TreasuryTerms { state: &state, vault: &vault, beneficiary: options.beneficiary, share_bps: options.share_bps }),
+        treasury: Some(TreasuryTerms {
+            state: (&state).into(),
+            vault: (&vault).into(),
+            beneficiary: options.beneficiary,
+            share_bps: options.share_bps,
+        }),
     };
     let pool = finance.join("pool");
     if let Some(extension) = &options.extension {
@@ -225,8 +232,8 @@ fn main() -> Result<()> {
             &pool,
             "dev",
             Some(&ExtensionTerms {
-                state: &state,
-                vault: &vault,
+                state: (&state).into(),
+                vault: (&vault).into(),
                 authority: extension.authority,
                 maximum_charge: extension.maximum_charge,
                 maximum_rebate: extension.maximum_rebate,

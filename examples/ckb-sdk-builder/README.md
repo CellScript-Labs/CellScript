@@ -102,12 +102,30 @@ other acceptance requirements remain; see the
 
 `finance_node` runs the public Rust adapter against a temporary pinned CKB node.
 It compiles the ordinary packages under `examples/finance`, generates their
-metadata and TypeScript SDK manifests, materializes a checked ProtocolBundle,
+metadata and TypeScript SDK manifests, materializes a ProtocolBundle,
 resolves actual live Cells and code dependencies, signs issuer and holder Lock
 groups with the upstream SDK secp256k1 signer, submits, mines, and checks the
 committed transaction and confirmation depth. The Rust application reuses
 `examples/finance_client` for quotes, immutable economic constraints, and its
 durable submission journal.
+
+The default developer mode, `--artifact-assurance compiled`, builds each
+authored executable from its frozen package and lock. It checks the local
+artifact, metadata, SDK ABI and deployment identities before materializing
+the transaction. Compiled mode omits lowering and source-map sidecars.
+Its ProtocolBundle inputs and reports are written at the run root alongside
+the `packages/` and `artifacts/` directories. Run
+`cellc protocol bundle check --artifact-assurance compiled <input>` there to
+replay admission from the locked source snapshot. The SDK uses the trusted
+local admission digest when materializing a compiled report.
+
+Run the same command with `--artifact-assurance independent` and a fresh
+run directory for Architect acceptance. This mode produces the sidecars
+and uses the standalone checker when admitting each authored artifact.
+Its ProtocolBundle inputs and reports are stored under `artifacts/`.
+Both modes resolve live inputs and code dependencies against the node with
+the same adapter, preserve the same witness bytes and apply the same signing,
+dry-run, inclusion and confirmation rules.
 
 Prerequisites are the repository toolchain, a locally built `target/debug/cellc`,
 the existing sibling `../ckb-sdk-rust` checkout at `v5.1.0`, and the node source

@@ -133,6 +133,8 @@ pub struct ResolveGraph {
 pub struct BuildPlanSelection {
     #[serde(default, skip_serializing_if = "is_false")]
     pub source_contracts: bool,
+    #[serde(default, skip_serializing_if = "is_independent_assurance")]
+    pub artifact_assurance: crate::ArtifactAssurance,
     pub target: String,
     pub artifact_format: String,
     pub target_profile: String,
@@ -211,6 +213,7 @@ pub struct BuildPlan {
 #[derive(Debug, Clone, Default)]
 pub struct BuildPlanOptions {
     pub source_contracts: bool,
+    pub artifact_assurance: crate::ArtifactAssurance,
     pub target: Option<String>,
     pub target_profile: Option<String>,
     pub release: bool,
@@ -510,6 +513,7 @@ pub fn build_plan(graph: &ResolveGraph, options: &BuildPlanOptions) -> Result<Bu
         }
         let cache_options = CompileOptions {
             source_contracts: options.source_contracts,
+            artifact_assurance: options.artifact_assurance,
             edition: manifest.package.edition,
             diagnostics: crate::CompilerDiagnostics::default(),
             output: None,
@@ -525,14 +529,15 @@ pub fn build_plan(graph: &ResolveGraph, options: &BuildPlanOptions) -> Result<Bu
         let resolved_input = crate::resolve_input_path(&package_utf8)?;
         let output = crate::default_output_path_for_input(&package_utf8, &resolved_input, artifact_format)?;
         let metadata = crate::default_metadata_path_for_artifact(&output);
-        let (lowering_record, source_map) = if artifact_format == ArtifactFormat::RiscvElf {
-            (
-                Some(crate::lowering_record_output_path_from_artifact(&output).to_string()),
-                Some(crate::source_map_output_path_from_artifact(&output).to_string()),
-            )
-        } else {
-            (None, None)
-        };
+        let (lowering_record, source_map) =
+            if artifact_format == ArtifactFormat::RiscvElf && options.artifact_assurance == crate::ArtifactAssurance::Independent {
+                (
+                    Some(crate::lowering_record_output_path_from_artifact(&output).to_string()),
+                    Some(crate::source_map_output_path_from_artifact(&output).to_string()),
+                )
+            } else {
+                (None, None)
+            };
         let cache_probe = crate::inspect_incremental_cache(&package_utf8, &cache_options)?;
         let cacheable = options.entry_action.is_none() && options.entry_lock.is_none() && options.artifact.is_none();
         let cache = if cacheable {
@@ -554,6 +559,12 @@ pub fn build_plan(graph: &ResolveGraph, options: &BuildPlanOptions) -> Result<Bu
         };
         let source_identity = format!("{}@{}#{}", root.package_name, root.version, root.manifest_digest);
         let production_requirements = production_requirements(&manifest, options);
+        if artifact_format == ArtifactFormat::RiscvElf
+            && options.artifact_assurance == crate::ArtifactAssurance::Compiled
+            && production_requirements.iter().any(|requirement| requirement == "production")
+        {
+            return Err(CompileError::without_span("production ELF builds require independent artifact assurance"));
+        }
         let vm_abi = target_profile_kind.metadata(artifact_format).vm_abi;
         let outputs = BuildUnitOutputs { artifact: output.to_string(), metadata: metadata.to_string(), lowering_record, source_map };
         let unit_id = build_unit_id(
@@ -615,6 +626,7 @@ pub fn build_plan(graph: &ResolveGraph, options: &BuildPlanOptions) -> Result<Bu
     let target_profile = common_unit_value(&units, |unit| &unit.target_profile);
     let selection = BuildPlanSelection {
         source_contracts: options.source_contracts,
+        artifact_assurance: options.artifact_assurance,
         target,
         artifact_format,
         target_profile,
@@ -847,8 +859,15 @@ fn build_unit_id(
     if compile_options.source_contracts {
         value["compile"]["source_contracts"] = true.into();
     }
+    if compile_options.artifact_assurance == crate::ArtifactAssurance::Compiled {
+        value["compile"]["artifact_assurance"] = "compiled".into();
+    }
     let bytes = serde_json::to_vec(&value)?;
     Ok(format!("build-unit:{}", hex::encode(Sha256::digest(bytes))))
+}
+
+fn is_independent_assurance(assurance: &crate::ArtifactAssurance) -> bool {
+    *assurance == crate::ArtifactAssurance::Independent
 }
 
 fn schema_digest<T: Serialize>(value: &T) -> Result<String> {

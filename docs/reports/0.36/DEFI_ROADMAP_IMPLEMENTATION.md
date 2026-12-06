@@ -2510,8 +2510,8 @@ reject. They cover missing registration, a missing or wrong resolved
 header, nonce reuse and revocation. The non-genesis negative is an
 actual canonical header on the same node.
 
-The application now forwards explicit HeaderDeps through the existing
-transaction materializer and uses independent ProtocolBundle admission
+For this run the application forwarded explicit HeaderDeps through the
+transaction materializer and used independent ProtocolBundle admission
 for a single authored group. ProtocolBundle evidence files use the
 witness-inclusive candidate hash so two authorizations of the same raw
 transaction retain separate reports. These are builder and evidence
@@ -2717,7 +2717,7 @@ rejections and one stale-input rejection. Its six deployed CellScript
 ELFs passed standalone production verification against exact frozen
 sources. The single-swap regression committed 13 node transactions and
 replayed 44 archived CKB-VM cases independently. The SDK records the
-authorization preimages and exact transaction digests. The batch uses
+authorization preimages and exact transaction digests. The batch run used
 the existing generated witness encoder and independent ProtocolBundle
 admission for each Script group. It requires no compiler, grammar, or
 package resolver change.
@@ -2750,13 +2750,84 @@ as a bundle with several authored groups. Wallet Locks and other external
 groups remain explicit in the underlying transaction. A standalone spawned
 verifier cannot supply the direct group. This removes the two-authored-group
 tooling restriction recorded in the native settlement and Position lifecycle
-observations. The Rust adapter exercises both a direct Lock and a direct
-Type with identical serialized transactions and requires independent artifact
-admission in each case.
+observations. The initial adapter regression exercised a direct Lock and a direct Type
+with byte-identical transactions under independent admission.
 
 The foundation branch's compiled-source experiment reported byte-identical
 ELFs and matching raw and signed hashes across 44 committed split-control
 transactions. That comparison measured execution parity on those transactions
-under different artifact assurance policies. The roadmap continues to
-require independent artifact admission. Its generated TypeScript API keeps
-the byte baseline for verified direct groups. [Foundation branch measurements](https://github.com/CellScript-Labs/CellScript/blob/7031504dbdbb5cbce462f814d74f3488cdddb48a/docs/reports/0.36/ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
+under different artifact assurance policies. The integration retained
+independent admission as the application default until the paired developer
+and Architect modes below. [Foundation branch measurements](https://github.com/CellScript-Labs/CellScript/blob/7031504dbdbb5cbce462f814d74f3488cdddb48a/docs/reports/0.36/ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
+
+## Developer and Architect acceptance
+
+The finance SDK node runner defaults to `compiled`. It freezes the local
+package and its locked source closure, generates the ELF and ABI metadata,
+and binds the candidate to those exact bytes, its deployment and the
+generated builder. The independent machine checker and its two sidecars
+are optional at this application boundary. Compiled reports carry source
+admission and no independent receipt. The Rust adapter requires the digest
+from trusted local admission before it can materialize that report. The
+generated TypeScript client selects the mode from its builder identity.
+
+Use `--artifact-assurance independent` for the Architect run. This builds
+the same programs, emits the lowering and source-map evidence and uses the
+standalone checker when admitting each authored Script group. Production
+ELF verification and the checked-handle, deployment-line and closed-role
+interfaces still require independent evidence. Compiled composition covers
+direct, data-hash CKB Lock and Type groups. An external callback remains
+bound by its existing on-chain verifier identity. Both modes use the same
+role, ABI, dependency, capacity, signing and node-execution rules.
+
+The integration comparison used CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea`, the same pinned SDK and
+compiler binaries, and fresh nodes with the same genesis. Signed transaction
+bytes, raw and signed hashes, fee and cycle counts, input observations and
+rejection reasons matched. The evidence schemas intentionally produce
+different ProtocolBundle report digests. Confirmation block hashes belong
+to their respective disposable node runs.
+
+| Paired lane | Committed transactions | Verifier rejections | Stale input rejections | Byte-identical ELFs per run | Architect sidecar bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Liquidity migration | 18 | 6 | 1 | 7 | 6,454,505 |
+| Dual-mandate batch intent | 20 | 10 | 1 | 8 | 8,073,999 |
+| Fee extension, both callback routes | 32 | 12 | 0 | 17 | 20,691,921 |
+
+Every bundled artifact in the developer runs had source admission, and
+the three runs emitted zero independent sidecars. The Architect runs
+independently admitted every authored artifact. All 32 Architect ELFs
+also passed
+`cellc verify-artifact --production --verify-sources` over the frozen
+source. Replaying a captured developer batch input with
+`cellc protocol bundle check --artifact-assurance compiled` reproduced
+its admission digest. The paired signed regression asserts identical
+packed transaction bytes and CKB-VM cycles through both Rust SDK paths.
+The generated TypeScript packages passed their build and ProtocolBundle
+runtime tests in both modes.
+
+| Lane | Developer report SHA-256 | Architect report SHA-256 |
+| --- | --- | --- |
+| Liquidity migration | `64feb6188fdfa9092075a17bffc74778d1cfe475223f3342e437c6a905efbf26` | `8b916c36fd28d63396dfe646c44f67d92bae95a082255af8f5ab06a673fbcd9d` |
+| Dual-mandate batch intent | `e2adccf65b20a5f77d15b86227e8e04828aedd5230b783db3c7e515c68b14ca8` | `9d8c88426f7771bdcc1c95169d4b19891aa4e4c99fab5458f6e565df4966c384` |
+| Fee extension | `7af00ffcd7b64ec39e22c900ddeb3de096dce71e5bacdb045e9c40c6b7089de6` | `4b44951d2f1c716deac1cda41b631190f7aea134b5befa0a96937e763eaf68ea` |
+
+The developer default also ran the delegated native Claim and signed
+Position lanes with no independent sidecars. The native Claim run committed
+19 transactions and recorded 15 verifier rejections. The Position run
+committed 18 transactions and recorded nine verifier rejections. The report
+SHA-256 digests are
+`83b7505a25e09b467a055dccba1d497ff8a94ec80bd015751d60c2cbbbda4ebe`
+and `163e29d01c48d7e4dd9670f08b9653b75966321de8feeba80b015cbd017a8156`,
+respectively.
+
+The compiler now collects machine evidence only when the requested artifact
+needs it. Both modes share the executable pipeline. The compiler cache and
+build plans distinguish their output inventories. Frozen package identity
+uses the existing resolver and lock format. The grammar and on-chain
+protocol sources required no changes for this integration. Architect
+admission still repeats standalone checking when the same artifact serves
+several groups or transactions. Reusing an admission keyed by the complete
+immutable bundle is a separate performance opportunity, while each
+transaction still needs fresh role, witness and live Cell checks.
+[Run both modes](../../../examples/ckb-sdk-builder/README.md#disposable-financial-node-example)

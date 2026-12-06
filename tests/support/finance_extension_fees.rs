@@ -158,8 +158,8 @@ fn run_extension(child: bool) -> Effects {
     let state = Program::compile(&source, "extension-state", true);
     let vault = Program::compile_entry(&source, "extension-vault", false, "hold_extension_vault");
     let terms = ExtensionTerms {
-        state: &state.module,
-        vault: &vault.module,
+        state: (&state.module).into(),
+        vault: (&vault.module).into(),
         authority: owner_lock(AUTHORITY).calc_script_hash().unpack(),
         maximum_charge: MAXIMUM,
         maximum_rebate: MAXIMUM,

@@ -17,11 +17,20 @@ use crate::docgen::OutputFormat;
 use crate::error::Result;
 use std::path::PathBuf;
 
+fn artifact_assurance(matches: &clap::ArgMatches) -> Option<crate::ArtifactAssurance> {
+    matches.get_one::<String>("artifact-assurance").map(|value| match value.as_str() {
+        "compiled" => crate::ArtifactAssurance::Compiled,
+        "independent" => crate::ArtifactAssurance::Independent,
+        _ => unreachable!("validated by the CLI parser"),
+    })
+}
+
 impl CliParser {
     pub(super) fn parse_matches(matches: clap::ArgMatches) -> Result<Command> {
         Ok(match matches.subcommand() {
             Some(("build", m)) => Command::Build(BuildArgs {
                 source_contracts: m.get_flag("source-contracts"),
+                artifact_assurance: artifact_assurance(m),
                 release: m.get_flag("release"),
                 target: m.get_one::<String>("target").cloned(),
                 target_profile: m.get_one::<String>("target-profile").cloned(),
@@ -51,6 +60,7 @@ impl CliParser {
             }),
             Some(("test", m)) => Command::Test(TestArgs {
                 filter: m.get_one::<String>("filter").cloned(),
+                artifact_assurance: artifact_assurance(m),
                 backend: m.get_one::<String>("backend").cloned(),
                 no_run: m.get_flag("no-run"),
                 nocapture: m.get_flag("nocapture"),
@@ -159,6 +169,7 @@ impl CliParser {
             }),
             Some(("build-plan", m)) => Command::BuildPlan(BuildPlanArgs {
                 source_contracts: m.get_flag("source-contracts"),
+                artifact_assurance: artifact_assurance(m),
                 input: m.get_one::<String>("input").map(PathBuf::from),
                 package: m.get_one::<String>("package").cloned(),
                 scope: m.get_one::<String>("scope").cloned().unwrap_or_else(|| "runtime".to_string()),
@@ -530,6 +541,7 @@ impl CliParser {
                 Some(("bundle", bundle)) => match bundle.subcommand() {
                     Some(("check", check)) => Command::ProtocolBundleCheck(ProtocolBundleCheckArgs {
                         manifest: check.get_one::<String>("manifest").map(PathBuf::from).expect("required ProtocolBundle manifest"),
+                        artifact_assurance: artifact_assurance(check),
                         open_admission: check.get_one::<String>("open-admission").map(PathBuf::from),
                         output: check.get_one::<String>("output").map(PathBuf::from),
                         json: json_output(check),
@@ -540,6 +552,7 @@ impl CliParser {
             },
             Some(("verify-artifact", m)) => Command::VerifyArtifact(VerifyArtifactArgs {
                 artifact: m.get_one::<String>("artifact").map(PathBuf::from).expect("required artifact"),
+                artifact_assurance: artifact_assurance(m),
                 metadata: m.get_one::<String>("metadata").map(PathBuf::from),
                 lowering_record: m.get_one::<String>("lowering-record").map(PathBuf::from),
                 source_map: m.get_one::<String>("source-map").map(PathBuf::from),

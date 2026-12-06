@@ -45,6 +45,7 @@ impl CommandExecutor {
             ".",
             CompileOptions {
                 source_contracts: false,
+                artifact_assurance: crate::ArtifactAssurance::Independent,
                 edition: crate::CURRENT_EDITION,
                 diagnostics: crate::CompilerDiagnostics::default(),
                 output: None,

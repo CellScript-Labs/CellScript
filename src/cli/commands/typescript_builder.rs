@@ -163,6 +163,7 @@ pub(super) fn typescript_builder_manifest(
         &actions.iter().map(|action| action.name.as_str()).collect::<Vec<_>>(),
     )?;
     let selection_profile = !role_contracts.is_empty();
+    let (bundle_schema, report_schema) = crate::protocol_bundle::builder_bundle_schemas(metadata, selection_profile);
     let runtime_abi_hash = metadata_abi_hash(metadata)?;
     let target_profile_hash = cellscript_artifact_checker::canonical_hash("cellscript-target-profile", &metadata.target_profile)
         .map_err(|error| CompileError::without_span(format!("failed to hash generated builder target profile: {error}")))?;
@@ -204,8 +205,8 @@ pub(super) fn typescript_builder_manifest(
         "transaction_view_handles": metadata.runtime.transaction_view_handles,
         "signing_message_domains": metadata.runtime.signing_message_domains,
         "protocol_bundle_contract": {
-            "schema": if selection_profile { crate::protocol_bundle::PROTOCOL_BUNDLE_SELECTION_SCHEMA } else { crate::protocol_bundle::PROTOCOL_BUNDLE_SCHEMA },
-            "report_schema": if selection_profile { crate::protocol_bundle::PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA } else { crate::protocol_bundle::PROTOCOL_BUNDLE_REPORT_SCHEMA },
+            "schema": bundle_schema,
+            "report_schema": report_schema,
             "artifact_binding_schema": crate::protocol_bundle::PROTOCOL_BUNDLE_ARTIFACT_BINDING_SCHEMA,
             "closed_role_schema": crate::protocol_bundle::PROTOCOL_CLOSED_ROLE_SCHEMA,
             "bounded_output_plan_evidence_schema": crate::protocol_bundle::PROTOCOL_BUNDLE_BOUNDED_OUTPUT_PLAN_EVIDENCE_SCHEMA,
@@ -250,6 +251,9 @@ pub(super) fn typescript_builder_manifest(
     manifest["interface_hash"] = serde_json::json!(metadata.interface_hash);
     manifest["typed_semantics_hash"] = serde_json::json!(metadata.typed_semantics_hash);
     manifest["verified_bundle_id"] = serde_json::json!(metadata.verified_artifact.verified_bundle_id);
+    if metadata.verified_artifact.state == crate::VerifiedArtifactState::NotRequested {
+        manifest["artifact_assurance"] = serde_json::json!("compiled");
+    }
     manifest["protocol_bundle_contract"]["exact_handle_receipt_schema"] =
         serde_json::json!(crate::script_handle::EXACT_SCRIPT_HANDLE_RECEIPT_SCHEMA);
     manifest["protocol_bundle_contract"]["exact_handle_value_schema"] =
@@ -1564,10 +1568,14 @@ fn typescript_builder_test(metadata: &CompileMetadata, actions: &[&crate::Action
              provider: { artifact: first, claim: \"shared-output\" },\n\
              consumers: [{ artifact: second, claim: \"shared-output\" }],\n\
            };\n\
-           if (first.schemaContracts.length > 0) {\n\
+           const compiled = first.verifiedBundleId === null;\n\
+           const assurance = compiled ? \"compiled\" : \"independent\";\n\
+           if (first.schemaContracts.length > 0 && !compiled) {\n\
              const closedRole = builder.bindClosedProtocolRole(roleOptions);\n\
              assert.equal(closedRole.schema, builder.PROTOCOL_CLOSED_ROLE_SCHEMA);\n\
              assert.deepEqual(closedRole.provider, { artifact: \"first\", claim: \"shared-output\" });\n\
+           } else if (first.schemaContracts.length > 0) {\n\
+             assert.throws(() => builder.bindClosedProtocolRole(roleOptions), /requires independent assurance/);\n\
            } else {\n\
              assert.throws(() => builder.bindClosedProtocolRole(roleOptions), /does not expose the closed-role schema identity/);\n\
            }\n\
@@ -1613,7 +1621,17 @@ fn typescript_builder_test(metadata: &CompileMetadata, actions: &[&crate::Action
              rawTransactionHash: previous?.rawTransactionHash ?? \"raw-tx-hash\", transaction, evidence: { state },\n\
            });\n\
            const runtime = {\n\
-             async checkBundle(_input, artifacts) { calls.push(\"check\"); assert.equal(artifacts.length, 2); const selected = artifacts.filter(a => a.exactRoleContracts !== undefined); return { schema: selected.length ? builder.PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA : builder.PROTOCOL_BUNDLE_REPORT_SCHEMA, status: \"ok\", bundle_hash: \"bundle-hash\", bundle: { schema: selected.length ? builder.PROTOCOL_BUNDLE_SELECTION_SCHEMA : builder.PROTOCOL_BUNDLE_SCHEMA, artifacts: selected.map(a => ({ id: a.id, exact_role_contracts: a.exactRoleContracts })) }, evidence: { exact_role_selections: Object.fromEntries(selected.map(a => [a.id, []])) } }; },\n\
+             async checkBundle(_input, artifacts, requestedAssurance) {\n\
+               calls.push(\"check\");\n\
+               assert.equal(requestedAssurance, assurance);\n\
+               if (compiled) {\n\
+                 assert.equal(artifacts.length, 1);\n\
+                 return { schema: builder.PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA, status: \"ok\", bundle_hash: \"bundle-hash\", bundle: {}, evidence: {} };\n\
+               }\n\
+               assert.equal(artifacts.length, 2);\n\
+               const selected = artifacts.filter(a => a.exactRoleContracts !== undefined);\n\
+               return { schema: selected.length ? builder.PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA : builder.PROTOCOL_BUNDLE_REPORT_SCHEMA, status: \"ok\", bundle_hash: \"bundle-hash\", bundle: { schema: selected.length ? builder.PROTOCOL_BUNDLE_SELECTION_SCHEMA : builder.PROTOCOL_BUNDLE_SCHEMA, artifacts: selected.map(a => ({ id: a.id, exact_role_contracts: a.exactRoleContracts })) }, evidence: { exact_role_selections: Object.fromEntries(selected.map(a => [a.id, []])) } };\n\
+             },\n\
              async materializeBundle() { calls.push(\"materialize\"); return stage(\"MaterializedProtocolBundleTx\"); },\n\
              async resolveLiveInputs(value) { calls.push(\"live-inputs\"); return stage(\"LiveResolvedProtocolBundleTx\", value); },\n\
              async resolveLiveDependencies(_materialized, value) { calls.push(\"live-dependencies\"); return stage(\"LiveDependenciesResolvedProtocolBundleTx\", value); },\n\
@@ -1624,8 +1642,11 @@ fn typescript_builder_test(metadata: &CompileMetadata, actions: &[&crate::Action
              async submit(_signed, value) { calls.push(\"submit\"); return stage(\"SubmittedProtocolBundleTx\", value); },\n\
              async confirm(value, policy) { calls.push(\"confirm\"); assert.equal(policy.requiredConfirmations, 3); return stage(\"ConfirmedProtocolBundleTx\", value); },\n\
            };\n\
+           const artifacts = compiled ? [first] : [first, second];\n\
            const client = builder.createProtocolBundleClient(runtime);\n\
-           const prepared = await client.prepare({}, [first, second]);\n\
+           const wrongAssurance = builder.createProtocolBundleClient(runtime, compiled ? \"independent\" : \"compiled\");\n\
+           await assert.rejects(() => wrongAssurance.prepare({}, artifacts), /artifact assurance differs/);\n\
+           const prepared = await client.prepare({}, artifacts);\n\
            const request = client.signingRequest(prepared.prepared);\n\
            assert.equal(request.privateKeysIncluded, false);\n\
            assert.equal(Object.hasOwn(request, \"privateKey\"), false);\n\
@@ -1637,7 +1658,7 @@ fn typescript_builder_test(metadata: &CompileMetadata, actions: &[&crate::Action
            assert.equal(confirmed.state, \"ConfirmedProtocolBundleTx\");\n\
            assert.deepEqual(calls, [\"check\", \"materialize\", \"live-inputs\", \"live-dependencies\", \"ready\", \"signed\", \"dry-run\", \"tx-pool\", \"submit\", \"confirm\"]);\n\
            const wrongRuntime = { ...runtime, async resolveLiveInputs(value) { return stage(\"WrongState\", value); } };\n\
-           await assert.rejects(() => builder.createProtocolBundleClient(wrongRuntime).prepare({}, [first, second]), /invalid LiveResolvedProtocolBundleTx evidence/);\n\
+           await assert.rejects(() => builder.createProtocolBundleClient(wrongRuntime, assurance).prepare({}, artifacts), /invalid LiveResolvedProtocolBundleTx evidence/);\n\
          });\n\n",
     );
     js.push_str(

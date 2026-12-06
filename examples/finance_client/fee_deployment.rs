@@ -1,8 +1,8 @@
-//! Bind the governed pool to checked CKB fee programs before locking the package.
+//! Bind the governed pool to frozen CKB fee programs before locking the package.
 
 use anyhow::{ensure, Context, Result};
 use cellscript::artifact::ArtifactDeclaration;
-use cellscript::package::frozen_interface::FrozenPackageModule;
+use cellscript::package::frozen_interface::{FrozenCompiledModule, FrozenPackageModule};
 use cellscript::package::{CkbEnvironment, CkbTrustedExternalVerifierConfig, Dependency, DetailedDependency, PackageManager};
 use cellscript::{ckb_blake2b256, CompileMetadata};
 use ckb_types::{packed, prelude::*};
@@ -13,21 +13,42 @@ pub const ARTIFACT: &str = "fee_pool";
 pub const LOCK_ENTRY: &str = "verify_fee";
 pub const MAX_EXTENSION_AMOUNT: u64 = 1_000_000_000_000;
 
+#[derive(Clone, Copy)]
+pub enum FeeProgram<'a> {
+    Compiled(&'a FrozenCompiledModule),
+    Independent(&'a FrozenPackageModule),
+}
+
+impl<'a> From<&'a FrozenPackageModule> for FeeProgram<'a> {
+    fn from(module: &'a FrozenPackageModule) -> Self {
+        Self::Independent(module)
+    }
+}
+
+impl FeeProgram<'_> {
+    fn context_identity(&self) -> &str {
+        match self {
+            Self::Compiled(module) => module.context_identity(),
+            Self::Independent(module) => module.context_identity(),
+        }
+    }
+}
+
 pub enum RateRoute<'a> {
-    Child { policy: &'a FrozenPackageModule, callback: &'a FrozenPackageModule, cell_dep_index: u32 },
-    StateType { policy: &'a FrozenPackageModule },
+    Child { policy: FeeProgram<'a>, callback: FeeProgram<'a>, cell_dep_index: u32 },
+    StateType { policy: FeeProgram<'a> },
 }
 
 pub struct TreasuryTerms<'a> {
-    pub state: &'a FrozenPackageModule,
-    pub vault: &'a FrozenPackageModule,
+    pub state: FeeProgram<'a>,
+    pub vault: FeeProgram<'a>,
     pub beneficiary: [u8; 32],
     pub share_bps: u64,
 }
 
 pub struct ExtensionTerms<'a> {
-    pub state: &'a FrozenPackageModule,
-    pub vault: &'a FrozenPackageModule,
+    pub state: FeeProgram<'a>,
+    pub vault: FeeProgram<'a>,
     pub authority: [u8; 32],
     pub maximum_charge: u64,
     pub maximum_rebate: u64,
@@ -35,7 +56,7 @@ pub struct ExtensionTerms<'a> {
 
 pub struct FeeDeployment<'a> {
     pub rate: RateRoute<'a>,
-    pub hold: &'a FrozenPackageModule,
+    pub hold: FeeProgram<'a>,
     pub governor: [u8; 32],
     pub treasury: Option<TreasuryTerms<'a>>,
 }
@@ -46,28 +67,33 @@ struct FrozenNetwork {
     network_genesis: String,
 }
 
-fn checked_program(
-    program: &FrozenPackageModule,
-    environment: &CkbEnvironment,
-    module: &str,
-    entry: &str,
-    action: bool,
-) -> Result<[u8; 32]> {
-    let network: FrozenNetwork = serde_json::from_slice(&program.context_bytes()?)?;
+fn frozen_program(program: FeeProgram<'_>, environment: &CkbEnvironment, module: &str, entry: &str, action: bool) -> Result<[u8; 32]> {
+    let context = match program {
+        FeeProgram::Compiled(module) => module.context_bytes()?,
+        FeeProgram::Independent(module) => module.context_bytes()?,
+    };
+    let network: FrozenNetwork = serde_json::from_slice(&context)?;
     ensure!(
         network.chain_id == environment.chain_id && network.network_genesis == environment.genesis_hash,
         "{module}::{entry} must be frozen for the pool's chain and genesis"
     );
-    let [elf, metadata, ..] = program.bundle();
-    let metadata: CompileMetadata = serde_json::from_slice(metadata)?;
+    let checked_metadata;
+    let (elf, metadata) = match program {
+        FeeProgram::Compiled(module) => (module.artifact(), module.metadata()),
+        FeeProgram::Independent(module) => {
+            let [elf, metadata, ..] = module.bundle();
+            checked_metadata = serde_json::from_slice::<CompileMetadata>(metadata)?;
+            (elf, &checked_metadata)
+        }
+    };
     let matches_entry = if action {
         metadata.locks.is_empty() && metadata.actions.len() == 1 && metadata.actions[0].name == entry
     } else {
         metadata.actions.is_empty() && metadata.locks.len() == 1 && metadata.locks[0].name == entry
     };
     ensure!(
-        program.projection().module() == module && program.projection().runtime_contract().target_profile == "ckb" && matches_entry,
-        "expected the checked CKB artifact for {module}::{entry}"
+        metadata.module == module && metadata.target_profile.name == "ckb" && matches_entry,
+        "expected the frozen CKB artifact for {module}::{entry}"
     );
     Ok(ckb_blake2b256(elf))
 }
@@ -121,16 +147,16 @@ impl FeeDeployment<'_> {
         );
         ensure!(self.governor != [0; 32], "set a nonzero governor Lock hash");
         let environment = manifest.environments.get(environment_name).context("pin the pool's CKB environment before preparing")?;
-        let hold_hash = checked_program(self.hold, environment, "finance_fee_hook", "hold", false)?;
+        let hold_hash = frozen_program(self.hold, environment, "finance_fee_hook", "hold", false)?;
         let hold_script = packed::Script::new_builder().code_hash(hold_hash.pack()).hash_type(4u8).build();
         let (policy, policy_hash, callback) = match self.rate {
             RateRoute::Child { policy, callback, cell_dep_index } => (
                 policy,
-                checked_program(policy, environment, "finance_fee_hook", "child_policy", true)?,
-                Some((callback, checked_program(callback, environment, "finance_fee_hook", "fee_callback", true)?, cell_dep_index)),
+                frozen_program(policy, environment, "finance_fee_hook", "child_policy", true)?,
+                Some((callback, frozen_program(callback, environment, "finance_fee_hook", "fee_callback", true)?, cell_dep_index)),
             ),
             RateRoute::StateType { policy } => {
-                (policy, checked_program(policy, environment, "finance_fee_hook", "receipt_policy", true)?, None)
+                (policy, frozen_program(policy, environment, "finance_fee_hook", "receipt_policy", true)?, None)
             }
         };
         ensure!(
@@ -154,8 +180,8 @@ impl FeeDeployment<'_> {
                     "the ProtocolState and vault Lock must share one frozen package"
                 );
                 Ok(TreasuryPin {
-                    state: checked_program(terms.state, environment, "finance_protocol_fees", "verify", true)?,
-                    vault: checked_program(terms.vault, environment, "finance_protocol_fees", "hold_vault", false)?,
+                    state: frozen_program(terms.state, environment, "finance_protocol_fees", "verify", true)?,
+                    vault: frozen_program(terms.vault, environment, "finance_protocol_fees", "hold_vault", false)?,
                     beneficiary: terms.beneficiary,
                     share_bps: terms.share_bps,
                 })
@@ -179,8 +205,8 @@ impl FeeDeployment<'_> {
                     "the fee deployment cannot replace the extension treasury dependency"
                 );
                 Ok(ExtensionPin {
-                    state: checked_program(terms.state, environment, "finance_extension_fees", "verify", true)?,
-                    vault: checked_program(terms.vault, environment, "finance_extension_fees", "hold_extension_vault", false)?,
+                    state: frozen_program(terms.state, environment, "finance_extension_fees", "verify", true)?,
+                    vault: frozen_program(terms.vault, environment, "finance_extension_fees", "hold_extension_vault", false)?,
                     authority: terms.authority,
                     maximum_charge: terms.maximum_charge,
                     maximum_rebate: terms.maximum_rebate,

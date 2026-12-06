@@ -12,8 +12,8 @@ use super::super::{
     CommitBudget,
 };
 use super::{
-    empty_token_vault, initialise, move_capacity, native_vault, observe_trade, occupied, retain, trade_candidate, update_rate,
-    Custody as ProtocolCustody, FeePrograms, Trade, TradeCandidate, Wallet, CKB,
+    empty_token_vault, fee_program, initialise, move_capacity, native_vault, observe_trade, occupied, retain, trade_candidate,
+    update_rate, Custody as ProtocolCustody, FeePrograms, Trade, TradeCandidate, Wallet, CKB,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::runtime_errors::CellScriptRuntimeError;
@@ -34,8 +34,8 @@ pub(super) struct Programs {
 impl Programs {
     pub(super) fn terms(&self, node: &Backend) -> ExtensionTerms<'_> {
         ExtensionTerms {
-            state: &self.state.module,
-            vault: &self.vault.module,
+            state: fee_program(&self.state),
+            vault: fee_program(&self.vault),
             authority: node.owner(self.authority).calc_script_hash().unpack(),
             maximum_charge: LIMIT,
             maximum_rebate: LIMIT,

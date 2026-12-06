@@ -28,7 +28,11 @@ pub use open_handles::{
     ProtocolOpenHandleBinding, ProtocolOpenTransaction,
 };
 
+#[cfg(not(feature = "wasm"))]
+mod compiled;
 mod selection;
+#[cfg(not(feature = "wasm"))]
+pub use compiled::{check_compiled_protocol_bundle, check_compiled_protocol_bundle_file};
 pub(crate) use selection::builder_contracts as builder_role_contracts;
 
 pub const PROTOCOL_BUNDLE_SELECTION_SCHEMA: &str = "cellscript-protocol-bundle-v2";
@@ -36,6 +40,8 @@ pub const PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA: &str = "cellscript-protocol-b
 pub const PROTOCOL_BUNDLE_SCHEMA: &str = "cellscript-protocol-bundle-v1";
 pub const PROTOCOL_BUNDLE_INPUT_SCHEMA: &str = "cellscript-protocol-bundle-input-v1";
 pub const PROTOCOL_BUNDLE_REPORT_SCHEMA: &str = "cellscript-protocol-bundle-report-v1";
+pub const PROTOCOL_COMPILED_BUNDLE_SCHEMA: &str = "cellscript-protocol-bundle-compiled-v1";
+pub const PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA: &str = "cellscript-protocol-bundle-compiled-report-v1";
 pub const PROTOCOL_BUNDLE_EVIDENCE_SCHEMA: &str = "cellscript-protocol-bundle-evidence-v1";
 pub const PROTOCOL_BUNDLE_HASH_DOMAIN: &str = "cellscript-protocol-bundle-v1";
 pub const PROTOCOL_CLOSED_ROLE_SCHEMA: &str = "cellscript-protocol-closed-role-v1";
@@ -92,8 +98,10 @@ pub struct ProtocolEntryIdentity {
 pub struct ProtocolArtifactFiles {
     pub artifact: String,
     pub metadata: String,
-    pub lowering_record: String,
-    pub source_map: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lowering_record: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_map: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builder_manifest: Option<String>,
 }
@@ -147,7 +155,18 @@ pub struct ProtocolArtifactInput {
     pub entry: ProtocolEntryIdentity,
     pub script_role: ProtocolScriptRole,
     pub files: ProtocolArtifactFiles,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compiled_source: Option<ProtocolCompiledSource>,
     pub deployment: ProtocolDeploymentIdentity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProtocolCompiledSource {
+    pub package: String,
+    pub environment: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -423,20 +442,28 @@ pub struct ProtocolArtifactIdentity {
     pub artifact_hash: String,
     pub metadata_hash: String,
     pub typed_semantics_hash: String,
-    pub lowering_record_hash: String,
-    pub source_map_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lowering_record_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_map_hash: Option<String>,
     pub interface_hash: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schema_contracts: Vec<ProtocolRoleSchemaIdentity>,
     pub target_profile: String,
     pub target_profile_hash: String,
     pub runtime_abi_hash: String,
-    pub exact_handle_receipt: ExactScriptHandleReceipt,
-    pub exact_handle: ExactScriptHandleValue,
-    pub exact_handle_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_handle_receipt: Option<ExactScriptHandleReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_handle: Option<ExactScriptHandleValue>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_handle_hash: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builder_manifest_hash: Option<String>,
-    pub verified_bundle_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_bundle_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compiled_source_context: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -513,6 +540,8 @@ pub struct ProtocolBundleEvidenceTemplate {
     pub schema: String,
     pub structural_verification: EvidenceState,
     pub artifact_admission: BTreeMap<String, CheckerReport>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub compiled_source_admission: BTreeMap<String, String>,
     pub metadata_transaction_validation: BTreeMap<String, TxValidationReport>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deployment_line_admission: BTreeMap<String, EvidenceState>,
@@ -603,6 +632,16 @@ fn check_protocol_bundle_inner(
     base: &Path,
     admit_open: impl FnOnce(&[ProtocolArtifactIdentity], &BTreeMap<String, CompileMetadata>) -> Result<Vec<ResolvedOpenHandle>>,
 ) -> Result<ProtocolBundleReport> {
+    assemble_protocol_report(input, base, false, admit_artifact, admit_open)
+}
+
+fn assemble_protocol_report(
+    input: &ProtocolBundleInput,
+    base: &Path,
+    compiled: bool,
+    admit: impl Fn(&ProtocolArtifactInput, &Path) -> Result<(ProtocolArtifactIdentity, Option<CheckerReport>, CompileMetadata)>,
+    admit_open: impl FnOnce(&[ProtocolArtifactIdentity], &BTreeMap<String, CompileMetadata>) -> Result<Vec<ResolvedOpenHandle>>,
+) -> Result<ProtocolBundleReport> {
     validate_input_shape(input)?;
     let base = std::fs::canonicalize(base).map_err(|error| {
         CompileError::without_span(format!("failed to canonicalize ProtocolBundle base '{}': {}", base.display(), error))
@@ -610,12 +649,13 @@ fn check_protocol_bundle_inner(
 
     let mut identities = Vec::with_capacity(input.artifacts.len());
     let mut reports = BTreeMap::new();
+    let mut compiled_sources = BTreeMap::new();
     let mut metadata_validation = BTreeMap::new();
     let mut exact_role_selections = BTreeMap::new();
     let mut admitted_metadata = BTreeMap::new();
     let mut required_deployment_lines = BTreeSet::new();
     for artifact in &input.artifacts {
-        let (identity, report, metadata) = admit_artifact(artifact, &base)?;
+        let (identity, report, metadata) = admit(artifact, &base)?;
         if metadata.target_profile.name == "ckb-type-hash" {
             required_deployment_lines.insert(artifact.id.clone());
         }
@@ -625,7 +665,12 @@ fn check_protocol_bundle_inner(
             exact_role_selections.insert(artifact.id.clone(), selection::verify(&identity, &input.transaction)?);
         }
         admitted_metadata.insert(artifact.id.clone(), metadata);
-        reports.insert(artifact.id.clone(), report);
+        if let Some(report) = report {
+            reports.insert(artifact.id.clone(), report);
+        }
+        if let Some(context) = &identity.compiled_source_context {
+            compiled_sources.insert(artifact.id.clone(), context.clone());
+        }
         identities.push(identity);
     }
     identities.sort_by(|left, right| left.id.cmp(&right.id));
@@ -651,7 +696,11 @@ fn check_protocol_bundle_inner(
                 evidence.artifact
             ))
         })?;
-        validate_deployment_line_admission_evidence(evidence, &artifact.exact_handle_receipt, &input.transaction)?;
+        let receipt = artifact
+            .exact_handle_receipt
+            .as_ref()
+            .ok_or_else(|| CompileError::without_span("deployment-line admission requires independent artifact evidence"))?;
+        validate_deployment_line_admission_evidence(evidence, receipt, &input.transaction)?;
         deployment_line_admission.insert(evidence.artifact.clone(), EvidenceState::Verified);
     }
     if bound_deployment_lines != required_deployment_lines {
@@ -664,7 +713,14 @@ fn check_protocol_bundle_inner(
 
     let selection_profile = !exact_role_selections.is_empty();
     let mut bundle = ResolvedProtocolBundle {
-        schema: if selection_profile { PROTOCOL_BUNDLE_SELECTION_SCHEMA } else { PROTOCOL_BUNDLE_SCHEMA }.to_string(),
+        schema: if compiled {
+            PROTOCOL_COMPILED_BUNDLE_SCHEMA
+        } else if selection_profile {
+            PROTOCOL_BUNDLE_SELECTION_SCHEMA
+        } else {
+            PROTOCOL_BUNDLE_SCHEMA
+        }
+        .to_string(),
         network: normalized_network(&input.network)?,
         artifacts: identities,
         deployment_lines: input.deployment_lines.clone(),
@@ -699,7 +755,13 @@ fn check_protocol_bundle_inner(
         .map_err(|error| CompileError::without_span(format!("failed to hash ProtocolBundle: {error}")))?;
     let status = if conflicts.is_empty() { "ok" } else { "failed" };
     Ok(ProtocolBundleReport {
-        schema: if selection_profile { PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA } else { PROTOCOL_BUNDLE_REPORT_SCHEMA }.to_string(),
+        schema: if compiled {
+            PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA
+        } else if selection_profile {
+            PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA
+        } else {
+            PROTOCOL_BUNDLE_REPORT_SCHEMA
+        }.to_string(),
         status: status.to_string(),
         bundle_hash,
         bundle,
@@ -707,8 +769,9 @@ fn check_protocol_bundle_inner(
         evidence: ProtocolBundleEvidenceTemplate {
             exact_role_selections,
             schema: PROTOCOL_BUNDLE_EVIDENCE_SCHEMA.to_string(),
-            structural_verification: if status == "ok" { EvidenceState::Verified } else { EvidenceState::NotProvided },
+            structural_verification: if status == "ok" && !compiled { EvidenceState::Verified } else { EvidenceState::NotProvided },
             artifact_admission: reports,
+            compiled_source_admission: compiled_sources,
             metadata_transaction_validation: metadata_validation,
             deployment_line_admission,
             transaction_serialization: EvidenceState::NotExecuted,
@@ -1021,11 +1084,29 @@ fn confined_path(base: &Path, value: &str, label: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn admit_artifact(input: &ProtocolArtifactInput, base: &Path) -> Result<(ProtocolArtifactIdentity, CheckerReport, CompileMetadata)> {
+fn admit_artifact(
+    input: &ProtocolArtifactInput,
+    base: &Path,
+) -> Result<(ProtocolArtifactIdentity, Option<CheckerReport>, CompileMetadata)> {
+    if input.compiled_source.is_some() {
+        return Err(CompileError::without_span("independent bundle admission requires independently verified artifacts"));
+    }
     let artifact_path = confined_path(base, &input.files.artifact, "artifact")?;
     let metadata_path = confined_path(base, &input.files.metadata, "metadata")?;
-    let lowering_path = confined_path(base, &input.files.lowering_record, "lowering record")?;
-    let source_map_path = confined_path(base, &input.files.source_map, "source map")?;
+    let lowering_path = confined_path(
+        base,
+        input
+            .files
+            .lowering_record
+            .as_deref()
+            .ok_or_else(|| CompileError::without_span("independent bundle requires a lowering record"))?,
+        "lowering record",
+    )?;
+    let source_map_path = confined_path(
+        base,
+        input.files.source_map.as_deref().ok_or_else(|| CompileError::without_span("independent bundle requires a source map"))?,
+        "source map",
+    )?;
     let artifact_bytes = read_bounded_file(&artifact_path, MAX_ARTIFACT_BYTES, "artifact")?;
     let metadata_bytes = read_bounded_file(&metadata_path, MAX_METADATA_BYTES, "metadata")?;
     let lowering_bytes = read_bounded_file(&lowering_path, MAX_RECORD_BYTES, "lowering record")?;
@@ -1054,13 +1135,28 @@ fn admit_artifact(input: &ProtocolArtifactInput, base: &Path) -> Result<(Protoco
     }
     let validated = validate_artifact_metadata(artifact_bytes, metadata)?;
     let metadata = validated.metadata;
-    validate_entry(input, &metadata)?;
+    if metadata.artifact_hash.as_deref() != Some(report.artifact_hash.as_str())
+        || metadata.verified_artifact.verified_bundle_id.is_none()
+    {
+        return Err(CompileError::without_span("independent bundle artifact identity disagrees with checker report"));
+    }
+    let identity = resolve_artifact_identity(input, base, &metadata, Some(&report), None)?;
+    Ok((identity, Some(report), metadata))
+}
 
+fn resolve_artifact_identity(
+    input: &ProtocolArtifactInput,
+    base: &Path,
+    metadata: &CompileMetadata,
+    report: Option<&CheckerReport>,
+    compiled_source_context: Option<String>,
+) -> Result<ProtocolArtifactIdentity> {
+    validate_entry(input, metadata)?;
     let artifact_hash = metadata
         .artifact_hash
         .as_deref()
         .ok_or_else(|| CompileError::without_span(format!("ProtocolBundle artifact '{}' metadata has no artifact_hash", input.id)))?;
-    if artifact_hash != input.deployment.artifact_hash || artifact_hash != report.artifact_hash {
+    if artifact_hash != input.deployment.artifact_hash {
         return Err(CompileError::without_span(format!(
             "ProtocolBundle artifact '{}' deployment artifact_hash does not match the checked ELF",
             input.id
@@ -1079,14 +1175,12 @@ fn admit_artifact(input: &ProtocolArtifactInput, base: &Path) -> Result<(Protoco
         )));
     }
 
-    let metadata_hash = canonical_hash("cellscript-compile-metadata", &metadata)
+    let metadata_hash = canonical_hash("cellscript-compile-metadata", metadata)
         .map_err(|error| CompileError::without_span(format!("failed to hash metadata for '{}': {error}", input.id)))?;
     let target_profile_hash = canonical_hash("cellscript-target-profile", &metadata.target_profile)
         .map_err(|error| CompileError::without_span(format!("failed to hash target profile for '{}': {error}", input.id)))?;
-    let runtime_abi_hash = compile_metadata_abi_hash(&metadata)?;
-    let verified_bundle_id = metadata.verified_artifact.verified_bundle_id.clone().ok_or_else(|| {
-        CompileError::without_span(format!("ProtocolBundle artifact '{}' metadata has no verified_bundle_id", input.id))
-    })?;
+    let runtime_abi_hash = compile_metadata_abi_hash(metadata)?;
+    let verified_bundle_id = metadata.verified_artifact.verified_bundle_id.clone();
     if input.entry.kind == ProtocolEntryKind::Action && input.files.builder_manifest.is_none() {
         return Err(CompileError::without_span(format!(
             "ProtocolBundle action artifact '{}' requires a generated builder manifest",
@@ -1094,7 +1188,7 @@ fn admit_artifact(input: &ProtocolArtifactInput, base: &Path) -> Result<(Protoco
         )));
     }
     let builder_manifest_hash =
-        input.files.builder_manifest.as_deref().map(|path| validate_builder_manifest(input, &metadata, base, path)).transpose()?;
+        input.files.builder_manifest.as_deref().map(|path| validate_builder_manifest(input, metadata, base, path)).transpose()?;
     let mut schema_contracts = metadata
         .molecule_schema_manifest
         .entries
@@ -1103,51 +1197,63 @@ fn admit_artifact(input: &ProtocolArtifactInput, base: &Path) -> Result<(Protoco
         .collect::<Vec<_>>();
     schema_contracts.sort();
     schema_contracts.dedup();
-    let (exact_handle_receipt, exact_handle) = build_exact_script_handle(ExactScriptHandleReceiptInput {
-        package_coordinate: &input.package_coordinate,
-        lock_node_id: &input.lock_node_id,
-        entry: &input.entry,
-        script_role: input.script_role,
-        interface_hash: &metadata.interface_hash,
-        typed_semantics_hash: &metadata.typed_semantics_hash,
-        artifact_hash,
-        target_profile_hash: &target_profile_hash,
-        runtime_abi_hash: &runtime_abi_hash,
-        verified_bundle_id: &verified_bundle_id,
-        deployment: &input.deployment,
-    })?;
-    let exact_handle_hash = exact_script_handle_value_hash(&exact_handle)?;
-    Ok((
-        ProtocolArtifactIdentity {
-            exact_role_contracts: selection::project(&metadata, &input.entry)?,
-            id: input.id.clone(),
-            package_coordinate: input.package_coordinate.clone(),
-            lock_node_id: input.lock_node_id.clone(),
-            entry: input.entry.clone(),
+    let (exact_handle_receipt, exact_handle, exact_handle_hash) = if let Some(bundle_id) = verified_bundle_id.as_deref() {
+        let (receipt, handle) = build_exact_script_handle(ExactScriptHandleReceiptInput {
+            package_coordinate: &input.package_coordinate,
+            lock_node_id: &input.lock_node_id,
+            entry: &input.entry,
             script_role: input.script_role,
-            deployment: input.deployment.clone(),
-            compiler_version: metadata.compiler_version.clone(),
-            edition: metadata.edition.to_string(),
-            metadata_schema_version: metadata.metadata_schema_version,
-            artifact_hash: artifact_hash.to_string(),
-            metadata_hash,
-            typed_semantics_hash: metadata.typed_semantics_hash.clone(),
-            lowering_record_hash: report.lowering_record_hash.clone(),
-            source_map_hash: report.source_map_hash.clone(),
-            interface_hash: metadata.interface_hash.clone(),
-            schema_contracts,
-            target_profile: metadata.target_profile.name.clone(),
-            target_profile_hash,
-            runtime_abi_hash,
-            exact_handle_receipt,
-            exact_handle,
-            exact_handle_hash,
-            builder_manifest_hash,
-            verified_bundle_id,
-        },
-        report,
-        metadata,
-    ))
+            interface_hash: &metadata.interface_hash,
+            typed_semantics_hash: &metadata.typed_semantics_hash,
+            artifact_hash,
+            target_profile_hash: &target_profile_hash,
+            runtime_abi_hash: &runtime_abi_hash,
+            verified_bundle_id: bundle_id,
+            deployment: &input.deployment,
+        })?;
+        let handle_hash = exact_script_handle_value_hash(&handle)?;
+        (Some(receipt), Some(handle), Some(handle_hash))
+    } else {
+        (None, None, None)
+    };
+    Ok(ProtocolArtifactIdentity {
+        exact_role_contracts: selection::project(metadata, &input.entry)?,
+        id: input.id.clone(),
+        package_coordinate: input.package_coordinate.clone(),
+        lock_node_id: input.lock_node_id.clone(),
+        entry: input.entry.clone(),
+        script_role: input.script_role,
+        deployment: input.deployment.clone(),
+        compiler_version: metadata.compiler_version.clone(),
+        edition: metadata.edition.to_string(),
+        metadata_schema_version: metadata.metadata_schema_version,
+        artifact_hash: artifact_hash.to_string(),
+        metadata_hash,
+        typed_semantics_hash: metadata.typed_semantics_hash.clone(),
+        lowering_record_hash: report.map(|report| report.lowering_record_hash.clone()),
+        source_map_hash: report.map(|report| report.source_map_hash.clone()),
+        interface_hash: metadata.interface_hash.clone(),
+        schema_contracts,
+        target_profile: metadata.target_profile.name.clone(),
+        target_profile_hash,
+        runtime_abi_hash,
+        exact_handle_receipt,
+        exact_handle,
+        exact_handle_hash,
+        builder_manifest_hash,
+        verified_bundle_id,
+        compiled_source_context,
+    })
+}
+
+pub(crate) fn builder_bundle_schemas(metadata: &CompileMetadata, selection_profile: bool) -> (&'static str, &'static str) {
+    if metadata.verified_artifact.state == crate::VerifiedArtifactState::NotRequested {
+        (PROTOCOL_COMPILED_BUNDLE_SCHEMA, PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA)
+    } else if selection_profile {
+        (PROTOCOL_BUNDLE_SELECTION_SCHEMA, PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA)
+    } else {
+        (PROTOCOL_BUNDLE_SCHEMA, PROTOCOL_BUNDLE_REPORT_SCHEMA)
+    }
 }
 
 fn validate_builder_manifest(input: &ProtocolArtifactInput, metadata: &CompileMetadata, base: &Path, path: &str) -> Result<String> {
@@ -1179,6 +1285,7 @@ fn validate_builder_manifest(input: &ProtocolArtifactInput, metadata: &CompileMe
         ("interface_hash", Some(metadata.interface_hash.as_str())),
         ("typed_semantics_hash", Some(metadata.typed_semantics_hash.as_str())),
         ("verified_bundle_id", metadata.verified_artifact.verified_bundle_id.as_deref()),
+        ("artifact_assurance", (metadata.verified_artifact.state == crate::VerifiedArtifactState::NotRequested).then_some("compiled")),
     ];
     for (field, expected) in checks {
         if manifest.get(field).and_then(serde_json::Value::as_str) != expected {
@@ -1202,6 +1309,7 @@ fn validate_builder_manifest(input: &ProtocolArtifactInput, metadata: &CompileMe
         .collect::<Result<Vec<_>>>()?;
     let role_contracts = builder_role_contracts(metadata, &action_names)?;
     let selection_profile = !role_contracts.is_empty();
+    let (bundle_schema, report_schema) = builder_bundle_schemas(metadata, selection_profile);
     let expected_roles = selection_profile.then(|| serde_json::to_value(&role_contracts)).transpose()?;
     if manifest.get("exact_role_contracts") != expected_roles.as_ref() {
         return Err(CompileError::without_span("builder exact-role contracts differ from checked typed metadata"));
@@ -1217,8 +1325,8 @@ fn validate_builder_manifest(input: &ProtocolArtifactInput, metadata: &CompileMe
         (
             "protocol_bundle_contract",
             Ok(serde_json::json!({
-                "schema": if selection_profile { PROTOCOL_BUNDLE_SELECTION_SCHEMA } else { PROTOCOL_BUNDLE_SCHEMA },
-                "report_schema": if selection_profile { PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA } else { PROTOCOL_BUNDLE_REPORT_SCHEMA },
+                "schema": bundle_schema,
+                "report_schema": report_schema,
                 "artifact_binding_schema": PROTOCOL_BUNDLE_ARTIFACT_BINDING_SCHEMA,
                 "closed_role_schema": PROTOCOL_CLOSED_ROLE_SCHEMA,
                 "bounded_output_plan_evidence_schema": PROTOCOL_BUNDLE_BOUNDED_OUTPUT_PLAN_EVIDENCE_SCHEMA,
@@ -1450,8 +1558,14 @@ fn resolve_closed_role_participant(
             interface_hash: artifact.interface_hash.clone(),
             artifact_hash: artifact.artifact_hash.clone(),
             deployment: artifact.deployment.clone(),
-            exact_handle: artifact.exact_handle.clone(),
-            exact_handle_hash: artifact.exact_handle_hash.clone(),
+            exact_handle: artifact
+                .exact_handle
+                .clone()
+                .ok_or_else(|| CompileError::without_span("closed role requires an independently verified exact handle"))?,
+            exact_handle_hash: artifact
+                .exact_handle_hash
+                .clone()
+                .ok_or_else(|| CompileError::without_span("closed role requires an independently verified handle hash"))?,
         },
         source,
     ))
@@ -2185,18 +2299,19 @@ mod tests {
             artifact_hash: raw_hash(deployment_byte),
             metadata_hash: raw_hash("b"),
             typed_semantics_hash,
-            lowering_record_hash: raw_hash("d"),
-            source_map_hash: raw_hash("e"),
+            lowering_record_hash: Some(raw_hash("d")),
+            source_map_hash: Some(raw_hash("e")),
             interface_hash,
             schema_contracts: vec![ProtocolRoleSchemaIdentity { type_name: "SharedRecord".to_string(), schema_hash: raw_hash("7") }],
             target_profile: "ckb".to_string(),
             target_profile_hash,
             runtime_abi_hash,
-            exact_handle_receipt,
-            exact_handle,
-            exact_handle_hash,
+            exact_handle_receipt: Some(exact_handle_receipt),
+            exact_handle: Some(exact_handle),
+            exact_handle_hash: Some(exact_handle_hash),
             builder_manifest_hash: None,
-            verified_bundle_id,
+            verified_bundle_id: Some(verified_bundle_id),
+            compiled_source_context: None,
         }
     }
 

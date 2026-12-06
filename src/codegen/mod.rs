@@ -1124,10 +1124,14 @@ impl CodeGenerator {
     }
 
     pub fn generate(self, ir: &IrModule, format: ArtifactFormat) -> Result<Vec<u8>> {
-        self.generate_with_evidence(ir, format).map(|generated| generated.bytes)
+        self.generate_artifact(ir, format, false).map(|generated| generated.bytes)
     }
 
-    pub fn generate_with_evidence(mut self, ir: &IrModule, format: ArtifactFormat) -> Result<GeneratedArtifact> {
+    pub fn generate_with_evidence(self, ir: &IrModule, format: ArtifactFormat) -> Result<GeneratedArtifact> {
+        self.generate_artifact(ir, format, true)
+    }
+
+    fn generate_artifact(mut self, ir: &IrModule, format: ArtifactFormat, include_evidence: bool) -> Result<GeneratedArtifact> {
         crate::executable_surface::validate_ir_types(ir)?;
         self.nominal_identities = ir.nominal_identities.clone();
         self.specialized_type_names = ir
@@ -1323,11 +1327,15 @@ impl CodeGenerator {
 
         let generated = match format {
             ArtifactFormat::RiscvAssembly => GeneratedArtifact { bytes: self.assembly.join("\n").into_bytes(), machine_layout: None },
-            ArtifactFormat::RiscvElf => {
+            ArtifactFormat::RiscvElf if include_evidence => {
                 let (bytes, mut machine_layout) = assemble_generated_elf_with_evidence(&self.assembly, &self.entry_frame_sizes, ir)
                     .map_err(|error| with_codegen_code(error, crate::error::DiagnosticCode::E2201))?;
                 machine_layout.fixed_result_frames = self.fixed_result_frames.clone();
                 GeneratedArtifact { bytes, machine_layout: Some(machine_layout) }
+            }
+            ArtifactFormat::RiscvElf => {
+                let bytes = assembler::assemble_generated_elf(&self.assembly)?;
+                GeneratedArtifact { bytes, machine_layout: None }
             }
         };
         Ok(generated)

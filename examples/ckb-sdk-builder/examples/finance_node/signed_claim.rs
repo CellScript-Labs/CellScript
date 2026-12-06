@@ -239,15 +239,8 @@ pub(crate) fn run(
     )
     .map_err(anyhow::Error::msg)?;
     let (name, lock) = if native_claim { ("signed-native-claim-intent", "verify_native") } else { ("signed-claim-intent", "verify") };
-    let intent = Program::compile_entry(
-        &package,
-        name,
-        EntrySelection::Lock(lock.into()),
-        cellc,
-        &node.chain,
-        &node.genesis,
-        &node.run_dir.join("artifacts"),
-    )?;
+    let intent =
+        Program::compile_entry(&package, name, EntrySelection::Lock(lock.into()), cellc, node, &node.run_dir.join("artifacts"))?;
     let sources = [&programs.pool.asset, &programs.pool.reserve, &programs.lock, &programs.claims, &intent];
     let mut deployment = sources.iter().map(|program| (program.name.as_str(), program.code())).collect::<Vec<_>>();
     deployment.insert(4, (VERIFIER_NAME, &verifier));

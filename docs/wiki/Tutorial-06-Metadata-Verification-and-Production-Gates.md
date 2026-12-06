@@ -239,6 +239,21 @@ The command automatically loads `build/main.elf.meta.json`,
 `build/main.elf.lowering.json`, and `build/main.elf.sourcemap.json`. Use
 `--metadata`, `--lowering-record`, and `--source-map` only for custom paths.
 
+For source-bound local development, use
+`cellc build --artifact-assurance compiled`. This produces the same ELF
+through the ordinary compiler pipeline and writes metadata with
+`verified_artifact.state = "not-requested"`. It omits the lowering record
+and source map. The default ELF build and `--artifact-assurance independent`
+write both sidecars. Production ELF builds require independent assurance.
+
+`cellc verify-artifact --artifact-assurance compiled <elf>` checks the ELF,
+metadata and requested hash or source bindings. The JSON result identifies
+structural verification as `not-requested`. Use the default independent
+verification with an independent build for machine-code evidence and
+checked handles. The compiled mode's local source-linked ProtocolBundle
+check uses a separate report schema and requires its trusted admission
+digest at materialization.
+
 Pin the target profile:
 
 ```bash

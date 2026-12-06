@@ -1,9 +1,9 @@
 use anyhow::{bail, Context, Result};
 use camino::Utf8Path;
 use cellscript::{
-    package::frozen_interface::{compile_module, EntrySelection, FrozenPackageModule},
+    package::frozen_interface::{compile_module, compile_ordinary_module, EntrySelection, FrozenCompiledModule, FrozenPackageModule},
     package::{CkbEnvironment, PackageManager},
-    CompileMetadata, CompileOptions, EntryWitnessArg,
+    ArtifactAssurance, CompileMetadata, CompileOptions, EntryWitnessArg,
 };
 use cellscript_ckb_adapter::{build_action_transaction, CellOutputWithData, ResolvedActionTx};
 use cellscript_tools::ckb_devnet::{always_success_dep, CkbDevnet};
@@ -75,9 +75,15 @@ pub(super) fn pin_environment(root: &Path, chain: &str, genesis: &str) -> Result
     Ok(())
 }
 
+pub enum ProgramModule {
+    Compiled(Box<FrozenCompiledModule>),
+    Independent(Box<FrozenPackageModule>),
+}
+
 pub struct Program {
     pub name: String,
-    pub module: FrozenPackageModule,
+    pub module: ProgramModule,
+    pub package_root: PathBuf,
     pub metadata: CompileMetadata,
     pub action: bool,
     pub entry: String,
@@ -86,9 +92,9 @@ pub struct Program {
 }
 
 impl Program {
-    pub fn compile(root: &Path, name: &str, action: bool, cellc: &Path, chain: &str, genesis: &str, artifacts: &Path) -> Result<Self> {
+    pub fn compile(root: &Path, name: &str, action: bool, cellc: &Path, backend: &Backend, artifacts: &Path) -> Result<Self> {
         let entry = if action { EntrySelection::Action("verify".into()) } else { EntrySelection::Lock("verify".into()) };
-        Self::compile_entry(root, name, entry, cellc, chain, genesis, artifacts)
+        Self::compile_entry(root, name, entry, cellc, backend, artifacts)
     }
 
     pub fn compile_entry(
@@ -96,8 +102,7 @@ impl Program {
         name: &str,
         selection: EntrySelection,
         cellc: &Path,
-        chain: &str,
-        genesis: &str,
+        backend: &Backend,
         artifacts: &Path,
     ) -> Result<Self> {
         let (action, entry) = match &selection {
@@ -105,28 +110,42 @@ impl Program {
             EntrySelection::Lock(entry) => (false, entry.clone()),
             _ => bail!("{name} requires a named Lock or action"),
         };
-        pin_environment(root, chain, genesis)?;
+        pin_environment(root, &backend.chain, &backend.genesis)?;
         let locked = Command::new(cellc).current_dir(root).args(["lock", "--json"]).output()?;
         if !locked.status.success() {
             bail!("{name} lock: {}", String::from_utf8_lossy(&locked.stderr));
         }
         let lock = fs::read(root.join("Cell.lock"))?;
-        let module =
-            compile_module(Utf8Path::from_path(root).context("non-UTF8 package path")?, "dev", CompileOptions::default(), selection)?;
+        let package = Utf8Path::from_path(root).context("non-UTF8 package path")?;
+        let module = match backend.artifact_assurance {
+            ArtifactAssurance::Compiled => {
+                ProgramModule::Compiled(Box::new(compile_ordinary_module(package, "dev", CompileOptions::default(), selection)?))
+            }
+            ArtifactAssurance::Independent => {
+                ProgramModule::Independent(Box::new(compile_module(package, "dev", CompileOptions::default(), selection)?))
+            }
+        };
         if fs::read(root.join("Cell.lock"))? != lock {
             bail!("compilation mutated the package lock");
         }
-        let metadata = serde_json::from_slice(module.bundle()[1])?;
         fs::create_dir_all(artifacts)?;
-        for (suffix, bytes) in [
-            ("elf", module.bundle()[0]),
-            ("elf.meta.json", module.bundle()[1]),
-            ("elf.lowering.json", module.bundle()[2]),
-            ("elf.sourcemap.json", module.bundle()[3]),
-        ] {
-            fs::write(artifacts.join(format!("{name}.{suffix}")), bytes)?;
-        }
-        fs::write(artifacts.join(format!("{name}.context.json")), module.context_bytes()?)?;
+        let metadata = match &module {
+            ProgramModule::Compiled(compiled) => {
+                fs::write(artifacts.join(format!("{name}.elf")), compiled.artifact())?;
+                fs::write(artifacts.join(format!("{name}.elf.meta.json")), serde_json::to_vec(compiled.metadata())?)?;
+                fs::write(artifacts.join(format!("{name}.context.json")), compiled.context_bytes()?)?;
+                compiled.metadata().clone()
+            }
+            ProgramModule::Independent(checked) => {
+                for (suffix, bytes) in
+                    ["elf", "elf.meta.json", "elf.lowering.json", "elf.sourcemap.json"].into_iter().zip(checked.bundle())
+                {
+                    fs::write(artifacts.join(format!("{name}.{suffix}")), bytes)?;
+                }
+                fs::write(artifacts.join(format!("{name}.context.json")), checked.context_bytes()?)?;
+                serde_json::from_slice(checked.bundle()[1])?
+            }
+        };
         let generated = Command::new(cellc)
             .args(["gen-builder", "--metadata"])
             .arg(artifacts.join(format!("{name}.elf.meta.json")))
@@ -139,6 +158,7 @@ impl Program {
         Ok(Self {
             name: name.into(),
             module,
+            package_root: root.to_path_buf(),
             metadata,
             action,
             entry,
@@ -147,7 +167,10 @@ impl Program {
         })
     }
     pub fn code(&self) -> &[u8] {
-        self.module.bundle()[0]
+        match &self.module {
+            ProgramModule::Compiled(compiled) => compiled.artifact(),
+            ProgramModule::Independent(checked) => checked.bundle()[0],
+        }
     }
     pub fn script(&self, args: &[u8]) -> packed::Script {
         packed::Script::new_builder()
@@ -198,6 +221,7 @@ pub struct Backend {
     pub records: Vec<Value>,
     pub secp_code: packed::Byte32,
     pub run_dir: PathBuf,
+    pub artifact_assurance: ArtifactAssurance,
     pub code_points: HashMap<String, packed::OutPoint>,
     pub key_labels: Vec<u8>,
     run_clock: Instant,
@@ -208,7 +232,13 @@ pub struct Backend {
 }
 
 impl Backend {
-    pub fn start(repo: PathBuf, binary: PathBuf, run_dir: PathBuf, key_labels: Vec<u8>) -> Result<Self> {
+    pub fn start(
+        repo: PathBuf,
+        binary: PathBuf,
+        run_dir: PathBuf,
+        key_labels: Vec<u8>,
+        artifact_assurance: ArtifactAssurance,
+    ) -> Result<Self> {
         let run_clock = Instant::now();
         let mut node = CkbDevnet::new(repo, binary, run_dir.clone())?;
         node.start()?;
@@ -243,6 +273,7 @@ impl Backend {
             records: vec![],
             secp_code,
             run_dir,
+            artifact_assurance,
             code_points: HashMap::new(),
             key_labels,
             run_clock,

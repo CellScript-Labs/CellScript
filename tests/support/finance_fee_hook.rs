@@ -25,16 +25,16 @@ fn bind_pool(
 ) {
     let root = programs._directory.path().join("finance/pool");
     let rate = match callback {
-        Some(callback) => RateRoute::Child { policy: &state.module, callback: &callback.module, cell_dep_index: 7 },
-        None => RateRoute::StateType { policy: &state.module },
+        Some(callback) => RateRoute::Child { policy: (&state.module).into(), callback: (&callback.module).into(), cell_dep_index: 7 },
+        None => RateRoute::StateType { policy: (&state.module).into() },
     };
     let deployment = FeeDeployment {
         rate,
-        hold: &hold.module,
+        hold: (&hold.module).into(),
         governor: owner_lock(GOVERNOR).calc_script_hash().unpack(),
         treasury: treasury.map(|terms| TreasuryTerms {
-            state: &terms.state.module,
-            vault: &terms.vault.module,
+            state: (&terms.state.module).into(),
+            vault: (&terms.vault.module).into(),
             beneficiary: owner_lock(terms.beneficiary).calc_script_hash().unpack(),
             share_bps: terms.share_bps,
         }),
@@ -61,18 +61,32 @@ fn fee_deployment_validates_the_route_and_frozen_package_before_writing() {
     manager.write_manifest(&manifest).unwrap();
     let bytes = std::fs::read(pool.join("Cell.toml")).unwrap();
     let source = std::fs::read(pool.join("src/main.cell")).unwrap();
-    let deploy =
-        |policy| FeeDeployment { rate: RateRoute::StateType { policy }, hold: &hold.module, governor: [1; 32], treasury: None };
-    let error = deploy(&child.module).prepare_pool(&pool, "dev").unwrap_err();
+    let deploy = |policy| FeeDeployment {
+        rate: RateRoute::StateType { policy },
+        hold: (&hold.module).into(),
+        governor: [1; 32],
+        treasury: None,
+    };
+    let error = deploy((&child.module).into()).prepare_pool(&pool, "dev").unwrap_err();
     assert!(error.to_string().contains("receipt_policy"), "{error}");
-    let error = deploy(&child.module).prepare_pool(&pool, "other").unwrap_err();
+    let compiled_child = cellscript::package::frozen_interface::compile_ordinary_module(
+        camino::Utf8Path::from_path(&fee).unwrap(),
+        "dev",
+        cellscript::CompileOptions::default(),
+        cellscript::package::frozen_interface::EntrySelection::Action("child_policy".into()),
+    )
+    .unwrap();
+    assert_eq!(compiled_child.artifact(), child.code());
+    let compiled_error = deploy(fee_deployment::FeeProgram::Compiled(&compiled_child)).prepare_pool(&pool, "dev").unwrap_err();
+    assert_eq!(compiled_error.to_string(), error.to_string());
+    let error = deploy((&child.module).into()).prepare_pool(&pool, "other").unwrap_err();
     assert!(error.to_string().contains("pool's chain and genesis"), "{error}");
 
     let policy_source = fee.join("src/main.cell");
     let original = std::fs::read_to_string(&policy_source).unwrap();
     std::fs::write(&policy_source, format!("{original}\n// distinct fee package snapshot\n")).unwrap();
     let changed = Program::compile_entry(&fee, "deployment-receipt-policy", true, "receipt_policy");
-    let error = deploy(&changed.module).prepare_pool(&pool, "dev").unwrap_err();
+    let error = deploy((&changed.module).into()).prepare_pool(&pool, "dev").unwrap_err();
     assert!(error.to_string().contains("share one frozen package"), "{error}");
     assert_eq!(std::fs::read(pool.join("Cell.toml")).unwrap(), bytes);
     assert_eq!(std::fs::read(pool.join("src/main.cell")).unwrap(), source);

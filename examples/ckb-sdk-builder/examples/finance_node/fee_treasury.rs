@@ -1,8 +1,8 @@
 //! Commit the same governed native CKB/token treasury lifecycle through both fee routes.
 
 use super::{
-    backend::{cell, copy_package, pin_environment, prefixed, Backend, Cell, Program},
-    fee_deployment::{FeeDeployment, RateRoute, TreasuryTerms, LOCK_ENTRY},
+    backend::{cell, copy_package, pin_environment, prefixed, Backend, Cell, Program, ProgramModule},
+    fee_deployment::{FeeDeployment, FeeProgram, RateRoute, TreasuryTerms, LOCK_ENTRY},
     native_capacity::{quote_native_swap, AmountMode, LiquidityChange},
     native_pool::{self, submit_checked, wallet_output, wallet_principal, Pool, CKB},
     native_pool_cells::native_output,
@@ -67,12 +67,18 @@ struct FeePrograms {
     extension: Option<extension::Programs>,
 }
 
+fn fee_program(program: &Program) -> FeeProgram<'_> {
+    match &program.module {
+        ProgramModule::Compiled(module) => FeeProgram::Compiled(module),
+        ProgramModule::Independent(module) => FeeProgram::Independent(module),
+    }
+}
+
 impl FeePrograms {
     fn compile(node: &Backend, cellc: &Path, route: Route, lane: Lane, programs: &mut Programs) -> Result<Self> {
         let root = node.run_dir.join("packages/finance");
         let artifacts = node.run_dir.join("artifacts");
-        let compile =
-            |root: &Path, name: &str, entry| Program::compile_entry(root, name, entry, cellc, &node.chain, &node.genesis, &artifacts);
+        let compile = |root: &Path, name: &str, entry| Program::compile_entry(root, name, entry, cellc, node, &artifacts);
         let fee_root = root.join("fee-hook");
         let callback = match route {
             Route::Child => Some(compile(&fee_root, "fee-callback", EntrySelection::Action("fee_callback".into()))?),
@@ -104,15 +110,15 @@ impl FeePrograms {
         let deployment = FeeDeployment {
             rate: match &callback {
                 Some(program) => {
-                    RateRoute::Child { policy: &policy.module, callback: &program.module, cell_dep_index: callback_index }
+                    RateRoute::Child { policy: fee_program(&policy), callback: fee_program(program), cell_dep_index: callback_index }
                 }
-                None => RateRoute::StateType { policy: &policy.module },
+                None => RateRoute::StateType { policy: fee_program(&policy) },
             },
-            hold: &hold.module,
+            hold: fee_program(&hold),
             governor: node.owner(node.key_labels[2]).calc_script_hash().unpack(),
             treasury: Some(TreasuryTerms {
-                state: &state.module,
-                vault: &vault.module,
+                state: fee_program(&state),
+                vault: fee_program(&vault),
                 beneficiary: node.owner(node.key_labels[3]).calc_script_hash().unpack(),
                 share_bps: SHARE_BPS,
             }),

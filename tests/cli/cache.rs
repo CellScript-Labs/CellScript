@@ -69,6 +69,107 @@ fn cellc_source_contract_builds_and_plans_keep_separate_cache_entries() {
 }
 
 #[test]
+fn cellc_build_separates_compiled_and_independently_checked_output() {
+    use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("Cell.toml"), r#"[package]
+cellscript_version = ">=0.33.0-alpha.1"
+edition = "2027"
+name = "assurance_modes"
+version = "0.1.0"
+
+[build]
+target = "riscv64-elf"
+"#).unwrap();
+    std::fs::write(root.join("src/main.cell"), r#"
+module assurance_modes;
+action verify(witness expected: u64) { require expected > 0; }
+"#).unwrap();
+    lock_package(root);
+
+    let run = |args: &[&str]| cellc_command().current_dir(root).args(args).output().unwrap();
+    let build = |extra: &[&str]| {
+        let mut args = vec!["build", "--frozen", "--offline", "--json"];
+        args.extend_from_slice(extra);
+        let result = run(&args);
+        assert!(result.status.success(), "{}{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+    };
+
+    let compiled = build(&["--artifact-assurance", "compiled"]);
+    assert_eq!(compiled["artifact_assurance"], "not-requested");
+    assert!(compiled["lowering_record"].is_null() && compiled["source_map"].is_null());
+    let artifact = compiled["artifact"].as_str().unwrap();
+    let binary = std::fs::read(root.join(artifact)).unwrap();
+    let metadata_path = root.join(compiled["metadata"].as_str().unwrap());
+    let compiled_meta: cellscript::CompileMetadata = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+    assert!(!root.join(format!("{artifact}.lowering.json")).exists());
+    let plan = run(&["build-plan", "--offline", "--artifact-assurance", "compiled", "--json"]);
+    assert!(plan.status.success());
+    let plan: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
+    assert_eq!(plan["selection"]["artifact_assurance"], "compiled");
+    assert_eq!(plan["units"][0]["id"], compiled["build_unit_id"]);
+
+    let builder = run(&["gen-builder", "--metadata", compiled["metadata"].as_str().unwrap(), "--target", "typescript", "--output", "sdk"]);
+    assert!(builder.status.success(), "{}", String::from_utf8_lossy(&builder.stderr));
+    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(root.join("sdk/cellscript-builder-manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["artifact_assurance"], "compiled");
+    assert!(manifest["verified_bundle_id"].is_null());
+
+    let production = run(&["build-plan", "--offline", "--artifact-assurance", "compiled", "--production", "--json"]);
+    assert!(!production.status.success());
+    assert!(String::from_utf8_lossy(&production.stdout).contains("production ELF builds require independent artifact assurance"));
+    let warm = build(&["--artifact-assurance", "compiled"]);
+    assert_eq!(warm["cache_hit"], true);
+
+    let advanced = build(&["--artifact-assurance", "independent"]);
+    assert_eq!(advanced["artifact_assurance"], "emitted");
+    assert_ne!(compiled["build_unit_id"], advanced["build_unit_id"]);
+    assert_eq!(binary, std::fs::read(root.join(artifact)).unwrap());
+    let advanced_meta: cellscript::CompileMetadata = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+    assert_eq!(compiled_meta.interface_hash, advanced_meta.interface_hash);
+    assert_eq!(compiled_meta.typed_semantics_hash, advanced_meta.typed_semantics_hash);
+    assert!(run(&["verify-artifact", artifact, "--json"]).status.success());
+
+    let advanced_elf = std::fs::read(root.join(artifact)).unwrap();
+    for (value, expected_status) in [(1, 0), (0, 5)] {
+        let payload = compiled_meta.actions[0].entry_witness_args(&[cellscript::EntryWitnessArg::U64(value)]).unwrap();
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.witnesses = vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes()];
+        let ordinary_run = ckb_script_runner::execute_cellscript_script(&binary, &fixture);
+        let advance_run = ckb_script_runner::execute_cellscript_script(&advanced_elf, &fixture);
+        assert_eq!(ordinary_run.exit_code, expected_status);
+        assert_eq!(ordinary_run.exit_code, advance_run.exit_code);
+        assert_eq!(ordinary_run.cycles, advance_run.cycles);
+        assert_eq!(ordinary_run.witness_bytes, advance_run.witness_bytes);
+        assert_eq!(ordinary_run.transaction_bytes, advance_run.transaction_bytes);
+    }
+
+    build(&["--artifact-assurance", "compiled"]);
+    let rejected = run(&["verify-artifact", artifact, "--json"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("built without independent verification evidence"));
+    let hash = compiled["artifact_hash"].as_str().unwrap();
+    let verification = run(&["verify-artifact", artifact, "--artifact-assurance", "compiled", "--expect-artifact-hash", hash, "--json"]);
+    assert!(verification.status.success(), "{}", String::from_utf8_lossy(&verification.stdout));
+    let verification: serde_json::Value = serde_json::from_slice(&verification.stdout).unwrap();
+    assert_eq!(verification["structural_verification"], "not-requested");
+    assert_eq!(verification["expected_hashes_verified"], true);
+    assert!(verification["checker_report"].is_null());
+    let wrong_hash = "00".repeat(32);
+    assert!(!run(&["verify-artifact", artifact, "--artifact-assurance", "compiled", "--expect-artifact-hash", &wrong_hash]).status.success());
+    let mut forged: serde_json::Value = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
+    forged["verified_artifact"]["verified_bundle_id"] = serde_json::json!(wrong_hash);
+    std::fs::write(&metadata_path, serde_json::to_vec(&forged).unwrap()).unwrap();
+    let rejected = run(&["verify-artifact", artifact, "--artifact-assurance", "compiled", "--json"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("contradictory artifact verification claims"));
+}
+
+#[test]
 fn cellc_incremental_cache_hit_on_second_build() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

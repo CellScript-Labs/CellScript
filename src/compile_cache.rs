@@ -1,7 +1,7 @@
 //! Persistent compile results, source-set identity, suppression and safe eviction.
 use super::*;
 
-const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v333-authoring-v14";
+const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v334-authoring-v14";
 
 thread_local! {
     static INCREMENTAL_CACHE_SUPPRESSION_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -93,19 +93,29 @@ pub(super) fn incremental_cache_result(
     let artifact_bytes = std::fs::read(&artifact_path).ok()?;
     let metadata_json = std::fs::read_to_string(&metadata_path).ok()?;
     let metadata: CompileMetadata = serde_json::from_str(&metadata_json).ok()?;
-    let (verified_lowering_record, source_artifact_map) = if metadata.artifact_format == "RISC-V ELF" {
-        if !incremental_cache_file_is_regular(&lowering_record_path) || !incremental_cache_file_is_regular(&source_map_path) {
+    if metadata.artifact_format == "RISC-V ELF" {
+        let expected = match options.artifact_assurance {
+            ArtifactAssurance::Compiled => crate::VerifiedArtifactState::NotRequested,
+            ArtifactAssurance::Independent => crate::VerifiedArtifactState::Emitted,
+        };
+        if metadata.verified_artifact.state != expected {
             return None;
         }
-        let lowering_bytes = std::fs::read(&lowering_record_path).ok()?;
-        let source_map_bytes = std::fs::read(&source_map_path).ok()?;
-        (
-            Some(cellscript_artifact_checker::parse_lowering_record(&lowering_bytes, &CheckerBudgets::default()).ok()?),
-            Some(cellscript_artifact_checker::parse_source_map(&source_map_bytes, &CheckerBudgets::default()).ok()?),
-        )
-    } else {
-        (None, None)
-    };
+    }
+    let (verified_lowering_record, source_artifact_map) =
+        if metadata.artifact_format == "RISC-V ELF" && options.artifact_assurance == ArtifactAssurance::Independent {
+            if !incremental_cache_file_is_regular(&lowering_record_path) || !incremental_cache_file_is_regular(&source_map_path) {
+                return None;
+            }
+            let lowering_bytes = std::fs::read(&lowering_record_path).ok()?;
+            let source_map_bytes = std::fs::read(&source_map_path).ok()?;
+            (
+                Some(cellscript_artifact_checker::parse_lowering_record(&lowering_bytes, &CheckerBudgets::default()).ok()?),
+                Some(cellscript_artifact_checker::parse_source_map(&source_map_bytes, &CheckerBudgets::default()).ok()?),
+            )
+        } else {
+            (None, None)
+        };
 
     let artifact_hash: [u8; 32] = {
         let hash_hex = metadata.artifact_hash.as_deref().unwrap_or("");
@@ -380,6 +390,10 @@ pub(super) fn incremental_cache_key(cache_units: &[SourceUnitMetadata], options:
     key_input.push_str(&format!("-compatibility-profile-{}", compatibility_profile.id));
     key_input.push_str(&format!("-debug{}", options.debug));
     key_input.push_str(&format!("-source-contracts{}", options.source_contracts));
+    key_input.push_str(match options.artifact_assurance {
+        ArtifactAssurance::Compiled => "-compiled",
+        ArtifactAssurance::Independent => "-independent",
+    });
     key_input.push_str(&format!("-primitive-{}", options.primitive_compat.as_deref().unwrap_or("default")));
     hex_encode(&ckb_blake2b256(key_input.as_bytes()))
 }

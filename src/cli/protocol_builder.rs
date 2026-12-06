@@ -16,6 +16,7 @@ pub(super) fn typescript_protocol_bundle_api() -> String {
         ("PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA", crate::protocol_bundle::PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA),
         ("PROTOCOL_BUNDLE_SCHEMA", crate::protocol_bundle::PROTOCOL_BUNDLE_SCHEMA),
         ("PROTOCOL_BUNDLE_REPORT_SCHEMA", crate::protocol_bundle::PROTOCOL_BUNDLE_REPORT_SCHEMA),
+        ("PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA", crate::protocol_bundle::PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA),
         ("PROTOCOL_BUNDLE_ARTIFACT_BINDING_SCHEMA", crate::protocol_bundle::PROTOCOL_BUNDLE_ARTIFACT_BINDING_SCHEMA),
         ("PROTOCOL_CLOSED_ROLE_SCHEMA", crate::protocol_bundle::PROTOCOL_CLOSED_ROLE_SCHEMA),
         (
@@ -537,6 +538,9 @@ export function bindClosedProtocolRole(options: {
     if (!exposesSchema) {
       throw new Error(`ProtocolBundle artifact '${participant.artifact.id}' does not expose the closed-role schema identity`);
     }
+    if (typeof participant.artifact.verifiedBundleId !== "string") {
+      throw new Error(`ProtocolBundle artifact '${participant.artifact.id}' requires independent assurance for closed roles`);
+    }
   }
   return Object.freeze({
     schema: PROTOCOL_CLOSED_ROLE_SCHEMA,
@@ -551,7 +555,7 @@ export function bindClosedProtocolRole(options: {
 }
 
 export interface CheckedProtocolBundle {
-  schema: typeof PROTOCOL_BUNDLE_REPORT_SCHEMA | typeof PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA;
+  schema: typeof PROTOCOL_BUNDLE_REPORT_SCHEMA | typeof PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA | typeof PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA;
   status: "ok";
   bundle_hash: string;
   bundle: unknown;
@@ -717,7 +721,7 @@ export interface ProtocolBundleSigningRequest {
 }
 
 export interface ProtocolBundleRuntime {
-  checkBundle(input: unknown, artifacts: readonly ProtocolBundleArtifactBinding[]): Promise<CheckedProtocolBundle>;
+  checkBundle(input: unknown, artifacts: readonly ProtocolBundleArtifactBinding[], assurance?: "compiled" | "independent"): Promise<CheckedProtocolBundle>;
   materializeBundle(checked: CheckedProtocolBundle): Promise<MaterializedProtocolBundle>;
   resolveLiveInputs(materialized: MaterializedProtocolBundle): Promise<LiveResolvedProtocolBundle>;
   resolveLiveDependencies(
@@ -751,7 +755,10 @@ function assertProtocolBundleStage<S extends string>(value: ProtocolBundleStage<
   }
 }
 
-export function createProtocolBundleClient(runtime: ProtocolBundleRuntime) {
+export function createProtocolBundleClient(
+  runtime: ProtocolBundleRuntime,
+  assurance: "compiled" | "independent" = protocolBundleArtifactIdentity.verifiedBundleId === null ? "compiled" : "independent",
+) {
   return {
     async prepare(input: unknown, artifacts: readonly ProtocolBundleArtifactBinding[]) {
       if (artifacts.length === 0) throw new Error("ProtocolBundle requires an authored artifact");
@@ -764,8 +771,14 @@ export function createProtocolBundleClient(runtime: ProtocolBundleRuntime) {
       if (artifacts.some((artifact) => artifact.schema !== PROTOCOL_BUNDLE_ARTIFACT_BINDING_SCHEMA)) {
         throw new Error("ProtocolBundle artifact binding schema mismatch");
       }
-      const checked = await runtime.checkBundle(input, artifacts);
-      if (!checked || (checked.schema !== PROTOCOL_BUNDLE_REPORT_SCHEMA && checked.schema !== PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA) || checked.status !== "ok" || !checked.bundle_hash) {
+      if (artifacts.some((artifact) => (artifact.verifiedBundleId === null) !== (assurance === "compiled"))) {
+        throw new Error("ProtocolBundle artifact assurance differs from the selected admission policy");
+      }
+      const checked = await runtime.checkBundle(input, artifacts, assurance);
+      const schemaMatches = assurance === "compiled"
+        ? checked?.schema === PROTOCOL_COMPILED_BUNDLE_REPORT_SCHEMA
+        : checked?.schema === PROTOCOL_BUNDLE_REPORT_SCHEMA || checked?.schema === PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA;
+      if (!checked || !schemaMatches || checked.status !== "ok" || !checked.bundle_hash) {
         throw new Error("ProtocolBundle offline check did not return a successful canonical report");
       }
       for (const artifact of artifacts) assertExactRoleCatalog(checked, artifact);
@@ -891,13 +904,12 @@ mod tests {
 
     #[test]
     fn generated_protocol_bundle_api_preserves_the_characterized_bytes() {
-        // Public generated source with direct single-artifact ProtocolBundles.
+        // Public generated source with direct ProtocolBundles in both assurance modes.
         // A deliberate API change must review and refresh this byte contract.
         let source = typescript_protocol_bundle_api();
-        assert_eq!(source.len(), 39_668);
         assert_eq!(
-            hex::encode(crate::ckb_blake2b256(source.as_bytes())),
-            "f4c4f8313eb2d4948ae1cf04e428116910d2e605651848a25aa2a2d812b7f934"
+            (source.len(), hex::encode(crate::ckb_blake2b256(source.as_bytes())).as_str()),
+            (40_587, "2a22a96093985e43b2ee9705499d5cc9c2f8f4ce9f8e41eca1183c555d29026d")
         );
     }
 }
