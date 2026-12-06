@@ -1,0 +1,253 @@
+module finance_signed_position_intent;
+
+use finance_concentrated_deployment::{asset_code_hash, network_domain, position_code_hash};
+use finance_concentrated_position::{PoolState, PositionState};
+use finance_layouts::AssetData;
+
+private const REGISTERED: u64 = 0;
+private const DETACHED: u64 = 1;
+private const REGISTER: u64 = 2;
+private const REVOKE: u64 = 3;
+private const RELEASE: u64 = 4;
+private const EXIT: u64 = 5;
+private const SCOPE_BYTES: u64 = 384;
+private const STATE_BYTES: u64 = 432;
+private const MAX_NONCE: u64 = 18446744073709551615;
+private const VERIFIER_DEP: u64 = 8;
+
+private fn genesis_hash() -> Hash {
+    return Hash::zero(); // INTENT_GENESIS
+}
+
+private fn signing_code() -> Hash {
+    return Hash::zero(); // INTENT_SIGNER
+}
+
+private fn bip340_code() -> Hash {
+    return Hash::zero(); // INTENT_BIP340
+}
+
+private fn pool_code() -> Hash {
+    return Hash::zero(); // INTENT_POOL
+}
+
+private fn type_id_code() -> Hash {
+    return Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
+}
+
+public resource PositionMandate has store {
+    owner: Hash,
+    owner_key: Hash,
+    delegate: Hash,
+    beneficiary: Hash,
+    pool: Hash,
+    controller: Hash,
+    asset_a: Hash,
+    asset_b: Hash,
+    position: Hash,
+    liquidity: u128,
+    minimum_a: u128,
+    minimum_b: u128,
+    maximum_a: u128,
+    maximum_b: u128,
+    maximum_fee: u64,
+    maximum_payout_capacity: u64,
+    nonce: u64,
+    registered: Hash,
+    pending: u64,
+}
+
+private struct PositionAuthorization has fixed, serializable {
+    domain: [u8; 16],
+    network: Hash,
+    genesis: Hash,
+    instance: Hash,
+    scope: Hash,
+    nonce: u64,
+}
+
+private fn authorization(instance: Hash, scope: Hash, nonce: u64) -> Hash {
+    return ckb::hash_data_packed(new PositionAuthorization {
+        domain: b"CSFIN-POSFEE-V1!",
+        network: network_domain(),
+        genesis: genesis_hash(),
+        instance,
+        scope,
+        nonce,
+    });
+}
+
+private fn fee_within(inputs: u64, outputs: u64, cap: u64) -> bool {
+    let mut incoming = 0 as u128;
+    let mut outgoing = 0 as u128;
+    for i in 0..8 {
+        if i < inputs {
+            incoming = incoming + ckb::cell_capacity(source::input(i)) as u128;
+        }
+        if i < outputs {
+            outgoing = outgoing + ckb::cell_capacity(source::output(i)) as u128;
+        }
+    }
+    return (incoming >= outgoing) && (incoming - outgoing <= cap as u128);
+}
+
+private fn plain_signer(index: u64, owner: Hash) -> bool {
+    let input = source::input(index);
+    ckb::require_cell_lock_hash(input, owner);
+    ckb::require_cell_lock_script_hash_type(input, signing_code(), 4);
+    return !ckb::cell_has_type(input) && (ckb::cell_data_size(input) == 0);
+}
+
+private fn plain_output(index: u64, owner: Hash) -> bool {
+    let output = source::output(index);
+    ckb::require_cell_lock_hash(output, owner);
+    return !ckb::cell_has_type(output) && (ckb::cell_data_size(output) == 0);
+}
+
+private fn state_successor(index: u64, lock: Hash, instance: Hash, scope: Hash) -> bool {
+    let output = source::output(index);
+    ckb::require_cell_lock_hash(output, lock);
+    ckb::require_cell_type_hash(output, instance);
+    return (ckb::cell_capacity(output) == ckb::cell_capacity(source::input(0))) && (ckb::cell_data_size(output) == STATE_BYTES)
+        && (ckb::cell_data_blake2b_span(output, 0, SCOPE_BYTES) == scope);
+}
+
+private fn payout(index: u64, asset: Hash, lock: Hash, quantity: u128) -> bool {
+    if quantity == 0 {
+        return plain_output(index, lock);
+    }
+    let output = source::output(index);
+    ckb::require_cell_lock_hash(output, lock);
+    ckb::require_cell_type_hash(output, asset);
+    ckb::require_cell_type_script_hash_type(output, asset_code_hash(), 4);
+    return (ckb::cell_data_size(output) == 16) && (ckb::output::<AssetData>(index).data.amount == quantity);
+}
+
+private fn collected(lock: Hash) -> bool {
+    let state = ckb::input::<PositionMandate>(0).data;
+    let prior = source::input(1);
+    let next = source::output(0);
+    let old_position = source::input(4);
+    let new_position = source::output(3);
+    ckb::require_cell_type_hash(prior, state.pool);
+    ckb::require_cell_type_script_hash_type(prior, pool_code(), 4);
+    ckb::require_cell_type_hash(next, state.pool);
+    ckb::require_cell_lock_hash(prior, state.controller);
+    ckb::require_cell_lock_hash(next, state.controller);
+    ckb::require_cell_type_hash(old_position, state.position);
+    ckb::require_cell_type_script_hash_type(old_position, position_code_hash(), 4);
+    ckb::require_cell_type_hash(new_position, state.position);
+    ckb::require_cell_lock_hash(old_position, lock);
+    ckb::require_cell_lock_hash(new_position, lock);
+    if (state.owner == state.delegate) || (state.beneficiary == lock) || (state.asset_a == state.asset_b) ||
+        (ckb::cell_data_size(prior) != 504) || (ckb::cell_data_size(next) != 504) ||
+        (ckb::cell_data_size(old_position) != 176) || (ckb::cell_data_size(new_position) != 176) ||
+        (ckb::cell_capacity(old_position) != ckb::cell_capacity(new_position)) {
+        return false;
+    }
+    let first = ckb::input::<PoolState>(1).data;
+    let after = ckb::output::<PoolState>(0).data;
+    let position = ckb::input::<PositionState>(4).data;
+    let successor = ckb::output::<PositionState>(3).data;
+    if (first.network != network_domain()) || (first.asset_a != state.asset_a) || (first.asset_b != state.asset_b) ||
+        (position.pool != state.pool) || (position.liquidity != state.liquidity) || (successor.liquidity != state.liquidity) ||
+        (first.position_fees_a < after.position_fees_a) || (first.position_fees_b < after.position_fees_b) {
+        return false;
+    }
+    let amount_a = first.position_fees_a - after.position_fees_a;
+    let amount_b = first.position_fees_b - after.position_fees_b;
+    return (amount_a != 0 || amount_b != 0) &&
+        (amount_a >= state.minimum_a) && (amount_a <= state.maximum_a) &&
+        (amount_b >= state.minimum_b) && (amount_b <= state.maximum_b) &&
+        (ckb::cell_capacity(source::output(4)) as u128 + ckb::cell_capacity(source::output(5)) as u128 <= state.maximum_payout_capacity as u128) &&
+        payout(4, state.asset_a, lock, amount_a) && payout(5, state.asset_b, lock, amount_b);
+}
+
+private fn release_payment(index: u64, asset: Hash, lock: Hash, beneficiary: Hash, predecessor: Hash, output_index: u64) -> bool {
+    let input = source::input(index);
+    ckb::require_input_out_point(input, predecessor, output_index);
+    ckb::require_cell_lock_hash(input, lock);
+    if ckb::cell_capacity(input) != ckb::cell_capacity(source::output(index)) {
+        return false;
+    }
+    if !ckb::cell_has_type(input) {
+        return (ckb::cell_data_size(input) == 0) && plain_output(index, beneficiary);
+    }
+    ckb::require_cell_type_hash(input, asset);
+    return (ckb::cell_data_size(input) == 16) && payout(index, asset, beneficiary, ckb::input::<AssetData>(index).data.amount);
+}
+
+private fn return_position(lock: Hash, owner: Hash, position: Hash) -> bool {
+    let input = source::input(1);
+    let output = source::output(1);
+    ckb::require_cell_lock_hash(input, lock);
+    ckb::require_cell_type_hash(input, position);
+    ckb::require_cell_type_script_hash_type(input, position_code_hash(), 4);
+    ckb::require_cell_type_hash(output, position);
+    ckb::require_cell_lock_hash(output, owner);
+    return plain_output(0, owner) && (ckb::cell_capacity(source::output(0)) == ckb::cell_capacity(source::input(0)));
+}
+
+public lock verify(witness operation: u64, witness signature: [u8; 64]) {
+    let first = source::input(0);
+    let lock = ckb::cell_lock_hash(source::group_input(0));
+    let args = ckb::cell_lock_args32(first);
+    ckb::require_cell_lock_args32(first, args);
+    let instance = Hash::from_bytes(args);
+    ckb::require_cell_lock_hash(first, lock);
+    ckb::require_cell_type_hash(first, instance);
+    ckb::require_cell_type_script_hash_type(first, type_id_code(), 1);
+    require ckb::cell_data_size(first) == STATE_BYTES;
+    let state = ckb::input::<PositionMandate>(0).data;
+    let scope = ckb::cell_data_blake2b_span(first, 0, SCOPE_BYTES);
+    let inputs = ckb::cell_count(source::input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    let group = ckb::cell_count(source::group_input(0));
+    if operation == RELEASE {
+        require (state.pending == 1) && (inputs == 4) && (outputs == 4) && (group == 3);
+        require plain_signer(3, state.owner) && plain_output(3, state.owner) && fee_within(4, 4, state.maximum_fee);
+        require state_successor(0, lock, instance, scope);
+        let next = ckb::output::<PositionMandate>(0).data;
+        require (next.pending == 0) && (next.nonce == state.nonce) && (next.registered == state.registered);
+        let receipt = ckb::input_out_point_tx_hash(first);
+        return release_payment(1, state.asset_a, lock, state.beneficiary, receipt, 4) &&
+            release_payment(2, state.asset_b, lock, state.beneficiary, receipt, 5);
+    }
+    require state.pending == 0;
+    if operation <= DETACHED {
+        require ckb::header_dep(0).hash == genesis_hash();
+        require (inputs == 6) && (outputs == 8) && (group == 2);
+        require plain_signer(5, state.delegate) && plain_output(7, state.delegate) && fee_within(6, 8, state.maximum_fee);
+        require state_successor(6, lock, instance, scope);
+        let next = ckb::output::<PositionMandate>(6).data;
+        require (state.nonce < MAX_NONCE) && (next.nonce == state.nonce + 1) && (next.registered == Hash::zero()) && (next.pending == 1);
+        require collected(lock);
+        let message = authorization(instance, scope, state.nonce);
+        if operation == REGISTERED {
+            require state.registered == message;
+        } else {
+            ckb::require_cell_data_hash(source::cell_dep(VERIFIER_DEP), bip340_code());
+            verifier::btc::bip340::require_signature_from_cell_dep(VERIFIER_DEP, message, state.owner_key.0, signature);
+        }
+        return true;
+    }
+    if operation == EXIT {
+        require (inputs == 3) && (outputs == 3) && (group == 2);
+        require plain_signer(2, state.owner) && plain_output(2, state.owner) && fee_within(3, 3, state.maximum_fee);
+        return return_position(lock, state.owner, state.position);
+    }
+    require (operation == REGISTER) || (operation == REVOKE);
+    require (inputs == 2) && (outputs == 2) && (group == 1);
+    require plain_signer(1, state.owner) && plain_output(1, state.owner) && fee_within(2, 2, state.maximum_fee);
+    require state_successor(0, lock, instance, scope);
+    let next = ckb::output::<PositionMandate>(0).data;
+    require next.pending == 0;
+    if operation == REGISTER {
+        require ckb::header_dep(0).hash == genesis_hash();
+        require (state.registered == Hash::zero()) && (next.nonce == state.nonce);
+        require next.registered == authorization(instance, scope, state.nonce);
+    } else {
+        require (state.nonce < MAX_NONCE) && (next.nonce == state.nonce + 1) && (next.registered == Hash::zero());
+    }
+    return true;
+}

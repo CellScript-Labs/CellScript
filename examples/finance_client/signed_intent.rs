@@ -62,7 +62,11 @@ impl AuthorizationDomain {
         if state.len() != STATE_BYTES {
             return None;
         }
-        let scope = cellscript_artifact_checker::ckb_blake2b256(state.get(..SCOPE_BYTES)?);
+        Some(self.message_for_scope(domain, state.get(..SCOPE_BYTES)?, nonce))
+    }
+
+    pub(crate) fn message_for_scope(self, domain: &[u8; 16], scope: &[u8], nonce: u64) -> [u8; 152] {
+        let scope = cellscript_artifact_checker::ckb_blake2b256(scope);
         let mut message = [0; 152];
         message[..16].copy_from_slice(domain);
         message[16..48].copy_from_slice(&self.network);
@@ -70,7 +74,7 @@ impl AuthorizationDomain {
         message[80..112].copy_from_slice(&self.instance);
         message[112..144].copy_from_slice(&scope);
         message[144..].copy_from_slice(&nonce.to_le_bytes());
-        Some(message)
+        message
     }
 
     pub fn digest(self, state: &[u8], nonce: u64) -> Option<[u8; 32]> {

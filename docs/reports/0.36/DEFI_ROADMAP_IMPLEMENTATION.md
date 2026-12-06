@@ -44,9 +44,9 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. Shared LP issuance and changes to extension permissions for this deployment remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
-| [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. On-chain notifications, delegation and independent integration remain open. |
+| [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
-| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption) and [native CKB Claim mandate](#native-ckb-claim-authorization) compare owner-registered and detached authorization on the pinned private node with the actual genesis HeaderDep. The claim fixtures exercise stale vault inputs, nonce use, revocation and owner recovery. Delegated Position operations and batch authorization remain open. |
+| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. Batch authorization remains open. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
 ### Concentrated tick proofs and route inputs
@@ -2595,6 +2595,51 @@ The native node report SHA-256 is
 The typed-asset node regression report SHA-256 is
 `a2dc104f2a53b8b5cbb95d6e3cadcff119e7e00e0281a8d7e83a987aa73408d4`.
 [Native node lane](../../../examples/ckb-sdk-builder/README.md#delegated-native-ckb-claim-redemption)
+
+### Delegated Position fee collection
+
+The Position owner transfers custody under an exact Type ID mandate. Both
+authorization routes then apply the same fee bounds, delegate Lock,
+position, pool, asset identities, capacity ceilings and nonce to a live
+collection. The Position Type and pool verify the tick openings and
+accounting through their existing entry points. They retain the current
+owner payout requirement. The mandate therefore receives both fee Cells
+and releases their exact capacity and asset amounts to the scoped
+beneficiary in an owner-signed transaction. The pending state refers to the
+exact sibling payment out points and lets the owner recover the Position
+only after completing payment.
+
+The pinned CKB 0.207.0 node accepted registered and detached signatures on
+the same raw transaction for a 60-unit and 30-unit fee collection. Each
+variant used 5,084 transaction bytes and 1,367 witness bytes. The registered
+variant used 3,621,621 cycles and the detached variant used 7,263,753 cycles.
+Only the mandate witness differed.
+
+An independent donation consumed the pool predecessor. The delegate
+rebuilt the transaction using the same owner signature, signed the new
+transaction and collected 63 and 33 units. The second committed collection
+used registration and paid 11 units on one side. The beneficiary received
+both releases. Of the 82 and 36 fee units deposited throughout the fixture,
+8 and 3 remained in the pool after the verified releases. The owner
+recovered the 7,000-liquidity Position and all 100,000,000,000 shannons of
+mandate capacity after revocation. The fixture records 18 committed
+transactions, nine verifier rejections and one stale-input rejection.
+The six deployed CellScript ELFs passed independent production-mode
+verification against their exact frozen sources.
+
+The corpus identified a compiler restriction at the BIP340 call. Its
+hash preflight could use a named dependency index, while the verifier call
+required a numeric literal. Both now accept the same resolved `u64`
+constant and lower the verifier call to the same checked machine operand.
+The range, dependency data hash and signature admission checks retain
+their existing contracts. This required no parser syntax or package
+resolver change. The separate fee release follows the existing Position
+payout rule. The old compiler's literal-index build and the new compiler's
+named-index build produced identical 57,624-byte deployed ELFs.
+
+The node report SHA-256 is
+`f4e54b650ccce601865a9d1e4aee137b57053dba89edac0eb09303c203af57b5`.
+[Position transaction layout](../../../examples/finance/signed-position-intent/README.md)
 
 ## Foundation branch integration
 

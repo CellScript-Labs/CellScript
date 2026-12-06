@@ -838,3 +838,14 @@ It confirms that the native payment deducts exactly the approved amount from
 the vault, the delegate covers the recipient Cell's occupied capacity, and
 the owner recovers the original custody Cell capacity after the full burn.
 The report records both admission results and the final zero-backed vault.
+
+### Delegated concentrated Position fees
+
+Run the same command with `--lane signed-position-intent` and a fresh
+`--run-dir`. The lane issues both assets, opens and funds a range, and
+transfers one Position into a scoped mandate. It compares registered and
+detached authorization with identical raw transaction bytes and confirms
+collection after an independent donation moves the pool. It also exercises
+a one-sided fee collection, exact release to the beneficiary, nonce reuse,
+revocation, and owner recovery of the Position and mandate capacity.
+[Position mandate layout](../finance/signed-position-intent/README.md)

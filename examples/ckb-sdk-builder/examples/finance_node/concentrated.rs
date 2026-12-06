@@ -31,6 +31,8 @@ use std::{fs, path::Path};
 
 #[path = "concentrated_multiple_positions.rs"]
 mod multiple_positions;
+#[path = "concentrated_position_intent.rs"]
+mod position_intent;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
 #[path = "concentrated_swap_batch.rs"]
@@ -39,6 +41,7 @@ mod swap_batch;
 mod swap_transcript;
 #[path = "concentrated_two_owner.rs"]
 mod two_owner;
+pub(super) use position_intent::run as run_position_intent;
 
 const COLD_REPLAY: ReplayLimits = ReplayLimits { window_blocks: 4, max_windows: 128 };
 
