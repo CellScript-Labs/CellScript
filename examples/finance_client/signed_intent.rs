@@ -4,6 +4,7 @@ use cellscript::{fixed_cell_builder::encode_fixed_cell_data, CompileMetadata};
 use std::{error::Error, fs, path::Path};
 
 const SWAP_DOMAIN: &[u8; 16] = b"CSFIN-A-TO-B-V1!";
+const BATCH_DOMAIN: &[u8; 16] = b"CSFIN-BATCH-V1!!";
 const SCOPE_BYTES: usize = 304;
 const STATE_BYTES: usize = SCOPE_BYTES + 8 + 32;
 
@@ -56,6 +57,10 @@ pub struct AuthorizationDomain {
 impl AuthorizationDomain {
     pub fn message(self, state: &[u8], nonce: u64) -> Option<[u8; 152]> {
         self.message_for(SWAP_DOMAIN, state, nonce)
+    }
+
+    pub fn batch_message(self, state: &[u8], nonce: u64) -> Option<[u8; 152]> {
+        self.message_for(BATCH_DOMAIN, state, nonce)
     }
 
     pub(crate) fn message_for(self, domain: &[u8; 16], state: &[u8], nonce: u64) -> Option<[u8; 152]> {

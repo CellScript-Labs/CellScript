@@ -182,6 +182,14 @@ fn signed_intent_domain_has_a_canonical_digest_and_exact_state_width() {
     assert_eq!(&message[144..], &42u64.to_le_bytes());
     assert_eq!(hex::encode(domain.digest(&state, 42).unwrap()), "0d6d8956b0e2d77579e90f2a16ccbd22b1e22b7d4dc0a64614e1a31846c603f8");
     assert!(domain.digest(&state[..343], 42).is_none());
+    let batch = domain.batch_message(&state, 42).unwrap();
+    assert_eq!(&batch[..16], b"CSFIN-BATCH-V1!!");
+    assert_eq!(batch[16..], message[16..]);
+    assert_eq!(
+        hex::encode(cellscript_artifact_checker::ckb_blake2b256(&batch)),
+        "15cfcf42055ca6bec535b2460049253646a410a349f99b8a022711e9fc264601"
+    );
+    assert!(domain.batch_message(&state[..343], 42).is_none());
 }
 
 #[test]

@@ -8,9 +8,15 @@ private const EXECUTE_DETACHED: u64 = 1;
 private const REGISTER: u64 = 2;
 private const REVOKE: u64 = 3;
 private const REFUND: u64 = 4;
+private const BATCH_REGISTERED: u64 = 5;
+private const BATCH_DETACHED: u64 = 6;
+private const REGISTER_BATCH: u64 = 7;
 private const SCOPE_BYTES: u64 = 304;
 private const STATE_BYTES: u64 = 344;
 private const MAX_ASSET: u128 = 1000000000000;
+private const VERIFIER_DEP: u64 = 8;
+private const SINGLE_DOMAIN: [u8; 16] = b"CSFIN-A-TO-B-V1!";
+private const BATCH_DOMAIN: [u8; 16] = b"CSFIN-BATCH-V1!!";
 
 // The manifest's finance deployment dependency pins the network domain and
 // enforcing asset code. The deployment generator sets the paired genesis.
@@ -56,9 +62,9 @@ private struct SwapAuthorization has fixed, serializable {
     nonce: u64,
 }
 
-private fn authorization(instance: Hash, scope: Hash, nonce: u64) -> Hash {
+private fn authorization(instance: Hash, scope: Hash, nonce: u64, domain: [u8; 16]) -> Hash {
     return ckb::hash_data_packed(new SwapAuthorization {
-        domain: b"CSFIN-A-TO-B-V1!",
+        domain,
         network: network_domain(),
         genesis: genesis_hash(),
         instance,
@@ -83,7 +89,7 @@ private fn plain_output(index: u64, owner: Hash) -> bool {
 private fn fee_within(inputs: u64, outputs: u64, cap: u64) -> bool {
     let mut incoming: u128 = 0;
     let mut outgoing: u128 = 0;
-    for i in 0..7 {
+    for i in 0..13 {
         if i < inputs {
             incoming = incoming + ckb::cell_capacity(source::input(i)) as u128;
         }
@@ -127,45 +133,42 @@ private fn valid_asset_output(index: u64, lock: Hash, identity: Hash) -> bool {
     return (ckb::cell_data_size(output) == 16) && (ckb::output::<AssetData>(index).data.amount <= MAX_ASSET);
 }
 
-private fn settle_swap(lock: Hash, owner: Hash, delegate: Hash, recipient: Hash, pool: Hash, pool_lock: Hash,
-asset_a: Hash, asset_b: Hash, max_input: u128, min_output: u128, max_fee: u64, max_capacity: u64) -> bool {
-    if (owner == delegate) || (lock == recipient) || (asset_a == asset_b) || (max_input == 0) ||
-        (max_input > MAX_ASSET) || (min_output == 0) || (min_output > MAX_ASSET) {
+private fn settle_swap(lock: Hash, input_base: u64, output_base: u64) -> bool {
+    let state = ckb::input::<IntentState>(input_base + 3).data;
+    if (state.owner == state.delegate) || (lock == state.recipient) || (state.asset_a == state.asset_b) || (state.maximum_input == 0) ||
+        (state.maximum_input > MAX_ASSET) || (state.minimum_output == 0) || (state.minimum_output > MAX_ASSET) {
         return false;
     }
-    if !native_signer(5, delegate) || !plain_output(6, delegate) || !fee_within(6, 7, max_fee) {
-        return false;
-    }
-    let before = source::input(0);
-    let after = source::output(0);
-    ckb::require_cell_type_hash(before, pool);
-    ckb::require_cell_type_hash(after, pool);
+    let before = source::input(input_base);
+    let after = source::output(output_base);
+    ckb::require_cell_type_hash(before, state.pool);
+    ckb::require_cell_type_hash(after, state.pool);
     ckb::require_cell_type_script_hash_type(before, type_id_code(), 1);
-    ckb::require_cell_lock_hash(before, pool_lock);
-    ckb::require_cell_lock_hash(after, pool_lock);
+    ckb::require_cell_lock_hash(before, state.pool_controller);
+    ckb::require_cell_lock_hash(after, state.pool_controller);
     if (ckb::cell_data_size(before) != 264) || (ckb::cell_data_size(after) != 264) {
         return false;
     }
-    let old = ckb::input::<PoolState>(0).data;
-    let next = ckb::output::<PoolState>(0).data;
-    if (old.network != network_domain()) || (old.asset_a != asset_a) || (old.asset_b != asset_b) ||
+    let old = ckb::input::<PoolState>(input_base).data;
+    let next = ckb::output::<PoolState>(output_base).data;
+    if (old.network != network_domain()) || (old.asset_a != state.asset_a) || (old.asset_b != state.asset_b) ||
         (old.reserve_a >= next.reserve_a) || (old.reserve_b <= next.reserve_b) {
         return false;
     }
     let sold = next.reserve_a - old.reserve_a;
     let bought = old.reserve_b - next.reserve_b;
-    if (sold > max_input) || (bought < min_output) || !valid_asset_input(4, lock, asset_a) ||
-        !valid_asset_output(4, lock, asset_a) || !valid_asset_output(5, recipient, asset_b) {
+    if (sold > state.maximum_input) || (bought < state.minimum_output) || !valid_asset_input(input_base + 4, lock, state.asset_a) ||
+        !valid_asset_output(output_base + 4, lock, state.asset_a) || !valid_asset_output(output_base + 5, state.recipient, state.asset_b) {
         return false;
     }
-    let funded = ckb::input::<AssetData>(4).data.amount;
-    if (funded < sold) || (ckb::output::<AssetData>(4).data.amount != funded - sold) ||
-        (ckb::output::<AssetData>(5).data.amount != bought) {
+    let funded = ckb::input::<AssetData>(input_base + 4).data.amount;
+    if (funded < sold) || (ckb::output::<AssetData>(output_base + 4).data.amount != funded - sold) ||
+        (ckb::output::<AssetData>(output_base + 5).data.amount != bought) {
         return false;
     }
-    let custody_in = ckb::cell_capacity(source::input(3)) as u128 + ckb::cell_capacity(source::input(4)) as u128;
-    let custody_out = ckb::cell_capacity(source::output(3)) as u128 + ckb::cell_capacity(source::output(4)) as u128;
-    return custody_out + max_capacity as u128 >= custody_in;
+    let custody_in = ckb::cell_capacity(source::input(input_base + 3)) as u128 + ckb::cell_capacity(source::input(input_base + 4)) as u128;
+    let custody_out = ckb::cell_capacity(source::output(output_base + 3)) as u128 + ckb::cell_capacity(source::output(output_base + 4)) as u128;
+    return custody_out + state.maximum_capacity_debit as u128 >= custody_in;
 }
 
 private fn owner_refund(lock: Hash, owner: Hash, asset: Hash, max_fee: u64) -> bool {
@@ -183,24 +186,47 @@ public lock verify(witness operation: u64, witness signature: [u8; 64]) {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let group = ckb::cell_count(source::group_input(0));
-    if operation <= EXECUTE_DETACHED {
+    let batch = (operation == BATCH_REGISTERED) || (operation == BATCH_DETACHED);
+    if (operation <= EXECUTE_DETACHED) || batch {
         require ckb::header_dep(0).hash == genesis_hash();
-        require (inputs == 6) && (outputs == 7) && (group == 2);
-        require valid_state_input(3, lock, instance);
-        let state = ckb::input::<IntentState>(3).data;
-        let scope = ckb::cell_data_blake2b_span(source::input(3), 0, SCOPE_BYTES);
-        require valid_state_output(3, lock, instance, scope);
-        let next = ckb::output::<IntentState>(3).data;
+        require group == 2;
+        let mut input_base: u64 = 0;
+        let mut output_base: u64 = 0;
+        let mut domain = SINGLE_DOMAIN;
+        if batch {
+            require (inputs == 11) && (outputs == 13);
+            let first = ckb::cell_lock_hash(source::input(3)) == lock;
+            let other = if first { source::input(8) } else { source::input(3) };
+            require ckb::cell_lock_hash(other) != lock;
+            ckb::require_cell_lock_script_hash_type(other, ckb::cell_lock_code_hash(lock_view), 4);
+            require ckb::cell_has_type(other);
+            ckb::require_cell_type_script_hash_type(other, type_id_code(), 1);
+            require ckb::cell_type_hash(source::input(0)) != ckb::cell_type_hash(source::input(5));
+            if !first {
+                input_base = 5;
+                output_base = 6;
+            }
+            domain = BATCH_DOMAIN;
+        } else {
+            require (inputs == 6) && (outputs == 7);
+        }
+        let state_index = input_base + 3;
+        let next_index = output_base + 3;
+        require valid_state_input(state_index, lock, instance);
+        let state = ckb::input::<IntentState>(state_index).data;
+        let scope = ckb::cell_data_blake2b_span(source::input(state_index), 0, SCOPE_BYTES);
+        require valid_state_output(next_index, lock, instance, scope);
+        let next = ckb::output::<IntentState>(next_index).data;
         require (state.nonce < 18446744073709551615) && (next.nonce == state.nonce + 1);
         require next.registered == Hash::zero();
-        require settle_swap(lock, state.owner, state.delegate, state.recipient, state.pool, state.pool_controller,
-            state.asset_a, state.asset_b, state.maximum_input, state.minimum_output, state.maximum_fee, state.maximum_capacity_debit);
-        let message = authorization(instance, scope, state.nonce);
-        if operation == EXECUTE_REGISTERED {
+        require native_signer(inputs - 1, state.delegate) && plain_output(outputs - 1, state.delegate) && fee_within(inputs, outputs, state.maximum_fee);
+        require settle_swap(lock, input_base, output_base);
+        let message = authorization(instance, scope, state.nonce, domain);
+        if (operation == EXECUTE_REGISTERED) || (operation == BATCH_REGISTERED) {
             require state.registered == message;
         } else {
-            ckb::require_cell_data_hash(source::cell_dep(8), bip340_code());
-            verifier::btc::bip340::require_signature_from_cell_dep(8, message, state.owner_key.0, signature);
+            ckb::require_cell_data_hash(source::cell_dep(VERIFIER_DEP), bip340_code());
+            verifier::btc::bip340::require_signature_from_cell_dep(VERIFIER_DEP, message, state.owner_key.0, signature);
         }
         return true;
     }
@@ -210,17 +236,18 @@ public lock verify(witness operation: u64, witness signature: [u8; 64]) {
         require (inputs == 3) && (outputs == 2) && (group == 2);
         return owner_refund(lock, state.owner, state.asset_a, state.maximum_fee);
     }
-    require (operation == REGISTER) || (operation == REVOKE);
+    require (operation == REGISTER) || (operation == REVOKE) || (operation == REGISTER_BATCH);
     require (inputs == 2) && (outputs == 2) && (group == 1);
     require native_signer(1, state.owner) && plain_output(1, state.owner) && fee_within(2, 2, state.maximum_fee);
     let scope = ckb::cell_data_blake2b_span(source::input(0), 0, SCOPE_BYTES);
     require valid_state_output(0, lock, instance, scope);
     require ckb::cell_capacity(source::input(0)) == ckb::cell_capacity(source::output(0));
     let next = ckb::output::<IntentState>(0).data;
-    if operation == REGISTER {
+    if (operation == REGISTER) || (operation == REGISTER_BATCH) {
         require ckb::header_dep(0).hash == genesis_hash();
         require (state.registered == Hash::zero()) && (next.nonce == state.nonce);
-        require next.registered == authorization(instance, scope, state.nonce);
+        let domain = if operation == REGISTER_BATCH { BATCH_DOMAIN } else { SINGLE_DOMAIN };
+        require next.registered == authorization(instance, scope, state.nonce, domain);
     } else {
         require (state.nonce < 18446744073709551615) && (next.nonce == state.nonce + 1);
         require next.registered == Hash::zero();

@@ -33,11 +33,46 @@ transaction fee.
 | Register | 2 | Write the authorization hash at the current nonce |
 | Revoke | 3 | Advance the nonce and clear the registration |
 | Refund | 4 | Close the Type ID and return all assets and capacity to the native owner |
+| Execute registered in a batch | 5 | Consume this mandate's registered batch commitment and advance its nonce |
+| Execute detached in a batch | 6 | Verify this mandate's batch signature and advance its nonce |
+| Register a batch permit | 7 | Write the batch authorization hash at the current nonce |
 
 Every entry has a `u64` operation tag and a 64-byte signature field.
 The fixture passes zeros to the generated witness encoder for operations
-that use native signing or a prior registration. Both execute modes use
-the same state and transaction layout.
+that use native signing or a prior registration.
+
+## Two-mandate batch
+
+Two independently funded mandates can execute A-for-B swaps against distinct
+pool Type IDs in one CKB transaction. Each owner authorizes their own
+mandate and can pair it with another valid mandate under the same delegate.
+The asset Types can be shared across both pools. Both mandate Locks run
+and check their own pool, assets, debit, credit, recipient, custody capacity
+and nonce. Each enforces its fee ceiling against the entire transaction fee.
+The delegate signs one funding input and receives the single native change
+Cell.
+
+| Role | First input | Second input | First output | Second output |
+| --- | ---: | ---: | ---: | ---: |
+| Pool state | 0 | 5 | 0 | 6 |
+| Reserves A and B | 1, 2 | 6, 7 | 1, 2 | 7, 8 |
+| Mandate state | 3 | 8 | 3 | 9 |
+| Asset A in custody | 4 | 9 | 4 | 10 |
+| Recipient receives B | | | 5 | 11 |
+| Delegate fee and change | 10 | | 12 | |
+
+The pool witnesses use input/output base coordinates `(0, 0)` and
+`(5, 6)`. The owner authorization witnesses occupy indices 3 and 8.
+The registered and detached modes can be mixed. Both mandate executions
+must pass and both nonces advance atomically. Revoking one mandate spends
+its state independently. A rebuilt batch may keep the other mandate's
+permit and must obtain a fresh authorization for the revoked participant.
+
+Batch permits use the `CSFIN-BATCH-V1!!` signing tag and the same packed
+message fields below. Each permit scopes the signer's own leg and allows
+its delegate to select the other authorized leg. The replay window is one
+consumption of the live mandate nonce.
+[Private-node batch fixture](../../ckb-sdk-builder/README.md#two-mandate-swap-batches)
 
 ## Exact authorization bytes
 

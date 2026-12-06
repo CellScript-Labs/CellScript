@@ -1,10 +1,12 @@
 //! Matched registered and detached swap authorizations on the pinned node.
 
+#[path = "signed_batch.rs"]
+mod batch;
 #[path = "../../../finance_client/signed_intent.rs"]
 mod client;
 
 use super::{
-    backend::{cell, prefixed, Backend, Program, FEE},
+    backend::{cell, prefixed, Backend, Cell, Program, FEE},
     bundle,
     protocol::{self, Pool, Programs, SwapAmount, Wallet},
     quote,
@@ -26,6 +28,7 @@ const DETACHED: u64 = 1;
 const REGISTER: u64 = 2;
 const REVOKE: u64 = 3;
 const REFUND: u64 = 4;
+const REGISTER_BATCH: u64 = 7;
 const FUNDED: u128 = 6_000;
 const TRADE: u128 = 2_000;
 
@@ -35,6 +38,12 @@ struct Mandate {
     state: packed::OutPoint,
     custody: packed::OutPoint,
     nonce: u64,
+}
+
+struct SwapFragment {
+    inputs: Vec<packed::OutPoint>,
+    outputs: Vec<Cell>,
+    quote: quote::SwapQuote,
 }
 
 impl Mandate {
@@ -96,14 +105,25 @@ impl Mandate {
         Ok(Self { scope, domain, state: outputs[0].clone(), custody: outputs[1].clone(), nonce: 0 })
     }
 
+    fn message(&self, intent: &Program, batch: bool) -> Result<[u8; 152]> {
+        let state = self.scope.state(&intent.metadata, self.nonce, [0; 32]).map_err(anyhow::Error::msg)?;
+        let message = if batch { self.domain.batch_message(&state, self.nonce) } else { self.domain.message(&state, self.nonce) };
+        message.context("mandate has an invalid fixed state layout")
+    }
+
     fn digest(&self, intent: &Program) -> Result<[u8; 32]> {
         let state = self.scope.state(&intent.metadata, self.nonce, [0; 32]).map_err(anyhow::Error::msg)?;
         self.domain.digest(&state, self.nonce).context("mandate has an invalid fixed state layout")
     }
 
     fn admin(&self, node: &mut Backend, intent: &Program, owner: &mut Wallet, register: bool) -> Result<TransactionView> {
+        self.admin_with_mode(node, intent, owner, if register { REGISTER } else { REVOKE })
+    }
+
+    fn admin_with_mode(&self, node: &Backend, intent: &Program, owner: &mut Wallet, mode: u64) -> Result<TransactionView> {
+        let register = mode != REVOKE;
         let nonce = self.nonce + u64::from(!register);
-        let commitment = if register { self.digest(intent)? } else { [0; 32] };
+        let commitment = if register { ckb_hash::blake2b_256(self.message(intent, mode == REGISTER_BATCH)?) } else { [0; 32] };
         let state = self.scope.state(&intent.metadata, nonce, commitment).map_err(anyhow::Error::msg)?;
         let current = &node.live[&self.state].0;
         let headers = if register { vec![self.domain.genesis.pack()] } else { vec![] };
@@ -111,7 +131,7 @@ impl Mandate {
             &[self.state.clone(), owner.funding()?],
             vec![(current.clone(), Bytes::from(state)), cell(node.owner(owner.key), None, vec![])],
             1,
-            vec![witness(intent, if register { REGISTER } else { REVOKE }, [0; 64])?],
+            vec![witness(intent, mode, [0; 64])?],
             &headers,
         )
     }
@@ -126,15 +146,37 @@ impl Mandate {
         keys: [u8; 2],
     ) -> Result<(TransactionView, quote::SwapQuote)> {
         let [owner, delegate] = keys;
-        let quoted = node.measure_quote("signed-intent-exact-a-for-b", || {
-            quote::swap_exact_in(pool.state, quote::Direction::AForB, TRADE, self.scope.minimum_output)
-        })?;
+        let SwapFragment { mut inputs, mut outputs, quote } = self.swap_fragment(node, programs, intent, pool, owner, TRADE)?;
+        ensure!(quote.amount_out >= self.scope.minimum_output, "swap cannot meet the signed minimum");
+        inputs.push(funding.clone());
+        outputs.push(cell(node.owner(delegate), None, vec![]));
+        let pool_witness = protocol::composed_swap_witness(
+            programs,
+            [0, 0],
+            quote::Direction::AForB,
+            SwapAmount::ExactInput { gross: TRADE, minimum_output: 1 },
+        )?;
+        let transaction = node.build_with_header_deps(&inputs, outputs, 6, vec![pool_witness], &[self.domain.genesis.pack()])?;
+        Ok((transaction, quote))
+    }
+
+    fn swap_fragment(
+        &self,
+        node: &Backend,
+        programs: &Programs,
+        intent: &Program,
+        pool: &Pool,
+        owner: u8,
+        amount: u128,
+    ) -> Result<SwapFragment> {
+        let quoted = node
+            .measure_quote("signed-intent-exact-a-for-b", || quote::swap_exact_in(pool.state, quote::Direction::AForB, amount, 1))?;
         let mut inputs = pool.points.clone();
-        inputs.extend([self.state.clone(), self.custody.clone(), funding.clone()]);
+        inputs.extend([self.state.clone(), self.custody.clone()]);
         let reserve_a = protocol::reserve(programs, pool, 0, quoted.next.reserve_a)?;
         let reserve_b = protocol::reserve(programs, pool, 1, quoted.next.reserve_b)?;
         let state = self.scope.state(&intent.metadata, self.nonce + 1, [0; 32]).map_err(anyhow::Error::msg)?;
-        let custody = protocol::value(node, &self.custody)?.checked_sub(TRADE).context("mandate custody cannot fund swap")?;
+        let custody = protocol::value(node, &self.custody)?.checked_sub(amount).context("mandate custody cannot fund swap")?;
         let mut custody_output = protocol::token(programs, node, &pool.assets[0], owner, custody)?;
         custody_output.0 = node.live[&self.custody].0.clone();
         let mut outputs = vec![
@@ -148,19 +190,11 @@ impl Mandate {
             (node.live[&self.state].0.clone(), Bytes::from(state)),
             custody_output,
             protocol::token(programs, node, &pool.assets[1], owner, quoted.amount_out)?,
-            cell(node.owner(delegate), None, vec![]),
         ];
         for (output, point) in outputs.iter_mut().take(5).zip(&inputs) {
             output.0 = output.0.clone().as_builder().capacity(node.live[point].0.capacity()).build();
         }
-        let pool_witness = protocol::composed_swap_witness(
-            programs,
-            [0, 0],
-            quote::Direction::AForB,
-            SwapAmount::ExactInput { gross: TRADE, minimum_output: 1 },
-        )?;
-        let transaction = node.build_with_header_deps(&inputs, outputs, 6, vec![pool_witness], &[self.domain.genesis.pack()])?;
-        Ok((transaction, quoted))
+        Ok(SwapFragment { inputs, outputs, quote: quoted })
     }
 
     fn settle(&mut self, node: &Backend, pool: &mut Pool, outputs: &[packed::OutPoint], quote: quote::SwapQuote) -> Result<()> {
@@ -224,6 +258,7 @@ pub(super) fn run(
     cellc: &Path,
     verifier_path: &Path,
     elf_hashes: &mut BTreeMap<String, String>,
+    batch: bool,
 ) -> Result<()> {
     let (verifier, verifier_hash) = pinned_verifier(verifier_path)?;
     let package = node.run_dir.join("packages/finance/signed-intent");
@@ -234,13 +269,20 @@ pub(super) fn run(
     let mut deployment = admitted.iter().map(|program| (program.name.as_str(), program.code())).collect::<Vec<_>>();
     deployment.insert(5, (VERIFIER_NAME, &verifier));
     let keys = [node.key_labels[0], node.key_labels[1]];
-    let [mut owner, mut delegate] =
-        protocol::deploy_code_and_fund(node, &deployment, [(keys[0], 24), (keys[1], 12)], "deploy-intent-pool-and-pinned-bip340")?;
+    let [mut owner, mut delegate, second_owner] = protocol::deploy_code_and_fund(
+        node,
+        &deployment,
+        [(keys[0], 24), (keys[1], 12), (node.key_labels[2], if batch { 12 } else { 0 })],
+        "deploy-intent-pool-and-pinned-bip340",
+    )?;
     let verifier_point = node.code_points[VERIFIER_NAME].clone();
     ensure!(node.deps[VERIFIER_INDEX].out_point() == verifier_point, "the pinned verifier has the wrong CellDep index");
     ensure!(ckb_hash::blake2b_256(&node.refresh(&verifier_point)?.1) == verifier_hash, "live BIP340 code differs from the deployment");
     elf_hashes.extend(deployment.iter().map(|(name, code)| ((*name).to_owned(), prefixed(&ckb_hash::blake2b_256(code)))));
 
+    if batch {
+        return batch::run(node, programs, &intent, &admitted, [owner, second_owner], delegate);
+    }
     let assets = protocol::issue_assets(programs, node, &mut owner, &mut delegate)?;
     let (mut pool, create) = protocol::initialise(programs, node, &mut owner, assets, 30, 1, 100_000, 500_000)?;
     let outputs = node.commit(&node.sign(&create)?, "bootstrap-live-pool-for-the-matched-intent-paths")?;

@@ -46,7 +46,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
-| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. Batch authorization remains open. |
+| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
 ### Concentrated tick proofs and route inputs
@@ -2640,6 +2640,53 @@ named-index build produced identical 57,624-byte deployed ELFs.
 The node report SHA-256 is
 `f4e54b650ccce601865a9d1e4aee137b57053dba89edac0eb09303c203af57b5`.
 [Position transaction layout](../../../examples/finance/signed-position-intent/README.md)
+
+### Atomic two-mandate swap batch
+
+One delegate can settle two independently authorized A-for-B swaps against
+distinct pool Type IDs. Both pool transitions use the existing composed
+swap verifier. The mandate Lock uses the same checks for each leg's pool,
+assets, bounds, signature authority and capacity as in a single trade.
+Each mandate independently checks the common delegate and full fee.
+The signed batch domain grants pairing permission at one live nonce.
+Spending either mandate on revocation invalidates its local authorization
+and prevents the entire batch from executing.
+
+The pinned CKB 0.207.0 node accepted three variants of the same raw
+transaction, all at 6,084 transaction bytes and 741 witness bytes. Each
+detached proof added 3,642,141 cycles on this specimen.
+
+| Owner proof pair | Cycles |
+| --- | ---: |
+| Registered and registered | 6,805,162 |
+| Registered and detached | 10,447,303 |
+| Detached and detached | 14,089,444 |
+
+The initial quote paid 9,649 and 8,748 units. A competing trade spent the
+second pool's predecessor. The rebuilt mixed batch paid 9,649 and 8,626
+units with the unchanged permit witnesses and a fresh delegate signature.
+The owners' nonces moved from `[1, 0]` to `[2, 1]`. The second holder
+revoked their live permit and the verifier rejected the whole batch.
+Replacing only that permit produced a successful batch and the nonces
+became `[3, 3]`. The two mandate closures recovered 2,000 and 2,400
+units of the funded asset. Both underlying asset supplies remained
+1,000,000 units.
+
+The batch run committed 20 transactions and recorded ten verifier
+rejections and one stale-input rejection. Its six deployed CellScript
+ELFs passed standalone production verification against exact frozen
+sources. The single-swap regression committed 13 node transactions and
+replayed 44 archived CKB-VM cases independently. The SDK records the
+authorization preimages and exact transaction digests. The batch uses
+the existing generated witness encoder and independent ProtocolBundle
+admission for each Script group. It requires no compiler, grammar, or
+package resolver change.
+
+The batch node report SHA-256 is
+`683af29b6ed8eced4dc71287cb9893f64e9185161bb98744dc4ef0cd41e58da3`.
+The single-swap node regression report SHA-256 is
+`179ced2bec830998ac3725e8456c87fe1da5ffbe913e248baececf2d51ba789d`.
+[Batch scope and coordinates](../../../examples/finance/signed-intent/README.md#two-mandate-batch)
 
 ## Foundation branch integration
 

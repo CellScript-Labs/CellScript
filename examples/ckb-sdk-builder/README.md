@@ -806,6 +806,18 @@ and the actual BIP340 CellDep. It also records the executing Lock and exit code
 when a transaction omits the genesis dependency or selects another canonical
 header from the same private chain.
 
+### Two-mandate swap batches
+
+Use the [signed swap command](#signed-swap-intents) with
+`--lane signed-batch-intent` and a fresh `--run-dir`. The fixture opens two
+pools for two owners using the same asset pair. One native delegate signs the
+atomic transaction. The node compares two registered permits, two detached
+permits and a mixed pair against identical raw bytes. A competing swap moves
+one pool, and a subsequent revocation moves one mandate. The fixture checks
+the rebuilt, replayed, revoked and recovered transactions and records the
+canonical owner messages and nonce lineage.
+[Batch transaction layout](../finance/signed-intent/README.md#two-mandate-batch)
+
 ### Delegated typed-asset claim redemption
 
 The `signed-claim-intent` lane compares registered and detached authorization
