@@ -43,7 +43,7 @@ impl RuntimeHelper {
             H::CkbSpawnWaitCellDepHex4 => {
                 RuntimeEffectTemplate { reads: &[], processes: &[P::Spawn, P::Wait], result: SourceResult::Value }
             }
-            H::CkbSpawnReadCellDepU64 => RuntimeEffectTemplate {
+            H::CkbSpawnReadCellDepU64 | H::CkbSpawnReadCellDepBytes => RuntimeEffectTemplate {
                 reads: &[RuntimeRead::Field { source: R::Fixed(S::CellDep), access: A::CellData }],
                 processes: &[P::PipeCreate, P::Spawn, P::PipeRead, P::Close, P::Wait],
                 result: SourceResult::Value,
@@ -286,7 +286,9 @@ impl RuntimeHelper {
             H::CkbWait => RuntimeEffectTemplate { reads: &[], processes: &[P::Wait], result: SourceResult::Value },
             H::CkbProcessId => RuntimeEffectTemplate { reads: &[], processes: &[P::ProcessId], result: SourceResult::Value },
             H::CkbPipe => RuntimeEffectTemplate { reads: &[], processes: &[P::PipeCreate], result: SourceResult::Value },
-            H::CkbPipeWrite => RuntimeEffectTemplate { reads: &[], processes: &[P::PipeWrite], result: SourceResult::Value },
+            H::CkbPipeWrite | H::CkbPipeWriteBytes => {
+                RuntimeEffectTemplate { reads: &[], processes: &[P::PipeWrite], result: SourceResult::Value }
+            }
             H::CkbPipeRead => RuntimeEffectTemplate { reads: &[], processes: &[P::PipeRead], result: SourceResult::Value },
             H::CkbInheritedFd => {
                 RuntimeEffectTemplate { reads: &[], processes: &[P::InheritedDescriptors], result: SourceResult::Value }

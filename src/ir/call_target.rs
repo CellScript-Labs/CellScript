@@ -35,7 +35,9 @@ impl IrCallTarget {
 
     pub fn runtime_dependencies(&self) -> &'static [RuntimeHelper] {
         match self {
-            Self::Runtime(RuntimeHelper::CkbSpawnReadCellDepU64) => &[RuntimeHelper::CkbSpawnWithFd1],
+            Self::Runtime(RuntimeHelper::CkbSpawnReadCellDepU64 | RuntimeHelper::CkbSpawnReadCellDepBytes) => {
+                &[RuntimeHelper::CkbSpawnWithFd1]
+            }
             Self::Runtime(RuntimeHelper::CkbCellDataEqual) => &[RuntimeHelper::CkbCellDataSize, RuntimeHelper::CellscriptMemcmpFixed],
             Self::Runtime(RuntimeHelper::Bip340RequireSignature | RuntimeHelper::Bip340RequireSignatureFromCellDep) => &[
                 RuntimeHelper::CkbPipe,

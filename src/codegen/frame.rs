@@ -1637,6 +1637,13 @@ impl CodeGenerator {
             }
             IrInstruction::Call { dest, func, .. } => {
                 if let Some(dest) = dest {
+                    if func.runtime_helper()
+                        == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbSpawnReadCellDepBytes)
+                        && let IrType::Array(element, width) = &dest.ty
+                        && **element == IrType::U8
+                    {
+                        offsets.insert(dest.id, *width);
+                    }
                     if func.runtime_helper().is_some_and(is_ckb_fixed_hash_helper) && dest.ty == IrType::Hash {
                         offsets.insert(dest.id, 32);
                     }

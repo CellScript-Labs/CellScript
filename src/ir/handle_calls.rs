@@ -1,5 +1,5 @@
 use super::{BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrTrustedExternalCall, IrType, IrVar, LoweredExpr};
-use crate::ast::Expr;
+use crate::ast::{CallExpr, Expr};
 use crate::error::Span;
 use std::collections::HashMap;
 
@@ -8,15 +8,14 @@ impl IrGenerator<'_> {
         &mut self,
         operation: &str,
         runtime_helper: &str,
-        args: &[Expr],
+        call: &CallExpr,
         current: BlockId,
         blocks: &mut Vec<IrBlock>,
         vars: &mut HashMap<String, IrVar>,
-        span: Span,
     ) -> Option<LoweredExpr> {
         let mut active = current;
-        let mut lowered = Vec::with_capacity(args.len());
-        for arg in args {
+        let mut lowered = Vec::with_capacity(call.args.len());
+        for arg in &call.args {
             let value = self.lower_expr(arg, active, blocks, vars);
             active = value.current?;
             lowered.push(value.operand);
@@ -24,22 +23,45 @@ impl IrGenerator<'_> {
         let code_hash = match lowered.get(1) {
             Some(IrOperand::Const(IrConst::Hash(hash))) => *hash,
             _ => {
-                self.record_error("trusted external verifier code_hash must be a compile-time Hash literal", span);
+                self.record_error("trusted external verifier code_hash must be a compile-time Hash literal", call.span);
                 [0; 32]
             }
         };
+        use cellscript_artifact_checker::runtime_contract::CHILD_BYTES_ADAPTER_PREFIX;
+        let width = if runtime_helper == "__ckb_spawn_read_cell_dep_bytes" {
+            match crate::source_bounds::child_result_width(
+                "ckb::trusted_spawn_read_cell_dep_bytes",
+                call,
+                &self.module.name,
+                self.nested_resolver,
+                &self.constants,
+                |path| vars.contains_key(path),
+            ) {
+                Ok(width) => Some(width),
+                Err(error) => {
+                    self.errors.borrow_mut().push(error);
+                    return None;
+                }
+            }
+        } else {
+            None
+        };
         let helper = crate::ir::IrCallTarget::runtime_symbol(runtime_helper);
         let (adapter, result) = match runtime_helper {
-            "__ckb_exec_cell_dep_u8_args" => ("u8-args-v1", None),
-            "__ckb_exec_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_hex4" => ("hex4-v1", None),
-            "__ckb_spawn_read_cell_dep_u64" => ("u64-output-v1", Some(self.new_var("trusted_external_result", IrType::U64))),
+            "__ckb_exec_cell_dep_u8_args" => ("u8-args-v1".into(), None),
+            "__ckb_exec_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_hex4" => ("hex4-v1".into(), None),
+            "__ckb_spawn_read_cell_dep_u64" => ("u64-output-v1".into(), Some(self.new_var("trusted_external_result", IrType::U64))),
+            "__ckb_spawn_read_cell_dep_bytes" => {
+                let width = width.expect("checked child result extent");
+                lowered[2] = IrOperand::Const(IrConst::U64(width));
+                (
+                    format!("{CHILD_BYTES_ADAPTER_PREFIX}{width}"),
+                    Some(self.new_var("trusted_external_result", IrType::Array(Box::new(IrType::U8), width as usize))),
+                )
+            }
             _ => unreachable!("trusted external calls use a closed runtime-helper set"),
         };
-        self.trusted_external_calls.push(IrTrustedExternalCall {
-            operation: operation.to_string(),
-            adapter: adapter.to_string(),
-            code_hash,
-        });
+        self.trusted_external_calls.push(IrTrustedExternalCall { operation: operation.to_string(), adapter, code_hash });
         if let Some(result) = result {
             self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
                 dest: Some(result.clone()),

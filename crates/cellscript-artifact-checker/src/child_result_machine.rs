@@ -1,15 +1,23 @@
-//! Independent decoder for the exact CellDep, single-word result transport.
+//! Independent decoder for exact CellDep child results and fixed-byte writes.
 
 use crate::cell_selection::machine::cursor::Cursor;
-use crate::{hex_encode, CheckerError, CheckerRejectionCode, MachineRange, ParsedElf, TypedSemanticConstant, VerifiedLoweringRecord};
+use crate::runtime_contract::MAX_CHILD_RESULT_BYTES;
+use crate::{
+    hex_encode, CheckerError, CheckerRejectionCode, MachineRange, ParsedElf, TypedSemanticConstant, TypedSemanticOperation,
+    VerifiedLoweringRecord,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) const OWNER: &str = "runtime:__ckb_spawn_read_cell_dep_u64";
 const SYMBOL: &str = "__ckb_spawn_read_cell_dep_u64";
+pub(crate) const BYTES_OWNER: &str = "runtime:__ckb_spawn_read_cell_dep_bytes";
+pub(crate) const BYTES_SYMBOL: &str = "__ckb_spawn_read_cell_dep_bytes";
+pub(crate) const WRITE_OWNER: &str = "runtime:__ckb_pipe_write_bytes";
+const WRITE_SYMBOL: &str = "__ckb_pipe_write_bytes";
 pub(crate) const CHILD_WORD_HELPERS: &[&str] = &["runtime:__ckb_inherited_fd", "runtime:__ckb_pipe_write", "runtime:__ckb_close"];
 
 fn invalid(message: impl Into<String>) -> CheckerError {
-    CheckerError::new(CheckerRejectionCode::V2420TypedMachineBindingInvalid, format!("child u64 result: {}", message.into()))
+    CheckerError::new(CheckerRejectionCode::V2420TypedMachineBindingInvalid, format!("child result transport: {}", message.into()))
 }
 
 fn syscall(c: &mut Cursor<'_>, number: u64) -> Result<(), CheckerError> {
@@ -112,7 +120,7 @@ fn abort_transport(c: &mut Cursor<'_>, abort: Option<u64>) -> Result<(), Checker
     c.finish()
 }
 
-fn body(c: &mut Cursor<'_>, spawn: u64, abort: u64) -> Result<(), CheckerError> {
+fn body(c: &mut Cursor<'_>, spawn: u64, abort: u64, bytes: bool) -> Result<(), CheckerError> {
     let failure = c.label();
     let compare = c.label();
     let eof = c.label();
@@ -120,6 +128,13 @@ fn body(c: &mut Cursor<'_>, spawn: u64, abort: u64) -> Result<(), CheckerError> 
     c.stack_store(1, 104)?;
     c.stack_store(10, 0)?;
     c.stack_store(11, 8)?;
+    if bytes {
+        c.branch(0, 13, 0, failure)?;
+        c.constant(5, MAX_CHILD_RESULT_BYTES)?;
+        c.branch(6, 5, 13, failure)?;
+        c.stack_store(12, 48)?;
+        c.stack_store(13, 96)?;
+    }
 
     // Authenticate the same CellDep index later passed to SPAWN. Exact size
     // and all 32 bytes of DATA_HASH are checked before creating the pipe.
@@ -156,16 +171,38 @@ fn body(c: &mut Cursor<'_>, spawn: u64, abort: u64) -> Result<(), CheckerError> 
     c.branch(1, 10, 0, failure)?;
     c.stack_store(11, 32)?;
 
-    c.constant(5, 8)?;
-    c.stack_store(5, 40)?;
-    c.stack_load(10, 16)?;
-    c.addi(11, 2, 48)?;
-    c.addi(12, 2, 40)?;
-    syscall(c, 2606)?;
-    c.branch(1, 10, 0, failure)?;
-    c.stack_load(5, 40)?;
-    c.constant(6, 8)?;
-    c.branch(1, 5, 6, failure)?;
+    if bytes {
+        let fill = c.label();
+        c.bind(fill)?;
+        c.stack_load(5, 96)?;
+        c.stack_store(5, 40)?;
+        c.stack_load(10, 16)?;
+        c.stack_load(11, 48)?;
+        c.addi(12, 2, 40)?;
+        syscall(c, 2606)?;
+        c.branch(1, 10, 0, failure)?;
+        c.stack_load(5, 40)?;
+        c.stack_load(6, 96)?;
+        c.branch(0, 5, 0, failure)?;
+        c.branch(6, 6, 5, failure)?;
+        c.stack_load(7, 48)?;
+        c.add(7, 7, 5)?;
+        c.stack_store(7, 48)?;
+        c.sub(6, 6, 5)?;
+        c.stack_store(6, 96)?;
+        c.branch(1, 6, 0, fill)?;
+    } else {
+        c.constant(5, 8)?;
+        c.stack_store(5, 40)?;
+        c.stack_load(10, 16)?;
+        c.addi(11, 2, 48)?;
+        c.addi(12, 2, 40)?;
+        syscall(c, 2606)?;
+        c.branch(1, 10, 0, failure)?;
+        c.stack_load(5, 40)?;
+        c.constant(6, 8)?;
+        c.branch(1, 5, 6, failure)?;
+    }
 
     c.constant(5, 1)?;
     c.stack_store(5, 40)?;
@@ -190,7 +227,11 @@ fn body(c: &mut Cursor<'_>, spawn: u64, abort: u64) -> Result<(), CheckerError> 
     c.branch(1, 10, 0, failure)?;
     c.load(5, 2, 56, true)?;
     c.branch(1, 5, 0, failure)?;
-    c.stack_load(10, 48)?;
+    if bytes {
+        c.constant(10, 0)?;
+    } else {
+        c.stack_load(10, 48)?;
+    }
     c.stack_load(1, 104)?;
     c.stack_adjust(112)?;
     c.exact(0x8067)?;
@@ -201,6 +242,29 @@ fn body(c: &mut Cursor<'_>, spawn: u64, abort: u64) -> Result<(), CheckerError> 
     c.finish()
 }
 
+fn write_body(c: &mut Cursor<'_>) -> Result<(), CheckerError> {
+    let failure = c.label();
+    let done = c.label();
+    c.stack_adjust(-16)?;
+    c.branch(0, 12, 0, failure)?;
+    c.constant(5, MAX_CHILD_RESULT_BYTES)?;
+    c.branch(6, 5, 12, failure)?;
+    c.stack_store(12, 0)?;
+    c.stack_store(12, 8)?;
+    c.addi(12, 2, 8)?;
+    syscall(c, 2605)?;
+    c.branch(1, 10, 0, failure)?;
+    c.stack_load(5, 0)?;
+    c.stack_load(6, 8)?;
+    c.branch(0, 5, 6, done)?;
+    c.bind(failure)?;
+    c.constant(10, 1)?;
+    c.bind(done)?;
+    c.stack_adjust(16)?;
+    c.exact(0x8067)?;
+    c.finish()
+}
+
 fn hash_at_call<'a>(
     address: u64,
     words: &BTreeMap<u64, u32>,
@@ -208,15 +272,7 @@ fn hash_at_call<'a>(
     elf: &ParsedElf,
     artifact: &'a [u8],
 ) -> Option<&'a [u8]> {
-    let call = *words.get(&address)?;
-    let start = if call & 0xfff == 0xef {
-        address
-    } else if call & 0xfffff == 0x080e7 && words.get(&address.checked_sub(4)?)? & 0xfff == 0x097 {
-        address.checked_sub(4)?
-    } else {
-        return None;
-    };
-    let hi_pc = start.checked_sub(8)?;
+    let hi_pc = call_start(address, words)?.checked_sub(8)?;
     let hi = *words.get(&hi_pc)?;
     let lo = *words.get(&(hi_pc + 4))?;
     if hi & 0xfff != 0x597 || lo & 0xfffff != 0x58593 || incoming.range((hi_pc + 4)..=address).next().is_some() {
@@ -232,26 +288,165 @@ fn hash_at_call<'a>(
     elf.bytes_for_range(artifact, range).ok()
 }
 
+fn call_start(address: u64, words: &BTreeMap<u64, u32>) -> Option<u64> {
+    let call = *words.get(&address)?;
+    if call & 0xfff == 0xef {
+        Some(address)
+    } else if call & 0xfffff == 0x080e7 && words.get(&address.checked_sub(4)?)? & 0xfff == 0x097 {
+        address.checked_sub(4)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn byte_result_width(operation: &TypedSemanticOperation) -> Option<u64> {
+    let [index, hash, width] = operation.operands.as_slice() else { return None };
+    let TypedSemanticConstant::U64(value) = width.constant.as_ref()? else { return None };
+    let bytes: u64 = value.parse().ok()?;
+    let call = operation.call.as_ref()?;
+    (index.ty == "u64"
+        && hash.ty == "hash"
+        && hash.local.is_none()
+        && matches!(hash.constant, Some(TypedSemanticConstant::Hash(_)))
+        && width.ty == "u64"
+        && width.local.is_none()
+        && operation.destinations.len() == 1
+        && fixed_bytes_width(&call.return_type) == Some(bytes))
+    .then_some(bytes)
+}
+
+fn fixed_bytes_width(ty: &str) -> Option<u64> {
+    let width = ty.strip_prefix("[u8;")?.strip_suffix(']')?.trim().parse::<u64>().ok()?;
+    (1..=MAX_CHILD_RESULT_BYTES).contains(&width).then_some(width)
+}
+
+#[derive(Debug)]
+pub(crate) struct ByteCall {
+    pub owner: String,
+    pub width: i64,
+    result: Option<ByteResult>,
+    next_target: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ByteResult {
+    slot: u32,
+    scalar_end: u32,
+}
+
+impl ByteCall {
+    pub(crate) fn validate_publication(
+        &self,
+        call: u64,
+        output: i64,
+        frame: i64,
+        words: &BTreeMap<u64, u32>,
+        targets: &BTreeMap<u64, u64>,
+    ) -> Result<(), CheckerError> {
+        let result = self.result.ok_or_else(|| invalid("missing typed result destination"))?;
+        let output = u32::try_from(output)
+            .ok()
+            .filter(|output| *output >= result.scalar_end && output.is_multiple_of(8))
+            .ok_or_else(|| invalid("child result overlaps the caller local slots or violates alignment"))?;
+        if i64::from(result.slot) + 8 > frame - 16 {
+            return Err(invalid("child result publication leaves the caller frame"));
+        }
+        let start = call + 4;
+        let mut cursor = Cursor::new(start, self.next_target.unwrap_or(u64::MAX), words, targets);
+        cursor
+            .stack_address(5, output)
+            .and_then(|_| cursor.stack_store(5, result.slot))
+            .map_err(|error| invalid(format!("invalid child result publication: {}", error.message)))
+    }
+}
+
 pub(crate) fn validate(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
     artifact: &[u8],
     sink: Option<&str>,
+) -> Result<BTreeMap<u64, ByteCall>, CheckerError> {
+    let mut byte_calls = BTreeMap::new();
+    for (symbol, owner) in [(SYMBOL, OWNER), (BYTES_SYMBOL, BYTES_OWNER), (WRITE_SYMBOL, WRITE_OWNER)] {
+        validate_transport(record, elf, artifact, sink, symbol, owner, &mut byte_calls)?;
+    }
+    Ok(byte_calls)
+}
+
+fn validate_transport(
+    record: &VerifiedLoweringRecord,
+    elf: &ParsedElf,
+    artifact: &[u8],
+    sink: Option<&str>,
+    symbol: &str,
+    owner_id: &str,
+    byte_calls: &mut BTreeMap<u64, ByteCall>,
 ) -> Result<(), CheckerError> {
-    let mut expected = BTreeMap::<(&str, u32), Vec<&str>>::new();
+    #[derive(Default)]
+    struct Expected<'a> {
+        hash: Option<&'a str>,
+        width: Option<u64>,
+        result: Option<ByteResult>,
+    }
+    let mut expected = BTreeMap::<(&str, u32), Vec<Expected<'_>>>::new();
     for entry in &record.typed_semantics.entries {
         for block in &entry.blocks {
             for operation in &block.operations {
-                if !operation.call.as_ref().is_some_and(|call| call.contract == "versioned-runtime-helper" && call.target == SYMBOL) {
+                let Some(call) =
+                    operation.call.as_ref().filter(|call| call.contract == "versioned-runtime-helper" && call.target == symbol)
+                else {
                     continue;
+                };
+                let transport = if symbol == WRITE_SYMBOL {
+                    let [fd, value] = operation.operands.as_slice() else {
+                        return Err(invalid("invalid byte write operands"));
+                    };
+                    let width = fixed_bytes_width(&value.ty).ok_or_else(|| invalid("byte write needs a bounded fixed byte array"))?;
+                    if fd.ty != "u64" || call.return_type != "u64" || operation.destinations.len() != 1 {
+                        return Err(invalid("invalid byte write descriptor or status"));
+                    }
+                    Expected { width: Some(width), ..Expected::default() }
+                } else {
+                    let Some(TypedSemanticConstant::Hash(hash)) =
+                        operation.operands.get(1).and_then(|operand| operand.constant.as_ref())
+                    else {
+                        return Err(invalid("hash is not a literal"));
+                    };
+                    let mut transport = Expected { hash: Some(hash), ..Expected::default() };
+                    if symbol == BYTES_SYMBOL {
+                        let width = byte_result_width(operation).ok_or_else(|| invalid("invalid declared child result extent"))?;
+                        let result = entry
+                            .locals
+                            .iter()
+                            .find(|local| local.id == operation.destinations[0] && fixed_bytes_width(&local.ty) == Some(width))
+                            .ok_or_else(|| invalid("missing typed result destination"))?;
+                        let slot = result
+                            .source_id
+                            .checked_mul(8)
+                            .and_then(|offset| u32::try_from(offset).ok())
+                            .ok_or_else(|| invalid("child result destination overflows"))?;
+                        let scalar_end = entry
+                            .locals
+                            .iter()
+                            .map(|local| local.source_id)
+                            .max()
+                            .and_then(|id| id.checked_add(1))
+                            .and_then(|slots| slots.checked_mul(8))
+                            .and_then(|offset| u32::try_from(offset).ok())
+                            .ok_or_else(|| invalid("child result local inventory overflows"))?;
+                        transport.width = Some(width);
+                        transport.result = Some(ByteResult { slot, scalar_end });
+                    }
+                    transport
+                };
+                if call.params.iter().map(String::as_str).ne(operation.operands.iter().map(|operand| operand.ty.as_str())) {
+                    return Err(invalid("typed transport operands differ from its runtime signature"));
                 }
-                let [_, hash] = operation.operands.as_slice() else { return Err(invalid("missing pinned hash")) };
-                let Some(TypedSemanticConstant::Hash(hash)) = &hash.constant else { return Err(invalid("hash is not a literal")) };
-                expected.entry((&entry.id, block.id)).or_default().push(hash);
+                expected.entry((&entry.id, block.id)).or_default().push(transport);
             }
         }
     }
-    let helper = record.entries.iter().find(|entry| entry.id == OWNER);
+    let helper = record.entries.iter().find(|entry| entry.id == owner_id);
     if helper.is_none() && expected.is_empty() {
         return Ok(());
     }
@@ -264,16 +459,18 @@ pub(crate) fn validate(
     let words = elf.instructions.iter().map(|word| (word.address, word.word)).collect::<BTreeMap<_, _>>();
     let targets = elf.control_flow.iter().map(|edge| (edge.address, edge.target)).collect::<BTreeMap<_, _>>();
     let mut cursor = Cursor::new(start, end, &words, &targets);
-    if record.target_profile.starts_with("ckb") {
+    if !record.target_profile.starts_with("ckb") {
+        abort_transport(&mut cursor, Some(abort))?;
+    } else if symbol == WRITE_SYMBOL {
+        write_body(&mut cursor).map_err(|error| invalid(error.message))?;
+    } else {
         let spawn = record
             .entries
             .iter()
             .find(|entry| entry.id == "runtime:__ckb_spawn_with_fd1")
             .and_then(|entry| record.blocks.iter().find(|block| block.id == entry.entry_block))
             .ok_or_else(|| invalid("missing exact single-FD spawn"))?;
-        body(&mut cursor, spawn.range.start, abort).map_err(|error| invalid(error.message))?;
-    } else {
-        abort_transport(&mut cursor, Some(abort))?;
+        body(&mut cursor, spawn.range.start, abort, symbol == BYTES_SYMBOL).map_err(|error| invalid(error.message))?;
     }
 
     let owners = record.blocks.iter().map(|block| (block.range.start, block)).collect::<BTreeMap<_, _>>();
@@ -311,9 +508,23 @@ pub(crate) fn validate(
         if hashes.len() != addresses.len() {
             return Err(invalid("typed transport calls differ from the machine calls"));
         }
-        for (hash, address) in hashes.into_iter().zip(addresses) {
-            if !hash_at_call(address, &words, &incoming, elf, artifact).is_some_and(|bytes| hex_encode(bytes) == hash) {
+        for (transport, address) in hashes.into_iter().zip(addresses) {
+            let start = call_start(address, &words).ok_or_else(|| invalid("transport entry is not a linked call"))?;
+            if let Some(hash) = transport.hash
+                && !hash_at_call(address, &words, &incoming, elf, artifact).is_some_and(|bytes| hex_encode(bytes) == hash)
+            {
                 return Err(invalid("machine call does not pass its pinned hash from read-only bytes"));
+            }
+            if let Some(width) = transport.width {
+                let (register, prefix) = if symbol == WRITE_SYMBOL { (12, 4) } else { (13, 12) };
+                let pc = start.checked_sub(prefix).ok_or_else(|| invalid("missing machine transport length"))?;
+                let exact = ((width as u32) << 20) | (register << 7) | 0x13;
+                if words.get(&pc) != Some(&exact) || incoming.range((pc + 4)..=address).next().is_some() {
+                    return Err(invalid("machine transport length differs from its typed extent"));
+                }
+                let next_target = incoming.range((address + 4)..).next().copied();
+                byte_calls
+                    .insert(address, ByteCall { owner: block.0.into(), width: width as i64, result: transport.result, next_target });
             }
         }
     }

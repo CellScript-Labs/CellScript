@@ -852,6 +852,7 @@ impl LspServer {
                     ("spawn_wait_cell_dep_hex4", "ckb::spawn_wait_cell_dep_hex4(${1:0}, ${2:bytes}, ${3:0}, ${4:0}, ${5:0}, ${6:0})"),
                     ("trusted_spawn_wait_cell_dep_hex4", "ckb::trusted_spawn_wait_cell_dep_hex4(${1:0}, ${2:code_hash}, ${3:bytes}, ${4:0}, ${5:0}, ${6:0}, ${7:0})"),
                     ("trusted_spawn_read_cell_dep_u64", "ckb::trusted_spawn_read_cell_dep_u64(${1:0}, ${2:code_hash})"),
+                    ("trusted_spawn_read_cell_dep_bytes", "ckb::trusted_spawn_read_cell_dep_bytes(${1:0}, ${2:code_hash}, ${3:81})"),
                     ("cell_data_u32_le", "ckb::cell_data_u32_le(${1:source::group_input(0)}, ${2:0})"),
                     ("cell_data_u64_le", "ckb::cell_data_u64_le(${1:source::group_input(0)}, ${2:0})"),
                 ] {

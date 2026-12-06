@@ -1049,42 +1049,27 @@ impl IrGenerator<'_> {
                 "ckb::exec_cell_dep_u8_args" if call.args.len() == 6 => {
                     self.lower_void_runtime_call("__ckb_exec_cell_dep_u8_args", &call.args, current, blocks, vars)
                 }
-                "ckb::trusted_exec_cell_dep_u8_args" if call.args.len() == 7 => self.lower_trusted_external_call(
-                    "exec",
-                    "__ckb_exec_cell_dep_u8_args",
-                    &call.args,
-                    current,
-                    blocks,
-                    vars,
-                    call.span,
-                ),
+                "ckb::trusted_exec_cell_dep_u8_args" if call.args.len() == 7 => {
+                    self.lower_trusted_external_call("exec", "__ckb_exec_cell_dep_u8_args", call, current, blocks, vars)
+                }
                 "ckb::exec_cell_dep_hex4" if call.args.len() == 6 => {
                     self.lower_void_runtime_call("__ckb_exec_cell_dep_hex4", &call.args, current, blocks, vars)
                 }
                 "ckb::trusted_exec_cell_dep_hex4" if call.args.len() == 7 => {
-                    self.lower_trusted_external_call("exec", "__ckb_exec_cell_dep_hex4", &call.args, current, blocks, vars, call.span)
+                    self.lower_trusted_external_call("exec", "__ckb_exec_cell_dep_hex4", call, current, blocks, vars)
                 }
                 "ckb::spawn_wait_cell_dep_hex4" if call.args.len() == 6 => {
                     self.lower_void_runtime_call("__ckb_spawn_wait_cell_dep_hex4", &call.args, current, blocks, vars)
                 }
-                "ckb::trusted_spawn_wait_cell_dep_hex4" if call.args.len() == 7 => self.lower_trusted_external_call(
-                    "spawn-wait",
-                    "__ckb_spawn_wait_cell_dep_hex4",
-                    &call.args,
-                    current,
-                    blocks,
-                    vars,
-                    call.span,
-                ),
-                "ckb::trusted_spawn_read_cell_dep_u64" if call.args.len() == 2 => self.lower_trusted_external_call(
-                    "spawn-wait",
-                    "__ckb_spawn_read_cell_dep_u64",
-                    &call.args,
-                    current,
-                    blocks,
-                    vars,
-                    call.span,
-                ),
+                "ckb::trusted_spawn_wait_cell_dep_hex4" if call.args.len() == 7 => {
+                    self.lower_trusted_external_call("spawn-wait", "__ckb_spawn_wait_cell_dep_hex4", call, current, blocks, vars)
+                }
+                "ckb::trusted_spawn_read_cell_dep_u64" if call.args.len() == 2 => {
+                    self.lower_trusted_external_call("spawn-wait", "__ckb_spawn_read_cell_dep_u64", call, current, blocks, vars)
+                }
+                "ckb::trusted_spawn_read_cell_dep_bytes" if call.args.len() == 3 => {
+                    self.lower_trusted_external_call("spawn-wait", "__ckb_spawn_read_cell_dep_bytes", call, current, blocks, vars)
+                }
                 "ckb::cell_count" | "ckb::cell_has_type" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     if name == "ckb::cell_count" { "__ckb_cell_count" } else { "__ckb_cell_has_type" },
                     if name == "ckb::cell_count" { "ckb_cell_count" } else { "ckb_cell_has_type" },
@@ -1457,6 +1442,15 @@ impl IrGenerator<'_> {
                 }
                 "pipe_write" if call.args.len() == 2 => self.lower_simple_runtime_call(
                     "__ckb_pipe_write",
+                    "pipe_write_result",
+                    IrType::U64,
+                    &call.args,
+                    current,
+                    blocks,
+                    vars,
+                ),
+                "pipe_write_bytes" if call.args.len() == 2 => self.lower_simple_runtime_call(
+                    "__ckb_pipe_write_bytes",
                     "pipe_write_result",
                     IrType::U64,
                     &call.args,

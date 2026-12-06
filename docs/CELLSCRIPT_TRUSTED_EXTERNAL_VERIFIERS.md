@@ -59,6 +59,7 @@ ckb::trusted_spawn_wait_cell_dep_hex4(
 );
 
 let result = ckb::trusted_spawn_read_cell_dep_u64(dep, code_hash);
+let payload = ckb::trusted_spawn_read_cell_dep_bytes(dep, code_hash, 81);
 ```
 
 `code_hash` must be a compile-time `Hash` literal. `dep` selects a transaction
@@ -76,6 +77,17 @@ failure or a nonzero exit aborts the parent. End of stream can arrive as a
 successful read of zero bytes or `OTHER_END_CLOSED`, depending on when the
 child closes the descriptor. The caller interprets the returned word and
 enforces its own acceptance predicate.
+
+`trusted_spawn_read_cell_dep_bytes` returns a fixed `[u8; N]`. The width
+`N` is a literal or closed module constant and ranges from 1 through 128.
+The parent accepts a sequence of successful reads that fills exactly that
+array. Every read before the array is full must advance within the remaining
+extent. The parent checks end of stream, closes its descriptor and waits for
+a zero exit status before publishing the array. A child can use
+`pipe_write_bytes(fd, bytes)` on its inherited descriptor. The writer
+returns zero after a complete write and a nonzero status on failure.
+The caller defines the payload layout and validates its business values.
+
 [CKB VM Syscalls 3](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0050-vm-syscalls-3/0050-vm-syscalls-3.md)
 
 Successful `EXEC` replaces the current VM process and therefore does not return.
@@ -111,9 +123,10 @@ guarantees = [
 
 Valid scopes are the emitted semantic entry identities: `action:<name>`,
 `lock:<name>`, and `helper:<name>`. `operation` is `exec` or `spawn-wait`.
-The adapter is also exact: EXEC accepts `u8-args-v1` or `hex4-v1`, while
-SPAWN/WAIT accepts `hex4-v1` or `u64-output-v1`. This prevents a declaration reviewed for one
-argument ABI from authorizing another.
+EXEC accepts `u8-args-v1` or `hex4-v1`. SPAWN/WAIT accepts `hex4-v1`,
+`u64-output-v1` or `bytes-output-v1:N`. Write the byte width in decimal
+without leading zeroes, for example `adapter = "bytes-output-v1:81"`.
+The declared width must equal the exact width at the source call.
 Version 1 accepts only `hash_type = "data"`: the runtime contract is the exact
 CKB `DATA_HASH` of the selected CellDep, not a Type ID, Script hash, source-file
 hash, package name, or deployment label. Hash text is exactly 64 lowercase hex
@@ -161,6 +174,13 @@ For `u64-output-v1` the checker binds the typed hash to the actual read-only
 ELF bytes loaded at the call site. It checks the call inventory and the
 runtime instructions for the hash comparison, descriptor transfer, exact
 read, stream closure, wait and abort paths.
+
+For `bytes-output-v1:N`, the checker also binds the width in the typed call
+and deployment declaration to the machine argument. It checks the read
+loop and verifies publication of the caller-owned result to the typed local.
+The byte writer has an independent check of its runtime body, argument width
+and readable buffer extent.
+[CKB-VM and artifact verification tests](../tests/trusted_external.rs)
 
 `trusted-external` means only:
 

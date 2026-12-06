@@ -45,6 +45,7 @@ fn runtime_range_for_call(func: &str, args: &[ir::IrOperand]) -> CkbRuntimeRange
         // These helpers load and size-check the complete packed Header before
         // reading the typed field at its canonical RawHeader offset.
         "__ckb_header_dep_block_number" | "__ckb_header_dep_timestamp_millis" => Some(208),
+        "__ckb_pipe_write_bytes" => args.get(1).and_then(operand_fixed_byte_width).and_then(|width| u64::try_from(width).ok()),
         _ => None,
     };
     if let Some(width) = fixed_width {
@@ -254,6 +255,7 @@ fn runtime_access_for_call(
             | "__ckb_exec_cell_dep_hex4"
             | "__ckb_spawn_wait_cell_dep_hex4"
             | "__ckb_spawn_read_cell_dep_u64"
+            | "__ckb_spawn_read_cell_dep_bytes"
     ) {
         return Some(runtime_access_metadata(
             operation,
@@ -470,17 +472,29 @@ pub(super) fn body_ckb_runtime_accesses(
                         runtime_range_not_applicable(),
                     ));
                 }
-                if func.runtime_helper() == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbSpawnReadCellDepU64)
-                {
+                use cellscript_artifact_checker::runtime_contract::RuntimeHelper;
+                let child_read = match func.runtime_helper() {
+                    Some(RuntimeHelper::CkbSpawnReadCellDepU64) => {
+                        Some(("spawn-result-u64-checked", "ckb::trusted_spawn_read_cell_dep_u64", 8))
+                    }
+                    Some(RuntimeHelper::CkbSpawnReadCellDepBytes) => match args.get(2) {
+                        Some(ir::IrOperand::Const(ir::IrConst::U64(width))) => {
+                            Some(("spawn-result-bytes-checked", "ckb::trusted_spawn_read_cell_dep_bytes", *width))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some((result_operation, binding, width)) = child_read {
                     for (operation, syscall, range) in [
-                        ("spawn-result-u64-checked", "PIPE_READ", runtime_range_fixed(8)),
+                        (result_operation, "PIPE_READ", runtime_range_fixed(width)),
                         ("spawn-child-exit-checked", "WAIT", runtime_range_not_applicable()),
                     ] {
                         accesses.push(runtime_access_metadata(
                             operation,
                             syscall,
                             "Process",
-                            "ckb::trusted_spawn_read_cell_dep_u64",
+                            binding,
                             "Process",
                             "external-adapter",
                             None,
@@ -728,10 +742,14 @@ fn ckb_v014_runtime_access(func: &str) -> Option<(&'static str, &'static str, &'
         "__ckb_exec_cell_dep_hex4" => Some(("exec-process-replacement", "EXEC", "CellDep", "ckb::exec_cell_dep_hex4")),
         "__ckb_spawn_wait_cell_dep_hex4" => Some(("spawn-wait-checked", "SPAWN", "CellDep", "ckb::spawn_wait_cell_dep_hex4")),
         "__ckb_spawn_read_cell_dep_u64" => Some(("spawn-wait-checked", "SPAWN", "CellDep", "ckb::trusted_spawn_read_cell_dep_u64")),
+        "__ckb_spawn_read_cell_dep_bytes" => {
+            Some(("spawn-wait-checked", "SPAWN", "CellDep", "ckb::trusted_spawn_read_cell_dep_bytes"))
+        }
         "__ckb_wait" => Some(("wait", "WAIT", "Process", "wait")),
         "__ckb_process_id" => Some(("process-id", "PROCESS_ID", "Process", "process_id")),
         "__ckb_pipe" => Some(("pipe", "PIPE", "Process", "pipe")),
         "__ckb_pipe_write" => Some(("pipe-write", "PIPE_WRITE", "Process", "pipe_write")),
+        "__ckb_pipe_write_bytes" => Some(("pipe-write", "PIPE_WRITE", "Process", "pipe_write_bytes")),
         "__ckb_pipe_read" => Some(("pipe-read", "PIPE_READ", "Process", "pipe_read")),
         "__ckb_inherited_fd" => Some(("inherited-fd", "INHERITED_FD", "Process", "inherited_fd")),
         "__ckb_close" => Some(("close-fd", "CLOSE", "Process", "close")),

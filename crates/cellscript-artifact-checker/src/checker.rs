@@ -319,7 +319,7 @@ pub fn check_bundle_values(
     crate::nested_machine::validate_cell_data_reads(record, &elf)?;
     crate::nested_machine::validate_scalar_status_calls(record, &elf, terminal_sink)?;
     crate::pipe_machine::validate(record, &elf, terminal_sink)?;
-    crate::child_result_machine::validate(record, &elf, artifact, terminal_sink)?;
+    let child_byte_calls = crate::child_result_machine::validate(record, &elf, artifact, terminal_sink)?;
     crate::spawn_machine::validate(record, &elf, terminal_sink)?;
     zk::validate(record, &elf)?;
     let zk_contracts = crate::zk_profile::contracts(&record.typed_semantics)
@@ -341,7 +341,7 @@ pub fn check_bundle_values(
     validate_policy_dispatch_machine_contract(record, &elf)?;
     let selections = crate::cell_selection::machine::validate(record, &elf, terminal_sink)?;
     let allocated = crate::allocated_values::machine::validate(record, &elf, terminal_sink)?;
-    let bodies = crate::nested_machine::validate(record, &elf, terminal_sink, &selections, &allocated)?;
+    let bodies = crate::nested_machine::validate(record, &elf, terminal_sink, &selections, &allocated, &child_byte_calls)?;
     crate::scalar_machine::validate(record, &elf, terminal_sink, &selections, &bodies, &allocated)?;
     crate::code_origin::validate_open_verifier_claims(record, &elf)?;
     // Slot pairing runs after the typed machine-binding layers: tampering

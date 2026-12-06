@@ -300,10 +300,7 @@ fn validate_trusted_external_verifier_metadata(metadata: &CompileMetadata) -> Re
             || verifier.evidence_tier != EvidenceTier::TrustedExternal.as_str()
             || verifier.compiler_proves_internal_semantics
             || verifier.identity_binding != "runtime-load-cell-data-hash-before-delegation-v1"
-            || !matches!(
-                (verifier.operation.as_str(), verifier.adapter.as_str()),
-                ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "hex4-v1" | "u64-output-v1")
-            )
+            || !cellscript_artifact_checker::runtime_contract::valid_trusted_external_adapter(&verifier.operation, &verifier.adapter)
         {
             return Err(CompileError::without_span(format!(
                 "trusted external verifier '{}' has an invalid compiler evidence record",

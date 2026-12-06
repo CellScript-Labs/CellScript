@@ -25,7 +25,40 @@ pub(crate) fn witness_maximum(
     local_constants: &HashMap<String, ConstDef>,
     is_local_binding: impl Fn(&str) -> bool,
 ) -> Result<u64> {
-    let maximum = match call.args.get(1) {
+    let maximum = unsigned_argument(name, call, (1, "maximum_bytes"), module, resolver, local_constants, is_local_binding)?;
+    let limit = crate::ast::MAX_WITNESS_BYTES_VIEW;
+    if maximum > u128::from(limit) {
+        return Err(error(format!("{name} maximum_bytes must be in 0..={limit}"), call.span));
+    }
+    Ok(maximum as u64)
+}
+
+pub(crate) fn child_result_width(
+    name: &str,
+    call: &CallExpr,
+    module: &str,
+    resolver: Option<&ModuleResolver>,
+    local_constants: &HashMap<String, ConstDef>,
+    is_local_binding: impl Fn(&str) -> bool,
+) -> Result<u64> {
+    let maximum = u128::from(cellscript_artifact_checker::runtime_contract::MAX_CHILD_RESULT_BYTES);
+    let width = unsigned_argument(name, call, (2, "result_bytes"), module, resolver, local_constants, is_local_binding)?;
+    if !(1..=maximum).contains(&width) {
+        return Err(error(format!("{name} result_bytes must be in 1..={maximum}"), call.span));
+    }
+    Ok(width as u64)
+}
+
+fn unsigned_argument(
+    name: &str,
+    call: &CallExpr,
+    (index, label): (usize, &str),
+    module: &str,
+    resolver: Option<&ModuleResolver>,
+    local_constants: &HashMap<String, ConstDef>,
+    is_local_binding: impl Fn(&str) -> bool,
+) -> Result<u128> {
+    Ok(match call.args.get(index) {
         Some(Expr::Integer(value)) => *value,
         Some(Expr::Identifier(path)) if !is_local_binding(path) => {
             let lookup = |scope: &str, path: &str| {
@@ -42,19 +75,14 @@ pub(crate) fn witness_maximum(
             };
             let reference = BoundReference { path: path.clone(), span: call.span };
             let (ty, value) = resolve_reference(&reference, module, &lookup, &mut Vec::new())
-                .map_err(|cause| error(format!("{name} maximum_bytes: {}", cause.message), call.span))?;
+                .map_err(|cause| error(format!("{name} {label}: {}", cause.message), call.span))?;
             if ty != Type::U64 {
-                return Err(error(format!("{name} maximum_bytes constant must have type u64"), call.span));
+                return Err(error(format!("{name} {label} constant must have type u64"), call.span));
             }
             value
         }
-        _ => return Err(error(format!("{name} maximum_bytes must be an integer literal or a u64 module constant"), call.span)),
-    };
-    let limit = crate::ast::MAX_WITNESS_BYTES_VIEW;
-    if maximum > u128::from(limit) {
-        return Err(error(format!("{name} maximum_bytes must be in 0..={limit}"), call.span));
-    }
-    Ok(maximum as u64)
+        _ => return Err(error(format!("{name} {label} must be an integer literal or a u64 module constant"), call.span)),
+    })
 }
 
 fn error(message: impl Into<String>, span: Span) -> CompileError {

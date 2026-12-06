@@ -464,6 +464,127 @@ fn trusted_child_u64_requires_the_exact_hash_result_length_and_exit() {
 }
 
 #[test]
+fn trusted_child_bytes_bind_the_complete_message_and_exact_manifest_length() {
+    let literal = |bytes: &[u8]| bytes.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+    let child = |chunks: &[&[u8]], exit| {
+        let mut statements = "let fd = inherited_fd(0);\n".to_string();
+        for (index, bytes) in chunks.iter().enumerate() {
+            statements.push_str(&format!(
+                "let part{index}: [u8; {}] = b\"{}\";\nrequire pipe_write_bytes(fd, part{index}) == 0;\n",
+                bytes.len(),
+                literal(bytes),
+            ));
+        }
+        statements.push_str(&format!("require close(fd) == 0;\nreturn {exit};"));
+        let source = format!("module child_bytes;\naction verify() -> u64 {{\n{statements}\n}}");
+        let compiled = compile_with_executable_surface_policy(
+            &source,
+            options(CellScriptEdition::Edition2027),
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        compiled.validate().unwrap();
+        Bytes::copy_from_slice(strip_vm_abi_trailer(&compiled.artifact_bytes))
+    };
+    let parent = |child: &Bytes, result: &[u8], declared_width| {
+        let hash = cellscript_artifact_checker::ckb_blake2b256(child);
+        let source = format!(
+            r#"module child_bytes_parent;
+private const RESULT_BYTES: u64 = {};
+action verify() -> u64 {{
+    let result = ckb::trusted_spawn_read_cell_dep_bytes(0, Hash::from_bytes(b"{}"), RESULT_BYTES);
+    let expected: [u8; {}] = b"{}";
+    require result == expected;
+    return 0;
+}}"#,
+            result.len(),
+            hash_literal(&hash),
+            result.len(),
+            literal(result),
+        );
+        let mut declared = declaration(&hash);
+        declared.operation = "spawn-wait".into();
+        declared.adapter = format!("bytes-output-v1:{declared_width}");
+        declared.guarantees = vec!["writes the fixed quote payload for the test".into()];
+        compile_custom_package(&source, vec![declared])
+    };
+    let execute = |compiled: &CompileResult, bytes| {
+        let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.cell_deps = vec![FixtureCell { capacity: 100_000_000_000, type_script: None, data: bytes }];
+        execute_cellscript_script(strip_vm_abi_trailer(&compiled.artifact_bytes), &fixture)
+    };
+
+    let check_transport_mutations = |compiled: &CompileResult| {
+        let elf = parse_elf(&compiled.artifact_bytes, CheckerBudgets::default().instructions).unwrap();
+        let record = compiled.verified_lowering_record.as_ref().unwrap();
+        let transport = record.entries.iter().find(|entry| entry.id == "runtime:__ckb_spawn_read_cell_dep_bytes").unwrap();
+        let start = record.blocks.iter().find(|block| block.id == transport.entry_block).unwrap().range.start;
+        let call = elf.control_flow.iter().find(|edge| edge.target == start).unwrap().address;
+        let width_instruction =
+            elf.instructions.iter().find(|word| word.address < call && word.word == ((81 << 20) | (13 << 7) | 0x13)).unwrap();
+        let publication = elf.instructions.iter().find(|word| word.address == call + 4).unwrap();
+        for (instruction, replacement, message) in [
+            (width_instruction, width_instruction.word ^ (1 << 20), "machine transport length"),
+            (publication, publication.word ^ (1 << 20), "invalid child result publication"),
+        ] {
+            let mut artifact = compiled.artifact_bytes.clone();
+            let offset = (elf.text.offset + instruction.address - elf.text.address) as usize;
+            artifact[offset..offset + 4].copy_from_slice(&replacement.to_le_bytes());
+            let artifact_hash = hex::encode(cellscript_artifact_checker::ckb_blake2b256(&artifact));
+            let mut record = record.clone();
+            let block = record.blocks.iter_mut().find(|block| block.range.contains(instruction.address)).unwrap();
+            let start = (elf.text.offset + block.range.start - elf.text.address) as usize;
+            let end = (elf.text.offset + block.range.end - elf.text.address) as usize;
+            block.byte_digest = cellscript_artifact_checker::domain_hash_bytes("cellscript-machine-block-v1", &artifact[start..end]);
+            let mut source_map = compiled.source_artifact_map.clone().unwrap();
+            let mut metadata = serde_json::to_value(&compiled.metadata).unwrap();
+            record.artifact_hash.clone_from(&artifact_hash);
+            source_map.artifact_hash.clone_from(&artifact_hash);
+            metadata["artifact_hash"] = Value::String(artifact_hash.clone());
+            metadata["verified_artifact"]["deployable_artifact_id"] = Value::String(artifact_hash);
+            rebind(&mut record, &mut source_map, &mut metadata);
+            let error = check_bundle_values(&artifact, &metadata, &record, &source_map, &CheckerBudgets::default()).unwrap_err();
+            assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid, "{error}");
+            assert!(error.message.contains(message), "{error}");
+        }
+    };
+
+    let payload = (1u8..=81).collect::<Vec<_>>();
+    for (label, deployed, expected) in [
+        ("segmented 81-byte result", child(&[&payload[..8], &payload[8..80], &payload[80..]], 0), 0),
+        ("empty stream", child(&[], 0), 1),
+        ("short stream", child(&[&payload[..80]], 0), 1),
+        ("extra byte", child(&[&payload, &[99]], 0), 1),
+        ("child rejected the operation", child(&[&payload], 3), 1),
+        ("wrong last byte", child(&[&payload[..80], &[99]], 0), 5),
+    ] {
+        let compiled = parent(&deployed, &payload, payload.len()).unwrap_or_else(|error| panic!("{label}: {error}"));
+        compiled.validate().unwrap();
+        let execution = execute(&compiled, deployed.clone());
+        assert_eq!(execution.exit_code, expected, "{label}: {execution:?}");
+        let wrong_dep = execute(&compiled, ALWAYS_SUCCESS.clone());
+        assert_eq!(wrong_dep.exit_code, 1, "{label}: changed CellDep: {wrong_dep:?}");
+        if expected == 0 {
+            check_transport_mutations(&compiled);
+            let error = parent(&deployed, &payload, payload.len() - 1).unwrap_err();
+            assert_eq!(error.code.as_deref(), Some("E2113"));
+        }
+    }
+    for width in [1, 16, 128] {
+        let payload = vec![0xab; width];
+        let deployed = child(&[&payload], 0);
+        let compiled = parent(&deployed, &payload, width).unwrap();
+        let execution = execute(&compiled, deployed);
+        assert_eq!(execution.exit_code, 0, "width {width}: {execution:?}");
+        let wrong = child(&[&vec![0xac; width]], 0);
+        let compiled = parent(&wrong, &payload, width).unwrap();
+        let execution = execute(&compiled, wrong);
+        assert_eq!(execution.exit_code, 5, "width {width}: wrong result: {execution:?}");
+    }
+}
+
+#[test]
 fn trusted_external_helper_scope_uses_the_typed_helper_identity() {
     let hash = cellscript_artifact_checker::ckb_blake2b256(ALWAYS_SUCCESS.as_ref());
     let result = compile_helper_package(&hash);

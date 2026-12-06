@@ -73,7 +73,9 @@ impl TypeChecker<'_> {
                 if let Some(name) = direct_call_name(call) {
                     match name {
                         "pipe_read" => self.require_open_spawn_ipc_fd(call.args.first(), state, "pipe_read", call.span)?,
-                        "pipe_write" => self.require_open_spawn_ipc_fd(call.args.first(), state, "pipe_write", call.span)?,
+                        "pipe_write" | "pipe_write_bytes" => {
+                            self.require_open_spawn_ipc_fd(call.args.first(), state, name, call.span)?
+                        }
                         "close" => {
                             let Some(fd_key) = call.args.first().and_then(|arg| self.spawn_ipc_fd_key(arg, state)) else {
                                 return Ok(());

@@ -58,6 +58,7 @@ pub(crate) fn validate(
     terminal_sink: Option<&str>,
     selections: &crate::cell_selection::machine::Checked,
     allocated: &crate::allocated_values::machine::Checked,
+    child_byte_calls: &BTreeMap<u64, crate::child_result_machine::ByteCall>,
 ) -> Result<BTreeMap<u64, u64>, CheckerError> {
     // A runtime identity never substitutes for its complete arithmetic body,
     // including in programs that need no nested-memory caller summary.
@@ -99,6 +100,7 @@ pub(crate) fn validate(
         && !has_bounded_helpers
         && !witness_bounded_bytes::is_used(record)
         && memory_hashes::callers(record, elf).is_empty()
+        && child_byte_calls.is_empty()
         && allocated.constructors.is_empty()
         && selections.sites.is_empty()
         && selections.uses.is_empty()
@@ -277,7 +279,7 @@ pub(crate) fn validate(
         elf,
         &root_sizes,
         &lifetime_seeds,
-        lifetime::CellEffects { cells: &cell_buffers, selections, view_calls: &view_calls, allocated },
+        lifetime::CellEffects { cells: &cell_buffers, selections, view_calls: &view_calls, allocated, child_byte_calls },
         terminal_sink,
     )
 }

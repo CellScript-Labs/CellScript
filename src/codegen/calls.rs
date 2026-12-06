@@ -531,6 +531,49 @@ impl CodeGenerator {
                 self.emit_stack_store("a0", self.scalar_slot_offset(dest.id));
                 Ok(())
             }
+            RuntimeHelper::CkbSpawnReadCellDepBytes => {
+                let (Some(dest), [index, IrOperand::Const(IrConst::Hash(hash)), IrOperand::Const(IrConst::U64(width))]) = (dest, args)
+                else {
+                    return Err(invalid_runtime_call(func));
+                };
+                let width = usize::try_from(*width).map_err(|_| invalid_runtime_call(func))?;
+                if dest.ty != IrType::Array(Box::new(IrType::U8), width) {
+                    return Err(invalid_runtime_call(func));
+                }
+                let buffer = self.storage.fixed_buffer_offset(dest.id, width).ok_or_else(|| invalid_runtime_call(func))?;
+                self.emit_operand_to_register("a0", index);
+                self.emit_sp_addi("a2", buffer);
+                self.emit(format!("li a3, {width}"));
+                self.emit_fixed_byte_source_pointer_or_const_to("a1", &ExpectedFixedByteSource::Const(hash.to_vec()));
+                self.emit(format!("call {func}"));
+                self.emit_sp_addi("t0", buffer);
+                self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
+                Ok(())
+            }
+            RuntimeHelper::CkbPipeWriteBytes => {
+                let (Some(dest), [fd, value]) = (dest, args) else {
+                    return Err(invalid_runtime_call(func));
+                };
+                let width = match value {
+                    IrOperand::Var(var) => match &var.ty {
+                        IrType::Array(element, width) if **element == IrType::U8 => *width,
+                        _ => return Err(invalid_runtime_call(func)),
+                    },
+                    IrOperand::Const(IrConst::Array(values)) if values.iter().all(|value| matches!(value, IrConst::U8(_))) => {
+                        values.len()
+                    }
+                    _ => return Err(invalid_runtime_call(func)),
+                };
+                let source = self.expected_fixed_byte_source(value, width).ok_or_else(|| invalid_runtime_call(func))?;
+                if !self.emit_fixed_byte_source_pointer_or_const_to("a1", &source) {
+                    return Err(invalid_runtime_call(func));
+                }
+                self.emit_operand_to_register("a0", fd);
+                self.emit(format!("li a2, {width}"));
+                self.emit(format!("call {func}"));
+                self.emit_stack_store("a0", self.scalar_slot_offset(dest.id));
+                Ok(())
+            }
             RuntimeHelper::CkbExecCellDepU8Args
             | RuntimeHelper::CkbTransactionU32Le
             | RuntimeHelper::CkbCurrentRole

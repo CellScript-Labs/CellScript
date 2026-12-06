@@ -4,7 +4,7 @@ Status: current coverage inventory, 2026-12-06. This inventories assurance;
 it does not claim complete runtime-body verification or source equivalence.
 
 The [closed registry](../src/runtime_contract.rs)
-contains 222 helper contracts across 12 return conventions, including eight
+contains 224 helper contracts across 12 return conventions, including eight
 inline contracts. Counts below include inline and deferred/failing contracts.
 They count descriptions, not independent proofs. The checker test
 `runtime_abi_coverage_inventory_matches_documented_counts` binds these counts to
@@ -17,8 +17,8 @@ the actual registry and requires an explicit row for every convention.
 | `ScalarZeroStatusOrAbort` | 16 | Value in a0 and zero in a1; failure aborts | Typed Cell property recognizers validate capacity/data-size bodies and caller transport; the compiler inventory requires decoded normal returns to establish zero in a1. This regression is separate from production body admission and memory-content proof. |
 | `ScalarStatusA1` | 53 | a0 valid only after checking a1 | Four legacy getters have complete helper and incoming-guard decoding; typed property recognizers cover additional named shapes. No generic decoder covers all 53. |
 | `StatusA0` | 58 | Caller interprets a0; EXEC may return only on failure | Selected membership/instance/handle/profile paths are checked separately. No single class-wide proof establishes successful status semantics. |
-| `ReturnedStatusA0` | 6 | Explicit returned status/predicate in a0 | Call sites must interpret the public status contract. WAIT/write/close VM fixtures do not constitute complete independent decoding of every status body. |
-| `BufferStatusA0` | 40 | Caller-owned output buffer plus a0 status | Named hash/args/witness decoders bind finite buffer extents, calls and guards. General caller-provided destinations remain outside those finite contracts. |
+| `ReturnedStatusA0` | 7 | Explicit returned status/predicate in a0 | The fixed-byte pipe writer has independent body and caller checks. WAIT, word write and close have VM fixtures. |
+| `BufferStatusA0` | 41 | Caller-owned output buffer plus a0 status | Named hash, witness and exact child byte result decoders bind finite buffer extents, calls and guards. |
 | `NoReturn` | 9 | No successful return | Abort sink and deferred-error paths are checked; six deferred symbols abort with 66/86/87, two inline collection guards with 24. Shared availability descriptions alone do not prove their bodies. |
 | `Void` | 6 | No result-register value promised | Compression has a pinned dependency shape; ZK/BIP transport has separate request/lifecycle checks. No general semantic proof follows for all six. |
 | `StatusA0ValueA1` | 1 | a0 status, a1 child id | `__ckb_spawn_with_fd1` independently decodes the complete finite body, disjoint private syscall buffers and every incoming status guard. Child identity, subsequent caller storage and child behavior require their separate contracts. |
@@ -73,6 +73,11 @@ the actual registry and requires an explicit row for every convention.
   truncation mutation. These controls do not model a child or establish
   scheduler consensus behavior. The argument layout follows
   [RFC0050](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0050-vm-syscalls-3/0050-vm-syscalls-3.md).
+- [Exact child results](../src/child_result_machine.rs) bind the typed CellDep
+  hash to read-only ELF bytes and decode the descriptor transfer, exact read,
+  closure and wait. The bounded byte form binds the typed width, caller frame
+  and result publication. The companion writer binds the readable extent and
+  reports status from an exact write. [CKB-VM and rebound artifact tests](../../../tests/trusted_external.rs)
 - [Instance dependency pins](../src/instance_machine.rs):
   complete named bodies with relocation-normalized callees. A known body digest
   establishes that exact admitted implementation, not correctness of an arbitrary
@@ -207,6 +212,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__ckb_pipe` | `StatusA0ValuesA1A2` | standalone |
 | `__ckb_pipe_read` | `ScalarOrAbort` | standalone |
 | `__ckb_pipe_write` | `ReturnedStatusA0` | standalone |
+| `__ckb_pipe_write_bytes` | `ReturnedStatusA0` | standalone |
 | `__ckb_process_id` | `ScalarValue` | standalone |
 | `__ckb_raw_transaction_hash_without_cell_deps` | `BufferStatusA0` | standalone |
 | `__ckb_require_bounded_cell_dep_data_hash` | `StatusA0` | standalone |
@@ -285,6 +291,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__ckb_source_header_dep` | `ScalarOrAbort` | standalone |
 | `__ckb_source_input` | `ScalarOrAbort` | standalone |
 | `__ckb_source_output` | `ScalarOrAbort` | standalone |
+| `__ckb_spawn_read_cell_dep_bytes` | `BufferStatusA0` | standalone |
 | `__ckb_spawn_read_cell_dep_u64` | `ScalarOrAbort` | standalone |
 | `__ckb_spawn_wait_cell_dep_hex4` | `StatusA0` | standalone |
 | `__ckb_spawn_with_fd1` | `StatusA0ValueA1` | standalone |

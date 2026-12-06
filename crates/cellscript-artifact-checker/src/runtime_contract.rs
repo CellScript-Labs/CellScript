@@ -1,6 +1,20 @@
 //! Closed runtime helper descriptions shared by emission, inference and checking.
 //! Descriptions specify ABI/effect facts; machine evidence is verified separately.
 
+pub const MAX_CHILD_RESULT_BYTES: u64 = 128;
+pub const CHILD_BYTES_ADAPTER_PREFIX: &str = "bytes-output-v1:";
+
+pub fn child_bytes_adapter_width(adapter: &str) -> Option<u64> {
+    let value = adapter.strip_prefix(CHILD_BYTES_ADAPTER_PREFIX)?;
+    let width = value.parse::<u64>().ok()?;
+    ((1..=MAX_CHILD_RESULT_BYTES).contains(&width) && width.to_string() == value).then_some(width)
+}
+
+pub fn valid_trusted_external_adapter(operation: &str, adapter: &str) -> bool {
+    matches!((operation, adapter), ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "hex4-v1" | "u64-output-v1"))
+        || (operation == "spawn-wait" && child_bytes_adapter_width(adapter).is_some())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeReturnAbi {
     /// a0 is a scalar value; no error status is returned.
@@ -185,6 +199,8 @@ helpers! {
         CkbWitnessBlake2bSelectChunks => ("__ckb_witness_blake2b_select_chunks", "CKB hash over selected fixed-width witness chunks with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbSpawnWaitCellDepHex4 => ("__ckb_spawn_wait_cell_dep_hex4", "checked returning SPAWN and WAIT with four hexadecimal arguments", StatusA0, RuntimeAvailability::Implemented),
         CkbSpawnReadCellDepU64 => ("__ckb_spawn_read_cell_dep_u64", "read exactly one u64 from a CellDep child before checking its exit", ScalarOrAbort, RuntimeAvailability::Implemented),
+        CkbSpawnReadCellDepBytes => ("__ckb_spawn_read_cell_dep_bytes", "read an exact bounded byte result from a CellDep child before checking its exit", BufferStatusA0, RuntimeAvailability::Implemented),
+        CkbPipeWriteBytes => ("__ckb_pipe_write_bytes", "write a bounded fixed byte array to an IPC pipe", ReturnedStatusA0, RuntimeAvailability::Implemented),
         CkbCurrentRole => ("__ckb_current_role", "current script role inferred from group input lock/type hashes", ScalarStatusA1, RuntimeAvailability::Implemented),
         CkbCurrentScriptHash => ("__ckb_current_script_hash", "current script hash loaded via LOAD_SCRIPT_HASH", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbTransactionHash => ("__ckb_transaction_hash", "canonical raw transaction hash loaded via LOAD_TX_HASH", BufferStatusA0, RuntimeAvailability::Implemented),
@@ -437,7 +453,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 222, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 224, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

@@ -370,9 +370,17 @@ pub(super) fn validate_trusted_external_verifiers(
     typed: &TypedSemanticRecord,
     lowering: &VerifiedLoweringRecord,
 ) -> Result<(), CheckerError> {
+    use crate::runtime_contract::{valid_trusted_external_adapter, CHILD_BYTES_ADAPTER_PREFIX};
     let binding_for_delegate =
-        |block: &crate::schema::TypedSemanticBlock, delegate_index: usize| -> Option<(&'static str, &'static str, String)> {
+        |block: &crate::schema::TypedSemanticBlock, delegate_index: usize| -> Option<(&'static str, String, String)> {
             let delegate = block.operations.get(delegate_index)?;
+            if delegate.call.as_ref().is_some_and(|call| {
+                call.contract == "versioned-runtime-helper" && call.target == crate::child_result_machine::BYTES_SYMBOL
+            }) {
+                let width = crate::child_result_machine::byte_result_width(delegate)?;
+                let Some(TypedSemanticConstant::Hash(hash)) = &delegate.operands[1].constant else { return None };
+                return Some(("spawn-wait", format!("{CHILD_BYTES_ADAPTER_PREFIX}{width}"), hash.clone()));
+            }
             if delegate
                 .call
                 .as_ref()
@@ -388,7 +396,7 @@ pub(super) fn validate_trusted_external_verifiers(
                 {
                     return None;
                 }
-                return Some(("spawn-wait", "u64-output-v1", hash_value.clone()));
+                return Some(("spawn-wait", "u64-output-v1".into(), hash_value.clone()));
             }
             let [source_operation, hash_operation, delegate_operation] =
                 block.operations.get(delegate_index.checked_sub(2)?..=delegate_index)?
@@ -420,7 +428,7 @@ pub(super) fn validate_trusted_external_verifiers(
                 TypedSemanticConstant::Hash(hash) => hash.clone(),
                 _ => return None,
             };
-            Some((operation, adapter, hash))
+            Some((operation, adapter.into(), hash))
         };
 
     let mut policy_names = BTreeSet::new();
@@ -432,10 +440,7 @@ pub(super) fn validate_trusted_external_verifiers(
             || verifier.name.trim().is_empty()
             || verifier.scope.trim().is_empty()
             || !matches!(verifier.operation.as_str(), "exec" | "spawn-wait")
-            || !matches!(
-                (verifier.operation.as_str(), verifier.adapter.as_str()),
-                ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "hex4-v1" | "u64-output-v1")
-            )
+            || !valid_trusted_external_adapter(&verifier.operation, &verifier.adapter)
             || !canonical_hash
             || verifier.hash_type != "data"
             || verifier.source_identity.trim().is_empty()
@@ -497,7 +502,8 @@ pub(super) fn validate_trusted_external_verifiers(
         for block in &entry.blocks {
             for (index, operation) in block.operations.iter().enumerate() {
                 let Some(call) = operation.call.as_ref() else { continue };
-                let child_result = call.target == "__ckb_spawn_read_cell_dep_u64";
+                let child_result =
+                    matches!(call.target.as_str(), "__ckb_spawn_read_cell_dep_u64" | crate::child_result_machine::BYTES_SYMBOL);
                 if call.contract != "versioned-runtime-helper"
                     || (!child_result
                         && (declared.is_empty()

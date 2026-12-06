@@ -954,6 +954,8 @@ impl SimulateInterpreter {
                 | "ckb::trusted_exec_cell_dep_hex4"
                 | "ckb::trusted_spawn_wait_cell_dep_hex4"
                 | "ckb::trusted_spawn_read_cell_dep_u64"
+                | "ckb::trusted_spawn_read_cell_dep_bytes"
+                | "pipe_write_bytes"
                 | "ckb::transaction_u32_le"
                 | "ckb::transaction_blake2b_gather"
                 | "witness::blake2b_select_chunks"

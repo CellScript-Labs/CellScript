@@ -6,6 +6,12 @@ Package manifest writers emit dependency and metadata keys in stable order.
 Repeated writes of the same package configuration preserve the manifest
 bytes used by the dependency lock and frozen source context.
 
+Trusted CKB child scripts can return a fixed byte array of 1–128 bytes
+through the exact `bytes-output-v1:N` manifest adapter. The runtime checks
+the complete stream, its end and the child exit code. The standalone checker
+binds the literal CellDep hash, machine width and caller result storage.
+The artifact cache generation advances to v329.
+
 Counted loop lowering scopes cached structure fields to the paths that
 read them. A field first read inside a loop is materialized again after
 an exit that can bypass that read. The artifact cache generation advances

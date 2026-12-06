@@ -279,6 +279,7 @@ pub(super) struct CellEffects<'a> {
     pub selections: &'a crate::cell_selection::machine::Checked,
     pub view_calls: &'a view_calls::Calls,
     pub allocated: &'a crate::allocated_values::machine::Checked,
+    pub child_byte_calls: &'a BTreeMap<u64, crate::child_result_machine::ByteCall>,
 }
 
 pub(super) fn validate(
@@ -320,6 +321,7 @@ pub(super) fn validate(
         cell_arguments: &cell_arguments,
         arena_arguments: &arena_arguments,
         allocated: effect.allocated,
+        child_byte_calls: effect.child_byte_calls,
         terminal_sink,
         done: BTreeSet::new(),
         active: BTreeSet::new(),
@@ -349,6 +351,7 @@ pub(super) fn validate(
         .chain(arena_arguments.calls.values().map(|call| &call.owner))
         .chain(hash_callers.iter())
         .chain(bounded_witness_callers.iter())
+        .chain(effect.child_byte_calls.values().map(|call| &call.owner))
     {
         proof.entry(owner)?;
     }
@@ -436,6 +439,7 @@ struct Proof<'a> {
     cell_arguments: &'a cell_args::Checked,
     arena_arguments: &'a arena_calls::Checked,
     allocated: &'a crate::allocated_values::machine::Checked,
+    child_byte_calls: &'a BTreeMap<u64, crate::child_result_machine::ByteCall>,
     done: BTreeSet<String>,
     active: BTreeSet<String>,
     terminal_sink: Option<u64>,
@@ -505,6 +509,7 @@ impl Proof<'_> {
             || self.allocated.constructors.contains_key(owner)
             || self.arena_arguments.calls.values().any(|call| call.owner == owner)
             || self.bounded_witness_calls.values().any(|call| call.owner == owner)
+            || self.child_byte_calls.values().any(|call| call.owner == owner)
             || self.script_hash_calls.keys().chain(self.memory_hash_calls.keys()).any(|pc| self.owner(*pc) == Some(owner));
         let entry_start = self
             .record
@@ -1258,6 +1263,14 @@ impl Proof<'_> {
                         } else if callee == crate::child_result_machine::OWNER {
                             // The separately checked body uses only its own frame
                             // and a read-only hash whose exact bytes are bound at each call.
+                        } else if callee == crate::child_result_machine::BYTES_OWNER {
+                            let call = self.child_byte_calls.get(&pc).ok_or_else(|| invalid("unbound child result buffer"))?;
+                            let output = write(state.registers[12], call.width, 0, frame - 16, &protected, pc)?;
+                            call.validate_publication(pc, output, frame, &self.words, &self.targets)?;
+                            state.forget(output, call.width);
+                        } else if callee == crate::child_result_machine::WRITE_OWNER {
+                            let width = self.child_byte_calls.get(&pc).ok_or_else(|| invalid("unbound child write buffer"))?.width;
+                            self.hash_read(owner, state.registers[11], width, frame, pc)?;
                         } else if matches!(callee.as_str(), memory_hashes::SCRIPT | memory_hashes::MEMORY) {
                             if !self.done.contains(&callee) {
                                 memory_hashes::validate(self.record, self.elf, &callee)?;

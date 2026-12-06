@@ -688,6 +688,12 @@ pub(super) fn metadata_prelude_availability(
                     availability.fixed_value_vars.insert(dest.id);
                 }
                 ir::IrInstruction::Call { dest: Some(dest), func, .. }
+                    if func.runtime_helper() == Some(RuntimeHelper::CkbSpawnReadCellDepBytes) =>
+                {
+                    availability.fixed_value_vars.insert(dest.id);
+                    availability.aggregate_pointer_vars.insert(dest.id, MetadataAggregatePointerSource { ty: dest.ty.clone() });
+                }
+                ir::IrInstruction::Call { dest: Some(dest), func, .. }
                     if func
                         .function_symbol()
                         .and_then(|symbol| type_layouts.fixed_struct_returns.get(symbol))

@@ -252,6 +252,24 @@ impl TypeChecker<'_> {
                             }
                             Type::U64
                         }
+                        ("ckb", "trusted_spawn_read_cell_dep_bytes") => {
+                            self.validate_builtin_arity(name, 3, arg_types, call.span)?;
+                            if arg_types != [Type::U64, Type::Hash, Type::U64] {
+                                return Err(CompileError::new(
+                                    format!("{name} expects (dep: u64, code_hash: Hash, result_bytes: u64)"),
+                                    call.span,
+                                ));
+                            }
+                            let length = crate::source_bounds::child_result_width(
+                                name,
+                                call,
+                                self.current_module.as_deref().unwrap_or_default(),
+                                self.resolver,
+                                &self.constants,
+                                |path| env.has_callable_binding(path),
+                            )?;
+                            Type::Array(Box::new(Type::U8), length as usize)
+                        }
                         ("ckb", "current_script_hash" | "transaction_hash" | "raw_transaction_hash_without_cell_deps") => {
                             self.validate_builtin_arity(name, 0, arg_types, call.span)?;
                             Type::Hash
@@ -1209,6 +1227,20 @@ impl TypeChecker<'_> {
                         self.validate_builtin_arity(name, 2, arg_types, call.span)?;
                         if arg_types[0] != Type::U64 || arg_types[1] != Type::U64 {
                             return Err(CompileError::new("pipe_write expects (fd: u64, value: u64)", call.span));
+                        }
+                        return Ok(Type::U64);
+                    }
+                    "pipe_write_bytes" => {
+                        self.validate_builtin_arity(name, 2, arg_types, call.span)?;
+                        let max = cellscript_artifact_checker::runtime_contract::MAX_CHILD_RESULT_BYTES as usize;
+                        if arg_types[0] != Type::U64
+                            || !matches!(&arg_types[1], Type::Array(element, size)
+                                if **element == Type::U8 && (1..=max).contains(size))
+                        {
+                            return Err(CompileError::new(
+                                format!("pipe_write_bytes expects a u64 descriptor and [u8; N] with N in 1..={max}"),
+                                call.span,
+                            ));
                         }
                         return Ok(Type::U64);
                     }
