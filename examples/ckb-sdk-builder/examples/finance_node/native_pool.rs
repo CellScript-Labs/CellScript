@@ -104,12 +104,22 @@ pub(super) fn submit_checked(
     tx: &TransactionView,
     label: &str,
 ) -> Result<Vec<packed::OutPoint>> {
+    submit_checked_with_budget(node, installed, tx, label, &BUDGET)
+}
+
+pub(super) fn submit_checked_with_budget(
+    node: &mut Backend,
+    installed: &[&Program],
+    tx: &TransactionView,
+    label: &str,
+    budget: &CommitBudget,
+) -> Result<Vec<packed::OutPoint>> {
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, tx)?;
     let (signed, signing) = prepared.sign(installed, node)?;
     let capacity =
         capacity_report(&signed, &prepared.observed_inputs).map_err(|error| anyhow::anyhow!("native pool capacity: {error:?}"))?;
     ensure!(capacity.fee == FEE, "native pool transaction fee differs from the funding plan");
-    let points = node.commit_with_budget(&signed, label, Some(&BUDGET))?;
+    let points = node.commit_with_budget(&signed, label, Some(budget))?;
     let record = node.records.last_mut().context("missing native pool receipt")?;
     record["formal_bundle"] = prepared.report;
     record["signing"] = serde_json::to_value(signing)?;
@@ -243,6 +253,8 @@ fn trade(
     pool.observe(node, &points, quote.next, revision)
 }
 
+/// Return the two confirmed owner asset outputs. Deposits replace the selected
+/// wallet Cells. Redemptions leave those Cells live and return separate payouts.
 pub(super) fn liquidity(
     node: &mut Backend,
     programs: &Programs,
@@ -250,7 +262,7 @@ pub(super) fn liquidity(
     wallet: &mut Wallet,
     change: LiquidityChange,
     governed: bool,
-) -> Result<()> {
+) -> Result<[packed::OutPoint; 2]> {
     let native = pool.native(node)?;
     let (quoted, _) = node.measure_quote("native-pool-liquidity", || {
         quote_native_liquidity(native, pool.state.reserve_b, pool.state.total_lp, pool.state.fee_bps, change)
@@ -259,7 +271,7 @@ pub(super) fn liquidity(
     let mut inputs = pool.points.clone();
     inputs.push(wallet.funding()?);
     let revision = pool.revision + 1;
-    let (next, mut outputs, entry, label) = match (change, quoted) {
+    let (next, mut outputs, entry, label, amounts) = match (change, quoted) {
         (LiquidityChange::Deposit { offered, minimum_shares }, LiquidityQuote::Deposit(deposit)) => {
             inputs.extend([wallet.a.clone(), wallet.b.clone()]);
             let a = wallet_principal(node, &wallet.a)?.checked_sub(deposit.used_a).context("liquidity CKB funding")?;
@@ -275,6 +287,7 @@ pub(super) fn liquidity(
                 outputs,
                 protocol::witness_args(node, 3, 0, offered[0], offered[1], minimum_shares, 0, 0, wallet.key),
                 "native-pool-lp-deposit",
+                [a, b],
             )
         }
         (LiquidityChange::Withdraw { shares, minimum }, LiquidityQuote::Withdraw(withdraw)) => {
@@ -294,6 +307,7 @@ pub(super) fn liquidity(
                 outputs,
                 protocol::witness_args(node, 4, 0, 0, 0, shares, minimum[0], minimum[1], wallet.key),
                 "native-pool-lp-withdrawal",
+                [withdraw.paid_a, withdraw.paid_b],
             )
         }
         _ => anyhow::bail!("liquidity quote differs from the requested operation"),
@@ -302,10 +316,19 @@ pub(super) fn liquidity(
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
     let tx = node.build(&inputs, outputs, change_index, vec![liquidity_witness(&programs.pool, entry, governed)?])?;
     let points = submit(node, programs, &tx, label)?;
-    wallet.a = points[3].clone();
-    wallet.b = points[4].clone();
+    let assets = [points[3].clone(), points[4].clone()];
+    node.refresh(&assets[0])?;
+    node.refresh(&assets[1])?;
+    ensure!(
+        [wallet_principal(node, &assets[0])?, protocol::value(node, &assets[1])?] == amounts,
+        "confirmed liquidity proceeds differ from the quote"
+    );
+    if matches!(change, LiquidityChange::Deposit { .. }) {
+        [wallet.a, wallet.b] = assets.clone();
+    }
     wallet.lp = (change_index == 6).then(|| points[5].clone());
-    pool.observe(node, &points, next, revision)
+    pool.observe(node, &points, next, revision)?;
+    Ok(assets)
 }
 
 pub(super) fn fund_wallets(node: &mut Backend, asset: &Program, provider: &mut Wallet, trader: &mut Wallet) -> Result<packed::Script> {

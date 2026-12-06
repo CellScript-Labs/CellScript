@@ -25,6 +25,24 @@ use std::{collections::BTreeMap, path::Path};
 
 const SHARE_BPS: u64 = 2_500;
 
+#[path = "fee_treasury/extension.rs"]
+mod extension;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lane {
+    Protocol,
+    Extension,
+}
+
+impl Lane {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Protocol => "fee-treasury",
+            Self::Extension => "fee-extension",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Route {
     Child,
@@ -46,10 +64,11 @@ struct FeePrograms {
     hold: Program,
     state: Program,
     vault: Program,
+    extension: Option<extension::Programs>,
 }
 
 impl FeePrograms {
-    fn compile(node: &Backend, cellc: &Path, route: Route, governor: u8, beneficiary: u8, programs: &mut Programs) -> Result<Self> {
+    fn compile(node: &Backend, cellc: &Path, route: Route, lane: Lane, programs: &mut Programs) -> Result<Self> {
         let root = node.run_dir.join("packages/finance");
         let artifacts = node.run_dir.join("artifacts");
         let compile =
@@ -68,11 +87,21 @@ impl FeePrograms {
         let treasury = root.join("protocol-fees");
         let state = compile(&treasury, "fee-protocol-state", EntrySelection::Action("verify".into()))?;
         let vault = compile(&treasury, "fee-protocol-vault", EntrySelection::Lock("hold_vault".into()))?;
+        let extension = if lane == Lane::Extension {
+            let root = root.join("extension-fees");
+            Some(extension::Programs {
+                state: compile(&root, "fee-extension-state", EntrySelection::Action("verify".into()))?,
+                vault: compile(&root, "fee-extension-vault", EntrySelection::Lock("hold_extension_vault".into()))?,
+                authority: node.key_labels[4],
+            })
+        } else {
+            None
+        };
         let pool = root.join(format!("fee-{}-pool", route.name()));
         copy_package(&root.join("pool"), &pool)?;
         pin_environment(&pool, &node.chain, &node.genesis)?;
         let callback_index = u32::try_from(node.deps.len() + 4)?;
-        FeeDeployment {
+        let deployment = FeeDeployment {
             rate: match &callback {
                 Some(program) => {
                     RateRoute::Child { policy: &policy.module, callback: &program.module, cell_dep_index: callback_index }
@@ -80,17 +109,21 @@ impl FeePrograms {
                 None => RateRoute::StateType { policy: &policy.module },
             },
             hold: &hold.module,
-            governor: node.owner(governor).calc_script_hash().unpack(),
+            governor: node.owner(node.key_labels[2]).calc_script_hash().unpack(),
             treasury: Some(TreasuryTerms {
                 state: &state.module,
                 vault: &vault.module,
-                beneficiary: node.owner(beneficiary).calc_script_hash().unpack(),
+                beneficiary: node.owner(node.key_labels[3]).calc_script_hash().unpack(),
                 share_bps: SHARE_BPS,
             }),
+        };
+        if let Some(extension) = &extension {
+            deployment.prepare_pool_with_extension(&pool, "dev", Some(&extension.terms(node)))?;
+        } else {
+            deployment.prepare_pool(&pool, "dev")?;
         }
-        .prepare_pool(&pool, "dev")?;
         programs.pool = compile(&pool, &format!("fee-{}-pool", route.name()), EntrySelection::Lock(LOCK_ENTRY.into()))?;
-        Ok(Self { callback, policy, hold, state, vault })
+        Ok(Self { callback, policy, hold, state, vault, extension })
     }
 
     fn installed<'a>(&'a self, programs: &'a Programs) -> Vec<&'a Program> {
@@ -98,6 +131,7 @@ impl FeePrograms {
             .into_iter()
             .chain(self.callback.iter())
             .chain([&self.policy, &self.hold, &self.state, &self.vault, &programs.pool])
+            .chain(self.extension.iter().flat_map(|programs| [&programs.state, &programs.vault]))
             .collect()
     }
 }
@@ -174,6 +208,13 @@ fn native_vault(lock: packed::Script, amount: u128) -> Result<Cell> {
     Ok((native_output(lock, data.len(), amount).context("native vault capacity")?, data))
 }
 
+fn empty_token_vault(lock: packed::Script, token: packed::Script) -> Result<Cell> {
+    let mut output = occupied(cell(lock, Some(token), 0u128.to_le_bytes().to_vec()))?;
+    let capacity = u64::from(output.0.capacity()) + 1;
+    output.0 = output.0.as_builder().capacity(capacity).build();
+    Ok(output)
+}
+
 fn retain(node: &Backend, point: &packed::OutPoint, data: Vec<u8>) -> Cell {
     (node.live[point].0.clone(), Bytes::from(data))
 }
@@ -229,7 +270,7 @@ fn initialise(
     provider: &mut Wallet,
     governor: u8,
     beneficiary: u8,
-) -> Result<(Pool, Custody)> {
+) -> Result<(Pool, Custody, Option<extension::Custody>)> {
     let (mut pool, mut genesis) = native_pool::initialise_candidate(node, programs, token, provider, true)?;
     let pool_id = pool.cells.identity.calc_script_hash();
     let hold = modules.hold.script(&[]);
@@ -248,10 +289,13 @@ fn initialise(
     let fee_state = occupied(cell(hold.clone(), Some(policy_type), policy.data(&modules.policy, &pool_id)?))?;
     let state = occupied(cell(hold, Some(state_type), treasury.data(&modules.state, &pool)?))?;
     let native = native_vault(vault.clone(), 0)?;
-    let mut token = occupied(cell(vault, Some(pool.cells.token.clone()), 0u128.to_le_bytes().to_vec()))?;
-    token.0 = token.0.clone().as_builder().capacity(u64::from(token.0.capacity()) + 1).build();
+    let token = empty_token_vault(vault, pool.cells.token.clone())?;
     let empty_capacity = [&state.0, &native.0, &token.0].into_iter().map(|output| u64::from(output.capacity())).sum();
     genesis.outputs.extend([fee_state, state, native, token]);
+    let extension = modules.extension.as_ref().map(|terms| terms.genesis(node, modules, &pool)).transpose()?;
+    if let Some(cells) = &extension {
+        genesis.outputs.extend(cells.clone());
+    }
     let tx = node.build(&genesis.inputs, genesis.outputs, 7, genesis.witnesses)?;
     let output = submit_checked(node, &modules.installed(programs), &tx, "fee-treasury-initialise")?;
     pool.observe(node, &output, pool.state, 0)?;
@@ -263,7 +307,8 @@ fn initialise(
         empty_capacity,
     };
     custody.observe(node, modules, &pool)?;
-    Ok((pool, custody))
+    let extension = extension.map(|cells| extension::Custody::from_genesis(cells, &output));
+    Ok((pool, custody, extension))
 }
 
 fn update_rate(
@@ -358,12 +403,20 @@ fn move_capacity(tx: &TransactionView, from: usize, to: usize) -> Result<Transac
 }
 
 struct TradeCandidate {
-    tx: TransactionView,
+    inputs: Vec<packed::OutPoint>,
+    outputs: Vec<Cell>,
+    witnesses: Vec<packed::WitnessArgs>,
     pool_state: PoolState,
     wallet_balances: [u128; 2],
     settled_amounts: [u128; 3],
     policy: Policy,
     treasury: Treasury,
+}
+
+impl TradeCandidate {
+    fn build(&self, node: &Backend) -> Result<TransactionView> {
+        node.build(&self.inputs, self.outputs.clone(), 5, self.witnesses.clone())
+    }
 }
 
 fn trade_candidate(
@@ -452,9 +505,10 @@ fn trade_candidate(
     let mut inputs = pool.points.clone();
     inputs.extend([funding.clone(), trader.a.clone(), trader.b.clone(), custody.policy_point.clone()]);
     inputs.extend(custody.vaults.clone());
-    let tx = node.build(&inputs, outputs, 5, vec![witness])?;
     Ok(TradeCandidate {
-        tx,
+        inputs,
+        outputs,
+        witnesses: vec![witness],
         pool_state: fill.next,
         wallet_balances: balances,
         settled_amounts: [fill.amount_in, fill.amount_out, cut],
@@ -476,25 +530,37 @@ fn trade(
     let funding = trader.funding()?;
     let candidate = trade_candidate(node, programs, modules, pool, custody, trader, &funding, case, bps)?;
     ensure!(candidate.settled_amounts == case.expected, "{} differs from the independent fixture", case.label);
-    let revision = candidate.policy.revision;
-    if revision == 1 {
+    let tx = candidate.build(node)?;
+    if candidate.policy.revision == 1 {
         let wrong_rate = trade_candidate(node, programs, modules, pool, custody, trader, &funding, case, bps + 1)?;
         let rate_verifier = if modules.callback.is_some() { &programs.pool } else { &modules.policy };
         node.reject(
-            &wrong_rate.tx,
+            &wrong_rate.build(node)?,
             rate_verifier,
             "fee-treasury-reject-unauthorized-quoted-rate",
             CellScriptRuntimeError::AssertionFailed.code() as i64,
         )?;
         node.reject(
-            &move_capacity(&candidate.tx, 8, 5)?,
+            &move_capacity(&tx, 8, 5)?,
             &modules.state,
             "fee-treasury-reject-underfunded-native-vault",
             CellScriptRuntimeError::AssertionFailed.code() as i64,
         )?;
     }
-    let out = submit_checked(node, &modules.installed(programs), &candidate.tx, case.label)?;
-    pool.observe(node, &out, candidate.pool_state, revision)?;
+    let out = submit_checked(node, &modules.installed(programs), &tx, case.label)?;
+    observe_trade(node, modules, pool, custody, trader, &out, candidate)
+}
+
+fn observe_trade(
+    node: &mut Backend,
+    modules: &FeePrograms,
+    pool: &mut Pool,
+    custody: &mut Custody,
+    trader: &mut Wallet,
+    out: &[packed::OutPoint],
+    candidate: TradeCandidate,
+) -> Result<()> {
+    pool.observe(node, out, candidate.pool_state, candidate.policy.revision)?;
     trader.a = out[3].clone();
     trader.b = out[4].clone();
     node.refresh(&trader.a)?;
@@ -587,7 +653,7 @@ fn run_route(node: &mut Backend, programs: &Programs, modules: &FeePrograms) -> 
     let installed = modules.installed(programs);
     let [mut provider, mut trader, mut governor, mut beneficiary] = protocol::deploy_and_fund(node, &installed, funds)?;
     let token = native_pool::fund_wallets(node, &programs.asset, &mut provider, &mut trader)?;
-    let (mut pool, mut custody) = initialise(node, programs, modules, token, &mut provider, governor.key, beneficiary.key)?;
+    let (mut pool, mut custody, _) = initialise(node, programs, modules, token, &mut provider, governor.key, beneficiary.key)?;
     update_rate(node, programs, modules, &pool, &mut custody, &mut governor, &mut beneficiary)?;
     trade(node, programs, modules, &mut pool, &mut custody, &mut trader, &TRADES[0])?;
     native_pool::liquidity(
@@ -620,34 +686,50 @@ fn run_route(node: &mut Backend, programs: &Programs, modules: &FeePrograms) -> 
     })
 }
 
-pub(super) fn run(node: &mut Backend, root: &Path, cellc: &Path, protocol_elf_hashes: &mut BTreeMap<String, String>) -> Result<()> {
+pub(super) fn run(
+    node: &mut Backend,
+    root: &Path,
+    cellc: &Path,
+    protocol_elf_hashes: &mut BTreeMap<String, String>,
+    lane: Lane,
+) -> Result<()> {
     let mut programs = Programs::compile(root, &node.run_dir, cellc, node, false)?;
     let base_deps = node.deps.clone();
     let mut confirmed = None;
     for route in [Route::Child, Route::StateType] {
         let start = node.records.len();
         node.deps.clone_from(&base_deps);
-        let modules = FeePrograms::compile(node, cellc, route, node.key_labels[2], node.key_labels[3], &mut programs)?;
+        let modules = FeePrograms::compile(node, cellc, route, lane, &mut programs)?;
         for program in modules.installed(&programs) {
             protocol_elf_hashes.insert(program.name.clone(), prefixed(&blake2b_256(program.code())));
         }
-        eprintln!("[finance-node] committing {} fee treasury lifecycle", route.name());
-        let effects = run_route(node, &programs, &modules).with_context(|| format!("{} fee treasury", route.name()))?;
-        let expected = Effects {
-            reserves: [50_705_113_417, 493_337],
-            paid: [5_423_171, 45],
-            minted: 2_432_696,
-            supply: 158_113_883,
-            custody_capacity: 54_900_000_001,
+        eprintln!("[finance-node] committing {} {}", route.name(), lane.name());
+        let effects = match lane {
+            Lane::Protocol => {
+                let effects = run_route(node, &programs, &modules).with_context(|| format!("{} fee treasury", route.name()))?;
+                let expected = Effects {
+                    reserves: [50_705_113_417, 493_337],
+                    paid: [5_423_171, 45],
+                    minted: 2_432_696,
+                    supply: 158_113_883,
+                    custody_capacity: 54_900_000_001,
+                };
+                ensure!(effects == expected, "confirmed fee treasury amounts differ from the independent fixture: {effects:?}");
+                serde_json::to_value(effects)?
+            }
+            Lane::Extension => {
+                let effects =
+                    extension::run_route(node, &programs, &modules).with_context(|| format!("{} fee extension", route.name()))?;
+                serde_json::to_value(effects)?
+            }
         };
-        ensure!(effects == expected, "confirmed fee treasury amounts differ from the independent fixture: {effects:?}");
         for record in &mut node.records[start..] {
             record["fee_route"] = json!(route.name());
         }
-        node.records
-            .push(json!({"case":"fee-treasury-confirmed-effects","status":"matched","fee_route":route.name(),"effects":effects}));
-        if let Some(prior) = confirmed {
-            ensure!(prior == effects, "the two fee routes settled different confirmed effects");
+        node.records.push(json!({"case":format!("{}-confirmed-effects", lane.name()),"status":"matched",
+            "fee_route":route.name(),"effects":effects}));
+        if let Some(prior) = &confirmed {
+            ensure!(prior == &effects, "the two fee routes settled different confirmed effects");
         }
         confirmed = Some(effects);
     }

@@ -67,3 +67,4 @@ cargo test --locked -p cellscript --test finance_protocol signed_extension_charg
 ```
 
 [Offline deployment](../../ckb-sdk-builder/README.md#build-a-governed-fee-deployment)
+[Pinned-node lifecycle](../../ckb-sdk-builder/README.md#extension-charges-and-rebates-on-the-pinned-node)

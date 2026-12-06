@@ -148,7 +148,7 @@ struct Options {
     concentrated: bool,
     split_route: bool,
     fee_tiers: bool,
-    fee_treasury: bool,
+    fee_treasury: Option<fee_treasury::Lane>,
     native_settlement: bool,
     native_pool: bool,
     backed_claims: bool,
@@ -186,7 +186,7 @@ impl Options {
             concentrated: false,
             split_route: false,
             fee_tiers: false,
-            fee_treasury: false,
+            fee_treasury: None,
             native_settlement: false,
             native_pool: false,
             backed_claims: false,
@@ -218,7 +218,11 @@ impl Options {
                     value.concentrated = next == "concentrated-pool";
                     value.split_route = next == "split-route";
                     value.fee_tiers = next == "fee-tiers";
-                    value.fee_treasury = next == "fee-treasury";
+                    value.fee_treasury = match next.as_str() {
+                        "fee-treasury" => Some(fee_treasury::Lane::Protocol),
+                        "fee-extension" => Some(fee_treasury::Lane::Extension),
+                        _ => None,
+                    };
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
                     value.backed_claims = next == "backed-claims";
@@ -228,8 +232,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "fee-treasury" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, fee-treasury, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, fee-treasury, fee-extension, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
                     }
                 }
                 "--profile" => {
@@ -252,7 +256,7 @@ impl Options {
             || value.concentrated
             || value.split_route
             || value.fee_tiers
-            || value.fee_treasury
+            || value.fee_treasury.is_some()
             || value.native_settlement
             || value.native_pool
             || value.backed_claims
@@ -324,8 +328,8 @@ impl Options {
             "split-route"
         } else if self.fee_tiers {
             "fee-tiers"
-        } else if self.fee_treasury {
-            "fee-treasury"
+        } else if let Some(lane) = self.fee_treasury {
+            lane.name()
         } else if self.operations {
             "operations"
         } else if self.c4 {
@@ -380,6 +384,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
         ("finance_node/fee_treasury.rs", include_str!("finance_node/fee_treasury.rs")),
+        ("finance_node/fee_treasury/extension.rs", include_str!("finance_node/fee_treasury/extension.rs")),
         ("finance_client/fee_deployment.rs", include_str!("../../finance_client/fee_deployment.rs")),
         ("finance_client/swap_fees.rs", include_str!("../../finance_client/swap_fees.rs")),
         ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),
@@ -727,8 +732,11 @@ fn execute(options: &Options) -> Result<()> {
     if options.c4 {
         keys.push(if options.second { 0x69 } else { 0x67 });
     }
-    if options.concentrated || options.fee_treasury {
+    if options.concentrated || options.fee_treasury.is_some() {
         keys.push(0x67);
+    }
+    if options.fee_treasury == Some(fee_treasury::Lane::Extension) {
+        keys.push(0x68);
     }
     eprintln!("[finance-node] starting disposable pinned node");
     let mut node = backend::Backend::start(options.ckb_repo.clone(), options.ckb_bin.clone(), options.run.clone(), keys)?;
@@ -739,8 +747,8 @@ fn execute(options: &Options) -> Result<()> {
             return temporal::run(&mut node);
         }
         eprintln!("[finance-node] compiling public finance packages for genesis {}", node.genesis);
-        if options.fee_treasury {
-            return fee_treasury::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes);
+        if let Some(lane) = options.fee_treasury {
+            return fee_treasury::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
         }
         if options.native_settlement {
             let asset = native_settlement::compile(&node, &options.root, &options.cellc)?;

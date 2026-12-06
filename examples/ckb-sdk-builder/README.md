@@ -586,6 +586,31 @@ The node report captures signed transaction bytes, verifier identities,
 preflight cycles, block inclusion, and the matching final effects for both
 routes. [Protocol fee rules](../finance/protocol-fees/README.md)
 
+### Extension charges and rebates on the pinned node
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned-ckb-binary \
+  --cellc target/debug/cellc --lane fee-extension \
+  --run-dir target/finance-node/fee-extension
+```
+
+Both fee routes deploy the same extension state and vault artifacts and
+give the extension authority its own wallet. Each route prefunds both vaults,
+then settles native and token charges and rebates across both swap directions
+and amount modes. A fifth swap exercises a signed zero adjustment. The
+fixture also opens and fully redeems an LP holding while the extension and
+protocol vaults retain their original OutPoints. The extension authority
+withdraws only its own liability. The node reads back the unchanged pool,
+FeeState and protocol vault OutPoints after that withdrawal.
+
+Signed dry runs reach the deployed scripts with a wrong approval Lock, a
+one-shannon vault deficit, a debit one unit above the signed cap, a reused
+receipt and a withdrawal authorized by the protocol beneficiary. The report
+records the rejecting verifier and reconciles actual reserves, liabilities,
+wallet proceeds and occupied capacity for the confirmed transactions.
+[Extension rules](../finance/extension-fees/README.md)
+
 ### Native CKB and token settlement
 
 ```bash
