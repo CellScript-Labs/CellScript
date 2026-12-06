@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "finance_signed_claim.rs"]
+mod signed_claim;
+
 #[path = "../../examples/finance_client/claim_accounting.rs"]
 #[allow(dead_code)]
 mod claim_accounting;
@@ -55,8 +58,13 @@ struct ClaimPrograms {
 }
 
 fn claim_programs(programs: &Programs) -> ClaimPrograms {
+    claim_programs_with_genesis(programs, [0x11; 32])
+}
+
+fn claim_programs_with_genesis(programs: &Programs, genesis: [u8; 32]) -> ClaimPrograms {
     let finance = programs._directory.path().join("finance");
-    let control = Program::compile(&finance.join("concentrated-state-lock"), "claim-state-lock", false);
+    let control =
+        Program::compile_entry_with_genesis(&finance.join("concentrated-state-lock"), "claim-state-lock", false, "verify", genesis);
     let mut bindings = String::from("module finance_claim_deployment;\n");
     for (function, digest) in [
         ("network_domain", [0x11; 32]),
@@ -69,7 +77,7 @@ fn claim_programs(programs: &Programs) -> ClaimPrograms {
         bindings.push_str(&format!("public fn {function}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
     }
     std::fs::write(finance.join("claim-deployment/src/lib.cell"), bindings).unwrap();
-    let claims = Program::compile(&finance.join("claims"), "claim-swap", true);
+    let claims = Program::compile_entry_with_genesis(&finance.join("claims"), "claim-swap", true, "verify", genesis);
     let deployment = ClaimDeployment {
         network: [0x11; 32],
         claims: claims.script(&[]).code_hash(),

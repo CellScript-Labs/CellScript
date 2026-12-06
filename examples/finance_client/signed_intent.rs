@@ -55,12 +55,16 @@ pub struct AuthorizationDomain {
 
 impl AuthorizationDomain {
     pub fn message(self, state: &[u8], nonce: u64) -> Option<[u8; 152]> {
+        self.message_for(SWAP_DOMAIN, state, nonce)
+    }
+
+    pub(crate) fn message_for(self, domain: &[u8; 16], state: &[u8], nonce: u64) -> Option<[u8; 152]> {
         if state.len() != STATE_BYTES {
             return None;
         }
         let scope = cellscript_artifact_checker::ckb_blake2b256(state.get(..SCOPE_BYTES)?);
         let mut message = [0; 152];
-        message[..16].copy_from_slice(SWAP_DOMAIN);
+        message[..16].copy_from_slice(domain);
         message[16..48].copy_from_slice(&self.network);
         message[48..80].copy_from_slice(&self.genesis);
         message[80..112].copy_from_slice(&self.instance);
@@ -80,9 +84,13 @@ pub fn freeze_deployment(
     signer: [u8; 32],
     bip340: [u8; 32],
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    freeze_bindings(package, &[("INTENT_GENESIS", genesis), ("INTENT_SIGNER", signer), ("INTENT_BIP340", bip340)])
+}
+
+pub(crate) fn freeze_bindings(package: &Path, bindings: &[(&str, [u8; 32])]) -> Result<(), Box<dyn Error + Send + Sync>> {
     let path = package.join("src/main.cell");
     let mut source = fs::read_to_string(&path)?;
-    for (marker, value) in [("INTENT_GENESIS", genesis), ("INTENT_SIGNER", signer), ("INTENT_BIP340", bip340)] {
+    for &(marker, value) in bindings {
         let old = format!("Hash::zero(); // {marker}");
         if source.matches(&old).count() != 1 || value == [0; 32] {
             return Err(

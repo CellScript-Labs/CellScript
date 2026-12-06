@@ -310,7 +310,7 @@ fn tagged_dispatch_checks_every_variant_and_retains_common_helper_admission_boun
             let error =
                 cellscript::artifact::compile_artifact_metadata(&unsupported, options(CompilerDiagnostics::default()), declaration)
                     .unwrap_err();
-            assert!(error.message.contains("policy common call requires a retained scalar/Unit callable body"), "{error}");
+            assert!(error.message.contains("V2419: policy call requires a retained callable body"), "{error}");
         }
     }
 }

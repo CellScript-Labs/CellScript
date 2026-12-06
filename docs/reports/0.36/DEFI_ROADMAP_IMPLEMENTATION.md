@@ -37,7 +37,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, origin identity and range. Signed VM transactions settle fees for identical, overlapping and disjoint positions. The pinned node accepts two separate owners at the same range, funding changes, full withdrawal, reopening, transfer and funded closure after the new owner collects the position's fees. Three positions also collect their own post-crossing fees in signed CKB-VM transactions. |
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Both node swaps build their proofs from the confirmed tick history. General route materialization remains open. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. Claim-funded constant-product swaps also commit on the private node. Delegated payment, mixed claim-funded batches and general multi-owner net settlement remain open. |
-| [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. Delegated authority remains open. |
+| [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. The [signed claim mandate](#scoped-signed-claim-redemption) exercises delegated typed-asset redemption in complete CKB-VM transactions. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports checked code for both. Concentrated-pool integration remains open. |
@@ -46,7 +46,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. On-chain notifications, delegation and independent integration remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
-| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [scoped A-for-B mandate](#scoped-signed-swap-intents) runs owner-registered and detached authorization through the same settlement rules. The VM fixture exercises stale-quote rebuilding, replay, owner revocation and refund. Consensus-backed genesis verification, private-node acceptance, delegated position operations and batch authorization remain open. |
+| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node) runs matched owner-registered and detached authorization on the pinned private node with an actual genesis HeaderDep. The [typed-asset Claim mandate](#scoped-signed-claim-redemption) matches both modes in CKB-VM and exercises rebuilding, nonce use, revocation and owner recovery. Typed Claim node acceptance, delegated native Claim and position operations, and batch authorization remain open. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
 ### Concentrated tick proofs and route inputs
@@ -2316,8 +2316,7 @@ The first registered authorization used 2,735,472 cycles and 1,381 bytes in
 a separate owner-signed transaction. The VM archive includes packed Header
 resolutions so replay can reconstruct fresh contexts. These fixtures use
 synthetic resolved headers. CKB consensus checks HeaderDep membership in
-the current canonical chain. Delegated claim and LP operations and batched
-authorizations remain open.
+the current canonical chain. The scoped typed-asset Claim mandate uses the same genesis and nonce boundaries with its own operation domain.
 [Pinned CKB HeaderDep validation](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/verification/contextual/src/contextual_block_verifier.rs#L74-L84)
 
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
@@ -2375,6 +2374,51 @@ All eight CellScript ELF exports pass
 `d43e75296f789366e87bc776a680cee562ba2968fa699854d6a99bdfae9b24a9`.
 Measurements describe a disposable private node and this fixture.
 Independent review and frozen financial resource ceilings remain open.
+
+### Scoped signed claim redemption
+
+The [delegated Claim Lock](../../../examples/finance/signed-claim-intent/README.md)
+binds a Type ID mandate, exact vault and controller, claim Type, underlying
+asset Type, delegate, recipient, amount interval, fee ceiling and payment
+capacity ceiling. The existing claim Type and reserve Lock still enforce
+one-to-one backing, exact payment and custody capacity. Only the mandate
+Lock grants delegated spending authority. The state input precedes the
+ticket to give the mandate Lock and claim Type separate witness slots.
+The compiler reads each CellDataView in its owning invocation. The bounded
+profile uses the existing grammar, ABI and package closure.
+
+The matched VM candidates both burn 2,500 claim units from the same vault
+and nonce and pay the same recipient. They have identical raw transaction
+bytes and native delegate signatures.
+
+| Claim authorization | CKB-VM cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Registered | 2,991,190 | 2,672 | 305 |
+| Detached | 6,633,322 | 2,672 | 305 |
+
+The first owner registration uses 2,726,095 cycles and 1,344 bytes in a
+separate signed transaction. Detached authorization uses no registration
+transaction and costs 3,642,132 additional cycles in the matched redemption.
+This is the same credential trade-off as the swap comparison, here exercised
+with genuine claim accounting and the ordinary vault and reserve Scripts.
+
+The owner-signed competing redemption consumes the original vault and reserve.
+The delegate rebuilds the candidate using the same owner signature and a
+fresh native signature. The fixture exercises both authorization modes,
+wrong genesis and recipient, both amount limits, a foreign mandate instance,
+nonce reuse and owner revocation. The last redemption burns the full
+custodied balance and the owner recovers the exact capacity rebate. The
+independently funded holder still has 3,500 units backed by 3,500 reserve
+units. The partial ticket recovery also passes as a VM preflight.
+
+The recorded archive contains 16 accepted and 12 rejected VM cases and is
+identified by `3b1575d7289e3278b7094431d15114ea3e868b76dbd41e11f67a6d86e1950e58`.
+The report SHA-256 is
+`4b4631900a9e9e3dc7cb2801957429a88d056a8bed011894bf303c6886cf9f2c`.
+The [fixture](../../../tests/support/finance_signed_claim.rs) builds the
+replacement through the public ProtocolBundle and runs all groups.
+Private-node acceptance of delegated Claim, delegation of native Claim
+and LP Position operations, and batch authority remain open.
 
 ## Foundation branch integration
 

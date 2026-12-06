@@ -50,6 +50,14 @@ release returns the residual claim and its capacity to the same holder. A full
 release returns that capacity in an empty untyped Cell under the holder's Lock.
 The signed transaction accounts separately for payment Cell funding and fees.
 
+### Delegated typed-asset redemption
+
+The [signed claim mandate](../signed-claim-intent/README.md) uses these same
+vault and claim Types. Its separate custody Lock allows a named delegate to
+redeem a bounded amount to the holder's chosen recipient under a registered
+commitment or a detached signature. The ordinary claim Type still accounts
+for the exact payment, reserve and residual ticket.
+
 ### Constant-product swap
 
 Set `swap_pool_code_hash` to the exact deployed finance pool Lock binary's

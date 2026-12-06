@@ -1,0 +1,15 @@
+[package]
+cellscript_version = ">=0.33.0-alpha.2"
+edition = "2027"
+name = "finance_signed_claim_intent"
+version = "0.1.0"
+entry = "src/main.cell"
+
+[dependencies]
+finance_claims = { path = "../claims" }
+finance_deployment = { path = "../deployment" }
+finance_layouts = { path = "../layouts" }
+
+[build]
+target = "riscv64-elf"
+target_profile = "ckb"
