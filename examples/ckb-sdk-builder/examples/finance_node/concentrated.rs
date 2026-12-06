@@ -27,10 +27,13 @@ use cellscript::{
 use cellscript_ckb_adapter::CkbSdkAcceptance;
 use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*, H256};
 use serde_json::{json, Value};
-use std::{fs, path::Path};
+use std::{fs, path::Path, rc::Rc};
 
 #[path = "concentrated_multiple_positions.rs"]
 mod multiple_positions;
+#[path = "concentrated_position_migration.rs"]
+mod position_migration;
+pub(super) use position_migration::run as run_position_migration;
 #[path = "concentrated_position_intent.rs"]
 mod position_intent;
 #[path = "concentrated_range_settlement.rs"]
@@ -52,13 +55,13 @@ enum TickRead<'a> {
 }
 
 pub struct Programs {
-    asset: Program,
-    reserve: Program,
-    state_lock: Program,
+    asset: Rc<Program>,
+    reserve: Rc<Program>,
+    state_lock: Rc<Program>,
     pool: Program,
     position: Program,
-    swap: Program,
-    funding: Option<Program>,
+    swap: Rc<Program>,
+    funding: Option<Rc<Program>>,
 }
 
 impl Programs {
@@ -67,34 +70,62 @@ impl Programs {
         let finance = packages.join("finance");
         copy_package(&root.join("examples/finance"), &finance)?;
         copy_package(&root.join("examples/finance_math"), &packages.join("finance_math"))?;
+        Self::compile_deployment(node, &finance, cellc, unified, None, None)
+    }
+
+    fn compile_deployment(
+        node: &Backend,
+        finance: &Path,
+        cellc: &Path,
+        unified: bool,
+        migration_entry: Option<&str>,
+        shared: Option<&Self>,
+    ) -> Result<Self> {
         let artifacts = node.run_dir.join("artifacts");
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
-        let asset = compile("asset", true)?;
-        let reserve = compile("reserve", false)?;
-        let state_lock = compile("concentrated-state-lock", false)?;
-        let position = compile("concentrated-position", true)?;
-        let swap_entry = if unified { "verify_unified" } else { "verify" };
-        let swap = Program::compile_entry(
-            &finance.join("concentrated-swap"),
-            "concentrated-swap",
-            EntrySelection::Action(swap_entry.into()),
-            cellc,
-            node,
-            &artifacts,
-        )?;
-        let funding = (!unified)
-            .then(|| {
-                Program::compile_entry(
-                    &finance.join("concentrated-swap"),
-                    "concentrated-range-funding",
-                    EntrySelection::Action("verify_funding".into()),
-                    cellc,
-                    node,
-                    &artifacts,
-                )
-            })
-            .transpose()?;
-        ensure!(position.code().len() <= 104 * 1024, "concentrated position exceeds its ELF budget");
+        let (asset, reserve, state_lock, swap, funding) = if let Some(shared) = shared {
+            (shared.asset.clone(), shared.reserve.clone(), shared.state_lock.clone(), shared.swap.clone(), shared.funding.clone())
+        } else {
+            let asset = Rc::new(compile("asset", true)?);
+            let reserve = Rc::new(compile("reserve", false)?);
+            let state_lock = Rc::new(compile("concentrated-state-lock", false)?);
+            let swap_entry = if unified { "verify_unified" } else { "verify" };
+            let swap = Rc::new(Program::compile_entry(
+                &finance.join("concentrated-swap"),
+                "concentrated-swap",
+                EntrySelection::Action(swap_entry.into()),
+                cellc,
+                node,
+                &artifacts,
+            )?);
+            let funding = (!unified)
+                .then(|| {
+                    Program::compile_entry(
+                        &finance.join("concentrated-swap"),
+                        "concentrated-range-funding",
+                        EntrySelection::Action("verify_funding".into()),
+                        cellc,
+                        node,
+                        &artifacts,
+                    )
+                    .map(Rc::new)
+                })
+                .transpose()?;
+            (asset, reserve, state_lock, swap, funding)
+        };
+        let position = match migration_entry {
+            Some(entry) => Program::compile_entry(
+                &finance.join("concentrated-migration-position"),
+                &format!("concentrated-migration-{entry}-position"),
+                EntrySelection::Action(entry.into()),
+                cellc,
+                node,
+                &artifacts,
+            )?,
+            None => compile("concentrated-position", true)?,
+        };
+        let position_bytes = if migration_entry.is_some() { 160 * 1024 } else { 104 * 1024 };
+        ensure!(position.code().len() <= position_bytes, "concentrated position exceeds its ELF budget");
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
             ("asset_code_hash", ckb_hash::blake2b_256(asset.code())),
@@ -109,15 +140,17 @@ impl Programs {
             bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
         }
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
-        let pool = compile("concentrated-pool", true)?;
+        let pool_name =
+            migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
+        let pool = Program::compile(&finance.join("concentrated-pool"), &pool_name, true, cellc, node, &artifacts)?;
         ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
         Ok(Self { asset, reserve, state_lock, pool, position, swap, funding })
     }
 
     pub fn all(&self) -> Vec<&Program> {
-        [&self.asset, &self.reserve, &self.state_lock, &self.pool, &self.position, &self.swap]
+        [self.asset.as_ref(), self.reserve.as_ref(), self.state_lock.as_ref(), &self.pool, &self.position, self.swap.as_ref()]
             .into_iter()
-            .chain(&self.funding)
+            .chain(self.funding.as_deref())
             .collect()
     }
 
@@ -370,10 +403,18 @@ fn open_position(
             programs.pool.witness(&coords)?,
             packed::WitnessArgs::default(),
             packed::WitnessArgs::default(),
-            programs.position.witness(&coords)?,
+            if programs.position.entry == "verify" {
+                programs.position.witness(&coords)?
+            } else {
+                programs.position.witness(&position_migration::position_entry(None))?
+            },
         ],
     )?;
-    let (open, admission) = submit(node, programs, &open)?;
+    let (open, admission) = if programs.position.entry == "verify" {
+        submit(node, programs, &open)?
+    } else {
+        submit_with_limits(node, programs, &open, 4096, 1024)?
+    };
     let opened = node.complete_submitted(&open, label, admission)?;
     let (issued, issued_data) = node.refresh(&opened[3])?;
     ensure!(

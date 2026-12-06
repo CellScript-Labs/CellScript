@@ -89,8 +89,15 @@ an unchanged command after a competing target update, and fee claims
 that remain on the exhausted source Position. The atomic path
 implements the explicit skip branch. A selected swap requires a
 destination verifier for the ordered swap and funding transcript.
-Pinned-node submission for the concentrated migration is a separate
-acceptance path.
+
+The pinned-node lane runs the same skip branch through the standard
+wallet SDK. It reconstructs both confirmed tick trees, admits both
+deployments, and verifies that the node rejects the signed original
+after its destination predecessor is spent. Its replacement retains
+the original command and carries a fresh holder signature. The
+Developer default uses frozen-source admission. The Architect run
+adds independent verification of each authored group.
+[Pinned-node reproduction](../../ckb-sdk-builder/README.md#atomic-concentrated-position-migration)
 
 ```sh
 cargo test --locked -p cellscript --test finance_concentrated_position_migration

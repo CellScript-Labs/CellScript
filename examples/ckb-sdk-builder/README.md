@@ -803,6 +803,32 @@ uses the same signing, CellDep resolution and node preflight in both
 modes.
 [Policy record and deployment order](../finance/README.md#authorized-migration-between-deployed-pool-policies)
 
+### Atomic concentrated Position migration
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane concentrated-position-migration \
+  --run-dir target/finance-node/concentrated-position-migration-developer
+```
+
+The command uses Developer source admission by default. For the paired
+Architect run, use a fresh `--run-dir` and add
+`--artifact-assurance independent`. Keep the same CKB, SDK and compiler
+versions.
+
+The fixture deploys distinct pool and Position Types and publishes their
+exact authorization under a native Type ID. It reconstructs both live tick
+trees from confirmed blocks, signs a migration with the original holder,
+and submits it with the standard SDK. It checks that a competing
+destination update makes the original signed transaction stale, then
+rebuilds and signs with the same serialized command. Both settlements
+reuse the withdrawal proceeds, refund the remainder to the holder, and
+keep the source fees and fractional carry after a full liquidity exit.
+The fixture covers the explicit skip option in the migration command.
+
+[Exact transaction layout](../finance/concentrated-position-migration/README.md#atomic-withdrawal-and-redeposit)
+
 ### CKB temporal admission
 
 ```bash

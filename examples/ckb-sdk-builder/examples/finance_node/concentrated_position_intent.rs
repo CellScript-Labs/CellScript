@@ -290,7 +290,14 @@ pub(crate) fn run(
     )
     .map_err(anyhow::Error::msg)?;
     let intent = Program::compile(&package, "signed-position-intent", false, cellc, node, &node.run_dir.join("artifacts"))?;
-    let sources = [&programs.asset, &programs.reserve, &programs.state_lock, &programs.pool, &programs.position, &intent];
+    let sources = [
+        programs.asset.as_ref(),
+        programs.reserve.as_ref(),
+        programs.state_lock.as_ref(),
+        &programs.pool,
+        &programs.position,
+        &intent,
+    ];
     let mut deployment = sources.iter().map(|p| (p.name.as_str(), p.code())).collect::<Vec<_>>();
     deployment.insert(5, (VERIFIER_NAME, &verifier));
     let [owner, delegate, recipient, issuer] = node.key_labels.as_slice().try_into().context("expected four Position fixture keys")?;
