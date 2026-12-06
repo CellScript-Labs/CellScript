@@ -1041,6 +1041,17 @@ bytes. The run's
 
 ## Compiler, grammar and package tooling findings
 
+The liquidity verifier exposed a contextual-name parser defect. The parser
+accepted `let claim = amount;` and then interpreted the reference in
+`return (claim);` as the start of a receipt operation. It reported an
+unexpected closing parenthesis. The expression parser now uses the next
+token to distinguish ordinary `claim` and `settle` names from the prefix
+operations. The existing named Cell operand paths keep their AST forms
+and type checking. A case combining both ordinary names passes the
+formatter and the production ELF build. The locked production builds of
+the deployed claim Type and pool Lock produce byte-identical ELFs before
+and after the parser change.
+
 | Area | Observed in protocol packages | Proposed change |
 | --- | --- | --- |
 | Signed decimal literals | Both `private const MIN_TICK: i32 = -4096;` and `let minimum: i32 = -4096;` failed with a type mismatch because the unary expression inferred `u64`. | Fixed contextual `i32` literals and named constant lowering. Lowering uses the existing signed arithmetic representation. The `i32::MIN` case subtracts one from `-2147483647` in typed IR. |

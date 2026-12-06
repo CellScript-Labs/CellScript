@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Ordinary expressions can read bindings named `claim` and `settle`.
+The lifecycle forms keep their named Cell operands.
+
 `hash_pair` and `ckb::hash_data_packed` can run in the same verified entry.
 The two inputs to `hash_pair` use the checked fixed-width CKB hash transport
 and retain the raw ordered 64-byte preimage.

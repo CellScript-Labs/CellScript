@@ -36,6 +36,32 @@ fn after() -> (u64, u64) { return (0, 0); }
 }
 
 #[test]
+fn lifecycle_words_parse_as_ordinary_names_without_an_operand() -> Result<()> {
+    for name in ["claim", "settle"] {
+        let reference = lex(&format!("({name})"))?;
+        assert!(matches!(Parser::new(&reference).parse_expr()?, Expr::Identifier(actual) if actual == name));
+
+        let addition = lex(&format!("{name} + 1"))?;
+        let Expr::Binary(addition) = Parser::new(&addition).parse_expr()? else { panic!("expected an ordinary addition") };
+        assert!(matches!(*addition.left, Expr::Identifier(actual) if actual == name));
+
+        let call = lex(&format!("{name}(position)"))?;
+        assert!(matches!(Parser::new(&call).parse_expr()?, Expr::Call(_)));
+    }
+    for source in ["claim voucher", "claim\n(voucher)"] {
+        let tokens = lex(source)?;
+        let Expr::Claim(operation) = Parser::new(&tokens).parse_expr()? else { panic!("expected a claim operation") };
+        assert!(matches!(*operation.receipt, Expr::Identifier(name) if name == "voucher"));
+    }
+    for source in ["settle position", "settle\n(position)"] {
+        let tokens = lex(source)?;
+        let Expr::Settle(operation) = Parser::new(&tokens).parse_expr()? else { panic!("expected a settlement operation") };
+        assert!(matches!(*operation.expr, Expr::Identifier(name) if name == "position"));
+    }
+    Ok(())
+}
+
+#[test]
 fn fixed_value_profile_expands_to_the_canonical_closed_ability_set() {
     let module = parse(
             &lex("module profile;\nstruct Pair<T: fixed_value> { left: T, right: T, }\nfn id<T: non_linear + fixed + copy + serializable + store + drop>(value: T) -> T { value }")

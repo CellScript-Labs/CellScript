@@ -810,7 +810,9 @@ semantics. It has a different envelope from complete `replace`; Lock and capacit
 equality are not supplied by that syntax. `claim voucher` and `settle before`
 are prefix expressions that can provide admitted tail values. Receipt claims
 retain their declared resource/shared result type; settlement retains its
-applicable state/output obligations. Their actual input/result coordinates and
+applicable state/output obligations. Both operations require a named Cell
+operand. In expressions such as `(claim)` or `settle + 1`, the names refer
+to ordinary values. The lifecycle operations' input and result coordinates and
 remaining evidence boundaries are shown by `cellc expand`. See the shared
 [unique/retire](../tests/syntax_combo/authoring/branch-unique-retire.cell),
 [receipt](../tests/syntax_combo/authoring/receipt-claim-kernel.cell) and

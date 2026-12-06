@@ -657,10 +657,10 @@ impl Parser<'_> {
                 if matches!(self.ident_like_name().as_deref(), Some("consume_each" | "create_each")) {
                     return self.parse_bounded_collection_each();
                 }
-                if matches!(self.ident_like_name().as_deref(), Some("claim")) && !self.check_next_lparen() {
+                if matches!(self.ident_like_name().as_deref(), Some("claim")) && self.has_lifecycle_operand() {
                     return self.parse_claim_expr();
                 }
-                if matches!(self.ident_like_name().as_deref(), Some("settle")) && !self.check_next_lparen() {
+                if matches!(self.ident_like_name().as_deref(), Some("settle")) && self.has_lifecycle_operand() {
                     return self.parse_settle_expr();
                 }
                 let name = self.parse_name_path()?;
@@ -731,8 +731,14 @@ impl Parser<'_> {
         }))
     }
 
-    fn check_next_lparen(&self) -> bool {
-        self.peek(1).kind == TokenKind::LParen
+    fn has_lifecycle_operand(&self) -> bool {
+        // Lifecycle operands must resolve to named Cells. Keep the existing
+        // interpretation of a grouped operand after a line break.
+        self.peek(1).kind != TokenKind::LParen
+            && self
+                .following_non_newline()
+                .next()
+                .is_some_and(|token| token.kind == TokenKind::LParen || Self::token_ident_like_name(&token.kind).is_some())
     }
 
     fn parse_array_expr(&mut self) -> Result<Expr> {
