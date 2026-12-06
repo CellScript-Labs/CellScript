@@ -266,6 +266,10 @@ fn interface_callable_signature_cannot_be_forged_after_outer_hash_rebinding() {
 }
 
 fn fixed_result_fixture(diagnostics: cellscript::CompilerDiagnostics) -> Fixture {
+    fixed_result_fixture_with_extra_call(diagnostics, "")
+}
+
+fn fixed_result_fixture_with_extra_call(diagnostics: cellscript::CompilerDiagnostics, extra: &str) -> Fixture {
     let source = r#"
 module checked_result;
 struct Pair { left: u64, right: u64, }
@@ -279,8 +283,9 @@ action verify(witness value: Pair, witness expected: Pair) {
     require result.right == expected.right;
 }
 "#;
+    let source = source.replace("    require result.left == expected.left;", &format!("{extra}    require result.left == expected.left;"));
     let compiled = cellscript::compile_with_executable_surface_policy(
-        source,
+        &source,
         CompileOptions { source_contracts: true, diagnostics, target: Some("riscv64-elf".into()), ..CompileOptions::default() },
         ExecutableSurfacePolicy::DenyFailClosed,
     )
@@ -293,6 +298,51 @@ action verify(witness value: Pair, witness expected: Pair) {
     };
     fixture.check().unwrap();
     fixture
+}
+
+#[test]
+fn shared_result_frame_keeps_every_machine_call_bound_to_its_own_buffer() {
+    let extra = "    let second = build(8, 7, 6, 5, 4, 3, 2, 1, value);\n    require second.left > 0;\n";
+    for diagnostics in retained_result_diagnostics() {
+        let valid = fixed_result_fixture_with_extra_call(diagnostics, extra);
+        let caller = valid.record.entries.iter().position(|entry| entry.name == "verify").unwrap();
+        let compressed = &valid.record.entries[caller];
+        assert_eq!(compressed.fixed_result_calls.len(), 2);
+        assert!(compressed.fixed_result_calls.iter().all(|call| call.buffers.is_empty()));
+        assert_ne!(compressed.fixed_result_calls[0].buffer_offset, compressed.fixed_result_calls[1].buffer_offset);
+
+        let mut inline = valid.clone();
+        let entry = &mut inline.record.entries[caller];
+        let frame = entry.fixed_result_frame.take().unwrap();
+        for call in &mut entry.fixed_result_calls {
+            call.scalar_region_bytes = Some(frame.scalar_region_bytes);
+            call.buffer_region_end = Some(frame.buffer_region_end);
+            call.buffers.clone_from(&frame.buffers);
+        }
+        inline.rebind_sidecars();
+        inline.check().unwrap();
+        assert!(serde_json::to_vec(&valid.record).unwrap().len() < serde_json::to_vec(&inline.record).unwrap().len());
+        assert_eq!(valid.artifact, inline.artifact);
+
+        for mutation in ["omit-frame", "mix-layouts", "duplicate-local", "wrong-buffer", "omit-call"] {
+            let mut changed = valid.clone();
+            let entry = &mut changed.record.entries[caller];
+            match mutation {
+                "omit-frame" => entry.fixed_result_frame = None,
+                "mix-layouts" => entry.fixed_result_calls[1].scalar_region_bytes = Some(frame.scalar_region_bytes),
+                "duplicate-local" => {
+                    let buffers = &mut entry.fixed_result_frame.as_mut().unwrap().buffers;
+                    buffers.push(buffers[0].clone());
+                }
+                "wrong-buffer" => entry.fixed_result_calls[1].buffer_offset = entry.fixed_result_calls[0].buffer_offset,
+                "omit-call" => { entry.fixed_result_calls.pop(); }
+                _ => unreachable!(),
+            }
+            changed.rebind_sidecars();
+            let error = changed.check().expect_err("rebound shared layout must fail independently");
+            assert_eq!(error.code, CheckerRejectionCode::V2407AbiOrStackInvalid, "{diagnostics}, {mutation}: {error}");
+        }
+    }
 }
 
 #[test]

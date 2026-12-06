@@ -172,7 +172,12 @@ pub(super) fn sign_extend_12(value: u32) -> i64 {
 
 pub(super) fn validate_control_flow(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
     let blocks = record.blocks.iter().map(|block| (block.id.as_str(), block)).collect::<BTreeMap<_, _>>();
-    let find_block = |address| record.blocks.iter().find(|block| block.range.contains(address));
+    // Record graph validation establishes a contiguous, address-ordered text
+    // partition and lexicographically ordered edges before this pass runs.
+    let find_block = |address| {
+        let index = record.blocks.partition_point(|block| block.range.end <= address);
+        record.blocks.get(index).filter(|block| block.range.contains(address))
+    };
     for edge in record.edges.iter().filter(|edge| matches!(edge.kind, EdgeKind::Fallthrough | EdgeKind::ConditionalFallthrough)) {
         if blocks[edge.from.as_str()].range.end != blocks[edge.to.as_str()].range.start {
             return Err(CheckerError::new(
@@ -205,7 +210,9 @@ pub(super) fn validate_control_flow(record: &VerifiedLoweringRecord, elf: &Parse
             DecodedControlFlowKind::DirectJump => &[EdgeKind::Jump, EdgeKind::Call, EdgeKind::ConditionalTaken],
         };
         let edge_exists = from.id == to.id
-            || record.edges.iter().any(|edge| edge.from == from.id && edge.to == to.id && allowed_kinds.contains(&edge.kind));
+            || allowed_kinds.iter().any(|&kind| {
+                record.edges.binary_search_by(|edge| (&edge.from, edge.kind, &edge.to).cmp(&(&from.id, kind, &to.id))).is_ok()
+            });
         if !edge_exists || !blocks.contains_key(to.id.as_str()) {
             return Err(CheckerError::new(
                 CheckerRejectionCode::V2414ControlFlowInvalid,

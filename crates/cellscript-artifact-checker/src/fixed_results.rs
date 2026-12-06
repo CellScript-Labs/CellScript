@@ -218,6 +218,11 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
             }
             _ => return Err(error("missing or unexpected fixed result ABI extension")),
         }
+        if let Some(frame) = &entry.fixed_result_frame {
+            require(entry.fixed_result_calls.len() >= 2, "shared result frame requires multiple call sites")?;
+            let typed = typed.ok_or_else(|| error("result caller has no typed entry"))?;
+            validate_buffer_layout(record, typed, frame.scalar_region_bytes, frame.buffer_region_end, &frame.buffers)?;
+        }
         if !entry.fixed_result_calls.is_empty() {
             let typed = typed.ok_or_else(|| error("result caller has no typed entry"))?;
             for call in &entry.fixed_result_calls {
@@ -405,45 +410,30 @@ fn validate_call(
             }),
         "machine call disagrees with its typed result destination",
     )?;
+    let (scalar_end, buffer_end, buffers) = match (&owner.fixed_result_frame, call.scalar_region_bytes, call.buffer_region_end) {
+        (Some(frame), None, None) if call.buffers.is_empty() => {
+            (frame.scalar_region_bytes, frame.buffer_region_end, frame.buffers.as_slice())
+        }
+        (None, Some(scalar_end), Some(buffer_end)) => {
+            validate_buffer_layout(record, typed, scalar_end, buffer_end, &call.buffers)?;
+            (scalar_end, buffer_end, call.buffers.as_slice())
+        }
+        _ => return Err(error("result call must use one complete frame layout")),
+    };
     require(
-        call.scalar_region_bytes.is_multiple_of(8)
-            && call.scalar_region_bytes <= call.buffer_region_end
-            && call.buffer_region_end <= call.owned_frame_bytes.saturating_sub(16)
+        buffer_end <= call.owned_frame_bytes.saturating_sub(16)
             && call.pointer_slot_offset.is_multiple_of(8)
-            && call.pointer_slot_offset.checked_add(8).is_some_and(|end| end <= call.scalar_region_bytes),
+            && call.pointer_slot_offset.checked_add(8).is_some_and(|end| end <= scalar_end),
         "result pointer overlaps aggregate buffers or frame trailer",
     )?;
-    let mut previous_end = call.scalar_region_bytes;
-    let mut seen = BTreeSet::new();
-    let mut selected = false;
-    for buffer in &call.buffers {
-        let buffer_local = typed
-            .locals
-            .iter()
-            .find(|candidate| candidate.source_id == buffer.source_local)
-            .ok_or_else(|| error("buffer lacks a typed local"))?;
-        let width =
-            fixed_value_width(&buffer_local.ty, &record.typed_semantics.types).ok_or_else(|| error("buffer layout is not fixed"))?;
-        require(
-            seen.insert(buffer.source_local)
-                && width == u64::from(buffer.width_bytes)
-                && buffer.offset.is_multiple_of(8)
-                && buffer.offset >= previous_end,
-            "buffer widths or ownership intervals conflict",
-        )?;
-        let aligned_width =
-            buffer.width_bytes.checked_add(7).map(|width| width & !7).ok_or_else(|| error("buffer extent overflows"))?;
-        previous_end = buffer.offset.checked_add(aligned_width).ok_or_else(|| error("buffer extent overflows"))?;
-        require(previous_end <= call.buffer_region_end, "buffer exceeds aggregate region")?;
-        if buffer.source_local == local.source_id {
-            require(
-                buffer.offset == call.buffer_offset && buffer.width_bytes == call.width_bytes,
-                "result buffer differs from its typed destination extent",
-            )?;
-            selected = true;
-        }
-    }
-    require(selected && call.buffer_offset >= call.scalar_region_bytes, "result buffer overlaps scalar/witness pointer slots")?;
+    let buffer = buffers
+        .iter()
+        .find(|buffer| buffer.source_local == local.source_id)
+        .ok_or_else(|| error("missing owned result buffer for the typed destination"))?;
+    require(
+        buffer.offset == call.buffer_offset && buffer.width_bytes == call.width_bytes,
+        "result buffer differs from its typed destination extent",
+    )?;
     owned_range(record, &owner.id, call.setup_range)?;
     owned_range(record, &owner.id, call.receive_range)?;
     require(call.setup_range.end == call.receive_range.start, "result receive is detached from its call")?;
@@ -470,6 +460,39 @@ fn validate_call(
         machine.stores == [(Atom::Stack(i64::from(call.pointer_slot_offset)), Atom::Stack(i64::from(call.buffer_offset)))],
         "callee pointer escapes instead of the caller-owned buffer",
     )
+}
+
+fn validate_buffer_layout(
+    record: &VerifiedLoweringRecord,
+    typed: &TypedSemanticEntry,
+    scalar_end: u32,
+    buffer_end: u32,
+    buffers: &[FixedResultBuffer],
+) -> Result<(), CheckerError> {
+    require(scalar_end.is_multiple_of(8) && scalar_end <= buffer_end, "invalid result frame regions")?;
+    let mut previous_end = scalar_end;
+    let mut seen = BTreeSet::new();
+    for buffer in buffers {
+        let buffer_local = typed
+            .locals
+            .iter()
+            .find(|candidate| candidate.source_id == buffer.source_local)
+            .ok_or_else(|| error("buffer lacks a typed local"))?;
+        let width =
+            fixed_value_width(&buffer_local.ty, &record.typed_semantics.types).ok_or_else(|| error("buffer layout is not fixed"))?;
+        require(
+            seen.insert(buffer.source_local)
+                && width == u64::from(buffer.width_bytes)
+                && buffer.offset.is_multiple_of(8)
+                && buffer.offset >= previous_end,
+            "buffer widths or ownership intervals conflict",
+        )?;
+        let aligned_width =
+            buffer.width_bytes.checked_add(7).map(|width| width & !7).ok_or_else(|| error("buffer extent overflows"))?;
+        previous_end = buffer.offset.checked_add(aligned_width).ok_or_else(|| error("buffer extent overflows"))?;
+        require(previous_end <= buffer_end, "buffer exceeds aggregate region")?;
+    }
+    Ok(())
 }
 
 /// Result buffers have a single machine writer: the bound callee. Direct

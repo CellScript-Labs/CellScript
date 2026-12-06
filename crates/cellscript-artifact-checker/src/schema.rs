@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+#[path = "schema/edge_table.rs"]
+mod edge_table;
+pub use edge_table::LoweringEdges;
+
 pub const COMPILE_METADATA_SCHEMA_VERSION: u32 = 79;
 /// Closed target-profile vocabulary; not a claim that every extension is emitted.
 pub const CKB_RISCV_ISA: &str = "rv64imac_zbb";
@@ -61,7 +65,7 @@ pub struct VerifiedLoweringRecord {
     pub text_range: MachineRange,
     pub entries: Vec<LoweringEntry>,
     pub blocks: Vec<LoweringBlock>,
-    pub edges: Vec<LoweringEdge>,
+    pub edges: LoweringEdges,
     pub proof_records: Vec<ProofRecord>,
     pub syscall_sites: Vec<SyscallSite>,
     pub runtime_error_exits: Vec<RuntimeErrorExit>,
@@ -80,6 +84,9 @@ impl VerifiedLoweringRecord {
                 abi.copy_sources.sort_by_key(|source| (source.range.start, source.range.end));
             }
             entry.fixed_result_calls.sort_by_key(|call| (call.setup_range.start, call.setup_range.end));
+            if let Some(frame) = &mut entry.fixed_result_frame {
+                frame.buffers.sort_by_key(|buffer| (buffer.offset, buffer.source_local));
+            }
             for call in &mut entry.fixed_result_calls {
                 call.buffers.sort_by_key(|buffer| (buffer.offset, buffer.source_local));
             }
@@ -1259,6 +1266,9 @@ pub struct LoweringEntry {
     pub fixed_result_abi: Option<FixedResultAbi>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fixed_result_calls: Vec<FixedResultCall>,
+    /// Frame-wide layout shared by all fixed-result call sites in this entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_result_frame: Option<FixedResultFrame>,
 }
 
 pub const FIXED_RESULT_ABI_SCHEMA: &str = "cellscript-fixed-struct-result-abi-v1";
@@ -1300,6 +1310,17 @@ pub struct FixedResultCall {
     pub pointer_slot_offset: u32,
     pub setup_range: MachineRange,
     pub receive_range: MachineRange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scalar_region_bytes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buffer_region_end: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buffers: Vec<FixedResultBuffer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixedResultFrame {
     pub scalar_region_bytes: u32,
     pub buffer_region_end: u32,
     pub buffers: Vec<FixedResultBuffer>,
