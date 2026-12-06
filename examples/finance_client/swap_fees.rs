@@ -89,6 +89,41 @@ pub fn split_constant_product_fee(gross: u128, fee_bps: u64, share_bps: u64) -> 
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExtensionSettlement {
+    pub upfront_debit: u128,
+    pub rebate: u128,
+    pub witness: [u8; 32],
+}
+
+/// Bind the sold-asset adjustment and the trader's aggregate input cap to
+/// `WitnessArgs.output_type` of the continuing ExtensionState input.
+pub fn constant_product_extension_settlement(
+    gross: u128,
+    maximum_wallet_debit: u128,
+    adjustment: ExtensionAdjustment,
+) -> Result<ExtensionSettlement, FeeError> {
+    if gross == 0 || gross > MAX_AMOUNT || maximum_wallet_debit > MAX_AMOUNT {
+        return Err(FeeError::Amount);
+    }
+    let (kind, amount, charge, rebate): (u64, u128, u128, u128) = match adjustment {
+        ExtensionAdjustment::None => (0, 0, 0, 0),
+        ExtensionAdjustment::Charge(amount) if (1..=MAX_AMOUNT).contains(&amount) => (1, amount, amount, 0),
+        ExtensionAdjustment::Rebate(amount) if (1..=MAX_AMOUNT).contains(&amount) => (2, amount, 0, amount),
+        _ => return Err(FeeError::Amount),
+    };
+    let upfront_debit = gross + charge;
+    if upfront_debit > maximum_wallet_debit {
+        return Err(FeeError::GrossCap { maximum: maximum_wallet_debit, required: upfront_debit });
+    }
+    let mut witness = [0; 32];
+    witness[..8].copy_from_slice(b"CSEXT1\0\0");
+    witness[8..16].copy_from_slice(&kind.to_le_bytes());
+    witness[16..24].copy_from_slice(&(amount as u64).to_le_bytes());
+    witness[24..].copy_from_slice(&(maximum_wallet_debit as u64).to_le_bytes());
+    Ok(ExtensionSettlement { upfront_debit, rebate, witness })
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Liabilities {
     pub lp: u128,

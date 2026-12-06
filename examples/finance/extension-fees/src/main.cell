@@ -1,0 +1,319 @@
+module finance_extension_fees;
+
+use finance_layouts::{
+    AssetData,
+    PoolState
+};
+
+use finance_protocol_fees::protocol_gross;
+
+private const STATE_BYTES: u64 = 208;
+
+private const ADJUSTMENT_BYTES: u64 = 32;
+
+private const ADJUSTMENT_MAGIC: u64 = 0x0000315458455343;
+
+private const POOL_ENTRY_BYTES: u64 = 160;
+
+private const POOL_ENTRY_MAGIC: u64 = 0x0031764752415343;
+
+private const MAX_AMOUNT: u128 = 1000000000000;
+
+public resource ExtensionState has store {
+    pool: Hash,
+    authority: Hash,
+    asset_a: Hash,
+    asset_b: Hash,
+    maximum_charge: u64,
+    maximum_rebate: u64,
+    balance_a: u128,
+    balance_b: u128,
+    transcript: Hash,
+}
+
+public struct Adjustment {
+    kind: u64,
+    amount: u64,
+    maximum_wallet_debit: u64,
+}
+
+private struct TypeIdOrigin has fixed, serializable {
+    since: u64,
+    tx_hash: Hash,
+    index: u32,
+    output_index: u64,
+}
+
+private struct AdjustmentReceipt has fixed, serializable {
+    version: u8,
+    pool: Hash,
+    pool_input_tx: Hash,
+    pool_input_index: u32,
+    pool_successor: Hash,
+    state_input_tx: Hash,
+    state_input_index: u32,
+    state_input_data: Hash,
+    pool_entry: Hash,
+    gross_witness: Hash,
+    extension_witness: Hash,
+}
+
+public fn extension_adjustment() -> Adjustment {
+    let witness = witness::bounded_output_type(source::input(10), ADJUSTMENT_BYTES);
+    if (witness.size != ADJUSTMENT_BYTES) || (witness::u64_le(witness, 0) != ADJUSTMENT_MAGIC) {
+        return new Adjustment {
+            kind: 255,
+            amount: 0,
+            maximum_wallet_debit: 0
+        };
+    }
+    return new Adjustment {
+        kind: witness::u64_le(witness, 8),
+        amount: witness::u64_le(witness, 16),
+        maximum_wallet_debit: witness::u64_le(witness, 24),
+    };
+}
+
+public lock hold_extension_vault() {
+    require ckb::cell_count(source::group_input(0)) == 2;
+    let count = ckb::cell_count(source::input(0));
+    require (count == 6) || (count == 14);
+    let index = if count == 6 {
+        1
+    } else {
+        10
+    };
+    let vault = source::group_input(0);
+    let args = ckb::cell_lock_args32(vault);
+    ckb::require_cell_lock_args32(vault, args);
+    ckb::require_cell_type_hash(source::input(index), Hash::from_bytes(args));
+    return true;
+}
+
+private fn input_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
+    let cell = source::input(index);
+    if (balance > MAX_AMOUNT) || (ckb::cell_data_size(cell) != 16) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(cell, lock);
+    if ckb::input::<AssetData>(index).data.amount != balance {
+        return false;
+    }
+    if asset == Hash::zero() {
+        return !ckb::cell_has_type(cell) && (ckb::cell_capacity(cell) as u128 == ckb::cell_occupied_capacity(cell) as u128 + balance);
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    return true;
+}
+
+private fn output_vault(index: u64, asset: Hash, balance: u128, lock: Hash) -> bool {
+    let cell = source::output(index);
+    if (balance > MAX_AMOUNT) || (ckb::cell_data_size(cell) != 16) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(cell, lock);
+    if ckb::output::<AssetData>(index).data.amount != balance {
+        return false;
+    }
+    if asset == Hash::zero() {
+        return !ckb::cell_has_type(cell) && (ckb::cell_capacity(cell) as u128 == ckb::cell_occupied_capacity(cell) as u128 + balance);
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    return true;
+}
+
+private fn genesis() -> bool {
+    let funding = source::input(0);
+    let pool = source::output(0);
+    let state = source::output(12);
+    let vault = source::output(13);
+    let pool_id = ckb::cell_type_hash(pool);
+    let type_id = Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
+    ckb::require_cell_type_script_hash_type(pool, type_id, 1);
+    let origin = ckb::hash_data_packed(new TypeIdOrigin {
+        since: ckb::input_since_at(funding),
+        tx_hash: ckb::input_out_point_tx_hash(funding),
+        index: ckb::input_out_point_index(funding),
+        output_index: 0,
+    });
+    ckb::require_cell_type_args32(pool, origin.0);
+    let own = ckb::current_script_hash();
+    ckb::require_cell_type_hash(state, own);
+    ckb::require_cell_type_args32(state, pool_id.0);
+    ckb::require_cell_lock_args32(vault, own.0);
+    if (ckb::cell_count(source::output(0)) != 15) || (ckb::cell_data_size(state) != STATE_BYTES) || (ckb::cell_data_size(pool) != 264) {
+        return false;
+    }
+    let initial = ckb::output::<ExtensionState>(12).data;
+    let origin_pool = ckb::output::<PoolState>(0).data;
+    if (initial.pool != pool_id) || (origin_pool.pool != pool_id) || (origin_pool.revision != 0) || (initial.asset_a != origin_pool.asset_a) || (initial.asset_b != origin_pool.asset_b) || (initial.authority == Hash::zero()) || (initial.maximum_charge as u128 > MAX_AMOUNT) || (initial.maximum_rebate as u128 > MAX_AMOUNT) || (initial.balance_a != 0) || (initial.balance_b != 0) || (initial.transcript != Hash::zero()) {
+        return false;
+    }
+    let lock = ckb::cell_lock_hash(vault);
+    return output_vault(13, initial.asset_a, 0, lock) && output_vault(14, initial.asset_b, 0, lock);
+}
+
+private fn continuing(input_index: u64, output_index: u64) -> bool {
+    let input = source::input(input_index);
+    let output = source::output(output_index);
+    let own = ckb::current_script_hash();
+    ckb::require_cell_type_hash(input, own);
+    ckb::require_cell_type_hash(output, own);
+    ckb::require_cell_lock_hash(output, ckb::cell_lock_hash(input));
+    if (ckb::cell_data_size(input) != STATE_BYTES) || (ckb::cell_data_size(output) != STATE_BYTES) || (ckb::cell_capacity(input) != ckb::cell_capacity(output)) {
+        return false;
+    }
+    let prior = ckb::input::<ExtensionState>(input_index).data;
+    let next = ckb::output::<ExtensionState>(output_index).data;
+    if (prior.pool != next.pool) || (prior.authority != next.authority) || (prior.asset_a != next.asset_a) || (prior.asset_b != next.asset_b) || (prior.maximum_charge != next.maximum_charge) || (prior.maximum_rebate != next.maximum_rebate) {
+        return false;
+    }
+    let a = source::input(input_index + 1);
+    let b = source::input(input_index + 2);
+    let index = ckb::input_out_point_index(input) as u64;
+    if index > 4294967293 {
+        return false;
+    }
+    let hash = ckb::input_out_point_tx_hash(input);
+    ckb::require_input_out_point(a, hash, index + 1);
+    ckb::require_input_out_point(b, hash, index + 2);
+    if ((prior.asset_a != Hash::zero()) && (ckb::cell_capacity(a) != ckb::cell_capacity(source::output(output_index + 1)))) || ((prior.asset_b != Hash::zero()) && (ckb::cell_capacity(b) != ckb::cell_capacity(source::output(output_index + 2)))) {
+        return false;
+    }
+    let lock = ckb::cell_lock_hash(a);
+    return input_vault(input_index + 1, prior.asset_a, prior.balance_a, lock) && input_vault(input_index + 2,
+    prior.asset_b, prior.balance_b, lock) && output_vault(output_index + 1, next.asset_a, next.balance_a,
+    lock) && output_vault(output_index + 2, next.asset_b, next.balance_b, lock);
+}
+
+private fn authority(input_index: u64, output_index: u64, signer: Hash) -> bool {
+    let input = source::input(input_index);
+    let output = source::output(output_index);
+    ckb::require_cell_lock_hash(input, signer);
+    ckb::require_cell_lock_hash(output, signer);
+    return !ckb::cell_has_type(input) && !ckb::cell_has_type(output) && (ckb::cell_data_size(input) == 0) && (ckb::cell_data_size(output) == 0);
+}
+
+private fn wallet_conservation(input_index: u64, output_index: u64, asset: Hash, signer: Hash, old: u128,
+next: u128) -> bool {
+    let input = source::input(input_index);
+    let output = source::output(output_index);
+    ckb::require_cell_lock_hash(input, signer);
+    ckb::require_cell_lock_hash(output, signer);
+    if asset == Hash::zero() {
+        if ckb::cell_has_type(input) || ckb::cell_has_type(output) || (ckb::cell_data_size(input) != 0) || (ckb::cell_data_size(output) != 0) {
+            return false;
+        }
+        let provided = (ckb::cell_capacity(input) - ckb::cell_occupied_capacity(input)) as u128;
+        let received = (ckb::cell_capacity(output) - ckb::cell_occupied_capacity(output)) as u128;
+        return (provided + old) == (received + next);
+    }
+    ckb::require_cell_type_hash(input, asset);
+    ckb::require_cell_type_hash(output, asset);
+    if (ckb::cell_data_size(input) != 16) || (ckb::cell_data_size(output) != 16) || (ckb::cell_capacity(input) != ckb::cell_capacity(output)) {
+        return false;
+    }
+    let provided = ckb::input::<AssetData>(input_index).data.amount;
+    let received = ckb::output::<AssetData>(output_index).data.amount;
+    return (provided <= MAX_AMOUNT) && (received <= MAX_AMOUNT) && ((provided + old) == (received + next));
+}
+
+private fn manage() -> bool {
+    if (ckb::cell_count(source::output(0)) != 6) || !continuing(1, 0) {
+        return false;
+    }
+    let prior = ckb::input::<ExtensionState>(1).data;
+    let next = ckb::output::<ExtensionState>(0).data;
+    return authority(0, 5, prior.authority) && (prior.transcript == next.transcript) && ((prior.balance_a != next.balance_a) || (prior.balance_b != next.balance_b)) && wallet_conservation(4,
+    3, prior.asset_a, prior.authority, prior.balance_a, next.balance_a) && wallet_conservation(5, 4,
+    prior.asset_b, prior.authority, prior.balance_b, next.balance_b);
+}
+
+private fn check_delta(prior: u128, next: u128, kind: u64, amount: u128, gross: u128, maximum: u128,
+max_charge: u128, max_rebate: u128) -> bool {
+    if (gross == 0) || (maximum > MAX_AMOUNT) || (gross > maximum) {
+        return false;
+    }
+    if kind == 0 {
+        return (amount == 0) && (next == prior);
+    }
+    if kind == 1 {
+        return (amount > 0) && (amount <= max_charge) && (amount <= maximum - gross) && (next == prior + amount);
+    }
+    return (kind == 2) && (amount > 0) && (amount <= max_rebate) && (amount <= prior) && (next + amount == prior);
+}
+
+private fn trade() -> bool {
+    if (ckb::cell_count(source::output(0)) != 14) || !continuing(10, 10) {
+        return false;
+    }
+    let before = source::input(0);
+    let after = source::output(0);
+    let state = source::input(10);
+    let prior = ckb::input::<ExtensionState>(10).data;
+    let next = ckb::output::<ExtensionState>(10).data;
+    ckb::require_cell_type_hash(before, prior.pool);
+    ckb::require_cell_type_hash(after, prior.pool);
+    ckb::require_cell_lock_hash(after, ckb::cell_lock_hash(before));
+    let entry = witness::bounded_entry(before, POOL_ENTRY_BYTES);
+    if (entry.size != POOL_ENTRY_BYTES) || (witness::u64_le(entry, 0) != POOL_ENTRY_MAGIC) || (witness::u64_le(entry,
+    16) != 0) || (witness::u64_le(entry, 24) != 0) || !authority(13, 13, prior.authority) {
+        return false;
+    }
+    let mode = witness::u64_le(entry, 8);
+    let delta = extension_adjustment();
+    let gross = protocol_gross() as u128;
+    let forward = (mode == 1) || (mode == 10);
+    let reverse = (mode == 2) || (mode == 11);
+    if !forward && !reverse {
+        return false;
+    }
+    let old = if forward {
+        prior.balance_a
+    } else {
+        prior.balance_b
+    };
+    let new_balance = if forward {
+        next.balance_a
+    } else {
+        next.balance_b
+    };
+    if (forward && (prior.balance_b != next.balance_b)) || (reverse && (prior.balance_a != next.balance_a)) || !check_delta(old,
+    new_balance, delta.kind, delta.amount as u128, gross, delta.maximum_wallet_debit as u128, prior.maximum_charge as u128,
+    prior.maximum_rebate as u128) {
+        return false;
+    }
+    let gross_witness = witness::bounded_output_type(before, 16);
+    let adjustment = witness::bounded_output_type(state, ADJUSTMENT_BYTES);
+    let transcript = ckb::hash_data_packed(new AdjustmentReceipt {
+        version: 1,
+        pool: prior.pool,
+        pool_input_tx: ckb::input_out_point_tx_hash(before),
+        pool_input_index: ckb::input_out_point_index(before),
+        pool_successor: ckb::cell_data_hash_field(after),
+        state_input_tx: ckb::input_out_point_tx_hash(state),
+        state_input_index: ckb::input_out_point_index(state),
+        state_input_data: ckb::cell_data_hash_field(state),
+        pool_entry: witness::blake2b(entry),
+        gross_witness: witness::blake2b(gross_witness),
+        extension_witness: witness::blake2b(adjustment),
+    });
+    return next.transcript == transcript;
+}
+
+public action verify() -> u64 {
+    let inputs = ckb::cell_count(source::group_input(0));
+    require ckb::cell_count(source::group_output(0)) == 1;
+    if inputs == 0 {
+        require genesis();
+        return 0;
+    }
+    require inputs == 1;
+    let count = ckb::cell_count(source::input(0));
+    if count == 6 {
+        require manage();
+        return 0;
+    }
+    require (count == 14) && trade();
+    return 0;
+}

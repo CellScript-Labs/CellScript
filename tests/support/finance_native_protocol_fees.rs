@@ -12,7 +12,7 @@ fn move_capacity(tx: &TransactionView, from: usize, to: usize) -> TransactionVie
     tx.as_advanced_builder().set_outputs(outputs).build()
 }
 
-fn native_trade(
+pub(super) fn native_trade(
     programs: &Programs,
     ledger: &mut Ledger,
     pool: &NativePool,

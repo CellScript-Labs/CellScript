@@ -5,7 +5,7 @@ use super::template_metadata::{
     cell_data_codec_manifest_hash, raw_cell_data_codec_accesses, template_layout_hash, template_layout_metadata,
 };
 use super::{ckb_blake2b256, hex_encode, is_canonical_hash_hex, CompileMetadata, TargetProfile};
-use camino::Utf8Path;
+use std::path::{Path, PathBuf};
 
 pub(super) fn validate_molecule_schema_metadata(metadata: &CompileMetadata) -> Result<()> {
     for ty in &metadata.types {
@@ -370,6 +370,56 @@ pub(super) fn validate_template_layout_metadata(metadata: &CompileMetadata) -> R
 }
 
 pub fn validate_source_units_on_disk(metadata: &CompileMetadata) -> Result<()> {
+    validate_source_units_at_paths(metadata, |path| Ok(path.to_owned()))
+}
+
+#[cfg(feature = "cli")]
+pub(crate) fn validate_remapped_source_units_on_disk(
+    metadata: &CompileMetadata,
+    recorded_root: &Path,
+    local_root: &Path,
+) -> Result<()> {
+    use std::path::Component;
+
+    if !recorded_root.is_absolute() || recorded_root.components().any(|component| component == Component::ParentDir) {
+        return Err(CompileError::without_span("recorded source root must be an absolute path without parent components"));
+    }
+    let root = local_root.canonicalize().map_err(|error| {
+        CompileError::without_span(format!("failed to resolve local source root '{}': {error}", local_root.display()))
+    })?;
+    if !root.is_dir() {
+        return Err(CompileError::without_span(format!("local source root '{}' is not a directory", root.display())));
+    }
+    validate_source_units_at_paths(metadata, |recorded| {
+        let relative = recorded.strip_prefix(recorded_root).map_err(|_| {
+            CompileError::without_span(format!(
+                "source unit '{}' is outside recorded source root '{}'",
+                recorded.display(),
+                recorded_root.display()
+            ))
+        })?;
+        if relative.as_os_str().is_empty() || relative.components().any(|part| !matches!(part, Component::Normal(_))) {
+            return Err(CompileError::without_span(format!(
+                "source unit '{}' has no normal path relative to the recorded source root",
+                recorded.display()
+            )));
+        }
+        let candidate = root.join(relative);
+        let resolved = candidate.canonicalize().map_err(|error| {
+            CompileError::without_span(format!("failed to resolve relocated source unit '{}': {error}", candidate.display()))
+        })?;
+        if !resolved.starts_with(&root) {
+            return Err(CompileError::without_span(format!(
+                "relocated source unit '{}' resolves outside local source root '{}'",
+                candidate.display(),
+                root.display()
+            )));
+        }
+        Ok(resolved)
+    })
+}
+
+fn validate_source_units_at_paths(metadata: &CompileMetadata, resolve: impl Fn(&Path) -> Result<PathBuf>) -> Result<()> {
     validate_source_metadata(metadata)?;
     if metadata.source_units.is_empty() {
         return Err(CompileError::without_span("metadata has no source_units to verify"));
@@ -383,13 +433,13 @@ pub fn validate_source_units_on_disk(metadata: &CompileMetadata) -> Result<()> {
             )));
         }
 
-        let path = Utf8Path::new(&unit.path);
-        let bytes = std::fs::read(path)
-            .map_err(|error| CompileError::without_span(format!("failed to read source unit '{}': {}", unit.path, error)))?;
+        let path = resolve(Path::new(&unit.path))?;
+        let bytes = std::fs::read(&path)
+            .map_err(|error| CompileError::without_span(format!("failed to read source unit '{}': {error}", path.display())))?;
         if bytes.len() != unit.size_bytes {
             return Err(CompileError::without_span(format!(
                 "source unit '{}' size {} does not match metadata size {}",
-                unit.path,
+                path.display(),
                 bytes.len(),
                 unit.size_bytes
             )));
@@ -399,7 +449,9 @@ pub fn validate_source_units_on_disk(metadata: &CompileMetadata) -> Result<()> {
         if hash != unit.hash {
             return Err(CompileError::without_span(format!(
                 "source unit '{}' hash '{}' does not match metadata hash '{}'",
-                unit.path, hash, unit.hash
+                path.display(),
+                hash,
+                unit.hash
             )));
         }
     }

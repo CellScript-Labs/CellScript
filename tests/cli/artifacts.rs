@@ -294,6 +294,65 @@ action add(witness x: u64, witness y: u64) -> u64 {
 }
 
 #[test]
+fn cellc_verify_artifact_checks_relocated_source_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let recorded = root.join("recorded");
+    let relocated = root.join("relocated");
+    let artifact = root.join("sample.elf");
+    std::fs::create_dir_all(recorded.join("src")).unwrap();
+    let input = recorded.join("src/sample.cell");
+    let source = "module sample; action verify() -> u64 { return 0; }\n";
+    std::fs::write(&input, source).unwrap();
+    let build = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .arg(&input)
+        .args(["--target", "riscv64-elf", "--target-profile", "ckb", "-o"])
+        .arg(&artifact)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    let sidecar = root.join("sample.elf.meta.json");
+    let metadata_bytes = std::fs::read(&sidecar).unwrap();
+    let metadata: serde_json::Value = serde_json::from_slice(&metadata_bytes).unwrap();
+    let source_hash = metadata["source_hash"].as_str().unwrap();
+    std::fs::rename(&recorded, &relocated).unwrap();
+
+    let verify = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cellc"));
+        command.arg("verify-artifact").arg(&artifact).args(["--production", "--verify-sources", "--expect-source-hash", source_hash]);
+        command
+    };
+    let original = verify().output().unwrap();
+    assert!(!original.status.success());
+    assert!(String::from_utf8_lossy(&original.stderr).contains("failed to read source unit"));
+    let unmapped = verify().arg("--source-remap").arg(root.join("unrelated")).arg(&relocated).output().unwrap();
+    assert!(!unmapped.status.success());
+    assert!(String::from_utf8_lossy(&unmapped.stderr).contains("outside recorded source root"));
+
+    let verify_relocated = || verify().arg("--source-remap").arg(&recorded).arg(&relocated).output().unwrap();
+    let accepted = verify_relocated();
+    assert!(accepted.status.success(), "{}", String::from_utf8_lossy(&accepted.stderr));
+    assert_eq!(std::fs::read(&sidecar).unwrap(), metadata_bytes);
+
+    let relocated_source = relocated.join("src/sample.cell");
+    std::fs::write(&relocated_source, source.replace("return 0", "return 1")).unwrap();
+    let changed = verify_relocated();
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("does not match metadata hash"));
+
+    #[cfg(unix)]
+    {
+        let outside = root.join("outside.cell");
+        std::fs::write(&outside, source).unwrap();
+        std::fs::remove_file(&relocated_source).unwrap();
+        std::os::unix::fs::symlink(outside, relocated_source).unwrap();
+        let outside = verify_relocated();
+        assert!(!outside.status.success());
+        assert!(String::from_utf8_lossy(&outside.stderr).contains("resolves outside local source root"));
+    }
+}
+
+#[test]
 fn cellc_verify_artifact_rejects_tampered_artifact() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("sample.cell");

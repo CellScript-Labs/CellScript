@@ -16,7 +16,10 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
-use swap_fees::{split_constant_product_fee, Bucket, ExtensionAdjustment, FeeError, FeeMode, Liabilities, Schedule};
+use swap_fees::{
+    constant_product_extension_settlement, split_constant_product_fee, Bucket, ExtensionAdjustment, FeeError, FeeMode, Liabilities,
+    Schedule,
+};
 
 fn fixed(bps: u16, protocol_share_bps: u16) -> Schedule {
     Schedule { mode: FeeMode::Fixed { bps }, protocol_share_bps }
@@ -33,6 +36,31 @@ fn treasury_share_rounds_the_whole_fee_before_allocation() {
     assert_eq!((dust.priced_input_numerator, dust.whole_fee, dust.protocol_credit, dust.reserve_credit), (79_400, 0, 0, 8));
     assert_eq!(split_constant_product_fee(100, 10_000, 2500), Err(FeeError::FeeConsumesInput));
     assert_eq!(split_constant_product_fee(100, 75, 10_001), Err(FeeError::Rate));
+}
+
+#[test]
+fn constant_product_extension_witness_enforces_the_upfront_cap() {
+    for (adjustment, tag, amount, debit, rebate) in [
+        (ExtensionAdjustment::None, 0u64, 0u64, 100, 0),
+        (ExtensionAdjustment::Charge(9), 1, 9, 109, 0),
+        (ExtensionAdjustment::Rebate(9), 2, 9, 100, 9),
+    ] {
+        let settlement = constant_product_extension_settlement(100, 109, adjustment).unwrap();
+        assert_eq!((settlement.upfront_debit, settlement.rebate), (debit, rebate));
+        let encoded = [b"CSEXT1\0\0".as_slice(), &tag.to_le_bytes(), &amount.to_le_bytes(), &109u64.to_le_bytes()].concat();
+        assert_eq!(settlement.witness.as_slice(), encoded);
+    }
+    assert_eq!(
+        constant_product_extension_settlement(100, 108, ExtensionAdjustment::Charge(9)),
+        Err(FeeError::GrossCap { maximum: 108, required: 109 })
+    );
+    assert_eq!(
+        constant_product_extension_settlement(100, 99, ExtensionAdjustment::Rebate(9)),
+        Err(FeeError::GrossCap { maximum: 99, required: 100 })
+    );
+    for noncanonical in [ExtensionAdjustment::Charge(0), ExtensionAdjustment::Rebate(0)] {
+        assert_eq!(constant_product_extension_settlement(100, 109, noncanonical), Err(FeeError::Amount));
+    }
 }
 
 #[test]

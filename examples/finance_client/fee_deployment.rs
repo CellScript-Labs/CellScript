@@ -11,6 +11,7 @@ use std::{fs, path::Path};
 
 pub const ARTIFACT: &str = "fee_pool";
 pub const LOCK_ENTRY: &str = "verify_fee";
+pub const MAX_EXTENSION_AMOUNT: u64 = 1_000_000_000_000;
 
 pub enum RateRoute<'a> {
     Child { policy: &'a FrozenPackageModule, callback: &'a FrozenPackageModule, cell_dep_index: u32 },
@@ -22,6 +23,14 @@ pub struct TreasuryTerms<'a> {
     pub vault: &'a FrozenPackageModule,
     pub beneficiary: [u8; 32],
     pub share_bps: u64,
+}
+
+pub struct ExtensionTerms<'a> {
+    pub state: &'a FrozenPackageModule,
+    pub vault: &'a FrozenPackageModule,
+    pub authority: [u8; 32],
+    pub maximum_charge: u64,
+    pub maximum_rebate: u64,
 }
 
 pub struct FeeDeployment<'a> {
@@ -68,7 +77,7 @@ pub(super) fn hash_literal(hash: [u8; 32]) -> String {
     format!("Hash::from_bytes(b\"{bytes}\")")
 }
 
-fn treasury_dependency() -> Dependency {
+fn local_dependency(path: &str) -> Dependency {
     Dependency::Detailed(DetailedDependency {
         version: "*".into(),
         namespace: None,
@@ -78,7 +87,7 @@ fn treasury_dependency() -> Dependency {
         branch: None,
         tag: None,
         rev: None,
-        path: Some("../protocol-fees".into()),
+        path: Some(path.into()),
         optional: false,
         features: Vec::new(),
         default_features: true,
@@ -93,6 +102,15 @@ impl FeeDeployment<'_> {
     /// Prepare an isolated copy of the standard finance package tree. The caller
     /// explicitly resolves a new lock after this step, then freezes `fee_pool`.
     pub fn prepare_pool(&self, root: &Path, environment_name: &str) -> Result<()> {
+        self.prepare_pool_with_extension(root, environment_name, None)
+    }
+
+    pub fn prepare_pool_with_extension(
+        &self,
+        root: &Path,
+        environment_name: &str,
+        extension: Option<&ExtensionTerms<'_>>,
+    ) -> Result<()> {
         let manager = PackageManager::new(root);
         let mut manifest = manager.read_manifest()?;
         ensure!(manifest.package.name == "finance_pool", "select a finance_pool package snapshot");
@@ -143,6 +161,32 @@ impl FeeDeployment<'_> {
                 })
             })
             .transpose()?;
+        let extension = extension
+            .map(|terms| {
+                ensure!(treasury.is_some(), "the extension profile requires the independent protocol treasury");
+                ensure!(
+                    terms.authority != [0; 32]
+                        && terms.maximum_charge <= MAX_EXTENSION_AMOUNT
+                        && terms.maximum_rebate <= MAX_EXTENSION_AMOUNT,
+                    "invalid extension authority or amount bounds"
+                );
+                ensure!(
+                    terms.state.context_identity() == terms.vault.context_identity(),
+                    "the ExtensionState and vault Lock must share one frozen package"
+                );
+                ensure!(
+                    !manifest.dependencies.contains_key("finance_extension_fees"),
+                    "the fee deployment cannot replace the extension treasury dependency"
+                );
+                Ok(ExtensionPin {
+                    state: checked_program(terms.state, environment, "finance_extension_fees", "verify", true)?,
+                    vault: checked_program(terms.vault, environment, "finance_extension_fees", "hold_extension_vault", false)?,
+                    authority: terms.authority,
+                    maximum_charge: terms.maximum_charge,
+                    maximum_rebate: terms.maximum_rebate,
+                })
+            })
+            .transpose()?;
         let path = root.join(&manifest.package.entry);
         let source = fs::read_to_string(&path)?;
         let parsed = cellscript::parser::parse(&cellscript::lexer::lex(&source)?)?;
@@ -177,10 +221,21 @@ impl FeeDeployment<'_> {
         };
         let mut source = source;
         if treasury.is_some() {
-            manifest.dependencies.insert("finance_protocol_fees".into(), treasury_dependency());
+            manifest.dependencies.insert("finance_protocol_fees".into(), local_dependency("../protocol-fees"));
             source.push_str("\nuse finance_protocol_fees::{ProtocolState, protocol_gross};\n");
         }
-        source.push_str(&fee_entry(policy_hash, hold_script.calc_script_hash().unpack(), self.governor, &check_rate, treasury));
+        if extension.is_some() {
+            manifest.dependencies.insert("finance_extension_fees".into(), local_dependency("../extension-fees"));
+            source.push_str("\nuse finance_extension_fees::{ExtensionState, extension_adjustment};\n");
+        }
+        source.push_str(&fee_entry(
+            policy_hash,
+            hold_script.calc_script_hash().unpack(),
+            self.governor,
+            &check_rate,
+            treasury,
+            extension,
+        ));
         cellscript::parser::parse(&cellscript::lexer::lex(&source)?)?;
         manifest.artifacts.push(ArtifactDeclaration::single_lock_group(ARTIFACT, LOCK_ENTRY));
         manager.write_manifest(&manifest)?;
@@ -196,10 +251,67 @@ struct TreasuryPin {
     share_bps: u64,
 }
 
-fn fee_entry(policy: [u8; 32], hold: [u8; 32], governor: [u8; 32], check_rate: &str, treasury: Option<TreasuryPin>) -> String {
+struct ExtensionPin {
+    state: [u8; 32],
+    vault: [u8; 32],
+    authority: [u8; 32],
+    maximum_charge: u64,
+    maximum_rebate: u64,
+}
+
+fn extension_checks(pin: Option<ExtensionPin>, hold_hash: &str) -> (String, String, &'static str) {
+    let Some(pin) = pin else {
+        return (String::new(), String::new(), "wallet_charge: 0, wallet_rebate: 0, wallet_cap: 0");
+    };
+    let state_hash = hash_literal(pin.state);
+    let vault_hash = hash_literal(pin.vault);
+    let authority = hash_literal(pin.authority);
+    let maximum_charge = pin.maximum_charge;
+    let maximum_rebate = pin.maximum_rebate;
+    (
+        format!(
+            r#"
+        let extension = source::output(12);
+        ckb::require_cell_type_script_hash_type(extension, {state_hash}, 4);
+        ckb::require_cell_type_args32(extension, ckb::cell_type_hash(pool).0);
+        ckb::require_cell_lock_hash(extension, {hold_hash});
+        require ckb::cell_data_size(extension) == 208;
+        let extension_terms = ckb::output::<ExtensionState>(12).data;
+        require (extension_terms.authority == {authority}) && (extension_terms.maximum_charge == {maximum_charge}) && (extension_terms.maximum_rebate == {maximum_rebate});
+        let extension_vault = source::output(13);
+        ckb::require_cell_lock_script_hash_type(extension_vault, {vault_hash}, 4);
+        ckb::require_cell_lock_args32(extension_vault, ckb::cell_type_hash(extension).0);
+        ckb::require_cell_lock_hash(source::output(14), ckb::cell_lock_hash(extension_vault));
+"#
+        ),
+        format!(
+            r#"
+    let extension = source::input(10);
+    ckb::require_cell_type_script_hash_type(extension, {state_hash}, 4);
+    ckb::require_cell_type_args32(extension, ckb::cell_type_hash(source::input(0)).0);
+    ckb::require_cell_type_hash(source::output(10), ckb::cell_type_hash(extension));
+    let adjustment = extension_adjustment();
+    require (adjustment.kind <= 2) && (adjustment.maximum_wallet_debit != 0);
+    let charge = if adjustment.kind == 1 {{ adjustment.amount }} else {{ 0 }};
+    let rebate = if adjustment.kind == 2 {{ adjustment.amount }} else {{ 0 }};
+"#
+        ),
+        "wallet_charge: charge, wallet_rebate: rebate, wallet_cap: adjustment.maximum_wallet_debit",
+    )
+}
+
+fn fee_entry(
+    policy: [u8; 32],
+    hold: [u8; 32],
+    governor: [u8; 32],
+    check_rate: &str,
+    treasury: Option<TreasuryPin>,
+    extension: Option<ExtensionPin>,
+) -> String {
     let policy_hash = hash_literal(policy);
     let hold_hash = hash_literal(hold);
     let governor = hash_literal(governor);
+    let (extension_genesis, extension_trade, adjustment) = extension_checks(extension, &hold_hash);
     let liquidity = if treasury.is_some() {
         r#"
     if (mode == 3) || (mode == 4) {
@@ -240,7 +352,7 @@ fn fee_entry(policy: [u8; 32], hold: [u8; 32], governor: [u8; 32], check_rate: &
     ckb::require_cell_type_hash(source::output(7), ckb::cell_type_hash(treasury));
     let gross = protocol_gross();
     require gross != 0;
-    let charges = SwapFee::Protocol(new SwapCharges {{ bps: quoted_fee, gross, share_bps: {share_bps} }});
+    let charges = SwapFee::Protocol(new SwapCharges {{ bps: quoted_fee, gross, share_bps: {share_bps}, {adjustment} }});
 "#
             ),
         )
@@ -264,6 +376,7 @@ public lock {LOCK_ENTRY}(witness mode: u64, witness input_base: u64, witness out
         require ckb::cell_data_size(policy) == 144;
         require Hash::from_bytes(ckb::cell_data_bytes32(policy, 32)) == {governor};
         {treasury_genesis}
+        {extension_genesis}
         require check_pool(mode, input_base, output_base, amounts, owner);
         return true;
     }}
@@ -276,6 +389,7 @@ public lock {LOCK_ENTRY}(witness mode: u64, witness input_base: u64, witness out
     ckb::require_cell_type_args32(old, ckb::cell_type_hash(source::input(0)).0);
     ckb::require_cell_type_hash(next, ckb::cell_type_hash(old));
     {check_rate}
+    {extension_trade}
     {charges}
     require check_pool_execution(mode, input_base, output_base, amounts, owner, false, charges);
     return true;

@@ -960,6 +960,14 @@ impl CliParser {
                             .help("Also verify metadata source_units against files on disk"),
                     )
                     .arg(
+                        Arg::new("source-remap")
+                            .long("source-remap")
+                            .value_names(["RECORDED_ROOT", "LOCAL_ROOT"])
+                            .num_args(2)
+                            .requires("verify-sources")
+                            .help("Read relocated sources under LOCAL_ROOT while verifying the original source metadata"),
+                    )
+                    .arg(
                         Arg::new("json")
                             .long("json")
                             .action(ArgAction::SetTrue)

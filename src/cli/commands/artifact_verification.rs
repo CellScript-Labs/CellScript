@@ -14,6 +14,7 @@ use super::check_policy::{
 use super::receipt_records::verify_compile_receipt_against_metadata;
 use super::{metadata_schema_versions_json, CheckArgs, CommandExecutor, ProtocolBundleCheckArgs, VerifyArtifactArgs};
 use crate::error::Result;
+use crate::schema_metadata_validation::validate_remapped_source_units_on_disk;
 use crate::{default_metadata_path_for_artifact, validate_artifact_metadata, validate_source_units_on_disk, CompileMetadata};
 use camino::Utf8Path;
 use colored::Colorize;
@@ -78,7 +79,9 @@ impl CommandExecutor {
             (None, None, None)
         };
         let result = validate_artifact_metadata(artifact_bytes, metadata)?;
-        if args.verify_sources {
+        if let Some((recorded_root, local_root)) = &args.source_remap {
+            validate_remapped_source_units_on_disk(&result.metadata, recorded_root, local_root)?;
+        } else if args.verify_sources {
             validate_source_units_on_disk(&result.metadata)?;
         }
         validate_expected_target_profile(result.metadata.target_profile.name.as_str(), args.expect_target_profile.as_deref())?;

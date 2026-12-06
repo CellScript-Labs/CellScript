@@ -545,6 +545,12 @@ impl CliParser {
                 source_map: m.get_one::<String>("source-map").map(PathBuf::from),
                 receipt: m.get_one::<String>("receipt").map(PathBuf::from),
                 verify_sources: m.get_flag("verify-sources"),
+                source_remap: m.get_many::<String>("source-remap").map(|mut roots| {
+                    (
+                        PathBuf::from(roots.next().expect("recorded source root")),
+                        PathBuf::from(roots.next().expect("local source root")),
+                    )
+                }),
                 json: json_output(m),
                 expect_target_profile: m.get_one::<String>("expect-target-profile").cloned(),
                 expect_artifact_hash: m.get_one::<String>("expect-artifact-hash").cloned(),

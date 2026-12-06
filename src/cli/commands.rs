@@ -676,6 +676,7 @@ pub struct VerifyArtifactArgs {
     pub source_map: Option<PathBuf>,
     pub receipt: Option<PathBuf>,
     pub verify_sources: bool,
+    pub source_remap: Option<(PathBuf, PathBuf)>,
     pub json: bool,
     pub expect_target_profile: Option<String>,
     pub expect_artifact_hash: Option<String>,

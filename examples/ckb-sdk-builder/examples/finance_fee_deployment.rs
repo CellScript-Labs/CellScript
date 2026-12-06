@@ -8,7 +8,7 @@ use camino::Utf8Path;
 use cellscript::package::frozen_interface::{compile_module, EntrySelection, FrozenPackageModule};
 use cellscript::package::{CkbEnvironment, PackageManager};
 use cellscript::{ckb_blake2b256, CompileOptions};
-use fee_deployment::{FeeDeployment, RateRoute, TreasuryTerms};
+use fee_deployment::{ExtensionTerms, FeeDeployment, RateRoute, TreasuryTerms, MAX_EXTENSION_AMOUNT};
 use serde_json::{json, Value};
 use std::{
     env, fs,
@@ -17,12 +17,19 @@ use std::{
 };
 
 const USAGE: &str = "finance_fee_deployment <new-output-dir> <cellc> <chain-id> <genesis-hash> \
-    <governor-lock-hash> <beneficiary-lock-hash> <protocol-share-bps> <state-type|child:cell-dep-index>";
+    <governor-lock-hash> <beneficiary-lock-hash> <protocol-share-bps> <state-type|child:cell-dep-index> \
+    [<extension-authority-lock-hash> <maximum-charge> <maximum-rebate>]";
 
 #[derive(Clone, Copy)]
 enum Route {
     StateType,
     Child(u32),
+}
+
+struct Extension {
+    authority: [u8; 32],
+    maximum_charge: u64,
+    maximum_rebate: u64,
 }
 
 struct Options {
@@ -34,6 +41,7 @@ struct Options {
     beneficiary: [u8; 32],
     share_bps: u64,
     route: Route,
+    extension: Option<Extension>,
 }
 
 fn hash(value: &str, field: &str) -> Result<[u8; 32]> {
@@ -49,7 +57,7 @@ fn opts() -> Result<Option<Options>> {
         println!("{USAGE}");
         return Ok(None);
     }
-    let [output, cellc, chain, genesis, governor, beneficiary, share, route] = args.as_slice() else {
+    let [output, cellc, chain, genesis, governor, beneficiary, share, route, extension @ ..] = args.as_slice() else {
         bail!("{USAGE}");
     };
     let genesis = hash(genesis, "genesis hash")?;
@@ -60,6 +68,19 @@ fn opts() -> Result<Option<Options>> {
         "state-type" => Route::StateType,
         child => Route::Child(child.strip_prefix("child:").context("select state-type or child:cell-dep-index")?.parse()?),
     };
+    let extension = match extension {
+        [] => None,
+        [authority, charge, rebate] => {
+            let maximum_charge = charge.parse().context("invalid maximum extension charge")?;
+            let maximum_rebate = rebate.parse().context("invalid maximum extension rebate")?;
+            ensure!(
+                maximum_charge <= MAX_EXTENSION_AMOUNT && maximum_rebate <= MAX_EXTENSION_AMOUNT,
+                "extension limits exceed the pool amount domain"
+            );
+            Some(Extension { authority: hash(authority, "extension authority Lock hash")?, maximum_charge, maximum_rebate })
+        }
+        _ => bail!("{USAGE}"),
+    };
     Ok(Some(Options {
         output: output.into(),
         cellc: fs::canonicalize(cellc).context("locate the chosen cellc executable")?,
@@ -69,6 +90,7 @@ fn opts() -> Result<Option<Options>> {
         beneficiary: hash(beneficiary, "beneficiary Lock hash")?,
         share_bps,
         route,
+        extension,
     }))
 }
 
@@ -194,10 +216,28 @@ fn main() -> Result<()> {
         governor: options.governor,
         treasury: Some(TreasuryTerms { state: &state, vault: &vault, beneficiary: options.beneficiary, share_bps: options.share_bps }),
     };
-    deployment.prepare_pool(&finance.join("pool"), "dev")?;
+    let pool = finance.join("pool");
+    if let Some(extension) = &options.extension {
+        snapshot(&root.join("finance/extension-fees"), &finance.join("extension-fees"), &options.env)?;
+        let state = export.freeze("extension-fees", EntrySelection::Action("verify".into()), "extension-state")?;
+        let vault = export.freeze("extension-fees", EntrySelection::Lock("hold_extension_vault".into()), "extension-vault")?;
+        deployment.prepare_pool_with_extension(
+            &pool,
+            "dev",
+            Some(&ExtensionTerms {
+                state: &state,
+                vault: &vault,
+                authority: extension.authority,
+                maximum_charge: extension.maximum_charge,
+                maximum_rebate: extension.maximum_rebate,
+            }),
+        )?;
+    } else {
+        deployment.prepare_pool(&pool, "dev")?;
+    }
     export.freeze("pool", EntrySelection::Artifact(fee_deployment::ARTIFACT.into()), "fee-pool")?;
 
-    let report = json!({
+    let mut report = json!({
         "schema": "cellscript-finance-fee-build-v1",
         "environment": options.env,
         "pool_artifact": fee_deployment::ARTIFACT,
@@ -209,6 +249,13 @@ fn main() -> Result<()> {
         "protocol_share_bps": options.share_bps,
         "artifacts": export.artifacts,
     });
+    if let Some(terms) = &options.extension {
+        report["extension"] = json!({
+            "authority_lock_hash": format!("0x{}", hex::encode(terms.authority)),
+            "maximum_charge": terms.maximum_charge,
+            "maximum_rebate": terms.maximum_rebate,
+        });
+    }
     let path = options.output.join("deployment.json");
     fs::write(&path, serde_json::to_vec_pretty(&report)?)?;
     println!("{}", path.display());

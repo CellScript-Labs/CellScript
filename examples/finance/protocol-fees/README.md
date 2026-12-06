@@ -26,7 +26,8 @@ protocol share `s` in basis points, compute `F = floor(g × r / 10,000)` and
 `g × (10,000 − r) / 10,000`. Actual settlement credits `g − P` to the sold
 asset reserve and `P` to the corresponding protocol vault. The unsold
 protocol vault is unchanged. LP holders retain the rest of the fee in the
-pool reserve. This profile has a zero extension balance.
+pool reserve. A separate opt-in profile can settle extension adjustments
+against its own vaults. [Extension treasury](../extension-fees/README.md)
 
 The gross-input word is carried in a bounded `CSCUTv1` output-type field.
 The Pool Lock checks it against the input calculated by the swap math. The

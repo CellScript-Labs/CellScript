@@ -3,6 +3,8 @@
 use super::*;
 use crate::finance_native_pool::{native, native_output};
 
+#[path = "finance_extension_fees.rs"]
+mod extension_custody;
 #[path = "finance_native_protocol_fees.rs"]
 mod native_custody;
 
@@ -82,7 +84,7 @@ fn vault_capacity(cell: Cell) -> Cell {
     (cell.0.clone().as_builder().capacity(u64::from(cell.0.capacity()) + 1).build(), cell.1)
 }
 
-fn append_genesis(ledger: &Ledger, tx: &TransactionView, cells: &[Cell; 3]) -> TransactionView {
+fn append_genesis(ledger: &Ledger, tx: &TransactionView, cells: &[Cell]) -> TransactionView {
     let mut outputs = tx.outputs().into_iter().collect::<Vec<_>>();
     let used = cells.iter().map(|(output, _)| u64::from(output.capacity())).sum::<u64>();
     let change = u64::from(outputs[7].capacity()) - used;
@@ -206,6 +208,10 @@ struct VaultPrograms {
 
 impl VaultPrograms {
     fn compile(programs: &mut Programs, child: bool) -> Self {
+        Self::compile_with_extension(programs, child, None)
+    }
+
+    fn compile_with_extension(programs: &mut Programs, child: bool, extension: Option<&ExtensionTerms<'_>>) -> Self {
         let root = programs._directory.path().join("finance");
         let fee = root.join("fee-hook");
         let entry = if child { "child_policy" } else { "receipt_policy" };
@@ -216,7 +222,7 @@ impl VaultPrograms {
         let state = Program::compile(&treasury, "protocol-treasury", true);
         let vault = Program::compile_entry(&treasury, "protocol-vault", false, "hold_vault");
         let deployment = Deployment { state: &state, vault: &vault, beneficiary: BENEFICIARY, share_bps: SHARE_BPS };
-        bind_pool(programs, callback.as_ref(), &fee, &hold, Some(&deployment));
+        bind_pool(programs, callback.as_ref(), &fee, &hold, Some(&deployment), extension);
         Self { callback, fee, hold, state, vault }
     }
 

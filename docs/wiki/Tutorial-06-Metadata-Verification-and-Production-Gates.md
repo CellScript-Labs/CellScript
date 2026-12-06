@@ -251,6 +251,19 @@ Verify source units on disk:
 cellc verify-artifact build/main.elf --verify-sources
 ```
 
+For a moved build and source snapshot, supply the old absolute source root and
+its current directory. Every recorded source unit must fall under the old root,
+and every resolved file must stay inside the current root.
+
+```bash
+cellc verify-artifact copied/build/main.elf --verify-sources \
+  --source-remap /original/project copied
+```
+
+This maps only the file read. Verification still checks the original metadata
+and source identities, and compares each relocated file's exact length and
+hash with its recorded values.
+
 Use production checks when preparing release evidence:
 
 ```bash

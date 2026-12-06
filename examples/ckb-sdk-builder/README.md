@@ -73,12 +73,24 @@ the callback's exact code hash. The State Type build has no callback CellDep.
 Both routes use the same pool artifact name `fee_pool` and Lock entry
 `verify_fee`.
 
+To enable extension settlement, append the full extension authority Lock
+hash, maximum charge and maximum rebate after the rate route. The limits
+are integer units of the asset sold, with shannons for native CKB. This
+configuration also exports `extension-state.elf` and `extension-vault.elf`
+and records the authority, limits and both code hashes in `deployment.json`.
+The swap builder uses `constant_product_extension_settlement` to encode the
+signed debit cap and adjustment. [Extension settlement](../finance/extension-fees/README.md)
+
 The directory contains the package snapshots, a `Cell.lock` for each
 executable package, checked ELFs with metadata, lowering records and source
 maps, and the frozen source contexts. `deployment.json` records the role hashes, route,
 and code identities after all artifacts have been written. The command
 requires an unused output directory and exports local files. An actual chain
 deployment assigns OutPoints by submitting transactions. [Vault and fee rules](../finance/protocol-fees/README.md)
+
+When verifying an export after moving it, pass the absolute original export
+directory and the current export directory as `--source-remap` arguments
+alongside `--verify-sources`. [Verifying relocated sources](../../docs/wiki/Tutorial-06-Metadata-Verification-and-Production-Gates.md#verify-an-artifact)
 
 ## Disposable financial node example
 

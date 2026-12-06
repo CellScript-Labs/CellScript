@@ -13,7 +13,7 @@ mod treasury;
 
 #[path = "../../examples/finance_client/fee_deployment.rs"]
 mod fee_deployment;
-use fee_deployment::{FeeDeployment, RateRoute, TreasuryTerms};
+use fee_deployment::{ExtensionTerms, FeeDeployment, RateRoute, TreasuryTerms};
 
 fn bind_pool(
     programs: &mut Programs,
@@ -21,6 +21,7 @@ fn bind_pool(
     state: &Program,
     hold: &Program,
     treasury: Option<&treasury::Deployment<'_>>,
+    extension: Option<&ExtensionTerms<'_>>,
 ) {
     let root = programs._directory.path().join("finance/pool");
     let rate = match callback {
@@ -38,7 +39,7 @@ fn bind_pool(
             share_bps: terms.share_bps,
         }),
     };
-    deployment.prepare_pool(&root, "dev").unwrap();
+    deployment.prepare_pool_with_extension(&root, "dev", extension).unwrap();
     programs.pool = Program::compile_entry(&root, "fee-pool", false, fee_deployment::LOCK_ENTRY);
 }
 
@@ -293,7 +294,7 @@ fn run(child: bool) -> Effects {
     let entry = if child { "child_policy" } else { "receipt_policy" };
     let state = Program::compile_entry(&root, "fee-policy", true, entry);
     let hold = Program::compile_entry(&root, "fee-hold", false, "hold");
-    bind_pool(&mut programs, callback.as_ref(), &state, &hold, None);
+    bind_pool(&mut programs, callback.as_ref(), &state, &hold, None, None);
     let executables = programs.all().into_iter().chain([&state, &hold]).collect::<Vec<_>>();
     let mut ledger = Ledger::new(&programs.all(), &[TRADER, GOVERNOR, 0x71, 0x72]);
     assert_eq!(ledger.deps.len(), 7);

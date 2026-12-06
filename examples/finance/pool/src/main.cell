@@ -522,25 +522,25 @@ private fn quote_exact_output(reserve_in: u128, reserve_out: u128, amount_out: u
     return mul_div_ceil(reserve_in, amount_out * FEE_DENOMINATOR as u128, denominator);
 }
 
-private fn settle_wallet_swap(wallet: WalletAssets, assets: PoolAssets, a_to_b: bool, amount_in: u128,
-amount_out: u128, owner: Hash, change_index: u64) -> bool {
+private fn settle_wallet_swap(wallet: WalletAssets, assets: PoolAssets, a_to_b: bool, debit: u128,
+amount_out: u128, rebate: u128, owner: Hash, change_index: u64) -> bool {
     let sold = if a_to_b {
         wallet.provided_a
     } else {
         wallet.provided_b
     };
-    if !wallet.valid || (sold < amount_in) {
+    if !wallet.valid || (sold < debit) {
         return false;
     }
     let refund_a = if a_to_b {
-        wallet.provided_a - amount_in
+        wallet.provided_a - debit + rebate
     } else {
         wallet.provided_a + amount_out
     };
     let refund_b = if a_to_b {
         wallet.provided_b + amount_out
     } else {
-        wallet.provided_b - amount_in
+        wallet.provided_b - debit + rebate
     };
     if !refund_asset(wallet.input_a, wallet.output_a, assets.asset_a, owner, refund_a) {
         return false;
@@ -624,6 +624,10 @@ next: PoolBalances, amounts: WitnessAmounts, charges: SwapCharges, owner: Hash) 
             if (charges.gross != 0) && (amount_in != charges.gross as u128) {
                 return false;
             }
+            let wallet_debit = amount_in + charges.wallet_charge as u128;
+            if (charges.wallet_cap != 0) && (wallet_debit > charges.wallet_cap as u128) {
+                return false;
+            }
             let protocol = if charges.share_bps == 0 { 0 as u128 } else {
                 protocol_fee_cut(amount_in, charges.bps, charges.share_bps)
             };
@@ -637,7 +641,7 @@ next: PoolBalances, amounts: WitnessAmounts, charges: SwapCharges, owner: Hash) 
                 false
             } else if wallet_swap {
                 let wallet = read_wallet_assets(input_base, output_base, assets, owner);
-                settle_wallet_swap(wallet, assets, a_to_b, amount_in, amount_out, owner, output_base + 5)
+                settle_wallet_swap(wallet, assets, a_to_b, wallet_debit, amount_out, charges.wallet_rebate as u128, owner, output_base + 5)
             } else {
                 true
             }
@@ -679,6 +683,9 @@ private struct SwapCharges {
     bps: u64,
     gross: u64,
     share_bps: u64,
+    wallet_charge: u64,
+    wallet_rebate: u64,
+    wallet_cap: u64,
 }
 
 private fn check_pool_execution(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
@@ -740,12 +747,15 @@ owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
         return false;
     }
     let charges = match swap_fee {
-        SwapFee::Fixed => new SwapCharges { bps: committed.fee, gross: 0, share_bps: 0 },
-        SwapFee::Authenticated(rate) => new SwapCharges { bps: rate, gross: 0, share_bps: 0 },
+        SwapFee::Fixed => new SwapCharges { bps: committed.fee, gross: 0, share_bps: 0, wallet_charge: 0, wallet_rebate: 0, wallet_cap: 0 },
+        SwapFee::Authenticated(rate) => new SwapCharges { bps: rate, gross: 0, share_bps: 0, wallet_charge: 0, wallet_rebate: 0, wallet_cap: 0 },
         SwapFee::Protocol(accounting) => accounting,
     };
     if (committed.fee > 1000) || (charges.bps > 1000) || (charges.share_bps > FEE_DENOMINATOR)
-        || (charges.gross as u128 > MAX_AMOUNT) {
+        || (charges.gross as u128 > MAX_AMOUNT) || (charges.wallet_cap as u128 > MAX_AMOUNT)
+        || (charges.wallet_charge as u128 > MAX_AMOUNT) || (charges.wallet_rebate as u128 > MAX_AMOUNT)
+        || ((charges.wallet_charge != 0) && (charges.wallet_rebate != 0))
+        || ((charges.wallet_cap == 0) && ((charges.wallet_charge != 0) || (charges.wallet_rebate != 0))) {
         return false;
     }
     ckb::require_cell_type_hash(after, assets.pool);
