@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+`hash_pair` and `ckb::hash_data_packed` can run in the same verified entry.
+The two inputs to `hash_pair` use the checked fixed-width CKB hash transport
+and retain the raw ordered 64-byte preimage.
+
 Executable-surface analysis recognizes the zero-filled high limb when
 `u8`, `u16`, `u32` or `u64` values are extended to `u128`. Packed fixed records
 can use the extended field in hashing and comparisons.

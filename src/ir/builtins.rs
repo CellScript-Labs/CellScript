@@ -1516,7 +1516,19 @@ impl IrGenerator<'_> {
                     self.lower_simple_runtime_call("__ckb_hash_chain", "hash_chain", IrType::Hash, &call.args, current, blocks, vars)
                 }
                 "hash_pair" if call.args.len() == 2 => {
-                    self.lower_simple_runtime_call("__ckb_hash_pair", "hash_pair", IrType::Hash, &call.args, current, blocks, vars)
+                    // A pair hashes the raw 64-byte concatenation. Reuse
+                    // the checked fixed preimage transport for packed values.
+                    let pair = self.lower_tuple_expr(&call.args, current, blocks, vars);
+                    let active = pair.current?;
+                    let dest = self.new_var("hash_pair", IrType::Hash);
+                    self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
+                        dest: Some(dest.clone()),
+                        func: crate::ir::IrCallTarget::Runtime(
+                            cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbHashDataPacked,
+                        ),
+                        args: vec![pair.operand],
+                    });
+                    Some(LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) })
                 }
                 "hash_blake2b" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     "__ckb_hash_blake2b",

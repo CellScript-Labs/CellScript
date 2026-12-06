@@ -627,10 +627,15 @@ all seven code Cells and the fixture wallet Cells in one transaction
 produced 542,921 bytes, above the pinned node's 512,000-byte admission
 limit. The split deployment measured 436,528 and 106,831 bytes. The SDK
 loads code by exact CellDep and uses the named entries from both artifacts.
-The `hash_pair` alternative still returns `V2420` in the linked Position
-program. A minimal direct `hash_pair` action with dynamic inputs passes
-production compilation, which bounds the current failure to a larger
-composition.
+The original Position probe using `hash_pair` returned `V2420`. A minimal
+entry reproduced it by combining `hash_pair` and `ckb::hash_data_packed`.
+The compiler now packs the ordered pair into 64 bytes and uses the
+existing checked raw memory hash. The same minimal entry and linked
+Position probe pass production compilation. Tests verify both input orders
+and reject a digest from reversed inputs, with and without optimization.
+The standalone pair probe's ELF grows from 9,416 to 10,056 bytes. The
+linked Position alternative emits 107,232 bytes, so the deployed Position
+keeps the span-based check within its existing 106,496-byte budget.
 
 ### Independently funded orders against one pool
 
@@ -913,7 +918,7 @@ bytes. The run's
 | Typed temporal access | The compiler warns on `ckb::input_since_at(source::input(0))` and suggests a field projection. For this untyped source selector the field projection fails because the selected operand is a `u64`. The pool needs the complete raw global `CellInput` even when the first Cell has no Type or data. | Provide a schema-free typed input metadata view or refine the warning by receiver type. Compare raw bytes to the CKB Molecule encoding for arbitrary input and group indices. |
 | Fixed Cell codecs | Pool discovery decoded `PoolState` using a local reader over compiler-emitted layout metadata. A Node.js `Buffer` passed to the generated encoder remained aliased after `slice()`. | Added shared native and generated named-field readers and moved pool discovery to the native reader. Both check the exact size and canonical Boolean values. The generated encoder now copies each field's bytes before reading the next field. Archived pool history and LP portfolio readers still use their fixed offsets. [Native codec](../../../src/fixed_cell_builder.rs) · [Node.js Buffer behavior](https://nodejs.org/api/buffer.html#buffers-and-typedarrays) |
 | Builder composition | The native settlement uses one authored asset Type and two standard wallet Lock groups. The [ProtocolBundle materializer](../../../crates/cellscript-ckb-adapter/src/protocol_bundle.rs) requires at least two compiled artifacts. The fixture uses the ordinary signed transaction preflight for the three groups. | Evaluate a common live-resolution and receipt interface for transactions with one authored artifact and admitted external groups. Preserve the group's exact compiled artifact and CellDep bindings. |
-| Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. A production probe using `hash_pair` in this linked package returned checker `V2420` for a compression-helper write without private stack provenance. | Document the byte domains together. Isolate the pair-helper checker case and add independent compiler/checker parity coverage if the rejection persists in a minimal fixture. |
+| Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. The production checker rejected an entry that mixed the dedicated `hash_pair` helper with the raw packed call. | The compiler now routes the fixed 64-byte pair through the checked raw hash. The minimal composition and original linked package pass production admission. The artifact cache generation advances with the lowering. |
 
 | Tagged Type-policy calls | A fixed-group `policy-witness-v1` probe rejected the linked tick validator with `E2101`. Its helper takes a fixed tick record and the call graph includes wide values. The ordinary single-entry action with the same validator passes production verification and VM tests. | Extend bounded policy call admission to checked fixed aggregate and wide arguments. Prove the same call ABI and byte bindings in both independent verification modes. |
 | Witness bound constants | `witness::bounded_output_type` originally rejected a named `u64` constant as its byte limit. The receipt needs 17,192 bytes for two tapes of at most eight records and a 136-byte donation header. | Bounded witness constructors resolve `u64` module constants through the existing closed unsigned-bound evaluator. The receipt now uses `MAX_TAPE_BYTES`. The resolved owner and size use the same checked lowering as a literal. |
