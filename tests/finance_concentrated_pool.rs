@@ -6,6 +6,8 @@
 mod cell_index;
 #[path = "../examples/finance_client/concentrated_pool.rs"]
 mod concentrated_pool;
+#[path = "../examples/finance_client/concentrated_position_watch.rs"]
+mod concentrated_position_watch;
 #[path = "../examples/finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;

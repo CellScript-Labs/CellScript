@@ -256,9 +256,10 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         [&mut first, &mut second, &mut first_issuer],
         [(&first_pool, &active), (&batch_pool, &other)],
     )?;
+    let active_history = observe_active_prices(node, programs, &batch_pool, &state_contract)?;
     Ok(json!({"pools":pools,"shared_pool_elf_bytes":programs.pool.code().len(),"index_tip_hash":prefixed(&tip.hash),
         "donation_inputs_disjoint":true,"both_donations_submitted_before_mining":true,
-        "price_history":histories,"first_position":opening,"swap_batch":batch}))
+        "price_history":histories,"active_price_history":active_history,"first_position":opening,"swap_batch":batch}))
 }
 
 fn pool_cells(programs: &Programs, pool: &Pool, balances: PoolBalances) -> Result<Vec<Cell>> {
@@ -691,6 +692,66 @@ fn observe_donations(
 fn current_tip(node: &Backend) -> Result<BlockRef> {
     let tip = node.rpc.get_tip_header()?;
     Ok(BlockRef { hash: tip.hash.into(), height: tip.inner.number.value() })
+}
+
+fn observe_active_prices(node: &mut Backend, programs: &Programs, pool: &Pool, layout: &FixedCellContract) -> Result<Value> {
+    let source = PoolSource {
+        network: node.network_domain,
+        pool_type: pool.identity.clone(),
+        state_lock: programs.state_lock.script(&script_hash(&pool.identity)),
+        creation: pool.state.clone(),
+        creation_block: pool.creation_block,
+    };
+    let tip = current_tip(node)?;
+    let history = read_concentrated_history(&source, &pool.key, layout, tip, MAX_OBSERVATIONS, &node.rpc)?;
+    let samples = history.samples();
+    let active_start = samples.iter().rposition(|sample| sample.observation.active_liquidity == 0).map_or(0, |index| index + 1);
+    let latest = samples.back().context("missing active pool history")?;
+    let start_millis = samples.get(active_start).context("missing funded price observation")?.observation.time;
+    let end_millis = history.covered_millis();
+    let window =
+        HistoryWindow { start_millis, end_millis, now_millis: end_millis, max_tip_lag_millis: 0, max_sample_gap_millis: None };
+    let quote = history.quote(tip, window).map_err(|error| anyhow::anyhow!("active price window: {error:?}"))?;
+    let (output, data) = node.refresh(&latest.point)?;
+    ensure!(
+        output.type_().to_opt().as_ref() == Some(&pool.identity) && output.lock() == source.state_lock,
+        "active price history did not reach the live pool"
+    );
+    let fields = layout.decode_fields(&data)?;
+    ensure!(fields.get("tick_root") == Some(&latest.tick_root.as_slice()), "active price history has a different live tick root");
+
+    let mut price = 0;
+    let mut tick = 0;
+    let mut liquidity = 0;
+    let mut coverage = 0;
+    let mut segments = Vec::new();
+    for (index, sample) in samples.iter().enumerate().skip(active_start) {
+        let following = samples.get(index + 1).map_or(end_millis, |next| next.observation.time);
+        let millis = following - sample.observation.time;
+        if millis > 0 {
+            let price_q32 = sample.sqrt_price_q32.pow(2) / (1 << 32);
+            price += price_q32 * u128::from(millis);
+            tick += i128::from(sample.observation.tick) * i128::from(millis);
+            liquidity += u128::from(sample.observation.active_liquidity) * u128::from(millis);
+            coverage += millis;
+            segments.push(json!({"sample":sample_json(sample),"duration_millis":millis}));
+        }
+    }
+    ensure!(segments.len() > 1 && coverage == end_millis - start_millis, "active window needs multiple priced intervals");
+    let average = quote.average;
+    ensure!(
+        (u128::from(average.price_q32), i128::from(average.tick), u128::from(average.active_liquidity), average.segments)
+            == (price / u128::from(coverage), tick.div_euclid(i128::from(coverage)), liquidity / u128::from(coverage), segments.len()),
+        "active node quote differs from the time integral"
+    );
+    let stale = HistoryWindow { now_millis: end_millis.checked_add(1).context("stale fixture time overflow")?, ..window };
+    ensure!(
+        history.quote(tip, stale) == Err(PoolHistoryError::History(HistoryError::Stale)),
+        "price history accepted a quote after its freshness bound"
+    );
+    Ok(json!({"tip":prefixed(&tip.hash),"tip_height":tip.height,"latest":sample_json(latest),
+        "window_millis":[start_millis,end_millis],"segments":segments,"stale_rejected":true,
+        "price_b_per_a_q32":average.price_q32,"mean_signed_tick":average.tick,"mean_active_liquidity":average.active_liquidity}))
 }
 
 fn idle_window(history: &ConcentratedHistory) -> Result<HistoryWindow> {

@@ -204,6 +204,16 @@ no longer retained, the subscription reports that it cannot establish
 continuity. Updates are off-chain and best-effort between polls. An
 application stops observing by dropping its subscription state.
 
+[`concentrated_position_watch.rs`](concentrated_position_watch.rs) follows one
+exact Position Type and pool across selected block tips. It checks the
+indexed state against the selected artifact's generated Position layout,
+including the pool and owner Lock binding. Each update carries the previous
+and current state, their block coordinates and the availability of the
+previous tip on the selected branch. Consumers can distinguish a business
+successor from an observation that changed after a reorganisation. The
+signed range-position fixture covers issuance, transfer, fee settlement,
+closure, rollback and re-inclusion.
+
 The [private-node lifecycle fixture](../ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations)
 tracks two wallet Locks and reconciles circulating shares plus the
 permanently locked minimum to the actual pool supply.

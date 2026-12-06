@@ -1,5 +1,6 @@
 use super::*;
 use concentrated_pool::PositionCell;
+use concentrated_position_watch::PositionWatch;
 
 fn check_wallet_operation(ledger: &Ledger, tx: &TransactionView, label: &str) {
     let cycles = ledger.context.verify_tx(tx, 1_900_000).unwrap_or_else(|error| panic!("{label}: {error:?}"));
@@ -169,4 +170,84 @@ fn transferred_position_keeps_its_claim_and_closes_only_after_settlement() {
     fixture.check_reserves();
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-transfer-close");
     fixture.ledger.archive(&directory, &programs.all());
+    replay_position_updates(&programs, &fixture.ledger, &position);
+}
+
+fn replay_position_updates(programs: &Programs, ledger: &Ledger, position: &Position) {
+    use cell_index::BlockRef;
+    use ckb_testtool::ckb_types::core::{BlockBuilder, EpochNumberWithFraction, HeaderBuilder};
+    use std::collections::BTreeMap;
+
+    let genesis = BlockBuilder::default().build();
+    let mut parent = genesis.hash();
+    let mut blocks = BTreeMap::from([(parent.unpack(), genesis)]);
+    let mut watcher = PositionWatch::new(parent.unpack(), position.script.clone(), position.opening.pool, 64).unwrap();
+    let mut last_tx = None;
+    let mut last_tip = None;
+    let mut predecessor = None;
+    let accepted = ledger.records.iter().filter(|record| record["outcome"] == "accepted");
+    for (index, record) in accepted.enumerate() {
+        let raw = hex::decode(record["transaction"].as_str().unwrap()).unwrap();
+        let tx = packed::Transaction::from_slice(&raw).unwrap().into_view();
+        let height = index as u64 + 1;
+        let header =
+            HeaderBuilder::default().parent_hash(parent).number(height).epoch(EpochNumberWithFraction::new(0, height, 64)).build();
+        let block = BlockBuilder::default().header(header).transaction(tx.clone()).build();
+        parent = block.hash();
+        let tip = BlockRef { height, hash: parent.unpack() };
+        blocks.insert(tip.hash, block);
+        watcher.sync_to(tip, 64, |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned())).unwrap();
+        let update = watcher.update(&programs.position.metadata).unwrap();
+        match record["case"].as_str().unwrap() {
+            "issue-transferable-range" => {
+                assert!(update.previous.is_none());
+                assert_eq!(update.current.unwrap().output.lock(), owner_lock(ALICE));
+            }
+            "fund-pre-transfer-range-fees" => assert_eq!(update.previous, update.current),
+            "transfer-position-with-unrealised-fees" => {
+                assert!(update.previous_tip_retained);
+                assert_eq!(update.previous.unwrap().output.lock(), owner_lock(ALICE));
+                assert_eq!(update.current.unwrap().output.lock(), owner_lock(BOB));
+            }
+            "new-owner-withdraws-principal" | "close-owner-collects-after-all-ticks-retire" => {
+                assert_ne!(update.previous, update.current);
+                assert_eq!(update.current.unwrap().output.lock(), owner_lock(BOB));
+            }
+            "close-and-refund-position" => {
+                assert!(update.current.is_none());
+                assert_eq!(update.previous.unwrap().out_point, position.point);
+                predecessor = last_tip;
+                last_tx = Some(tx);
+            }
+            _ => {}
+        }
+        last_tip = Some(tip);
+    }
+
+    let prior = predecessor.unwrap();
+    watcher.sync_to(prior, 64, |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned())).unwrap();
+    let rollback = watcher.update(&programs.position.metadata).unwrap();
+    assert_eq!(rollback.previous_tip, last_tip);
+    assert!(!rollback.previous_tip_retained);
+    assert!(rollback.previous.is_none());
+    let restored = rollback.current.unwrap();
+    assert_eq!(restored.out_point, position.point);
+    assert_eq!(restored.output.lock(), owner_lock(BOB));
+
+    let height = prior.height + 1;
+    let header = HeaderBuilder::default()
+        .parent_hash(prior.hash.pack())
+        .number(height)
+        .epoch(EpochNumberWithFraction::new(0, height, 64))
+        .nonce(1u128)
+        .build();
+    let replacement = BlockBuilder::default().header(header).transaction(last_tx.unwrap()).build();
+    let tip = BlockRef { height: replacement.number(), hash: replacement.hash().unpack() };
+    assert_ne!(Some(tip), last_tip);
+    blocks.insert(tip.hash, replacement);
+    watcher.sync_to(tip, 64, |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned())).unwrap();
+    let reincluded = watcher.update(&programs.position.metadata).unwrap();
+    assert!(reincluded.previous_tip_retained);
+    assert_eq!(reincluded.previous, Some(restored));
+    assert!(reincluded.current.is_none());
 }

@@ -43,8 +43,8 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) reads live constant-product pool fees at 0, 30 and 1,000 basis points, settles both directions and amount modes and routes across the observed tiers. On-chain fee updates, extension results and fee collection remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
-| [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. On-chain committed pages, observations of active concentrated positions and an external on-chain consumer remain open. |
-| [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. Subscriptions, delegation, notifications and independent integrator reproduction remain open. |
+| [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
+| [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. On-chain notifications, delegation and independent integration remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
@@ -640,9 +640,10 @@ keeps the span-based check within its existing 106,496-byte budget.
 #### Matched Position hash implementations
 
 The comparison uses compiler revision `ffc7df2df` and changes only the
-deployment digest expression within the Position package. Both expressions
-hash the same 64 receipt bytes in the
-same order. The pair version reads each 32-byte field and uses the
+deployment digest expression within the Position package. Repeating the
+test at `199836fb0` reproduces the same bytes, cycles and results. Both
+expressions hash the same 64 receipt bytes in the same order. The pair
+version reads each 32-byte field and uses the
 compiler's checked fixed-preimage path. The span version reads the
 contiguous field range. Each deployment pins its actual code hashes and
 compiles every package with the same Rust and CellScript build settings,
@@ -971,6 +972,17 @@ independent reserve-price integral, and the observer rejected the original
 snapshot under the replacement tip. Its `finance-pool-price-history.json`
 had SHA-256
 `5f7dd252d1a54e3b71c93383be21aa50bc37e70c829cfde32ada1aead72bb2de`.
+
+The active-window run committed 44 transactions on private CKB
+`f7fa4436737756f97a24e254f22c13a36316ecea`. At tip 532 it read the pool
+through revision 7 and matched the live Cell and tick root. Six nonempty
+intervals after the first funded range covered 126,069 ms of node median time.
+Independent integration of the squared prices, signed ticks and active
+liquidity matched the client quote of 4,327,578,080 in Q32, mean tick 37
+and mean liquidity 6,174. A request one millisecond beyond the selected
+freshness bound returned `Stale`. The report records the state OutPoint
+and block for each interval. The SHA-256 of `finance-node-report.json`
+was `cbe1bdc474d427914a96717ce4f0f10f87a45154ab4d63b735bca539ac5b2f87`.
 
 ### Private-node execution and recovery
 
@@ -1329,3 +1341,35 @@ amounts, including the rebuilt exact-output quote. The generated TypeScript
 codec decoded and re-encoded all 12 pool state inputs byte-for-byte.
 The resulting `finance-node-report.json` had SHA-256
 `217adfa436e1ee27c63c8ec7fb4654dda73cec32b95727f4262f254daa0d30af`.
+
+## Hook execution alternatives
+
+The proposed hook lifecycle has two execution boundaries. An exact CKB-VM
+child can evaluate a pure operation against a bounded context and return
+canonical result bytes to its parent. A separate Type group can enforce a
+hook-owned Cell transition and bind an observed result to the same operation
+through a receipt. The parent/child byte-context tests exercise the first
+execution mechanism. The mixed range settlement executes mandatory receipt
+Types against their actual predecessor Cells. These fixtures establish
+their respective mechanisms on different business operations.
+[Child execution fixture](../../../examples/bounded-byte-context/README.md) · [Range settlement package](../../../examples/finance/concentrated-swap/README.md)
+
+A matched hook experiment needs the same exact implementation and deployment
+binding, pool and operation identity, before/after statement, authorized
+effect, checked return bytes and settled amounts in both deployments. It also
+needs the same failure cases and limits for execution, witness and storage
+costs. The receipt design can carry its own persistent state through Cell
+succession. A pure child gains that capability only when a transaction
+also supplies and validates the corresponding state transition. The choice
+changes which Script owns persistent state. Ordering the same hash
+preimage as in the Position experiment changes the cost of a read within an
+existing ownership design.
+[Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
+
+The roadmap still needs a paired hook deployment for this comparison, the
+permissions for fee and balance changes, and scoped intent authorization.
+The current fixtures preserve the existing authorization, custody and
+settlement contracts. Tagged policy calls with wide aggregate arguments
+and compact checked projections remain separate general-purpose tooling
+work in the findings above.
+[Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)
