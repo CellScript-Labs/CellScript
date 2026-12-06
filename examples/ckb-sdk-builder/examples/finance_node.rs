@@ -721,7 +721,7 @@ fn execute(options: &Options) -> Result<()> {
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
             }
-            eprintln!("[finance-node] exercising fully backed claims and a signed two-asset exchange");
+            eprintln!("[finance-node] exercising fully backed claims, direct exchange and pool swaps");
             return backed_claims::run(&mut node, &programs);
         }
         if options.concentrated {

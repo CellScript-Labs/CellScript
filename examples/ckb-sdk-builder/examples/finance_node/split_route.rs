@@ -449,7 +449,7 @@ fn build(
         ));
         outputs.push(protocol::reserve(programs, pool, 0, quoted.next.reserve_a)?);
         outputs.push(protocol::reserve(programs, pool, 1, quoted.next.reserve_b)?);
-        witnesses.push(protocol::composed_swap_witness(programs, base, direction, amount)?);
+        witnesses.push(protocol::composed_swap_witness(programs, [base, base], direction, amount)?);
         for asset in &pool.assets {
             let hash: [u8; 32] = asset.calc_script_hash().unpack();
             let witness = if witnessed_assets.insert(hash) { programs.asset.witness(&[])? } else { packed::WitnessArgs::default() };

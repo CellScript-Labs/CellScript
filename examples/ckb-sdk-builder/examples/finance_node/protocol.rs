@@ -418,7 +418,7 @@ pub(super) enum SwapAmount {
 
 pub(super) fn composed_swap_witness(
     programs: &Programs,
-    base: u64,
+    bases: [u64; 2],
     direction: quote::Direction,
     amount: SwapAmount,
 ) -> Result<packed::WitnessArgs> {
@@ -430,8 +430,8 @@ pub(super) fn composed_swap_witness(
         if direction == quote::Direction::AForB { (mode, sold, bought, 0, minimum) } else { (mode + 1, bought, sold, minimum, 0) };
     programs.pool.witness(&[
         Arg::U64(mode),
-        Arg::U64(base),
-        Arg::U64(base),
+        Arg::U64(bases[0]),
+        Arg::U64(bases[1]),
         Arg::U128(a),
         Arg::U128(b),
         Arg::U128(0),
@@ -493,7 +493,7 @@ pub(super) fn swap_trade(
             if forward { quoted.amount_out } else { 0 },
             wallet.key,
         )?,
-        SwapAmount::ExactOutput { .. } => composed_swap_witness(programs, 0, direction, amount)?,
+        SwapAmount::ExactOutput { .. } => composed_swap_witness(programs, [0, 0], direction, amount)?,
     };
     let witnesses = vec![pool_witness, programs.asset.witness(&[])?, programs.asset.witness(&[])?];
     Ok((backend.build(&inputs, outputs, 5, witnesses)?, quoted))

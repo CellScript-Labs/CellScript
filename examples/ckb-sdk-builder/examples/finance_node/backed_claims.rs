@@ -1,12 +1,12 @@
 //! A funded two-asset claim lifecycle on the disposable pinned node.
 
 use super::{
-    backend::{cell, copy_package, prefixed, Backend, Cell, Program},
+    backend::{cell, prefixed, Backend, Cell, Program},
     bundle,
     claim_accounting::{estimate, Action, Holding, Operation, Vault, VaultBalances, WalletAsset},
     claim_cells::{hash, ClaimCells, ClaimDeployment},
-    protocol::{deploy_and_fund, issue_asset, token_cell, value, Wallet},
-    CommitBudget,
+    protocol::{self, deploy_and_fund, issue_asset, token_cell, value, Pool, SwapAmount, Wallet},
+    quote, CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::EntryWitnessArg::U64;
@@ -16,8 +16,7 @@ use serde_json::json;
 use std::{fs, path::Path};
 
 pub struct Programs {
-    asset: Program,
-    reserve: Program,
+    pool: protocol::Programs,
     lock: Program,
     claims: Program,
 }
@@ -27,22 +26,18 @@ const BUDGET: CommitBudget = CommitBudget { cycles: 7_000_000, transaction_bytes
 
 impl Programs {
     pub fn compile(node: &Backend, root: &Path, cellc: &Path) -> Result<Self> {
+        let pool = protocol::Programs::compile(root, &node.run_dir, cellc, node, false)?;
         let finance = node.run_dir.join("packages/finance");
-        for name in ["asset", "reserve", "concentrated-state-lock", "layouts", "claim-deployment", "claims"] {
-            copy_package(&root.join("examples/finance").join(name), &finance.join(name))?;
-        }
         let artifacts = node.run_dir.join("artifacts");
         let compile =
             |name, action| Program::compile(&finance.join(name), name, action, cellc, &node.chain, &node.genesis, &artifacts);
-        let asset = compile("asset", true)?;
-        let reserve = compile("reserve", false)?;
         let lock = compile("concentrated-state-lock", false)?;
         let mut bindings = String::from("module finance_claim_deployment;\n");
         for (name, digest) in [
-            ("asset_code_hash", ckb_hash::blake2b_256(asset.code())),
-            ("reserve_code_hash", ckb_hash::blake2b_256(reserve.code())),
+            ("asset_code_hash", ckb_hash::blake2b_256(pool.asset.code())),
+            ("reserve_code_hash", ckb_hash::blake2b_256(pool.reserve.code())),
             ("state_lock_code_hash", ckb_hash::blake2b_256(lock.code())),
-            ("swap_pool_code_hash", [0; 32]),
+            ("swap_pool_code_hash", ckb_hash::blake2b_256(pool.pool.code())),
             ("network_domain", node.network_domain),
         ] {
             let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
@@ -50,19 +45,19 @@ impl Programs {
         }
         fs::write(finance.join("claim-deployment/src/lib.cell"), bindings)?;
         let claims = compile("claims", true)?;
-        Ok(Self { asset, reserve, lock, claims })
+        Ok(Self { pool, lock, claims })
     }
 
-    pub fn all(&self) -> [&Program; 4] {
-        [&self.asset, &self.reserve, &self.lock, &self.claims]
+    pub fn all(&self) -> [&Program; 7] {
+        [&self.pool.asset, &self.pool.reserve, &self.lock, &self.claims, &self.pool.pool, &self.pool.lp, &self.pool.minimum]
     }
 
     fn deployment(&self, network: [u8; 32]) -> ClaimDeployment {
         ClaimDeployment {
             network,
             claims: self.claims.script(&[]).code_hash(),
-            asset: self.asset.script(&[]).code_hash(),
-            reserve_lock: self.reserve.script(&[]).code_hash(),
+            asset: self.pool.asset.script(&[]).code_hash(),
+            reserve_lock: self.pool.reserve.script(&[]).code_hash(),
             state_lock: self.lock.script(&[]).code_hash(),
         }
     }
@@ -77,7 +72,7 @@ impl Programs {
             cell(
                 layouts.reserve_lock.clone(),
                 Some(asset.clone()),
-                self.reserve.data("ReserveData", &layouts.reserve_fields(supply))?,
+                self.pool.reserve.data("ReserveData", &layouts.reserve_fields(supply))?,
             ),
         ])
     }
@@ -123,10 +118,22 @@ impl Position {
         ticket: &packed::OutPoint,
         amount: u128,
     ) -> Result<[Cell; 4]> {
+        let payment = token_cell(&programs.pool.asset, node, &self.asset, recipient, amount)?;
+        self.spend_claim(node, programs, holder, ticket, amount, payment)
+    }
+
+    fn spend_claim(
+        &self,
+        node: &Backend,
+        programs: &Programs,
+        holder: u8,
+        ticket: &packed::OutPoint,
+        amount: u128,
+        payment: Cell,
+    ) -> Result<[Cell; 4]> {
         let supply = self.supply.checked_sub(amount).context("release exceeds the vault")?;
         let residual = value(node, ticket)?.checked_sub(amount).context("release exceeds the claim")?;
         let [state, reserve] = programs.vault_cells(&self.layout, &self.asset, supply, self.revision + 1)?;
-        let payment = token_cell(&programs.asset, node, &self.asset, recipient, amount)?;
         let change =
             if residual > 0 { programs.ticket(node, self, holder, residual)? } else { cell(node.owner(holder), None, vec![]) };
         Ok([state, reserve, payment, change])
@@ -135,9 +142,9 @@ impl Position {
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     let keys = [node.key_labels[0], node.key_labels[1]];
-    let [mut alice, mut bob] = deploy_and_fund(node, &programs.all(), keys.map(|key| (key, 9)))?;
-    let (asset_a, issued_a) = issue_asset(&programs.asset, node, alice.key, alice.key, alice.funding()?, "claims-issue-asset-a")?;
-    let (asset_b, issued_b) = issue_asset(&programs.asset, node, bob.key, bob.key, bob.funding()?, "claims-issue-asset-b")?;
+    let [mut alice, mut bob] = deploy_and_fund(node, &programs.all(), keys.map(|key| (key, 12)))?;
+    let (asset_a, issued_a) = issue_asset(&programs.pool.asset, node, alice.key, alice.key, alice.funding()?, "claims-issue-asset-a")?;
+    let (asset_b, issued_b) = issue_asset(&programs.pool.asset, node, bob.key, bob.key, bob.funding()?, "claims-issue-asset-b")?;
     let (mut a, a_wallet) = open(node, programs, asset_a, &mut alice, issued_a)?;
     let (mut b, b_wallet) = open(node, programs, asset_b, &mut bob, issued_b)?;
     let minted_a = deposit(node, programs, &mut a, &mut alice, a_wallet, 600)?;
@@ -204,6 +211,93 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     node.records.push(json!({"case":"claims-confirmed-vault-and-wallet-journal", "status":"matched",
         "supply":[a.supply,b.supply],"revisions":[a.revision,b.revision],"wallet_quantities":balances.map(|asset|asset.amount),
         "vault_points":[prefixed(a.points[0].as_slice()),prefixed(b.points[0].as_slice())],"claim_refund_shannons":u64::from(refund.capacity())}));
+    let pool_funding = provide_b(node, programs, &alice, &mut bob, &minted_b[3])?;
+    alice.a = minted_a[3].clone();
+    alice.b = pool_funding;
+    let assets = [a.asset.clone(), b.asset.clone()];
+    let (mut pool, opening) = protocol::initialise(&programs.pool, node, &mut alice, assets, 30, 1, 100_000, 500_000)?;
+    let created = submit(node, programs, &opening, "claims-create-authentic-constant-product-pool")?;
+    pool.points = created[..3].to_vec();
+    swap_claim(node, programs, &mut pool, &mut a, &mut alice, &swapped[3], 123)?;
+    swap_claim(node, programs, &mut pool, &mut b, &mut bob, &swapped[7], 325)?;
+    Ok(())
+}
+
+fn provide_b(
+    node: &mut Backend,
+    programs: &Programs,
+    provider: &Wallet,
+    source: &mut Wallet,
+    point: &packed::OutPoint,
+) -> Result<packed::OutPoint> {
+    let (output, _) = node.refresh(point)?;
+    let asset = output.type_().to_opt().context("pool funding needs a typed asset")?;
+    let capacity_funding = source.funding()?;
+    let next = value(node, point)?.checked_sub(600_000).context("insufficient pool funding")?;
+    let outputs = vec![
+        token_cell(&programs.pool.asset, node, &asset, provider.key, 600_000)?,
+        token_cell(&programs.pool.asset, node, &asset, source.key, next)?,
+        cell(node.owner(source.key), None, vec![]),
+    ];
+    let tx = node.build(&[point.clone(), capacity_funding], outputs, 2, vec![])?;
+    let points = node.commit(&node.sign(&tx)?, "transfer-backing-asset-to-pool-provider")?;
+    Ok(points[0].clone())
+}
+
+fn swap_claim(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &mut Pool,
+    vault: &mut Position,
+    holder: &mut Wallet,
+    ticket: &packed::OutPoint,
+    sold: u128,
+) -> Result<()> {
+    let (direction, bought) = if pool.assets[0] == vault.asset {
+        (quote::Direction::AForB, &pool.assets[1])
+    } else {
+        ensure!(pool.assets[1] == vault.asset, "claim asset is absent from this pool");
+        (quote::Direction::BForA, &pool.assets[0])
+    };
+    let quote = node.measure_quote("claim-funded-swap", || quote::swap_exact_in(pool.state, direction, sold, 1))?;
+    let payment = token_cell(&programs.pool.asset, node, bought, holder.key, quote.amount_out)?;
+    let mut outputs = vault.spend_claim(node, programs, holder.key, ticket, sold, payment)?.to_vec();
+    let revision = pool.revision.checked_add(1).context("pool revision exhausted")?;
+    outputs.extend([
+        cell(
+            pool.controller.clone(),
+            Some(pool.identity.clone()),
+            protocol::pool_data(&programs.pool, node, pool, quote.next, revision)?,
+        ),
+        protocol::reserve(&programs.pool, pool, 0, quote.next.reserve_a)?,
+        protocol::reserve(&programs.pool, pool, 1, quote.next.reserve_b)?,
+        cell(node.owner(holder.key), None, vec![]),
+    ]);
+    let inputs = [&vault.points[..], std::slice::from_ref(ticket), &pool.points, &[holder.funding()?]].concat();
+    let mut witnesses = programs.witness(&[(0, 0, 0), (2, 0, 0)])?;
+    witnesses.push(protocol::composed_swap_witness(
+        &programs.pool,
+        [3, 4],
+        direction,
+        SwapAmount::ExactInput { gross: quote.amount_in, minimum_output: quote.amount_out },
+    )?);
+    let tx = node.build(&inputs, outputs, 7, witnesses)?;
+    let label = if direction == quote::Direction::AForB { "claim-funded-pool-a-for-b" } else { "claim-funded-pool-b-for-a" };
+    let points = submit(node, programs, &tx, label)?;
+    vault.continue_at(&points, vault.supply - sold);
+    observe_vault(node, vault)?;
+    let (output, _) = node.refresh(&points[2])?;
+    ensure!(output.lock() == node.owner(holder.key) && output.type_().to_opt().as_ref() == Some(bought), "live claim payout differs");
+    ensure!(value(node, &points[2])? == quote.amount_out, "live claim payout amount differs");
+    node.refresh(&points[5])?;
+    node.refresh(&points[6])?;
+    ensure!(
+        value(node, &points[5])? == quote.next.reserve_a && value(node, &points[6])? == quote.next.reserve_b,
+        "live pool reserves differ"
+    );
+    pool.points = points[4..7].to_vec();
+    pool.state = quote.next;
+    pool.revision = revision;
     Ok(())
 }
 
@@ -242,7 +336,7 @@ fn deposit(
     let mut outputs = programs.vault_cells(&vault.layout, &vault.asset, supply, vault.revision + 1)?.to_vec();
     outputs.extend([
         programs.ticket(node, vault, wallet.key, amount)?,
-        token_cell(&programs.asset, node, &vault.asset, wallet.key, change)?,
+        token_cell(&programs.pool.asset, node, &vault.asset, wallet.key, change)?,
         cell(node.owner(wallet.key), None, vec![]),
     ]);
     let inputs = [vault.points[0].clone(), vault.points[1].clone(), funding, wallet.funding()?];

@@ -314,13 +314,23 @@ an explicit namespace `kind`; the historical v2 result remains
 ### Fully backed claim fixture
 
 The `--lane backed-claims` fixture freezes the claim deployment to the
-selected network and actual asset, reserve and controller code Cells. It
+selected network and actual asset, reserve, controller and pool code Cells. It
 opens two vaults, deposits real assets and splits a transferable holding.
 Two independent wallets then authorize a direct exchange by burning their
 respective claims and receiving the other underlying asset in one
 transaction. A subsequent redemption refunds the consumed claim Cell's
 capacity. Confirmed RPC state is reconciled with the independent custody,
-claim and wallet model. [Claim package](../finance/claims/README.md)
+claim and wallet model. The same wallets then fund one constant-product
+swap in each direction directly from their respective vaults. The harness
+checks the signed execution, pool admission, confirmation, actual reserve
+deltas and holder payout for each trade. [Claim package](../finance/claims/README.md)
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane backed-claims \
+  --run-dir target/finance-node/backed-claims
+```
 
 ### Concentrated pool node fixture
 
