@@ -1,6 +1,6 @@
 use super::*;
 use crate::concentrated_range_settlement::{funding_receipt_fields, prepare_range_swap, range_receipt_fields, RangeSwapPlan};
-use crate::concentrated_settlement::{receipt_script, swap_witnesses, SwapWitness, STEPS};
+use crate::concentrated_settlement::{receipt_script, swap_witnesses, RangeSwapWitness, SwapWitness, STEPS};
 
 pub(super) fn run(
     node: &mut Backend,
@@ -18,7 +18,6 @@ pub(super) fn run(
     let pool_hash = script_hash(&pool.identity);
     let deployment = programs.settlement();
     let swap_code = programs.swap.script(&[]).code_hash();
-    let funding_code = programs.funding.script(&[]).code_hash();
     let mut cases = Vec::new();
     let mut final_outputs = None;
     for withdraw in [false, true] {
@@ -69,11 +68,13 @@ pub(super) fn run(
                 &range_receipt_fields(pool_hash, owner_hash, plan.swap, deployment.funding, swap_code.unpack()),
             )?,
         ));
-        outputs.push(cell(
-            owner.clone(),
-            receipt(funding_code.clone()),
-            programs.funding.data("RangeFundingReceipt", &funding_receipt_fields(pool_hash, owner_hash, deployment.base))?,
-        ));
+        if let Some(funding) = &programs.funding {
+            outputs.push(cell(
+                owner.clone(),
+                receipt(funding.script(&[]).code_hash()),
+                funding.data("RangeFundingReceipt", &funding_receipt_fields(pool_hash, owner_hash, deployment.base))?,
+            ));
+        }
         for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
             outputs.push(if quantity == 0 {
                 cell(owner.clone(), None, vec![])
@@ -91,7 +92,10 @@ pub(super) fn run(
             state_output: 0,
             pool_entry: programs.pool.witness(&coordinates)?,
             receipt_entry: programs.swap.witness(&coordinates)?,
-            range_entries: Some([programs.position.witness(&coordinates)?, programs.funding.witness(&coordinates)?]),
+            range_entries: Some(RangeSwapWitness {
+                position: programs.position.witness(&coordinates)?,
+                funding: programs.funding.as_ref().map(|program| program.witness(&coordinates)).transpose()?,
+            }),
             proof: &tape,
         };
         let witnesses = swap_witnesses([witness], inputs.len(), outputs.len())

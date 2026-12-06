@@ -488,6 +488,28 @@ lifecycle. Standalone transfer and closure are bounded at 1,900,000 cycles,
 1,800 transaction bytes and 256 witness bytes in the fixture.
 [Pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
 
+#### Comparing the range receipt Types
+
+Run the concentrated fixture twice with the same pinned node, compiler,
+SDK and fixture profile. Select `concentrated-pool` for the two receipt Types
+and `concentrated-unified` for one receipt Type.
+
+```bash
+for lane in concentrated-pool concentrated-unified; do
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+    --cellc target/debug/cellc --lane "$lane" \
+    --run-dir "target/finance-node/$lane"
+done
+```
+
+Both runs sign the same economic fixture and reconstruct confirmed tick
+roots. Each deployment commits its own code hashes, so transaction and
+root hashes bind their respective deployment. Compare stage amounts, final
+balances, authenticated ticks, cycles, serialized bytes and signed witness
+bytes for `concentrated-swap-reinvest` and
+`concentrated-withdraw-swap-reinvest` in the reports.
+
 ### Atomic split routes
 
 ```bash

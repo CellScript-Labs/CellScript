@@ -183,12 +183,30 @@ one real successor of the pool and the position. The
 builds the signed tape and the [history reader](../../finance_client/concentrated_tick_history.rs)
 replays the ordered transitions from committed transaction bytes.
 
+### One receipt Type
+
+A fresh deployment can select `verify_unified` as the swap entry. It runs the
+same funding check in the swap receipt invocation and authenticates the same
+signed tape. The deployment commitment uses that executable's hash for both
+the swap and funding digests. The pool and position Types still bind the
+receipt against that exact commitment. The receipt remains at
+`state_output + 4`, and wallet outputs A and B move to `state_output + 5`
+and `state_output + 6`. The position witness and the trailing proof retain
+their original coordinate rules. The wallet recovers the combined receipt's
+capacity under the same owner Lock and refund predicate.
+
+The [SDK comparison fixture](../../ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
+uses new deployments with the same wallet keys, spend limits, settlement
+inputs and independent verification requirements.
+
 ## Verification
 
 ```sh
 cargo test --locked -p cellscript --test finance_concentrated_pool -- --nocapture
 cargo test --locked -p cellscript --test finance_concentrated_tick_index
 cargo test --locked -p cellscript --test finance_concentrated_swaps
+cargo test --locked -p cellscript --test finance_concentrated_pool \
+  compare_unified_and_split_range_receipts -- --ignored --nocapture
 ```
 
 The pool fixture assembles real signed CKB transactions and independently

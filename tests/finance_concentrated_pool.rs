@@ -72,7 +72,7 @@ struct Programs {
     pool: Program,
     position: Program,
     swap: Program,
-    funding: Program,
+    funding: Option<Program>,
     deployment: Digest,
     settlement: SettlementDeployment,
 }
@@ -89,6 +89,10 @@ impl Programs {
     }
 
     fn compile_with_position_source(edit_position: impl FnOnce(&Path)) -> Self {
+        Self::compile_with_receipts(false, edit_position)
+    }
+
+    fn compile_with_receipts(unified: bool, edit_position: impl FnOnce(&Path)) -> Self {
         let snapshot = tempfile::tempdir().unwrap();
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
         let finance = snapshot.path().join("finance");
@@ -99,9 +103,12 @@ impl Programs {
         let reserve = Program::compile(&finance.join("reserve"), "reserve", false);
         let lock = Program::compile(&finance.join("concentrated-state-lock"), "range-state-lock", false);
         let position = Program::compile(&finance.join("concentrated-position"), "range-position", true);
-        let swap = Program::compile(&finance.join("concentrated-swap"), "range-swap", true);
-        let funding = Program::compile_entry(&finance.join("concentrated-swap"), "range-funding", true, "verify_funding");
-        let hashes = [asset.code(), reserve.code(), lock.code(), position.code(), funding.code(), swap.code()].map(ckb_blake2b256);
+        let swap_entry = if unified { "verify_unified" } else { "verify" };
+        let swap = Program::compile_entry(&finance.join("concentrated-swap"), "range-swap", true, swap_entry);
+        let funding =
+            (!unified).then(|| Program::compile_entry(&finance.join("concentrated-swap"), "range-funding", true, "verify_funding"));
+        let funding_code = funding.as_ref().unwrap_or(&swap).code();
+        let hashes = [asset.code(), reserve.code(), lock.code(), position.code(), funding_code, swap.code()].map(ckb_blake2b256);
         let settlement = SettlementDeployment::new(hashes);
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
@@ -126,8 +133,8 @@ impl Programs {
         Self { _snapshot: snapshot, asset, reserve, lock, pool, position, swap, funding, deployment, settlement }
     }
 
-    fn all(&self) -> [&Program; 7] {
-        [&self.asset, &self.reserve, &self.lock, &self.pool, &self.position, &self.swap, &self.funding]
+    fn all(&self) -> Vec<&Program> {
+        [&self.asset, &self.reserve, &self.lock, &self.pool, &self.position, &self.swap].into_iter().chain(&self.funding).collect()
     }
 }
 

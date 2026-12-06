@@ -2,14 +2,33 @@ use super::*;
 use concentrated_range_settlement::{
     funding_receipt_fields, prepare_range_swap, range_receipt_fields, PositionFunding, RangeSwapExecution, RangeSwapPlan,
 };
-use concentrated_settlement::{receipt_script, swap_witnesses, SwapWitness};
+use concentrated_settlement::{receipt_script, swap_witnesses, RangeSwapWitness, SwapWitness};
 use concentrated_swaps::{quote_swap, Amount, Direction, Request, Snapshot};
 
 #[test]
 fn one_position_reinvests_swap_outputs_and_reuses_withdrawn_principal_in_order() {
     let programs = Programs::compile();
     for withdraw in [false, true] {
-        execute(&programs, withdraw, true);
+        execute(&programs, withdraw, Some(""));
+    }
+}
+
+#[test]
+#[ignore = "compiles and independently checks two complete settlement deployments"]
+fn compare_unified_and_split_range_receipts() {
+    let split = Programs::compile();
+    let unified = Programs::compile_with_receipts(true, |_| {});
+    for (name, programs) in [("split", &split), ("unified", &unified)] {
+        for receipt in std::iter::once(&programs.swap).chain(&programs.funding) {
+            println!("{name}: receipt ELF {} bytes, lowering {} bytes", receipt.code().len(), receipt.module.bundle()[2].len());
+        }
+    }
+    for withdraw in [false, true] {
+        println!("split receipt Types");
+        let split_effects = execute(&split, withdraw, Some("range-receipts/split"));
+        println!("unified receipt Type");
+        let unified_effects = execute(&unified, withdraw, Some("range-receipts/unified"));
+        assert_eq!(split_effects, unified_effects, "same balances, ticks and position after rebinding deployment identities");
     }
 }
 
@@ -35,9 +54,9 @@ fn compare_position_deployment_hash_implementations() {
     }
     for withdraw in [false, true] {
         println!("cell-data span");
-        let span = execute(&span, withdraw, false);
+        let span = execute(&span, withdraw, None);
         println!("ordered Hash pair");
-        let pair = execute(&pair, withdraw, false);
+        let pair = execute(&pair, withdraw, None);
         assert_eq!(span, pair, "same balances, payout and position after rebinding deployment identities");
     }
 }
@@ -52,7 +71,7 @@ struct SettlementEffects {
     accrued_fees: FeeAccount,
 }
 
-fn execute(programs: &Programs, withdraw: bool, archive: bool) -> SettlementEffects {
+fn execute(programs: &Programs, withdraw: bool, archive: Option<&str>) -> SettlementEffects {
     let mut fixture = PoolFixture::create(programs);
     let owned = fixture.mint(0, [4036, 4156], 4096, "range-swap-owned-position");
     fixture.mint(1, [4036, 4216], 8192, "range-swap-supporting-liquidity");
@@ -175,7 +194,7 @@ fn verify_transaction(
     funding: [packed::OutPoint; 2],
     plan: RangeSwapPlan,
     execution: &RangeSwapExecution,
-    archive: bool,
+    archive: Option<&str>,
 ) {
     let programs = fixture.programs;
     let owner = owner_lock(ALICE);
@@ -196,11 +215,14 @@ fn verify_transaction(
             &range_receipt_fields(pool, hash(&owner), plan.swap, programs.settlement.funding, ckb_blake2b256(programs.swap.code())),
         ),
     ));
-    outputs.push(cell(
-        owner.clone(),
-        Some(receipt_script(pool, &fixture.cells[0], programs.funding.script(&[]).code_hash())),
-        programs.funding.data("RangeFundingReceipt", &funding_receipt_fields(pool, hash(&owner), programs.settlement.base)),
-    ));
+    if let Some(funding) = &programs.funding {
+        outputs.push(cell(
+            owner.clone(),
+            Some(receipt_script(pool, &fixture.cells[0], funding.script(&[]).code_hash())),
+            funding.data("RangeFundingReceipt", &funding_receipt_fields(pool, hash(&owner), programs.settlement.base)),
+        ));
+    }
+    let wallet_output = outputs.len();
     for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
         outputs.push(if quantity == 0 {
             cell(owner.clone(), None, vec![])
@@ -208,6 +230,7 @@ fn verify_transaction(
             wallet_asset(&programs.asset, &fixture.key.assets[asset], ALICE, quantity)
         });
     }
+    let change_output = outputs.len();
     outputs.push(cell(owner.clone(), None, vec![]));
     let fee = fixture.fee_input(ALICE);
     let inputs = fixture.cells.iter().chain([&owned.point]).chain(&funding).chain([&fee]).cloned().collect::<Vec<_>>();
@@ -218,14 +241,17 @@ fn verify_transaction(
             state_output: 0,
             pool_entry: entry(&programs.pool),
             receipt_entry: entry(&programs.swap),
-            range_entries: Some([entry(&programs.position), entry(&programs.funding)]),
+            range_entries: Some(RangeSwapWitness {
+                position: entry(&programs.position),
+                funding: programs.funding.as_ref().map(entry),
+            }),
             proof,
         };
         swap_witnesses([leg], inputs.len(), outputs.len()).unwrap().into_iter().map(|witness| witness.as_bytes().pack()).collect()
     };
     let proof = execution.tape(plan);
     assert_eq!(proof.len(), 184 + 1364 * (1 + usize::from(plan.withdraw > 0)) + execution.swap_tape.len());
-    let tx = fixture.ledger.build(&inputs, outputs.clone(), 8, witness(&proof));
+    let tx = fixture.ledger.build(&inputs, outputs.clone(), change_output, witness(&proof));
     let label = if plan.withdraw == 0 { "range-swap-adds-liquidity-with-proceeds" } else { "range-swap-withdraws-swaps-and-reopens" };
     let cycles = fixture.ledger.context.verify_tx(&tx, 10_000_000).unwrap_or_else(|error| panic!("{label}: {error:?}"));
     let bytes = tx.data().as_slice().len();
@@ -237,20 +263,24 @@ fn verify_transaction(
     );
 
     for (offset, group, label) in [
-        (184 + 176, "Outputs[5].Type", "range-swap-authenticates-the-funding-opening"),
+        (
+            184 + 176,
+            if programs.funding.is_some() { "Outputs[5].Type" } else { "Outputs[4].Type" },
+            "range-swap-authenticates-the-funding-opening",
+        ),
         (88, "Outputs[4].Type", "range-swap-binds-the-intermediate-price"),
         (32, "Outputs[4].Type", "range-swap-binds-real-wallet-funding"),
     ] {
         let mut changed = proof.clone();
         changed[offset] ^= 1;
-        let altered = fixture.ledger.build(&inputs, outputs.clone(), 8, witness(&changed));
+        let altered = fixture.ledger.build(&inputs, outputs.clone(), change_output, witness(&changed));
         fixture.ledger.reject(&altered, &[group], label);
     }
     let mut wrong_deployment = outputs.clone();
     let mut receipt = wrong_deployment[4].1.to_vec();
     receipt[72] ^= 1;
     wrong_deployment[4].1 = receipt.into();
-    let wrong_deployment = fixture.ledger.build(&inputs, wrong_deployment, 8, witness(&proof));
+    let wrong_deployment = fixture.ledger.build(&inputs, wrong_deployment, change_output, witness(&proof));
     fixture.ledger.reject(
         &wrong_deployment,
         &["Inputs[3].Type", "Outputs[4].Type", "Outputs[5].Type"],
@@ -258,33 +288,45 @@ fn verify_transaction(
     );
     let mut missing = outputs.clone();
     missing[4] = cell(owner.clone(), None, vec![]);
-    let omitted = fixture.ledger.build(&inputs, missing, 8, witness(&proof));
+    let omitted = fixture.ledger.build(&inputs, missing, change_output, witness(&proof));
     fixture.ledger.reject(&omitted, &["Inputs[0].Type", "Inputs[3].Type", "Outputs[5].Type"], "range-swap-requires-the-receipt-group");
 
-    let mut missing_funding = outputs.clone();
-    missing_funding[5] = cell(owner.clone(), None, vec![]);
-    let omitted = fixture.ledger.build(&inputs, missing_funding, 8, witness(&proof));
-    fixture.ledger.reject(&omitted, &["Outputs[4].Type"], "range-swap-requires-the-funding-group");
+    let mut redirected = outputs.clone();
+    redirected[wallet_output].0 = redirected[wallet_output].0.clone().as_builder().lock(owner_lock(BOB)).build();
+    let redirected = fixture.ledger.build(&inputs, redirected, change_output, witness(&proof));
+    fixture.ledger.reject(&redirected, &["Outputs[4].Type"], "range-swap-cannot-redirect-wallet-output");
 
-    let mut unrelated_funding = outputs.clone();
-    let wrong_origin = programs.funding.script(&[0; 32]);
-    unrelated_funding[5].0 = unrelated_funding[5].0.clone().as_builder().type_(Some(wrong_origin).pack()).build();
-    let counterfeit = fixture.ledger.build(&inputs, unrelated_funding, 8, witness(&proof));
-    fixture.ledger.reject(
-        &counterfeit,
-        &["Outputs[4].Type", "Outputs[5].Type"],
-        "range-swap-funding-group-must-bind-the-same-predecessor",
-    );
+    let mut unrelated = outputs.clone();
+    unrelated[4].0 = unrelated[4].0.clone().as_builder().type_(Some(programs.swap.script(&[0; 32])).pack()).build();
+    let counterfeit = fixture.ledger.build(&inputs, unrelated, change_output, witness(&proof));
+    fixture.ledger.reject(&counterfeit, &["Outputs[4].Type", "Outputs[5].Type"], "range-swap-binds-the-receipt-predecessor");
+
+    if let Some(funding) = &programs.funding {
+        let mut missing_funding = outputs.clone();
+        missing_funding[5] = cell(owner.clone(), None, vec![]);
+        let omitted = fixture.ledger.build(&inputs, missing_funding, change_output, witness(&proof));
+        fixture.ledger.reject(&omitted, &["Outputs[4].Type"], "range-swap-requires-the-funding-group");
+
+        let mut unrelated_funding = outputs.clone();
+        let wrong_origin = funding.script(&[0; 32]);
+        unrelated_funding[5].0 = unrelated_funding[5].0.clone().as_builder().type_(Some(wrong_origin).pack()).build();
+        let counterfeit = fixture.ledger.build(&inputs, unrelated_funding, change_output, witness(&proof));
+        fixture.ledger.reject(
+            &counterfeit,
+            &["Outputs[4].Type", "Outputs[5].Type"],
+            "range-swap-funding-group-must-bind-the-same-predecessor",
+        );
+    }
 
     let points = fixture.ledger.commit(&tx, label);
     for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
         if quantity > 0 {
-            assert_eq!(amount(&fixture.ledger, &points[6 + asset]), quantity);
+            assert_eq!(amount(&fixture.ledger, &points[wallet_output + asset]), quantity);
         }
     }
     verify_replay(fixture, &points[0], execution);
-    if archive {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence").join(label);
+    if let Some(prefix) = archive {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence").join(prefix).join(label);
         fixture.ledger.archive(&directory, &programs.all());
     }
 }
@@ -293,7 +335,7 @@ fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, exec
     use cell_index::BlockRef;
     use cellscript::fixed_cell_builder::fixed_cell_contracts;
     use ckb_testtool::ckb_types::core::{BlockBuilder, EpochNumberWithFraction, HeaderBuilder};
-    use concentrated_tick_history::{RangeReceiptContracts, TickContracts, TickSnapshot};
+    use concentrated_tick_history::{FundingReceiptContract, RangeReceiptContracts, TickContracts, TickSnapshot};
     use pool_history::{PoolHistoryError, PoolSource, TimedBlock};
 
     let transactions = fixture
@@ -329,6 +371,7 @@ fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, exec
     };
     let programs = fixture.programs;
     let layout = |program: &Program, name| fixed_cell_contracts(&program.metadata).unwrap().remove(name).unwrap();
+    let funding_layout = programs.funding.as_ref().map(|program| layout(program, "RangeFundingReceipt"));
     let contracts = TickContracts {
         pool: &layout(&programs.pool, "PoolState"),
         position: &layout(&programs.position, "PositionState"),
@@ -338,8 +381,11 @@ fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, exec
         receipt_code: programs.swap.script(&[]).code_hash(),
         range_receipts: Some(RangeReceiptContracts {
             swap: &layout(&programs.swap, "RangeSwapReceipt"),
-            funding: &layout(&programs.funding, "RangeFundingReceipt"),
-            funding_code: programs.funding.script(&[]).code_hash(),
+            funding: programs
+                .funding
+                .as_ref()
+                .zip(funding_layout.as_ref())
+                .map(|(program, layout)| FundingReceiptContract { layout, code: program.script(&[]).code_hash() }),
         }),
     };
     let tip = reference(blocks.last().unwrap());

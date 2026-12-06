@@ -38,8 +38,13 @@ pub struct TickContracts<'a> {
 #[derive(Clone)]
 pub struct RangeReceiptContracts<'a> {
     pub swap: &'a FixedCellContract,
-    pub funding: &'a FixedCellContract,
-    pub funding_code: packed::Byte32,
+    pub funding: Option<FundingReceiptContract<'a>>,
+}
+
+#[derive(Clone)]
+pub struct FundingReceiptContract<'a> {
+    pub layout: &'a FixedCellContract,
+    pub code: packed::Byte32,
 }
 
 /// Bound a cold scan before fetching blocks. Adjacent windows share one
@@ -195,7 +200,8 @@ impl TickSnapshot {
         ];
         let deployment = if let Some(range) = &contracts.range_receipts {
             let [asset, reserve, lock, position, swap] = codes.map(|code| code.unpack());
-            SettlementDeployment::new([asset, reserve, lock, position, range.funding_code.unpack(), swap]).committed
+            let funding = range.funding.as_ref().map_or(swap, |receipt| receipt.code.unpack());
+            SettlementDeployment::new([asset, reserve, lock, position, funding, swap]).committed
         } else {
             let hashes = codes.iter().flat_map(|code| code.as_slice().iter().copied()).collect::<Vec<_>>();
             ckb_blake2b256(&hashes)
@@ -472,32 +478,35 @@ fn advance_range_swap(
     let tx = state.transaction;
     let data = |offset| Some(tx.outputs_data().get(state_output + offset)?.raw_data());
     let swap_output = tx.outputs().get(state_output + 4)?;
-    let funding_output = tx.outputs().get(state_output + 5)?;
     let owner = script_hash(&swap_output.lock());
-    if script_hash(&funding_output.lock()) != owner
-        || swap_output.type_().to_opt()? != receipt_script(pool, &prior.state, contracts.receipt_code.clone())
-        || funding_output.type_().to_opt()? != receipt_script(pool, &prior.state, range.funding_code.clone())
-    {
+    if swap_output.type_().to_opt()? != receipt_script(pool, &prior.state, contracts.receipt_code.clone()) {
         return None;
     }
     let swap_data = data(4)?;
-    let funding_data = data(5)?;
     let swap = range.swap.decode_fields(&swap_data).ok()?;
-    let funding = range.funding.decode_fields(&funding_data).ok()?;
-    for receipt in [&swap, &funding] {
-        if field::<32>(receipt, "pool")? != pool || field::<32>(receipt, "owner")? != owner {
-            return None;
-        }
-    }
-    let base = field::<32>(&funding, "deployment_base")?;
     let swap_code = field::<32>(&swap, "swap_code")?;
     let funding_base = field::<32>(&swap, "funding_base")?;
-    if u64::from_le_bytes(field(&funding, "mode")?) != 16
+    if field::<32>(&swap, "pool")? != pool
+        || field::<32>(&swap, "owner")? != owner
         || swap_code != contracts.receipt_code.as_slice()
-        || funding_base != ckb_blake2b256(&[base.as_slice(), range.funding_code.as_slice()].concat())
         || key.deployment != ckb_blake2b256(&[funding_base, swap_code].concat())
     {
         return None;
+    }
+    if let Some(funding) = &range.funding {
+        let output = tx.outputs().get(state_output + 5)?;
+        let funding_data = data(5)?;
+        let fields = funding.layout.decode_fields(&funding_data).ok()?;
+        let base = field::<32>(&fields, "deployment_base")?;
+        if script_hash(&output.lock()) != owner
+            || output.type_().to_opt()? != receipt_script(pool, &prior.state, funding.code.clone())
+            || field::<32>(&fields, "pool")? != pool
+            || field::<32>(&fields, "owner")? != owner
+            || u64::from_le_bytes(field(&fields, "mode")?) != 16
+            || funding_base != ckb_blake2b256(&[base.as_slice(), funding.code.as_slice()].concat())
+        {
+            return None;
+        }
     }
     let position_output = tx.outputs().get(state_output + 3)?;
     let position_data = data(3)?;

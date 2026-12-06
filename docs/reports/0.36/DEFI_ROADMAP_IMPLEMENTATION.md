@@ -637,6 +637,46 @@ The standalone pair probe's ELF grows from 9,416 to 10,056 bytes. The
 linked Position alternative emits 107,232 bytes, so the deployed Position
 keeps the span-based check within its existing 106,496-byte budget.
 
+#### Matched range receipt architectures
+
+The two-Type deployment uses `verify` and `verify_funding`. The one-Type
+deployment uses `verify_unified`, which runs both checks over the same
+signed tape. In both deployments, the pool and Position bind the exact
+receipt code and predecessor. The funding check uses the same proof for
+principal, fee checkpoints, active liquidity and both tick updates. The
+SDK uses the same funding and quote logic for both, and the history reader
+replays the authenticated ticks against each deployment's confirmed root.
+
+The existing verifier limits apply to both. The current unified executable
+initially exceeded the lowering record budget. The compiler now omits empty
+machine-block inventories in large records, and the checker restores and
+validates the full block set. A separate catalog fix omits the entry-only
+actions and locks of dependencies when they would exhaust the 128-callable
+bound. There are no changes to the CellScript grammar or package format for
+this profile. [Assurance changes](ARTIFACT_ASSURANCE_ARCHITECTURE.md#admission-for-the-current-range-settlement)
+
+| Signed CKB-VM sequence | Architecture | Cycles | Transaction bytes | Witness bytes |
+| --- | --- | ---: | ---: | ---: |
+| Swap, then deposit | Two Types | 3,400,134 | 6,621 | 2,959 |
+| Swap, then deposit | One Type | 3,302,041 | 6,234 | 2,915 |
+| Withdraw, swap, then reopen | Two Types | 3,955,608 | 7,985 | 4,323 |
+| Withdraw, swap, then reopen | One Type | 3,838,511 | 7,598 | 4,279 |
+
+The fixtures use the same initial holdings, signer, limits and independent
+funding equations. Both agree on stage amounts, wallet balances, principal,
+position liquidity, accrued fees and every initialized tick. The four
+signed archives contain 32 accepted and 32 rejected transactions. The split
+variants additionally reject an absent or unrelated companion Type. Both
+reject altered proofs, mismatched receipts and redirected wallet outputs.
+
+The one-Type architecture saves one receipt output, one code dependency
+and one entry witness in each measured settlement. Its 223,064-byte receipt
+ELF combines the checks in the 157,896- and 101,184-byte split ELFs. Its
+4,023,250-byte lowering record fits within the same 4 MiB per-artifact limit
+as the split records of 3,582,677 and 2,278,584 bytes. The split entries
+continue to support separate deployment and verification of the two checks.
+[Matched fixture](../../../tests/support/finance_concentrated_range_settlement.rs)
+
 #### Matched Position hash implementations
 
 The comparison uses compiler revision `ffc7df2df` and changes only the
@@ -2463,8 +2503,9 @@ checker limits. On the split swap artifact, both wire forms passed the same
 checker with the same ELF. Record size fell from 3,608,663 to 3,425,933 bytes.
 The separate check took 24.224 seconds on the original and 24.621 seconds on
 the compact record. These debug measurements establish an admission and size
-improvement. The unified settlement still needs its own matched signed
-transaction comparison. [Assurance measurements](ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
+improvement. The current source has its own
+[matched signed comparison](#matched-range-receipt-architectures).
+[Assurance measurements](ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
 
 A ProtocolBundle with one authored direct Lock or Type group now uses the
 same independent admission, live-resolution expectations and exact packing

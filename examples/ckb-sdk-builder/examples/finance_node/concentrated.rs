@@ -9,8 +9,8 @@ use super::{
     concentrated_range_settlement::{prepare_funding, PositionFunding},
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
     concentrated_tick_history::{
-        read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, RangeReceiptContracts, ReplayLimits, TickCheckpoint,
-        TickContracts, TickSnapshot,
+        read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, FundingReceiptContract, RangeReceiptContracts, ReplayLimits,
+        TickCheckpoint, TickContracts, TickSnapshot,
     },
     concentrated_tick_index::{RangeLiquidityChange, Tick, TickIndex},
     pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
@@ -55,11 +55,11 @@ pub struct Programs {
     pool: Program,
     position: Program,
     swap: Program,
-    funding: Program,
+    funding: Option<Program>,
 }
 
 impl Programs {
-    pub fn compile(node: &Backend, root: &Path, cellc: &Path) -> Result<Self> {
+    pub fn compile(node: &Backend, root: &Path, cellc: &Path, unified: bool) -> Result<Self> {
         let packages = node.run_dir.join("packages");
         let finance = packages.join("finance");
         copy_package(&root.join("examples/finance"), &finance)?;
@@ -71,16 +71,29 @@ impl Programs {
         let reserve = compile("reserve", false)?;
         let state_lock = compile("concentrated-state-lock", false)?;
         let position = compile("concentrated-position", true)?;
-        let swap = compile("concentrated-swap", true)?;
-        let funding = Program::compile_entry(
+        let swap_entry = if unified { "verify_unified" } else { "verify" };
+        let swap = Program::compile_entry(
             &finance.join("concentrated-swap"),
-            "concentrated-range-funding",
-            EntrySelection::Action("verify_funding".into()),
+            "concentrated-swap",
+            EntrySelection::Action(swap_entry.into()),
             cellc,
             &node.chain,
             &node.genesis,
             &artifacts,
         )?;
+        let funding = (!unified)
+            .then(|| {
+                Program::compile_entry(
+                    &finance.join("concentrated-swap"),
+                    "concentrated-range-funding",
+                    EntrySelection::Action("verify_funding".into()),
+                    cellc,
+                    &node.chain,
+                    &node.genesis,
+                    &artifacts,
+                )
+            })
+            .transpose()?;
         ensure!(position.code().len() <= 104 * 1024, "concentrated position exceeds its ELF budget");
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
@@ -89,7 +102,7 @@ impl Programs {
             ("state_lock_code_hash", ckb_hash::blake2b_256(state_lock.code())),
             ("position_code_hash", ckb_hash::blake2b_256(position.code())),
             ("swap_code_hash", ckb_hash::blake2b_256(swap.code())),
-            ("funding_code_hash", ckb_hash::blake2b_256(funding.code())),
+            ("funding_code_hash", ckb_hash::blake2b_256(funding.as_ref().unwrap_or(&swap).code())),
             ("network_domain", node.network_domain),
         ] {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
@@ -101,8 +114,11 @@ impl Programs {
         Ok(Self { asset, reserve, state_lock, pool, position, swap, funding })
     }
 
-    pub fn all(&self) -> [&Program; 7] {
-        [&self.asset, &self.reserve, &self.state_lock, &self.pool, &self.position, &self.swap, &self.funding]
+    pub fn all(&self) -> Vec<&Program> {
+        [&self.asset, &self.reserve, &self.state_lock, &self.pool, &self.position, &self.swap]
+            .into_iter()
+            .chain(&self.funding)
+            .collect()
     }
 
     fn settlement(&self) -> SettlementDeployment {
@@ -112,7 +128,7 @@ impl Programs {
                 self.reserve.code(),
                 self.state_lock.code(),
                 self.position.code(),
-                self.funding.code(),
+                self.funding.as_ref().unwrap_or(&self.swap).code(),
                 self.swap.code(),
             ]
             .map(ckb_hash::blake2b_256),
@@ -144,7 +160,9 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
         deploy_and_fund(node, &programs.all()[..6], std::array::from_fn(|index| (keys[index], funding[index])))?;
-    deploy_code(node, &[&programs.funding], "concentrated-range-funding-code-deployment")?;
+    if let Some(funding) = &programs.funding {
+        deploy_code(node, &[funding], "concentrated-range-funding-code-deployment")?;
+    }
 
     let first_pool = genesis(node, programs, &mut first, &mut first_issuer, 0, 30, 60)?;
     let second_pool = genesis(node, programs, &mut second, &mut second_issuer, 1, 9, 10)?;
@@ -939,6 +957,7 @@ fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef
     let layout = |program: &Program, name| {
         fixed_cell_contracts(&program.metadata)?.remove(name).with_context(|| format!("missing {name} layout"))
     };
+    let funding_layout = programs.funding.as_ref().map(|program| layout(program, "RangeFundingReceipt")).transpose()?;
     let contracts = TickContracts {
         pool: &layout(&programs.pool, "PoolState")?,
         position: &layout(&programs.position, "PositionState")?,
@@ -948,8 +967,11 @@ fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef
         receipt_code: programs.swap.script(&[]).code_hash(),
         range_receipts: Some(RangeReceiptContracts {
             swap: &layout(&programs.swap, "RangeSwapReceipt")?,
-            funding: &layout(&programs.funding, "RangeFundingReceipt")?,
-            funding_code: programs.funding.script(&[]).code_hash(),
+            funding: programs
+                .funding
+                .as_ref()
+                .zip(funding_layout.as_ref())
+                .map(|(program, layout)| FundingReceiptContract { layout, code: program.script(&[]).code_hash() }),
         }),
     };
     match mode {

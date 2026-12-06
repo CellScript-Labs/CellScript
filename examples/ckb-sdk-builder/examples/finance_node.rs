@@ -154,6 +154,7 @@ struct Options {
     observe_index: bool,
     observe_history: bool,
     concentrated: bool,
+    unified_range_receipt: bool,
     split_route: bool,
     fee_tiers: bool,
     fee_treasury: Option<fee_treasury::Lane>,
@@ -197,6 +198,7 @@ impl Options {
             observe_index: false,
             observe_history: false,
             concentrated: false,
+            unified_range_receipt: false,
             split_route: false,
             fee_tiers: false,
             fee_treasury: None,
@@ -234,7 +236,8 @@ impl Options {
                 "--observe-history" => value.observe_history = next.parse().context("--observe-history expects true or false")?,
                 "--lane" => {
                     value.operations = next == "operations";
-                    value.concentrated = next == "concentrated-pool";
+                    value.concentrated = matches!(next.as_str(), "concentrated-pool" | "concentrated-unified");
+                    value.unified_range_receipt = next == "concentrated-unified";
                     value.split_route = next == "split-route";
                     value.fee_tiers = next == "fee-tiers";
                     value.fee_treasury = match next.as_str() {
@@ -255,8 +258,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-claim-intent" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, temporal, lp-portfolio, signed-intent or signed-claim-intent"),
+                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-claim-intent" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, temporal, lp-portfolio, signed-intent or signed-claim-intent"),
                     }
                 }
                 "--profile" => {
@@ -340,7 +343,9 @@ impl Options {
     }
 
     fn lane(&self) -> &'static str {
-        if self.concentrated {
+        if self.unified_range_receipt {
+            "concentrated-unified"
+        } else if self.concentrated {
             "concentrated-pool"
         } else if self.native_settlement {
             "native-settlement"
@@ -833,7 +838,7 @@ fn execute(options: &Options) -> Result<()> {
             return backed_claims::run(&mut node, &programs);
         }
         if options.concentrated {
-            let programs = concentrated::Programs::compile(&node, &options.root, &options.cellc)?;
+            let programs = concentrated::Programs::compile(&node, &options.root, &options.cellc, options.unified_range_receipt)?;
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
             }

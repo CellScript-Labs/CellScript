@@ -275,8 +275,13 @@ pub struct SwapWitness<'a> {
     pub state_output: usize,
     pub pool_entry: packed::WitnessArgs,
     pub receipt_entry: packed::WitnessArgs,
-    pub range_entries: Option<[packed::WitnessArgs; 2]>,
+    pub range_entries: Option<RangeSwapWitness>,
     pub proof: &'a [u8],
+}
+
+pub struct RangeSwapWitness {
+    pub position: packed::WitnessArgs,
+    pub funding: Option<packed::WitnessArgs>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -308,15 +313,20 @@ pub fn swap_witnesses<'a>(
             return Err(SwapWitnessError::InvalidCoordinates { input, output });
         }
         let receipt_offset = if swap.range_entries.is_some() { 4 } else { 3 };
-        if swap.range_entries.is_some() && (input + 5 >= input_count || output + 7 >= output_count) {
-            return Err(SwapWitnessError::InvalidCoordinates { input, output });
+        if let Some(range) = &swap.range_entries {
+            let last_wallet = output + 6 + usize::from(range.funding.is_some());
+            if input + 5 >= input_count || last_wallet >= output_count {
+                return Err(SwapWitnessError::InvalidCoordinates { input, output });
+            }
         }
         let tape = packed::WitnessArgs::new_builder().output_type(Some(Bytes::copy_from_slice(swap.proof)).pack()).build();
         let tape_index = entry_count + output;
         witnesses.resize(witnesses.len().max(tape_index + 1), None);
         let slots = [(input, swap.pool_entry), (output + receipt_offset, swap.receipt_entry), (tape_index, tape)];
-        let range_slots =
-            swap.range_entries.into_iter().flat_map(|[position, funding]| [(input + 3, position), (output + 5, funding)]);
+        let range_slots = swap
+            .range_entries
+            .into_iter()
+            .flat_map(|range| std::iter::once((input + 3, range.position)).chain(range.funding.map(|funding| (output + 5, funding))));
         for (index, witness) in slots.into_iter().chain(range_slots) {
             if witnesses[index].replace(witness).is_some() {
                 return Err(SwapWitnessError::ReusedSlot(index));
