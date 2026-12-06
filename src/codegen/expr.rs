@@ -925,11 +925,7 @@ impl CodeGenerator {
         let IrOperand::Var(var) = obj else {
             return false;
         };
-        let layout = aggregate_field_layout(&var.ty, field).or_else(|| {
-            named_type_name(&var.ty)
-                .and_then(|type_name| self.type_layouts.get(type_name).and_then(|fields| fields.get(field)).cloned())
-        });
-        let Some(layout) = layout else {
+        let Some(layout) = self.value_field_layout(&var.ty, field) else {
             return false;
         };
         let Some(parent_width) = self.fixed_byte_like_width(&var.ty) else {

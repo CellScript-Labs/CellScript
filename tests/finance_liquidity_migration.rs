@@ -9,7 +9,9 @@ mod quote;
 mod settlement_batch;
 
 use ckb_types::{packed::OutPoint, prelude::*};
-use liquidity_migration::{quote_funded_migration, quote_migration, MigrationError, PoolSnapshot, Rebalance, Request};
+use liquidity_migration::{
+    quote_funded_migration, quote_migration, quote_target_migration, MigrationError, MigrationLimits, PoolSnapshot, Rebalance, Request,
+};
 use quote::PoolState;
 use settlement_batch::{Action, BatchError, Holding, Market};
 
@@ -88,6 +90,28 @@ fn optional_rebalance_updates_destination_before_quoting_new_shares() {
         source_after.reserve_b + target_after.reserve_a + result.returned[0],
     ];
     assert_eq!(closing, initial);
+}
+
+#[test]
+fn target_migration_encodes_destination_direction_and_authenticates_explicit_skip() {
+    let (source, target) = pools();
+    let limits = MigrationLimits { maximum_fee: 1_000_000, maximum_capacity_debit: 3_000_000 };
+    let with_swap = Request {
+        minimum_new_shares: 950,
+        rebalance: Some(Rebalance { currency_in: A, amount_in: 200, minimum_output: 700 }),
+        ..request()
+    };
+    let migration = quote_target_migration(&source, &target, with_swap, limits).unwrap();
+    assert_eq!(migration.plan, quote_migration(&source, &target, with_swap).unwrap());
+    assert_eq!(&migration.witness[..8], b"CSXMG-V1");
+    let words =
+        |witness: &[u8]| witness[8..].chunks_exact(8).map(|slot| u64::from_le_bytes(slot.try_into().unwrap())).collect::<Vec<_>>();
+    assert_eq!(words(&migration.witness), [2, 1000, 1000, 2000, 200, 700, 950, 1_000_000, 3_000_000]);
+    let skipped = quote_target_migration(&source, &target, request(), limits).unwrap();
+    assert_eq!(words(&skipped.witness), [0, 1000, 1000, 2000, 0, 0, 750, 1_000_000, 3_000_000]);
+    assert_eq!(skipped.plan.candidates.steps.len(), 2);
+    let invalid = Request { rebalance: Some(Rebalance { currency_in: A, amount_in: 200, minimum_output: 1000 }), ..with_swap };
+    assert!(matches!(quote_target_migration(&source, &target, invalid, limits), Err(MigrationError::Rebalance(_))));
 }
 
 #[test]

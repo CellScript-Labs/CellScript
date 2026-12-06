@@ -897,6 +897,11 @@ pub struct CodeGenerator {
 }
 
 impl CodeGenerator {
+    fn value_field_layout(&self, ty: &IrType, field: &str) -> Option<SchemaFieldLayout> {
+        aggregate_field_layout(ty, field)
+            .or_else(|| named_type_name(ty).and_then(|name| self.type_layouts.get(name)?.get(field).cloned()))
+    }
+
     fn fixed_named_type_width(&self, ty: &IrType) -> Option<usize> {
         match ty {
             IrType::OpenHandle(handle) => Some(handle.class.encoded_width()),

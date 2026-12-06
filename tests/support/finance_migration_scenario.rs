@@ -2,7 +2,7 @@
 
 use super::*;
 use liquidity_migration::{
-    quote_funded_migration, quote_migration, quote_same_pool, MigrationError, PoolSnapshot, Rebalance, Request, SamePoolLimits,
+    quote_funded_migration, quote_same_pool, quote_target_migration, MigrationError, MigrationLimits, PoolSnapshot, Rebalance, Request,
 };
 use settlement_batch::{Action, Holding, Market};
 
@@ -30,7 +30,7 @@ fn same_pool_migration_replays_withdrawal_before_quoted_rebalance_and_redeposit(
     let state = quote::initialise(10_000, 50_000, 30, 1).unwrap().next;
     let pool = Market { pool: [1; 32], assets: [[2; 32], [3; 32]], lp_asset: [4; 32], state };
     let snapshot = PoolSnapshot { predecessor: packed::OutPoint::default(), market: pool };
-    let limits = SamePoolLimits { maximum_fee: 100, maximum_capacity_debit: 200 };
+    let limits = MigrationLimits { maximum_fee: 100, maximum_capacity_debit: 200 };
     let request = Request {
         owner: [5; 32],
         shares_to_burn: 2_000,
@@ -117,7 +117,15 @@ fn migration_quote_matches_existing_signed_withdraw_swap_and_deposit_groups() {
         minimum_new_shares: 1,
         rebalance: Some(Rebalance { currency_in: before[1].market.assets[1], amount_in: 2000, minimum_output: 900 }),
     };
-    let estimate = quote_migration(&before[0], &before[1], request).unwrap();
+    let signed_plan = quote_target_migration(
+        &before[0],
+        &before[1],
+        request,
+        MigrationLimits { maximum_fee: 100_000_000, maximum_capacity_debit: 300_100_000_000 },
+    )
+    .unwrap();
+    assert_eq!(&signed_plan.witness[..16], b"CSXMG-V1\x02\x00\x00\x00\x00\x00\x00\x00");
+    let estimate = signed_plan.plan;
     assert_eq!(
         quote_funded_migration(&before[0], &before[1], Some(&before[1]), request, [10_000, 30_000]),
         Err(MigrationError::RepeatedPool)

@@ -396,6 +396,19 @@ impl CodeGenerator {
             {
                 self.local_schema_value_widths.insert(dest.id, width);
             }
+            if let IrInstruction::FieldAccess { dest, obj: IrOperand::Var(parent), field } = instruction
+                && let Some(parent_width) = self.fixed_result_width(&parent.ty)
+                && let Some(width) = self.fixed_result_width(&dest.ty)
+                && fixed_byte_locals.get(&dest.id) == Some(&width)
+                && let Some(layout) = self.value_field_layout(&parent.ty, field)
+                && crate::ir::resolved_types_equal(&layout.ty, &dest.ty, &self.nominal_identities)
+                && self.fixed_byte_like_width(&layout.ty) == Some(width)
+                && layout.offset.checked_add(width).is_some_and(|end| end <= parent_width)
+            {
+                // The fixed field emitter copies this entire projection into
+                // its local buffer before any helper can consume the span.
+                self.local_schema_value_widths.insert(dest.id, width);
+            }
             if let IrInstruction::AllocatedValue(op) = instruction
                 && let Some(dest) = &op.dest
                 && let Some(width) = self.fixed_result_width(&dest.ty)

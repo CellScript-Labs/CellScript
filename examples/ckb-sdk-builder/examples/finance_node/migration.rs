@@ -19,6 +19,8 @@ use serde_json::json;
 
 #[path = "migration_repeated.rs"]
 mod repeated;
+#[path = "migration_target.rs"]
+mod target;
 
 const MAX_OCCUPIED: u64 = 600_000_000_000;
 
@@ -30,7 +32,8 @@ pub fn run(node: &mut Backend, programs: &Programs, owner: &mut Wallet, peer: &m
 
     let returned_b = migrate(node, programs, owner, &mut source, &mut target, None)?;
     migrate(node, programs, owner, &mut source, &mut target, Some((&mut market, returned_b)))?;
-    repeated::run(node, programs, owner, peer, assets)
+    repeated::run(node, programs, owner, peer, assets.clone())?;
+    target::run(node, programs, owner, peer, assets)
 }
 
 fn snapshot(node: &mut Backend, programs: &Programs, pool: &Pool) -> Result<PoolSnapshot> {

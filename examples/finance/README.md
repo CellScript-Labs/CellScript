@@ -212,6 +212,41 @@ plan applies to the signed predecessor and can be requoted off chain for
 a new owner signature. Governed-fee and hook-wrapped pool entry policies
 retain their existing operation sets.
 [SDK verification fixture](../ckb-sdk-builder/README.md#same-pool-atomic-liquidity-migration)
+
+### Migration with a destination-pool rebalance
+
+The fixed-fee pool Lock's mode 14 consumes two distinct pool states and
+their four sibling reserves. The holder supplies one source LP Cell and a
+native funding input. The source Lock checks the withdrawal against its
+live reserves. The destination Lock starts from its own live reserves,
+applies the selected exact-input swap or skip, and then computes a rounded
+deposit from the resulting balances. Each pool creates one successor.
+The output layout is fixed.
+
+| Index | Inputs | Outputs |
+| ---: | --- | --- |
+| 0–2 | Source state and its reserves | Source successor and its reserves |
+| 3–5 | Destination state and its reserves | Destination successor and its reserves |
+| 6 | Holder funding | Source LP remainder or untyped capacity refund |
+| 7 | Source LP Cell | Destination LP shares |
+| 8–9 | | Exact token refunds in destination order |
+| 10 | | Holder change with the plan commitment |
+
+The two Lock groups use byte-identical canonical entries and the same pool
+code hash. The bounded 80-byte proof has marker `CSXMG-V1` in its
+first word. The remaining words use the same order as the same-pool plan.
+Withdrawal minima follow the source asset order. The swap selector
+chooses the sold asset in destination order, so two pools may list the
+same pair in opposite orders. The signed holder change binds the proof.
+Both raw pool predecessors are covered by the holder signature. A full
+source redemption refunds its LP Cell capacity at the remainder position.
+
+The mode applies to distinct pool Type IDs under the common fixed-fee
+policy. Each input group authenticates its own reserves and supply
+transition. Both token and LP scripts verify the actual cells. Migrating
+between different pool code policies requires a separate admitted
+authority and handshake.
+[SDK verification fixture](../ckb-sdk-builder/README.md#migration-with-a-destination-pool-rebalance)
 [Native pool SDK](../finance_client/native_pool.rs)
 
 For an exact output `b` from reserves `x,y`, the required A input is exactly

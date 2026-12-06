@@ -1,5 +1,6 @@
 //! Export an offline checked finance deployment bundle for either fee route.
 
+#[expect(dead_code, reason = "the checked exporter intentionally uses only the independent variant of the shared fee binding")]
 #[path = "../../finance_client/fee_deployment.rs"]
 mod fee_deployment;
 

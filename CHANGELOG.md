@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Calls that consume a copied field from a fixed-width ordinary record now
+receive the field's exact ABI length. Forwarding the copy through a local
+preserves the same extent. Artifact cache generation v335 refreshes affected
+compile products.
+
 The explicit BIP340 verifier dependency index accepts a resolved `u64`
 module constant under the existing `0..=63` bound. Lowering uses the same
 literal machine operand and runtime access record as the numeric spelling.

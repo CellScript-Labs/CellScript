@@ -1,6 +1,6 @@
 //! Replay a same-pool migration over one set of actual Cell predecessors.
 
-use super::super::liquidity_migration::{quote_same_pool, SamePoolLimits, SamePoolPlan, SAME_POOL_PLAN_BYTES};
+use super::super::liquidity_migration::{quote_same_pool, MigrationLimits, SamePoolPlan, MIGRATION_PLAN_BYTES};
 use super::*;
 use cellscript::runtime_errors::CellScriptRuntimeError;
 use cellscript_ckb_adapter::CkbSdkAcceptance;
@@ -8,7 +8,7 @@ use ckb_types::bytes::Bytes;
 
 const MODE: u64 = 13;
 const BUDGET: CommitBudget = CommitBudget { cycles: 9_000_000, transaction_bytes: 4096, witness_bytes: 768 };
-const LIMITS: SamePoolLimits = SamePoolLimits { maximum_fee: FEE, maximum_capacity_debit: 2 * CELL_CAPACITY + FEE };
+const LIMITS: MigrationLimits = MigrationLimits { maximum_fee: FEE, maximum_capacity_debit: 2 * CELL_CAPACITY + FEE };
 
 fn candidate(
     node: &Backend,
@@ -59,7 +59,7 @@ fn candidate(
     )
 }
 
-fn replace_plan(tx: &TransactionView, plan: [u8; SAME_POOL_PLAN_BYTES], recommit: bool) -> Result<TransactionView> {
+fn replace_plan(tx: &TransactionView, plan: [u8; MIGRATION_PLAN_BYTES], recommit: bool) -> Result<TransactionView> {
     let mut witnesses = tx.witnesses().into_iter().collect::<Vec<_>>();
     let entry = packed::WitnessArgs::from_slice(&witnesses[0].raw_data())?;
     witnesses[0] = entry.as_builder().output_type(Some(Bytes::copy_from_slice(&plan)).pack()).build().as_bytes().pack();
@@ -76,7 +76,7 @@ fn reject_plan_changes(
     node: &mut Backend,
     programs: &Programs,
     tx: &TransactionView,
-    witness: [u8; SAME_POOL_PLAN_BYTES],
+    witness: [u8; MIGRATION_PLAN_BYTES],
 ) -> Result<()> {
     let mut skipped = witness;
     skipped[8..16].fill(0);

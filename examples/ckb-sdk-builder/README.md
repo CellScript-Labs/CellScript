@@ -752,6 +752,23 @@ The repeated-pool fixture bounds each final transaction to 9,000,000 cycles,
 4,096 bytes and 768 witness bytes.
 [Signed plan format and transaction layout](../finance/README.md#same-pool-liquidity-migration)
 
+### Migration with a destination-pool rebalance
+
+The `liquidity-migration` lane also withdraws from a source pool and
+reuses the proceeds for a swap and deposit at a single distinct
+destination. It tests both swap directions and explicit skip with reversed
+asset order at the destination. The final transaction burns the
+holder's remaining source shares and refunds that Cell's capacity.
+Each candidate uses a single fee input and zero prefunded token inputs.
+
+The SDK preflights the entire signed candidate. A competing swap spends
+the quoted destination before inclusion, so the SDK retains the command
+and rebuilds against the confirmed successor. The case records the stale
+submission and the reconstructed transaction separately. Each accepted
+candidate is bounded by 14,000,000 cycles, 7,000 transaction bytes and
+900 witness bytes.
+[Exact two-pool transaction layout](../finance/README.md#migration-with-a-destination-pool-rebalance)
+
 ### CKB temporal admission
 
 ```bash

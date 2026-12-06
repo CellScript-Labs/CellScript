@@ -110,6 +110,35 @@ action verify(witness value: Envelope, witness expected: Pair) {
 }
 
 #[test]
+fn copied_nested_fields_keep_their_span_through_helper_arguments() {
+    let source = r#"
+module nested_argument;
+struct Pair { left: u128, right: u128, }
+struct Envelope { prefix: bool, inner: Pair, trailing: u64, }
+fn sum_pair(value: Pair) -> u128 { value.left + value.right }
+fn relay(value: Envelope) -> u128 {
+    let copied = value.inner;
+    return sum_pair(copied) + sum_pair(value.inner);
+}
+action verify(witness high: u128, witness low: u128, witness expected: u128) {
+    let envelope = new Envelope { prefix: true, inner: new Pair { left: high, right: low, }, trailing: 7, };
+    require relay(envelope) == expected;
+}
+"#;
+    let high = (1u128 << 100) + 17;
+    let low = (1u128 << 80) + 11;
+    for diagnostics in [
+        cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
+        cellscript::CompilerDiagnostics::without_optimizations(),
+    ] {
+        let mut args = [EntryWitnessArg::U128(high), EntryWitnessArg::U128(low), EntryWitnessArg::U128(2 * (high + low))];
+        execute(source, diagnostics, &args, 0);
+        args[2] = EntryWitnessArg::U128(2 * (high + low) + 1);
+        execute(source, diagnostics, &args, 5);
+    }
+}
+
+#[test]
 fn fixed_byte_results_survive_forwarding_and_later_calls() {
     for (ty, width) in [
         ("[u8; 1]", 1),
