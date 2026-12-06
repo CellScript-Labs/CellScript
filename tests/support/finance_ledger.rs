@@ -26,9 +26,9 @@ pub struct Program {
     pub module: FrozenPackageModule,
     pub metadata: CompileMetadata,
     pub name: String,
+    pub entry: &'static str,
     source_snapshot: Value,
     action: bool,
-    entry: &'static str,
 }
 
 impl Program {

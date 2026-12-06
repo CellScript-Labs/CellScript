@@ -39,7 +39,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. Claim-funded constant-product swaps also commit on the private node. Delegated payment, mixed claim-funded batches and general multi-owner net settlement remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. Delegated authority remains open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
-| [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Persistent extension state, remaining lifecycle callbacks and additional result permissions remain open. |
+| [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes also support an [origin-bound persistent Hook Cell](../../../examples/finance/hook-state/README.md) for the fixed-role swap profile. The remaining lifecycle callbacks and additional result permissions remain open. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) reads live constant-product pool fees at 0, 30 and 1,000 basis points, settles both directions and amount modes and routes across the observed tiers. On-chain fee updates, extension results and fee collection remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
@@ -1494,15 +1494,61 @@ ELF literal while preserving the typed declaration fails artifact checking.
 The Type receipt saved 161,685 cycles for this swap and used an additional
 331 transaction bytes. Its occupied capacity is reclaimable under the holder
 Lock when the receipt is spent. The child design consumes transient process
-resources and leaves no receipt Cell. A future persistent hook would need an
-authenticated Cell transition in either design. Which Script owns and checks
-that transition is an architectural choice. The word transport, frame checks
-and frozen interface fixes above are reusable compiler and verification work.
+resources and leaves no receipt Cell in this stateless profile. Both persistent
+deployments below add an authenticated Cell transition. The word transport,
+frame checks and frozen interface fixes above are reusable compiler and
+verification work.
 
-This evidence covers complete signed VM transactions with two check-only
-callbacks at fixed pool roles. Private-node commitment, persistent hook
-state, the remaining lifecycle callbacks and additional return permissions
-are open. Fee and balance changes and signed intents keep their own protocol
-requirements.
+### Persistent state in both deployments
+
+The pool initializes one Hook State Type at its own native Type ID genesis.
+The state pins the full pool Type Script hash. The Pool Lock pins the state
+Type and state Lock code identities, plus the two callback code hashes in the
+child route. The ordinary pool rules preserve that Lock across succession.
+This profile fixes the subscription and permissions at creation.
+
+Both implementations consume and replace the exact 80-byte Hook Cell with
+unchanged Type, Lock and capacity. The state Type checks the co-spent pool's
+versioned entry witness for the subscribed operation. The successor advances
+the Hook counter and records the pool revision. Its transcript includes the
+spent Hook OutPoint and data hash and the approval hash that binds both
+callback results to the actual pool transition. The child route checks the
+callback results in the pool Lock. The receipt route checks both predicates
+inside the state Type. Both routes use the same state transition predicate.
+[Persistent Hook contract](../../../examples/finance/hook-state/README.md)
+
+The signed fixture created the Hook Cell, applied two subscribed swaps and
+ran a reverse swap between them. The reverse swap advanced the pool revision
+without consuming the Hook Cell. Both deployments finished at Hook counter 2
+and pool revision 3, with reserves of 109,781 A and 455,585 B and wallet
+balances of 9,890,219 A and 9,544,415 B. The ProtocolBundle materializer
+reconstructed the accepted signed transactions byte for byte before full
+CKB-VM execution. The rejection cases cover duplicate and nonzero genesis,
+missing state, a substituted successor Type, a skipped counter, a replayed
+transcript, an unpaired spend, a change in capacity, an unsubscribed state
+advance and the two callback limits.
+
+| Persistent deployment | Revision 1 cycles | Revision 3 cycles | Transaction bytes | Witness bytes | Hook capacity |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Exact children with a state Type | 3,381,175 | 3,375,080 | 3,065 | 337 | 186 CKB |
+| State Type with callback checks | 3,138,576 | 3,151,024 | 2,991 | 337 | 186 CKB |
+
+Both architectures carry the same state and witness bytes. The Type route
+saves 74 serialized bytes by carrying two fewer child CellDeps. In this
+fixture it also saves 224,056 to 242,599 cycles by evaluating the predicates
+in the existing state Type group. State ownership is shared across the two
+designs. Placement of the callback checks accounts for the comparison.
+
+The finance ProtocolBundle fixture now uses the selected entry exported by
+each frozen package. The previous fixed entry name could describe the wrong
+action or Lock when the state and holding entries used different names.
+The state Type's read of the pool entry uses the existing bounded witness
+ABI. It binds the exact version, extent, mode and role bases. A typed
+projection of a named peer entry's witness fields could derive those offsets
+from its frozen ABI when additional operations are admitted.
+
+Private-node commitment, the remaining lifecycle callbacks and additional
+return permissions are open. Fee and balance changes and signed intents
+keep their own protocol requirements.
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

@@ -305,6 +305,19 @@ fn initialise_configured(
     nonce: u64,
     ordinal: u32,
 ) -> (Pool, packed::OutPoint) {
+    let (pool, tx) = initialise_candidate(programs, ledger, assets, wallet, step, [fee, nonce], ordinal);
+    finish_initialisation(programs.evidence_namespace, &programs.all(), ledger, wallet, pool, &tx, ordinal)
+}
+
+fn initialise_candidate(
+    programs: &Programs,
+    ledger: &mut Ledger,
+    assets: [packed::Script; 2],
+    wallet: &Wallet,
+    step: &Value,
+    [fee, nonce]: [u64; 2],
+    ordinal: u32,
+) -> (Pool, TransactionView) {
     let funding = ledger.seed_funding(wallet.key, ordinal);
     let bootstrap_funding = ledger.seed_funding(wallet.key, ordinal + 1);
     let first = packed::CellInput::new_builder().previous_output(funding.clone()).build();
@@ -363,6 +376,18 @@ fn initialise_configured(
             programs.lp.witness(&[]),
         ],
     );
+    (pool, tx)
+}
+
+fn finish_initialisation(
+    namespace: &str,
+    programs: &[&Program],
+    ledger: &mut Ledger,
+    wallet: &mut Wallet,
+    mut pool: Pool,
+    tx: &TransactionView,
+    ordinal: u32,
+) -> (Pool, packed::OutPoint) {
     let wrong_funding = ledger.seed_funding(wallet.key, ordinal + 50);
     let mut wrong_inputs = tx.inputs().into_iter().map(|input| input.previous_output()).collect::<Vec<_>>();
     wrong_inputs[0] = wrong_funding;
@@ -372,8 +397,8 @@ fn initialise_configured(
         7,
         tx.witnesses().into_iter().collect(),
     );
-    ledger.reject(&wrong_anchor, &["Outputs[0].Type"], "pool-creation-rejects-a-different-real-funding-anchor");
-    let points = checked_commit(programs, ledger, &tx, "initialise-authentic-pool-and-lp");
+    ledger.reject(&wrong_anchor, &["Outputs[0].Type", "Outputs[8].Type"], "pool-creation-rejects-a-different-real-funding-anchor");
+    let points = checked_commit_with(namespace, programs, ledger, tx, "initialise-authentic-pool-and-lp");
     pool.points = points[..3].to_vec();
     wallet.a = points[3].clone();
     wallet.b = points[4].clone();

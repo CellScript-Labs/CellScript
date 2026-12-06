@@ -28,5 +28,6 @@ cargo test --locked -p cellscript --test finance_protocol exact_child_and_receip
 ```
 
 The profile covers fixed-role A-for-B swaps and check-only return values.
-Persistent hook state and extensions that can change fees or balances have
-separate admission requirements. [Hook issue](https://github.com/CellScript-Labs/CellScript/issues/69)
+The [persistent Hook profile](../hook-state/README.md) applies the same
+predicates to transactions that also advance a Hook-owned Cell. Fee and
+balance changes have separate admission requirements. [Hook issue](https://github.com/CellScript-Labs/CellScript/issues/69)

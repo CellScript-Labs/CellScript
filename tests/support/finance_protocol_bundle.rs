@@ -130,12 +130,12 @@ fn external(group: &Group) -> Result<Value> {
 }
 
 fn kind(program: &Program) -> Result<&'static str> {
-    let action = program.metadata.actions.iter().any(|action| action.name == "verify");
-    let lock = program.metadata.locks.iter().any(|lock| lock.name == "verify");
+    let action = program.metadata.actions.iter().any(|action| action.name == program.entry);
+    let lock = program.metadata.locks.iter().any(|lock| lock.name == program.entry);
     match (action, lock) {
         (true, false) => Ok("action"),
         (false, true) => Ok("lock"),
-        _ => Err(format!("{} must expose exactly one selected verify action/lock", program.name)),
+        _ => Err(format!("{} must expose exactly one selected action or Lock named {}", program.name, program.entry)),
     }
 }
 
@@ -243,7 +243,7 @@ pub fn check_and_materialize(root: &Path, programs: &[&Program], ledger: &Ledger
         let artifact_id = format!("{}-{}", program.name, hex::encode(group.script.calc_script_hash().as_slice()));
         artifacts.push(json!({"id":artifact_id,"package_coordinate":coordinate,
             "lock_node_id":format!("frozen-root:{}:{package_id}",context["lock_hash"].as_str().ok_or("missing frozen lock hash")?),
-            "entry":{"kind":entry_kind,"name":"verify"},"script_role":group.role,
+            "entry":{"kind":entry_kind,"name":program.entry},"script_role":group.role,
             "files":{"artifact":format!("{stem}.elf"),"metadata":format!("{stem}.elf.meta.json"),
                 "lowering_record":format!("{stem}.elf.lowering.json"),"source_map":format!("{stem}.elf.sourcemap.json"),
                 "builder_manifest":format!("{stem}-sdk/cellscript-builder-manifest.json")},

@@ -2,6 +2,13 @@ module finance_hook_policy;
 
 use finance_layouts::PoolState;
 
+public resource HookState has store {
+    pool: Hash,
+    calls: u64,
+    last_pool_revision: u64,
+    transcript: Hash,
+}
+
 private struct SwapHookReceipt has fixed, serializable {
     pool: Hash,
     previous_tx: Hash,
@@ -12,6 +19,14 @@ private struct SwapHookReceipt has fixed, serializable {
     permission: u8,
     before: u64,
     after: u64,
+}
+
+private struct HookTransition has fixed, serializable {
+    version: u8,
+    previous_hook_tx: Hash,
+    previous_hook_index: u32,
+    previous_hook_data: Hash,
+    approved_swap: Hash,
 }
 
 private fn swap_context() -> bool {
@@ -63,4 +78,27 @@ public fn approved_swap_receipt_hash() -> Hash {
         before: 1,
         after: 1,
     });
+}
+
+public fn check_hook_state_transition() -> bool {
+    let input = source::input(6);
+    let output = source::output(6);
+    if ((ckb::cell_data_size(input) != 80) || (ckb::cell_data_size(output) != 80)) {
+        return false;
+    }
+    let prior = ckb::input::<HookState>(6).data;
+    let next = ckb::output::<HookState>(6).data;
+    let pool_type = ckb::cell_type_hash(source::input(0));
+    let pool_revision = ckb::output::<PoolState>(0).data.revision;
+    if ((prior.pool != pool_type) || (next.pool != pool_type) || (next.calls <= prior.calls) || ((next.calls - prior.calls) != 1) || (prior.last_pool_revision >= pool_revision) || (next.last_pool_revision != pool_revision)) {
+        return false;
+    }
+    let transcript = ckb::hash_data_packed(new HookTransition {
+        version: 1,
+        previous_hook_tx: ckb::input_out_point_tx_hash(input),
+        previous_hook_index: ckb::input_out_point_index(input),
+        previous_hook_data: ckb::cell_data_hash_field(input),
+        approved_swap: approved_swap_receipt_hash(),
+    });
+    return next.transcript == transcript;
 }
