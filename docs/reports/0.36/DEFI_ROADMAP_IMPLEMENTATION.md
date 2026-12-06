@@ -691,14 +691,22 @@ transaction-pool admission agree on every cycle count in the table.
 | Withdraw, swap, then reinvest | Two Types | 4,053,152 | 8,022 | 4,323 |
 | Withdraw, swap, then reinvest | One Type | 3,961,491 | 7,635 | 4,279 |
 
+The two-Type run confirmed 44 transactions and the one-Type run confirmed
+43. The extra transaction deploys the separate funding verifier. All other
+case names and their order match. An earlier one-Type run exposed a
+split-specific output assumption in the final two-wallet step. The builder
+now passes the committed pool, reserve and wallet OutPoints directly.
+Both corrected runs confirm the same final orders, wallet balances and
+pool revision. The two-wallet step took 7,017,823 cycles with two Types
+and 7,027,287 with one Type. The mixed-settlement cycle reductions in
+the table apply to the two transactions that use the joint quote and
+funding proof.
+
 The split report SHA-256 is
-`da3881d90caf4b6ef1e62ee8792a7566b73a7400b8169dc96b2d1aa95c031dca`.
+`794f52b83cea4293bf18eb7f7deec2bc064c74fc738822793713f5841925e923`.
 The unified report SHA-256 is
-`a63517fd447708f9fe391f893e86e869e68c2910bb4f8c78dcac5d121ee2d3df`.
-The unified run confirmed both mixed settlements before a later two-wallet
-step reached a split-specific output assumption in the SDK. The range
-builder now returns the committed pool, reserve and wallet OutPoints for
-that step. [Node fixture](../../../examples/ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
+`d511c83a6de8d84adebdf6bf867f3bc483225f3615e8aee56b41d804b495f080`.
+[Node fixture](../../../examples/ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
 
 #### Matched Position hash implementations
 
