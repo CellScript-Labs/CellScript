@@ -41,7 +41,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports checked code for both. Concentrated-pool integration remains open. |
-| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The [bounded extension settlement](../../../examples/finance/extension-fees/README.md) authorizes a charge or rebate against the sold asset of a constant-product swap. Executable alternative pricing, returned adjustments from both Hook architectures and post-liquidity accounting remain open. |
+| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) and its Rust client quote both directions and amount modes against independent per-unit summation. The linked artifact checks debit limits, fee allocation and modified quote fields in CKB-VM. The [bounded extension settlement](../../../examples/finance/extension-fees/README.md) authorizes a charge or rebate against the sold asset of a constant-product swap. Live alternate-curve settlement, result delivery from both Hook architectures and post-liquidity accounting remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. On-chain notifications, delegation and independent integration remain open. |
@@ -1976,6 +1976,47 @@ The existing protocol treasury lane also passes with the shared liquidity
 builder and reproduces its final reserve and beneficiary balances. This
 round required an SDK example fix. The compiler, grammar and package
 resolver already support the admitted transaction shapes.
+
+### Independent linear inventory pricing
+
+One ordinary package implements an independent linear inventory curve. It
+checks the prior snapshot against its cumulative price, selects the integer
+trade size, prices any whole-unit fee, and returns the complete quote with
+the exact output, upfront debit and separate rebate. The Rust client and
+the linked CKB action compare both directions and both amount modes with
+explicit per-unit summation. The on-chain boundary cases also check
+unattainable reverse payouts, maximum inventory, the aggregate debit cap
+and the allocation of whole fees.
+[Pricing and test procedure](../../../examples/finance/inventory-curve/README.md)
+
+Each compiler setting checks the same 12,096 summation vectors and 24
+boundary cases. Eleven mismatched results per setting check the acceptance
+flag and every numeric field. The independent checker admits both typed and
+machine records before CKB-VM runs the vectors.
+
+| Linked quote action | ELF bytes | Peak fixture cycles |
+| --- | ---: | ---: |
+| Standard | 21,912 | 250,300 |
+| Optimizations disabled | 25,768 | 261,207 |
+
+The first production build exposed a general lowering defect. The read of a
+record field inside the reverse quote's loop was reused after an exit that
+could bypass it. A standalone witness record and a loop with an early
+`break` also returned `V2419`. Lowering now scopes cached fields to the
+counted loop body and to the individual iterations of breakable fixed-array
+loops. A subsequent field read therefore has a definition on every incoming
+path. The same independent definition check accepts the production artifact.
+The cache advances to v328. The grammar and package resolver already express
+the necessary program and dependency closure.
+[Loop regressions](../../../tests/control_flow.rs)
+
+The checked pricing result is an 81-byte fixed record with a Boolean and
+ten 64-bit amounts. Both the actual debit and exact output must be checked
+when exact-input pricing refunds part of the cap. The current trusted child
+adapter accepts exactly one 64-bit word and rejects an additional word.
+Comparing settlement architectures over this curve still requires a
+checked multi-value result path and live reserve settlement.
+[Trusted child adapter](../../CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md#evidence-and-checker-boundary)
 
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

@@ -16,6 +16,10 @@ roadmap stage. The [concentrated pool](concentrated-pool/README.md) uses shared
 code for permissionless genesis and authenticates each pool's own reserve
 inventory in idle-donation transactions.
 
+The [linear inventory library](inventory-curve/README.md) implements discrete
+buys and sells with independent exact-input and exact-output quotes, limits
+and fee allocation.
+
 The pool's private `SwapResult` gives accepted quotes two `u128` amounts
 and gives rejected quotes no payload. The fixed-record return ABI carries
 that result between helpers. The output balance check compares both reserves

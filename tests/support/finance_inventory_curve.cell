@@ -1,0 +1,54 @@
+module finance_inventory_curve_vectors;
+
+use finance_inventory_curve::{
+    Curve,
+    InventorySnapshot,
+    InventoryOrder,
+    InventoryFees,
+    InventoryQuote,
+    quote_inventory,
+};
+
+action check_quote(witness inventory: u64, witness first_price: u64, witness increment: u64, witness units_sold: u64,
+witness reserve_a: u64, witness inventory_b: u64, witness mode: u64, witness specified: u64, witness limit: u64,
+witness rate_bps: u64, witness protocol_share_bps: u64, witness charge: u64, witness rebate: u64, witness accepted: bool,
+witness next_sold: u64, witness next_reserve_a: u64, witness next_inventory_b: u64, witness curve_input: u64,
+witness output: u64, witness wallet_debit: u64, witness wallet_rebate: u64, witness lp_fee: u64, witness protocol_fee: u64,
+witness unused_input: u64,) -> u64 {
+    let curve = new Curve {
+        inventory,
+        first_price,
+        increment
+    };
+    let state = new InventorySnapshot {
+        units_sold,
+        reserve_a,
+        inventory_b
+    };
+    let order = new InventoryOrder {
+        mode,
+        specified,
+        limit
+    };
+    let fees = new InventoryFees {
+        rate_bps,
+        protocol_share_bps,
+        charge,
+        rebate
+    };
+    let expected = new InventoryQuote {
+        accepted,
+        units_sold: next_sold,
+        reserve_a: next_reserve_a,
+        inventory_b: next_inventory_b,
+        curve_input,
+        output,
+        wallet_debit,
+        wallet_rebate,
+        lp_fee,
+        protocol_fee,
+        unused_input,
+    };
+    require quote_inventory(curve, state, order, fees) == expected;
+    return 0;
+}

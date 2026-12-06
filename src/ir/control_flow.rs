@@ -375,11 +375,13 @@ impl IrGenerator<'_> {
 
             let item_var = self.borrow_iteration_item(item_var, borrowed, iteration_block, blocks);
             let mut body_vars = vars.clone();
+            self.enter_branch_scope();
             self.bind_pattern(&for_stmt.pattern, IrOperand::Var(item_var), self.block_mut(blocks, iteration_block), &mut body_vars);
             self.record_source_pattern(&for_stmt.pattern, for_stmt.span, &body_vars);
             self.loop_targets.push(LoopTarget { label: for_stmt.label.clone(), break_block: exit_block, continue_block: next_block });
             let body_exit = self.lower_stmts(&for_stmt.body, iteration_block, blocks, &mut body_vars, return_type, false);
             self.loop_targets.pop();
+            self.leave_branch_scope();
             if let Some(body_exit) = body_exit {
                 self.block_mut(blocks, body_exit).terminator = IrTerminator::Jump(next_block);
             }
@@ -434,11 +436,13 @@ impl IrGenerator<'_> {
 
             let item_var = self.borrow_iteration_item(item_var, borrowed, iteration_block, blocks);
             let mut body_vars = vars.clone();
+            self.enter_branch_scope();
             self.bind_pattern(&for_stmt.pattern, IrOperand::Var(item_var), self.block_mut(blocks, iteration_block), &mut body_vars);
             self.record_source_pattern(&for_stmt.pattern, for_stmt.span, &body_vars);
             self.loop_targets.push(LoopTarget { label: for_stmt.label.clone(), break_block: exit_block, continue_block: next_block });
             let body_exit = self.lower_stmts(&for_stmt.body, iteration_block, blocks, &mut body_vars, return_type, false);
             self.loop_targets.pop();
+            self.leave_branch_scope();
             if let Some(body_exit) = body_exit {
                 self.block_mut(blocks, body_exit).terminator = IrTerminator::Jump(next_block);
             }
@@ -494,6 +498,9 @@ impl IrGenerator<'_> {
             IrTerminator::Branch { cond: IrOperand::Var(cond_var), then_block: body_block, else_block: exit_block };
 
         let mut body_vars = vars.clone();
+        // A projection computed in the body is unavailable on zero iterations
+        // or on a break that bypasses the projection.
+        self.enter_branch_scope();
         self.bind_pattern(&for_stmt.pattern, IrOperand::Var(index_var.clone()), self.block_mut(blocks, body_block), &mut body_vars);
         self.record_source_pattern(&for_stmt.pattern, for_stmt.span, &body_vars);
         if let Some(step_block) = step_block {
@@ -503,6 +510,7 @@ impl IrGenerator<'_> {
         if step_block.is_some() {
             self.loop_targets.pop();
         }
+        self.leave_branch_scope();
         if let Some(exit) = body_exit {
             let next_index = self.new_var("for_next", IrType::U64);
             let destination = step_block.unwrap_or(exit);

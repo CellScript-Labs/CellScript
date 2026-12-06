@@ -1,0 +1,207 @@
+module finance_inventory_curve;
+
+use finance_math::{
+    mul_div_ceil,
+    mul_div_floor
+};
+
+private const MAX_AMOUNT: u64 = 1000000000000;
+
+private const BASIS_POINTS: u64 = 10000;
+
+public struct Curve {
+    inventory: u64,
+    first_price: u64,
+    increment: u64,
+}
+
+public struct InventorySnapshot {
+    units_sold: u64,
+    reserve_a: u64,
+    inventory_b: u64,
+}
+
+public struct InventoryOrder {
+    mode: u64,
+    specified: u64,
+    limit: u64,
+}
+
+public struct InventoryFees {
+    rate_bps: u64,
+    protocol_share_bps: u64,
+    charge: u64,
+    rebate: u64,
+}
+
+public struct InventoryQuote has fixed, serializable {
+    accepted: bool,
+    units_sold: u64,
+    reserve_a: u64,
+    inventory_b: u64,
+    curve_input: u64,
+    output: u64,
+    wallet_debit: u64,
+    wallet_rebate: u64,
+    lp_fee: u64,
+    protocol_fee: u64,
+    unused_input: u64,
+}
+
+private fn rejected_quote() -> InventoryQuote {
+    return new InventoryQuote {
+        accepted: false,
+        units_sold: 0,
+        reserve_a: 0,
+        inventory_b: 0,
+        curve_input: 0,
+        output: 0,
+        wallet_debit: 0,
+        wallet_rebate: 0,
+        lp_fee: 0,
+        protocol_fee: 0,
+        unused_input: 0,
+    };
+}
+
+private fn cumulative(first_price: u64, increment: u64, units_sold: u64) -> u128 {
+    if units_sold == 0 {
+        return 0;
+    }
+    let sold = units_sold as u128;
+    return (first_price as u128 * sold) + (increment as u128 * sold * (sold - 1)) / 2;
+}
+
+private fn valid_snapshot(curve: Curve, state: InventorySnapshot) -> bool {
+    if (curve.inventory == 0) || (curve.inventory > MAX_AMOUNT) || (curve.first_price == 0) || (curve.first_price > MAX_AMOUNT) || (curve.increment > MAX_AMOUNT) || (state.units_sold > curve.inventory) {
+        return false;
+    }
+    return (cumulative(curve.first_price, curve.increment, curve.inventory) <= MAX_AMOUNT as u128) && (state.inventory_b == curve.inventory - state.units_sold) && (state.reserve_a as u128 == cumulative(curve.first_price,
+    curve.increment, state.units_sold));
+}
+
+private fn affordable_units(curve: Curve, state: InventorySnapshot, budget: u128) -> u64 {
+    let mut low: u64 = 0;
+    let mut high = state.inventory_b;
+    // The admitted inventory is less than 2^40 units.
+    for _ in 0..40 {
+        if low == high {
+            break;
+        }
+        let middle = low + (high - low + 1) / 2;
+        let cost = cumulative(curve.first_price, curve.increment, state.units_sold + middle) - state.reserve_a as u128;
+        if cost <= budget {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    return low;
+}
+
+private fn units_for_payout(curve: Curve, state: InventorySnapshot, desired: u64) -> u64 {
+    if desired > state.reserve_a {
+        return 0;
+    }
+    let mut low: u64 = 0;
+    let mut high = state.units_sold;
+    for _ in 0..40 {
+        if low == high {
+            break;
+        }
+        let middle = low + (high - low) / 2;
+        let payout = state.reserve_a as u128 - cumulative(curve.first_price, curve.increment, state.units_sold - middle);
+        if payout < desired as u128 {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    let payout = state.reserve_a as u128 - cumulative(curve.first_price, curve.increment, state.units_sold - low);
+    if payout != desired as u128 {
+        return 0;
+    }
+    return low;
+}
+// 1/2 use specified as the debit cap and limit as the minimum output.
+// 10/11 use specified as the exact output and limit as the debit cap.
+public fn quote_inventory(curve: Curve, state: InventorySnapshot, order: InventoryOrder, fees: InventoryFees) -> InventoryQuote {
+    if !valid_snapshot(curve, state) || (order.specified == 0) || (order.specified > MAX_AMOUNT) || (order.limit > MAX_AMOUNT) || (fees.rate_bps >= BASIS_POINTS) || (fees.protocol_share_bps > BASIS_POINTS) || (fees.charge > MAX_AMOUNT) || (fees.rebate > MAX_AMOUNT) || ((fees.charge != 0) && (fees.rebate != 0)) {
+        return rejected_quote();
+    }
+    let exact_input = (order.mode == 1) || (order.mode == 2);
+    let exact_output = (order.mode == 10) || (order.mode == 11);
+    let buy = (order.mode == 1) || (order.mode == 10);
+    if !exact_input && !exact_output {
+        return rejected_quote();
+    }
+    let cap = if exact_input {
+        order.specified
+    } else {
+        order.limit
+    };
+    if cap <= fees.charge {
+        return rejected_quote();
+    }
+    let retained = (BASIS_POINTS - fees.rate_bps) as u128;
+    let units = if exact_input {
+        let budget = mul_div_floor((cap - fees.charge) as u128, retained, BASIS_POINTS as u128);
+        if buy {
+            affordable_units(curve, state, budget)
+        } else {
+            if budget < state.units_sold as u128 {
+                budget as u64
+            } else {
+                state.units_sold
+            }
+        }
+    } else {
+        if buy {
+            order.specified
+        } else {
+            units_for_payout(curve, state, order.specified)
+        }
+    };
+    if (units == 0) || (buy && (units > state.inventory_b)) || (!buy && (units > state.units_sold)) {
+        return rejected_quote();
+    }
+    let sold = if buy {
+        state.units_sold + units
+    } else {
+        state.units_sold - units
+    };
+    let reserve = cumulative(curve.first_price, curve.increment, sold);
+    let net = if buy {
+        reserve - state.reserve_a as u128
+    } else {
+        units as u128
+    };
+    let output = if buy {
+        units as u128
+    } else {
+        state.reserve_a as u128 - reserve
+    };
+    if (exact_input && (output < order.limit as u128)) || (exact_output && (output != order.specified as u128)) {
+        return rejected_quote();
+    }
+    let base_gross = mul_div_ceil(net, BASIS_POINTS as u128, retained);
+    let debit = base_gross + fees.charge as u128;
+    if debit > cap as u128 {
+        return rejected_quote();
+    }
+    let whole_fee = base_gross - net;
+    let protocol = mul_div_floor(whole_fee, fees.protocol_share_bps as u128, BASIS_POINTS as u128);
+    return new InventoryQuote {
+        accepted: true,
+        units_sold: sold,
+        reserve_a: reserve as u64,
+        inventory_b: curve.inventory - sold,
+        curve_input: net as u64,
+        output: output as u64,
+        wallet_debit: debit as u64,
+        wallet_rebate: fees.rebate,
+        lp_fee: (whole_fee - protocol) as u64,
+        protocol_fee: protocol as u64,
+        unused_input: cap - debit as u64,
+    };
+}
