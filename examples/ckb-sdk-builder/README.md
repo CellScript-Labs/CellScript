@@ -326,7 +326,10 @@ checks the signed execution, pool admission, confirmation, actual reserve
 deltas and holder payout for each trade. It also confirms a liquidity
 deposit funded by two claims under one holder Lock. The verifier and SDK
 check the resulting pool reserves, remaining claim supplies and LP
-quantity. [Claim package](../finance/claims/README.md)
+quantity. The same lane also exercises a native CKB vault through
+issuance, transfer, partial redemption and redemption to zero. Its
+closing journal compares the actual vault storage, claimed shannons,
+third-party payment and returned claim capacity. [Claim package](../finance/claims/README.md)
 
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \

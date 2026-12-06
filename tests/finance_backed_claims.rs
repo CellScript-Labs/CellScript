@@ -9,6 +9,8 @@ mod claim_cells;
 #[path = "support/finance_ledger.rs"]
 #[allow(dead_code)]
 mod ledger;
+#[path = "support/finance_native_claims.rs"]
+mod native_claims;
 
 use cellscript::{ckb_blake2b256, EntryWitnessArg::U64};
 use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};

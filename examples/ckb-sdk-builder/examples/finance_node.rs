@@ -348,6 +348,7 @@ fn application_source_hashes() -> Value {
     // including its reused quote/recovery modules, even in a dirty checkout.
     let sources = [
         ("finance_node/backed_claims.rs", include_str!("finance_node/backed_claims.rs")),
+        ("finance_node/native_claims.rs", include_str!("finance_node/native_claims.rs")),
         ("finance_client/claim_accounting.rs", include_str!("../../finance_client/claim_accounting.rs")),
         ("finance_client/claim_cells.rs", include_str!("../../finance_client/claim_cells.rs")),
         ("finance_node.rs", include_str!("finance_node.rs")),
@@ -721,7 +722,7 @@ fn execute(options: &Options) -> Result<()> {
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
             }
-            eprintln!("[finance-node] exercising fully backed claims, direct exchange and pool swaps");
+            eprintln!("[finance-node] exercising typed-asset and native claims, exchange and pool settlement");
             return backed_claims::run(&mut node, &programs);
         }
         if options.concentrated {

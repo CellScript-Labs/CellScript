@@ -116,7 +116,8 @@ fn open_and_fund(
 
 #[test]
 fn backed_claims_pay_both_directions_of_an_authentic_amm_swap() {
-    let programs = Programs::compile();
+    let mut programs = Programs::compile();
+    programs.evidence_namespace = "claim-swap-pool";
     let claim_programs = claim_programs(&programs);
     let claims = &claim_programs.claims;
     let installed = [programs.all().as_slice(), &[&claim_programs.control, claims]].concat();
@@ -210,7 +211,8 @@ fn backed_claims_pay_both_directions_of_an_authentic_amm_swap() {
 
 #[test]
 fn backed_claims_fund_an_atomic_pool_deposit() {
-    let programs = Programs::compile();
+    let mut programs = Programs::compile();
+    programs.evidence_namespace = "claim-liquidity-pool";
     let claim_programs = claim_programs(&programs);
     let claims = &claim_programs.claims;
     let installed = [programs.all().as_slice(), &[&claim_programs.control, claims]].concat();

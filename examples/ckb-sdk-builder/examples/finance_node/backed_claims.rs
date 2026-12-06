@@ -1,5 +1,8 @@
 //! A funded two-asset claim lifecycle on the disposable pinned node.
 
+#[path = "native_claims.rs"]
+mod native_claims;
+
 use super::{
     backend::{cell, prefixed, Backend, Cell, Program},
     bundle,
@@ -142,7 +145,7 @@ impl Position {
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     let keys = [node.key_labels[0], node.key_labels[1]];
-    let [mut alice, mut bob] = deploy_and_fund(node, &programs.all(), keys.map(|key| (key, 15)))?;
+    let [mut alice, mut bob] = deploy_and_fund(node, &programs.all(), keys.map(|key| (key, 20)))?;
     let (asset_a, issued_a) = issue_asset(&programs.pool.asset, node, alice.key, alice.key, alice.funding()?, "claims-issue-asset-a")?;
     let (asset_b, issued_b) = issue_asset(&programs.pool.asset, node, bob.key, bob.key, bob.funding()?, "claims-issue-asset-b")?;
     let (mut a, a_wallet) = open(node, programs, asset_a, &mut alice, issued_a)?;
@@ -223,6 +226,7 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     let claim_a = deposit(node, programs, &mut a, &mut alice, created[3].clone(), 1_000)?;
     let claim_b = deposit(node, programs, &mut b, &mut alice, created[4].clone(), 10_000)?;
     fund_liquidity(node, programs, &pool, [&mut a, &mut b], &mut alice, [&claim_a[2], &claim_b[2]])?;
+    native_claims::run(node, programs, &mut alice, &mut bob)?;
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-# Fully backed typed-asset claims
+# Fully backed custody claims
 
 A vault holds a single exact finance asset Type. Its outstanding claim supply
 matches the amount in its continuing reserve Cell. The same deployed Data2 Type
@@ -107,6 +107,36 @@ reserve. The corresponding vault supply decreases by that debit. Both
 claim checks independently bind the same LP Cell to their holder Locks.
 Unspent claim units stay in the original claim class. A fully consumed
 claim returns its capacity to the holder.
+
+### Native CKB vault
+
+The all-zero asset field identifies native CKB on the vault's bound
+network. Its state Cell holds the backing directly. The actual capacity
+above the state Cell's measured occupied capacity equals the outstanding
+claim supply in shannons. The state retains its occupied capacity when
+all claims are redeemed. Use `ClaimDeployment::open_native` to derive
+the vault and claim Scripts and construct the state output.
+
+| Offset | Deposit inputs | Deposit outputs | Redemption inputs | Redemption outputs |
+| --- | --- | --- | --- | --- |
+| 0 | Native vault | Continuing vault | Native vault | Continuing vault |
+| 1 | Empty untyped wallet funding | Issued native claim | Holder's native claim | Empty untyped payout |
+| 2 | Additional transaction funding, as needed | Empty untyped wallet change | Empty untyped payout storage input | Residual claim or empty capacity refund |
+
+The deposit moves the exact issued shannons from the wallet into vault
+principal. The funding Cell also covers the new claim Cell's measured
+storage and returns the remaining capacity to its own Lock. The claim Cell
+and vault keep their separate storage. The redemption payout contains
+exactly the redeemed principal plus its measured occupied capacity.
+The separately authorized storage input supplies that payout occupancy.
+The input claim Lock authorizes the destination and receives the residual
+claim or empty refund with its original capacity. Transaction fees use
+additional transaction capacity outside these matched flows.
+
+The [capacity SDK](../../finance_client/native_capacity.rs) measures
+both occupied and available balances from actual CellOutput shapes. The
+vault, claim, payout and refund continue to use their ordinary respective
+CKB Lock and Type groups.
 
 The verifier admits at most 32 inputs and 32 outputs, with a maximum amount of
 `1,000,000,000,000` base units per Cell or vault. The SDK exposes typed vault,
