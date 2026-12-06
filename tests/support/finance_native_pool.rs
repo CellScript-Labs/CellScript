@@ -3,9 +3,10 @@ use ckb_testtool::ckb_types::core::Capacity;
 
 #[path = "../../examples/finance_client/native_pool.rs"]
 mod native_pool;
-use native_pool::{native_output, NativePoolCells, NativePoolDeployment};
+pub(super) use native_pool::native_output;
+use native_pool::{NativePoolCells, NativePoolDeployment};
 
-const CKB: u128 = 100_000_000;
+pub(super) const CKB: u128 = 100_000_000;
 const PROVIDER: u8 = 0x61;
 const TRADER: u8 = 0x62;
 
@@ -13,11 +14,11 @@ fn occupied(cell: &Cell) -> u64 {
     cell.0.occupied_capacity(Capacity::bytes(cell.1.len()).unwrap()).unwrap().as_u64()
 }
 
-fn native(owner: u8, amount: u128) -> Cell {
+pub(super) fn native(owner: u8, amount: u128) -> Cell {
     (native_output(owner_lock(owner), 0, amount).unwrap(), Bytes::new())
 }
 
-fn principal(ledger: &Ledger, point: &packed::OutPoint) -> u128 {
+pub(super) fn principal(ledger: &Ledger, point: &packed::OutPoint) -> u128 {
     let cell = &ledger.live[point];
     u128::from(u64::from(cell.0.capacity()) - occupied(cell))
 }
@@ -26,10 +27,10 @@ fn state_at(step: &Value) -> quote::PoolState {
     quote::PoolState { reserve_a: number(step, "a"), reserve_b: number(step, "b"), total_lp: number(step, "supply"), fee_bps: 30 }
 }
 
-struct NativePool {
-    cells: NativePoolCells,
-    points: Vec<packed::OutPoint>,
-    revision: u64,
+pub(super) struct NativePool {
+    pub(super) cells: NativePoolCells,
+    pub(super) points: Vec<packed::OutPoint>,
+    pub(super) revision: u64,
 }
 
 impl NativePool {
@@ -42,7 +43,7 @@ impl NativePool {
         (self.cells.native_reserve_output(amount).unwrap(), Bytes::from(data))
     }
 
-    fn outputs(&self, programs: &Programs, step: &Value, revision: u64) -> Vec<Cell> {
+    pub(super) fn outputs(&self, programs: &Programs, step: &Value, revision: u64) -> Vec<Cell> {
         let data = self.state_data(programs, step, revision);
         let b_data = programs.reserve.data("ReserveData", &self.cells.reserve_fields(number(step, "b"), false));
         vec![
@@ -56,7 +57,7 @@ impl NativePool {
         cell(lock, Some(self.cells.lp.clone()), programs.lp.data("ShareData", &self.cells.share_fields(amount)))
     }
 
-    fn observe(&mut self, ledger: &Ledger, points: &[packed::OutPoint], step: &Value, revision: u64) {
+    pub(super) fn observe(&mut self, ledger: &Ledger, points: &[packed::OutPoint], step: &Value, revision: u64) {
         self.points = points[..3].to_vec();
         self.revision = revision;
         let (state, bytes) = &ledger.live[&points[0]];
@@ -73,12 +74,14 @@ impl NativePool {
     }
 }
 
+pub(super) fn seed_wallet(owner: u8, ledger: &mut Ledger) -> packed::OutPoint {
+    let funding = ledger.seed_funding(owner, 701);
+    let tx = ledger.build(&[funding], vec![native(owner, 2_000 * CKB), cell(owner_lock(owner), None, vec![])], 1, vec![]);
+    ledger.commit(&tx, "allocate-signed-native-wallet-capacity")[0].clone()
+}
+
 fn seed_wallets(ledger: &mut Ledger) -> [packed::OutPoint; 2] {
-    [PROVIDER, TRADER].map(|owner| {
-        let funding = ledger.seed_funding(owner, 701);
-        let tx = ledger.build(&[funding], vec![native(owner, 2_000 * CKB), cell(owner_lock(owner), None, vec![])], 1, vec![]);
-        ledger.commit(&tx, "allocate-signed-native-wallet-capacity")[0].clone()
-    })
+    [PROVIDER, TRADER].map(|owner| seed_wallet(owner, ledger))
 }
 
 fn initialise_native(
@@ -89,7 +92,28 @@ fn initialise_native(
     token_point: packed::OutPoint,
     step: &Value,
 ) -> NativePool {
-    let funding = ledger.seed_funding(PROVIDER, 702);
+    let wallet = Wallet { key: PROVIDER, a: native_point, b: token_point, lp: None };
+    let (mut pool, tx) = initialise_native_candidate(programs, ledger, token_type, &wallet, step, None);
+    let mut short = tx.outputs().into_iter().collect::<Vec<_>>();
+    short[1] = short[1].clone().as_builder().capacity(u64::from(short[1].capacity()) - 1).build();
+    short[7] = short[7].clone().as_builder().capacity(u64::from(short[7].capacity()) + 1).build();
+    let invalid = tx.as_advanced_builder().set_outputs(short).build();
+    ledger.reject(&invalid, &["Inputs[1].Lock"], "native-pool-genesis-requires-backed-principal");
+    let points = checked_commit(programs, ledger, &tx, "open-native-constant-product-pool");
+    pool.observe(ledger, &points, step, 0);
+    pool
+}
+
+pub(super) fn initialise_native_candidate(
+    programs: &Programs,
+    ledger: &mut Ledger,
+    token_type: packed::Script,
+    wallet: &Wallet,
+    step: &Value,
+    fee_fields: Option<[u64; 2]>,
+) -> (NativePool, TransactionView) {
+    let owner = wallet.key;
+    let funding = ledger.seed_funding(owner, 702);
     let first = packed::CellInput::new_builder().previous_output(funding.clone()).build();
     let deployment = NativePoolDeployment {
         network: [0x11; 32],
@@ -100,11 +124,11 @@ fn initialise_native(
         minimum: programs.minimum.script(&[]).code_hash(),
     };
     let cells = deployment.open(&first, token_type, 30, 1).unwrap();
-    let mut pool = NativePool { cells, points: Vec::new(), revision: 0 };
-    let bootstrap_funding = ledger.seed_funding(PROVIDER, 703);
+    let pool = NativePool { cells, points: Vec::new(), revision: 0 };
+    let bootstrap_funding = ledger.seed_funding(owner, 703);
     let bootstrap = ledger.build(
         &[bootstrap_funding],
-        vec![cell(pool.cells.controller.clone(), None, pool.state_data(programs, step, 0)), cell(owner_lock(PROVIDER), None, vec![])],
+        vec![cell(pool.cells.controller.clone(), None, pool.state_data(programs, step, 0)), cell(owner_lock(owner), None, vec![])],
         1,
         vec![],
     );
@@ -112,22 +136,18 @@ fn initialise_native(
     let [a, b, minted] = ["a", "b", "minted"].map(|field| number(step, field));
     let mut outputs = pool.outputs(programs, step, 0);
     outputs.extend([
-        native(PROVIDER, principal(ledger, &native_point) - a),
-        token(&programs.asset, &pool.cells.token, PROVIDER, value(ledger, &token_point) - b),
-        pool.shares(programs, owner_lock(PROVIDER), minted),
+        native(owner, principal(ledger, &wallet.a) - a),
+        token(&programs.asset, &pool.cells.token, owner, value(ledger, &wallet.b) - b),
+        pool.shares(programs, owner_lock(owner), minted),
         pool.shares(programs, pool.cells.minimum.clone(), 1_000),
-        cell(owner_lock(PROVIDER), None, vec![]),
+        cell(owner_lock(owner), None, vec![]),
     ]);
-    let inputs = [funding, boot[0].clone(), native_point, token_point];
-    let entries = vec![Bytes::new().pack(), witness(&programs.pool, 0, 1, a, b, minted, 0, 0, PROVIDER)];
-    let mut short = outputs.clone();
-    short[1].0 = short[1].0.clone().as_builder().capacity(u64::from(short[1].0.capacity()) - 1).build();
-    let invalid = ledger.build(&inputs, short, 7, entries.clone());
-    ledger.reject(&invalid, &["Inputs[1].Lock"], "native-pool-genesis-requires-backed-principal");
+    let inputs = [funding, boot[0].clone(), wallet.a.clone(), wallet.b.clone()];
+    let mut args = witness_args(0, 1, a, b, minted, 0, 0, owner).to_vec();
+    args.extend(fee_fields.into_iter().flatten().map(Arg::U64));
+    let entries = vec![Bytes::new().pack(), programs.pool.witness(&args)];
     let tx = ledger.build(&inputs, outputs, 7, entries);
-    let points = checked_commit(programs, ledger, &tx, "open-native-constant-product-pool");
-    pool.observe(ledger, &points, step, 0);
-    pool
+    (pool, tx)
 }
 
 fn trade(programs: &Programs, ledger: &mut Ledger, pool: &mut NativePool, wallet: &mut Wallet, step: &Value) {
@@ -182,8 +202,31 @@ fn trade(programs: &Programs, ledger: &mut Ledger, pool: &mut NativePool, wallet
 
 fn change_liquidity(programs: &Programs, ledger: &mut Ledger, pool: &mut NativePool, wallet: &mut Wallet, step: &Value) {
     let funding = ledger.seed_funding(wallet.key, 720 + pool.revision as u32);
+    let (tx, change) = liquidity_candidate(programs, ledger, pool, wallet, &funding, step, None);
+    if change == 5 {
+        let mut outputs = tx.outputs().into_iter().collect::<Vec<_>>();
+        outputs[5] = outputs[5].clone().as_builder().lock(owner_lock(PROVIDER)).build();
+        ledger.reject(
+            &tx.as_advanced_builder().set_outputs(outputs).build(),
+            &["Inputs[0].Lock"],
+            "native-pool-refunds-the-closed-lp-cell-to-its-holder",
+        );
+    }
+    let points = ledger.commit(&tx, step["operation"].as_str().unwrap());
+    observe_liquidity(ledger, pool, wallet, step, &points, change);
+}
+
+pub(super) fn liquidity_candidate(
+    programs: &Programs,
+    ledger: &Ledger,
+    pool: &NativePool,
+    wallet: &Wallet,
+    funding: &packed::OutPoint,
+    step: &Value,
+    fee_fields: Option<[u64; 2]>,
+) -> (TransactionView, usize) {
     let mut inputs = pool.points.clone();
-    inputs.push(funding);
+    inputs.push(funding.clone());
     let mut outputs = pool.outputs(programs, step, pool.revision + 1);
     let (entry, change) = if step["operation"] == "deposit" {
         let minted = number(step, "minted");
@@ -193,7 +236,7 @@ fn change_liquidity(programs: &Programs, ledger: &mut Ledger, pool: &mut NativeP
             token(&programs.asset, &pool.cells.token, wallet.key, value(ledger, &wallet.b) - number(step, "usedB")),
             pool.shares(programs, owner_lock(wallet.key), minted),
         ]);
-        (witness(&programs.pool, 3, 0, 8 * CKB, 20_000, minted, 0, 0, wallet.key), 6)
+        (witness_args(3, 0, 8 * CKB, 20_000, minted, 0, 0, wallet.key), 6)
     } else {
         let shares = wallet.lp.as_ref().unwrap();
         let burned = number(step, "burned");
@@ -204,18 +247,24 @@ fn change_liquidity(programs: &Programs, ledger: &mut Ledger, pool: &mut NativeP
         if remaining != 0 {
             outputs.push(pool.shares(programs, owner_lock(wallet.key), remaining));
         }
-        (witness(&programs.pool, 4, 0, 0, 0, burned, a, b, wallet.key), outputs.len())
+        (witness_args(4, 0, 0, 0, burned, a, b, wallet.key), outputs.len())
     };
     outputs.push(cell(owner_lock(wallet.key), None, vec![]));
-    if change == 5 {
-        let mut redirected = outputs.clone();
-        redirected[5].0 = redirected[5].0.clone().as_builder().lock(owner_lock(PROVIDER)).build();
-        let tx = ledger.build(&inputs, redirected, change, vec![entry.clone()]);
-        ledger.reject(&tx, &["Inputs[0].Lock"], "native-pool-refunds-the-closed-lp-cell-to-its-holder");
-    }
-    let tx = ledger.build(&inputs, outputs, change, vec![entry]);
-    let points = ledger.commit(&tx, step["operation"].as_str().unwrap());
-    pool.observe(ledger, &points, step, pool.revision + 1);
+    let mut args = entry.to_vec();
+    args.extend(fee_fields.into_iter().flatten().map(Arg::U64));
+    let tx = ledger.build(&inputs, outputs, change, vec![programs.pool.witness(&args)]);
+    (tx, change)
+}
+
+pub(super) fn observe_liquidity(
+    ledger: &Ledger,
+    pool: &mut NativePool,
+    wallet: &mut Wallet,
+    step: &Value,
+    points: &[packed::OutPoint],
+    change: usize,
+) {
+    pool.observe(ledger, points, step, pool.revision + 1);
     wallet.a = points[3].clone();
     wallet.b = points[4].clone();
     wallet.lp = (change == 6).then(|| points[5].clone());

@@ -12,8 +12,11 @@ The governor can update the FeeState rates. The beneficiary can collect
 only the amounts in the two protocol vaults. Collection consumes the
 ProtocolState, its two vault siblings and a funding input under the pinned
 beneficiary Lock. It pays the beneficiary and recreates the state and vaults
-with the exact remainders. It preserves vault capacity and leaves the pool
-and its FeeState live at their original OutPoints.
+with the exact remainders. A token vault retains its capacity. A native CKB
+vault holds its occupied capacity plus the accrued principal in shannons.
+The native payout holds its own occupied capacity plus the amount withdrawn.
+The pool and its FeeState stay live at their original OutPoints.
+[CKB capacity](https://docs.nervos.org/docs/tech-explanation/capacity)
 
 ## Fee split
 
@@ -33,12 +36,16 @@ ties the two independently checked amounts to the same gross input even
 at integer rounding boundaries. The child and State Type rate routes use
 the same fee split, vaults, beneficiary and collection rule.
 
-The signed fixture compiles the deployment-specific Pool Lock, exercises
-token vaults, rounding dust and partial and final collection, and funds a
-backed claim with a collected token output. The fixture admits fixed-role
-wallet swaps. A reusable transaction builder and native-capacity vault
-settlement need their own acceptance evidence.
+The signed fixtures compile both deployment-specific Pool Locks and exercise
+fixed-role wallet swaps and partial and final protocol collection. The token
+fixture also exercises rounding dust and funds a backed claim with a collected
+token output. The mixed CKB/token fixture uses the same pool to deposit
+liquidity and redeem LP shares, first partially and then in full. These wallet
+liquidity entries require zero fee-quote fields and preserve the live FeeState
+and ProtocolState. A subsequent swap uses the actual pool successor and the
+continuing FeeState.
 
 ```sh
 cargo test --locked -p cellscript --test finance_protocol protocol_vault_accrual_and_collection_match_in_both_hook_routes -- --nocapture
+cargo test --locked -p cellscript --test finance_protocol native_fee_vault_and_liquidity_match_in_both_hook_routes -- --nocapture
 ```

@@ -46,6 +46,17 @@ fn bind_pool(
     let policy_hash = hash_literal(&ckb_blake2b256(state.code()));
     let hold_hash = hash_literal(hold.script(&[]).calc_script_hash().as_slice());
     let governor = hash_literal(owner_lock(GOVERNOR).calc_script_hash().as_slice());
+    let liquidity = if treasury.is_some() {
+        r#"
+    if (mode == 3) || (mode == 4) {
+        require (input_base == 0) && (quoted_fee == 0) && (fee_epoch == 0);
+        require check_pool(mode, input_base, output_base, amounts, owner);
+        return true;
+    }
+"#
+    } else {
+        ""
+    };
     let (treasury_genesis, charges) = if let Some(treasury) = treasury {
         let type_hash = hash_literal(&ckb_blake2b256(treasury.state.code()));
         let vault_hash = hash_literal(&ckb_blake2b256(treasury.vault.code()));
@@ -102,6 +113,7 @@ public lock verify_fee(witness mode: u64, witness input_base: u64, witness outpu
         require check_pool(mode, input_base, output_base, amounts, owner);
         return true;
     }}
+    {liquidity}
     require (input_base == 0) && ((mode == 1) || (mode == 2) || (mode == 10) || (mode == 11));
     require quoted_fee <= 1000;
     let old = source::input(6);
@@ -139,11 +151,11 @@ struct Policy {
 }
 
 impl Policy {
-    fn encode(&self, program: &Program, pool: &Pool) -> Vec<u8> {
+    fn encode(&self, program: &Program, pool_id: &packed::Byte32) -> Vec<u8> {
         program.data(
             "FeeState",
             &[
-                ("pool", pool.identity.calc_script_hash().as_slice().to_vec()),
+                ("pool", pool_id.as_slice().to_vec()),
                 ("governor", self.governor.as_slice().to_vec()),
                 ("permissions", 1u64.to_le_bytes().to_vec()),
                 ("epoch", self.epoch.to_le_bytes().to_vec()),
@@ -184,7 +196,7 @@ impl Quote {
         if self.mode < 10 {
             quote::swap_exact_in(state, direction, self.amount, 0).unwrap()
         } else {
-            quote::swap_exact_out(state, direction, self.amount, 1_000_000).unwrap()
+            quote::swap_exact_out(state, direction, self.amount, quote::MAX_AMOUNT).unwrap()
         }
     }
 
@@ -203,6 +215,31 @@ impl Quote {
         let mut args = witness_args(self.mode, 0, a, b, 0, min_a, min_b, TRADER).to_vec();
         args.extend([Arg::U64(self.bps), Arg::U64(self.epoch)]);
         pool.witness(&args)
+    }
+
+    fn transaction_quote(
+        &self,
+        pool: &Program,
+        state: quote::PoolState,
+        tighten: bool,
+        share: Option<u64>,
+    ) -> (quote::SwapQuote, packed::Bytes) {
+        let mut settled = self.settle(state);
+        let mut entry_witness = self.witness(pool, &settled, tighten);
+        if let Some(share) = share {
+            let protocol = treasury::protocol_cut(settled.amount_in, self.bps, share);
+            if self.forward() {
+                settled.next.reserve_a -= protocol;
+            } else {
+                settled.next.reserve_b -= protocol;
+            }
+            let raw = entry_witness.raw_data();
+            let args = packed::WitnessArgs::from_slice(&raw).unwrap();
+            let mut cut_witness = b"CSCUTv1\0".to_vec();
+            cut_witness.extend(u64::try_from(settled.amount_in).unwrap().to_le_bytes());
+            entry_witness = args.as_builder().output_type(Some(Bytes::from(cut_witness)).pack()).build().as_bytes().pack();
+        }
+        (settled, entry_witness)
     }
 }
 
@@ -228,21 +265,7 @@ fn swap_with_split(
     tighten: bool,
     share: Option<u64>,
 ) -> (TransactionView, quote::SwapQuote) {
-    let mut settled = quote.settle(quoted_state(ledger, pool));
-    let mut entry_witness = quote.witness(&programs.pool, &settled, tighten);
-    if let Some(share) = share {
-        let protocol = treasury::protocol_cut(settled.amount_in, quote.bps, share);
-        if quote.forward() {
-            settled.next.reserve_a -= protocol;
-        } else {
-            settled.next.reserve_b -= protocol;
-        }
-        let raw = entry_witness.raw_data();
-        let args = packed::WitnessArgs::from_slice(&raw).unwrap();
-        let mut cut_witness = b"CSCUTv1\0".to_vec();
-        cut_witness.extend(u64::try_from(settled.amount_in).unwrap().to_le_bytes());
-        entry_witness = args.as_builder().output_type(Some(Bytes::from(cut_witness)).pack()).build().as_bytes().pack();
-    }
+    let (settled, entry_witness) = quote.transaction_quote(&programs.pool, quoted_state(ledger, pool), tighten, share);
     let mut outputs = vec![
         cell(
             pool.controller.clone(),
@@ -269,13 +292,19 @@ fn swap_with_split(
     (tx, settled)
 }
 
-fn fee_transcript(ledger: &Ledger, tx: &TransactionView, pool: &Pool, policy: &packed::OutPoint, quote: &Quote) -> [u8; 32] {
+fn fee_transcript(
+    ledger: &Ledger,
+    tx: &TransactionView,
+    pool_id: &packed::Byte32,
+    policy: &packed::OutPoint,
+    quote: &Quote,
+) -> [u8; 32] {
     let entry = packed::WitnessArgs::from_slice(&tx.witnesses().get(0).unwrap().raw_data()).unwrap();
     let pool_predecessor = tx.inputs().get(0).unwrap().previous_output();
     ckb_blake2b256(
         &[
             &[1],
-            pool.identity.calc_script_hash().as_slice(),
+            pool_id.as_slice(),
             pool_predecessor.as_slice(),
             &ckb_blake2b256(&ledger.live[&pool_predecessor].1),
             &ckb_blake2b256(&tx.outputs_data().get(0).unwrap().raw_data()),
@@ -293,18 +322,19 @@ fn attach_fee(
     ledger: &Ledger,
     program: &Program,
     tx: &TransactionView,
-    pool: &Pool,
+    pool_id: &packed::Byte32,
     point: &packed::OutPoint,
     policy: &Policy,
     quote: &Quote,
 ) -> (TransactionView, Policy) {
+    let pool_output = tx.outputs_data().get(0).unwrap().raw_data();
     let next = Policy {
-        last_pool_revision: pool.revision + 1,
+        last_pool_revision: u64::from_le_bytes(pool_output[256..264].try_into().unwrap()),
         last_bps: quote.bps,
-        transcript: fee_transcript(ledger, tx, pool, point, quote),
+        transcript: fee_transcript(ledger, tx, pool_id, point, quote),
         ..policy.clone()
     };
-    (attach_transition(ledger, tx, point, &next.encode(program, pool)), next)
+    (attach_transition(ledger, tx, point, &next.encode(program, pool_id)), next)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -356,7 +386,7 @@ fn run(child: bool) -> Effects {
         transcript: [0; 32],
     };
     let pool_type = pool.identity.calc_script_hash();
-    let (output, data) = cell(hold.script(&[]), Some(state.script(pool_type.as_slice())), policy.encode(&state, &pool));
+    let (output, data) = cell(hold.script(&[]), Some(state.script(pool_type.as_slice())), policy.encode(&state, &pool_type));
     let occupied = output.occupied_capacity(Capacity::bytes(data.len()).unwrap()).unwrap().as_u64();
     ledger.reject(&initial, &["Inputs[1].Lock"], "dynamic-mode-requires-its-policy-at-genesis");
     let initial = attach_genesis(&ledger, &initial, &(output.as_builder().capacity(occupied).build(), data));
@@ -372,17 +402,17 @@ fn run(child: bool) -> Effects {
             let updated = Policy { epoch: policy.epoch + 1, base, exact_output, ..policy.clone() };
             let funding = ledger.seed_funding(GOVERNOR, 360 + i as u32);
             let wrong_owner = ledger.seed_funding(TRADER, 360 + i as u32);
-            let unauthorized = update_transaction(&ledger, &point, &wrong_owner, updated.encode(&state, &pool));
+            let unauthorized = update_transaction(&ledger, &point, &wrong_owner, updated.encode(&state, &pool_type));
             ledger.reject(&unauthorized, &["Inputs[1].Type"], "fee-governor-must-sign");
             for (bad, label) in [
                 (Policy { exact_output: 10_000, ..updated.clone() }, "fee-update-rejects-entire-input-rate"),
                 (Policy { epoch: updated.epoch + 1, ..updated.clone() }, "fee-update-rejects-skipped-epoch"),
                 (Policy { governor: owner_lock(TRADER).calc_script_hash(), ..updated.clone() }, "fee-update-rejects-governor-change"),
             ] {
-                let tx = update_transaction(&ledger, &point, &funding, bad.encode(&state, &pool));
+                let tx = update_transaction(&ledger, &point, &funding, bad.encode(&state, &pool_type));
                 ledger.reject(&tx, &["Inputs[1].Type"], label);
             }
-            let tx = update_transaction(&ledger, &point, &funding, updated.encode(&state, &pool));
+            let tx = update_transaction(&ledger, &point, &funding, updated.encode(&state, &pool_type));
             let out = checked_commit_with(programs.evidence_namespace, &executables, &mut ledger, &tx, "update-fee-policy");
             assert!(!ledger.live.contains_key(&point));
             point = out[0].clone();
@@ -395,25 +425,25 @@ fn run(child: bool) -> Effects {
         assert_model_state(settled.next, step);
         assert_eq!((settled.amount_in, settled.amount_out), (number(step, "input"), number(step, "received")));
         ledger.reject(&base, &["Inputs[0].Lock"], "dynamic-swap-requires-live-fee-state");
-        let (tx, next) = attach_fee(&ledger, &state, &base, &pool, &point, &policy, &quote);
+        let (tx, next) = attach_fee(&ledger, &state, &base, &pool_type, &point, &policy, &quote);
         if i == 0 || i == 4 {
             let wrong = Quote { bps: if bps == 0 { 50 } else { 0 }, ..quote };
             let bad = swap_candidate(&programs, &ledger, &pool, &wallet, &funding, &wrong, false).0;
-            let forged = attach_fee(&ledger, &state, &bad, &pool, &point, &policy, &wrong).0;
+            let forged = attach_fee(&ledger, &state, &bad, &pool_type, &point, &policy, &wrong).0;
             let error_group = if child { "Inputs[0].Lock" } else { "Inputs[6].Type" };
             ledger.reject(&forged, &[error_group], "economically-valid-trade-at-unauthorized-rate");
             let stale_quote = Quote { epoch: quote.epoch - 1, ..quote };
             let stale = swap_candidate(&programs, &ledger, &pool, &wallet, &funding, &stale_quote, false).0;
-            let stale = attach_fee(&ledger, &state, &stale, &pool, &point, &policy, &stale_quote).0;
+            let stale = attach_fee(&ledger, &state, &stale, &pool_type, &point, &policy, &stale_quote).0;
             ledger.reject(&stale, &[error_group], "new-policy-rejects-signed-stale-epoch");
         }
         if i == 0 || i == 2 {
             let bad = swap_candidate(&programs, &ledger, &pool, &wallet, &funding, &quote, true).0;
-            let bad = attach_fee(&ledger, &state, &bad, &pool, &point, &policy, &quote).0;
+            let bad = attach_fee(&ledger, &state, &bad, &pool_type, &point, &policy, &quote).0;
             ledger.reject(&bad, &["Inputs[0].Lock"], "authorized-fee-respects-trader-limit");
         }
         if i == 1 {
-            let replay = Policy { transcript: policy.transcript, ..next.clone() }.encode(&state, &pool);
+            let replay = Policy { transcript: policy.transcript, ..next.clone() }.encode(&state, &pool_type);
             ledger.reject(&change_state_data(&tx, 6, &replay), &["Inputs[6].Type"], "fee-receipt-binds-current-signed-entry");
         }
         let points = checked_commit_with(programs.evidence_namespace, &executables, &mut ledger, &tx, "signed-fee-swap");
@@ -431,7 +461,7 @@ fn run(child: bool) -> Effects {
         wallet.a = points[3].clone();
         wallet.b = points[4].clone();
         point = points[6].clone();
-        assert_eq!(ledger.live[&point].1.as_ref(), next.encode(&state, &pool));
+        assert_eq!(ledger.live[&point].1.as_ref(), next.encode(&state, &pool_type));
         policy = next;
         rates.push(bps);
     }

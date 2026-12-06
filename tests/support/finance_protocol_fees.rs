@@ -1,6 +1,10 @@
 //! Separate protocol fee accrual and collection under both fee hook routes.
 
 use super::*;
+use crate::finance_native_pool::{native, native_output};
+
+#[path = "finance_native_protocol_fees.rs"]
+mod native_custody;
 
 #[path = "../../examples/finance_client/swap_fees.rs"]
 #[allow(dead_code)]
@@ -26,15 +30,39 @@ struct Treasury {
     transcript: [u8; 32],
 }
 
+struct Custody {
+    pool_id: packed::Byte32,
+    assets: [Option<packed::Script>; 2],
+}
+
+impl Custody {
+    fn payout(&self, asset: &Program, index: usize, owner: u8, amount: u128) -> Cell {
+        match &self.assets[index] {
+            Some(script) => token(asset, script, owner, amount),
+            None => native(owner, amount),
+        }
+    }
+
+    fn empty_vault(&self, index: usize, lock: packed::Script) -> Cell {
+        let data = Bytes::copy_from_slice(&0u128.to_le_bytes());
+        match &self.assets[index] {
+            Some(script) => vault_capacity(cell(lock, Some(script.clone()), data.to_vec())),
+            None => (native_output(lock, data.len(), 0).unwrap(), data),
+        }
+    }
+}
+
 impl Treasury {
-    fn encode(&self, program: &Program, pool: &Pool) -> Vec<u8> {
+    fn encode(&self, program: &Program, custody: &Custody) -> Vec<u8> {
+        let asset_hashes =
+            custody.assets.each_ref().map(|asset| asset.as_ref().map(packed::Script::calc_script_hash).unwrap_or_default());
         program.data(
             "ProtocolState",
             &[
-                ("pool", pool.identity.calc_script_hash().as_slice().to_vec()),
+                ("pool", custody.pool_id.as_slice().to_vec()),
                 ("beneficiary", owner_lock(BENEFICIARY).calc_script_hash().as_slice().to_vec()),
-                ("asset_a", pool.assets[0].calc_script_hash().as_slice().to_vec()),
-                ("asset_b", pool.assets[1].calc_script_hash().as_slice().to_vec()),
+                ("asset_a", asset_hashes[0].as_slice().to_vec()),
+                ("asset_b", asset_hashes[1].as_slice().to_vec()),
                 ("share_bps", SHARE_BPS.to_le_bytes().to_vec()),
                 ("accrued_a", self.balance[0].to_le_bytes().to_vec()),
                 ("accrued_b", self.balance[1].to_le_bytes().to_vec()),
@@ -64,14 +92,14 @@ fn append_genesis(ledger: &Ledger, tx: &TransactionView, cells: &[Cell; 3]) -> T
     ledger.authorize(&tx.as_advanced_builder().set_outputs(outputs).set_outputs_data(data).build())
 }
 
-fn transition_receipt(ledger: &Ledger, tx: &TransactionView, pool: &Pool, point: &packed::OutPoint) -> [u8; 32] {
+fn transition_receipt(ledger: &Ledger, tx: &TransactionView, custody: &Custody, point: &packed::OutPoint) -> [u8; 32] {
     let raw_witness = tx.witnesses().get(0).unwrap().raw_data();
     let witness = packed::WitnessArgs::from_slice(&raw_witness).unwrap();
     let gross = witness.output_type().to_opt().unwrap().raw_data();
     ckb_blake2b256(
         &[
             &[1],
-            pool.identity.calc_script_hash().as_slice(),
+            custody.pool_id.as_slice(),
             tx.inputs().get(0).unwrap().previous_output().as_slice(),
             &ckb_blake2b256(&tx.outputs_data().get(0).unwrap().raw_data()),
             point.as_slice(),
@@ -83,29 +111,47 @@ fn transition_receipt(ledger: &Ledger, tx: &TransactionView, pool: &Pool, point:
     )
 }
 
-fn treasury_outputs(ledger: &Ledger, pool: &Pool, program: &Program, prior: &[packed::OutPoint; 3], next: &Treasury) -> [Cell; 3] {
+fn vault_output(ledger: &Ledger, previous: &packed::OutPoint, amount: u128) -> Cell {
+    let data = Bytes::copy_from_slice(&amount.to_le_bytes());
+    let output = &ledger.live[previous].0;
+    let next = if output.type_().is_none() { native_output(output.lock(), data.len(), amount).unwrap() } else { output.clone() };
+    (next, data)
+}
+
+fn treasury_outputs(
+    ledger: &Ledger,
+    custody: &Custody,
+    program: &Program,
+    prior: &[packed::OutPoint; 3],
+    next: &Treasury,
+) -> [Cell; 3] {
     [
-        (ledger.live[&prior[0]].0.clone(), Bytes::from(next.encode(program, pool))),
-        (ledger.live[&prior[1]].0.clone(), Bytes::from(next.balance[0].to_le_bytes().to_vec())),
-        (ledger.live[&prior[2]].0.clone(), Bytes::from(next.balance[1].to_le_bytes().to_vec())),
+        (ledger.live[&prior[0]].0.clone(), Bytes::from(next.encode(program, custody))),
+        vault_output(ledger, &prior[1], next.balance[0]),
+        vault_output(ledger, &prior[2], next.balance[1]),
     ]
 }
 
 fn add_treasury(
     ledger: &Ledger,
     tx: &TransactionView,
-    pool: &Pool,
+    custody: &Custody,
     program: &Program,
     prior: &[packed::OutPoint; 3],
     next: &Treasury,
 ) -> TransactionView {
-    let treasury = treasury_outputs(ledger, pool, program, prior, next);
+    let treasury = treasury_outputs(ledger, custody, program, prior, next);
     let inputs = tx
         .inputs()
         .into_iter()
         .chain(prior.iter().map(|point| packed::CellInput::new_builder().previous_output(point.clone()).build()))
         .collect();
-    let outputs = tx.outputs().into_iter().chain(treasury.iter().map(|cell| cell.0.clone())).collect();
+    let old_capacity = prior.iter().map(|point| u64::from(ledger.live[point].0.capacity())).sum::<u64>();
+    let new_capacity = treasury.iter().map(|(output, _)| u64::from(output.capacity())).sum::<u64>();
+    let mut outputs = tx.outputs().into_iter().collect::<Vec<_>>();
+    let change = u64::from(outputs[5].capacity()) + old_capacity - new_capacity;
+    outputs[5] = outputs[5].clone().as_builder().capacity(change).build();
+    outputs.extend(treasury.iter().map(|cell| cell.0.clone()));
     let data = tx.outputs_data().into_iter().chain(treasury.iter().map(|cell| cell.1.pack())).collect();
     ledger.authorize(&tx.as_advanced_builder().set_inputs(inputs).set_outputs(outputs).set_outputs_data(data).build())
 }
@@ -113,7 +159,7 @@ fn add_treasury(
 fn collect(
     programs: &Programs,
     ledger: &Ledger,
-    pool: &Pool,
+    custody: &Custody,
     program: &Program,
     prior: &[packed::OutPoint; 3],
     funding: &packed::OutPoint,
@@ -122,10 +168,10 @@ fn collect(
     recipient: u8,
 ) -> TransactionView {
     let inputs = [funding.clone(), prior[0].clone(), prior[1].clone(), prior[2].clone()];
-    let mut outputs = treasury_outputs(ledger, pool, program, prior, next).to_vec();
+    let mut outputs = treasury_outputs(ledger, custody, program, prior, next).to_vec();
     outputs.extend([
-        token(&programs.asset, &pool.assets[0], recipient, payout[0]),
-        token(&programs.asset, &pool.assets[1], recipient, payout[1]),
+        custody.payout(&programs.asset, 0, recipient, payout[0]),
+        custody.payout(&programs.asset, 1, recipient, payout[1]),
         cell(owner_lock(BENEFICIARY), None, vec![]),
     ]);
     ledger.build(&inputs, outputs, 5, vec![])
@@ -150,27 +196,81 @@ struct Effects {
     supply: u128,
 }
 
+struct VaultPrograms {
+    callback: Option<Program>,
+    fee: Program,
+    hold: Program,
+    state: Program,
+    vault: Program,
+}
+
+impl VaultPrograms {
+    fn compile(programs: &mut Programs, child: bool) -> Self {
+        let root = programs._directory.path().join("finance");
+        let fee = root.join("fee-hook");
+        let entry = if child { "child_policy" } else { "receipt_policy" };
+        let callback = child.then(|| Program::compile_entry(&fee, "protocol-fee-callback", true, "fee_callback"));
+        let fee = Program::compile_entry(&fee, "protocol-fee-policy", true, entry);
+        let hold = Program::compile_entry(&root.join("fee-hook"), "protocol-state-hold", false, "hold");
+        let treasury = root.join("protocol-fees");
+        let state = Program::compile(&treasury, "protocol-treasury", true);
+        let vault = Program::compile_entry(&treasury, "protocol-vault", false, "hold_vault");
+        let deployment = Deployment { state: &state, vault: &vault, beneficiary: BENEFICIARY, share_bps: SHARE_BPS };
+        bind_pool(programs, callback.as_ref(), &fee, &hold, Some(&deployment));
+        Self { callback, fee, hold, state, vault }
+    }
+
+    fn cells(&self) -> [&Program; 4] {
+        [&self.fee, &self.hold, &self.state, &self.vault]
+    }
+
+    fn ledger(&self, programs: &Programs, keys: &[u8]) -> Ledger {
+        let mut ledger = Ledger::new(&programs.all(), keys);
+        assert_eq!(ledger.deps.len(), 7);
+        for program in self.callback.iter().chain(self.cells()) {
+            let out_point = ledger.context.deploy_cell(Bytes::copy_from_slice(program.code()));
+            ledger.deps.push(packed::CellDep::new_builder().out_point(out_point).build());
+        }
+        ledger
+    }
+
+    fn fee_output(&self, custody: &Custody, policy: &Policy) -> Cell {
+        let fee_type = self.fee.script(custody.pool_id.as_slice());
+        occupied(cell(self.hold.script(&[]), Some(fee_type), policy.encode(&self.fee, &custody.pool_id)))
+    }
+
+    fn genesis_outputs(&self, custody: &Custody, treasury: &Treasury) -> [Cell; 3] {
+        let state_type = self.state.script(custody.pool_id.as_slice());
+        let vault_lock = self.vault.script(state_type.calc_script_hash().as_slice());
+        [
+            occupied(cell(self.hold.script(&[]), Some(state_type), treasury.encode(&self.state, custody))),
+            custody.empty_vault(0, vault_lock.clone()),
+            custody.empty_vault(1, vault_lock),
+        ]
+    }
+}
+
+fn genesis_policy() -> Policy {
+    Policy {
+        governor: owner_lock(GOVERNOR).calc_script_hash(),
+        epoch: 0,
+        base: 30,
+        exact_output: 30,
+        last_pool_revision: 0,
+        last_bps: 0,
+        transcript: [0; 32],
+    }
+}
+
 fn run(child: bool) -> Effects {
     let mut programs = Programs::compile();
     programs.evidence_namespace = if child { "protocol-fee-child" } else { "protocol-fee-type" };
-    let root = programs._directory.path().join("finance");
-    let fee = root.join("fee-hook");
     let state_entry = if child { "child_policy" } else { "receipt_policy" };
-    let callback = child.then(|| Program::compile_entry(&fee, "protocol-fee-callback", true, "fee_callback"));
-    let fee_state = Program::compile_entry(&fee, "protocol-fee-policy", true, state_entry);
-    let hold = Program::compile_entry(&fee, "protocol-state-hold", false, "hold");
-    let treasury_root = root.join("protocol-fees");
-    let state = Program::compile(&treasury_root, "protocol-treasury", true);
-    let vault = Program::compile_entry(&treasury_root, "protocol-vault", false, "hold_vault");
-    let deployment = Deployment { state: &state, vault: &vault, beneficiary: BENEFICIARY, share_bps: SHARE_BPS };
-    bind_pool(&mut programs, callback.as_ref(), &fee_state, &hold, Some(&deployment));
-    let executables = programs.all().into_iter().chain([&fee_state, &hold, &state, &vault]).collect::<Vec<_>>();
-    let mut ledger = Ledger::new(&programs.all(), &[TRADER, GOVERNOR, BENEFICIARY, 0x71, 0x72]);
-    assert_eq!(ledger.deps.len(), 7);
-    for executable in callback.iter().chain([&fee_state, &hold, &state, &vault]) {
-        let out_point = ledger.context.deploy_cell(Bytes::copy_from_slice(executable.code()));
-        ledger.deps.push(packed::CellDep::new_builder().out_point(out_point).build());
-    }
+    let modules = VaultPrograms::compile(&mut programs, child);
+    let fee_state = &modules.fee;
+    let state = &modules.state;
+    let executables = programs.all().into_iter().chain(modules.cells()).collect::<Vec<_>>();
+    let mut ledger = modules.ledger(&programs, &[TRADER, GOVERNOR, BENEFICIARY, 0x71, 0x72]);
     let (a, wa) = issue(&mut ledger, &programs.asset, 0x71);
     let (b, wb) = issue(&mut ledger, &programs.asset, 0x72);
     let mut wallet = Wallet { key: TRADER, a: wa[0].clone(), b: wb[0].clone(), lp: None };
@@ -183,27 +283,12 @@ fn run(child: bool) -> Effects {
     ]);
     let (pool, genesis) =
         initialise_candidate_with_quote(&programs, &mut ledger, [a, b], &wallet, &reference[0], [30, 1], 100, Some([0, 0]));
-    let mut policy = Policy {
-        governor: owner_lock(GOVERNOR).calc_script_hash(),
-        epoch: 0,
-        base: 30,
-        exact_output: 30,
-        last_pool_revision: 0,
-        last_bps: 0,
-        transcript: [0; 32],
-    };
+    let mut policy = genesis_policy();
     let mut treasury = Treasury { balance: [0; 2], transcript: [0; 32] };
-    let pool_id = pool.identity.calc_script_hash();
-    let state_type = state.script(pool_id.as_slice());
-    let vault_lock = vault.script(state_type.calc_script_hash().as_slice());
-    let fee = occupied(cell(hold.script(&[]), Some(fee_state.script(pool_id.as_slice())), policy.encode(&fee_state, &pool)));
-    let genesis = attach_genesis(&ledger, &genesis, &fee);
+    let custody = Custody { pool_id: pool.identity.calc_script_hash(), assets: pool.assets.clone().map(Some) };
+    let genesis = attach_genesis(&ledger, &genesis, &modules.fee_output(&custody, &policy));
     ledger.reject(&genesis, &["Inputs[1].Lock"], "protocol-deployment-requires-the-authentic-treasury");
-    let cells = [
-        occupied(cell(hold.script(&[]), Some(state_type), treasury.encode(&state, &pool))),
-        vault_capacity(cell(vault_lock.clone(), Some(pool.assets[0].clone()), 0u128.to_le_bytes().to_vec())),
-        vault_capacity(cell(vault_lock, Some(pool.assets[1].clone()), 0u128.to_le_bytes().to_vec())),
-    ];
+    let cells = modules.genesis_outputs(&custody, &treasury);
     let custody_capacity = cells.iter().map(|(output, _)| u64::from(output.capacity())).sum();
     let genesis = append_genesis(&ledger, &genesis, &cells);
     let mut fee_point = packed::OutPoint::new(genesis.hash(), 8);
@@ -212,7 +297,7 @@ fn run(child: bool) -> Effects {
         finish_initialisation(programs.evidence_namespace, &executables, &mut ledger, &mut wallet, pool, &genesis, 100);
     let updated = Policy { epoch: 1, base: 75, exact_output: 125, ..policy.clone() };
     let funding = ledger.seed_funding(GOVERNOR, 301);
-    let update = update_transaction(&ledger, &fee_point, &funding, updated.encode(&fee_state, &pool));
+    let update = update_transaction(&ledger, &fee_point, &funding, updated.encode(fee_state, &custody.pool_id));
     fee_point =
         checked_commit_with(programs.evidence_namespace, &executables, &mut ledger, &update, "update-rate-without-protocol-authority")
             [0]
@@ -239,12 +324,12 @@ fn run(child: bool) -> Effects {
         assert_eq!((fill.amount_in, fill.amount_out), (number(expected, "input"), number(expected, "received")));
         let cut = protocol_cut(fill.amount_in, bps, SHARE_BPS);
         assert_eq!(cut, number(expected, "protocol"));
-        let (swap, next_fee) = attach_fee(&ledger, &fee_state, &swap, &pool, &fee_point, &policy, &quote);
+        let (swap, next_fee) = attach_fee(&ledger, fee_state, &swap, &custody.pool_id, &fee_point, &policy, &quote);
         ledger.reject(&swap, &["Inputs[0].Lock"], "protocol-trade-requires-the-treasury");
         let mut next = treasury.clone();
         next.balance[usize::from(!quote.forward())] += cut;
-        next.transcript = transition_receipt(&ledger, &swap, &pool, &points[0]);
-        let transaction = add_treasury(&ledger, &swap, &pool, &state, &points, &next);
+        next.transcript = transition_receipt(&ledger, &swap, &custody, &points[0]);
+        let transaction = add_treasury(&ledger, &swap, &custody, state, &points, &next);
         if i == 0 {
             let mut inputs = transaction.inputs().into_iter().collect::<Vec<_>>();
             inputs[8] = inputs[8].clone().as_builder().previous_output(duplicate[1].clone()).build();
@@ -252,7 +337,7 @@ fn run(child: bool) -> Effects {
             ledger.reject(&forged, &["Inputs[7].Type"], "vault-must-be-the-authentic-treasury-sibling");
             let mut excessive = next.clone();
             excessive.balance[0] = fill.amount_in * u128::from(bps) / 10_000;
-            let wrong = add_treasury(&ledger, &swap, &pool, &state, &points, &excessive);
+            let wrong = add_treasury(&ledger, &swap, &custody, state, &points, &excessive);
             ledger.reject(
                 &wrong,
                 &["Inputs[4].Type", "Inputs[7].Type", "Inputs[8].Type"],
@@ -265,8 +350,8 @@ fn run(child: bool) -> Effects {
             witnesses[0] = witness.as_builder().output_type(Some(Bytes::from(data)).pack()).build().as_bytes().pack();
             let wrong_base = swap.as_advanced_builder().set_witnesses(witnesses).build();
             let mut wrong_state = next.clone();
-            wrong_state.transcript = transition_receipt(&ledger, &wrong_base, &pool, &points[0]);
-            let wrong = add_treasury(&ledger, &wrong_base, &pool, &state, &points, &wrong_state);
+            wrong_state.transcript = transition_receipt(&ledger, &wrong_base, &custody, &points[0]);
+            let wrong = add_treasury(&ledger, &wrong_base, &custody, state, &points, &wrong_state);
             ledger.reject(&wrong, &["Inputs[0].Lock"], "declared-gross-must-match-the-swap-even-with-a-valid-receipt");
         }
         let out = checked_commit_with(programs.evidence_namespace, &executables, &mut ledger, &transaction, "accrue-protocol-fee");
@@ -277,7 +362,7 @@ fn run(child: bool) -> Effects {
         report("protocol accrual", &ledger);
         assert!(!ledger.live.contains_key(&points[0]));
         points = [out[7].clone(), out[8].clone(), out[9].clone()];
-        assert_eq!(ledger.live[&points[0]].1.as_ref(), next.encode(&state, &pool));
+        assert_eq!(ledger.live[&points[0]].1.as_ref(), next.encode(state, &custody));
         fee_point = out[6].clone();
         policy = next_fee;
         pool.points = out[..3].to_vec();
@@ -299,9 +384,9 @@ fn run(child: bool) -> Effects {
         let funding = ledger.seed_funding(BENEFICIARY, 500 + i as u32);
         if i == 0 {
             let wrong = ledger.seed_funding(GOVERNOR, 500);
-            let wrong_signer = collect(&programs, &ledger, &pool, &state, &points, &wrong, &next, payout, BENEFICIARY);
+            let wrong_signer = collect(&programs, &ledger, &custody, state, &points, &wrong, &next, payout, BENEFICIARY);
             ledger.reject(&wrong_signer, &["Inputs[1].Type"], "rate-governor-cannot-collect-beneficiary-fees");
-            let wrong_recipient = collect(&programs, &ledger, &pool, &state, &points, &funding, &next, payout, TRADER);
+            let wrong_recipient = collect(&programs, &ledger, &custody, state, &points, &funding, &next, payout, TRADER);
             ledger.reject(&wrong_recipient, &["Inputs[1].Type"], "protocol-collection-cannot-redirect-payout");
             let naked = ledger.build(
                 &[points[1].clone(), points[2].clone(), funding.clone()],
@@ -315,7 +400,7 @@ fn run(child: bool) -> Effects {
             );
             ledger.reject(&naked, &["Inputs[0].Lock"], "vault-collection-requires-authentic-protocol-state");
         }
-        let tx = collect(&programs, &ledger, &pool, &state, &points, &funding, &next, payout, BENEFICIARY);
+        let tx = collect(&programs, &ledger, &custody, state, &points, &funding, &next, payout, BENEFICIARY);
         if i == 0 {
             let mut outputs = tx.outputs().into_iter().collect::<Vec<_>>();
             let vault = u64::from(outputs[1].capacity()) - 1;
@@ -333,7 +418,7 @@ fn run(child: bool) -> Effects {
         treasury = next;
     }
     let funding = ledger.seed_funding(BENEFICIARY, 502);
-    let replay = collect(&programs, &ledger, &pool, &state, &points, &funding, &treasury, [3, 2], BENEFICIARY);
+    let replay = collect(&programs, &ledger, &custody, state, &points, &funding, &treasury, [3, 2], BENEFICIARY);
     ledger.reject(&replay, &["Inputs[1].Type", "Inputs[2].Type", "Inputs[3].Type"], "cannot-collect-a-second-time-after-depletion");
     assert!(original_pool.iter().all(|point| ledger.live.contains_key(point)));
     assert!(ledger.live.contains_key(&fee_point));
