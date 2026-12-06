@@ -65,6 +65,7 @@ fn param_metadata(
         || (named_type.is_some_and(|name| {
             !ir::is_ckb_temporal_scalar_name(name)
                 && !ir::is_ckb_fixed_hash_domain_name(name)
+                && name != "usize"
                 && zk_contract::fixed_width(name).is_none()
                 && name != script_handle_contract::EXACT_SCRIPT_HANDLE_TYPE
                 && name != script_handle_contract::DEPLOYMENT_LINE_HANDLE_TYPE

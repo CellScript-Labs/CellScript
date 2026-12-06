@@ -27,6 +27,7 @@ fn cellc_gen_builder_lock_only_typescript_executes_native_codec_parity() {
             A::U128(u128::MAX),
             A::Hash([0xa5; 32]),
             A::Bytes(vec![0xa5; 3]),
+            A::U64(u64::MAX - 1),
             A::Unit,
         ])
         .unwrap();

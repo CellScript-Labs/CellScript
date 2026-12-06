@@ -639,8 +639,9 @@ keeps the span-based check within its existing 106,496-byte budget.
 
 #### Matched Position hash implementations
 
-The comparison changes only the deployment digest expression within the
-Position package. Both expressions hash the same 64 receipt bytes in the
+The comparison uses compiler revision `ffc7df2df` and changes only the
+deployment digest expression within the Position package. Both expressions
+hash the same 64 receipt bytes in the
 same order. The pair version reads each 32-byte field and uses the
 compiler's checked fixed-preimage path. The span version reads the
 contiguous field range. Each deployment pins its actual code hashes and
@@ -1199,6 +1200,7 @@ and after the parser change.
 | --- | --- | --- |
 | Signed decimal literals | Both `private const MIN_TICK: i32 = -4096;` and `let minimum: i32 = -4096;` failed with a type mismatch because the unary expression inferred `u64`. | Fixed contextual `i32` literals and named constant lowering. Lowering uses the existing signed arithmetic representation. The `i32::MIN` case subtracts one from `-2147483647` in typed IR. |
 | Numeric conversions | The original compiler rejected a checked `u128 as u64` even when the input was known to fit. The `usize` round trip exposed a missing scalar-to-`u128` widening path and a lost type on `u64 as usize` at a private call. The simulator could not evaluate the signed tick offset. | Implemented guarded unsigned narrowing and explicit conversions between `i32` and all six unsigned types. Same-width `u64` and `usize` conversions retain the target type. The simulator evaluates signed scalar offsets before applying the destination range check. |
+| RV64 index argument ABI | A source entry with `witness index: usize` produced an ELF. Its generated builder required length-prefixed hexadecimal bytes, although the language treats the index as a machine-word integer. | Ordinary entries and private calls transport `usize` as one 64-bit word and retain its source type in metadata. Native and generated entry codecs encode eight little-endian bytes. Tests cover the full unsigned range, following fields and optimized and unoptimized VM execution. Cache generation v325 recompiles affected artifacts. |
 | Aggregate return ABI | Direct payload enum returns of 17, 33 and 66 bytes exceed the 16-byte limit. Wrapping the wide enum in a record still produced `E2102` in the linked quote probe. Ordinary records with an explicit acceptance flag pass production compilation. | Bind payload-bearing sum results using the fixed-result producer and consumer contracts. Cover cross-package layout identity, return-slot byte checking and independent rejection. |
 | Grammar | The numeric factor table using integer `match` patterns was rejected. Exponentiation by squaring is shorter and covers the same admitted tick domain. Boundary checks use `require` in the action and ordinary result values in the library. | The current quote library has no dependency on new grammar. Revisit literal patterns only if a later numeric dispatch site provides a concrete use case. |
 | Formatter file selection | A `cellc fmt` invocation naming a single standalone finance fixture rewrote 25 additional tracked fixtures in its parent directory. A two-file reproduction confirmed that `fmt a.cell` also rewrote `b.cell`. | Fixed explicit `.cell` selection for both check and write modes. Directories and `Cell.toml` still select the package's own sources. Regression coverage includes standalone and package-backed files, an invalid unselected sibling, and both package selectors. |

@@ -18,6 +18,7 @@ public lock authorize(
     witness wide: u128,
     witness digest: Hash,
     witness tail: [u8; 3],
+    witness offset: usize,
     witness unit: (),
 ) {
 

@@ -437,6 +437,41 @@ fn fixed_pair_and_packed_hashes_compose_in_one_verified_entry() {
     }
 }
 
+#[test]
+fn rv64_usize_witness_and_helper_parameters_use_one_unsigned_word() {
+    let source = r#"module runtime_views::index_witness;
+        private fn checked_index(index: usize, mask: u64) -> u64 {
+            return (index as u64) ^ mask;
+        }
+        public action inspect(witness index: usize, witness mask: u64, witness expected: u64) {
+            require checked_index(index, mask) == expected;
+        }"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let compiled = compile_with_executable_surface_policy(
+            source,
+            CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        compiled.validate().unwrap();
+        let action = &compiled.metadata.actions[0];
+        assert_eq!(action.params[0].ty, "usize");
+        assert!(!action.params[0].schema_pointer_abi);
+        assert!(!action.params[0].schema_length_abi);
+        let mask = 0x2345_6801_0203_8110;
+        for (index, expected) in [(0, mask), (3, 3 ^ mask), (u64::MAX, u64::MAX ^ mask), (3, 4 ^ mask)] {
+            let args = [EntryWitnessArg::U64(index), EntryWitnessArg::U64(mask), EntryWitnessArg::U64(expected)];
+            let payload = action.entry_witness_args(&args).unwrap();
+            assert_eq!(&payload[8..], [index, mask, expected].map(u64::to_le_bytes).concat());
+            let witness = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes();
+            let execution = execute_cellscript_script(&compiled.artifact_bytes, &bounded_witness_fixture(witness));
+            let exit =
+                if index ^ mask == expected { 0 } else { cellscript::runtime_errors::CellScriptRuntimeError::AssertionFailed as i64 };
+            assert_eq!(execution.exit_code, exit, "{diagnostics}, index {index}, expected {expected}");
+        }
+    }
+}
+
 fn witness(result: &cellscript::CompileResult, expected_data_hash: [u8; 32]) -> Bytes {
     let payload = result.metadata.actions[0]
         .entry_witness_args(&[EntryWitnessArg::Hash(expected_data_hash)])

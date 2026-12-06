@@ -248,7 +248,7 @@ fn entry_witness_append_scalar_arg(witness: &mut Vec<u8>, param: &ParamMetadata,
         ("u16", EntryWitnessArg::U16(value)) if width == 2 => witness.extend_from_slice(&value.to_le_bytes()),
         ("u32", EntryWitnessArg::U32(value)) if width == 4 => witness.extend_from_slice(&value.to_le_bytes()),
         ("i32", EntryWitnessArg::I32(value)) if width == 4 => witness.extend_from_slice(&value.to_le_bytes()),
-        ("u64", EntryWitnessArg::U64(value)) if width == 8 => witness.extend_from_slice(&value.to_le_bytes()),
+        ("u64" | "usize", EntryWitnessArg::U64(value)) if width == 8 => witness.extend_from_slice(&value.to_le_bytes()),
         (_, EntryWitnessArg::U64(value)) if width == 8 && ir::is_ckb_temporal_scalar_name(&param.ty) => {
             witness.extend_from_slice(&value.to_le_bytes());
         }
@@ -297,7 +297,7 @@ pub(super) fn entry_witness_scalar_param_width(ty: &str) -> Option<usize> {
         "u16" => Some(2),
         "u32" => Some(4),
         "i32" => Some(4),
-        "u64" => Some(8),
+        "u64" | "usize" => Some(8),
         other => entry_witness_static_type_len(other).filter(|width| (1..=8).contains(width)),
     }
 }

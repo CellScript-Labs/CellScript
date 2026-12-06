@@ -1655,7 +1655,7 @@ version = "0.1.0"
         r#"
 module demo::main;
 
-action main(witness amount: u64) -> u64 {
+action main(witness amount: u64, witness offset: usize) -> u64 {
 
         return amount;
 }
@@ -1671,6 +1671,8 @@ action main(witness amount: u64) -> u64 {
         .arg("main")
         .arg("--arg")
         .arg("77")
+        .arg("--arg")
+        .arg(u64::MAX.to_string())
         .arg("--output")
         .arg(&output_path)
         .arg("--json")
@@ -1687,13 +1689,15 @@ action main(witness amount: u64) -> u64 {
     assert_eq!(stdout["raw_v1_compatible"], false);
     assert_eq!(stdout["entry_kind"], "action");
     assert_eq!(stdout["entry"], "main");
-    assert_eq!(stdout["witness_hex"], "43534152477631004d00000000000000");
-    assert_eq!(stdout["witness_size_bytes"], 16);
+    assert_eq!(stdout["witness_hex"], "43534152477631004d00000000000000ffffffffffffffff");
+    assert_eq!(stdout["witness_size_bytes"], 24);
     assert_eq!(stdout["payload_params"][0], "amount");
-    assert_eq!(stdout["payload_args"], 1);
+    assert_eq!(stdout["payload_params"][1], "offset");
+    assert_eq!(stdout["payload_args"], 2);
 
     let mut expected = b"CSARGv1\0".to_vec();
     expected.extend_from_slice(&77u64.to_le_bytes());
+    expected.extend_from_slice(&u64::MAX.to_le_bytes());
     assert_eq!(std::fs::read(output_path).unwrap(), expected);
 }
 

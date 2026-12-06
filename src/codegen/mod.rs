@@ -4441,6 +4441,7 @@ fn entry_witness_dynamic_schema_param(ty: &IrType) -> bool {
 
 fn entry_witness_register_param_width(ty: &IrType) -> Option<usize> {
     fixed_register_width(ty, type_static_length(ty)).or_else(|| match ty {
+        IrType::Named(name) if name == "usize" => Some(8),
         // The source spelling `()` is lowered as an empty tuple. It has the
         // same zero-byte entry encoding as the internal Unit type.
         IrType::Tuple(items) if items.is_empty() => Some(0),
@@ -4462,7 +4463,7 @@ fn named_type_name(ty: &IrType) -> Option<&str> {
 /// pointer/length transport. Scalar/fixed-value exceptions are handled by the
 /// caller before selecting this branch.
 fn uses_schema_span_abi(ty: &IrType) -> bool {
-    ty.has_structured_span_abi() || named_type_name(ty).is_some()
+    ty.has_structured_span_abi() || named_type_name(ty).is_some_and(|name| name != "usize")
 }
 
 fn consumed_operand_var(instruction: &IrInstruction) -> Option<&IrVar> {

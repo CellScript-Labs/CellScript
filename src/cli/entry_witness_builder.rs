@@ -16,7 +16,7 @@ fn parameter(param: &ParamMetadata) -> Value {
         let encoding = match param.ty.as_str() {
             "()" => "unit",
             "bool" => "bool",
-            "u8" | "u16" | "u32" | "u64" => "unsigned",
+            "u8" | "u16" | "u32" | "u64" | "usize" => "unsigned",
             "i32" => "signed",
             ty if crate::ir::is_ckb_temporal_scalar_name(ty) => "unsigned",
             ty if crate::entry_witness_type_is_small_aggregate(ty) => "bytes",
