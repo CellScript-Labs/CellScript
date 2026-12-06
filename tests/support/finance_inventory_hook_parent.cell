@@ -1,0 +1,31 @@
+module finance_inventory_hook_parent;
+// INVENTORY_IMPORTS
+private struct Origin has fixed, serializable {
+    since: u64,
+    tx_hash: Hash,
+    index: u32,
+    output_index: u64,
+}
+
+public action verify(witness mode: u64, witness specified: u64, witness limit: u64, witness charge: u64,
+witness rebate: u64, witness expected: Hash) -> u64 {
+    let before = source::input(0);
+    let after = source::output(0);
+    let own = ckb::current_script_hash();
+    require ckb::cell_count(source::group_output(0)) == 1;
+    ckb::require_cell_type_hash(after, own);
+    if ckb::cell_count(source::group_input(0)) == 0 {
+        let origin = ckb::hash_data_packed(new Origin {
+            since: ckb::input_since_at(before),
+            tx_hash: ckb::input_out_point_tx_hash(before),
+            index: ckb::input_out_point_index(before),
+            output_index: 0,
+        });
+        ckb::require_cell_type_args32(after, origin.0);
+        return 0;
+    }
+    require ckb::cell_count(source::group_input(0)) == 1;
+    ckb::require_cell_type_hash(before, own);
+    require false; // INVENTORY_CONSUMER
+    return 0;
+}

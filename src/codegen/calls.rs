@@ -555,16 +555,13 @@ impl CodeGenerator {
                     return Err(invalid_runtime_call(func));
                 };
                 let width = match value {
-                    IrOperand::Var(var) => match &var.ty {
-                        IrType::Array(element, width) if **element == IrType::U8 => *width,
-                        _ => return Err(invalid_runtime_call(func)),
-                    },
-                    IrOperand::Const(IrConst::Array(values)) if values.iter().all(|value| matches!(value, IrConst::U8(_))) => {
-                        values.len()
-                    }
-                    _ => return Err(invalid_runtime_call(func)),
-                };
+                    IrOperand::Var(var) => self.fixed_byte_like_width(&var.ty),
+                    IrOperand::Const(_) => operand_fixed_byte_width(value).or_else(|| fixed_scalar_operand_width(value)),
+                }
+                .filter(|width| (1..=cellscript_artifact_checker::runtime_contract::MAX_CHILD_RESULT_BYTES as usize).contains(width))
+                .ok_or_else(|| invalid_runtime_call(func))?;
                 let source = self.expected_fixed_byte_source(value, width).ok_or_else(|| invalid_runtime_call(func))?;
+                self.emit_prepare_fixed_byte_source(&source, width, "packed pipe write");
                 if !self.emit_fixed_byte_source_pointer_or_const_to("a1", &source) {
                     return Err(invalid_runtime_call(func));
                 }

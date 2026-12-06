@@ -1,0 +1,13 @@
+[package]
+cellscript_version = ">=0.33.0-alpha.2"
+edition = "2027"
+name = "finance_inventory_hook"
+version = "0.1.0"
+entry = "src/main.cell"
+
+[dependencies]
+finance_inventory_curve = { path = "../inventory-curve" }
+
+[build]
+target = "riscv64-elf"
+target_profile = "ckb"

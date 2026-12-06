@@ -73,7 +73,7 @@ impl TypeChecker<'_> {
                 if let Some(name) = direct_call_name(call) {
                     match name {
                         "pipe_read" => self.require_open_spawn_ipc_fd(call.args.first(), state, "pipe_read", call.span)?,
-                        "pipe_write" | "pipe_write_bytes" => {
+                        "pipe_write" | "pipe_write_bytes" | "pipe_write_packed" => {
                             self.require_open_spawn_ipc_fd(call.args.first(), state, name, call.span)?
                         }
                         "close" => {

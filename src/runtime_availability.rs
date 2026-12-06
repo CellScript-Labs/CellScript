@@ -1582,7 +1582,7 @@ fn metadata_scalar_const_fits_width(value: &ir::IrConst, expected_width: usize) 
     }
 }
 
-fn metadata_operand_fixed_value_width(operand: &ir::IrOperand) -> Option<usize> {
+pub(super) fn metadata_operand_fixed_value_width(operand: &ir::IrOperand) -> Option<usize> {
     match operand {
         ir::IrOperand::Const(ir::IrConst::Bool(_) | ir::IrConst::U8(_)) => Some(1),
         ir::IrOperand::Const(ir::IrConst::U16(_)) => Some(2),

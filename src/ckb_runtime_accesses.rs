@@ -1,6 +1,6 @@
 use super::capability_metadata::RuntimeViewProvenance;
 use super::metadata_layout::operand_fixed_byte_width;
-use super::runtime_availability::metadata_ir_type_fixed_width;
+use super::runtime_availability::{metadata_ir_type_fixed_width, metadata_operand_fixed_value_width};
 use super::runtime_metadata::{runtime_source_for_constructor, runtime_view_provenance_by_var};
 use super::{
     aggregate_lowering, cell_data_view, cell_selection, ir, ir_const_u64, runtime_access_metadata, runtime_range_at,
@@ -11,7 +11,11 @@ use super::{
 };
 use std::collections::HashMap;
 
-fn runtime_range_for_call(func: &str, args: &[ir::IrOperand]) -> CkbRuntimeRangeProvenanceMetadata {
+fn runtime_range_for_call(
+    func: &str,
+    args: &[ir::IrOperand],
+    type_layouts: &MetadataTypeLayouts,
+) -> CkbRuntimeRangeProvenanceMetadata {
     let fixed_width = match func {
         "__ckb_header_dep_epoch_number"
         | "__ckb_header_dep_epoch_start_block_number"
@@ -45,7 +49,13 @@ fn runtime_range_for_call(func: &str, args: &[ir::IrOperand]) -> CkbRuntimeRange
         // These helpers load and size-check the complete packed Header before
         // reading the typed field at its canonical RawHeader offset.
         "__ckb_header_dep_block_number" | "__ckb_header_dep_timestamp_millis" => Some(208),
-        "__ckb_pipe_write_bytes" => args.get(1).and_then(operand_fixed_byte_width).and_then(|width| u64::try_from(width).ok()),
+        "__ckb_pipe_write_bytes" => args
+            .get(1)
+            .and_then(|value| match value {
+                ir::IrOperand::Var(var) => metadata_ir_type_fixed_width(&var.ty, type_layouts),
+                ir::IrOperand::Const(_) => metadata_operand_fixed_value_width(value),
+            })
+            .and_then(|width| u64::try_from(width).ok()),
         _ => None,
     };
     if let Some(width) = fixed_width {
@@ -91,6 +101,7 @@ fn runtime_access_for_call(
     target: &ir::IrCallTarget,
     args: &[ir::IrOperand],
     view_provenance: &HashMap<usize, RuntimeViewProvenance>,
+    type_layouts: &MetadataTypeLayouts,
 ) -> Option<CkbRuntimeAccessMetadata> {
     let func = target.runtime_helper()?.symbol();
     if func == "__ckb_script_hash" {
@@ -300,7 +311,7 @@ fn runtime_access_for_call(
         source_origin,
         source_binding,
         index,
-        runtime_range_for_call(func, args),
+        runtime_range_for_call(func, args, type_layouts),
     ))
 }
 
@@ -583,7 +594,7 @@ pub(super) fn body_ckb_runtime_accesses(
                         ),
                     ]);
                 }
-                if let Some(access) = runtime_access_for_call(func, args, &view_provenance) {
+                if let Some(access) = runtime_access_for_call(func, args, &view_provenance, type_layouts) {
                     accesses.push(access);
                 }
             }

@@ -86,7 +86,10 @@ extent. The parent checks end of stream, closes its descriptor and waits for
 a zero exit status before publishing the array. A child can use
 `pipe_write_bytes(fd, bytes)` on its inherited descriptor. The writer
 returns zero after a complete write and a nonzero status on failure.
-The caller defines the payload layout and validates its business values.
+`pipe_write_packed(fd, value)` writes an owned fixed serializable value of
+1–128 bytes through the same adapter, using its canonical packed layout.
+Both forms retain the open descriptor requirement. The caller defines the
+payload layout and validates its business values.
 
 [CKB VM Syscalls 3](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0050-vm-syscalls-3/0050-vm-syscalls-3.md)
 
@@ -178,8 +181,9 @@ read, stream closure, wait and abort paths.
 For `bytes-output-v1:N`, the checker also binds the width in the typed call
 and deployment declaration to the machine argument. It checks the read
 loop and verifies publication of the caller-owned result to the typed local.
-The byte writer has an independent check of its runtime body, argument width
-and readable buffer extent.
+The writer has an independent check of its runtime body, argument width
+and readable buffer extent. The checker derives the packed width from the
+typed value and its layout.
 [CKB-VM and artifact verification tests](../tests/trusted_external.rs)
 
 `trusted-external` means only:

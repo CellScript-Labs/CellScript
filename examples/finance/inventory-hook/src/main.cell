@@ -1,0 +1,126 @@
+module finance_inventory_hook;
+
+use finance_inventory_curve::{
+    Curve,
+    InventoryFees,
+    InventoryOrder,
+    InventoryQuote,
+    InventorySnapshot,
+    quote_inventory,
+    rejected_quote
+};
+
+private const ENTRY_BYTES: u64 = 80;
+
+private const ENTRY_MAGIC: u64 = 0x0031764752415343;
+
+private const BOOK_BYTES: u64 = 72;
+
+public resource InventoryBook has store {
+    inventory: u64,
+    first_price: u64,
+    increment: u64,
+    units_sold: u64,
+    reserve_a: u64,
+    inventory_b: u64,
+    rate_bps: u64,
+    protocol_share_bps: u64,
+    revision: u64,
+}
+
+private struct InventoryOperation has fixed, serializable {
+    version: u8,
+    pool: Hash,
+    spent_tx: Hash,
+    spent_index: u32,
+    before_data: Hash,
+    after_data: Hash,
+    entry_hash: Hash,
+}
+
+public resource InventoryQuoteReceipt has store {
+    operation: Hash,
+    quote: [u8; 81],
+}
+
+public fn inventory_operation_hash() -> Hash {
+    let before = source::input(0);
+    let after = source::output(0);
+    let entry = witness::bounded_entry(before, ENTRY_BYTES);
+    return ckb::hash_data_packed(new InventoryOperation {
+        version: 1,
+        pool: ckb::cell_type_hash(before),
+        spent_tx: ckb::input_out_point_tx_hash(before),
+        spent_index: ckb::input_out_point_index(before),
+        before_data: ckb::cell_data_hash_field(before),
+        after_data: ckb::cell_data_hash_field(after),
+        entry_hash: witness::blake2b(entry),
+    });
+}
+
+private fn check_quote_transition() -> InventoryQuote {
+    let before_cell = source::input(0);
+    let after_cell = source::output(0);
+    if !ckb::cell_has_type(before_cell) {
+        return rejected_quote();
+    }
+    ckb::require_cell_type_hash(after_cell, ckb::cell_type_hash(before_cell));
+    ckb::require_cell_lock_hash(after_cell, ckb::cell_lock_hash(before_cell));
+    if (ckb::cell_capacity(before_cell) != ckb::cell_capacity(after_cell)) || (ckb::cell_data_size(before_cell) != BOOK_BYTES) || (ckb::cell_data_size(after_cell) != BOOK_BYTES) {
+        return rejected_quote();
+    }
+    let before = ckb::input::<InventoryBook>(0).data;
+    let after = ckb::output::<InventoryBook>(0).data;
+    let order = witness::bounded_entry(before_cell, ENTRY_BYTES);
+    if (order.size != ENTRY_BYTES) || (witness::u64_le(order, 0) != ENTRY_MAGIC) {
+        return rejected_quote();
+    }
+    let quote = quote_inventory(new Curve {
+        inventory: before.inventory,
+        first_price: before.first_price,
+        increment: before.increment
+    }, new InventorySnapshot {
+        units_sold: before.units_sold,
+        reserve_a: before.reserve_a,
+        inventory_b: before.inventory_b
+    }, new InventoryOrder {
+        mode: witness::u64_le(order, 8),
+        specified: witness::u64_le(order, 16),
+        limit: witness::u64_le(order, 24)
+    }, new InventoryFees {
+        rate_bps: before.rate_bps,
+        protocol_share_bps: before.protocol_share_bps,
+        charge: witness::u64_le(order, 32),
+        rebate: witness::u64_le(order, 40),
+    });
+    if !quote.accepted || (after.revision <= before.revision) || (after.revision - before.revision != 1) || (after.inventory != before.inventory) || (after.first_price != before.first_price) || (after.increment != before.increment) || (after.rate_bps != before.rate_bps) || (after.protocol_share_bps != before.protocol_share_bps) || (after.units_sold != quote.units_sold) || (after.reserve_a != quote.reserve_a) || (after.inventory_b != quote.inventory_b) {
+        return rejected_quote();
+    }
+    return quote;
+}
+
+public action child() -> u64 {
+    let quote = check_quote_transition();
+    require quote.accepted;
+    let fd = inherited_fd(0);
+    require pipe_write_packed(fd, quote) == 0;
+    require close(fd) == 0;
+    return 0;
+}
+
+public action receipt () -> u64 {
+    let consumed = ckb::cell_count(source::group_input(0));
+    let produced = ckb::cell_count(source::group_output(0));
+    if (consumed == 1) && (produced == 0) {
+        return 0;
+    }
+    require (consumed == 0) && (produced == 1);
+    let output = source::group_output(0);
+    let quote = check_quote_transition();
+    require quote.accepted;
+    ckb::require_cell_type_args32(output, ckb::cell_type_hash(source::input(0)).0);
+    let published = ckb::group_output::<InventoryQuoteReceipt>(0).data;
+    require published.operation == inventory_operation_hash();
+    require ckb::hash_data_packed(published.quote) == ckb::hash_data_packed(quote);
+    return 0;
+}

@@ -1449,7 +1449,7 @@ impl IrGenerator<'_> {
                     blocks,
                     vars,
                 ),
-                "pipe_write_bytes" if call.args.len() == 2 => self.lower_simple_runtime_call(
+                "pipe_write_bytes" | "pipe_write_packed" if call.args.len() == 2 => self.lower_simple_runtime_call(
                     "__ckb_pipe_write_bytes",
                     "pipe_write_result",
                     IrType::U64,

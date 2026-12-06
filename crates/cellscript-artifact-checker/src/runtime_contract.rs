@@ -200,7 +200,7 @@ helpers! {
         CkbSpawnWaitCellDepHex4 => ("__ckb_spawn_wait_cell_dep_hex4", "checked returning SPAWN and WAIT with four hexadecimal arguments", StatusA0, RuntimeAvailability::Implemented),
         CkbSpawnReadCellDepU64 => ("__ckb_spawn_read_cell_dep_u64", "read exactly one u64 from a CellDep child before checking its exit", ScalarOrAbort, RuntimeAvailability::Implemented),
         CkbSpawnReadCellDepBytes => ("__ckb_spawn_read_cell_dep_bytes", "read an exact bounded byte result from a CellDep child before checking its exit", BufferStatusA0, RuntimeAvailability::Implemented),
-        CkbPipeWriteBytes => ("__ckb_pipe_write_bytes", "write a bounded fixed byte array to an IPC pipe", ReturnedStatusA0, RuntimeAvailability::Implemented),
+        CkbPipeWriteBytes => ("__ckb_pipe_write_bytes", "write bounded fixed packed bytes to an IPC pipe", ReturnedStatusA0, RuntimeAvailability::Implemented),
         CkbCurrentRole => ("__ckb_current_role", "current script role inferred from group input lock/type hashes", ScalarStatusA1, RuntimeAvailability::Implemented),
         CkbCurrentScriptHash => ("__ckb_current_script_hash", "current script hash loaded via LOAD_SCRIPT_HASH", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbTransactionHash => ("__ckb_transaction_hash", "canonical raw transaction hash loaded via LOAD_TX_HASH", BufferStatusA0, RuntimeAvailability::Implemented),

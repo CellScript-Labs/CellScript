@@ -389,6 +389,7 @@ fn validate_transport(
         result: Option<ByteResult>,
     }
     let mut expected = BTreeMap::<(&str, u32), Vec<Expected<'_>>>::new();
+    let mut packed_abilities = None;
     for entry in &record.typed_semantics.entries {
         for block in &entry.blocks {
             for operation in &block.operations {
@@ -401,7 +402,22 @@ fn validate_transport(
                     let [fd, value] = operation.operands.as_slice() else {
                         return Err(invalid("invalid byte write operands"));
                     };
-                    let width = fixed_bytes_width(&value.ty).ok_or_else(|| invalid("byte write needs a bounded fixed byte array"))?;
+                    let width = if let Some(width) = fixed_bytes_width(&value.ty) {
+                        width
+                    } else {
+                        use crate::value_abilities::{FIXED, NON_LINEAR, SERIALIZABLE};
+                        let facts = match &packed_abilities {
+                            Some(facts) => facts,
+                            None => packed_abilities.insert(crate::value_abilities::verify(&record.typed_semantics)?),
+                        };
+                        let required = FIXED | NON_LINEAR | SERIALIZABLE;
+                        if facts.for_type(&value.ty)? & required != required {
+                            return Err(invalid("pipe write needs an owned fixed serializable value"));
+                        }
+                        crate::checker::committed_state_type_width(&value.ty, &record.typed_semantics.types)
+                            .filter(|width| (1..=MAX_CHILD_RESULT_BYTES).contains(width))
+                            .ok_or_else(|| invalid("pipe write value exceeds the bounded packed extent"))?
+                    };
                     if fd.ty != "u64" || call.return_type != "u64" || operation.destinations.len() != 1 {
                         return Err(invalid("invalid byte write descriptor or status"));
                     }

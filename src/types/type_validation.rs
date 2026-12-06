@@ -515,12 +515,7 @@ impl TypeChecker<'_> {
     }
 
     pub(super) fn validate_committed_value_type(&self, ty: &Type, span: Span) -> Result<()> {
-        if matches!(ty, Type::Unit | Type::Ref(_) | Type::MutRef(_))
-            || self.type_contains_reference(ty)
-            || self.type_contains_opening(ty)
-            || self.type_contains_commitment(ty)
-            || self.type_contains_cell_backed_value(ty)
-        {
+        if !self.is_owned_packed_value(ty) {
             return Err(CompileError::new(
                 format!("committed-state profile requires an owned, non-Cell, non-wrapper fixed-width value; found {}", type_repr(ty)),
                 span,
@@ -551,6 +546,14 @@ impl TypeChecker<'_> {
             ));
         }
         Ok(())
+    }
+
+    pub(super) fn is_owned_packed_value(&self, ty: &Type) -> bool {
+        !matches!(ty, Type::Unit | Type::Ref(_) | Type::MutRef(_))
+            && !self.type_contains_reference(ty)
+            && !self.type_contains_opening(ty)
+            && !self.type_contains_commitment(ty)
+            && !self.type_contains_cell_backed_value(ty)
     }
 
     pub(super) fn bounded_list_element_is_fixed_width(&self, ty: &Type, visiting: &mut HashSet<String>) -> bool {

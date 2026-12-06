@@ -14,6 +14,8 @@ mod finance_fee_hook;
 mod finance_hook_comparison;
 #[path = "support/finance_hook_lifecycle.rs"]
 mod finance_hook_lifecycle;
+#[path = "support/finance_inventory_hooks.rs"]
+mod finance_inventory_hooks;
 #[path = "support/finance_migration_scenario.rs"]
 mod finance_migration_scenario;
 #[path = "support/finance_native_pool.rs"]

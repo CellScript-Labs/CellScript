@@ -48,7 +48,7 @@ public struct InventoryQuote has fixed, serializable {
     unused_input: u64,
 }
 
-private fn rejected_quote() -> InventoryQuote {
+public fn rejected_quote() -> InventoryQuote {
     return new InventoryQuote {
         accepted: false,
         units_sold: 0,

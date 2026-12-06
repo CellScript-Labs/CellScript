@@ -76,8 +76,9 @@ the actual registry and requires an explicit row for every convention.
 - [Exact child results](../src/child_result_machine.rs) bind the typed CellDep
   hash to read-only ELF bytes and decode the descriptor transfer, exact read,
   closure and wait. The bounded byte form binds the typed width, caller frame
-  and result publication. The companion writer binds the readable extent and
-  reports status from an exact write. [CKB-VM and rebound artifact tests](../../../tests/trusted_external.rs)
+  and result publication. The companion writer derives the exact byte count
+  from the fixed array or owned packed value, binds the readable extent and
+  reports status from the write. [CKB-VM and rebound artifact tests](../../../tests/trusted_external.rs)
 - [Instance dependency pins](../src/instance_machine.rs):
   complete named bodies with relocation-normalized callees. A known body digest
   establishes that exact admitted implementation, not correctness of an arbitrary

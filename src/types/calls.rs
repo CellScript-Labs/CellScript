@@ -1244,6 +1244,25 @@ impl TypeChecker<'_> {
                         }
                         return Ok(Type::U64);
                     }
+                    "pipe_write_packed" => {
+                        self.validate_builtin_arity(name, 2, arg_types, call.span)?;
+                        let max = cellscript_artifact_checker::runtime_contract::MAX_CHILD_RESULT_BYTES as usize;
+                        let value = &arg_types[1];
+                        if arg_types[0] != Type::U64
+                            || !self.is_owned_packed_value(value)
+                            || !self
+                                .payload_type_runtime_width(value, &mut HashSet::new())
+                                .is_some_and(|width| (1..=max).contains(&width))
+                        {
+                            return Err(CompileError::new(
+                                format!(
+                                    "pipe_write_packed expects a u64 descriptor and an owned fixed packed value of 1..={max} bytes"
+                                ),
+                                call.span,
+                            ));
+                        }
+                        return Ok(Type::U64);
+                    }
                     "require_maturity" | "require_time" => {
                         self.validate_builtin_arity(name, 1, arg_types, call.span)?;
                         if arg_types[0] != Type::U64 {

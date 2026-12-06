@@ -6,6 +6,11 @@ Package manifest writers emit dependency and metadata keys in stable order.
 Repeated writes of the same package configuration preserve the manifest
 bytes used by the dependency lock and frozen source context.
 
+The fixed pipe writer accepts canonical owned values through
+`pipe_write_packed`. The independent checker derives the packed width and
+checks the exact machine argument and its readable buffer. Cache generation
+v330 refreshes the affected compile products.
+
 Trusted CKB child scripts can return a fixed byte array of 1–128 bytes
 through the exact `bytes-output-v1:N` manifest adapter. The runtime checks
 the complete stream, its end and the child exit code. The standalone checker
