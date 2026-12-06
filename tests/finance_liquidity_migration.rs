@@ -1,4 +1,5 @@
 #[path = "../examples/finance_client/liquidity_migration.rs"]
+#[allow(dead_code)] // The node and finance protocol tests exercise the same-pool entry.
 mod liquidity_migration;
 #[path = "../examples/finance_client/quote.rs"]
 #[allow(dead_code)]

@@ -494,6 +494,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),
         ("finance_client/native_capacity.rs", include_str!("../../finance_client/native_capacity.rs")),
         ("finance_client/liquidity_migration.rs", include_str!("../../finance_client/liquidity_migration.rs")),
+        ("finance_node/migration_repeated.rs", include_str!("finance_node/migration_repeated.rs")),
         ("finance_client/settlement_batch.rs", include_str!("../../finance_client/settlement_batch.rs")),
         ("finance_client/time_observation.rs", include_str!("../../finance_client/time_observation.rs")),
         ("finance_client/share_portfolio.rs", include_str!("../../finance_client/share_portfolio.rs")),

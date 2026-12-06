@@ -167,6 +167,51 @@ holder and separate CKB funding. The native profile covers liquidity
 through wallet modes 3 and 4. The pool retains its fixed reserve
 layout and permanently locked minimum LP shares.
 [Claim-funded native swaps](claims/README.md#claim-funded-native-ckb-swaps)
+
+### Same-pool liquidity migration
+
+Mode 13 of the ordinary fixed-fee two-token pool Lock executes one LP
+withdrawal, an optional exact-input swap, and a redeposit from the
+transient proceeds. The intermediate reserves, LP supply and wallet
+balances are calculated inside the Lock using the pool's normal rounding
+rules. The LP Type checks net supply against the same final successor.
+The pool Lock checks the gross burn and remint and the exact token and LP
+amounts returned to the owner. The two reserve Cells and LP Cell preserve
+their capacity.
+
+| Index | Input | Output |
+| ---: | --- | --- |
+| 0 | Pool state | Continuing pool state |
+| 1 | Reserve A | Continuing reserve A |
+| 2 | Reserve B | Continuing reserve B |
+| 3 | Owner's native fee funding | Owner's asset A remainder |
+| 4 | Owner's LP Cell | Owner's asset B remainder |
+| 5 | | Owner's final LP Cell |
+| 6 | | Owner's native change with the 32-byte plan hash |
+
+All other amount fields in the ordinary pool entry witness are zero.
+The pool witness's `WitnessArgs.output_type` contains exactly 80 bytes.
+The first eight bytes are `CSMIG-V1`. Nine little-endian `u64` words
+follow in this order.
+
+1. Rebalance selector, with 0 for skip, 1 for A-to-B and 2 for B-to-A.
+2. LP shares to burn.
+3. Minimum withdrawn A.
+4. Minimum withdrawn B.
+5. Exact swap input.
+6. Minimum swap output.
+7. Minimum newly minted LP shares.
+8. Maximum total transaction fee in shannons.
+9. Maximum debit from the native funding Cell, including output storage.
+
+Skip requires zero swap amounts. A selected swap must satisfy its signed
+limit, and the redeposit must meet the minimum LP mint. The owner signs
+the actual inputs and outputs, including the change Cell's CKB BLAKE2b-256
+plan hash. The pool verifies the hash before executing the branch. The
+plan applies to the signed predecessor and can be requoted off chain for
+a new owner signature. Governed-fee and hook-wrapped pool entry policies
+retain their existing operation sets.
+[SDK verification fixture](../ckb-sdk-builder/README.md#same-pool-atomic-liquidity-migration)
 [Native pool SDK](../finance_client/native_pool.rs)
 
 For an exact output `b` from reserves `x,y`, the required A input is exactly

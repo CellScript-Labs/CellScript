@@ -1,7 +1,9 @@
 //! Execute a migration quote using the existing signed withdrawal, swap and deposit paths.
 
 use super::*;
-use liquidity_migration::{quote_funded_migration, quote_migration, MigrationError, PoolSnapshot, Rebalance, Request};
+use liquidity_migration::{
+    quote_funded_migration, quote_migration, quote_same_pool, MigrationError, PoolSnapshot, Rebalance, Request, SamePoolLimits,
+};
 use settlement_batch::{Action, Holding, Market};
 
 fn snapshot(ledger: &Ledger, pool: &Pool) -> PoolSnapshot {
@@ -21,6 +23,58 @@ fn append_state(mut operation: Value, next: quote::PoolState) -> Value {
     operation["b"] = json!(next.reserve_b.to_string());
     operation["supply"] = json!(next.total_lp.to_string());
     operation
+}
+
+#[test]
+fn same_pool_migration_replays_withdrawal_before_quoted_rebalance_and_redeposit() {
+    let state = quote::initialise(10_000, 50_000, 30, 1).unwrap().next;
+    let pool = Market { pool: [1; 32], assets: [[2; 32], [3; 32]], lp_asset: [4; 32], state };
+    let snapshot = PoolSnapshot { predecessor: packed::OutPoint::default(), market: pool };
+    let limits = SamePoolLimits { maximum_fee: 100, maximum_capacity_debit: 200 };
+    let request = Request {
+        owner: [5; 32],
+        shares_to_burn: 2_000,
+        minimum_withdrawal: [700, 3_500],
+        minimum_new_shares: 1_000,
+        rebalance: None,
+    };
+    // Independent integer vectors for the three branches with zero token prefunding.
+    for (tag, swap, minted, returned, reserves, total) in [
+        (0, None, 1998, [0, 4], [10_000, 49_996], 22_358),
+        (
+            1,
+            Some(Rebalance { currency_in: pool.assets[0], amount_in: 200, minimum_output: 900 }),
+            1518,
+            [0, 2125],
+            [10_000, 47_875],
+            21_878,
+        ),
+        (
+            2,
+            Some(Rebalance { currency_in: pool.assets[1], amount_in: 600, minimum_output: 110 }),
+            1709,
+            [257, 0],
+            [9743, 50_000],
+            22_069,
+        ),
+    ] {
+        let plan = quote_same_pool(&snapshot, 10_000, Request { rebalance: swap, ..request }, limits).unwrap();
+        assert_eq!(plan.predecessor, snapshot.predecessor);
+        assert_eq!(plan.closing_shares, 8000 + minted);
+        assert_eq!(plan.returned, returned);
+        assert_eq!(plan.minted, minted);
+        assert_eq!(plan.candidates.steps.len(), 2 + usize::from(swap.is_some()));
+        assert_eq!(
+            plan.candidates.markets().next().unwrap().state,
+            quote::PoolState { reserve_a: reserves[0], reserve_b: reserves[1], total_lp: total, fee_bps: 30 }
+        );
+        assert_eq!(plan.witness[..8], *b"CSMIG-V1");
+        assert_eq!(plan.witness[8..16], u64::to_le_bytes(tag));
+        assert_eq!(plan.witness[64..72], limits.maximum_fee.to_le_bytes());
+        assert_eq!(plan.witness[72..80], limits.maximum_capacity_debit.to_le_bytes());
+    }
+    let bad = Request { rebalance: Some(Rebalance { currency_in: pool.assets[0], amount_in: 895, minimum_output: 1 }), ..request };
+    assert!(matches!(quote_same_pool(&snapshot, 10_000, bad, limits), Err(MigrationError::InsufficientProceeds)));
 }
 
 #[test]

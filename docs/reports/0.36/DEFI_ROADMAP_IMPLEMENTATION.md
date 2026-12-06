@@ -45,7 +45,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
-| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
+| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. A distinct source followed by a swap and deposit at one destination, and migration authority across different deployments, remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
@@ -1262,6 +1262,46 @@ with assertion error 5 before submission. The valid candidate was then
 included using the original live predecessors. The SHA-256 of the run's
 `finance-node-report.json` was
 `c6fd12fdce30cf945ac23b6eb1c375e5765fe9b8dada19d129fe66f4277db0b0`.
+
+### Signed same-pool liquidity migration
+
+The fixed-fee pool authenticates the original state, its two sibling
+reserve out points, and the owner's LP input. It calculates the
+withdrawal, optional rebalance, and redeposit on the same logical
+balances and creates one real successor. The LP Type continues to
+check the net supply delta. The pool checks the gross burn and mint
+and the exact token and share refunds. The two reserves and the
+continuing LP Cell retain their capacity.
+
+The wallet signature covers the actual change Cell, which commits to
+the plan witness hash. This binds the selected branch even though the
+pool witness belongs to a different Lock group. A skip is explicitly
+encoded with zero swap amounts, and a selected swap must meet its
+minimum or fail the transaction. The owner pays the fee and new output
+storage from one native input. This path uses the original LP principal
+as the only source of token funding. The implementation uses existing
+bounded witness views and deployment resolution.
+
+The pinned CKB 0.207.0 node confirmed three same-pool migrations without
+token prefunding. Each burned 2,000 shares, paid a 100,000,000-shannon fee
+and used 3,080 transaction bytes and 425 witness bytes.
+
+| Rebalance branch | Shares minted | A/B returned | Cycles |
+| --- | ---: | --- | ---: |
+| A to B, rebuilt against the current pool | 1,517 | 0 / 2,130 | 3,200,966 |
+| Skip | 1,999 | 0 / 1 | 3,179,443 |
+| B to A | 1,702 | 269 / 0 | 3,194,398 |
+
+The run also confirmed the existing two- and three-pool migrations.
+Across the lane, the node committed 18 transactions, rejected six invalid
+candidates and rejected one stale submission. The wallet preserved the
+original plan bytes and signed a new transaction after the competing swap.
+The deployed CellScript ELFs passed standalone production-mode source
+verification. The node report SHA-256 is
+`e35103fb22d98234dda6c1c933491326436947d5756ceae38e933040ca35a2eb`.
+[Transaction layout and signed plan](../../../examples/finance/README.md#same-pool-liquidity-migration)
+
+### Temporal node observations
 
 The temporal fixture funded ordinary wallet Cells at block 47. It
 submitted each payment on its first observed pool admission and checked

@@ -715,9 +715,24 @@ continuing pools and reserves. The node rejects a signed candidate with a
 destination share credit one unit below the required amount. The complete signed transaction is bounded
 by 15,000,000 cycles, 12,288 transaction bytes, 1,024 witness bytes and
 600,000,000,000 occupied output shannons. It pays one 100,000,000-shannon
-network fee. A rebalance using the same destination pool still requires
-the separate-transaction path. Repeated-pool atomic commands and
-authenticated alternative branches remain open.
+network fee.
+
+### Same-pool atomic liquidity migration
+
+The same `liquidity-migration` lane also runs three repeated-pool cases.
+The wallet spends one LP input and a fee Cell with one authenticated pool
+predecessor. It withdraws liquidity, either skips the rebalance or trades
+in the signed direction, and redeposits from the resulting balances.
+The pool creates one final successor and the owner receives the exact LP
+and token remainders. There are no prefunded token inputs.
+
+A signed output commits to the exact plan witness. A different branch,
+unknown branch, failed selected swap, insufficient LP credit or excessive
+fee rejects. When a competing swap spends the pool, the SDK requotes the
+same committed plan and the wallet signs the reconstructed transaction.
+The repeated-pool fixture bounds each final transaction to 9,000,000 cycles,
+4,096 bytes and 768 witness bytes.
+[Signed plan format and transaction layout](../finance/README.md#same-pool-liquidity-migration)
 
 ### CKB temporal admission
 

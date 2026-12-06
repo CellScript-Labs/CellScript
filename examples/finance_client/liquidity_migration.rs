@@ -1,4 +1,4 @@
-//! Preview a bounded withdrawal, optional swap and deposit across two pools.
+//! Quote a bounded withdrawal, optional swap and deposit.
 
 use super::{
     quote::{self, Direction, QuoteError},
@@ -34,6 +34,7 @@ pub enum MigrationError {
     DifferentCurrencies,
     RebalanceCurrency,
     InsufficientProceeds,
+    MinimumNewShares,
     MissingRebalanceMarket,
     UnexpectedRebalanceMarket,
     InsufficientPrefunding { currency: ScriptHash, required: u128, supplied: u128 },
@@ -50,6 +51,88 @@ pub struct MigrationPlan {
     /// Currency order follows the destination market.
     pub returned: [u128; 2],
     pub new_shares: u128,
+}
+
+pub const SAME_POOL_PLAN_BYTES: usize = 80;
+
+#[derive(Debug, Clone, Copy)]
+pub struct SamePoolLimits {
+    pub maximum_fee: u64,
+    pub maximum_capacity_debit: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SamePoolPlan {
+    pub predecessor: OutPoint,
+    pub witness: [u8; SAME_POOL_PLAN_BYTES],
+    pub candidates: BatchQuote,
+    pub returned: [u128; 2],
+    pub minted: u128,
+    pub closing_shares: u128,
+}
+
+pub fn quote_same_pool(
+    snapshot: &PoolSnapshot,
+    supplied_shares: u128,
+    request: Request,
+    limits: SamePoolLimits,
+) -> Result<SamePoolPlan, MigrationError> {
+    let market = snapshot.market;
+    let [minimum_a, minimum_b] = request.minimum_withdrawal;
+    let withdrawn = quote::withdraw(market.state, request.shares_to_burn, minimum_a, minimum_b).map_err(MigrationError::Withdraw)?;
+    let mut offered = [withdrawn.paid_a, withdrawn.paid_b];
+    let operation = |action| Operation { owner: request.owner, pool: market.pool, action };
+    let mut operations = vec![operation(Action::Withdraw { shares: request.shares_to_burn, minimum: request.minimum_withdrawal })];
+    let mut swap = [0u64; 3];
+    if let Some(rebalance) = request.rebalance {
+        let sell = market.assets.iter().position(|asset| *asset == rebalance.currency_in).ok_or(MigrationError::RebalanceCurrency)?;
+        let direction = if sell == 0 { Direction::AForB } else { Direction::BForA };
+        if offered[sell] < rebalance.amount_in {
+            return Err(MigrationError::InsufficientProceeds);
+        }
+        let quote = quote::swap_exact_in(withdrawn.next, direction, rebalance.amount_in, rebalance.minimum_output)
+            .map_err(MigrationError::Rebalance)?;
+        offered[sell] -= rebalance.amount_in;
+        offered[1 - sell] = offered[1 - sell].checked_add(quote.amount_out).ok_or(MigrationError::Arithmetic)?;
+        operations.push(operation(Action::SwapExactInput {
+            direction,
+            amount: rebalance.amount_in,
+            minimum_output: rebalance.minimum_output,
+        }));
+        swap = [(sell as u64) + 1, word(rebalance.amount_in)?, word(rebalance.minimum_output)?];
+    }
+    if request.minimum_new_shares == 0 {
+        return Err(MigrationError::MinimumNewShares);
+    }
+    operations.push(operation(Action::Deposit { offered, minimum_shares: request.minimum_new_shares }));
+    let holdings = [Holding { owner: request.owner, asset: market.lp_asset, amount: supplied_shares }];
+    let candidates = settlement_batch::quote_batch(&[market], &holdings, &operations).map_err(MigrationError::Batch)?;
+    let deposit = candidates.steps.last().ok_or(MigrationError::Arithmetic)?;
+    let minted = deposit.after.total_lp - deposit.before.total_lp;
+    let amount = |asset| candidates.holdings().find(|holding| holding.asset == asset).map_or(0, |holding| holding.amount);
+    let returned = market.assets.map(amount);
+    let closing_shares = amount(market.lp_asset);
+    let words = [
+        u64::from_le_bytes(*b"CSMIG-V1"),
+        swap[0],
+        word(request.shares_to_burn)?,
+        word(minimum_a)?,
+        word(minimum_b)?,
+        swap[1],
+        swap[2],
+        word(request.minimum_new_shares)?,
+        limits.maximum_fee,
+        limits.maximum_capacity_debit,
+    ];
+    let mut witness = [0; SAME_POOL_PLAN_BYTES];
+    for (slot, value) in witness.chunks_exact_mut(8).zip(words) {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+    Ok(SamePoolPlan { predecessor: snapshot.predecessor.clone(), witness, candidates, returned, minted, closing_shares })
+}
+
+fn word(value: u128) -> Result<u64, MigrationError> {
+    u64::try_from(value).map_err(|_| MigrationError::Arithmetic)
 }
 
 pub fn quote_migration(source: &PoolSnapshot, target: &PoolSnapshot, request: Request) -> Result<MigrationPlan, MigrationError> {

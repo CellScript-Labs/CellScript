@@ -48,6 +48,10 @@ private const SWAP_EXACT_OUTPUT_B_FOR_A: u64 = 11;
 
 private const DONATE_LIQUIDITY: u64 = 12;
 
+private const MIGRATE_LIQUIDITY: u64 = 13;
+private const MIGRATION_BYTES: u64 = 80;
+private const MIGRATION_MAGIC: u64 = 3555078740051317571; // CSMIG-V1, little-endian.
+
 private const MAX_AMOUNT: u128 = 1000000000000;
 
 private const MINIMUM_LP: u128 = 1000;
@@ -76,6 +80,9 @@ witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u
         min_a,
         min_b
     };
+    if mode == MIGRATE_LIQUIDITY {
+        return check_pool_execution(mode, input_base, output_base, amounts, owner, false, SwapFee::FixedMigration);
+    }
     check_pool(mode, input_base, output_base, amounts, owner)
 }
 
@@ -486,6 +493,94 @@ private fn matches_deposit(prior: PoolBalances, next: PoolBalances, quote: Depos
         && (next.total_lp == prior.total_lp + quote.minted);
 }
 
+private fn migration_budget(owner: Hash, commitment: Hash, maximum_fee: u64, maximum_capacity_debit: u64) -> bool {
+    let change = source::output(6);
+    ckb::require_cell_lock_hash(change, owner);
+    if ckb::cell_has_type(change) || (ckb::cell_data_size(change) != 32) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(change, 0)) != commitment) {
+        return false;
+    }
+    let mut incoming = 0 as u128;
+    let mut outgoing = 0 as u128;
+    for i in 0..7 {
+        if i < 5 {
+            incoming = incoming + ckb::cell_capacity(source::input(i)) as u128;
+        }
+        outgoing = outgoing + ckb::cell_capacity(source::output(i)) as u128;
+    }
+    let funding = ckb::cell_capacity(source::input(3)) as u128;
+    return (incoming >= outgoing) && (incoming - outgoing <= maximum_fee as u128)
+        && (funding <= ckb::cell_capacity(change) as u128 + maximum_capacity_debit as u128);
+}
+
+private fn migrate_liquidity(assets: PoolAssets, prior: PoolBalances, next: PoolBalances, fee: u64, owner: Hash) -> bool {
+    let plan = witness::bounded_output_type(source::input(0), MIGRATION_BYTES);
+    if (plan.size != MIGRATION_BYTES) || (witness::u64_le(plan, 0) != MIGRATION_MAGIC) {
+        return false;
+    }
+    if !migration_budget(owner, witness::blake2b(plan), witness::u64_le(plan, 64), witness::u64_le(plan, 72)) {
+        return false;
+    }
+    let branch = witness::u64_le(plan, 8);
+    let burned = witness::u64_le(plan, 16) as u128;
+    let minimum_a = witness::u64_le(plan, 24) as u128;
+    let minimum_b = witness::u64_le(plan, 32) as u128;
+    let sold = witness::u64_le(plan, 40) as u128;
+    let minimum_received = witness::u64_le(plan, 48) as u128;
+    let minimum_shares = witness::u64_le(plan, 56) as u128;
+    if (branch > 2) || ((branch == 0) && ((sold != 0) || (minimum_received != 0))) ||
+        ((branch != 0) && (sold == 0)) || (burned == 0) || (burned > prior.total_lp - MINIMUM_LP) ||
+        (minimum_a > MAX_AMOUNT) || (minimum_b > MAX_AMOUNT) || (minimum_received > MAX_AMOUNT) ||
+        (minimum_shares == 0) || (minimum_shares > MAX_AMOUNT) {
+        return false;
+    }
+    let (valid, shares) = read_shares(4, burned, assets, owner);
+    if !valid {
+        return false;
+    }
+    let mut available_a = mul_div_floor(burned, prior.reserve_a, prior.total_lp);
+    let mut available_b = mul_div_floor(burned, prior.reserve_b, prior.total_lp);
+    if (available_a == 0) || (available_b == 0) || (available_a < minimum_a) || (available_b < minimum_b) {
+        return false;
+    }
+    let mut reserve_a = prior.reserve_a - available_a;
+    let mut reserve_b = prior.reserve_b - available_b;
+    if branch != 0 {
+        let forward = branch == 1;
+        let proceeds = if forward { available_a } else { available_b };
+        let sold_reserve = if forward { reserve_a } else { reserve_b };
+        let bought_reserve = if forward { reserve_b } else { reserve_a };
+        if sold > proceeds {
+            return false;
+        }
+        let bought = quote_exact_input(sold_reserve, bought_reserve, sold, fee);
+        if (bought == 0) || (bought < minimum_received) || (bought >= bought_reserve) {
+            return false;
+        }
+        if forward {
+            reserve_a = reserve_a + sold;
+            reserve_b = reserve_b - bought;
+            available_a = available_a - sold;
+            available_b = available_b + bought;
+        } else {
+            reserve_a = reserve_a - bought;
+            reserve_b = reserve_b + sold;
+            available_a = available_a + bought;
+            available_b = available_b - sold;
+        }
+    }
+    let intermediate = new PoolBalances { reserve_a, reserve_b, total_lp: prior.total_lp - burned };
+    if !valid_balances(intermediate) {
+        return false;
+    }
+    let deposited = quote_deposit(intermediate, available_a, available_b, minimum_shares);
+    return matches_deposit(intermediate, next, deposited)
+        && output_asset(3, assets.asset_a, owner, available_a - deposited.used_a)
+        && output_asset(4, assets.asset_b, owner, available_b - deposited.used_b)
+        && output_shares(5, shares - burned + deposited.minted, assets.pool, assets.pool_code, assets.lp, owner)
+        && (ckb::cell_capacity(source::input(4)) == ckb::cell_capacity(source::output(5)));
+}
+
 private fn deposit_liquidity(output_base: u64, outputs: u64, assets: PoolAssets, wallet: WalletAssets,
 prior: PoolBalances, next: PoolBalances, maximum_a: u128, maximum_b: u128, minimum_shares: u128, owner: Hash) -> bool {
     if !wallet.valid || (maximum_a > wallet.provided_a) || (maximum_b > wallet.provided_b) {
@@ -708,6 +803,7 @@ owner: Hash, allow_donation: bool,) -> bool {
 
 private enum SwapFee {
     Fixed,
+    FixedMigration,
     Authenticated(u64),
     Protocol(SwapCharges),
 }
@@ -725,7 +821,16 @@ private fn check_pool_execution(mode: u64, input_base: u64, output_base: u64, am
 owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
-    if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) || ((mode > SWAP_EXACT_OUTPUT_B_FOR_A) && ((!allow_donation) || (mode != DONATE_LIQUIDITY))) {
+    let migration = match swap_fee {
+        SwapFee::FixedMigration => mode == MIGRATE_LIQUIDITY,
+        _ => false,
+    };
+    if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) ||
+        ((mode > SWAP_EXACT_OUTPUT_B_FOR_A) && !migration && ((!allow_donation) || (mode != DONATE_LIQUIDITY))) {
+        return false;
+    }
+    if migration && ((inputs != 5) || (outputs != 7) || (input_base != 0) || (output_base != 0) ||
+        (amounts.a_max != 0) || (amounts.b_max != 0) || (amounts.shares != 0) || (amounts.min_a != 0) || (amounts.min_b != 0)) {
         return false;
     }
     let wallet_mode = (mode <= REDEEM_LIQUIDITY) || (mode >= SWAP_EXACT_OUTPUT_A_FOR_B);
@@ -780,9 +885,9 @@ owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
         return false;
     }
     let charges = match swap_fee {
-        SwapFee::Fixed => new SwapCharges { bps: committed.fee, gross: 0, share_bps: 0, wallet_charge: 0, wallet_rebate: 0, wallet_cap: 0 },
         SwapFee::Authenticated(rate) => new SwapCharges { bps: rate, gross: 0, share_bps: 0, wallet_charge: 0, wallet_rebate: 0, wallet_cap: 0 },
         SwapFee::Protocol(accounting) => accounting,
+        _ => new SwapCharges { bps: committed.fee, gross: 0, share_bps: 0, wallet_charge: 0, wallet_rebate: 0, wallet_cap: 0 },
     };
     if (committed.fee > 1000) || (charges.bps > 1000) || (charges.share_bps > FEE_DENOMINATOR)
         || (charges.gross as u128 > MAX_AMOUNT) || (charges.wallet_cap as u128 > MAX_AMOUNT)
@@ -852,6 +957,10 @@ owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
     if !continues_reserve(reserve_b_in, reserve_b_out, predecessor, predecessor_index + 2, prior_balances.reserve_b,
     assets.pool, controller, assets.asset_b) {
         return false;
+    }
+    if migration {
+        return (assets.asset_a != Hash::zero()) && wallet_funding(3, owner)
+            && migrate_liquidity(assets, prior_balances, next_balances, committed.fee, owner);
     }
     if mode == COMPOSE_DEPOSIT_LIQUIDITY {
         if (amounts.min_a != 0) || (amounts.min_b != 0) || (output_base + 3 >= outputs) {

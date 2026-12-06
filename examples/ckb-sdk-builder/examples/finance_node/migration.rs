@@ -17,17 +17,20 @@ use cellscript_ckb_adapter::recovery::RecoverySubject;
 use ckb_types::{core::TransactionView, packed, prelude::*, H256};
 use serde_json::json;
 
+#[path = "migration_repeated.rs"]
+mod repeated;
+
 const MAX_OCCUPIED: u64 = 600_000_000_000;
 
 pub fn run(node: &mut Backend, programs: &Programs, owner: &mut Wallet, peer: &mut Wallet, assets: [packed::Script; 2]) -> Result<()> {
     operations::split_wallets(node, programs, owner, peer, &assets)?;
     let mut source = operations::initialise(node, programs, owner, assets.clone(), 811)?;
     let mut target = operations::initialise_with_reserves(node, programs, peer, assets.clone(), 812, [10_000, 20_000])?;
-    let mut market = operations::initialise_with_reserves(node, programs, peer, assets, 813, [10_000, 30_000])?;
+    let mut market = operations::initialise_with_reserves(node, programs, peer, assets.clone(), 813, [10_000, 30_000])?;
 
     let returned_b = migrate(node, programs, owner, &mut source, &mut target, None)?;
     migrate(node, programs, owner, &mut source, &mut target, Some((&mut market, returned_b)))?;
-    Ok(())
+    repeated::run(node, programs, owner, peer, assets)
 }
 
 fn snapshot(node: &mut Backend, programs: &Programs, pool: &Pool) -> Result<PoolSnapshot> {
