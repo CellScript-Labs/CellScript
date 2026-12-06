@@ -140,6 +140,7 @@ fn runtime_access_for_call(
             | "__ckb_witness_bounded_u8"
             | "__ckb_witness_bounded_u32_le"
             | "__ckb_witness_bounded_u64_le"
+            | "__ckb_witness_bounded_bytes32"
             | "__ckb_witness_bounded_blake2b"
     ) {
         let owner = args.get(1).and_then(|operand| match operand {
@@ -162,6 +163,7 @@ fn runtime_access_for_call(
             "__ckb_witness_bounded_u8" => "u8",
             "__ckb_witness_bounded_u32_le" => "u32-le",
             "__ckb_witness_bounded_u64_le" => "u64-le",
+            "__ckb_witness_bounded_bytes32" => "bytes32",
             _ => "blake2b",
         };
         let inherited = args.first().and_then(|operand| match operand {
@@ -191,6 +193,11 @@ fn runtime_access_for_call(
                 kind: "bounded-range".to_string(),
                 offset: runtime_scalar_from_operand(args.get(3), Some(maximum)),
                 length: runtime_scalar_static(4, Some(4)),
+            },
+            "__ckb_witness_bounded_bytes32" => CkbRuntimeRangeProvenanceMetadata {
+                kind: "bounded-range".to_string(),
+                offset: runtime_scalar_from_operand(args.get(3), Some(maximum)),
+                length: runtime_scalar_static(32, Some(32)),
             },
             _ => CkbRuntimeRangeProvenanceMetadata {
                 kind: "bounded-range".to_string(),
@@ -1069,6 +1076,7 @@ fn ckb_v014_runtime_access(func: &str) -> Option<(&'static str, &'static str, &'
         "__ckb_witness_bounded_u8" => Some(("witness-bounded-u8", "LOAD_WITNESS", "Witness", "witness::byte")),
         "__ckb_witness_bounded_u32_le" => Some(("witness-bounded-u32-le", "LOAD_WITNESS", "Witness", "witness::u32_le")),
         "__ckb_witness_bounded_u64_le" => Some(("witness-bounded-u64-le", "LOAD_WITNESS", "Witness", "witness::u64_le")),
+        "__ckb_witness_bounded_bytes32" => Some(("witness-bounded-bytes32", "LOAD_WITNESS", "Witness", "witness::bytes32")),
         "__ckb_witness_bounded_blake2b" => Some(("witness-bounded-blake2b", "LOAD_WITNESS", "Witness", "witness::blake2b")),
         "__ckb_witness_size" => Some(("witness-size", "LOAD_WITNESS", "Witness", "witness::size")),
         "__ckb_witness_count" => Some(("witness-count", "LOAD_WITNESS", "Witness", "witness::count")),

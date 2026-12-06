@@ -413,7 +413,7 @@ private fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
     let tick = witness::u64_le(proof_view, beginning + 80);
     let price = read_u128(proof_index, beginning + 88);
     let active = read_u128(proof_index, beginning + 104);
-    let root = Hash::from_bytes(witness::bytes32(proof_view, beginning + 120));
+    let root = Hash::from_bytes(witness::bytes32(tape, 120));
     let growth_a = read_u128(proof_index, beginning + 152);
     let growth_b = read_u128(proof_index, beginning + 168);
     return valid_transcript_funding(proof_index, beginning, input_index, receipt.pool, price, tick, active, root, growth_a, growth_b);
@@ -769,7 +769,7 @@ mixed: bool) -> bool {
                         wallet_b >= record.principal_b,
                         price == read_u128(proof_index, beginning + 88),
                         liquidity == read_u128(proof_index, beginning + 104),
-                        root == Hash::from_bytes(witness::bytes32(source_view, beginning + 120)),
+                        root == Hash::from_bytes(witness::bytes32(tape, 120)),
                         growth_a == read_u128(proof_index, beginning + 152),
                         growth_b == read_u128(proof_index, beginning + 168),
                         check_successor(output_index, price, tick, record.active, record.root, growth_a, growth_b),

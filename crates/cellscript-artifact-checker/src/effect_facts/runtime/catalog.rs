@@ -28,6 +28,7 @@ impl RuntimeHelper {
             | H::CkbWitnessBoundedU8
             | H::CkbWitnessBoundedU32Le
             | H::CkbWitnessBoundedU64Le
+            | H::CkbWitnessBoundedBytes32
             | H::CkbWitnessBoundedBlake2b
             | H::CkbWitnessSize
             | H::CkbWitnessU8

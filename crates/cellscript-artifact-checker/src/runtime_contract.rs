@@ -294,6 +294,7 @@ helpers! {
         CkbWitnessBoundedU8 => ("__ckb_witness_bounded_u8", "bounded raw witness or owned WitnessArgs field byte", ScalarStatusA1, RuntimeAvailability::Implemented),
         CkbWitnessBoundedU32Le => ("__ckb_witness_bounded_u32_le", "bounded raw witness or owned WitnessArgs field u32", ScalarStatusA1, RuntimeAvailability::Implemented),
         CkbWitnessBoundedU64Le => ("__ckb_witness_bounded_u64_le", "bounded raw witness or owned WitnessArgs field u64", ScalarStatusA1, RuntimeAvailability::Implemented),
+        CkbWitnessBoundedBytes32 => ("__ckb_witness_bounded_bytes32", "exact raw or owned WitnessArgs field slice as [u8; 32]", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbWitnessBoundedBlake2b => ("__ckb_witness_bounded_blake2b", "bounded raw witness or owned WitnessArgs field CKB Blake2b-256", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbWitnessSize => ("__ckb_witness_size", "witness byte size", ScalarZeroStatusOrAbort, RuntimeAvailability::Implemented),
         CkbWitnessCount => ("__ckb_witness_count", "complete transaction witness count", ScalarZeroStatusOrAbort, RuntimeAvailability::Implemented),

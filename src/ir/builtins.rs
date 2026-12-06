@@ -739,15 +739,6 @@ impl IrGenerator<'_> {
                     blocks,
                     vars,
                 ),
-                "witness::bytes32" if call.args.len() == 2 => self.lower_simple_runtime_call(
-                    "__ckb_witness_bytes32",
-                    "witness_bytes32",
-                    IrType::Array(Box::new(IrType::U8), 32),
-                    &call.args,
-                    current,
-                    blocks,
-                    vars,
-                ),
                 "ckb::transaction_blake2b_gather" if call.args.len() == 4 => self.lower_simple_runtime_call(
                     "__ckb_transaction_blake2b_gather",
                     "transaction_blake2b_gather",
@@ -1274,8 +1265,8 @@ impl IrGenerator<'_> {
                     blocks,
                     vars,
                 ),
-                "witness::byte" | "witness::u32_le" | "witness::u64_le" if call.args.len() == 2 => {
-                    self.lower_witness_scalar_read(name.as_str(), call, current, blocks, vars)
+                "witness::byte" | "witness::u32_le" | "witness::u64_le" | "witness::bytes32" if call.args.len() == 2 => {
+                    self.lower_witness_read(name.as_str(), call, current, blocks, vars)
                 }
                 "witness::blake2b" if call.args.len() == 1 => self.lower_bounded_witness_blake2b(call, current, blocks, vars),
                 "witness::lock_exact32" if call.args.len() == 1 => self.lower_simple_runtime_call(

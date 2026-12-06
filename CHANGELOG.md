@@ -17,6 +17,10 @@ Bounded witness constructors accept `u64` module constants and imported
 constant aliases as byte limits. The resolved limit follows the existing
 literal path through lowering and artifact checking.
 
+`witness::bytes32` accepts bounded witness views. Offsets address the
+selected payload, and the independent checker verifies the 32-byte
+result and checked field bound through the machine call.
+
 Checked unsigned casts can narrow `u128` into `u8`, `u16`, `u32`, `u64`
 and `usize`. They compare the full input and preserve the existing
 numeric range error.

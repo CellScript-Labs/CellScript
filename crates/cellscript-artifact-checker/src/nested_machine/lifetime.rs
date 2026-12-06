@@ -331,9 +331,11 @@ pub(super) fn validate(
         fixed_reads: BTreeMap::new(),
         script_hash_calls: memory_hashes::calls(record, elf, true)?,
         memory_hash_calls: memory_hashes::calls(record, elf, false)?,
+        bounded_witness_calls: witness_bounded_bytes::calls(record, elf, terminal_sink)?,
         returning_syscalls: BTreeMap::new(),
     };
     let hash_callers = memory_hashes::callers(record, elf);
+    let bounded_witness_callers = proof.bounded_witness_calls.values().map(|call| call.owner.clone()).collect::<BTreeSet<_>>();
     for owner in seeds
         .keys()
         .chain(cells.loads.keys())
@@ -346,6 +348,7 @@ pub(super) fn validate(
         .chain(effect.allocated.constructors.keys())
         .chain(arena_arguments.calls.values().map(|call| &call.owner))
         .chain(hash_callers.iter())
+        .chain(bounded_witness_callers.iter())
     {
         proof.entry(owner)?;
     }
@@ -444,6 +447,7 @@ struct Proof<'a> {
     fixed_reads: BTreeMap<String, BTreeMap<u32, i64>>,
     script_hash_calls: BTreeMap<u64, Option<i64>>,
     memory_hash_calls: BTreeMap<u64, Option<i64>>,
+    bounded_witness_calls: BTreeMap<u64, witness_bounded_bytes::Call>,
     // All analyzed states at a site must prove a returning observation with
     // bounded, non-overlapping writes. Sidecar syscall numbers are insufficient.
     returning_syscalls: BTreeMap<u64, bool>,
@@ -500,6 +504,7 @@ impl Proof<'_> {
         let checked_roots = checked_roots
             || self.allocated.constructors.contains_key(owner)
             || self.arena_arguments.calls.values().any(|call| call.owner == owner)
+            || self.bounded_witness_calls.values().any(|call| call.owner == owner)
             || self.script_hash_calls.keys().chain(self.memory_hash_calls.keys()).any(|pc| self.owner(*pc) == Some(owner));
         let entry_start = self
             .record
@@ -1218,6 +1223,17 @@ impl Proof<'_> {
                             }
                             state.forget(buffer, 32);
                             state.forget(size, 8);
+                        } else if callee == witness_bounded_bytes::OWNER {
+                            let call =
+                                self.bounded_witness_calls.get(&pc).ok_or_else(|| invalid("unbound bounded witness bytes32"))?;
+                            if state.registers[11] != Value::Constant(call.field)
+                                || state.registers[12] != Value::Constant(call.maximum)
+                            {
+                                return Err(invalid("bounded witness bytes32 machine field or maximum differs from its typed view"));
+                            }
+                            let buffer = write(state.registers[14], 32, 0, frame - 16, &protected, pc)?;
+                            state.forget(buffer, 32);
+                            self.entry(witness_exact_hash::RESOLVER)?;
                         } else if callee == witness_bytes::OWNER {
                             let buffer = write(state.registers[13], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);

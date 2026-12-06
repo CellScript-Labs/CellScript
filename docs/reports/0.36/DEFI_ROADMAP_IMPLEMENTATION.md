@@ -1231,7 +1231,7 @@ and after the parser change.
 | Variable proof payloads | A direct witness enum carrying a 14-hash proof passes production verification with a 449-byte fixed slot, including its empty variant. A `BoundedList` probe could not use length or indexing outside its lifecycle use, and a nested record rejected an array of hashes as a fixed field. | Exercise bounded variable-count fixed records through a general read-only witness interface. Specify canonical short/empty encoding, field and index bounds, and generated codec parity. |
 | Fixed record calls | A flat private swap-order record reached executable admission with each field marked unavailable after call inlining. Reading the admitted typed receipt and deriving the same scalar values inside the consuming helper compiles and passes independent verification. | Preserve checked field provenance when a fixed record is inlined into a loop caller. Cover wide and Boolean fields together with optimized and unoptimized artifact parity. |
 | Entry witness size | A 4,264-byte proof in the pool entry witness failed with runtime error 25. The existing decoder bounds the full serialized `WitnessArgs` at 4,096 bytes. The deployed package carries the checked proof in a signed trailing witness. | Fixed SDK placement diagnostics. The Rust adapter checks the packed witness before inserting the payload. Generated TypeScript exposes `max_serialized_witness_bytes` and `validateEntryWitnessSize(payload, { lock, outputType })` for ordinary `input_type` placement. Both report the raw payload budget and full envelope size. |
-| Witness hash paths | The bounded output witness validates the field extent, while exact 32-byte reads address the raw witness. This requires deriving the final field's payload offset from the full Molecule length. Local fixed-array writes also require constant indices. The streaming Merkle fold avoids writing an array. | Add exact 32-byte reads relative to the selected bounded witness field, with the field-relative byte range bound through code generation and the independent checker. Measure fixed-array materialisation separately if a future caller needs it. |
+| Witness hash paths | The original exact 32-byte read addressed the complete serialized witness, so the mixed receipt derived the final field's payload offset from the full Molecule length. | `witness::bytes32` supports all four bounded owners. The two mixed receipt checks read the midpoint root directly at offset 120 of `output_type`. The tick proof traversal still uses explicit raw witness offsets. |
 | Checked module projection size | The combined range proof, position accounting and custody verifier hit the 4 MiB lowering-file limit while its ELF was 169,888 bytes. The actual pool and Position Types fit after dividing their existing transaction obligations. | Profile retained block and edge records and measure whether shared checked helpers can reduce evidence growth. Keep the same byte limit and independent verification when measuring a compact representation. |
 | Reusing transaction-view predicates | A public helper taking `InputView<PoolState>` reached V2419 during frozen interface projection. A helper accepting a raw `u64` source selector reached E1016 when it tried to query the Type. The authored position package keeps the index-to-source conversion in its owning helper and passes fixed values across the package interface. | Diagnose unsupported public view parameters before interface projection and identify the source-owning parameter boundary in the raw-selector diagnostic. Preserve current source and owner checks. |
 | SDK transaction shape | Standalone transfer and closure contain one custom Type group. The finance example's multi-artifact bundle preflight requires at least two groups. Both operations now use the existing single-action entry codec, SDK signer and node preflight. Zero-liquidity fee collection also exposed a host checkpoint rewrite, now corrected and covered by a complete signed transaction with an empty tick tree. | Expose the single-action and multi-artifact assembly paths in one application-facing builder so callers can reuse deployment and Cell observations across a complete lifecycle. |
@@ -1247,6 +1247,48 @@ boundary and reports both byte limits for a one-byte overrun. Supply the final
 signature placeholder length when planning the envelope. These checks move a
 known runtime failure into the builder. The VM decoder, witness placement and
 signed trailing proof continue to use their established formats.
+
+### Bounded midpoint root reads
+
+The two mixed receipts previously read their midpoint root at
+`raw.size - tape.size + 120`. They now read `witness::bytes32(tape, 120)`.
+The same header guards, root comparison, 32 payload bytes and signed witness
+remain in the profile. The bounded read resolves the selected field and
+checks the complete 32-byte range before reading it. The independent
+checker verifies the helper, binds each machine call's owner and maximum
+to the typed view, checks the destination extent and requires a successful
+status before the caller uses the result. The checker also proves the
+existing bounded hash helper's output when both operations share an entry.
+The call uses CKB's partial-read ABI. [CKB VM syscall specification](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0009-vm-syscalls/0009-vm-syscalls.md#load-witness)
+
+The signed CKB-VM comparison uses the same operation and rejection fixtures
+from baseline `2a21375ce`. Each run binds its exact code Cells, so their
+transaction hashes and signature costs can differ. Both accepted
+transactions trade 8 units for 6 and retain their respective wallet
+balances, pool successors and position fee accounts. Each deployment
+executes the same seven rejection cases per operation.
+
+| Measurement | Raw witness offset | Bounded field offset |
+| --- | ---: | ---: |
+| Swap receipt ELF bytes | 157,592 | 157,720 |
+| Funding receipt ELF bytes | 103,152 | 103,224 |
+| Swap and deposit cycles | 3,373,982 | 3,387,480 |
+| Withdraw, swap and reopen cycles | 3,934,895 | 3,919,472 |
+
+The transaction sizes are 6,621 and 7,985 bytes and the witness sizes are
+2,959 and 4,323 bytes in both deployments. Both fit the existing transaction
+budgets. The receipt lowering records fit the existing 4 MiB file limit.
+The candidate reproduced the displayed sizes, cycle counts and outcomes
+on a second build. A separate archive reader replayed 15 cases per
+operation in a fresh CKB-VM context, for 60 cases across the two versions.
+The default uses the field-relative read so the checked field and offset
+appear together at the source and machine boundaries. The two whole
+transaction cycle deltas measure separately bound deployments.
+
+```bash
+cargo test --locked -p cellscript --test finance_concentrated_pool \
+  one_position_reinvests_swap_outputs_and_reuses_withdrawn_principal_in_order -- --nocapture
+```
 
 The bounded-witness constant probe produced the same ELF as the previous
 compiler's literal form. All four witness owners execute in CKB-VM under

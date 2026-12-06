@@ -421,6 +421,7 @@ impl CodeGenerator {
             | RuntimeHelper::CkbWitnessBlake2bSelectChunks
             | RuntimeHelper::CkbWitnessBlake2bSpan
             | RuntimeHelper::CkbWitnessBoundedBlake2b
+            | RuntimeHelper::CkbWitnessBoundedBytes32
             | RuntimeHelper::CkbWitnessBytes32 => {
                 self.emit(format!("# call {}", func));
                 self.emit_runtime_span_hash_call(dest, helper, args)
@@ -1354,7 +1355,9 @@ impl CodeGenerator {
             return Ok(());
         }
         let raw_transaction = helper == RuntimeHelper::CkbRawTransactionHashWithoutCellDeps;
-        let bytes32 = helper == RuntimeHelper::CkbWitnessBytes32;
+        let bounded_bytes32 = helper == RuntimeHelper::CkbWitnessBoundedBytes32;
+        let raw_bytes32 = helper == RuntimeHelper::CkbWitnessBytes32;
+        let bytes32 = bounded_bytes32 || raw_bytes32;
         if !raw_transaction
             && !bytes32
             && !matches!(
@@ -1368,14 +1371,13 @@ impl CodeGenerator {
             self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
             return Ok(());
         };
-        if args.len()
-            != if raw_transaction {
-                0
-            } else if bytes32 {
-                2
-            } else {
-                3
-            }
+        let arity = match helper {
+            RuntimeHelper::CkbRawTransactionHashWithoutCellDeps => 0,
+            RuntimeHelper::CkbWitnessBytes32 => 2,
+            RuntimeHelper::CkbWitnessBoundedBytes32 => 4,
+            _ => 3,
+        };
+        if args.len() != arity
             || if bytes32 { !crate::ir::is_raw_bytes32_runtime_result(helper, &dest.ty) } else { dest.ty != IrType::Hash }
         {
             self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
@@ -1391,14 +1393,10 @@ impl CodeGenerator {
         self.emit_stack_store("t0", size);
         // Arguments are lowered scalar locals/constants. No pointer-loading
         // helper is invoked while the earlier argument registers are live.
-        if !raw_transaction {
-            self.emit_operand_to_register("a0", &args[0]);
-            self.emit_operand_to_register("a1", &args[1]);
-            if !bytes32 {
-                self.emit_operand_to_register("a2", &args[2]);
-            }
+        for (index, arg) in args.iter().enumerate() {
+            self.emit_operand_to_register(&format!("a{index}"), arg);
         }
-        self.emit_sp_addi("a3", buffer);
+        self.emit_sp_addi(if bounded_bytes32 { "a4" } else { "a3" }, buffer);
         self.emit(format!("call {func}"));
         let ok = self.fresh_label("span_hash_ok");
         self.emit(format!("beqz a0, {ok}"));

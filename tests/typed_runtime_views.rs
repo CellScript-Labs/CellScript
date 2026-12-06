@@ -896,7 +896,7 @@ fn persistent_policy_and_generated_builder_cover_complete_runtime_view_profile()
     }
 }
 
-fn byte_string_literal(bytes: &[u8; 32]) -> String {
+fn byte_string_literal(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("\\x{byte:02x}")).collect()
 }
 
@@ -928,6 +928,10 @@ action inspect() -> u64 {{
         require witness::byte(lock, 699) == {lock_last};
         require witness::u32_le(entry, 501) == {entry_u32};
         require witness::u64_le(output_type, 777) == {output_u64};
+        require witness::bytes32(raw, 16) == b"{raw_bytes}";
+        require witness::bytes32(lock, 668) == b"{lock_bytes}";
+        require witness::bytes32(entry, 501) == b"{entry_bytes}";
+        require witness::bytes32(output_type, 992) == b"{output_bytes}";
         require witness::blake2b(raw) == Hash::from_bytes(b"{raw_hash}");
         require witness::blake2b(lock) == Hash::from_bytes(b"{lock_hash}");
         require witness::blake2b(entry) == Hash::from_bytes(b"{entry_hash}");
@@ -938,6 +942,10 @@ action inspect() -> u64 {{
         raw_size = raw.len(),
         lock_first = lock[0],
         lock_last = lock[699],
+        raw_bytes = byte_string_literal(&raw[16..48]),
+        lock_bytes = byte_string_literal(&lock[668..]),
+        entry_bytes = byte_string_literal(&entry[501..533]),
+        output_bytes = byte_string_literal(&output_type[992..]),
         raw_hash = byte_string_literal(&blake2b_256(raw)),
         lock_hash = byte_string_literal(&blake2b_256(lock)),
         entry_hash = byte_string_literal(&blake2b_256(entry)),
@@ -990,10 +998,16 @@ fn bounded_witness_owners_stream_large_fields_and_preserve_provenance() {
     assert!(witness.len() > 512, "fixture must exercise the streaming path beyond the legacy fixed buffer");
 
     let result = compile(&bounded_read_source(&witness, &lock, &entry, &output_type));
+    result.validate().unwrap();
     let execution = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &bounded_witness_fixture(witness.clone()));
     assert_eq!(execution.exit_code, 0, "all bounded witness owners and hashes must execute: {:?}", execution.captured_debug);
     assert!(result.metadata.runtime.ckb_runtime_features.contains(&"ckb-bounded-witness-view".to_string()));
     assert!(result.metadata.runtime.ckb_runtime_features.contains(&"ckb-blake2b".to_string()));
+    assert!(result.metadata.runtime.ckb_runtime_accesses.iter().any(|access| {
+        access.operation == "witness-bounded-output_type-bytes32"
+            && access.provenance.range.offset.value == Some(992)
+            && access.provenance.range.length.value == Some(32)
+    }));
 
     for (owner, maximum) in [("raw", 4096), ("lock", 700), ("entry", 900), ("output_type", 1024)] {
         assert!(result.metadata.runtime.transaction_view_handles.iter().any(|handle| {
@@ -1059,6 +1073,32 @@ action inspect() -> u64 {{
             && handle.source == "GroupOutput"
             && handle.provenance.source.resolved_source == "GroupOutput"
     }));
+}
+
+#[test]
+fn bounded_witness_bytes32_cannot_read_into_an_adjacent_field() {
+    let result = compile(
+        "module bounded_witness_slice;
+         action inspect(witness offset: u64) {
+             let lock = witness::bounded_lock(source::input(0), 32);
+             let _ = witness::bytes32(lock, offset);
+         }",
+    );
+    result.validate().unwrap();
+    for offset in [1, u64::MAX] {
+        let entry = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::U64(offset)]).unwrap();
+        let witness = packed::WitnessArgs::new_builder()
+            .lock(Some(Bytes::from(vec![13; 32])).pack())
+            .input_type(Some(Bytes::from(entry)).pack())
+            .build()
+            .as_bytes();
+        let execution = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &bounded_witness_fixture(witness));
+        assert_eq!(
+            execution.exit_code,
+            cellscript::runtime_errors::CellScriptRuntimeError::BoundsCheckFailed.code() as i64,
+            "offset {offset} must fail within the lock payload"
+        );
+    }
 }
 
 #[test]

@@ -970,7 +970,9 @@ fn validate_bounded_witness_runtime_access(access: &RuntimeAccess) -> Result<Opt
     }
     let mut contract = None;
     for owner in ["raw", "lock", "entry", "output_type"] {
-        for (suffix, width) in [("size", None), ("u8", Some(1)), ("u32-le", Some(4)), ("u64-le", Some(8)), ("blake2b", None)] {
+        for (suffix, width) in
+            [("size", None), ("u8", Some(1)), ("u32-le", Some(4)), ("u64-le", Some(8)), ("bytes32", Some(32)), ("blake2b", None)]
+        {
             if access.operation == format!("witness-bounded-{owner}-{suffix}") {
                 contract = Some((owner, suffix, width));
             }
@@ -1011,7 +1013,7 @@ fn validate_bounded_witness_runtime_access(access: &RuntimeAccess) -> Result<Opt
         }
         range.length.max_inclusive
     } else {
-        let width = width.expect("bounded scalar width");
+        let width = width.expect("bounded read width");
         let range = &access.provenance.range;
         if range.kind != "bounded-range"
             || !matches!(range.offset.kind.as_str(), "static" | "dynamic")
@@ -1021,7 +1023,7 @@ fn validate_bounded_witness_runtime_access(access: &RuntimeAccess) -> Result<Opt
             || range.length.max_inclusive != Some(width)
         {
             return Err(metadata_binding_error(format!(
-                "bounded witness runtime access '{}' has an invalid scalar range",
+                "bounded witness runtime access '{}' has an invalid fixed-width range",
                 access.operation
             )));
         }

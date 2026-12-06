@@ -1110,10 +1110,7 @@ impl TypeChecker<'_> {
                         ("witness", "byte" | "u32_le" | "u64_le" | "bytes32") => {
                             self.validate_builtin_arity(name, 2, arg_types, call.span)?;
                             let bounded = Self::witness_bytes_view_parts(&arg_types[0]).is_some();
-                            if (!Self::is_witness_args_view_type(&arg_types[0]) && !bounded)
-                                || (suffix == "bytes32" && bounded)
-                                || arg_types[1] != Type::U64
-                            {
+                            if (!Self::is_witness_args_view_type(&arg_types[0]) && !bounded) || arg_types[1] != Type::U64 {
                                 return Err(CompileError::new(format!("{} expects (witness_view, offset: u64)", name), call.span));
                             }
                             if suffix == "bytes32" {

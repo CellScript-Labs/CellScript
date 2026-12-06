@@ -979,6 +979,11 @@ pub(super) fn body_ckb_runtime_features(
                     {
                         features.insert("ckb-blake2b".to_string());
                     }
+                    if func.runtime_helper()
+                        == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedBytes32)
+                    {
+                        features.insert("ckb-witness-exact-fixed-bytes".to_string());
+                    }
                 }
                 ir::IrInstruction::Call { func, .. }
                     if func.runtime_helper().is_some_and(|helper| helper.symbol().starts_with("__ckb_witness_")) =>

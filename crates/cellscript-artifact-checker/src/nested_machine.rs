@@ -33,6 +33,7 @@ mod streaming_hashes;
 mod uses;
 mod view_calls;
 mod view_values;
+mod witness_bounded_bytes;
 mod witness_bytes;
 mod witness_exact_hash;
 mod witness_resolver;
@@ -96,6 +97,7 @@ pub(crate) fn validate(
         && !has_coordinates
         && !has_allocated_parameters
         && !has_bounded_helpers
+        && !witness_bounded_bytes::is_used(record)
         && memory_hashes::callers(record, elf).is_empty()
         && allocated.constructors.is_empty()
         && selections.sites.is_empty()

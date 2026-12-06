@@ -363,6 +363,70 @@ impl CodeGenerator {
         self.emit("ret");
     }
 
+    pub(super) fn emit_runtime_bounded_witness_bytes32(&mut self, enabled: bool) {
+        const RELATIVE_OFFSET: usize = 0;
+        const OUT: usize = 8;
+        const READ_SIZE: usize = 16;
+        const RA: usize = 24;
+        const FRAME: usize = 32;
+
+        self.emit_global("__ckb_witness_bounded_bytes32");
+        self.emit_label("__ckb_witness_bounded_bytes32");
+        self.emit("# cellscript abi: a0=view,a1=owner,a2=max,a3=offset,a4=out[32]; returns a0=status");
+        if !enabled {
+            self.emit(format!("li a0, {}", CellScriptRuntimeError::SyscallFailed.code()));
+            self.emit("ret");
+            return;
+        }
+        let resolver_failed = self.fresh_label("bounded_witness_bytes32_resolver_failed");
+        let check_length = self.fresh_label("bounded_witness_bytes32_check_length");
+        let bounds = self.fresh_label("bounded_witness_bytes32_bounds");
+        let failed = self.fresh_label("bounded_witness_bytes32_failed");
+        let done = self.fresh_label("bounded_witness_bytes32_done");
+
+        self.emit_stack_adjustment(-(FRAME as i64));
+        self.emit_stack_store("ra", RA);
+        self.emit_stack_store("a3", RELATIVE_OFFSET);
+        self.emit_stack_store("a4", OUT);
+        self.emit("call __cellscript_witness_bounded_resolve");
+        self.emit(format!("bnez a4, {resolver_failed}"));
+        self.emit_stack_load("t0", RELATIVE_OFFSET);
+        self.emit(format!("bltu a1, t0, {bounds}"));
+        self.emit("sub t1, a1, t0");
+        self.emit("li t2, 32");
+        self.emit(format!("bltu t1, t2, {bounds}"));
+        self.emit("add t0, a0, t0");
+        self.emit_stack_store("t2", READ_SIZE);
+        self.emit("mv a4, a3");
+        self.emit("mv a3, a2");
+        self.emit("mv a2, t0");
+        self.emit_sp_addi("a1", READ_SIZE);
+        self.emit_stack_load("a0", OUT);
+        self.emit(format!("li a7, {}", self.runtime_abi().load_witness));
+        self.emit("ecall");
+        self.emit(format!("beqz a0, {check_length}"));
+        self.emit(format!("li t0, {CKB_LENGTH_NOT_ENOUGH}"));
+        self.emit(format!("bne a0, t0, {failed}"));
+        self.emit_label(&check_length);
+        self.emit_stack_load("t0", READ_SIZE);
+        self.emit("li t1, 32");
+        self.emit(format!("bltu t0, t1, {failed}"));
+        self.emit("li a0, 0");
+        self.emit(format!("j {done}"));
+        self.emit_label(&resolver_failed);
+        self.emit("mv a0, a4");
+        self.emit(format!("j {done}"));
+        self.emit_label(&bounds);
+        self.emit(format!("li a0, {}", CellScriptRuntimeError::BoundsCheckFailed.code()));
+        self.emit(format!("j {done}"));
+        self.emit_label(&failed);
+        self.emit(format!("li a0, {}", CellScriptRuntimeError::SyscallFailed.code()));
+        self.emit_label(&done);
+        self.emit_stack_load("ra", RA);
+        self.emit_stack_adjustment(FRAME as i64);
+        self.emit("ret");
+    }
+
     pub(super) fn emit_runtime_bounded_witness_blake2b(&mut self, enabled: bool) {
         const OUT: usize = 0;
         const RA: usize = 8;

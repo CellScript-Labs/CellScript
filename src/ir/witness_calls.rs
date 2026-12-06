@@ -37,7 +37,7 @@ impl IrGenerator<'_> {
         Some(LoweredExpr { operand: IrOperand::Var(dest), current: Some(active) })
     }
 
-    pub(super) fn lower_witness_scalar_read(
+    pub(super) fn lower_witness_read(
         &mut self,
         name: &str,
         call: &CallExpr,
@@ -53,12 +53,14 @@ impl IrGenerator<'_> {
         let (legacy_func, dest_name) = match name {
             "witness::byte" => ("__ckb_witness_u8", "witness_u8"),
             "witness::u32_le" => ("__ckb_witness_u32_le", "witness_u32_le"),
+            "witness::bytes32" => ("__ckb_witness_bytes32", "witness_bytes32"),
             _ => ("__ckb_witness_u64_le", "witness_u64_le"),
         };
         let (func, args) = if let Some((_, owner, maximum)) = witness_bytes_view_parts(&view_type) {
             let func = match name {
                 "witness::byte" => "__ckb_witness_bounded_u8",
                 "witness::u32_le" => "__ckb_witness_bounded_u32_le",
+                "witness::bytes32" => "__ckb_witness_bounded_bytes32",
                 _ => "__ckb_witness_bounded_u64_le",
             };
             (
@@ -73,7 +75,8 @@ impl IrGenerator<'_> {
         } else {
             (legacy_func, vec![lowered_view.operand, lowered_offset.operand])
         };
-        let dest = self.new_var(dest_name, IrType::U64);
+        let ty = if name == "witness::bytes32" { IrType::Array(Box::new(IrType::U8), 32) } else { IrType::U64 };
+        let dest = self.new_var(dest_name, ty);
         self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
             dest: Some(dest.clone()),
             func: crate::ir::IrCallTarget::runtime_symbol(func),

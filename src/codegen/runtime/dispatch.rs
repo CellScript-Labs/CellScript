@@ -708,6 +708,7 @@ impl CodeGenerator {
                 S::CkbWitnessBoundedU8 => self.emit_runtime_bounded_witness_word(name, 1, enabled),
                 S::CkbWitnessBoundedU32Le => self.emit_runtime_bounded_witness_word(name, 4, enabled),
                 S::CkbWitnessBoundedU64Le => self.emit_runtime_bounded_witness_word(name, 8, enabled),
+                S::CkbWitnessBoundedBytes32 => self.emit_runtime_bounded_witness_bytes32(enabled),
                 S::CkbWitnessBoundedBlake2b => self.emit_runtime_bounded_witness_blake2b(enabled),
                 S::CkbSighashAll
                 | S::CkbRequireMaturity

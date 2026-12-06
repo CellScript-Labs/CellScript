@@ -190,6 +190,7 @@ fn witness_read(
         H::CkbWitnessBoundedU8 => "u8",
         H::CkbWitnessBoundedU32Le => "u32-le",
         H::CkbWitnessBoundedU64Le => "u64-le",
+        H::CkbWitnessBoundedBytes32 => "bytes32",
         H::CkbWitnessBoundedBlake2b => "blake2b",
         _ => return Ok(None),
     };

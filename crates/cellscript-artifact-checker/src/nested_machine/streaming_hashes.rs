@@ -7,11 +7,12 @@ use super::*;
 
 const CORE: &str = "runtime:__cellscript_blake2b_transaction_span";
 const COMPRESS: &str = "runtime:__cellscript_blake2b_compress";
+const BOUNDED_WITNESS: &str = "runtime:__ckb_witness_bounded_blake2b";
 
 pub(super) fn syscall(owner: &str) -> Option<u64> {
     match owner {
         "runtime:__ckb_cell_data_blake2b_span" => Some(2092),
-        "runtime:__ckb_witness_blake2b_span" => Some(2074),
+        "runtime:__ckb_witness_blake2b_span" | BOUNDED_WITNESS => Some(2074),
         _ => None,
     }
 }
@@ -22,6 +23,43 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: 
     let targets = elf.control_flow.iter().map(|edge| (edge.address, edge.target)).collect();
     let (start, end) = extent(record, elf, owner)?;
     let mut c = Decoder { pc: start, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
+    if owner == BOUNDED_WITNESS {
+        if end - start == 8 {
+            c.li(10, 1)?;
+            return c.exact(0x8067);
+        }
+        bounded_witness_wrapper(&mut c, record)?;
+    } else {
+        span_wrapper(&mut c, record, syscall)?;
+    }
+    finish(&c, end)?;
+    validate_core(record, elf, &words, &targets)?;
+    crate::instance_machine::validate_compression(record, elf)
+}
+
+fn bounded_witness_wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord) -> Result<(), CheckerError> {
+    use Label::*;
+    c.addi(2, 2, -16)?;
+    c.hash_store(1, 2, 8, false)?;
+    c.hash_store(13, 2, 0, false)?;
+    call(c, record, witness_exact_hash::RESOLVER)?;
+    c.branch(1, 14, 0, HashFailed)?;
+    for (dest, source) in [(5, 10), (6, 11), (10, 12), (11, 13), (12, 5), (13, 6)] {
+        c.addi(dest, source, 0)?;
+    }
+    c.immediate(3, 3, 14, 2, 0)?;
+    c.constant(15, 2074)?;
+    call(c, record, CORE)?;
+    c.hash_jump(Done)?;
+    c.label(HashFailed);
+    c.addi(10, 14, 0)?;
+    c.label(Done);
+    c.immediate(3, 3, 1, 2, 8)?;
+    c.addi(2, 2, 16)?;
+    c.exact(0x8067)
+}
+
+fn span_wrapper(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, syscall: u64) -> Result<(), CheckerError> {
     use Label::*;
     c.addi(2, 2, -64)?;
     c.hash_store(1, 2, 56, false)?;
@@ -75,7 +113,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: 
         c.immediate(3, 3, register, 2, offset)?;
     }
     c.constant(15, syscall)?;
-    call(&mut c, record, CORE)?;
+    call(c, record, CORE)?;
     c.branch(1, 10, 0, HashFailed)?;
     c.hash_jump(Done)?;
     c.label(Invalid);
@@ -86,10 +124,7 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: 
     c.label(Done);
     c.immediate(3, 3, 1, 2, 56)?;
     c.addi(2, 2, 64)?;
-    c.exact(0x8067)?;
-    finish(&c, end)?;
-    validate_core(record, elf, &words, &targets)?;
-    crate::instance_machine::validate_compression(record, elf)
+    c.exact(0x8067)
 }
 
 pub(super) fn extent(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str) -> Result<(u64, u64), CheckerError> {
@@ -108,7 +143,7 @@ pub(super) fn extent(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &s
     Ok((start, end))
 }
 
-fn call(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, owner: &str) -> Result<(), CheckerError> {
+pub(super) fn call(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, owner: &str) -> Result<(), CheckerError> {
     let target = record
         .entries
         .iter()
@@ -125,7 +160,7 @@ fn call(c: &mut Decoder<'_>, record: &VerifiedLoweringRecord, owner: &str) -> Re
     }
     Ok(())
 }
-fn finish(c: &Decoder<'_>, end: u64) -> Result<(), CheckerError> {
+pub(super) fn finish(c: &Decoder<'_>, end: u64) -> Result<(), CheckerError> {
     if c.pc != end || c.branches.iter().any(|(label, target)| c.labels.get(label) != Some(target)) {
         return Err(invalid("streaming hash extent or branch target differs"));
     }

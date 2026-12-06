@@ -812,6 +812,7 @@ pub(super) fn metadata_prelude_availability(
                         Some(RuntimeHelper::CkbWitnessBoundedBlake2b) => args.len() == 3,
                         Some(RuntimeHelper::CkbCellDataBytes32) => args.len() == 2,
                         Some(RuntimeHelper::CkbWitnessBytes32) => args.len() == 2,
+                        Some(RuntimeHelper::CkbWitnessBoundedBytes32) => args.len() == 4,
                         Some(RuntimeHelper::CkbCellDataBlake2bSpan | RuntimeHelper::CkbWitnessBlake2bSpan) => args.len() == 3,
                         Some(RuntimeHelper::CkbTransactionBlake2bGather) => args.len() == 4,
                         Some(RuntimeHelper::CkbWitnessBlake2bSelectChunks) => args.len() == 6,

@@ -65,10 +65,12 @@ serialized witness; `bounded_lock`, `bounded_entry`, and
 `WitnessArgs.input_type` value used by the `CSARGv1` entry ABI. It does not
 define another envelope or another writable field.
 
-The maximum is a compile-time integer literal in `0..=65536`. A
-`WitnessBytesView<owner,max>` exposes `.size`, exact byte/u32/u64 reads, and
-full-view streaming CKB Blake2b. All offsets are relative to the selected
-logical payload. The runtime reads fixed-size headers and requested words, or
+The maximum is a compile-time unsigned bound in `0..=65536`. A
+`WitnessBytesView<owner,max>` exposes `.size`, exact byte/u32/u64 reads,
+`witness::bytes32(view, offset)`, and full-view streaming CKB Blake2b.
+All offsets are relative to the selected logical payload. A 32-byte read
+returns `[u8; 32]` and requires the entire slice to fit in that payload.
+The runtime reads fixed-size headers and requested bytes, or
 streams hash chunks directly from `LOAD_WITNESS`; it does not allocate or copy
 the complete logical value.
 

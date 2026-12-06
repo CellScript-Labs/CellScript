@@ -788,6 +788,19 @@ impl CodeGenerator {
                         self.reserve_exact_result(dest, args, &mut next_cell_slot)?;
                     }
                     IrInstruction::Call { dest: Some(dest), func, args }
+                        if match func.runtime_helper() {
+                            Some(helper @ cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBytes32) => {
+                                args.len() == 2 && crate::ir::is_raw_bytes32_runtime_result(helper, &dest.ty)
+                            }
+                            Some(helper @ cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedBytes32) => {
+                                args.len() == 4 && crate::ir::is_raw_bytes32_runtime_result(helper, &dest.ty)
+                            }
+                            _ => false,
+                        } =>
+                    {
+                        self.reserve_exact_result(dest, args, &mut next_cell_slot)?;
+                    }
+                    IrInstruction::Call { dest: Some(dest), func, args }
                         if ((matches!(
                             func.runtime_helper(),
                             Some(
@@ -806,9 +819,6 @@ impl CodeGenerator {
                                 )
                                 && args.len() == 4)
                             || (func.runtime_helper()
-                                == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBytes32)
-                                && args.len() == 2)
-                            || (func.runtime_helper()
                                 == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedBlake2b)
                                 && args.len() == 3)
                             || (func.runtime_helper()
@@ -816,12 +826,7 @@ impl CodeGenerator {
                                     cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBlake2bSelectChunks,
                                 )
                                 && args.len() == 6))
-                            && ((dest.ty == IrType::Hash
-                                && func.runtime_helper()
-                                    != Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBytes32))
-                                || func
-                                    .runtime_helper()
-                                    .is_some_and(|helper| crate::ir::is_raw_bytes32_runtime_result(helper, &dest.ty))) =>
+                            && dest.ty == IrType::Hash =>
                     {
                         self.reserve_exact_result(dest, args, &mut next_cell_slot)?;
                     }

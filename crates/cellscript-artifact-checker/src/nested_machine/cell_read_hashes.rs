@@ -41,6 +41,9 @@ pub(crate) fn validate_all(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> 
         if entry.id == witness_bytes::OWNER {
             witness_bytes::validate(record, elf)?;
         }
+        if entry.id == witness_bounded_bytes::OWNER {
+            witness_bounded_bytes::validate(record, elf)?;
+        }
         if entry.id == "runtime:__ckb_cell_data_hash_field" {
             hash_fields::validate(record, elf, &entry.id, 1)?;
         }
@@ -63,6 +66,7 @@ fn validate_raw_byte_domains(record: &VerifiedLoweringRecord) -> Result<(), Chec
             }
             let read_arity = match call.target.as_str() {
                 "__ckb_cell_data_bytes32" | "__ckb_witness_bytes32" => Some(2),
+                "__ckb_witness_bounded_bytes32" => Some(4),
                 "__ckb_cell_lock_args32"
                 | "__ckb_cell_type_args32"
                 | "__ckb_witness_lock_exact32"

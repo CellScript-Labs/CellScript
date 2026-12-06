@@ -138,6 +138,7 @@ pub(crate) fn is_raw_bytes32_runtime_result(helper: RuntimeHelper, ty: &IrType) 
             | RuntimeHelper::CkbCellLockArgs32
             | RuntimeHelper::CkbCellTypeArgs32
             | RuntimeHelper::CkbWitnessBytes32
+            | RuntimeHelper::CkbWitnessBoundedBytes32
             | RuntimeHelper::CkbWitnessLockExact32
             | RuntimeHelper::CkbWitnessInputTypeExact32
             | RuntimeHelper::CkbWitnessOutputTypeExact32

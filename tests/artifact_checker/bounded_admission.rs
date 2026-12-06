@@ -537,6 +537,46 @@ fn raw_witness_bytes_reject_rebound_capacity_length_pointer_and_syscall_mutation
 }
 
 #[test]
+fn bounded_witness_bytes32_binds_the_machine_read_and_status() {
+    let source = "module bounded_witness_machine;
+                  action inspect(witness offset: u64) {
+                      let view = witness::bounded_output_type(source::input(0), 64);
+                      let value = witness::bytes32(view, offset);
+                      require value == value;
+                  }";
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let valid = Fixture::from_result(
+            compile(source, CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() }).unwrap(),
+        );
+        valid.check().unwrap();
+        let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+        for (helper, original) in [(true, 0x02000393), (true, 0x00813503), (false, 0x04000613)] {
+            let word = elf
+                .instructions
+                .iter()
+                .find(|word| {
+                    word.word == original
+                        && valid.record.blocks.iter().any(|block| {
+                            block.range.contains(word.address)
+                                && (block.owner_entry == "runtime:__ckb_witness_bounded_bytes32") == helper
+                        })
+                })
+                .expect("independently checked read width, destination or call bound");
+            let mut changed = valid.clone();
+            changed.replace_machine_word(word.address, word.word.wrapping_add(1 << 20));
+            assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+        }
+        let helper = valid.record.entries.iter().find(|entry| entry.id == "runtime:__ckb_witness_bounded_bytes32").unwrap();
+        let target = valid.record.blocks.iter().find(|block| block.id == helper.entry_block).unwrap().range.start;
+        let call = elf.control_flow.iter().find(|edge| edge.target == target).unwrap();
+        let status = elf.instructions.iter().find(|word| word.address == call.address + 4).unwrap();
+        let mut changed = valid.clone();
+        changed.replace_machine_word(status.address, status.word ^ (1 << 12));
+        assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+}
+
+#[test]
 fn exact_witness_resolver_rejects_rebound_table_lengths_sources_owners_and_results() {
     let source = "module witness_resolver_proof;\naction inspect() -> u64 { \nlet bytes = witness::lock_exact32(source::input(0));\nrequire bytes == bytes; return 0; }";
     let valid =
