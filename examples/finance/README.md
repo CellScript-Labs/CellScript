@@ -110,6 +110,8 @@ pool administrator. Any owner with the admitted assets may operate the pool.
 | 2, B→A | Input is `b_max>0`; output must meet `min_a`; `a_max=shares=min_b=0` |
 | 3, deposit | `a_max`, `b_max` are deposit maxima; `shares` is minimum LP received; `min_a=min_b=0` |
 | 4, withdraw | `shares>0` is authentic LP burned; outputs meet `min_a`, `min_b`; `a_max=b_max=0` |
+| 10, A→B exact output | `b_max>0` is the exact B output and `a_max>0` bounds A input; `shares=min_a=min_b=0` |
+| 11, B→A exact output | `a_max>0` is the exact A output and `b_max>0` bounds B input; `shares=min_a=min_b=0` |
 
 The same ordinary Lock also has composable reserve-leg modes. They retain all
 state, configuration, actual reserve, predecessor-sibling, capacity and supply
@@ -137,6 +139,27 @@ The Pool Lock binds the A/B reserves and amount fields to sold and bought
 sides before validating a swap. One reserve predicate checks both directions
 and both execution contexts. Wallet swaps then check the owner's asset refunds
 and change against the actual Cells. [Pool source](pool/src/main.cell)
+
+### Native CKB reserve
+
+The native profile sets `asset_a` to the zero hash and pairs it with the
+exact admitted token Type as `asset_b`. The native reserve is the actual
+untyped sibling of the pool state, guarded by the bound reserve Lock. Its
+capacity equals its measured occupied capacity plus the reserve amount
+in shannons. The pool checks this equation on both sides of each
+transition and preserves the reserve's occupied capacity.
+
+A native wallet input or output is an empty untyped Cell. Its amount is
+capacity above measured occupancy. Wallet modes 1, 2, 10 and 11 support
+both directions and amount modes. Modes 0, 3 and 4 initialize the pool,
+add liquidity and redeem LP shares. An explicitly selected wallet
+funding Cell pays for storage or fees outside the matched reserve and
+asset roles. Any LP Cell capacity released by a full burn returns under
+the LP holder's Lock.
+
+This profile confines native operations to wallet modes. It keeps the
+fixed reserve layout and the permanently locked minimum LP shares.
+[Native pool SDK](../finance_client/native_pool.rs)
 
 For an exact output `b` from reserves `x,y`, the required A input is exactly
 `ceil(x*b*10000/((y-b)*(10000-fee)))`. It must fit the admitted reserve bound and

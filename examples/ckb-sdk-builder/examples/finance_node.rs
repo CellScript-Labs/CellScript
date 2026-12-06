@@ -56,6 +56,10 @@ mod migration;
 #[path = "../../finance_client/native_capacity.rs"]
 #[allow(dead_code)]
 mod native_capacity;
+#[path = "finance_node/native_pool.rs"]
+mod native_pool;
+#[path = "../../finance_client/native_pool.rs"]
+mod native_pool_cells;
 #[path = "finance_node/native_settlement.rs"]
 mod native_settlement;
 #[path = "finance_node/operations.rs"]
@@ -138,6 +142,7 @@ struct Options {
     split_route: bool,
     fee_tiers: bool,
     native_settlement: bool,
+    native_pool: bool,
     backed_claims: bool,
     migration: bool,
     temporal: bool,
@@ -174,6 +179,7 @@ impl Options {
             split_route: false,
             fee_tiers: false,
             native_settlement: false,
+            native_pool: false,
             backed_claims: false,
             migration: false,
             temporal: false,
@@ -204,6 +210,7 @@ impl Options {
                     value.split_route = next == "split-route";
                     value.fee_tiers = next == "fee-tiers";
                     value.native_settlement = next == "native-settlement";
+                    value.native_pool = next == "native-pool";
                     value.backed_claims = next == "backed-claims";
                     value.migration = next == "liquidity-migration";
                     value.temporal = next == "temporal";
@@ -211,8 +218,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "native-settlement" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, native-settlement, backed-claims, liquidity-migration, temporal or lp-portfolio"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
                     }
                 }
                 "--profile" => {
@@ -236,6 +243,7 @@ impl Options {
             || value.split_route
             || value.fee_tiers
             || value.native_settlement
+            || value.native_pool
             || value.backed_claims
             || value.migration
             || value.temporal
@@ -291,6 +299,8 @@ impl Options {
             "concentrated-pool"
         } else if self.native_settlement {
             "native-settlement"
+        } else if self.native_pool {
+            "native-pool"
         } else if self.backed_claims {
             "backed-claims"
         } else if self.migration {
@@ -360,6 +370,8 @@ fn application_source_hashes() -> Value {
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
         ("finance_node/migration.rs", include_str!("finance_node/migration.rs")),
         ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
+        ("finance_node/native_pool.rs", include_str!("finance_node/native_pool.rs")),
+        ("finance_client/native_pool.rs", include_str!("../../finance_client/native_pool.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
         ("finance_node/operations.rs", include_str!("finance_node/operations.rs")),
@@ -716,6 +728,14 @@ fn execute(options: &Options) -> Result<()> {
             protocol_elf_hashes.insert(asset.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(asset.code())));
             eprintln!("[finance-node] validating native capacity and signed mixed settlements");
             return native_settlement::run(&mut node, &asset);
+        }
+        if options.native_pool {
+            let programs = protocol::Programs::compile(&options.root, &node.run_dir, &options.cellc, &node, false)?;
+            for program in native_pool::programs(&programs) {
+                protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
+            }
+            eprintln!("[finance-node] exercising native CKB pool custody and LP settlement");
+            return native_pool::run(&mut node, &programs);
         }
         if options.backed_claims {
             let programs = backed_claims::Programs::compile(&node, &options.root, &options.cellc)?;

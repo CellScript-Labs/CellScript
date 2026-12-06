@@ -10,6 +10,8 @@ mod cost_measurement;
 mod finance_claim_swap;
 #[path = "support/finance_migration_scenario.rs"]
 mod finance_migration_scenario;
+#[path = "support/finance_native_pool.rs"]
+mod finance_native_pool;
 #[path = "support/finance_pool_boundaries.rs"]
 mod finance_pool_boundaries;
 #[path = "support/finance_protocol_bundle.rs"]
@@ -229,10 +231,14 @@ fn assert_model_state(state: quote::PoolState, model: &Value) {
 }
 
 fn model(operations: &[Value]) -> Value {
+    model_with_reserves([100_000, 500_000], operations)
+}
+
+fn model_with_reserves([a, b]: [u128; 2], operations: &[Value]) -> Value {
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/finance_model.mjs");
     let mut child =
         Command::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-    let request = json!({"a":"100000","b":"500000","fee":"30","operations":operations});
+    let request = json!({"a":a.to_string(),"b":b.to_string(),"fee":"30","operations":operations});
     child.stdin.take().unwrap().write_all(&serde_json::to_vec(&request).unwrap()).unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

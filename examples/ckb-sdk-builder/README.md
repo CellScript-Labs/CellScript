@@ -311,6 +311,23 @@ limits and raw results. The new result is `operations_budget_validation`, with
 an explicit namespace `kind`; the historical v2 result remains
 `resource_budget_validation`.
 
+### Native CKB pool custody
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+  --cellc target/debug/cellc --lane native-pool \
+  --run-dir target/finance-node/native-pool
+```
+
+The fixture creates a genuine native CKB/token pool with a Type ID and
+two authenticated reserve Cells. It executes both swap directions and
+both amount modes, adds liquidity, and redeems an LP holding in two
+transactions. The report measures native reserve principal, occupied and
+total capacity separately at each revision. It also reports transaction
+fees and occupied capacity for all input and output Cells.
+[Pool authoring profile](../finance/README.md#native-ckb-reserve)
+
 ### Fully backed claim fixture
 
 The `--lane backed-claims` fixture freezes the claim deployment to the

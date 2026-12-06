@@ -35,6 +35,15 @@ for (const operation of request.operations) {
     if (operation.kind === 'swap_a') { x += input; y -= received; }
     else { y += input; x -= received; }
     trace.push({ operation: operation.kind, before, a: x, b: y, supply, input, received });
+  } else if (operation.kind === 'swap_a_out' || operation.kind === 'swap_b_out') {
+    const received = BigInt(operation.amount);
+    const forward = operation.kind === 'swap_a_out';
+    const [sold, bought] = forward ? [x, y] : [y, x];
+    if (received <= 0n || received >= bought) throw new Error('invalid exact output');
+    const input = ceil(sold * 10000n, received, (bought - received) * (10000n - fee));
+    if (forward) { x += input; y -= received; }
+    else { y += input; x -= received; }
+    trace.push({ operation: operation.kind, before, a: x, b: y, supply, input, received });
   } else if (operation.kind === 'withdraw') {
     const burned = operation.shares === 'circulating' ? supply - 1000n : BigInt(operation.shares);
     const paidA = floor(burned, x, supply), paidB = floor(burned, y, supply);

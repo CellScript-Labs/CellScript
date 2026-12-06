@@ -28,7 +28,13 @@ private fn check_reserve() -> bool {
     let pool = data.pool;
     let controller = data.controller;
     let asset = data.asset;
-    ckb::require_cell_type_hash(reserve, asset);
+    if (asset == Hash::zero()) {
+        if (ckb::cell_has_type(reserve) || ckb::cell_capacity(reserve) as u128 != ckb::cell_occupied_capacity(reserve) as u128 + data.amount) {
+            return false;
+        }
+    } else {
+        ckb::require_cell_type_hash(reserve, asset);
+    }
     let mut found_input = 0;
     let mut found_output = 0;
     let mut i = 0;

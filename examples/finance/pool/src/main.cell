@@ -41,6 +41,10 @@ private const COMPOSE_EXACT_OUTPUT_B_FOR_A: u64 = 8;
 
 private const COMPOSE_DEPOSIT_LIQUIDITY: u64 = 9;
 
+private const SWAP_EXACT_OUTPUT_A_FOR_B: u64 = 10;
+
+private const SWAP_EXACT_OUTPUT_B_FOR_A: u64 = 11;
+
 private const MAX_AMOUNT: u128 = 1000000000000;
 
 private const MINIMUM_LP: u128 = 1000;
@@ -74,6 +78,18 @@ witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u
 
 private fn read_wallet_asset(index: u64, asset: Hash, owner: Hash) -> (bool, u128) {
     let cell = source::input(index);
+    if (asset == Hash::zero()) {
+        if !wallet_funding(index, owner) {
+            return (false, 0);
+        }
+        let capacity = ckb::cell_capacity(cell);
+        let occupied = ckb::cell_occupied_capacity(cell);
+        if (capacity < occupied) {
+            return (false, 0);
+        }
+        let amount = (capacity - occupied) as u128;
+        return (amount <= MAX_AMOUNT, amount);
+    }
     if ckb::cell_data_size(cell) != 16 {
         return (false, 0);
     }
@@ -92,7 +108,14 @@ private fn read_wallet_asset(index: u64, asset: Hash, owner: Hash) -> (bool, u12
 
 private fn output_asset(index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
     let cell = source::output(index);
-    if (ckb::cell_data_size(cell) != 16) || (amount > MAX_AMOUNT) {
+    if (amount > MAX_AMOUNT) {
+        return false;
+    }
+    if (asset == Hash::zero()) {
+        return output_change(index, owner)
+            && (ckb::cell_capacity(cell) as u128 == ckb::cell_occupied_capacity(cell) as u128 + amount);
+    }
+    if (ckb::cell_data_size(cell) != 16) {
         return false;
     }
     ckb::require_cell_type_hash(cell, asset);
@@ -104,6 +127,9 @@ private fn output_asset(index: u64, asset: Hash, owner: Hash, amount: u128) -> b
 private fn refund_asset(input_index: u64, output_index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
     if !output_asset(output_index, asset, owner, amount) {
         return false;
+    }
+    if (asset == Hash::zero()) {
+        return ckb::cell_occupied_capacity(source::input(input_index)) == ckb::cell_occupied_capacity(source::output(output_index));
     }
     return (ckb::cell_capacity(source::input(input_index)) == ckb::cell_capacity(source::output(output_index)));
 }
@@ -137,7 +163,13 @@ amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
     if (amount > MAX_AMOUNT) || (reserve.amount != amount) {
         return false;
     }
-    ckb::require_cell_type_hash(cell, asset);
+    if (asset == Hash::zero()) {
+        if (ckb::cell_has_type(cell) || ckb::cell_capacity(cell) as u128 != ckb::cell_occupied_capacity(cell) as u128 + amount) {
+            return false;
+        }
+    } else {
+        ckb::require_cell_type_hash(cell, asset);
+    }
     ckb::require_cell_lock_script_hash_type(cell, reserve_code_hash(), 4);
     if (reserve.pool != pool) {
         return false;
@@ -150,6 +182,9 @@ amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
     }
     ckb::require_cell_lock_args32(cell, ckb::cell_data_blake2b_span(cell, 16, 96).0);
     ckb::require_input_out_point(cell, previous_tx, previous_index);
+    if (asset == Hash::zero()) {
+        return ckb::cell_occupied_capacity(cell) == ckb::cell_occupied_capacity(source::output(output_index));
+    }
     return ckb::cell_capacity(cell) == ckb::cell_capacity(source::output(output_index));
 }
 
@@ -162,7 +197,13 @@ private fn output_reserve(index: u64, amount: u128, pool: Hash, controller: Hash
     if (amount > MAX_AMOUNT) || (reserve.amount != amount) {
         return false;
     }
-    ckb::require_cell_type_hash(cell, asset);
+    if (asset == Hash::zero()) {
+        if (ckb::cell_has_type(cell) || ckb::cell_capacity(cell) as u128 != ckb::cell_occupied_capacity(cell) as u128 + amount) {
+            return false;
+        }
+    } else {
+        ckb::require_cell_type_hash(cell, asset);
+    }
     ckb::require_cell_lock_script_hash_type(cell, reserve_code_hash(), 4);
     if (reserve.pool != pool) {
         return false;
@@ -538,7 +579,8 @@ next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash) -> bool {
     if (amounts.shares != 0) || (next.total_lp != prior.total_lp) {
         return false;
     }
-    let wallet_swap = (mode == SWAP_A_FOR_B) || (mode == SWAP_B_FOR_A);
+    let wallet_exact_input = (mode == SWAP_A_FOR_B) || (mode == SWAP_B_FOR_A);
+    let wallet_swap = wallet_exact_input || (mode >= SWAP_EXACT_OUTPUT_A_FOR_B);
     // The spending application binds the trader's destination in a composed leg.
     if !wallet_swap && (owner != Hash::zero()) {
         return false;
@@ -553,8 +595,9 @@ next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash) -> bool {
         witness_amount: amounts.b_max,
         witness_minimum: amounts.min_b,
     };
-    let a_to_b = (mode == SWAP_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_OUTPUT_A_FOR_B);
-    let exact_input = wallet_swap || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_B_FOR_A);
+    let a_to_b = (mode == SWAP_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_A_FOR_B)
+        || (mode == COMPOSE_EXACT_OUTPUT_A_FOR_B) || (mode == SWAP_EXACT_OUTPUT_A_FOR_B);
+    let exact_input = wallet_exact_input || (mode == COMPOSE_EXACT_INPUT_A_FOR_B) || (mode == COMPOSE_EXACT_INPUT_B_FOR_A);
     let sold = if a_to_b { side_a } else { side_b };
     let bought = if a_to_b { side_b } else { side_a };
     let swap = verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: fee).result;
@@ -587,10 +630,11 @@ private fn valid_balances(balances: PoolBalances) -> bool {
 private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
-    if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) || (mode > COMPOSE_DEPOSIT_LIQUIDITY) {
+    if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) || (mode > SWAP_EXACT_OUTPUT_B_FOR_A) {
         return false;
     }
-    if (mode <= REDEEM_LIQUIDITY) && ((input_base > 25) || (output_base > 24)) {
+    let wallet_mode = (mode <= REDEEM_LIQUIDITY) || (mode >= SWAP_EXACT_OUTPUT_A_FOR_B);
+    if wallet_mode && ((input_base > 25) || (output_base > 24)) {
         return false;
     }
     if (amounts.a_max > MAX_AMOUNT) || (amounts.b_max > MAX_AMOUNT) || (amounts.shares > MAX_AMOUNT) {
@@ -631,7 +675,13 @@ private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: Wit
         asset_b: committed.asset_b,
         lp: committed.lp,
     };
-    if (assets.asset_a == assets.asset_b) || (committed.network != network_domain()) {
+    if or {
+        assets.asset_a == assets.asset_b,
+        assets.asset_b == Hash::zero(),
+        committed.network != network_domain(),
+        (assets.asset_a == Hash::zero()) && !wallet_mode,
+    }
+    {
         return false;
     }
     let fee = committed.fee;
@@ -708,7 +758,7 @@ private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: Wit
         return matches_deposit(prior_balances, next_balances, quote)
             && output_shares(output_base + 3, quote.minted, assets.pool, assets.pool_code, assets.lp, owner);
     }
-    if mode <= REDEEM_LIQUIDITY {
+    if wallet_mode {
         if (inputs <= input_base + 4) || (outputs <= output_base + 5) || !wallet_funding(input_base + 3,
         owner) {
             return false;
