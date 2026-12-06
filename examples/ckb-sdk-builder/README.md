@@ -313,6 +313,14 @@ an explicit namespace `kind`; the historical v2 result remains
 
 ### Native CKB pool custody
 
+Pass `--artifact-assurance compiled` to `finance_node` to exercise locked
+source admission, generated builders and signed transactions without lowering
+sidecars. The default `independent` mode qualifies the separate checker
+product. Both use the pinned CKB consensus path. The compiled ProtocolBundle
+adapter binds immutable deployments to their live code Cells and labels the
+result `compiled-source`. See the
+[ordinary composition guide](../../docs/wiki/Tutorial-17-ProtocolBundle-End-to-End.md#compose-ordinary-compiled-artifacts).
+
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
   --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \

@@ -1,12 +1,11 @@
 # Tutorial 17: ProtocolBundle End to End
 
-ProtocolBundle v1 composes two or more independently compiled CKB Script
-artifacts into one transaction while keeping every Script's artifact identity,
-transaction claims, and evidence separate. Sections 1–7 explain the existing
-closed-role flow from checked ELF files through an externally signed, bounded
-confirmation receipt. Sections 8–11 cover the accepted bounded profiles, their
-executable examples, and open work. Use the native compiler and its matching
-artifact checker for the ELF and transaction evidence in this tutorial.
+ProtocolBundle composes one or more authored CKB Script groups into one
+transaction and binds each group to an entry, artifact and deployment. The
+ordinary flow below uses locked local sources and immutable data-hash
+deployments. Sections 1–11 describe independent admission and its checked
+cross-Script selection policies. A bundle containing a spawned verifier also
+requires an authored transaction group.
 
 For a Chinese narrative with a raw Rust comparison, read
 [Organizing multiple CKB contracts](../tutorials/CELLSCRIPT_CROSS_CONTRACT_NERVOS_TALK.md).
@@ -16,6 +15,51 @@ its proposals are separate from the capabilities demonstrated here.
 The current endpoint records a canonical-chain inclusion and caller-selected
 depth without claiming absolute finality. Automatic builder-selected live Cells
 and independently measured per-Script-Group cycles remain open.
+
+## Compose ordinary compiled artifacts
+
+Use `cellc build --frozen --offline` to produce an ELF and compile metadata.
+Generate the action builder from that metadata when the selected entry is an
+action. For each item in `artifacts` in a
+`cellscript-protocol-bundle-input-v1` manifest, include a `compiled_source`
+object. Its `package` path is relative to the bundle manifest directory and
+must stay inside that directory. The environment supplies the locked chain
+ID and genesis hash. An optional `artifact` selects a named artifact.
+
+```json
+{
+  "compiled_source": { "package": "packages/token", "environment": "local" },
+  "files": {
+    "artifact": "artifacts/token.elf",
+    "metadata": "artifacts/token.elf.meta.json",
+    "builder_manifest": "builders/token/cellscript-builder-manifest.json"
+  }
+}
+```
+
+These are two fields within an artifact item. Supply its package coordinate,
+lock node, selected entry, Script, deployment and transaction claims as
+described in the following sections.
+
+```bash
+cellc protocol bundle check bundle.json --artifact-assurance compiled --json
+```
+
+The native CLI rebuilds each selected entry from the locked source and
+compares the ELF and metadata with the supplied files. In a native application,
+`compile_ordinary_module` returns the frozen compile result.
+`check_compiled_protocol_bundle` can reuse those results and checks the same
+artifact bindings. Both paths produce a
+`cellscript-protocol-bundle-compiled-report-v1` with
+`structural_verification: "not-provided"`. A Rust client passes the report and
+the bundle hash from its trusted native admission to
+`materialize_compiled_protocol_bundle_report`. Generated TypeScript selects
+the same route with `createProtocolBundleClient(runtime, "compiled")`. The
+runtime must supply the native admission result through its trusted boundary.
+Resolve live inputs and verify code dependencies before collecting signatures.
+
+Closed roles, exact selection contracts, compatible open handles, Type-hash
+deployment lines, and spawned verifiers require the independent flow below.
 
 ## Before starting: three different operations
 

@@ -44,6 +44,9 @@ impl CommandExecutor {
             ));
         }
         let elf = metadata.artifact_format == "RISC-V ELF";
+        if elf && args.production && !independent {
+            return Err(crate::error::CompileError::without_span("ELF production verification requires independent evidence"));
+        }
         let (checker_report, lowering_record_path, source_map_path) = if elf && independent {
             let lowering_record_path = args
                 .lowering_record
@@ -236,8 +239,8 @@ impl CommandExecutor {
                 println!("  Source map: {}", path.display());
             }
         } else {
-            println!("  Structural verification: not applicable to assembly");
-            println!("  Lowering-record verification: not applicable to assembly");
+            println!("  Structural verification: {structural_status}");
+            println!("  Lowering-record verification: {structural_status}");
         }
         println!("  CKB-VM evidence: not executed");
         println!("  Chain evidence: not provided");
@@ -267,7 +270,12 @@ impl CommandExecutor {
     }
 
     pub(super) fn protocol_bundle_check(args: ProtocolBundleCheckArgs) -> Result<()> {
-        let report = if let Some(open) = args.open_admission.as_deref() {
+        let report = if args.artifact_assurance == Some(crate::ArtifactAssurance::Compiled) {
+            if args.open_admission.is_some() {
+                return Err(crate::error::CompileError::without_span("open admission requires independently verified artifacts"));
+            }
+            crate::protocol_bundle::check_compiled_protocol_bundle_file(&args.manifest)?
+        } else if let Some(open) = args.open_admission.as_deref() {
             crate::protocol_bundle::check_protocol_bundle_with_open_handles_file(&args.manifest, open)?
         } else {
             crate::protocol_bundle::check_protocol_bundle_file(&args.manifest)?

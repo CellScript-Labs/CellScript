@@ -26,7 +26,7 @@ impl Programs {
         copy_package(&root.join("examples/finance_math"), &packages.join("finance_math"))?;
         let artifacts = run.join("artifacts");
         let compile = |name: &str, action| {
-            Program::compile(&packages.join("finance").join(name), name, action, cellc, &backend.chain, &backend.genesis, &artifacts)
+            Program::compile(&packages.join("finance").join(name), name, action, cellc, backend, &artifacts)
                 .with_context(|| format!("compile the {name} package for the private node"))
         };
         let asset = compile("asset", true)?;

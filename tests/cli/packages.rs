@@ -364,7 +364,7 @@ action ping() -> u64 {
 
     let result = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .arg(&input)
-        .args(["--target", "riscv64-elf", "--json", "-o"])
+        .args(["--target", "riscv64-elf", "--artifact-assurance", "independent", "--json", "-o"])
         .arg(&output)
         .output()
         .unwrap();

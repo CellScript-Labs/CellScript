@@ -65,8 +65,7 @@ impl Programs {
         copy_package(&root.join("examples/finance"), &finance)?;
         copy_package(&root.join("examples/finance_math"), &packages.join("finance_math"))?;
         let artifacts = node.run_dir.join("artifacts");
-        let compile =
-            |name, action| Program::compile(&finance.join(name), name, action, cellc, &node.chain, &node.genesis, &artifacts);
+        let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let asset = compile("asset", true)?;
         let reserve = compile("reserve", false)?;
         let state_lock = compile("concentrated-state-lock", false)?;
@@ -77,8 +76,7 @@ impl Programs {
             "concentrated-range-funding",
             EntrySelection::Action("verify_funding".into()),
             cellc,
-            &node.chain,
-            &node.genesis,
+            node,
             &artifacts,
         )?;
         ensure!(position.code().len() <= 104 * 1024, "concentrated position exceeds its ELF budget");

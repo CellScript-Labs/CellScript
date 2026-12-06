@@ -695,6 +695,7 @@ pub struct VerifyArtifactArgs {
 #[derive(Debug, Default)]
 pub struct ProtocolBundleCheckArgs {
     pub manifest: PathBuf,
+    pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub open_admission: Option<PathBuf>,
     pub output: Option<PathBuf>,
     pub json: bool,

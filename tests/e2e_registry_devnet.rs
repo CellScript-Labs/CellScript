@@ -2186,7 +2186,7 @@ fn cellc_bin() -> std::path::PathBuf {
 fn cellc_build(pkg_dir: &std::path::Path) -> std::path::PathBuf {
     let output = std::process::Command::new(cellc_bin())
         .current_dir(pkg_dir)
-        .args(["build", "--target", "riscv64-elf", "--target-profile", "ckb", "--json"])
+        .args(["build", "--target", "riscv64-elf", "--target-profile", "ckb", "--artifact-assurance", "independent", "--json"])
         .output()
         .expect("cellc build failed");
     assert!(output.status.success(), "cellc build failed: {}", String::from_utf8_lossy(&output.stderr));

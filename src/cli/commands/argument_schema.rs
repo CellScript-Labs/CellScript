@@ -899,11 +899,12 @@ impl CliParser {
                     .arg_required_else_help(true)
                     .subcommand(
                         ClapCommand::new("bundle")
-                            .about("Compose independently checked artifacts into one transaction skeleton")
+                            .about("Compose admitted artifacts into one transaction skeleton")
                             .arg_required_else_help(true)
                             .subcommand(
                                 ClapCommand::new("check")
                                     .about("Verify artifact identities and reject transaction-role conflicts offline")
+                                    .arg(Arg::new("artifact-assurance").long("artifact-assurance").value_parser(["compiled", "independent"]).help("Select locked local source admission or independent admission (default)"))
                                     .arg(
                                         Arg::new("manifest")
                                             .value_name("BUNDLE_JSON")

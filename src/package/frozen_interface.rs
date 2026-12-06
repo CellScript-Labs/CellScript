@@ -4,7 +4,7 @@
 //! independent source-equivalence proof or open-handle admission.
 use super::{DependencyScope, Lockfile, PackageManager, PackageSource, ResolutionOptions};
 use crate::error::{CompileError, Result};
-use crate::{CompileEntryScope, CompileOptions, ExecutableSurfacePolicy};
+use crate::{ArtifactAssurance, CompileEntryScope, CompileMetadata, CompileOptions, CompileResult, ExecutableSurfacePolicy};
 use camino::{Utf8Path, Utf8PathBuf};
 use cellscript_artifact_checker::{canonical_bytes, canonical_hash, interface::CheckedModuleProjection, CheckerBudgets};
 use serde::Serialize;
@@ -65,6 +65,51 @@ impl FrozenPackageModule {
     /// Exact stored bytes; callers cannot mutate a checked context's bundle.
     pub fn bundle(&self) -> [&[u8]; 4] {
         std::array::from_fn(|index| self.bundle[index].as_slice())
+    }
+}
+
+/// Executable and interface compiled from a captured, locked source closure.
+/// Its identity is a local compiler result. It conveys no machine-code receipt.
+#[derive(Debug)]
+pub struct FrozenCompiledModule {
+    context: Context,
+    context_id: String,
+    compiled: CompileResult,
+}
+
+impl FrozenCompiledModule {
+    pub fn context_identity(&self) -> &str {
+        &self.context_id
+    }
+
+    pub fn context_bytes(&self) -> Result<Vec<u8>> {
+        canonical_bytes(&self.context).map_err(checker_error)
+    }
+
+    pub fn artifact(&self) -> &[u8] {
+        &self.compiled.artifact_bytes
+    }
+
+    pub fn metadata(&self) -> &CompileMetadata {
+        &self.compiled.metadata
+    }
+
+    pub fn deployment_network(&self) -> (&str, &str) {
+        (&self.context.chain_id, &self.context.network_genesis)
+    }
+
+    pub fn package_coordinate(&self) -> String {
+        let owner = &self.context.modules[&self.context.entry_module].package;
+        let package = &self.context.packages[owner];
+        match &package.namespace {
+            Some(namespace) => format!("{namespace}/{}@{}", package.name, package.version),
+            None => format!("{}@{}", package.name, package.version),
+        }
+    }
+
+    pub fn lock_node_identity(&self) -> String {
+        let owner = &self.context.modules[&self.context.entry_module].package;
+        format!("frozen-root:{}:{owner}", self.context.lock_hash)
     }
 }
 
@@ -137,11 +182,55 @@ pub fn compile_module(
     mut options: CompileOptions,
     selection: EntrySelection,
 ) -> Result<FrozenPackageModule> {
+    if options.artifact_assurance != ArtifactAssurance::Independent {
+        return Err(invalid(
+            "checked module projection requires independent artifact evidence; use compile_ordinary_module for source identity",
+        ));
+    }
+    options.source_contracts = true;
+    let FrozenCompiledModule { context, context_id, compiled } = compile_frozen_source(root, environment, options, selection)?;
+    let bundle = [
+        compiled.artifact_bytes,
+        serde_json::to_vec(&compiled.metadata)?,
+        canonical_bytes(compiled.verified_lowering_record.as_ref().ok_or_else(|| invalid("frozen module has no lowering record"))?)
+            .map_err(checker_error)?,
+        canonical_bytes(compiled.source_artifact_map.as_ref().ok_or_else(|| invalid("frozen module has no source map"))?)
+            .map_err(checker_error)?,
+    ];
+    let projection = cellscript_artifact_checker::interface::project_bundle(
+        &bundle[0],
+        &bundle[1],
+        &bundle[2],
+        &bundle[3],
+        &CheckerBudgets::default(),
+    )
+    .map_err(checker_error)?;
+    Ok(FrozenPackageModule { context, context_id, bundle, projection })
+}
+
+/// Establish the same frozen source and environment identity without emitting
+/// verification evidence. Consumers choose whether their policy accepts it.
+pub fn compile_ordinary_module(
+    root: &Utf8Path,
+    environment: &str,
+    mut options: CompileOptions,
+    selection: EntrySelection,
+) -> Result<FrozenCompiledModule> {
+    options.artifact_assurance = ArtifactAssurance::Compiled;
+    options.source_contracts = true;
+    compile_frozen_source(root, environment, options, selection)
+}
+
+fn compile_frozen_source(
+    root: &Utf8Path,
+    environment: &str,
+    mut options: CompileOptions,
+    selection: EntrySelection,
+) -> Result<FrozenCompiledModule> {
     if options.target.as_deref().is_some_and(|target| target != "riscv64-elf") {
         return Err(invalid("frozen interface projection requires a RISC-V ELF bundle"));
     }
     options.target = Some("riscv64-elf".into());
-    options.source_contracts = true;
     crate::validate_compile_options(&options)?;
     let root = crate::canonical_utf8_path(root)?;
     if !root.is_dir() {
@@ -230,29 +319,11 @@ pub fn compile_module(
                 return Err(invalid("compiled source digest differs from its frozen module"));
             }
         }
-        let bundle = [
-            compiled.artifact_bytes,
-            serde_json::to_vec(&compiled.metadata)?,
-            canonical_bytes(
-                compiled.verified_lowering_record.as_ref().ok_or_else(|| invalid("frozen module has no lowering record"))?,
-            )
-            .map_err(checker_error)?,
-            canonical_bytes(compiled.source_artifact_map.as_ref().ok_or_else(|| invalid("frozen module has no source map"))?)
-                .map_err(checker_error)?,
-        ];
-        let projection = cellscript_artifact_checker::interface::project_bundle(
-            &bundle[0],
-            &bundle[1],
-            &bundle[2],
-            &bundle[3],
-            &CheckerBudgets::default(),
-        )
-        .map_err(checker_error)?;
         if canonical_bytes(&before).map_err(checker_error)?.len() > MAX_FILE {
             return Err(invalid("frozen module source context exceeds 4 MiB"));
         }
         let context_id = canonical_hash("cellscript-frozen-module-source-context-id-v1", &before).map_err(checker_error)?;
-        Ok(FrozenPackageModule { context: before, context_id, bundle, projection })
+        Ok(FrozenCompiledModule { context: before, context_id, compiled })
     })
 }
 

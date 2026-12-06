@@ -186,8 +186,9 @@ the existing graph. `--locked` makes that assertion explicit,
 `--offline` permits only already materialized exact source pins.
 
 `build` reads `Cell.toml`, compiles the current package entry, and writes the
-artifact plus metadata sidecar under the configured output directory. A CKB
-ELF build also writes canonical verified-artifact sidecars:
+artifact plus metadata sidecar under the configured output directory. Add
+`--artifact-assurance independent` to a CKB ELF build to write the canonical
+lowering and source map sidecars.
 
 ```text
 build/main.elf

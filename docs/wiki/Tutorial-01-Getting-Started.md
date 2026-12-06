@@ -97,10 +97,10 @@ Compile it to RISC-V assembly:
 cargo run --locked --bin cellc -- examples/token.cell --target riscv64-asm --target-profile ckb --primitive-strict 0.16 -o /tmp/token.s
 ```
 
-Then compile the same source to ELF:
+Then compile the same source to ELF and request independent verification:
 
 ```bash
-cargo run --locked --bin cellc -- examples/token.cell --target riscv64-elf --target-profile ckb --primitive-strict 0.16 -o /tmp/token.elf
+cargo run --locked --bin cellc -- examples/token.cell --target riscv64-elf --target-profile ckb --primitive-strict 0.16 --artifact-assurance independent -o /tmp/token.elf
 ```
 
 After the ELF build, look for the complete verified-artifact bundle:

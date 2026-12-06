@@ -541,6 +541,7 @@ impl CliParser {
                 Some(("bundle", bundle)) => match bundle.subcommand() {
                     Some(("check", check)) => Command::ProtocolBundleCheck(ProtocolBundleCheckArgs {
                         manifest: check.get_one::<String>("manifest").map(PathBuf::from).expect("required ProtocolBundle manifest"),
+                        artifact_assurance: artifact_assurance(check),
                         open_admission: check.get_one::<String>("open-admission").map(PathBuf::from),
                         output: check.get_one::<String>("output").map(PathBuf::from),
                         json: json_output(check),

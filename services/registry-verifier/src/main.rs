@@ -196,7 +196,10 @@ fn verify_cellscript_source(args: Args, snapshot: &[u8]) -> Result<VerificationO
     // subprocess: a missing locked dependency must be an error here, never
     // an outbound fetch toward an arbitrary locked URL.
     let result = cellscript::package::with_offline_dependencies(|| {
-        cellscript::compile_path(&compile_root, cellscript::CompileOptions::default())
+        cellscript::compile_path(
+            &compile_root,
+            cellscript::CompileOptions { artifact_assurance: cellscript::ArtifactAssurance::Compiled, ..Default::default() },
+        )
     })
     .context("CellScript package compilation failed")?;
     let compatibility_profile_bytes =
@@ -579,6 +582,9 @@ version = "1.2.3"
 cellscript_version = ">=0.33.0-alpha.1"
 namespace = "cellscript"
 entry = "src/main.cell"
+
+[build]
+target = "riscv64-elf"
 "#,
         )
         .unwrap();
@@ -638,11 +644,14 @@ action identity(witness value: u64) -> u64 {
         })
         .unwrap();
         assert_eq!(output.status, "passed");
+        assert_eq!(output.verification_level, "compiled");
+        assert_eq!(output.artifact_format, result.artifact_format.display_name());
+        assert!(output.checker_report_hash.is_none());
         assert_eq!(output.source_hash, source_hash);
         assert_eq!(output.manifest_hash, manifest_hash);
         assert_eq!(output.compatibility_profile_hash.as_deref(), Some(compatibility_profile_hash.as_str()));
         assert_eq!(output.interface_hash.as_deref(), Some(result.metadata.interface_hash.as_str()));
-        assert_eq!(output.artifact_hash.as_deref().unwrap().len(), 64);
+        assert_eq!(output.artifact_hash, result.metadata.artifact_hash);
         assert_eq!(output.metadata_hash.len(), 64);
         assert!(output.protocol_bundle_schema.is_none());
         assert!(output.protocol_bundle_artifact_binding_schema.is_none());

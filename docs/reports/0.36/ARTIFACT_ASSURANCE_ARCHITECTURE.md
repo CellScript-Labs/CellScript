@@ -130,28 +130,35 @@ conditional sequences can give the same local instruction shape. This
 experiment does not establish that the compiler's graph classifications or
 typed labels can be elided.
 
-| Archived comparison specimen | ELF bytes | Baseline record bytes | Compact record bytes |
-| --- | ---: | ---: | ---: |
-| Unified loop | 217,720 | 4,918,820 | 4,003,748 |
-| Split swap check | 152,744 | 3,608,663 | 3,425,933 |
-| Split funding check | 101,824 | 2,325,681 | 2,212,905 |
+| Archived comparison specimen | ELF bytes | Baseline record bytes | Compact record bytes | Largest checked entry frame |
+| --- | ---: | ---: | ---: | ---: |
+| Unified loop | 217,720 | 4,918,820 | 4,003,748 | 20,528 B |
+| Split swap check | 152,744 | 3,608,663 | 3,425,933 | 13,392 B |
+| Split funding check | 101,824 | 2,325,681 | 2,212,905 | 9,664 B |
 
 The repack experiment reuses the exact ELF in each row, including machine
-stack allocation and ABI. Recorded signed execution for the split approach
-is in the [roadmap report](DEFI_ROADMAP_IMPLEMENTATION.md#quotes-for-swaps-and-position-funding-in-one-pool).
+stack allocation and ABI. The table measures individual entry frames from the
+checked lowering declarations. The pinned node does not expose the stack
+high-water mark across nested calls. The roadmap records signed
+[split settlement](DEFI_ROADMAP_IMPLEMENTATION.md#quotes-for-swaps-and-position-funding-in-one-pool).
 The algebraic identity of the repacked executable keeps its execution
 semantics for identical inputs. A signed unified settlement is a separate
 test and requires matching its original transaction and deployment inputs.
 
-The advanced split control committed all 44 signed transactions on the pinned
-private CKB node. Its report SHA-256 is
+The ordinary and advanced split controls each committed all 44 signed
+transactions on the pinned private CKB node. All seven protocol ELFs, all 44
+raw transaction hashes and all 44 signed serialization hashes matched. Cycles,
+transaction lengths and witness lengths matched for every case. The two-wallet
+settlement took 6,955,007 cycles, 7,208 transaction bytes and 3,745 witness
+bytes in each path. The ordinary run emitted zero lowering records. The
+advanced run emitted seven. The ordinary report SHA-256 is
+`cbd6a3da5bb561ba415891bf697fd01b3219fafd26d4f69b10475834400a16a2`.
+The advanced report SHA-256 is
 `b7bde9370da7c169d03ed3768d1d9a6a05c14ad81ac7737b1af4a52417a267af`.
-The two-wallet settlement took 6,955,007 cycles, 7,208 transaction bytes and
-3,745 witness bytes. The earlier 44-case run recorded 7,018,712 cycles at the
-same transaction and witness sizes. Five of seven compiled artifacts matched
-the archived run. The pool and reserve differed, so this node comparison does
-not isolate the cost of assurance. The byte-identical recovered-source builds
-isolate the assurance setting for the unified verifier.
+The two-wallet case's combined artifact admission, materialization and live
+resolution measured 2.002 seconds in the ordinary path and 37.180 in the
+advanced path. Each is one observation that includes local RPCs. The node
+does not expose observed VM stack high-water marks or peak VM memory.
 
 The standalone checker admitted the reconstructed unified package in
 41.087 seconds at 175,200 KiB peak RSS in the debug build. The pre-change
@@ -167,21 +174,68 @@ verification latency improvement.
 ## Ordinary versus independently checked compilation
 
 A frozen offline build of the recovered unified source under Rust 1.97.1
-emits the 217,720-byte historical ELF with either assurance setting. In the
-first matched debug CLI sample the compiled run took 19.240 seconds and
-peaked at 163,664 KiB. The advanced run took 190.024 seconds and peaked at
-237,576 KiB. This sample predates consolidation of output-time checks and
-indexing of fixed result call targets. It records both the cost of choosing
-advanced assurance and the need to measure the complete pipeline, including
-output writing.
+emits the 217,720-byte historical ELF with either assurance setting. A
+matched debug CLI run after consolidating output checks and indexing fixed
+result call targets recorded the following results. The command was
+`cellc build --frozen --offline --artifact-assurance <mode> --json` in
+separate local package copies.
+
+| Unified build product | Ordinary | Independent |
+| --- | ---: | ---: |
+| Wall time | 21.495 s | 183.118 s |
+| Process peak RSS | 166,616 KiB | 237,196 KiB |
+| ELF | 217,720 B | 217,720 B |
+| Metadata | 3,914,905 B | 3,915,479 B |
+| Lowering record | 0 B | 4,012,425 B |
+| Source map | 0 B | 452,450 B |
+
+The frozen command's advanced record remains under 4 MiB. Its build context
+differs from the 4,003,748-byte archived specimen. The original matched
+debug timings were 19.240 and 190.024 seconds. These are individual
+observations and the timed interval includes output writing.
 
 All 15 executable packages under `examples/finance` produced ELF output
 through the ordinary frozen build. The 7 library packages passed the locked
-package check. Neither operation emitted a lowering record. The CLI
+package check. A separate local packaging run built and passed
+`cellc package verify` for all 22 with ordinary artifacts.
+`cellc build --locked --offline` recorded their build identities in each
+copied lockfile. The frozen run and the packaging run emitted zero lowering
+records. The CLI
 differential fixture checks the exact successful and failing CKB-VM outcomes,
 entry ABI, runtime costs and generated SDK manifest for both build modes. It
 also rejects a request for independent verification after an ordinary rebuild
 when stale advanced sidecar files exist at the same paths.
+
+The ordinary public SDK `complete` fixture also passed on the pinned node
+with ten protocol ELFs and 68 observations across complete pool, LP, order,
+allocation and route flows. Fifty-seven cases have a direct commit status.
+The native settlement fixture passed nine signed commits and its intended
+rejection. Its report SHA-256 is
+`2cf74e8602ea2aa7c48ede105c863238cbdce268d35aab118ed77fb12e537eb5`.
+The complete fixture report SHA-256 is
+`111e62361c0f2c99cd7f30ae0b4ebc075cf26e6d75952091119e724e8e306c74`.
+
+Package `build`, `build-plan`, `test` and direct file compilation default to
+ordinary artifacts.
+`--artifact-assurance independent` selects evidence generation and structural
+checking. Rust callers select the same product with
+`CompileOptions.artifact_assurance`. The existing Rust default keeps its
+historical independent result. The
+`--production` and `--source-contracts` build presets keep their historical
+independent default. Verification policies enforce their own evidence floors.
+
+Ordinary ProtocolBundle admits a local frozen build with separate versioned
+report and bundle schemas. The CLI rebuilds from locked sources. A native
+caller can reuse the immutable result of `compile_ordinary_module`. Admission
+binds the actual artifact, its entry and metadata, the network and the source
+closure. The SDK materializer requires the expected bundle hash from that
+trusted admission before reconstructing the transaction and resolving live
+code dependencies. The ordinary path supports direct Lock or Type groups
+with immutable data-hash deployments. Exact and open cross-Script selection,
+closed roles, explicit spawned participants and Type-hash deployment lines
+retain their independent admission requirements. The Registry source-package
+worker rebuilds ordinary output and reports `compiled`. Artifact policies
+that require structural checks still require the independent result.
 
 ## Migration inventory
 
@@ -199,3 +253,12 @@ Tracking issues cover [record scalability](https://github.com/CellScript-Labs/Ce
 [build and API separation](https://github.com/CellScript-Labs/CellScript/issues/138),
 [ordinary protocol composition](https://github.com/CellScript-Labs/CellScript/issues/139)
 and [registry and deployment policy](https://github.com/CellScript-Labs/CellScript/issues/140).
+
+The NovaSeal release consumer requires independently checked entry-frame
+evidence. The release script explicitly requests it and compares the
+resulting ELF with the upstream preflight output. At NovaSeal's tracked
+`611b104f3b9a5749e6247c6c6cd2f79ecb265a4c` pin, the archived DeFi compiler and
+this candidate both reject the parent Lock at `runtime:__ckb_pipe` with
+V2420. The ordinary build succeeds. The nested lifetime checker needs a
+bounded IPC memory-effects rule before the advanced release run can pass.
+[Checker issue #141](https://github.com/CellScript-Labs/CellScript/issues/141)

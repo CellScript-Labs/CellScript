@@ -155,7 +155,16 @@ fn compile_artifact(
     entry: Option<&str>,
 ) -> Result<ArtifactRecord> {
     let mut command = Command::new(cellc);
-    command.arg(source).args(["--target-profile", "ckb", "--target", "riscv64-elf", "--primitive-strict", "0.16"]);
+    command.arg(source).args([
+        "--target-profile",
+        "ckb",
+        "--target",
+        "riscv64-elf",
+        "--primitive-strict",
+        "0.16",
+        "--artifact-assurance",
+        "independent",
+    ]);
     if let (Some(flag), Some(value)) = (entry_flag, entry) {
         command.args([flag, value]);
     }

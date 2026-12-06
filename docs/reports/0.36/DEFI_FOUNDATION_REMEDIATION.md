@@ -18,7 +18,7 @@ implementation observations, signed execution cases and workarounds are in the
 | [#124](https://github.com/CellScript-Labs/CellScript/issues/124) | An exact 32-byte raw witness read uses an offset derived from the outer Molecule length. | Bind exact field-relative read width and extent to the same typed field, including nonfinal fields and all supported witness owners. |
 | [#125](https://github.com/CellScript-Labs/CellScript/issues/125) | Fixed-size enum reserves a 449-byte proof slot even in its empty alternative. The bounded list probe fails general length/index use. | Canonical short, empty and max-count witness encoding, independently checked element access and codec parity. |
 | [#126](https://github.com/CellScript-Labs/CellScript/issues/126) | A 4,264-byte entry witness fails at runtime with error 25 under the outer 4,096-byte cap. Trailing witnesses retain their separate contract. | Report payload and Molecule envelope lengths before signing. Keep the two size and signature domains separate. |
-| [#127](https://github.com/CellScript-Labs/CellScript/issues/127) | A signed native asset settlement or position transfer uses one custom Type with ordinary wallet Locks. The bundle materializer rejects one authored group. | A new fixture reproduced the adapter's two-artifact requirement. Keep concrete Script group, selected role, code CellDep and commitment checks for one or several authored groups. |
+| [#127](https://github.com/CellScript-Labs/CellScript/issues/127) | A signed native asset settlement or position transfer uses one custom Type with ordinary wallet Locks. The bundle materializer rejects one authored group. | One direct authored group now passes the same Script, role, code CellDep and commitment checks as multiple groups. An empty bundle or a standalone spawned participant is rejected. |
 | [#128](https://github.com/CellScript-Labs/CellScript/issues/128) | Raw index passed across a package boundary and used as a Cell selector produces E1016. | Preserve the source-selector type contract and diagnose the specific missing global/group owner. |
 | [#129](https://github.com/CellScript-Labs/CellScript/issues/129) | A 536-byte fixed Cell view exceeds its 512-byte limit, and the current fixture flattens part of its key. | Admit narrow reads against a checked larger/nested layout while keeping the materialization cap. |
 | [#130](https://github.com/CellScript-Labs/CellScript/issues/130) | The raw `input_since_at` warning suggests an unavailable projection for an untyped Cell selector. | Test the recommended accessor for exact packed CellInput across global and group coordinates, including Cells without a Type. |
@@ -30,8 +30,9 @@ implementation observations, signed execution cases and workarounds are in the
 | [#136](https://github.com/CellScript-Labs/CellScript/issues/136) | A fresh clone could not fetch the pinned DOB object `d4fbb963e64d5810bf132a2bed6cb56cbf8217bf`. | The remote again refused the exact object. Restore reachability of the pin or review an equivalent replacement. |
 | [#137](https://github.com/CellScript-Labs/CellScript/issues/137) | Historical pool and LP replay retain handwritten offsets after live discovery adopted the fixed Cell codec. | Rebuild snapshots using schema-bound codecs with exact layout identity and historical replay and reorg parity. |
 | [#138](https://github.com/CellScript-Labs/CellScript/issues/138) | Ordinary ELF compilation previously built the complete lowering and source-map evidence. | Two build modes produce identical executable bytes. Ordinary builds, SDK generation and scenarios can run without the sidecars. Finish migration of the remaining explicit and compatibility entry points before changing strict defaults. |
-| [#139](https://github.com/CellScript-Labs/CellScript/issues/139) | Formal ProtocolBundle uses an independent artifact report and verified bundle ID for every selected artifact. | Add a source-authenticated ordinary admission mode with separate policy and receipts. Keep independently proved exact and open handles in their strict lane. |
-| [#140](https://github.com/CellScript-Labs/CellScript/issues/140) | Publication, code origin and certification consume exact verified bundle evidence. | Expose ordinary artifact identity and independent assurance status explicitly. Reject wrong-policy admission, contradictory reports and implicit promotion. |
+| [#139](https://github.com/CellScript-Labs/CellScript/issues/139) | Formal ProtocolBundle uses an independent artifact report and verified bundle ID for every selected artifact. | Ordinary admission compares the ELF and metadata with a frozen local build, issues its own report and checks live Script dependencies before signing. Exact and open handles still require independent verification. |
+| [#140](https://github.com/CellScript-Labs/CellScript/issues/140) | Publication, code origin and certification consume exact verified bundle evidence. | Registry source-package publication and rebuilds use ordinary compilation. Artifact and certification policy continue to check the evidence floor they declare. Deploy planning binds the executable and target without minting an independent verification receipt. |
+| [#141](https://github.com/CellScript-Labs/CellScript/issues/141) | The pinned NovaSeal parent Lock reaches E2400/V2420 at `runtime:__ckb_pipe` under both the archived and current independent compiler paths. | Prove IPC memory effects within the nested-view lifetime analysis, including exact write footprints, protected regions and failure cases. The release gate continues to require independent evidence. |
 
 ## Repairs already in the roadmap baseline
 
@@ -52,8 +53,10 @@ implementation observations, signed execution cases and workarounds are in the
 ## Acceptance boundary
 
 Ordinary compilation coverage records 15 executables and 7 library packages
-under `examples/finance`, with zero lowering records in that lane. The
-separate signed node and exact-output archive paths still determine transaction
-acceptance. Passing a compile-only row does not advance a signed-transaction,
-protocol-composition or publication gate. Keep feature work paused while
-remaining migration and end-to-end comparisons are outstanding.
+under `examples/finance`, with zero lowering records in that lane. The pinned
+CKB split settlement runs matched all seven ELF hashes and all 44 signed
+transactions across assurance modes. The recovered unified verifier passes
+independent admission. The split settlement supplies the signed comparison
+because the archived unified source has a different transaction and witness
+shape. Keep feature work paused until the integration gates and outstanding
+application workarounds have been reviewed.

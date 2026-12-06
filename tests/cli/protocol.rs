@@ -86,7 +86,7 @@ lock authorize(witness approved: bool) {
         std::fs::write(&source_path, source).unwrap();
         let build = Command::new(env!("CARGO_BIN_EXE_cellc"))
             .arg(&source_path)
-            .args(["--target", "riscv64-elf", "-o"])
+            .args(["--target", "riscv64-elf", "--artifact-assurance", "independent", "-o"])
             .arg(&artifact_path)
             .output()
             .unwrap();
@@ -315,15 +315,17 @@ lock authorize(witness approved: bool) {
     let identities = first["bundle"]["artifacts"].as_array().unwrap();
     for identity in identities {
         let identity: cellscript::protocol_bundle::ProtocolArtifactIdentity = serde_json::from_value(identity.clone()).unwrap();
-        assert_eq!(identity.runtime_abi_hash, identity.exact_handle_receipt.runtime_abi_hash);
-        assert_eq!(identity.interface_hash, identity.exact_handle_receipt.interface_hash);
-        assert_eq!(identity.typed_semantics_hash, identity.exact_handle_receipt.typed_semantics_hash);
-        assert_eq!(identity.target_profile_hash, identity.exact_handle_receipt.target_profile_hash);
-        assert_eq!(identity.exact_handle.encoded.len(), 2 + cellscript::script_handle::EXACT_SCRIPT_HANDLE_BYTES * 2);
-        cellscript::script_handle::validate_exact_script_handle(&identity.exact_handle_receipt, &identity.exact_handle).unwrap();
+        let receipt = identity.exact_handle_receipt.as_ref().unwrap();
+        let handle = identity.exact_handle.as_ref().unwrap();
+        assert_eq!(identity.runtime_abi_hash, receipt.runtime_abi_hash);
+        assert_eq!(identity.interface_hash, receipt.interface_hash);
+        assert_eq!(identity.typed_semantics_hash, receipt.typed_semantics_hash);
+        assert_eq!(identity.target_profile_hash, receipt.target_profile_hash);
+        assert_eq!(handle.encoded.len(), 2 + cellscript::script_handle::EXACT_SCRIPT_HANDLE_BYTES * 2);
+        cellscript::script_handle::validate_exact_script_handle(receipt, handle).unwrap();
         assert_eq!(
-            identity.exact_handle_hash,
-            cellscript::script_handle::exact_script_handle_value_hash(&identity.exact_handle).unwrap()
+            identity.exact_handle_hash.unwrap(),
+            cellscript::script_handle::exact_script_handle_value_hash(handle).unwrap()
         );
     }
     assert_eq!(

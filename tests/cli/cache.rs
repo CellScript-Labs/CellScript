@@ -107,6 +107,14 @@ action verify(witness expected: u64) { require expected > 0; }
     let metadata_path = root.join(compiled["metadata"].as_str().unwrap());
     let compiled_meta: cellscript::CompileMetadata = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
     assert!(!root.join(format!("{artifact}.lowering.json")).exists());
+    let direct = run(&["src/main.cell", "--target", "riscv64-elf", "-o", "direct.elf", "--json"]);
+    assert!(direct.status.success(), "{}", String::from_utf8_lossy(&direct.stdout));
+    let direct: serde_json::Value = serde_json::from_slice(&direct.stdout).unwrap();
+    assert_eq!(direct["artifact_assurance"], "not-requested");
+    assert!(direct["lowering_record"].is_null() && direct["source_map"].is_null());
+    let direct_advanced = run(&["src/main.cell", "--target", "riscv64-elf", "--artifact-assurance", "independent", "-o", "direct-advanced.elf", "--json"]);
+    assert!(direct_advanced.status.success(), "{}", String::from_utf8_lossy(&direct_advanced.stdout));
+    assert_eq!(std::fs::read(root.join("direct.elf")).unwrap(), std::fs::read(root.join("direct-advanced.elf")).unwrap());
     let plan = run(&["build-plan", "--offline", "--json"]);
     assert!(plan.status.success());
     let plan: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
@@ -153,6 +161,9 @@ action verify(witness expected: u64) { require expected > 0; }
     assert_eq!(verification["structural_verification"], "not-requested");
     assert_eq!(verification["expected_hashes_verified"], true);
     assert!(verification["checker_report"].is_null());
+    let production = run(&["verify-artifact", artifact, "--artifact-assurance", "compiled", "--production", "--json"]);
+    assert!(!production.status.success());
+    assert!(String::from_utf8_lossy(&production.stdout).contains("ELF production verification requires independent evidence"));
     let wrong_hash = "00".repeat(32);
     assert!(!run(&["verify-artifact", artifact, "--artifact-assurance", "compiled", "--expect-artifact-hash", &wrong_hash]).status.success());
     let mut forged: serde_json::Value = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();

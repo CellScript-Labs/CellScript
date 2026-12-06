@@ -175,7 +175,7 @@ check_novaseal_cryptographic_resource_profile() {
     local release_elf="$package_root/verifier/novaseal_btc_verifier_riscv/target/riscv64imac-unknown-none-elf/release/novaseal_btc_verifier_riscv"
     local staged_elf="$package_root/target/novaseal-btc-verifier-riscv-shell-release.elf"
     local report="$package_root/target/novaseal-parent-lock-ckb-vm-report.json"
-    local lowering="$package_root/target/novaseal-parent-lock-abi-preflight.elf.lowering.json"
+    local checked_elf="$package_root/target/novaseal-parent-lock-verified.elf"
 
     run mkdir -p "$package_root/target"
     run cp "$release_elf" "$staged_elf"
@@ -183,11 +183,15 @@ check_novaseal_cryptographic_resource_profile() {
     run cargo run --quiet --locked --manifest-path "$novaseal_root/tools/Cargo.toml" -- \
         --root "$novaseal_root" parent-lock-abi-preflight \
         --cellc "$ROOT_DIR/target/debug/cellc" --pretty
+    run_in_dir "$package_root" "$ROOT_DIR/target/debug/cellc" src/nova_btc_authority_lock.cell \
+        --entry-lock btc_authority --target-profile ckb --target riscv64-elf \
+        --artifact-assurance independent -o "$checked_elf"
+    run cmp "$package_root/target/novaseal-parent-lock-abi-preflight.elf" "$checked_elf"
     run_in_dir "$package_root" cargo run --quiet --locked --manifest-path harness/ckb_vm/Cargo.toml \
         --bin novaseal_parent_lock_harness -- --pretty
     run cargo run --quiet --locked -p cellscript-tools --bin cellscript-tools -- \
         --root "$ROOT_DIR" check-cryptographic-resource-report \
-        --report "$report" --lowering "$lowering"
+        --report "$report" --lowering "$checked_elf.lowering.json"
 }
 
 check_cellscript_doc_status_freshness() {

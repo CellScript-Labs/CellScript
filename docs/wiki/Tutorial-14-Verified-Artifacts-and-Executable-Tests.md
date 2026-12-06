@@ -58,7 +58,7 @@ the repository root:
 
 ```bash
 cd examples/scenario_basics
-cellc build --frozen --offline --json
+cellc build --frozen --offline --artifact-assurance independent --json
 ```
 
 The build emits:

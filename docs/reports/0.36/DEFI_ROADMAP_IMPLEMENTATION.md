@@ -7,6 +7,12 @@ CellScript packages. Exact on-chain Script groups own custody and state
 transitions. Builders supply witnesses and transaction data for those groups
 to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expanding-the-frontier-of-ckb-native-defi/10936)
 
+The [remediation ledger](DEFI_FOUNDATION_REMEDIATION.md) tracks the compiler
+and tooling constraints found in these implementations. The
+[artefact assurance investigation](ARTIFACT_ASSURANCE_ARCHITECTURE.md)
+records the ordinary and independently verified paths, the recovered unified
+settlement, and the signed split controls.
+
 ## Existing implementation and acceptance evidence
 
 | Roadmap item | Evidence on the starting revision |

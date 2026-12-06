@@ -10,7 +10,7 @@ use super::{
 };
 use crate::error::Result;
 use crate::package::PackageManager;
-use crate::{compile_path, CompileOptions};
+use crate::{compile_path, ArtifactAssurance, CompileOptions};
 use colored::Colorize;
 
 impl CommandExecutor {
@@ -21,6 +21,7 @@ impl CommandExecutor {
         let pm = PackageManager::new(".");
         let manifest = pm.read_manifest()?;
         let artifact = cellscript_artifact_descriptor(args.artifact_kind.as_deref())?;
+        let options = CompileOptions { artifact_assurance: ArtifactAssurance::Compiled, ..Default::default() };
 
         if args.dry_run {
             let mut issues = Vec::<String>::new();
@@ -48,7 +49,7 @@ impl CommandExecutor {
                 issues.push(format!("entry file '{}' does not exist", manifest.package.entry));
             }
 
-            let compile_result = compile_path(".", CompileOptions::default());
+            let compile_result = compile_path(".", options);
             match compile_result {
                 Ok(result) => {
                     println!("{}", "Publish dry-run passed".green());
@@ -87,7 +88,7 @@ impl CommandExecutor {
             let source_hash = crate::package::registry::compute_source_hash(std::path::Path::new("."))?;
 
             // Compile to get build artifact hashes
-            let result = compile_path(".", CompileOptions::default())?;
+            let result = compile_path(".", options)?;
 
             // Build registry version entry
             let version_entry = build_publish_registry_version(&manifest, &result, &source_hash)?;

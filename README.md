@@ -149,16 +149,17 @@ cd examples/token
 cellc check --target-profile ckb
 cellc build --target riscv64-elf --target-profile ckb --entry-action transfer_token
 
-cellc verify-artifact build/main.elf --verify-sources --json
+cellc verify-artifact build/main.elf --artifact-assurance compiled --verify-sources --json
 cellc gen-builder \
   --metadata build/main.elf.meta.json \
   --target typescript \
   --output sdk
 ~~~
 
-This selects one existing Token action and generates its TypeScript SDK from
-the matching metadata. Artifact verification does not execute the transaction,
-select live Cells, sign, submit or deploy it. The
+This selects one existing Token action, checks executable and metadata identity,
+and generates its TypeScript SDK. Add `--artifact-assurance independent` to the
+build to generate and check lowering evidence. Transaction construction, signing
+and submission are separate steps. The
 [builder tutorial](docs/wiki/Tutorial-17-ProtocolBundle-End-to-End.md) covers
 the subsequent transaction workflow.
 

@@ -1,8 +1,8 @@
 //! Application composition through the existing public ProtocolBundle path.
 
-use super::backend::{prefixed, Backend, Program};
+use super::backend::{prefixed, Backend, Program, ProgramModule};
 use anyhow::{bail, Context, Result};
-use cellscript::protocol_bundle::{check_protocol_bundle, ProtocolBundleInput};
+use cellscript::protocol_bundle::{check_compiled_protocol_bundle, check_protocol_bundle, ProtocolBundleInput};
 use cellscript_ckb_adapter::*;
 use ckb_sdk::{
     traits::{DefaultTransactionDependencyProvider, SecpCkbRawKeySigner, TransactionDependencyProvider},
@@ -58,6 +58,10 @@ pub struct Prepared {
 }
 
 pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &TransactionView) -> Result<Prepared> {
+    let ordinary = backend.artifact_assurance == cellscript::ArtifactAssurance::Compiled;
+    let base = if ordinary { &backend.run_dir } else { artifacts };
+    let relative =
+        |path: &Path| -> Result<String> { Ok(path.strip_prefix(base)?.to_str().context("non-UTF8 bundle path")?.to_string()) };
     let started = Instant::now();
     let mut groups = BTreeMap::<(&str, Vec<u8>), (packed::Script, Vec<usize>, Vec<usize>)>::new();
     let mut inputs = vec![];
@@ -113,6 +117,7 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
         })
         .collect::<Result<Vec<_>>>()?;
     let mut artifacts_input = vec![];
+    let mut compiled_modules = BTreeMap::new();
     let mut roles = vec![];
     let mut claims = vec![];
     let mut external = vec![];
@@ -137,7 +142,11 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
             bail!("ambiguous compiled code identity");
         }
         let program = matching[0];
-        let context: Value = serde_json::from_slice(&program.module.context_bytes()?)?;
+        let context_bytes = match &program.module {
+            ProgramModule::Compiled(module) => module.context_bytes()?,
+            ProgramModule::Independent(module) => module.context_bytes()?,
+        };
+        let context: Value = serde_json::from_slice(&context_bytes)?;
         let package_id = context["modules"][&program.metadata.module]["package"].as_str().context("missing package ID")?;
         let package = &context["packages"][package_id];
         let name = package["name"].as_str().context("package name missing")?;
@@ -150,10 +159,23 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
         let dep = tx.cell_deps().into_iter().find(|dep| dep.out_point() == *code_point).context("actual code CellDep missing")?;
         let id = format!("{}-{}", program.name, hex::encode(group.calc_script_hash().as_slice()));
         let stem = &program.name;
-        artifacts_input.push(json!({"id":id,"package_coordinate":coordinate,"lock_node_id":format!("frozen-root:{}:{package_id}",context["lock_hash"].as_str().context("lock hash missing")?),
+        let mut artifact = json!({"id":id,"package_coordinate":coordinate,"lock_node_id":format!("frozen-root:{}:{package_id}",context["lock_hash"].as_str().context("lock hash missing")?),
             "entry":{"kind":if program.action{"action"}else{"lock"},"name":program.entry},"script_role":role,
-            "files":{"artifact":format!("{stem}.elf"),"metadata":format!("{stem}.elf.meta.json"),"lowering_record":format!("{stem}.elf.lowering.json"),"source_map":format!("{stem}.elf.sourcemap.json"),"builder_manifest":format!("{stem}-sdk/cellscript-builder-manifest.json")},
-            "deployment":{"network":{"chain_id":backend.chain,"genesis_hash":backend.genesis},"artifact_hash":hex::encode(ckb_hash::blake2b_256(program.code())),"script":group_script,"code_cell_dep":dependency(&dep)}}));
+            "files":{"artifact":relative(&artifacts.join(format!("{stem}.elf")))?,
+                "metadata":relative(&artifacts.join(format!("{stem}.elf.meta.json")))?,
+                "builder_manifest":relative(&artifacts.join(format!("{stem}-sdk/cellscript-builder-manifest.json")))?},
+            "deployment":{"network":{"chain_id":backend.chain,"genesis_hash":backend.genesis},"artifact_hash":hex::encode(ckb_hash::blake2b_256(program.code())),"script":group_script,"code_cell_dep":dependency(&dep)}});
+        match &program.module {
+            ProgramModule::Compiled(module) => {
+                compiled_modules.insert(id.clone(), module.as_ref());
+                artifact["compiled_source"] = json!({"package":relative(&program.package_root)?,"environment":"dev"});
+            }
+            ProgramModule::Independent(_) => {
+                artifact["files"]["lowering_record"] = json!(relative(&artifacts.join(format!("{stem}.elf.lowering.json")))?);
+                artifact["files"]["source_map"] = json!(relative(&artifacts.join(format!("{stem}.elf.sourcemap.json")))?);
+            }
+        }
+        artifacts_input.push(artifact);
         let (location, index) = group_inputs
             .first()
             .map(|index| ("input", *index))
@@ -167,8 +189,8 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
             claims.push(json!({"artifact":id,"name":"generated-entry","index":index,"field":"input_type","ownership":"shared-read","abi":"cellscript-entry-witness-v1","value_commitment":commitment}));
         }
     }
-    if artifacts_input.len() < 2 {
-        bail!("use the ordinary single-action adapter for fewer than two custom groups");
+    if artifacts_input.is_empty() {
+        bail!("ProtocolBundle requires an authored Script group");
     }
     let fee = cellscript_artifact_checker::canonical_hash("cellscript-finance-fee-policy-v1", &json!({"fee":super::backend::FEE}))?;
     let change = cellscript_artifact_checker::canonical_hash(
@@ -181,7 +203,8 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
         "transaction":{"version":tx.version(),"inputs":inputs,"outputs":outputs,"witnesses":witnesses,"cell_deps":tx.cell_deps().into_iter().map(|dep|dependency(&dep)).collect::<Vec<_>>(),
             "header_deps":tx.header_deps().into_iter().map(|hash|prefixed(hash.as_slice())).collect::<Vec<_>>(),"fee_policy_hash":format!("0x{fee}"),"change_policy_hash":format!("0x{change}")}}),
     )?;
-    let report = check_protocol_bundle(&input, artifacts)?;
+    let report =
+        if ordinary { check_compiled_protocol_bundle(&input, base, &compiled_modules)? } else { check_protocol_bundle(&input, base)? };
     if report.status != "ok" {
         bail!(
             "public ProtocolBundle rejected: {:?}; metadata {:?}",
@@ -190,7 +213,11 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
         );
     }
     let bytes = serde_json::to_vec(&report)?;
-    let (transaction, materialization) = materialize_protocol_bundle_report(&bytes)?;
+    let (transaction, materialization) = if ordinary {
+        materialize_compiled_protocol_bundle_report(&bytes, &report.bundle_hash)?
+    } else {
+        materialize_protocol_bundle_report(&bytes)?
+    };
     if transaction.data().as_slice() != tx.data().as_slice() {
         bail!("formal adapter changed exact candidate bytes");
     }
@@ -199,8 +226,8 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
     let dependencies = acceptance.verify_protocol_bundle_live_dependencies(&transaction, &materialization, &live)?;
     let signing = protocol_bundle_ready_to_sign_evidence(&transaction, &materialization, &live, &dependencies)?;
     let hash = hex::encode(tx.hash().as_slice());
-    fs::write(artifacts.join(format!("{hash}.protocol-input.json")), serde_json::to_vec_pretty(&input)?)?;
-    fs::write(artifacts.join(format!("{hash}.protocol-report.json")), &bytes)?;
+    fs::write(base.join(format!("{hash}.protocol-input.json")), serde_json::to_vec_pretty(&input)?)?;
+    fs::write(base.join(format!("{hash}.protocol-report.json")), &bytes)?;
     let report = json!({"offline_report":report,"materialization":materialization,"live_resolution":live,"dependency_resolution":dependencies,"ready_to_sign":signing,"external_groups":external,
         "artifact_check_materialization_and_live_resolution_ms":started.elapsed().as_secs_f64()*1000.0});
     Ok(Prepared { transaction, materialization, live, dependencies, signing, inputs: actual_inputs, observed_inputs, report })

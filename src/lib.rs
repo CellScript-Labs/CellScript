@@ -217,6 +217,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Selects the independent machine verification product for ELF compilation.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "cli", derive(clap::ValueEnum))]
 #[serde(rename_all = "kebab-case")]
 pub enum ArtifactAssurance {
     Compiled,

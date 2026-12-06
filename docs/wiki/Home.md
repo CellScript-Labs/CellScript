@@ -149,7 +149,7 @@ git clone https://github.com/CellScript-Labs/CellScript.git
 cd CellScript
 git submodule update --init editors/vscode-cellscript # only needed for local extension work
 ./scripts/cellscript_gate.sh dev
-cargo run --locked --bin cellc -- examples/token.cell --target riscv64-elf --target-profile ckb --primitive-strict 0.16 -o /tmp/token.elf
+cargo run --locked --bin cellc -- examples/token.cell --target riscv64-elf --target-profile ckb --primitive-strict 0.16 --artifact-assurance independent -o /tmp/token.elf
 cargo run --locked --bin cellc -- verify-artifact /tmp/token.elf --expect-target-profile ckb
 ```
 

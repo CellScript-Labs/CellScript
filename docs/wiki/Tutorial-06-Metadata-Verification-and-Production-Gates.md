@@ -229,9 +229,17 @@ independent admission, including default builds. `--source-contracts` requests
 complete source-contract export; omitting it cannot suppress required declaration
 evidence. See the [interface contract](../CELLSCRIPT_PUBLIC_INTERFACES.md).
 
-Start with the basic check:
+Check the executable and metadata identity of an ordinary ELF:
 
 ```bash
+cellc build --target riscv64-elf
+cellc verify-artifact build/main.elf --artifact-assurance compiled
+```
+
+For independent machine verification, build the evidence explicitly:
+
+```bash
+cellc build --target riscv64-elf --artifact-assurance independent
 cellc verify-artifact build/main.elf
 ```
 
