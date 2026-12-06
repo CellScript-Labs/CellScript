@@ -23,6 +23,14 @@ pub mod registry;
 pub mod upgrade;
 pub mod workspace;
 
+// Lockfiles bind the manifest bytes. Serialize unordered API maps in key order.
+fn serialize_manifest_map<V: Serialize, S: serde::Serializer>(
+    values: &HashMap<String, V>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    values.iter().collect::<BTreeMap<_, _>>().serialize(serializer)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PackageManifest {
     pub package: PackageInfo,
@@ -30,9 +38,9 @@ pub struct PackageManifest {
     pub workspace: Option<WorkspaceConfig>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<ArtifactDeclaration>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_manifest_map")]
     pub dependencies: HashMap<String, Dependency>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_manifest_map")]
     pub dev_dependencies: HashMap<String, Dependency>,
     #[serde(default)]
     pub features: BTreeMap<String, Vec<String>>,
@@ -48,7 +56,7 @@ pub struct PackageManifest {
     pub policy: PolicyConfig,
     #[serde(default)]
     pub deploy: DeployConfig,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_manifest_map")]
     pub metadata: HashMap<String, toml::Value>,
 }
 
@@ -314,7 +322,7 @@ pub struct BuildConfig {
     pub target_profile: Option<String>,
     #[serde(default)]
     pub out_dir: Option<String>,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_manifest_map")]
     pub dependencies: HashMap<String, Dependency>,
 }
 

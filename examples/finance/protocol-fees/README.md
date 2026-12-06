@@ -45,6 +45,10 @@ liquidity entries require zero fee-quote fields and preserve the live FeeState
 and ProtocolState. A subsequent swap uses the actual pool successor and the
 continuing FeeState.
 
+To build the same named Pool Lock and its checked code dependencies for a
+selected chain and pair of authority Locks, use the offline deployment
+example. [Deployment command](../../ckb-sdk-builder/README.md#build-a-governed-fee-deployment)
+
 ```sh
 cargo test --locked -p cellscript --test finance_protocol protocol_vault_accrual_and_collection_match_in_both_hook_routes -- --nocapture
 cargo test --locked -p cellscript --test finance_protocol native_fee_vault_and_liquidity_match_in_both_hook_routes -- --nocapture

@@ -1,0 +1,216 @@
+//! Export an offline checked finance deployment bundle for either fee route.
+
+#[path = "../../finance_client/fee_deployment.rs"]
+mod fee_deployment;
+
+use anyhow::{bail, ensure, Context, Result};
+use camino::Utf8Path;
+use cellscript::package::frozen_interface::{compile_module, EntrySelection, FrozenPackageModule};
+use cellscript::package::{CkbEnvironment, PackageManager};
+use cellscript::{ckb_blake2b256, CompileOptions};
+use fee_deployment::{FeeDeployment, RateRoute, TreasuryTerms};
+use serde_json::{json, Value};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+const USAGE: &str = "finance_fee_deployment <new-output-dir> <cellc> <chain-id> <genesis-hash> \
+    <governor-lock-hash> <beneficiary-lock-hash> <protocol-share-bps> <state-type|child:cell-dep-index>";
+
+#[derive(Clone, Copy)]
+enum Route {
+    StateType,
+    Child(u32),
+}
+
+struct Options {
+    output: PathBuf,
+    cellc: PathBuf,
+    env: CkbEnvironment,
+    genesis: [u8; 32],
+    governor: [u8; 32],
+    beneficiary: [u8; 32],
+    share_bps: u64,
+    route: Route,
+}
+
+fn hash(value: &str, field: &str) -> Result<[u8; 32]> {
+    let bytes = hex::decode(value.strip_prefix("0x").unwrap_or(value)).with_context(|| format!("invalid {field}"))?;
+    let bytes: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("{field} must contain 32 bytes"))?;
+    ensure!(bytes != [0; 32], "{field} must be nonzero");
+    Ok(bytes)
+}
+
+fn opts() -> Result<Option<Options>> {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    if args.as_slice() == ["--help"] {
+        println!("{USAGE}");
+        return Ok(None);
+    }
+    let [output, cellc, chain, genesis, governor, beneficiary, share, route] = args.as_slice() else {
+        bail!("{USAGE}");
+    };
+    let genesis = hash(genesis, "genesis hash")?;
+    ensure!(!chain.trim().is_empty(), "set the CKB chain identifier");
+    let share_bps: u64 = share.parse().context("invalid protocol share in basis points")?;
+    ensure!(share_bps <= 10_000, "protocol share must be at most 10,000 bps");
+    let route = match route.as_str() {
+        "state-type" => Route::StateType,
+        child => Route::Child(child.strip_prefix("child:").context("select state-type or child:cell-dep-index")?.parse()?),
+    };
+    Ok(Some(Options {
+        output: output.into(),
+        cellc: fs::canonicalize(cellc).context("locate the chosen cellc executable")?,
+        env: CkbEnvironment { chain_id: chain.clone(), genesis_hash: format!("0x{}", hex::encode(genesis)) },
+        genesis,
+        governor: hash(governor, "governor Lock hash")?,
+        beneficiary: hash(beneficiary, "beneficiary Lock hash")?,
+        share_bps,
+        route,
+    }))
+}
+
+fn copy_sources(source: &Path, destination: &Path) -> Result<()> {
+    fs::create_dir_all(destination)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let target = destination.join(entry.file_name());
+        if kind.is_dir() {
+            copy_sources(&entry.path(), &target)?;
+        } else {
+            ensure!(kind.is_file(), "package source must be a regular file: {}", entry.path().display());
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+fn snapshot(package: &Path, target: &Path, environment: &CkbEnvironment) -> Result<()> {
+    copy_sources(&package.join("src"), &target.join("src"))?;
+    fs::copy(package.join("Cell.toml"), target.join("Cell.toml"))?;
+    let manager = PackageManager::new(target);
+    let mut manifest = manager.read_manifest()?;
+    manifest.environments.insert("dev".into(), environment.clone());
+    manager.write_manifest(&manifest)?;
+    Ok(())
+}
+
+struct Export<'a> {
+    cellc: &'a Path,
+    output: &'a Path,
+    artifacts: serde_json::Map<String, Value>,
+}
+
+impl Export<'_> {
+    fn freeze(&mut self, package: &str, selection: EntrySelection, name: &str) -> Result<FrozenPackageModule> {
+        let root = self.output.join("packages/finance").join(package);
+        let lock = root.join("Cell.lock");
+        if !lock.exists() {
+            let result =
+                Command::new(self.cellc).current_dir(&root).args(["lock", "--json"]).env("CELLSCRIPT_OFFLINE", "1").output()?;
+            ensure!(result.status.success(), "lock {package}: {}", String::from_utf8_lossy(&result.stderr));
+        }
+        let locked = fs::read(&lock)?;
+        let module = compile_module(
+            Utf8Path::from_path(&root).context("package path must be UTF-8")?,
+            "dev",
+            CompileOptions::default(),
+            selection,
+        )
+        .with_context(|| format!("freeze {package} as {name}"))?;
+        ensure!(fs::read(&lock)? == locked, "compilation changed {package}/Cell.lock");
+        let [elf, metadata, lowering, source_map] = module.bundle();
+        for (suffix, bytes) in
+            [("elf", elf), ("elf.meta.json", metadata), ("elf.lowering.json", lowering), ("elf.sourcemap.json", source_map)]
+        {
+            fs::write(self.output.join("artifacts").join(format!("{name}.{suffix}")), bytes)?;
+        }
+        fs::write(self.output.join("artifacts").join(format!("{name}.context.json")), module.context_bytes()?)?;
+        self.artifacts.insert(
+            name.into(),
+            json!({
+                "package": format!("packages/finance/{package}"),
+                "elf": format!("artifacts/{name}.elf"),
+                "ckb_code_hash": format!("0x{}", hex::encode(ckb_blake2b256(elf))),
+                "context_id": module.context_identity(),
+            }),
+        );
+        Ok(module)
+    }
+}
+
+fn main() -> Result<()> {
+    let Some(options) = opts()? else { return Ok(()) };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    fs::create_dir(&options.output).context("create a new deployment output directory")?;
+    fs::create_dir(options.output.join("artifacts"))?;
+    let packages = options.output.join("packages");
+    let finance = packages.join("finance");
+    for name in ["asset", "reserve", "lp", "minimum", "pool", "layouts", "deployment", "fee-hook", "protocol-fees"] {
+        snapshot(&root.join("finance").join(name), &finance.join(name), &options.env)?;
+    }
+    snapshot(&root.join("finance_math"), &packages.join("finance_math"), &options.env)?;
+
+    let mut export = Export { cellc: &options.cellc, output: &options.output, artifacts: serde_json::Map::new() };
+    let mut source = "module finance_deployment;\n".to_owned();
+    for (package, entry) in [
+        ("asset", EntrySelection::Action("verify".into())),
+        ("reserve", EntrySelection::Lock("verify".into())),
+        ("lp", EntrySelection::Action("verify".into())),
+        ("minimum", EntrySelection::Lock("verify".into())),
+    ] {
+        let module = export.freeze(package, entry, package)?;
+        let literal = fee_deployment::hash_literal(ckb_blake2b256(module.bundle()[0]));
+        source.push_str(&format!("public fn {package}_code_hash() -> Hash {{ return {literal}; }}\n"));
+    }
+    let network = fee_deployment::hash_literal(options.genesis);
+    source.push_str(&format!("public fn network_domain() -> Hash {{ return {network}; }}\n"));
+    source.push_str("public fn allocation_code_hash() -> Hash { return Hash::zero(); }\n");
+    fs::write(finance.join("deployment/src/lib.cell"), source)?;
+
+    let hold = export.freeze("fee-hook", EntrySelection::Lock("hold".into()), "fee-hold")?;
+    let state_entry = match options.route {
+        Route::StateType => "receipt_policy",
+        Route::Child(_) => "child_policy",
+    };
+    let policy = export.freeze("fee-hook", EntrySelection::Action(state_entry.into()), "fee-state")?;
+    let callback = match options.route {
+        Route::StateType => None,
+        Route::Child(index) => {
+            Some((export.freeze("fee-hook", EntrySelection::Action("fee_callback".into()), "fee-callback")?, index))
+        }
+    };
+    let state = export.freeze("protocol-fees", EntrySelection::Action("verify".into()), "protocol-state")?;
+    let vault = export.freeze("protocol-fees", EntrySelection::Lock("hold_vault".into()), "protocol-vault")?;
+    let deployment = FeeDeployment {
+        rate: match &callback {
+            Some((callback, index)) => RateRoute::Child { policy: &policy, callback, cell_dep_index: *index },
+            None => RateRoute::StateType { policy: &policy },
+        },
+        hold: &hold,
+        governor: options.governor,
+        treasury: Some(TreasuryTerms { state: &state, vault: &vault, beneficiary: options.beneficiary, share_bps: options.share_bps }),
+    };
+    deployment.prepare_pool(&finance.join("pool"), "dev")?;
+    export.freeze("pool", EntrySelection::Artifact(fee_deployment::ARTIFACT.into()), "fee-pool")?;
+
+    let report = json!({
+        "schema": "cellscript-finance-fee-build-v1",
+        "environment": options.env,
+        "pool_artifact": fee_deployment::ARTIFACT,
+        "pool_lock_entry": fee_deployment::LOCK_ENTRY,
+        "fee_state_entry": state_entry,
+        "callback_cell_dep_index": callback.as_ref().map(|(_, index)| *index),
+        "governor_lock_hash": format!("0x{}", hex::encode(options.governor)),
+        "beneficiary_lock_hash": format!("0x{}", hex::encode(options.beneficiary)),
+        "protocol_share_bps": options.share_bps,
+        "artifacts": export.artifacts,
+    });
+    let path = options.output.join("deployment.json");
+    fs::write(&path, serde_json::to_vec_pretty(&report)?)?;
+    println!("{}", path.display());
+    Ok(())
+}

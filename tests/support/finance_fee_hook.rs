@@ -1,8 +1,7 @@
 //! Signed pool trades with an authenticated fee decision under both hook routes.
 
-use super::finance_hook_comparison::{attach_genesis, attach_transition, change_state_data, hash_literal, trusted};
+use super::finance_hook_comparison::{attach_genesis, attach_transition, change_state_data};
 use super::*;
-use cellscript::package::PackageManager;
 use cellscript_artifact_checker::ckb_blake2b256;
 use ckb_testtool::ckb_types::core::Capacity;
 
@@ -12,6 +11,10 @@ const GOVERNOR: u8 = 0x73;
 #[path = "finance_protocol_fees.rs"]
 mod treasury;
 
+#[path = "../../examples/finance_client/fee_deployment.rs"]
+mod fee_deployment;
+use fee_deployment::{FeeDeployment, RateRoute, TreasuryTerms};
+
 fn bind_pool(
     programs: &mut Programs,
     callback: Option<&Program>,
@@ -20,123 +23,58 @@ fn bind_pool(
     treasury: Option<&treasury::Deployment<'_>>,
 ) {
     let root = programs._directory.path().join("finance/pool");
-    let manager = PackageManager::new(&root);
-    if treasury.is_some() {
-        let path = root.join("Cell.toml");
-        let manifest = std::fs::read_to_string(&path).unwrap();
-        let text =
-            manifest.replacen("[dependencies]\n", "[dependencies]\nfinance_protocol_fees = { path = \"../protocol-fees\" }\n", 1);
-        std::fs::write(path, text).unwrap();
-    }
+    let rate = match callback {
+        Some(callback) => RateRoute::Child { policy: &state.module, callback: &callback.module, cell_dep_index: 7 },
+        None => RateRoute::StateType { policy: &state.module },
+    };
+    let deployment = FeeDeployment {
+        rate,
+        hold: &hold.module,
+        governor: owner_lock(GOVERNOR).calc_script_hash().unpack(),
+        treasury: treasury.map(|terms| TreasuryTerms {
+            state: &terms.state.module,
+            vault: &terms.vault.module,
+            beneficiary: owner_lock(terms.beneficiary).calc_script_hash().unpack(),
+            share_bps: terms.share_bps,
+        }),
+    };
+    deployment.prepare_pool(&root, "dev").unwrap();
+    programs.pool = Program::compile_entry(&root, "fee-pool", false, fee_deployment::LOCK_ENTRY);
+}
+
+#[test]
+fn fee_deployment_validates_the_route_and_frozen_package_before_writing() {
+    use cellscript::package::{CkbEnvironment, PackageManager};
+
+    let programs = Programs::compile();
+    let root = programs._directory.path().join("finance");
+    let fee = root.join("fee-hook");
+    let hold = Program::compile_entry(&fee, "deployment-hold", false, "hold");
+    let child = Program::compile_entry(&fee, "deployment-child-policy", true, "child_policy");
+    let pool = root.join("pool");
+    let manager = PackageManager::new(&pool);
     let mut manifest = manager.read_manifest().unwrap();
-    let check_rate = if let Some(callback) = callback {
-        let mut binding = trusted(callback, "fee_callback");
-        binding.name = "swap-fee-bps".into();
-        binding.scope = "lock:verify_fee".into();
-        binding.source_identity = "finance_fee_hook::fee_callback".into();
-        binding.applicability = "fixed-role wallet swaps with a continuing FeeState".into();
-        binding.guarantees = vec!["returns the authenticated basis point rate for this epoch and mode".into()];
-        let hash = hash_literal(&ckb_blake2b256(callback.code()));
-        manifest.deploy.ckb.get_or_insert_with(Default::default).trusted_external_verifiers = vec![binding];
-        format!("require ckb::trusted_spawn_read_cell_dep_u64(7, {hash}) == quoted_fee;")
-    } else {
-        String::new()
-    };
+    manifest
+        .environments
+        .insert("other".into(), CkbEnvironment { chain_id: "another-chain".into(), genesis_hash: format!("0x{}", "22".repeat(32)) });
     manager.write_manifest(&manifest).unwrap();
-    let policy_hash = hash_literal(&ckb_blake2b256(state.code()));
-    let hold_hash = hash_literal(hold.script(&[]).calc_script_hash().as_slice());
-    let governor = hash_literal(owner_lock(GOVERNOR).calc_script_hash().as_slice());
-    let liquidity = if treasury.is_some() {
-        r#"
-    if (mode == 3) || (mode == 4) {
-        require (input_base == 0) && (quoted_fee == 0) && (fee_epoch == 0);
-        require check_pool(mode, input_base, output_base, amounts, owner);
-        return true;
-    }
-"#
-    } else {
-        ""
-    };
-    let (treasury_genesis, charges) = if let Some(treasury) = treasury {
-        let type_hash = hash_literal(&ckb_blake2b256(treasury.state.code()));
-        let vault_hash = hash_literal(&ckb_blake2b256(treasury.vault.code()));
-        let beneficiary = hash_literal(owner_lock(treasury.beneficiary).calc_script_hash().as_slice());
-        let share_bps = treasury.share_bps;
-        (
-            format!(
-                r#"
-        let treasury = source::output(9);
-        ckb::require_cell_type_script_hash_type(treasury, {type_hash}, 4);
-        ckb::require_cell_type_args32(treasury, ckb::cell_type_hash(pool).0);
-        ckb::require_cell_lock_hash(treasury, {hold_hash});
-        require ckb::cell_data_size(treasury) == 200;
-        let terms = ckb::output::<ProtocolState>(9).data;
-        require (terms.beneficiary == {beneficiary}) && (terms.share_bps == {share_bps});
-        let vault = source::output(10);
-        ckb::require_cell_lock_script_hash_type(vault, {vault_hash}, 4);
-        ckb::require_cell_lock_args32(vault, ckb::cell_type_hash(treasury).0);
-        ckb::require_cell_lock_hash(source::output(11), ckb::cell_lock_hash(vault));
-"#
-            ),
-            format!(
-                r#"
-    let treasury = source::input(7);
-    ckb::require_cell_type_script_hash_type(treasury, {type_hash}, 4);
-    ckb::require_cell_type_args32(treasury, ckb::cell_type_hash(source::input(0)).0);
-    ckb::require_cell_type_hash(source::output(7), ckb::cell_type_hash(treasury));
-    let gross = protocol_gross();
-    require gross != 0;
-    let charges = SwapFee::Protocol(new SwapCharges {{ bps: quoted_fee, gross, share_bps: {share_bps} }});
-"#
-            ),
-        )
-    } else {
-        (String::new(), "let charges = SwapFee::Authenticated(quoted_fee);".to_string())
-    };
-    let entry = format!(
-        r#"
-public lock verify_fee(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
-    witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash,
-    witness quoted_fee: u64, witness fee_epoch: u64,) {{
-    let amounts = new WitnessAmounts {{ a_max, b_max, shares, min_a, min_b }};
-    let pool = source::output(0);
-    require output_base == 0;
-    if mode == 0 {{
-        require (input_base == 1) && (quoted_fee == 0) && (fee_epoch == 0);
-        let policy = source::output(8);
-        ckb::require_cell_type_script_hash_type(policy, {policy_hash}, 4);
-        ckb::require_cell_type_args32(policy, ckb::cell_type_hash(pool).0);
-        ckb::require_cell_lock_hash(policy, {hold_hash});
-        require ckb::cell_data_size(policy) == 144;
-        require Hash::from_bytes(ckb::cell_data_bytes32(policy, 32)) == {governor};
-        {treasury_genesis}
-        require check_pool(mode, input_base, output_base, amounts, owner);
-        return true;
-    }}
-    {liquidity}
-    require (input_base == 0) && ((mode == 1) || (mode == 2) || (mode == 10) || (mode == 11));
-    require quoted_fee <= 1000;
-    let old = source::input(6);
-    let next = source::output(6);
-    ckb::require_cell_type_script_hash_type(old, {policy_hash}, 4);
-    ckb::require_cell_type_args32(old, ckb::cell_type_hash(source::input(0)).0);
-    ckb::require_cell_type_hash(next, ckb::cell_type_hash(old));
-    {check_rate}
-    {charges}
-    require check_pool_execution(mode, input_base, output_base, amounts, owner, false, charges);
-    return true;
-}}
-"#
-    );
-    let source = root.join("src/main.cell");
-    let mut content = std::fs::read_to_string(&source).unwrap();
-    if treasury.is_some() {
-        content = content
-            .replace("module finance_pool;", "module finance_pool;\nuse finance_protocol_fees::{ProtocolState, protocol_gross};");
-    }
-    content.push_str(&entry);
-    std::fs::write(source, content).unwrap();
-    programs.pool = Program::compile_entry(&root, "fee-pool", false, "verify_fee");
+    let bytes = std::fs::read(pool.join("Cell.toml")).unwrap();
+    let source = std::fs::read(pool.join("src/main.cell")).unwrap();
+    let deploy =
+        |policy| FeeDeployment { rate: RateRoute::StateType { policy }, hold: &hold.module, governor: [1; 32], treasury: None };
+    let error = deploy(&child.module).prepare_pool(&pool, "dev").unwrap_err();
+    assert!(error.to_string().contains("receipt_policy"), "{error}");
+    let error = deploy(&child.module).prepare_pool(&pool, "other").unwrap_err();
+    assert!(error.to_string().contains("pool's chain and genesis"), "{error}");
+
+    let policy_source = fee.join("src/main.cell");
+    let original = std::fs::read_to_string(&policy_source).unwrap();
+    std::fs::write(&policy_source, format!("{original}\n// distinct fee package snapshot\n")).unwrap();
+    let changed = Program::compile_entry(&fee, "deployment-receipt-policy", true, "receipt_policy");
+    let error = deploy(&changed.module).prepare_pool(&pool, "dev").unwrap_err();
+    assert!(error.to_string().contains("share one frozen package"), "{error}");
+    assert_eq!(std::fs::read(pool.join("Cell.toml")).unwrap(), bytes);
+    assert_eq!(std::fs::read(pool.join("src/main.cell")).unwrap(), source);
 }
 
 #[derive(Clone)]

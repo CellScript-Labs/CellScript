@@ -48,6 +48,32 @@ fn test_manifest_serialization() {
 }
 
 #[test]
+fn writing_the_same_manifest_preserves_the_exact_dependency_and_metadata_bytes() {
+    let dir = tempdir().unwrap();
+    let manager = PackageManager::new(dir.path());
+    manager.init("ordered_manifest").unwrap();
+    let mut manifest = manager.read_manifest().unwrap();
+    for suffix in ["z", "d", "m", "a", "x"] {
+        manifest.dependencies.insert(format!("runtime-{suffix}"), Dependency::Simple("1".into()));
+        manifest.dev_dependencies.insert(format!("test-{suffix}"), Dependency::Simple("2".into()));
+        manifest.build.dependencies.insert(format!("build-{suffix}"), Dependency::Simple("3".into()));
+        manifest.metadata.insert(format!("record-{suffix}"), toml::Value::String(suffix.into()));
+    }
+    manager.write_manifest(&manifest).unwrap();
+    let path = dir.path().join("Cell.toml");
+    let expected = std::fs::read_to_string(&path).unwrap();
+    for prefix in ["runtime-", "test-", "build-", "record-"] {
+        let keys: Vec<_> =
+            expected.lines().filter(|line| line.starts_with(prefix)).map(|line| &line[prefix.len()..prefix.len() + 1]).collect();
+        assert_eq!(keys, ["a", "d", "m", "x", "z"]);
+    }
+    for _ in 0..4 {
+        manager.write_manifest(&manager.read_manifest().unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+    }
+}
+
+#[test]
 fn policy_artifact_manifest_roundtrip_preserves_explicit_tags_and_common_order() {
     let dir = tempdir().unwrap();
     let manager = PackageManager::new(dir.path());

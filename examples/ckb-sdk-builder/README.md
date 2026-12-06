@@ -49,6 +49,37 @@ CKB entry ABI.
 The cookbook tests are offline and do not require a running CKB node. Focused
 local-node evidence lives in `scripts/cellscript_ckb_adapter_acceptance.sh`.
 
+## Build a governed fee deployment
+
+`finance_fee_deployment` builds a constant-product pool, FeeState and
+protocol treasury into a new local directory. Pass the intended chain ID and
+genesis header hash, the two full authority Lock hashes, the protocol share
+in basis points and the rate route. The command uses the same fee entry
+construction as the signed CKB-VM fixtures.
+
+```sh
+cargo build --locked -p cellscript --bin cellc
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_fee_deployment -- \
+  target/governed-fee-deployment target/debug/cellc "$CKB_CHAIN_ID" "$CKB_GENESIS_HASH" \
+  "$GOVERNOR_LOCK_HASH" "$BENEFICIARY_LOCK_HASH" 2500 state-type
+target/debug/cellc verify-artifact target/governed-fee-deployment/artifacts/fee-pool.elf \
+  --production --verify-sources --expect-target-profile ckb
+```
+
+For the child route, use `child:7` when the deployment's swap transaction
+places the callback at zero-based CellDep index 7. Choose the index that
+matches the actual builder's CellDep order. The build pins that index and
+the callback's exact code hash. The State Type build has no callback CellDep.
+Both routes use the same pool artifact name `fee_pool` and Lock entry
+`verify_fee`.
+
+The directory contains the package snapshots, a `Cell.lock` for each
+executable package, checked ELFs with metadata, lowering records and source
+maps, and the frozen source contexts. `deployment.json` records the role hashes, route,
+and code identities after all artifacts have been written. The command
+requires an unused output directory and exports local files. An actual chain
+deployment assigns OutPoints by submitting transactions. [Vault and fee rules](../finance/protocol-fees/README.md)
+
 ## Disposable financial node example
 
 On 2026-11-07 the maintainer made external reproduction optional, cancelling

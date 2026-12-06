@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Package manifest writers emit dependency and metadata keys in stable order.
+Repeated writes of the same package configuration preserve the manifest
+bytes used by the dependency lock and frozen source context.
+
 The trusted `u64-output-v1` adapter binds a CKB child to its exact CellDep
 data hash and returns one little-endian `u64`. The runtime checks stream
 closure and the child exit status. The standalone checker binds the hash
