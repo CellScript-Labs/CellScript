@@ -2496,6 +2496,14 @@ mod tests {
             assert_eq!(evidence.code_cell_dep_expectations.len(), 1);
             assert_eq!(evidence.ckb_vm_execution, "not-executed");
 
+            let mut missing_admission = single.clone();
+            missing_admission["evidence"]["artifact_admission"] = serde_json::json!({});
+            assert!(materialize(&missing_admission).unwrap_err().to_string().contains("does not cover every selected artifact"));
+
+            let mut source_only = single.clone();
+            source_only["evidence"]["artifact_admission"][id]["lowering_record_verification"] = Value::String("not-provided".into());
+            assert!(materialize(&source_only).unwrap_err().to_string().contains("lowering_record_verification"));
+
             let mut missing_role = single.clone();
             missing_role["bundle"]["roles"] = serde_json::json!([]);
             rebind_bundle_hash(&mut missing_role);

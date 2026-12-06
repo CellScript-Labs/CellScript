@@ -2422,14 +2422,18 @@ and LP Position operations, and batch authority remain open.
 
 ## Foundation branch integration
 
-The roadmap integrates two changes evaluated on `codex/defi-foundations`.
+The roadmap reviewed `codex/defi-foundations` at `7031504db` and integrated
+the compatible changes from `73fda22ba` and `47a81fb95` in `e34eea925`.
 Independent admission shares fixed-result frame layouts and can represent
 the same checked graph with numbered edges. It accepts the previous wire
 form and binds the exact submitted encoding. The archived unified loop
 specimen dropped from 4,918,820 to 4,003,748 bytes with the same ELF and
-checker limits. The branch also measured the split control with matching
-signed transactions. The unified settlement still needs its own matched
-signed transaction comparison. [Assurance measurements](ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
+checker limits. On the split swap artifact, both wire forms passed the same
+checker with the same ELF. Record size fell from 3,608,663 to 3,425,933 bytes.
+The separate check took 24.224 seconds on the original and 24.621 seconds on
+the compact record. These debug measurements establish an admission and size
+improvement. The unified settlement still needs its own matched signed
+transaction comparison. [Assurance measurements](ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
 
 A ProtocolBundle with one authored direct Lock or Type group now uses the
 same independent admission, live-resolution expectations and exact packing
@@ -2437,6 +2441,13 @@ as a bundle with several authored groups. Wallet Locks and other external
 groups remain explicit in the underlying transaction. A standalone spawned
 verifier cannot supply the direct group. This removes the two-authored-group
 tooling restriction recorded in the native settlement and Position lifecycle
-observations. The separate compiled-source experiment changes assurance
-policy in ordinary CLI and Registry paths. This integration retains the
-roadmap's existing independent verification requirements.
+observations. The Rust adapter exercises both a direct Lock and a direct
+Type with identical serialized transactions and requires independent artifact
+admission in each case.
+
+The foundation branch's compiled-source experiment reported byte-identical
+ELFs and matching raw and signed hashes across 44 committed split-control
+transactions. That comparison measured execution parity on those transactions
+under different artifact assurance policies. The roadmap continues to
+require independent artifact admission. Its generated TypeScript API keeps
+the byte baseline for verified direct groups. [Foundation branch measurements](https://github.com/CellScript-Labs/CellScript/blob/7031504dbdbb5cbce462f814d74f3488cdddb48a/docs/reports/0.36/ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
