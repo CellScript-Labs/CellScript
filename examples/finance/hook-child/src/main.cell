@@ -1,5 +1,10 @@
 module finance_hook_child;
 
+use finance_hook_lifecycle::{
+    lifecycle_mode,
+    lifecycle_callback
+};
+
 use finance_hook_policy::{
     before_swap,
     after_swap
@@ -15,6 +20,20 @@ public action before() -> u64 {
 public action after() -> u64 {
     let fd = inherited_fd(0);
     require pipe_write(fd, after_swap()) == 0;
+    require close(fd) == 0;
+    return 0;
+}
+
+public action before_lifecycle() -> u64 {
+    let fd = inherited_fd(0);
+    require pipe_write(fd, lifecycle_callback(lifecycle_mode(), false)) == 0;
+    require close(fd) == 0;
+    return 0;
+}
+
+public action after_lifecycle() -> u64 {
+    let fd = inherited_fd(0);
+    require pipe_write(fd, lifecycle_callback(lifecycle_mode(), true)) == 0;
     require close(fd) == 0;
     return 0;
 }

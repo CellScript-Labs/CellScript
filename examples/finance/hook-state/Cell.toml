@@ -8,6 +8,7 @@ entry = "src/main.cell"
 [dependencies]
 finance_layouts = { path = "../layouts" }
 finance_hook_policy = { path = "../hook-policy" }
+finance_hook_lifecycle = { path = "../hook-lifecycle" }
 
 [build]
 target = "riscv64-elf"

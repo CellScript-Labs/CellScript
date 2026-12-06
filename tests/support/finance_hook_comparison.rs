@@ -10,7 +10,7 @@ enum Hook {
     StateReceipt,
 }
 
-fn trusted(program: &Program, phase: &str) -> CkbTrustedExternalVerifierConfig {
+pub(super) fn trusted(program: &Program, phase: &str) -> CkbTrustedExternalVerifierConfig {
     CkbTrustedExternalVerifierConfig {
         proof_policy: None,
         schema: "cellscript-trusted-external-verifier-v1".into(),
@@ -27,7 +27,7 @@ fn trusted(program: &Program, phase: &str) -> CkbTrustedExternalVerifierConfig {
     }
 }
 
-fn hash_literal(hash: &[u8]) -> String {
+pub(super) fn hash_literal(hash: &[u8]) -> String {
     let bytes = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
     format!("Hash::from_bytes(b\"{bytes}\")")
 }
@@ -236,7 +236,7 @@ fn exact_child_and_receipt_hooks_enforce_the_same_signed_pool_swap() {
     }
 }
 
-fn hook_data(program: &Program, pool: &Pool, calls: u64, revision: u64, transcript: [u8; 32]) -> Vec<u8> {
+pub(super) fn hook_data(program: &Program, pool: &Pool, calls: u64, revision: u64, transcript: [u8; 32]) -> Vec<u8> {
     program.data(
         "HookState",
         &[
@@ -248,7 +248,7 @@ fn hook_data(program: &Program, pool: &Pool, calls: u64, revision: u64, transcri
     )
 }
 
-fn attach_genesis(ledger: &Ledger, tx: &TransactionView, state: &Cell) -> TransactionView {
+pub(super) fn attach_genesis(ledger: &Ledger, tx: &TransactionView, state: &Cell) -> TransactionView {
     let mut outputs = tx.outputs().into_iter().collect::<Vec<_>>();
     let change = u64::from(outputs[7].capacity()) - u64::from(state.0.capacity());
     outputs[7] = outputs[7].clone().as_builder().capacity(change).build();
@@ -256,7 +256,7 @@ fn attach_genesis(ledger: &Ledger, tx: &TransactionView, state: &Cell) -> Transa
     ledger.authorize(&tx.as_advanced_builder().set_outputs(outputs).output_data(state.1.pack()).build())
 }
 
-fn attach_transition(ledger: &Ledger, tx: &TransactionView, previous: &packed::OutPoint, data: &[u8]) -> TransactionView {
+pub(super) fn attach_transition(ledger: &Ledger, tx: &TransactionView, previous: &packed::OutPoint, data: &[u8]) -> TransactionView {
     let input = packed::CellInput::new_builder().previous_output(previous.clone()).build();
     ledger.authorize(
         &tx.as_advanced_builder()
@@ -281,7 +281,7 @@ fn state_successor(
     hook_data(program, pool, calls, pool.revision + 1, cellscript_artifact_checker::ckb_blake2b256(&preimage))
 }
 
-fn change_state_data(tx: &TransactionView, index: usize, bytes: &[u8]) -> TransactionView {
+pub(super) fn change_state_data(tx: &TransactionView, index: usize, bytes: &[u8]) -> TransactionView {
     let mut output = tx.outputs_data().into_iter().collect::<Vec<_>>();
     output[index] = Bytes::copy_from_slice(bytes).pack();
     tx.as_advanced_builder().set_outputs_data(output).build()

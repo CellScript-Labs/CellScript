@@ -1,0 +1,217 @@
+module finance_hook_lifecycle;
+
+use finance_layouts::PoolState;
+
+use finance_hook_policy::HookState;
+
+private const ENTRY_BYTES: u64 = 144;
+
+private const ENTRY_MAGIC: u64 = 0x0031764752415343;
+
+private const INVALID_MODE: u64 = 255;
+
+private const INITIALISE: u64 = 1;
+
+private const ADD_LIQUIDITY: u64 = 2;
+
+private const REMOVE_LIQUIDITY: u64 = 3;
+
+private const SWAP: u64 = 4;
+
+private const DONATE: u64 = 5;
+
+private struct LifecycleApproval has fixed, serializable {
+    version: u8,
+    pool: Hash,
+    original_input_tx: Hash,
+    original_input_index: u32,
+    spent_pool: Hash,
+    successor_pool: Hash,
+    mode: u64,
+    permission: u8,
+    before: u64,
+    after: u64,
+}
+
+private struct LifecycleTransition has fixed, serializable {
+    version: u8,
+    spent_hook_tx: Hash,
+    spent_hook_index: u32,
+    spent_hook_data: Hash,
+    approval: Hash,
+}
+
+private fn operation(mode: u64) -> u64 {
+    if mode == 0 {
+        return INITIALISE;
+    }
+    if (mode == 3) || (mode == 9) {
+        return ADD_LIQUIDITY;
+    }
+    if mode == 4 {
+        return REMOVE_LIQUIDITY;
+    }
+    if mode == 12 {
+        return DONATE;
+    }
+    if (mode == 1) || (mode == 2) || ((mode >= 5) && (mode <= 8)) || (mode == 10) || (mode == 11) {
+        return SWAP;
+    }
+    return 0;
+}
+
+public fn lifecycle_selector(mode: u64, after: bool) -> u64 {
+    let pair = operation(mode) * 2;
+    if (pair == 0) || after {
+        return pair;
+    }
+    return pair - 1;
+}
+
+public fn lifecycle_mode() -> u64 {
+    let genesis = !ckb::cell_has_type(source::input(0));
+    let pool_index = if genesis {
+        1
+    } else {
+        0
+    };
+    let entry = witness::bounded_entry(source::input(pool_index), ENTRY_BYTES);
+    if (entry.size != ENTRY_BYTES) || (witness::u64_le(entry, 0) != ENTRY_MAGIC) || (witness::u64_le(entry,
+    16) != pool_index) || (witness::u64_le(entry, 24) != 0) {
+        return INVALID_MODE;
+    }
+    let mode = witness::u64_le(entry, 8);
+    if (mode == 0) != genesis {
+        return INVALID_MODE;
+    }
+    return mode;
+}
+
+private fn check_before(mode: u64, id: u64, prior: InputView<PoolState>, next: OutputView<PoolState>) -> bool {
+    let old = prior.data;
+    let updated = next.data;
+    if id == INITIALISE {
+        return (old.revision == 0) && (old.reserve_a > 0) && (old.reserve_b > 0) && (old.total_lp > 1000);
+    }
+    if id == ADD_LIQUIDITY {
+        return (updated.reserve_a > old.reserve_a) && (updated.reserve_b > old.reserve_b) && (updated.reserve_a - old.reserve_a <= old.reserve_a / 4) && (updated.reserve_b - old.reserve_b <= old.reserve_b / 4);
+    }
+    if id == REMOVE_LIQUIDITY {
+        return (updated.total_lp < old.total_lp) && (old.total_lp - updated.total_lp <= old.total_lp / 4);
+    }
+    if id == DONATE {
+        return (updated.reserve_a >= old.reserve_a) && (updated.reserve_b >= old.reserve_b) && ((updated.reserve_a != old.reserve_a) || (updated.reserve_b != old.reserve_b)) && (updated.reserve_a - old.reserve_a <= old.reserve_a / 8) && (updated.reserve_b - old.reserve_b <= old.reserve_b / 8);
+    }
+    let forward = (mode == 1) || (mode == 5) || (mode == 7) || (mode == 10);
+    let (sold_before, sold_after) = if forward {
+        (old.reserve_a, updated.reserve_a)
+    } else {
+        (old.reserve_b, updated.reserve_b)
+    };
+    return (sold_after > sold_before) && (sold_after - sold_before <= sold_before / 4);
+}
+
+private fn check_after(mode: u64, id: u64, prior: InputView<PoolState>, next: OutputView<PoolState>) -> bool {
+    let old = prior.data;
+    let updated = next.data;
+    if id == INITIALISE {
+        return (updated.revision == 0) && (prior.data_hash == next.data_hash);
+    }
+    if id == ADD_LIQUIDITY {
+        return updated.total_lp > old.total_lp;
+    }
+    if id == REMOVE_LIQUIDITY {
+        return (updated.reserve_a < old.reserve_a) && (updated.reserve_b < old.reserve_b) && (updated.total_lp < old.total_lp);
+    }
+    if id == DONATE {
+        return updated.total_lp == old.total_lp;
+    }
+    let forward = (mode == 1) || (mode == 5) || (mode == 7) || (mode == 10);
+    let (bought_before, bought_after) = if forward {
+        (old.reserve_b, updated.reserve_b)
+    } else {
+        (old.reserve_a, updated.reserve_a)
+    };
+    return (updated.total_lp == old.total_lp) && (bought_after < bought_before) && (bought_before - bought_after <= bought_before / 10);
+}
+
+public fn lifecycle_callback(mode: u64, after: bool) -> u64 {
+    let id = operation(mode);
+    if id == 0 {
+        return 0;
+    }
+    let genesis = mode == 0;
+    let index = if genesis {
+        1
+    } else {
+        0
+    };
+    let input = source::input(index);
+    let output = source::output(0);
+    if (ckb::cell_data_size(input) != 264) || (ckb::cell_data_size(output) != 264) {
+        return 0;
+    }
+    let prior = ckb::input::<PoolState>(index);
+    let next = ckb::output::<PoolState>(0);
+    let pool = ckb::cell_type_hash(output);
+    if (pool == Hash::zero()) || (prior.data.pool != pool) || (next.data.pool != pool) || (ckb::cell_lock_hash(input) != ckb::cell_lock_hash(output)) {
+        return 0;
+    }
+    if !genesis && ((ckb::cell_type_hash(input) != pool) || (next.data.revision <= prior.data.revision) || (next.data.revision - prior.data.revision != 1)) {
+        return 0;
+    }
+    let approved = if after {
+        check_after(mode, id, prior, next)
+    } else {
+        check_before(mode, id, prior, next)
+    };
+    return if approved {
+        lifecycle_selector(mode, after)
+    } else {
+        0
+    };
+}
+
+public fn lifecycle_approval(mode: u64) -> Hash {
+    let prior = source::input(if mode == 0 {
+        1
+    } else {
+        0
+    });
+    let output = source::output(0);
+    return ckb::hash_data_packed(new LifecycleApproval {
+        version: 2,
+        pool: ckb::cell_type_hash(output),
+        original_input_tx: ckb::input_out_point_tx_hash(prior),
+        original_input_index: ckb::input_out_point_index(prior),
+        spent_pool: ckb::cell_data_hash_field(prior),
+        successor_pool: ckb::cell_data_hash_field(output),
+        mode,
+        permission: 1,
+        before: lifecycle_selector(mode, false),
+        after: lifecycle_selector(mode, true),
+    });
+}
+
+public fn check_lifecycle_state(mode: u64, input_index: u64, output_index: u64) -> bool {
+    let input = source::input(input_index);
+    let output = source::output(output_index);
+    if (ckb::cell_data_size(input) != 80) || (ckb::cell_data_size(output) != 80) {
+        return false;
+    }
+    let old = ckb::input::<HookState>(input_index).data;
+    let next = ckb::output::<HookState>(output_index).data;
+    let pool = ckb::cell_type_hash(source::output(0));
+    let revision = ckb::output::<PoolState>(0).data.revision;
+    if (old.pool != pool) || (next.pool != pool) || (next.calls <= old.calls) || (next.calls - old.calls != 1) || (old.last_pool_revision >= revision) || (next.last_pool_revision != revision) {
+        return false;
+    }
+    let digest = ckb::hash_data_packed(new LifecycleTransition {
+        version: 2,
+        spent_hook_tx: ckb::input_out_point_tx_hash(input),
+        spent_hook_index: ckb::input_out_point_index(input),
+        spent_hook_data: ckb::cell_data_hash_field(input),
+        approval: lifecycle_approval(mode),
+    });
+    return digest == next.transcript;
+}

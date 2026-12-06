@@ -2,6 +2,14 @@ module finance_hook_state;
 
 use finance_layouts::PoolState;
 
+use finance_hook_lifecycle::{
+    lifecycle_mode,
+    lifecycle_callback,
+    lifecycle_selector,
+    lifecycle_approval,
+    check_lifecycle_state
+};
+
 use finance_hook_policy::{
     HookState,
     before_swap,
@@ -29,9 +37,9 @@ private struct TypeIdOrigin has fixed, serializable {
     output_index: u64,
 }
 
-private fn check_genesis() -> bool {
+private fn check_genesis(output_index: u64, calls: u64, transcript: Hash) -> bool {
     let pool = source::output(0);
-    let state = source::output(8);
+    let state = source::output(output_index);
     let funding = source::input(0);
     let type_id = Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
     ckb::require_cell_type_script_hash_type(pool, type_id, 1);
@@ -49,15 +57,15 @@ private fn check_genesis() -> bool {
         return false;
     }
     let initial_pool = ckb::output::<PoolState>(0).data;
-    let initial = ckb::output::<HookState>(8).data;
-    return (initial_pool.pool == pool_id) && (initial_pool.revision == 0) && (initial.pool == pool_id) && (initial.calls == 0) && (initial.last_pool_revision == 0) && (initial.transcript == Hash::zero());
+    let initial = ckb::output::<HookState>(output_index).data;
+    return (initial_pool.pool == pool_id) && (initial_pool.revision == 0) && (initial.pool == pool_id) && (initial.calls == calls) && (initial.last_pool_revision == 0) && (initial.transcript == transcript);
 }
 
-private fn check_swap_pair() -> bool {
+private fn check_state_pair(input_index: u64, output_index: u64) -> bool {
     let pool_input = source::input(0);
     let pool_output = source::output(0);
-    let input = source::input(6);
-    let output = source::output(6);
+    let input = source::input(input_index);
+    let output = source::output(output_index);
     let own_type = ckb::current_script_hash();
     let pool_id = ckb::cell_type_hash(pool_input);
     ckb::require_cell_type_hash(input, own_type);
@@ -66,12 +74,16 @@ private fn check_swap_pair() -> bool {
     ckb::require_cell_type_hash(pool_output, pool_id);
     ckb::require_cell_lock_hash(pool_output, ckb::cell_lock_hash(pool_input));
     ckb::require_cell_lock_hash(output, ckb::cell_lock_hash(input));
-    if (ckb::cell_data_size(pool_input) != POOL_BYTES) || (ckb::cell_data_size(pool_output) != POOL_BYTES) || (ckb::cell_capacity(input) != ckb::cell_capacity(output)) {
+    return (ckb::cell_data_size(pool_input) == POOL_BYTES) && (ckb::cell_data_size(pool_output) == POOL_BYTES) && (ckb::cell_capacity(input) == ckb::cell_capacity(output));
+}
+
+private fn check_swap_pair() -> bool {
+    if !check_state_pair(6, 6) {
         return false;
     }
     // The co-spent pool Lock decodes this same entry payload. The state Type
     // subscribes to its fixed-role exact-input A-for-B operation.
-    let entry = witness::bounded_entry(pool_input, POOL_WITNESS_BYTES);
+    let entry = witness::bounded_entry(source::input(0), POOL_WITNESS_BYTES);
     return (entry.size == POOL_WITNESS_BYTES) && (witness::u64_le(entry, 0) == POOL_WITNESS_MAGIC) && (witness::u64_le(entry,
     8) == 1) && (witness::u64_le(entry, 16) == 0) && (witness::u64_le(entry, 24) == 0);
 }
@@ -81,7 +93,7 @@ public action child_owner() -> u64 {
     let inputs = ckb::cell_count(source::group_input(0));
     require ckb::cell_count(source::group_output(0)) == 1;
     if inputs == 0 {
-        require check_genesis();
+        require check_genesis(8, 0, Hash::zero());
         return 0;
     }
     require inputs == 1;
@@ -94,7 +106,7 @@ public action receipt_owner() -> u64 {
     let inputs = ckb::cell_count(source::group_input(0));
     require ckb::cell_count(source::group_output(0)) == 1;
     if inputs == 0 {
-        require check_genesis();
+        require check_genesis(8, 0, Hash::zero());
         return 0;
     }
     require inputs == 1;
@@ -102,5 +114,38 @@ public action receipt_owner() -> u64 {
     require before_swap() == 1;
     require after_swap() == 1;
     require check_hook_state_transition();
+    return 0;
+}
+
+private fn lifecycle(evaluate_callbacks: bool) -> bool {
+    let mode = lifecycle_mode();
+    let expected_before = lifecycle_selector(mode, false);
+    if (expected_before == 0) || (ckb::cell_count(source::group_output(0)) != 1) {
+        return false;
+    }
+    let groups = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    if outputs <= 1 {
+        return false;
+    }
+    if evaluate_callbacks && ((lifecycle_callback(mode, false) != expected_before) || (lifecycle_callback(mode,
+    true) != lifecycle_selector(mode, true))) {
+        return false;
+    }
+    if mode == 0 {
+        return (groups == 0) && check_genesis(outputs - 1, 1, lifecycle_approval(mode));
+    }
+    let inputs = ckb::cell_count(source::input(0));
+    return (groups == 1) && (inputs > 1) && check_state_pair(inputs - 1, outputs - 1) && check_lifecycle_state(mode,
+    inputs - 1, outputs - 1);
+}
+
+public action child_lifecycle() -> u64 {
+    require lifecycle(false);
+    return 0;
+}
+
+public action receipt_lifecycle() -> u64 {
+    require lifecycle(true);
     return 0;
 }

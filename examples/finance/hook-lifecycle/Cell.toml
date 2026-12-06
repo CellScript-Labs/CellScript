@@ -1,0 +1,10 @@
+[package]
+cellscript_version = ">=0.33.0-alpha.2"
+edition = "2027"
+name = "finance_hook_lifecycle"
+version = "0.1.0"
+entry = "src/lib.cell"
+
+[dependencies]
+finance_layouts = { path = "../layouts" }
+finance_hook_policy = { path = "../hook-policy" }

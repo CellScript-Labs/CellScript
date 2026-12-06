@@ -49,6 +49,11 @@ for (const operation of request.operations) {
     const paidA = floor(burned, x, supply), paidB = floor(burned, y, supply);
     x -= paidA; y -= paidB; supply -= burned;
     trace.push({ operation: 'withdraw', before, a: x, b: y, supply, burned, paidA, paidB });
+  } else if (operation.kind === 'donate') {
+    const addedA = BigInt(operation.a), addedB = BigInt(operation.b);
+    if (addedA < 0n || addedB < 0n || addedA + addedB === 0n) throw new Error('invalid donation');
+    x += addedA; y += addedB;
+    trace.push({ operation: 'donate', before, a: x, b: y, supply, addedA, addedB });
   } else {
     throw new Error(`unknown operation ${operation.kind}`);
   }

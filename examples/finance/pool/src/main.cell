@@ -45,6 +45,8 @@ private const SWAP_EXACT_OUTPUT_A_FOR_B: u64 = 10;
 
 private const SWAP_EXACT_OUTPUT_B_FOR_A: u64 = 11;
 
+private const DONATE_LIQUIDITY: u64 = 12;
+
 private const MAX_AMOUNT: u128 = 1000000000000;
 
 private const MINIMUM_LP: u128 = 1000;
@@ -74,6 +76,19 @@ witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u
         min_b
     };
     check_pool(mode, input_base, output_base, amounts, owner)
+}
+
+public lock verify_lifecycle(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash,
+) {
+    let amounts = new WitnessAmounts {
+        a_max,
+        b_max,
+        shares,
+        min_a,
+        min_b
+    };
+    check_pool_lifecycle(mode, input_base, output_base, amounts, owner, true)
 }
 
 private fn read_wallet_asset(index: u64, asset: Hash, owner: Hash) -> (bool, u128) {
@@ -628,9 +643,24 @@ private fn valid_balances(balances: PoolBalances) -> bool {
 }
 
 private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
+    return check_pool_lifecycle(mode, input_base, output_base, amounts, owner, false);
+}
+
+private fn donate_liquidity(output_base: u64, assets: PoolAssets, wallet: WalletAssets, prior: PoolBalances,
+next: PoolBalances, amounts: WitnessAmounts, owner: Hash,) -> bool {
+    if (!wallet.valid) || (amounts.shares != 0) || (amounts.min_a != 0) || (amounts.min_b != 0) || ((amounts.a_max == 0) && (amounts.b_max == 0)) || (amounts.a_max > wallet.provided_a) || (amounts.b_max > wallet.provided_b) || (next.total_lp != prior.total_lp) || (next.reserve_a != prior.reserve_a + amounts.a_max) || (next.reserve_b != prior.reserve_b + amounts.b_max) {
+        return false;
+    }
+    return refund_asset(wallet.input_a, wallet.output_a, assets.asset_a, owner, wallet.provided_a - amounts.a_max) && refund_asset(wallet.input_b,
+    wallet.output_b, assets.asset_b, owner, wallet.provided_b - amounts.b_max) && output_change(output_base + 5,
+    owner);
+}
+
+private fn check_pool_lifecycle(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
+owner: Hash, allow_donation: bool,) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
-    if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) || (mode > SWAP_EXACT_OUTPUT_B_FOR_A) {
+    if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) || ((mode > SWAP_EXACT_OUTPUT_B_FOR_A) && ((!allow_donation) || (mode != DONATE_LIQUIDITY))) {
         return false;
     }
     let wallet_mode = (mode <= REDEEM_LIQUIDITY) || (mode >= SWAP_EXACT_OUTPUT_A_FOR_B);
@@ -772,6 +802,11 @@ private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: Wit
         }
         if inputs <= input_base + 5 {
             return false;
+        }
+        if mode == DONATE_LIQUIDITY {
+            let wallet = read_wallet_assets(input_base, output_base, assets, owner);
+            return donate_liquidity(output_base, assets, wallet, prior_balances, next_balances, amounts,
+            owner);
         }
         if mode == DEPOSIT_LIQUIDITY {
             if (amounts.min_a != 0) || (amounts.min_b != 0) {

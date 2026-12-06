@@ -10,6 +10,8 @@ mod cost_measurement;
 mod finance_claim_swap;
 #[path = "support/finance_hook_comparison.rs"]
 mod finance_hook_comparison;
+#[path = "support/finance_hook_lifecycle.rs"]
+mod finance_hook_lifecycle;
 #[path = "support/finance_migration_scenario.rs"]
 mod finance_migration_scenario;
 #[path = "support/finance_native_pool.rs"]
@@ -448,8 +450,15 @@ fn transfer_split_merge(programs: &Programs, ledger: &mut Ledger, pool: &Pool, h
     assert_eq!(value(ledger, holder.lp.as_ref().unwrap()), total);
 }
 
-fn deposit(programs: &Programs, ledger: &mut Ledger, pool: &mut Pool, wallet: &mut Wallet, peer_lp: &packed::OutPoint, step: &Value) {
-    let quotation = quote::deposit(quoted_state(ledger, pool), 10_000, 70_000, 1).unwrap();
+fn deposit_candidate(
+    programs: &Programs,
+    ledger: &mut Ledger,
+    pool: &Pool,
+    wallet: &Wallet,
+    step: &Value,
+    [a, b]: [u128; 2],
+) -> TransactionView {
+    let quotation = quote::deposit(quoted_state(ledger, pool), a, b, 1).unwrap();
     assert_model_state(quotation.next, step);
     assert_eq!(quotation.minted, number(step, "minted"));
     assert_eq!(quotation.used_a, number(step, "usedA"));
@@ -464,24 +473,28 @@ fn deposit(programs: &Programs, ledger: &mut Ledger, pool: &mut Pool, wallet: &m
         shares(&programs.lp, pool, owner_lock(wallet.key), quotation.minted),
         cell(owner_lock(wallet.key), None, vec![]),
     ]);
-    let tx = ledger.build(
+    ledger.build(
         &inputs,
         outputs,
         6,
         vec![
-            witness(&programs.pool, 3, 0, 10000, 70000, number(step, "minted"), 0, 0, wallet.key),
+            witness(&programs.pool, 3, 0, a, b, number(step, "minted"), 0, 0, wallet.key),
             programs.asset.witness(&[]),
             programs.asset.witness(&[]),
         ],
-    );
+    )
+}
+
+fn deposit(programs: &Programs, ledger: &mut Ledger, pool: &mut Pool, wallet: &mut Wallet, peer_lp: &packed::OutPoint, step: &Value) {
+    let tx = deposit_candidate(programs, ledger, pool, wallet, step, [10_000, 70_000]);
     // A valid holder supplies existing shares while an extra output cancels
     // the mint in group totals. The pool still mints, so LP must check its
     // supply delta even when the complete LP group happens to conserve.
-    let mut bad_inputs = inputs;
+    let mut bad_inputs = tx.inputs().into_iter().map(|input| input.previous_output()).collect::<Vec<_>>();
     bad_inputs.push(peer_lp.clone());
     let mut bad_outputs =
         tx.outputs().into_iter().zip(tx.outputs_data()).map(|(output, data)| (output, data.raw_data())).collect::<Vec<_>>();
-    bad_outputs.push(shares(&programs.lp, pool, ledger.live[peer_lp].0.lock(), value(ledger, peer_lp) - quotation.minted));
+    bad_outputs.push(shares(&programs.lp, pool, ledger.live[peer_lp].0.lock(), value(ledger, peer_lp) - number(step, "minted")));
     let mut bad_witnesses = tx.witnesses().into_iter().collect::<Vec<_>>();
     bad_witnesses[6] = programs.lp.witness(&[]);
     let cancelled_mint = ledger.build(&bad_inputs, bad_outputs, 6, bad_witnesses);
@@ -506,18 +519,25 @@ fn swap_transaction(
     let mut inputs = pool.points.clone();
     inputs.extend([funding, wallet.a.clone(), wallet.b.clone()]);
     let mut outputs = state_outputs(programs, pool, step);
-    let forward = step["operation"] == "swap_a";
     let input = number(step, "input");
-    let quotation = quote::swap_exact_in(
-        quoted_state(ledger, pool),
-        if forward { quote::Direction::AForB } else { quote::Direction::BForA },
-        input,
-        number(step, "received"),
-    )
+    let received = number(step, "received");
+    let (mode, a_max, b_max, min_a, min_b, forward) = match step["operation"].as_str().unwrap() {
+        "swap_a" => (1, input, 0, 0, received, true),
+        "swap_b" => (2, 0, input, received, 0, false),
+        "swap_a_out" => (10, input, received, 0, 0, true),
+        "swap_b_out" => (11, received, input, 0, 0, false),
+        _ => unreachable!("the reference trace contains a swap"),
+    };
+    let state = quoted_state(ledger, pool);
+    let direction = if forward { quote::Direction::AForB } else { quote::Direction::BForA };
+    let quotation = if mode >= 10 {
+        quote::swap_exact_out(state, direction, received, input)
+    } else {
+        quote::swap_exact_in(state, direction, input, received)
+    }
     .unwrap();
     assert_model_state(quotation.next, step);
-    assert_eq!(quotation.amount_out, number(step, "received"));
-    let received = quotation.amount_out;
+    assert_eq!((quotation.amount_in, quotation.amount_out), (input, received));
     outputs.extend([
         token(
             &programs.asset,
@@ -538,17 +558,7 @@ fn swap_transaction(
         outputs,
         5,
         vec![
-            witness(
-                &programs.pool,
-                if forward { 1 } else { 2 },
-                0,
-                if forward { input } else { 0 },
-                if forward { 0 } else { input },
-                0,
-                if forward { 0 } else { received },
-                if forward { received } else { 0 },
-                wallet.key,
-            ),
+            witness(&programs.pool, mode, 0, a_max, b_max, 0, min_a, min_b, wallet.key),
             programs.asset.witness(&[]),
             programs.asset.witness(&[]),
         ],
@@ -575,14 +585,14 @@ fn unsolicited_reserve(programs: &Programs, ledger: &mut Ledger, pool: &Pool, do
     points[0].clone()
 }
 
-fn withdraw(
+fn withdraw_candidate(
     programs: &Programs,
     ledger: &mut Ledger,
-    pool: &mut Pool,
-    wallet: &mut Wallet,
+    pool: &Pool,
+    wallet: &Wallet,
     step: &Value,
     ordinal: u32,
-) -> [packed::OutPoint; 2] {
+) -> (TransactionView, bool) {
     let funding = ledger.seed_funding(wallet.key, ordinal);
     let lp = wallet.lp.clone().unwrap();
     let burned = number(step, "burned");
@@ -615,15 +625,28 @@ fn withdraw(
             programs.lp.witness(&[]),
         ],
     );
+    (tx, remaining > 0)
+}
+
+fn withdraw(
+    programs: &Programs,
+    ledger: &mut Ledger,
+    pool: &mut Pool,
+    wallet: &mut Wallet,
+    step: &Value,
+    ordinal: u32,
+) -> [packed::OutPoint; 2] {
+    let (tx, has_remainder) = withdraw_candidate(programs, ledger, pool, wallet, step, ordinal);
+    let inputs = tx.inputs().into_iter().map(|input| input.previous_output()).collect::<Vec<_>>();
     let mut bad_outputs =
         tx.outputs().into_iter().zip(tx.outputs_data()).map(|(output, data)| (output, data.raw_data())).collect::<Vec<_>>();
-    bad_outputs.push(shares(&programs.lp, pool, owner_lock(wallet.key), burned));
-    let cancelled_burn = ledger.build(&inputs, bad_outputs, change, tx.witnesses().into_iter().collect());
+    bad_outputs.push(shares(&programs.lp, pool, owner_lock(wallet.key), number(step, "burned")));
+    let cancelled_burn = ledger.build(&inputs, bad_outputs, tx.outputs().len() - 1, tx.witnesses().into_iter().collect());
     ledger.reject(&cancelled_burn, &["Inputs[4].Type"], "extra-lp-output-cannot-hide-withdrawal-supply-decrease");
     let points = checked_commit(programs, ledger, &tx, &format!("withdraw-{ordinal}"));
     pool.points = points[..3].to_vec();
     pool.revision += 1;
-    wallet.lp = if remaining > 0 { Some(points[5].clone()) } else { None };
+    wallet.lp = has_remainder.then(|| points[5].clone());
     [points[3].clone(), points[4].clone()]
 }
 
