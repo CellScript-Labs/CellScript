@@ -402,6 +402,41 @@ fn packed_record_hash_admits_widened_dynamic_unsigned_values() {
     }
 }
 
+#[test]
+fn fixed_pair_and_packed_hashes_compose_in_one_verified_entry() {
+    let source = r#"module runtime_views::pair_and_packed;
+        private struct Pair has fixed, serializable { left: Hash, right: Hash, }
+
+        public action inspect(witness left: Hash, witness right: Hash, witness expected: Hash) {
+            let actual = hash_pair(left, right);
+            let packed = ckb::hash_data_packed(new Pair { left: left, right: right });
+            require actual == expected;
+            require packed == expected;
+        }"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let result = compile_with_executable_surface_policy(
+            source,
+            CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        let a = [0x68; 32];
+        let b = [0x05; 32];
+        assert_ne!(blake2b_256([a, b].concat()), blake2b_256([b, a].concat()));
+        for (left, right, reverse_expected) in [(a, b, false), (b, a, false), (a, b, true)] {
+            let preimage = if reverse_expected { [right, left] } else { [left, right] };
+            let expected = blake2b_256(preimage.concat());
+            let args = [EntryWitnessArg::Hash(left), EntryWitnessArg::Hash(right), EntryWitnessArg::Hash(expected)];
+            let payload = result.metadata.actions[0].entry_witness_args(&args).unwrap();
+            let witness = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes();
+            let execution = execute_cellscript_script(&result.artifact_bytes, &bounded_witness_fixture(witness));
+            let exit = if reverse_expected { cellscript::runtime_errors::CellScriptRuntimeError::AssertionFailed as i64 } else { 0 };
+            assert_eq!(execution.exit_code, exit, "{diagnostics}, reversed expected {reverse_expected}");
+        }
+    }
+}
+
 fn witness(result: &cellscript::CompileResult, expected_data_hash: [u8; 32]) -> Bytes {
     let payload = result.metadata.actions[0]
         .entry_witness_args(&[EntryWitnessArg::Hash(expected_data_hash)])
