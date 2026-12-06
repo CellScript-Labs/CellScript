@@ -38,7 +38,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Both node swaps build their proofs from the confirmed tick history. General route materialization remains open. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. Claim-funded constant-product swaps also commit on the private node. Delegated payment, mixed claim-funded batches and general multi-owner net settlement remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. The [signed claim mandate](#scoped-signed-claim-redemption) confirms delegated typed-asset redemption in CKB-VM and on the pinned private node. |
-| [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
+| [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. [Claim-funded native swaps](#claim-funded-native-pool-swaps) exercise all four direction and amount combinations in signed CKB-VM transactions and commit them on the pinned private node. Explicit pool storage expansion or closure remains open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports checked code for both. Concentrated-pool integration remains open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. Shared LP issuance and changes to extension permissions for this deployment remain open. |
@@ -1006,6 +1006,47 @@ The checked pool ELF is 103,160 bytes, compared with 100,136 bytes
 before native custody and wallet exact-output support. The report
 SHA-256 is
 `c8fb1ad9bed086ba4bb8fdb95130f6c87c9f5a8657c90edfdeff7a7629c2021e`.
+
+#### Claim-funded native pool swaps
+
+A holder can use a native CKB claim to buy tokens or a token claim to buy
+native CKB. The pool and the claim vault verify the same reserve change.
+The consumed backing equals the sold reserve increase. The claim retains
+its original Lock and capacity through a partial debit or a full capacity
+refund. For a native purchase, a separate owner-locked input covers exactly
+the payout's occupied capacity, and the swap credits principal above that
+floor. [Transaction coordinates](../../../examples/finance/claims/README.md#claim-funded-native-ckb-swaps)
+
+| Signed CKB-VM settlement | Cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Exact native claim input | 3,162,985 | 2,950 | 385 |
+| Exact token output | 3,119,155 | 2,849 | 385 |
+| Exact token claim input | 3,242,089 | 3,279 | 401 |
+| Exact native CKB output | 3,245,013 | 3,178 | 401 |
+
+The archive `6f09b3a4d949813178ea8384f9347a8e53654c16e2841b02af55e2b7ff09b987`
+replayed all 21 signed transactions in fresh CKB-VM contexts. The five
+rejections cover incorrect backing or payout, recipient binding and the
+holder's authority over payout storage. The accepted flow consumes both
+claims completely, returns both claim Cells' capacity and leaves LP supply
+unchanged.
+
+The `native-pool` fixture on CKB `f7fa4436737756f97a24e254f22c13a36316ecea`
+confirmed 22 transactions, including all four claim-funded swaps. The node's
+dry runs and transaction-pool checks reported the same cycle counts.
+
+| Committed CKB settlement | Cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Exact native claim input | 3,143,608 | 2,987 | 385 |
+| Exact token output | 3,155,257 | 2,886 | 385 |
+| Exact token claim input | 3,237,361 | 3,316 | 401 |
+| Exact native CKB output | 3,243,473 | 3,215 | 401 |
+
+The final live pool contains 51,355,104,034 shannons and 487,057 token units.
+Both vaults have zero outstanding claims and the swap sequence preserves
+the pool's 158,113,883 LP shares. All seven deployed CellScript ELFs passed
+standalone verification with their source files. The node report SHA-256 is
+`d1648bd70f929941c3df2a0cd6b1bf8c828c3ae20f74795367b0dd97fa1a66e5`.
 
 ### Concentrated price history
 

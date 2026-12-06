@@ -165,32 +165,40 @@ private fn native_deposit(input_index: u64, ticket_index: u64, added: u128, vaul
 
 private fn native_release(ticket_index: u64, payment_index: u64, removed: u128, vault: Hash, code: Hash) -> bool {
     let ticket = source::input(ticket_index);
-    let storage_funding = source::input(ticket_index + 1);
     let payment = source::output(payment_index);
-    if or {
-        ckb::cell_data_size(ticket) != CLAIM_BYTES,
-        ckb::cell_has_type(storage_funding),
-        ckb::cell_data_size(storage_funding) != 0,
-        ckb::cell_has_type(payment),
-        ckb::cell_data_size(payment) != 0,
-    }
-    {
+    if (ckb::cell_data_size(ticket) != CLAIM_BYTES) {
         return false;
     }
     ckb::require_cell_type_script_hash_type(ticket, code, 4);
     ckb::require_cell_type_args32(ticket, vault.0);
     let prior = ckb::input::<ClaimData>(ticket_index).data.amount;
-    let storage = ckb::cell_occupied_capacity(payment);
+    let owner = ckb::cell_lock_hash(ticket);
+    if (prior < removed) {
+        return false;
+    }
+    if ckb::cell_has_type(payment) {
+        if ((ticket_index != 1) || (payment_index != 1) || !valid_swap_payment(ticket_index + 1, payment_index, owner, Hash::zero(), removed)) {
+            return false;
+        }
+    } else if !native_payout(ticket_index + 1, payment_index, removed) {
+        return false;
+    }
+    return valid_claim_change(payment_index + 1, owner, ckb::cell_type_hash(ticket), prior - removed, ckb::cell_capacity(ticket));
+}
+
+private fn native_payout(storage_index: u64, payment_index: u64, removed: u128) -> bool {
+    let funding = source::input(storage_index);
+    let payment = source::output(payment_index);
     if or {
-        prior < removed,
-        ckb::cell_capacity(storage_funding) != storage,
-        ckb::cell_capacity(payment) as u128 != storage as u128 + removed,
+        ckb::cell_has_type(funding),
+        ckb::cell_data_size(funding) != 0,
+        ckb::cell_data_size(payment) != 0,
     }
     {
         return false;
     }
-    return valid_claim_change(payment_index + 1, ckb::cell_lock_hash(ticket), ckb::cell_type_hash(ticket),
-        prior - removed, ckb::cell_capacity(ticket));
+    let storage = ckb::cell_occupied_capacity(payment);
+    return (ckb::cell_capacity(funding) == storage) && (ckb::cell_capacity(payment) as u128 == storage as u128 + removed);
 }
 
 private fn reserve_output(index: u64, amount: u128, vault: Hash, controller: Hash, asset: Hash) -> bool {
@@ -264,19 +272,20 @@ private fn valid_release(input_index: u64, output_index: u64, removed: u128, vau
     }
     let owner = ckb::cell_lock_hash(ticket);
     let claim_type = ckb::cell_type_hash(ticket);
-    if (!ckb::cell_has_type(payment) || (ckb::cell_type_hash(payment) == claim_type)) {
+    let typed_payment = ckb::cell_has_type(payment);
+    let native_swap = (!typed_payment) && (input_index == 2) && (output_index == 2);
+    if ((!typed_payment && !native_swap) || (typed_payment && (ckb::cell_type_hash(payment) == claim_type))) {
         return valid_liquidity_payment(input_index, output_index, owner, asset, removed)
             && valid_claim_change(output_index, owner, claim_type, old_amount - removed, ckb::cell_capacity(ticket));
     }
-    if ((ckb::cell_data_size(payment) != 16) || (output_index + 1 >= outputs)) {
+    if (output_index + 1 >= outputs) {
         return false;
     }
-    let paid = ckb::output::<AssetData>(output_index).data.amount;
-    if (ckb::cell_type_hash(payment) == asset) {
-        if (paid != removed) {
+    if (typed_payment && (ckb::cell_type_hash(payment) == asset)) {
+        if ((ckb::cell_data_size(payment) != 16) || (ckb::output::<AssetData>(output_index).data.amount != removed)) {
             return false;
         }
-    } else if (!valid_swap_payment(input_index + 1, output_index, owner, asset, removed, paid)) {
+    } else if (!valid_swap_payment(input_index + 1, output_index, owner, asset, removed)) {
         return false;
     }
     return valid_claim_change(output_index + 1, owner, claim_type, old_amount - removed, ckb::cell_capacity(ticket));
@@ -345,13 +354,11 @@ private fn valid_liquidity_payment(claim_input: u64, change_output: u64, owner: 
 
 // The adjacent pool leg uses the deployed constant-product Lock. Its own
 // composed-swap branch checks the quote and the actual reserve siblings.
-private fn valid_swap_payment(pool_input: u64, payment_index: u64, owner: Hash, asset: Hash, sold: u128, paid: u128) -> bool {
+private fn valid_swap_payment(pool_input: u64, payment_index: u64, owner: Hash, asset: Hash, sold: u128) -> bool {
     let pool_code = swap_pool_code_hash();
     let pool_output = payment_index + 2;
     if or {
         pool_code == Hash::zero(),
-        paid == 0,
-        paid > MAX_AMOUNT,
         pool_input >= ckb::cell_count(source::input(0)),
         pool_output >= ckb::cell_count(source::output(0)),
     }
@@ -374,14 +381,33 @@ private fn valid_swap_payment(pool_input: u64, payment_index: u64, owner: Hash, 
         return false;
     }
     if (asset == prior.asset_a) {
-        ckb::require_cell_type_hash(payment, prior.asset_b);
-        return (next.reserve_a == prior.reserve_a + sold) && (prior.reserve_b == next.reserve_b + paid);
+        let paid = swap_payment_amount(payment_index, prior.asset_b);
+        return (paid > 0) && (paid <= MAX_AMOUNT)
+            && (next.reserve_a == prior.reserve_a + sold) && (prior.reserve_b == next.reserve_b + paid);
     }
     if (asset == prior.asset_b) {
-        ckb::require_cell_type_hash(payment, prior.asset_a);
-        return (next.reserve_b == prior.reserve_b + sold) && (prior.reserve_a == next.reserve_a + paid);
+        let paid = swap_payment_amount(payment_index, prior.asset_a);
+        return (paid > 0) && (paid <= MAX_AMOUNT)
+            && (next.reserve_b == prior.reserve_b + sold) && (prior.reserve_a == next.reserve_a + paid);
     }
     return false;
+}
+
+private fn swap_payment_amount(index: u64, asset: Hash) -> u128 {
+    let payment = source::output(index);
+    if (asset == Hash::zero()) {
+        if (ckb::cell_has_type(payment) || (ckb::cell_data_size(payment) != 0)) {
+            return 0;
+        }
+        let occupied = ckb::cell_occupied_capacity(payment);
+        let capacity = ckb::cell_capacity(payment);
+        return if capacity >= occupied { (capacity - occupied) as u128 } else { 0 };
+    }
+    if (ckb::cell_data_size(payment) != 16) {
+        return 0;
+    }
+    ckb::require_cell_type_hash(payment, asset);
+    return ckb::output::<AssetData>(index).data.amount;
 }
 
 private fn valid_claims(vault_input: u64, vault_output: u64, inputs: u64, outputs: u64, input_count: u64, output_count: u64) -> bool {

@@ -3,21 +3,21 @@ use crate::{claim_accounting::Asset, claim_cells::NativeClaimCells, native_capac
 
 const CKB: u64 = 100_000_000;
 
-struct NativeVault {
+pub(super) struct NativeVault {
     layout: NativeClaimCells,
-    point: packed::OutPoint,
-    supply: u64,
-    revision: u64,
+    pub(super) point: packed::OutPoint,
+    pub(super) supply: u64,
+    pub(super) revision: u64,
 }
 
 impl NativeVault {
-    fn state(&self, programs: &Programs, supply: u64, revision: u64) -> Result<Cell> {
+    pub(super) fn state(&self, programs: &Programs, supply: u64, revision: u64) -> Result<Cell> {
         let output = self.layout.vault_output(supply.into()).context("native vault shape or amount")?;
         let data = programs.claims.data("ClaimVault", &self.layout.vault_fields(supply.into(), revision))?;
         Ok((output, data.into()))
     }
 
-    fn ticket(&self, node: &Backend, programs: &Programs, owner: u8, amount: u128) -> Result<Cell> {
+    pub(super) fn ticket(&self, node: &Backend, programs: &Programs, owner: u8, amount: u128) -> Result<Cell> {
         let data = programs.claims.data("ClaimData", &[("amount", amount.to_le_bytes().to_vec())])?;
         let mut ticket = cell(node.owner(owner), Some(self.layout.claim_type.clone()), data);
         let occupied = measured(&ticket)?.occupied;
@@ -25,7 +25,7 @@ impl NativeVault {
         Ok(ticket)
     }
 
-    fn continue_at(&mut self, node: &mut Backend, point: &packed::OutPoint, supply: u64) -> Result<()> {
+    pub(super) fn continue_at(&mut self, node: &mut Backend, point: &packed::OutPoint, supply: u64) -> Result<()> {
         self.point = point.clone();
         self.revision += 1;
         self.supply = supply;
@@ -39,12 +39,19 @@ impl NativeVault {
     }
 }
 
-fn measured(cell: &Cell) -> Result<crate::native_capacity::CapacityAmounts> {
+pub(super) fn measured(cell: &Cell) -> Result<crate::native_capacity::CapacityAmounts> {
     measure(&cell.0, cell.1.len()).map_err(|error| anyhow::anyhow!("native claim capacity: {error:?}"))
 }
 
-fn set_capacity(cell: &mut Cell, capacity: u64) {
+pub(super) fn set_capacity(cell: &mut Cell, capacity: u64) {
     cell.0 = cell.0.clone().as_builder().capacity(capacity).build();
+}
+
+pub(super) fn fund_payment_storage(node: &mut Backend, holder: &mut Wallet, storage: u64) -> Result<packed::OutPoint> {
+    let mut sponsor = cell(node.owner(holder.key), None, vec![]);
+    set_capacity(&mut sponsor, storage);
+    let funding_tx = node.build(&[holder.funding()?], vec![sponsor, cell(node.owner(holder.key), None, vec![])], 1, vec![])?;
+    Ok(node.commit(&node.sign(&funding_tx)?, "prepare-native-claim-payment-storage")?[0].clone())
 }
 
 fn redeem(
@@ -58,10 +65,7 @@ fn redeem(
 ) -> Result<(Vec<packed::OutPoint>, u64)> {
     let mut payout = cell(node.owner(recipient), None, vec![]);
     let storage = measured(&payout)?.occupied;
-    let mut sponsor = cell(node.owner(holder.key), None, vec![]);
-    set_capacity(&mut sponsor, storage);
-    let funding_tx = node.build(&[holder.funding()?], vec![sponsor, cell(node.owner(holder.key), None, vec![])], 1, vec![])?;
-    let sponsor = node.commit(&node.sign(&funding_tx)?, "prepare-native-claim-payment-storage")?[0].clone();
+    let sponsor = fund_payment_storage(node, holder, storage)?;
     set_capacity(&mut payout, storage.checked_add(removed).context("native claim payout overflow")?);
     let residual = value(node, claim)?.checked_sub(u128::from(removed)).context("native claim is too small")?;
     let mut change =
@@ -90,36 +94,46 @@ fn redeem(
     Ok((points, claim_capacity))
 }
 
-pub(super) fn run(node: &mut Backend, programs: &Programs, alice: &mut Wallet, bob: &mut Wallet) -> Result<()> {
-    let [alice_key, bob_key] = [alice.key, bob.key];
-    let origin = alice.funding()?;
+pub(super) fn issue(
+    node: &mut Backend,
+    programs: &Programs,
+    holder: &mut Wallet,
+    origin: packed::OutPoint,
+    added: u64,
+) -> Result<(NativeVault, packed::OutPoint)> {
     let layout = programs.deployment(node.network_domain).open_native(&origin, 0).context("native class identity")?;
     let mut vault = NativeVault { layout, point: origin.clone(), supply: 0, revision: 0 };
     let opening = vault.state(programs, 0, 0)?;
-    let occupied = measured(&opening)?.occupied;
-    let outputs = vec![opening, cell(node.owner(alice.key), None, vec![])];
+    let outputs = vec![opening, cell(node.owner(holder.key), None, vec![])];
     let tx = node.build(&[origin], outputs, 1, programs.witness(&[(0, 0, 0)])?)?;
     let opened = node.commit_with_budget(&node.sign(&tx)?, "open-native-claim-vault", Some(&BUDGET))?;
     vault.point = opened[0].clone();
 
-    let added = 600 * CKB;
-    let ticket = vault.ticket(node, programs, alice.key, added.into())?;
+    let ticket = vault.ticket(node, programs, holder.key, added.into())?;
     let proposed = measured(&node.refresh(&opened[1])?)?.total;
     let residual = proposed.checked_sub(added + measured(&ticket)?.total).context("native deposit funding")?;
-    let mut change = cell(node.owner(alice.key), None, vec![]);
+    let mut change = cell(node.owner(holder.key), None, vec![]);
     set_capacity(&mut change, residual);
-    let outputs = vec![vault.state(programs, added, 1)?, ticket, change, cell(node.owner(alice.key), None, vec![])];
-    let inputs = [vault.point.clone(), opened[1].clone(), alice.funding()?];
+    let outputs = vec![vault.state(programs, added, 1)?, ticket, change, cell(node.owner(holder.key), None, vec![])];
+    let inputs = [vault.point.clone(), opened[1].clone(), holder.funding()?];
     let tx = node.build(&inputs, outputs, 3, programs.witness(&[(0, 0, 0), (1, 0, 0)])?)?;
     let minted = submit(node, programs, &tx, "deposit-native-ckb-and-issue-claims")?;
     vault.continue_at(node, &minted[0], added)?;
+    Ok((vault, minted[1].clone()))
+}
 
+pub(super) fn run(node: &mut Backend, programs: &Programs, alice: &mut Wallet, bob: &mut Wallet) -> Result<()> {
+    let [alice_key, bob_key] = [alice.key, bob.key];
+    let origin = alice.funding()?;
+    let added = 600 * CKB;
+    let (mut vault, minted) = issue(node, programs, alice, origin, added)?;
+    let occupied = measured(&node.refresh(&vault.point)?)?.occupied;
     let outputs = vec![
         vault.ticket(node, programs, alice.key, (400 * CKB).into())?,
         vault.ticket(node, programs, bob.key, (200 * CKB).into())?,
         cell(node.owner(alice.key), None, vec![]),
     ];
-    let tx = node.build(&[minted[1].clone(), alice.funding()?], outputs, 2, programs.witness(&[(0, 0, 0)])?)?;
+    let tx = node.build(&[minted, alice.funding()?], outputs, 2, programs.witness(&[(0, 0, 0)])?)?;
     let split = node.commit_with_budget(&node.sign(&tx)?, "transfer-native-claim-to-a-second-holder", Some(&BUDGET))?;
     let (first, _) = redeem(node, programs, &mut vault, bob, alice_key, &split[1], 125 * CKB)?;
     let (second, refunded) = redeem(node, programs, &mut vault, bob, bob_key, &first[2], 75 * CKB)?;

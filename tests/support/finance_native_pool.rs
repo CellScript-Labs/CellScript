@@ -10,7 +10,7 @@ pub(super) const CKB: u128 = 100_000_000;
 const PROVIDER: u8 = 0x61;
 const TRADER: u8 = 0x62;
 
-fn occupied(cell: &Cell) -> u64 {
+pub(super) fn occupied(cell: &Cell) -> u64 {
     cell.0.occupied_capacity(Capacity::bytes(cell.1.len()).unwrap()).unwrap().as_u64()
 }
 
@@ -80,11 +80,11 @@ pub(super) fn seed_wallet(owner: u8, ledger: &mut Ledger) -> packed::OutPoint {
     ledger.commit(&tx, "allocate-signed-native-wallet-capacity")[0].clone()
 }
 
-fn seed_wallets(ledger: &mut Ledger) -> [packed::OutPoint; 2] {
+pub(super) fn seed_wallets(ledger: &mut Ledger) -> [packed::OutPoint; 2] {
     [PROVIDER, TRADER].map(|owner| seed_wallet(owner, ledger))
 }
 
-fn initialise_native(
+pub(super) fn initialise_native(
     programs: &Programs,
     ledger: &mut Ledger,
     token_type: packed::Script,

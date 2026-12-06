@@ -161,8 +161,12 @@ funding Cell pays for storage or fees outside the matched reserve and
 asset roles. Any LP Cell capacity released by a full burn returns under
 the LP holder's Lock.
 
-This profile confines native operations to wallet modes. It keeps the
-fixed reserve layout and the permanently locked minimum LP shares.
+The native profile also uses the composed swap modes 5 through 8 for
+claim-funded swaps. It binds the adjacent claim input, payment to the
+holder and separate CKB funding. The native profile covers liquidity
+through wallet modes 3 and 4. The pool retains its fixed reserve
+layout and permanently locked minimum LP shares.
+[Claim-funded native swaps](claims/README.md#claim-funded-native-ckb-swaps)
 [Native pool SDK](../finance_client/native_pool.rs)
 
 For an exact output `b` from reserves `x,y`, the required A input is exactly

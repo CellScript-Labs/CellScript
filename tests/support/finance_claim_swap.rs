@@ -9,6 +9,8 @@ mod claim_accounting;
 #[path = "../../examples/finance_client/claim_cells.rs"]
 #[allow(dead_code)]
 mod claim_cells;
+#[path = "finance_native_claim_swap.rs"]
+mod native_claim_swap;
 
 use claim_cells::{ClaimCells, ClaimDeployment};
 

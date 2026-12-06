@@ -419,6 +419,7 @@ fn application_source_hashes() -> Value {
     let sources = [
         ("finance_node/backed_claims.rs", include_str!("finance_node/backed_claims.rs")),
         ("finance_node/native_claims.rs", include_str!("finance_node/native_claims.rs")),
+        ("finance_node/native_pool_swaps.rs", include_str!("finance_node/native_pool_swaps.rs")),
         ("finance_client/claim_accounting.rs", include_str!("../../finance_client/claim_accounting.rs")),
         ("finance_client/claim_cells.rs", include_str!("../../finance_client/claim_cells.rs")),
         ("finance_node.rs", include_str!("finance_node.rs")),
@@ -816,8 +817,8 @@ fn execute(options: &Options) -> Result<()> {
             return native_settlement::run(&mut node, &asset);
         }
         if options.native_pool {
-            let programs = protocol::Programs::compile(&options.root, &node.run_dir, &options.cellc, &node, false)?;
-            for program in native_pool::programs(&programs) {
+            let programs = backed_claims::Programs::compile(&node, &options.root, &options.cellc)?;
+            for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
             }
             eprintln!("[finance-node] exercising native CKB pool custody and LP settlement");

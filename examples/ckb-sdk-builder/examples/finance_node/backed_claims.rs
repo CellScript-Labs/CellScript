@@ -6,6 +6,8 @@ pub(super) use signed_claim::run as run_signed_intent;
 
 #[path = "native_claims.rs"]
 mod native_claims;
+#[path = "native_pool_swaps.rs"]
+pub(super) mod native_pool_swaps;
 
 use super::{
     backend::{cell, prefixed, Backend, Cell, Program},
@@ -23,7 +25,7 @@ use serde_json::json;
 use std::{fs, path::Path};
 
 pub struct Programs {
-    pool: protocol::Programs,
+    pub(super) pool: protocol::Programs,
     lock: Program,
     claims: Program,
 }

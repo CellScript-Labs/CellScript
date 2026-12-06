@@ -146,6 +146,33 @@ both occupied and available balances from actual CellOutput shapes. The
 vault, claim, payout and refund continue to use their ordinary respective
 CKB Lock and Type groups.
 
+### Claim-funded native CKB swaps
+
+The claim deployment binds the exact native pool Lock code. A native
+claim can fund a token purchase, and a token claim can fund a CKB
+purchase. Both directions admit exact input and exact output through
+pool modes 5 through 8. The vault and pool read the same actual
+transition. The sold reserve increase equals the claim and backing
+debit. The remaining claim or empty capacity refund keeps the actual
+input claim Lock and capacity.
+
+| Role | Sell native claim | Sell token claim |
+| --- | --- | --- |
+| Vault input and output | 0 and 0 | 0 and 0 |
+| Claim input | 1 | 2 |
+| Payment output | 1, token | 2, native |
+| Claim change or capacity refund output | 2 | 3 |
+| Pool input and output state | 2 and 3 | 3 and 4 |
+| Payout storage input | Included in holder funding | 6 |
+| Holder funding input | 5 | 7 |
+| Holder capacity change output | 6 | 7 |
+
+The pool and the vault continue their corresponding reserves at their
+ordinary adjacent coordinates. The token-funded CKB purchase spends a
+separate signed input with exactly the payout Cell's occupied capacity.
+The bought CKB is the capacity above that floor. The pool requires the
+same holder Lock on the storage input, fee funding and payment.
+
 The verifier admits at most 32 inputs and 32 outputs, with a maximum amount of
 `1,000,000,000,000` base units per Cell or vault. The SDK exposes typed vault,
 reserve and claim identities and field encodings. The accounting model matches
@@ -159,6 +186,7 @@ observed custody, outstanding claims and wallet amounts.
 cargo test --locked -p cellscript --test finance_backed_claims --test finance_claim_accounting -- --nocapture
 cargo test --locked -p cellscript --test finance_protocol backed_claims_pay_both_directions -- --nocapture
 cargo test --locked -p cellscript --test finance_protocol backed_claims_fund_an_atomic_pool_deposit -- --nocapture
+cargo test --locked -p cellscript --test finance_protocol claims_fund_both_directions_and_amount_modes -- --nocapture
 ```
 
 The [roadmap report](../../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)

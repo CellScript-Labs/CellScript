@@ -590,6 +590,37 @@ private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, 
     return new SwapQuote { result: SwapResult::Accepted(new SwapAmounts { amount_in, amount_out }) };
 }
 
+// The native composed swap has a single signed holder and adjacent claim
+// roles. A native payout's storage is carried by a separate holder input.
+private fn native_claim_payout(input_base: u64, output_base: u64, a_to_b: bool, assets: PoolAssets, amounts: SwapAmounts) -> bool {
+    let start = if a_to_b { 2 } else { 3 };
+    if ((input_base != start) || (output_base != start + 1)) {
+        return false;
+    }
+    let funding_index = if a_to_b { input_base + 3 } else { input_base + 4 };
+    let change_index = output_base + 3;
+    if ((funding_index >= ckb::cell_count(source::input(0))) || (change_index >= ckb::cell_count(source::output(0)))) {
+        return false;
+    }
+    let ticket_index = input_base - 1;
+    let ticket = source::input(ticket_index);
+    if (!ckb::cell_has_type(ticket) || (ckb::cell_data_size(ticket) != 16)) {
+        return false;
+    }
+    let owner = ckb::cell_lock_hash(ticket);
+    let spent = ckb::input::<AssetData>(ticket_index).data.amount;
+    if ((spent < amounts.amount_in) || (spent > MAX_AMOUNT) || !wallet_funding(funding_index, owner) || !output_change(change_index, owner)) {
+        return false;
+    }
+    let payment_index = output_base - 2;
+    if a_to_b {
+        return output_asset(payment_index, assets.asset_b, owner, amounts.amount_out);
+    }
+    return output_asset(payment_index, assets.asset_a, owner, amounts.amount_out)
+        && wallet_funding(input_base + 3, owner)
+        && (ckb::cell_capacity(source::input(input_base + 3)) == ckb::cell_occupied_capacity(source::output(payment_index)));
+}
+
 private fn check_swap(mode: u64, input_base: u64, output_base: u64, assets: PoolAssets, prior: PoolBalances,
 next: PoolBalances, amounts: WitnessAmounts, charges: SwapCharges, owner: Hash) -> bool {
     if (amounts.shares != 0) || (next.total_lp != prior.total_lp) {
@@ -642,6 +673,8 @@ next: PoolBalances, amounts: WitnessAmounts, charges: SwapCharges, owner: Hash) 
             } else if wallet_swap {
                 let wallet = read_wallet_assets(input_base, output_base, assets, owner);
                 settle_wallet_swap(wallet, assets, a_to_b, wallet_debit, amount_out, charges.wallet_rebate as u128, owner, output_base + 5)
+            } else if (assets.asset_a == Hash::zero()) {
+                native_claim_payout(input_base, output_base, a_to_b, assets, quote)
             } else {
                 true
             }
@@ -741,7 +774,7 @@ owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
         assets.asset_a == assets.asset_b,
         assets.asset_b == Hash::zero(),
         committed.network != network_domain(),
-        (assets.asset_a == Hash::zero()) && !wallet_mode,
+        (assets.asset_a == Hash::zero()) && (mode == COMPOSE_DEPOSIT_LIQUIDITY),
     }
     {
         return false;

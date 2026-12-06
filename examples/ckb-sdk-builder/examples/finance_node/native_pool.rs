@@ -1,6 +1,7 @@
 //! Signed native CKB/token pool transactions on the pinned disposable node.
 
 use super::{
+    backed_claims,
     backend::{cell, Backend, Cell, Program},
     bundle::submit_checked_with_budget,
     native_capacity::{
@@ -20,7 +21,7 @@ use serde_json::json;
 pub(super) const CKB: u128 = 100_000_000;
 const BUDGET: CommitBudget = CommitBudget { cycles: 5_000_000, transaction_bytes: 8192, witness_bytes: 1024 };
 
-pub fn programs(programs: &Programs) -> [&Program; 5] {
+fn programs(programs: &Programs) -> [&Program; 5] {
     [&programs.asset, &programs.reserve, &programs.lp, &programs.minimum, &programs.pool]
 }
 
@@ -327,9 +328,10 @@ pub(super) fn fund_wallets(node: &mut Backend, asset: &Program, provider: &mut W
     Ok(token)
 }
 
-pub fn run(node: &mut Backend, deployment: &Programs) -> Result<()> {
-    let funds = [(node.key_labels[0], 12), (node.key_labels[1], 12)];
-    let [mut provider, mut trader] = protocol::deploy_and_fund(node, &programs(deployment), funds)?;
+pub fn run(node: &mut Backend, claims: &backed_claims::Programs) -> Result<()> {
+    let deployment = &claims.pool;
+    let funds = [(node.key_labels[0], 12), (node.key_labels[1], 20)];
+    let [mut provider, mut trader] = protocol::deploy_and_fund(node, &claims.all(), funds)?;
     let token = fund_wallets(node, &deployment.asset, &mut provider, &mut trader)?;
     let mut pool = initialise(node, deployment, token, &mut provider)?;
     for (direction, mode) in [
@@ -348,9 +350,10 @@ pub fn run(node: &mut Backend, deployment: &Programs) -> Result<()> {
         LiquidityChange::Deposit { offered: [8 * CKB, 20_000], minimum_shares: 1 },
         false,
     )?;
+    let funding = [trader.a.clone(), trader.b.clone()];
     liquidity(node, deployment, &mut pool, &mut trader, LiquidityChange::Withdraw { shares: 1_000_000, minimum: [1, 1] }, false)?;
     let shares = protocol::value(node, trader.lp.as_ref().context("remaining LP shares")?)?;
     liquidity(node, deployment, &mut pool, &mut trader, LiquidityChange::Withdraw { shares, minimum: [1, 1] }, false)?;
     ensure!(trader.lp.is_none(), "final LP burn left a remainder");
-    Ok(())
+    backed_claims::native_pool_swaps::run(node, claims, &mut pool, &mut trader, funding)
 }

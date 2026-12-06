@@ -366,9 +366,11 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
 The fixture creates a genuine native CKB/token pool with a Type ID and
 two authenticated reserve Cells. It executes both swap directions and
 both amount modes, adds liquidity, and redeems an LP holding in two
-transactions. The report measures native reserve principal, occupied and
-total capacity separately at each revision. It also reports transaction
-fees and occupied capacity for all input and output Cells.
+transactions. It then opens a native vault and a token vault and
+exercises the same four swap forms funded by claims. The report measures
+native reserve principal, occupied and total capacity separately at
+each revision. It reports transaction fees and measures the remaining
+claim liabilities after the four swaps.
 [Pool authoring profile](../finance/README.md#native-ckb-reserve)
 
 ### Fully backed claim fixture
