@@ -1,6 +1,6 @@
 # Tutorial 17: ProtocolBundle End to End
 
-ProtocolBundle v1 composes two or more independently compiled CKB Script
+ProtocolBundle v1 composes one or more independently verified CKB Script
 artifacts into one transaction while keeping every Script's artifact identity,
 transaction claims, and evidence separate. Sections 1–7 explain the existing
 closed-role flow from checked ELF files through an externally signed, bounded

@@ -754,7 +754,10 @@ function assertProtocolBundleStage<S extends string>(value: ProtocolBundleStage<
 export function createProtocolBundleClient(runtime: ProtocolBundleRuntime) {
   return {
     async prepare(input: unknown, artifacts: readonly ProtocolBundleArtifactBinding[]) {
-      if (artifacts.length < 2) throw new Error("ProtocolBundle requires at least two artifacts");
+      if (artifacts.length === 0) throw new Error("ProtocolBundle requires an authored artifact");
+      if (artifacts.length === 1 && artifacts[0].scriptRole === "spawned-verifier") {
+        throw new Error("A one-artifact ProtocolBundle requires a direct Lock or Type group");
+      }
       if (new Set(artifacts.map((artifact) => artifact.id)).size !== artifacts.length) {
         throw new Error("ProtocolBundle artifact ids must be unique");
       }
@@ -888,13 +891,13 @@ mod tests {
 
     #[test]
     fn generated_protocol_bundle_api_preserves_the_characterized_bytes() {
-        // Public generated source before moving wire literals to native owners.
+        // Public generated source with direct single-artifact ProtocolBundles.
         // A deliberate API change must review and refresh this byte contract.
         let source = typescript_protocol_bundle_api();
-        assert_eq!(source.len(), 39_479);
+        assert_eq!(source.len(), 39_668);
         assert_eq!(
             hex::encode(crate::ckb_blake2b256(source.as_bytes())),
-            "64f8cc07bb54b47a53cce7e079b4ea11c6c867e7d6be92861fb889cf4d621c38"
+            "f4c4f8313eb2d4948ae1cf04e428116910d2e605651848a25aa2a2d812b7f934"
         );
     }
 }

@@ -8,8 +8,9 @@ artifact identity layer of
 
 ## Boundary
 
-`cellscript-protocol-bundle-v1` is an off-chain composition object for two or
-more independently compiled CKB Script artifacts. The offline checker:
+`cellscript-protocol-bundle-v1` is an off-chain composition object for one or
+more independently verified CKB Script artifacts. A single artifact must
+describe a direct Lock or Type group. The offline checker:
 
 1. loads each referenced ELF, compile metadata, lowering record, source map,
    and action-builder manifest from paths confined to the input document's

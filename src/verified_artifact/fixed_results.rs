@@ -1,7 +1,7 @@
 //! Capture feature-specific machine ranges. The standalone checker derives
 //! the ABI from typed declarations and checks decoded bytes, not these labels.
 use super::*;
-use cellscript_artifact_checker::{FixedResultAbi, FixedResultCall, FixedResultSource, FIXED_RESULT_ABI_SCHEMA};
+use cellscript_artifact_checker::{FixedResultAbi, FixedResultCall, FixedResultFrame, FixedResultSource, FIXED_RESULT_ABI_SCHEMA};
 
 pub(super) fn bind(
     entries: &mut [LoweringEntry],
@@ -66,8 +66,6 @@ pub(super) fn bind(
                     })
                     .ok_or_else(|| boundary_error("result ABI lacks its typed call"))?;
                 let call = operation.call.as_ref().expect("matched typed call");
-                let frame =
-                    layout.fixed_result_frames.get(&entry.name).ok_or_else(|| boundary_error("result caller lacks frame evidence"))?;
                 let receive_start = *layout
                     .symbols
                     .get(&format!("{label}_receive"))
@@ -88,9 +86,9 @@ pub(super) fn bind(
                     pointer_slot_offset: slot,
                     setup_range: MachineRange { start, end },
                     receive_range: MachineRange { start: receive_start, end: receive_end },
-                    scalar_region_bytes: frame.scalar_region_bytes,
-                    buffer_region_end: frame.buffer_region_end,
-                    buffers: frame.buffers.clone(),
+                    scalar_region_bytes: None,
+                    buffer_region_end: None,
+                    buffers: Vec::new(),
                 });
             }
             _ => return Err(boundary_error("invalid fixed result ABI marker shape")),
@@ -130,6 +128,21 @@ pub(super) fn bind(
             abi.copy_sources.sort_by_key(|source| source.range.start);
         }
         entry.fixed_result_calls.sort_by_key(|call| call.setup_range.start);
+        if !entry.fixed_result_calls.is_empty() {
+            let frame =
+                layout.fixed_result_frames.get(&entry.name).ok_or_else(|| boundary_error("result caller lacks frame evidence"))?;
+            if let [call] = entry.fixed_result_calls.as_mut_slice() {
+                call.scalar_region_bytes = Some(frame.scalar_region_bytes);
+                call.buffer_region_end = Some(frame.buffer_region_end);
+                call.buffers = frame.buffers.clone();
+            } else {
+                entry.fixed_result_frame = Some(FixedResultFrame {
+                    scalar_region_bytes: frame.scalar_region_bytes,
+                    buffer_region_end: frame.buffer_region_end,
+                    buffers: frame.buffers.clone(),
+                });
+            }
+        }
     }
     Ok(())
 }

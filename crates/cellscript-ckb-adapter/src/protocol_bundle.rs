@@ -571,8 +571,11 @@ pub fn materialize_protocol_bundle_report(bytes: &[u8]) -> Result<(TransactionVi
     if bundle.schema != bundle_schema {
         bail!("unsupported resolved ProtocolBundle schema {}", bundle.schema);
     }
-    if bundle.artifacts.len() < 2 {
-        bail!("ProtocolBundle materialization requires at least two artifacts");
+    if bundle.artifacts.is_empty() {
+        bail!("ProtocolBundle materialization requires an authored artifact");
+    }
+    if matches!(bundle.artifacts.as_slice(), [only] if matches!(only.script_role, ScriptRoleWire::SpawnedVerifier)) {
+        bail!("a one-artifact ProtocolBundle requires a direct Lock or Type group");
     }
     validate_evidence_coverage(&report.evidence, &bundle)?;
     if bundle.transaction.version != 0 {
@@ -2470,6 +2473,45 @@ mod tests {
             .all(|group| group.input_indexes == vec![ProtocolBundleIndexBinding { global_index: 0, group_index: 0 }]));
         assert_eq!(evidence.transaction_serialization, "verified");
         assert_eq!(evidence.ckb_vm_execution, "not-executed");
+    }
+
+    #[test]
+    fn one_authored_group_materializes_identical_transaction_bytes() {
+        let original = report();
+        let (baseline, _) = materialize_protocol_bundle_report(&serde_json::to_vec(&original).unwrap()).unwrap();
+        for id in ["auth", "token"] {
+            let mut single = original.clone();
+            single["bundle"]["artifacts"].as_array_mut().unwrap().retain(|artifact| artifact["id"] == id);
+            single["bundle"]["roles"].as_array_mut().unwrap().retain(|role| role["artifact"] == id);
+            for key in ["artifact_admission", "metadata_transaction_validation"] {
+                single["evidence"][key].as_object_mut().unwrap().retain(|artifact, _| artifact == id);
+            }
+            rebind_bundle_hash(&mut single);
+            let materialize = |value: &Value| materialize_protocol_bundle_report(&serde_json::to_vec(value).unwrap());
+            let (transaction, evidence) = materialize(&single).unwrap();
+            assert_eq!(transaction.data().as_slice(), baseline.data().as_slice());
+            assert_eq!(evidence.script_groups.len(), 1);
+            assert_eq!(evidence.script_groups[0].artifact, id);
+            assert!(evidence.script_groups[0].direct_script_group);
+            assert_eq!(evidence.code_cell_dep_expectations.len(), 1);
+            assert_eq!(evidence.ckb_vm_execution, "not-executed");
+
+            let mut missing_role = single.clone();
+            missing_role["bundle"]["roles"] = serde_json::json!([]);
+            rebind_bundle_hash(&mut missing_role);
+            assert!(materialize(&missing_role).unwrap_err().to_string().contains("no role claim"));
+
+            let mut missing_dep = single.clone();
+            let dep = single["bundle"]["artifacts"][0]["deployment"]["code_cell_dep"].clone();
+            missing_dep["bundle"]["transaction"]["cell_deps"].as_array_mut().unwrap().retain(|candidate| *candidate != dep);
+            rebind_bundle_hash(&mut missing_dep);
+            assert!(materialize(&missing_dep).unwrap_err().to_string().contains("code CellDep is absent"));
+
+            let mut child = single;
+            child["bundle"]["artifacts"][0]["script_role"] = Value::String("spawned-verifier".into());
+            rebind_bundle_hash(&mut child);
+            assert!(materialize(&child).unwrap_err().to_string().contains("direct Lock or Type"));
+        }
     }
 
     #[test]

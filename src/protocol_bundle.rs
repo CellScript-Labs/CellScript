@@ -782,8 +782,11 @@ fn validate_input_shape(input: &ProtocolBundleInput) -> Result<()> {
         )));
     }
     validate_network(&input.network, "bundle network")?;
-    if !(2..=MAX_ARTIFACTS).contains(&input.artifacts.len()) {
-        return Err(CompileError::without_span(format!("ProtocolBundle must contain between 2 and {MAX_ARTIFACTS} artifacts")));
+    if !(1..=MAX_ARTIFACTS).contains(&input.artifacts.len()) {
+        return Err(CompileError::without_span(format!("ProtocolBundle must contain between 1 and {MAX_ARTIFACTS} artifacts")));
+    }
+    if matches!(input.artifacts.as_slice(), [only] if only.script_role == ProtocolScriptRole::SpawnedVerifier) {
+        return Err(CompileError::without_span("a one-artifact ProtocolBundle requires a direct Lock or Type group"));
     }
     bounded_count("deployment-line admissions", input.deployment_lines.len(), MAX_ARTIFACTS)?;
     bounded_count("role bindings", input.roles.len(), MAX_ROLE_BINDINGS)?;

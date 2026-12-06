@@ -1,4 +1,50 @@
 #[test]
+fn numbered_edge_table_checks_the_same_graph_and_exact_wire_identity() {
+    use cellscript_artifact_checker::{canonical_bytes, check_bundle, parse_lowering_record};
+
+    let mut fixture = Fixture::new();
+    let original = fixture.record.edges.to_vec();
+    let legacy = canonical_bytes(&fixture.record).unwrap();
+    fixture.record.edges.use_numbered_encoding();
+    let compact = canonical_bytes(&fixture.record).unwrap();
+    assert!(compact.len() < legacy.len());
+    let budgets = CheckerBudgets::default();
+    assert_eq!(parse_lowering_record(&compact, &budgets).unwrap().edges.as_slice(), original);
+
+    let check = |fixture: &Fixture, bytes: &[u8]| {
+        check_bundle(
+            &fixture.artifact,
+            &serde_json::to_vec(&fixture.metadata).unwrap(),
+            bytes,
+            &canonical_bytes(&fixture.source_map).unwrap(),
+            &budgets,
+        )
+    };
+    assert_eq!(check(&fixture, &compact).unwrap_err().code, CheckerRejectionCode::V2410MetadataBindingMismatch);
+    fixture.rebind_sidecars();
+    check(&fixture, &compact).unwrap();
+
+    let mut malformed: Value = serde_json::from_slice(&compact).unwrap();
+    malformed["edges"]["by_block_number_v1"][0][2] = serde_json::json!(5);
+    let malformed = serde_json::to_vec(&malformed).unwrap();
+    assert_eq!(parse_lowering_record(&malformed, &budgets).unwrap_err().code, CheckerRejectionCode::V2401MalformedJson);
+
+    let mut trusted_budget = budgets.clone();
+    trusted_budget.edges = u32::try_from(original.len() - 1).unwrap();
+    fixture.record.limits.edges = trusted_budget.edges;
+    fixture.rebind_sidecars();
+    let error = check_bundle(
+        &fixture.artifact,
+        &serde_json::to_vec(&fixture.metadata).unwrap(),
+        &canonical_bytes(&fixture.record).unwrap(),
+        &canonical_bytes(&fixture.source_map).unwrap(),
+        &trusted_budget,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, CheckerRejectionCode::V2400BudgetExceeded);
+}
+
+#[test]
 fn exact_handle_contract_cannot_be_reclassified_after_hash_rebinding() {
     let fixture = Fixture::from_result(
         compile(

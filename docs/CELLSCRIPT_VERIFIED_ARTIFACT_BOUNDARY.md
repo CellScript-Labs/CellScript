@@ -532,6 +532,22 @@ Budget exhaustion is `V2400`. Input-derived counts are checked before graph
 traversal, diagnostic text is bounded, and invalid input must return an error
 instead of panicking.
 
+The v16 record can encode ordered CFG edges as
+`{"by_block_number_v1":[[from,to,kind], ...]}`. Each endpoint is the decimal
+part of an existing six-digit `mb` block identifier. Edge kinds 0 through 4
+mean fallthrough, jump, conditional taken, conditional fallthrough and call,
+respectively. The decoder recreates the original ordered edges before graph
+validation. Both forms bind the exact canonical wire bytes into the source map
+and bundle identity. The compiler uses the numbered form when the ordinary
+encoding would exceed the record byte budget.
+
+An entry with multiple fixed-result calls emits its common scalar and aggregate
+frame boundaries and typed buffer layout once. Every call still binds the
+result destination and its concrete setup and receive ranges. The checker
+validates the shared buffer intervals and widths, then independently checks each
+caller and callee boundary. An entry uses either the shared layout or each
+call's complete inline layout. Mixed or missing layouts fail admission.
+
 ## Stable Rejection Codes
 
 | Code | Boundary |

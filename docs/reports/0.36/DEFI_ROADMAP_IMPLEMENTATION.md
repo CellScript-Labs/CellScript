@@ -2303,3 +2303,24 @@ current main chain.
 
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)
+
+## Foundation branch integration
+
+The roadmap integrates two changes evaluated on `codex/defi-foundations`.
+Independent admission shares fixed-result frame layouts and can represent
+the same checked graph with numbered edges. It accepts the previous wire
+form and binds the exact submitted encoding. The archived unified loop
+specimen dropped from 4,918,820 to 4,003,748 bytes with the same ELF and
+checker limits. The branch also measured the split control with matching
+signed transactions. The unified settlement still needs its own matched
+signed transaction comparison. [Assurance measurements](ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
+
+A ProtocolBundle with one authored direct Lock or Type group now uses the
+same independent admission, live-resolution expectations and exact packing
+as a bundle with several authored groups. Wallet Locks and other external
+groups remain explicit in the underlying transaction. A standalone spawned
+verifier cannot supply the direct group. This removes the two-authored-group
+tooling restriction recorded in the native settlement and Position lifecycle
+observations. The separate compiled-source experiment changes assurance
+policy in ordinary CLI and Registry paths. This integration retains the
+roadmap's existing independent verification requirements.

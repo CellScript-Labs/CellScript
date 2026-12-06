@@ -28,6 +28,8 @@ fn cellc_audit_bundle_embeds_protocol_graph() {
 
 #[test]
 fn protocol_bundle_checks_three_independent_artifacts_and_hashes_canonical_composition() {
+    use ckb_testtool::ckb_types::prelude::Entity as _;
+
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let sources = [
@@ -303,6 +305,27 @@ lock authorize(witness approved: bool) {
     assert!(materialization.script_groups.iter().all(|group| group.execution == "not-executed"));
     assert_eq!(materialization.fee_shannons, 20_000_000_000);
     assert_eq!(materialization.ckb_vm_execution, "not-executed");
+    let single_path = root.join("single-type-bundle.json");
+    let mut single = manifest.clone();
+    for field in ["artifacts", "roles", "cell_deps"] {
+        let id = if field == "artifacts" { "id" } else { "artifact" };
+        single[field].as_array_mut().unwrap().retain(|entry| entry[id] == "token");
+    }
+    single["closed_roles"] = serde_json::json!([]);
+    std::fs::write(&single_path, serde_json::to_vec_pretty(&single).unwrap()).unwrap();
+    let checked = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .args(["protocol", "bundle", "check"])
+        .arg(&single_path)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(checked.status.success(), "{:?}", checked);
+    let (single_transaction, single_evidence) = cellscript_ckb_adapter::materialize_protocol_bundle_report(&checked.stdout).unwrap();
+    assert_eq!(single_evidence.script_groups.len(), 1);
+    assert_eq!(single_evidence.script_groups[0].artifact, "token");
+    assert_eq!(single_evidence.code_cell_dep_expectations.len(), 1);
+    assert_eq!(single_transaction.data().as_slice(), materialized.data().as_slice());
+
     let first: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(first["status"], "ok");
     assert_eq!(first["bundle"]["artifacts"].as_array().unwrap().len(), 3);
