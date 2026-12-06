@@ -1,0 +1,112 @@
+module finance_concentrated_position_migration;
+
+private const MAX_AMOUNT: u64 = 1000000000000;
+private const ORDER_MAGIC: u64 = 3544427659395093315; // CSPR-V01, little-endian.
+
+public struct PositionMigrationOrder has fixed, serializable {
+    magic: u64,
+    genesis: Hash,
+    source_pool: Hash,
+    destination_pool: Hash,
+    source_position: Hash,
+    destination_position: Hash,
+    owner: Hash,
+    policy_type: Hash,
+    policy_dep_index: u64,
+    withdraw: u64,
+    deposit: u64,
+    min_withdraw_a: u64,
+    min_withdraw_b: u64,
+    max_deposit_a: u64,
+    max_deposit_b: u64,
+    max_fee: u64,
+    max_capacity_debit: u64,
+    swap_mode: u64,
+    swap_specified: u64,
+    swap_limit: u64,
+    swap_steps: u64,
+    swap_price_limit: u128,
+}
+
+// Check the canonical command and bounds before any predecessor or authority
+// checks. The caller owns authorization and settlement of the specified Cells.
+public fn valid_order(order: PositionMigrationOrder) -> bool {
+    if !and {
+        order.magic == ORDER_MAGIC,
+        order.genesis != Hash::zero(),
+        order.source_pool != Hash::zero(),
+        order.destination_pool != Hash::zero(),
+        order.source_position != Hash::zero(),
+        order.destination_position != Hash::zero(),
+        order.owner != Hash::zero(),
+        order.policy_type != Hash::zero(),
+        order.source_pool != order.destination_pool,
+        order.source_position != order.destination_position,
+        order.policy_dep_index < 32,
+        order.withdraw > 0,
+        order.withdraw <= MAX_AMOUNT,
+        order.deposit > 0,
+        order.deposit <= MAX_AMOUNT,
+        order.min_withdraw_a <= MAX_AMOUNT,
+        order.min_withdraw_b <= MAX_AMOUNT,
+        order.max_deposit_a <= MAX_AMOUNT,
+        order.max_deposit_b <= MAX_AMOUNT,
+    } {
+        return false;
+    }
+    if order.swap_mode == 0 {
+        return and {
+            order.swap_specified == 0,
+            order.swap_limit == 0,
+            order.swap_steps == 0,
+            order.swap_price_limit == 0,
+        };
+    }
+    return and {
+        order.swap_mode <= 4,
+        order.swap_specified > 0,
+        order.swap_specified <= MAX_AMOUNT,
+        order.swap_limit <= MAX_AMOUNT,
+        order.swap_steps > 0,
+        order.swap_steps <= 8,
+        order.swap_price_limit >= 2851554886,
+        order.swap_price_limit <= 6469012454,
+    };
+}
+
+private const PERMIT_MAGIC: u64 = 3544427659361538883; // CSPP-V01, little-endian.
+
+private struct PositionMigrationPermit has fixed, serializable {
+    magic: u64,
+    genesis: Hash,
+    source_pool: Hash,
+    destination_pool: Hash,
+    source_position: Hash,
+    destination_position: Hash,
+}
+
+// All three authority values come from the verifier's deployment. The command
+// supplies a CellDep coordinate, while the deployment pins its full Type hash.
+public fn valid_permit(order: PositionMigrationOrder, genesis: Hash, policy_type: Hash, immutable_lock_code: Hash) -> bool {
+    if ((!valid_order(order)) || (genesis != order.genesis) ||
+        (policy_type != order.policy_type) || (immutable_lock_code == Hash::zero()) ||
+        (order.policy_dep_index >= ckb::cell_count(source::cell_dep(0)))) {
+        return false;
+    }
+    let dep = source::cell_dep(order.policy_dep_index);
+    if ((!ckb::cell_has_type(dep)) || (ckb::cell_type_hash(dep) != policy_type) || (ckb::cell_data_size(dep) != 168)) {
+        return false;
+    }
+    let type_id = Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
+    ckb::require_cell_type_script_hash_type(dep, type_id, 1);
+    ckb::require_cell_lock_script_hash_type(dep, immutable_lock_code, 4);
+    let permit = new PositionMigrationPermit {
+        magic: PERMIT_MAGIC,
+        genesis: order.genesis,
+        source_pool: order.source_pool,
+        destination_pool: order.destination_pool,
+        source_position: order.source_position,
+        destination_position: order.destination_position,
+    };
+    return ckb::cell_data_hash_field(dep) == ckb::hash_data_packed(permit);
+}
