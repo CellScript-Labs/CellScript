@@ -2,11 +2,13 @@
 
 use super::*;
 use ckb_testtool::ckb_types::core::Capacity;
-use finance_inventory_hooks::{book_for_rate, digest, quote_payload, receipt_payload};
+use finance_inventory_hooks::{book_for_inventory, book_for_rate, digest, quote_payload, receipt_payload};
 
 #[path = "../../examples/finance_client/inventory_deployment.rs"]
 mod inventory_deployment;
-use inventory_deployment::{write_controller, DeploymentCode, QuoteDelivery};
+#[path = "finance_inventory_liquidity.rs"]
+mod liquidity;
+use inventory_deployment::{write_controller, DeploymentCode, LiquidityDeployment, QuoteDelivery};
 
 const TRADER: u8 = 0x61;
 const AUTHORITY: u8 = 0x65;
@@ -21,20 +23,34 @@ enum Delivery {
     Receipt,
 }
 
-fn compile_controller(root: &Path, custody: &Program, asset: &Program, hook: &Program, route: Delivery) -> Program {
+fn delivery(route: Delivery, program: &Program, dependency_index: u64) -> QuoteDelivery {
+    let code = digest(program.code());
+    match route {
+        Delivery::Direct => QuoteDelivery::Direct,
+        Delivery::Child => QuoteDelivery::Child { code, dependency_index },
+        Delivery::Receipt => QuoteDelivery::Receipt { code },
+    }
+}
+
+fn compile_controller(
+    root: &Path,
+    custody: &Program,
+    asset: &Program,
+    hook: &Program,
+    route: Delivery,
+    adjustment: Option<&Program>,
+) -> Program {
     let package = root.join("inventory-settlement-parent");
     let deployment = DeploymentCode {
         custody: digest(custody.code()),
         asset: digest(asset.code()),
         signer: owner_lock(TRADER).code_hash().as_slice().try_into().unwrap(),
     };
-    let code = digest(hook.code());
-    let delivery = match route {
-        Delivery::Direct => QuoteDelivery::Direct,
-        Delivery::Child => QuoteDelivery::Child { code, dependency_index: 3 },
-        Delivery::Receipt => QuoteDelivery::Receipt { code },
-    };
-    write_controller(&package, deployment, delivery).unwrap();
+    let liquidity = adjustment.map(|program| LiquidityDeployment {
+        owner: owner_lock(TRADER).calc_script_hash().as_slice().try_into().unwrap(),
+        delivery: delivery(route, program, 4),
+    });
+    write_controller(&package, deployment, delivery(route, hook, 3), liquidity).unwrap();
     Program::compile(&package, "inventory-settlement-parent", true)
 }
 
@@ -43,11 +59,15 @@ fn cumulative(sold: u64) -> u64 {
 }
 
 fn model(prior: u64, request: [u64; 5]) -> Option<[u64; 10]> {
+    model_inventory(100, prior, request)
+}
+
+fn model_inventory(inventory: u64, prior: u64, request: [u64; 5]) -> Option<[u64; 10]> {
     let [mode, specified, limit, charge, rebate] = request;
     let buy = matches!(mode, 1 | 10);
     let exact_input = matches!(mode, 1 | 2);
     let (cap, wanted) = if exact_input { (specified, limit) } else { (limit, specified) };
-    let possible = if buy { 100 - prior } else { prior };
+    let possible = if buy { inventory - prior } else { prior };
     (1..=possible)
         .filter_map(|units| {
             let sold = if buy { prior + units } else { prior - units };
@@ -60,7 +80,7 @@ fn model(prior: u64, request: [u64; 5]) -> Option<[u64; 10]> {
             }
             let fee = gross - net;
             let protocol = fee / 4;
-            Some([sold, reserve, 100 - sold, net, output, debit, rebate, fee - protocol, protocol, cap - debit])
+            Some([sold, reserve, inventory - sold, net, output, debit, rebate, fee - protocol, protocol, cap - debit])
         })
         .next_back()
 }
@@ -69,15 +89,17 @@ struct Fixture {
     ledger: Ledger,
     controller: Program,
     hook: Program,
+    adjustment: Option<Program>,
     asset: Program,
     custody: Program,
     pool: packed::Script,
     spare_a: packed::OutPoint,
+    spare_b: packed::OutPoint,
     points: Vec<packed::OutPoint>,
 }
 
 impl Fixture {
-    fn new(root: &Path, route: Delivery) -> Self {
+    fn new(root: &Path, route: Delivery, liquidity: bool) -> Self {
         let custody = Program::compile_entry(&root.join("inventory-settlement"), "inventory-custody", false, "hold");
         let asset = Program::compile(&root.join("asset"), "inventory-asset", true);
         let hook = Program::compile_entry(
@@ -86,10 +108,19 @@ impl Fixture {
             true,
             if route == Delivery::Receipt { "receipt" } else { "child" },
         );
-        let controller = compile_controller(root, &custody, &asset, &hook, route);
+        let adjustment = liquidity.then(|| {
+            Program::compile_entry(
+                &root.join("inventory-hook"),
+                "inventory-adjustment",
+                true,
+                if route == Delivery::Receipt { "adjustment_receipt" } else { "adjustment_child" },
+            )
+        });
+        let controller = compile_controller(root, &custody, &asset, &hook, route, adjustment.as_ref());
         let mut programs = vec![&controller, &asset, &custody];
         if route != Delivery::Direct {
             programs.push(&hook);
+            programs.extend(adjustment.iter());
         }
         let mut ledger = Ledger::new(&programs, &[TRADER, 0x62, AUTHORITY, 0x71, 0x72]);
         let (a, a_points) = issue(&mut ledger, &asset, 0x71);
@@ -135,7 +166,18 @@ impl Fixture {
         );
         let mut points = ledger.commit(&genesis, "genesis-funds-inventory-principal-and-extension-vaults");
         points.push(ledger.seed_funding(TRADER, 42));
-        Self { ledger, controller, hook, asset, custody, pool, spare_a: a_points[1].clone(), points }
+        Self {
+            ledger,
+            controller,
+            hook,
+            adjustment,
+            asset,
+            custody,
+            pool,
+            spare_a: a_points[1].clone(),
+            spare_b: b_points[1].clone(),
+            points,
+        }
     }
 
     fn swap(&self, route: Delivery, request: [u64; 5], fields: [u64; 10]) -> TransactionView {
@@ -148,8 +190,9 @@ impl Fixture {
             witnesses[index] = entry.clone();
         }
         let mut outputs = self.points.iter().map(|pt| self.ledger.live[pt].clone()).collect::<Vec<_>>();
+        let inventory = u64::from_le_bytes(outputs[0].1[..8].try_into().unwrap());
         let revision = u64::from_le_bytes(outputs[0].1[64..72].try_into().unwrap());
-        let successor = book_for_rate(&self.controller, fields[0], revision + 1, RATE);
+        let successor = book_for_inventory(&self.controller, inventory, fields[0], revision + 1, RATE);
         outputs[0].1 = Bytes::copy_from_slice(&successor);
         let sold = usize::from(!matches!(request[0], 1 | 10));
         let bought = 1 - sold;
@@ -224,7 +267,7 @@ fn run(route: Delivery) -> Vec<(u64, usize)> {
         copy_package(&examples.join("finance").join(name), &root.join(name));
     }
     copy_package(&examples.join("finance_math"), &temporary.path().join("finance_math"));
-    let mut fixture = Fixture::new(&root, route);
+    let mut fixture = Fixture::new(&root, route, false);
     let mut measurements = Vec::new();
     let mut accepted_buy = None;
     for request in [[1, 28, 2, 0, 0], [2, 4, 30, 0, 1], [10, 10, 180, 8, 0], [11, 30, 4, 0, 0]] {

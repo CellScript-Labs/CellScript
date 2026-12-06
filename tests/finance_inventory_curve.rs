@@ -160,6 +160,23 @@ fn supplied_reserve_and_inventory_must_match_the_curves_discrete_book() {
     assert_eq!(Curve::new(1_000_000_000_000, 2, 0), Err(CurveError::Domain));
 }
 
+#[test]
+fn resizing_inventory_stock_preserves_sold_curve_backing_and_changes_fill_capacity() {
+    let original = Curve::new(100, 2, 1).unwrap();
+    let sold = 95;
+    let prior = original.snapshot(sold).unwrap();
+    let larger = original.resize(106).unwrap();
+    let after = larger.snapshot(sold).unwrap();
+    assert_eq!(larger.inventory(), 106);
+    assert_eq!(after, CurveSnapshot { inventory_b: 11, ..prior });
+    let desired = Amount::ExactOutput { output: 6, maximum_input: 700 };
+    assert_eq!(original.quote(prior, Direction::AToB, desired, FEE), Err(CurveError::Inventory));
+    let quote = larger.quote(after, Direction::AToB, desired, FEE).unwrap();
+    assert_eq!(quote.fees.net_input, (95..101).map(|unit| unit + 2).sum::<u128>());
+    assert_eq!(larger.resize(sold).unwrap().snapshot(sold).unwrap().inventory_b, 0);
+    assert_eq!(larger.resize(sold - 1).unwrap().snapshot(sold), Err(CurveError::Inventory));
+}
+
 #[cfg(not(feature = "wasm"))]
 fn boundary_vectors() -> Vec<Vector> {
     let maximum = 1_000_000_000_000;

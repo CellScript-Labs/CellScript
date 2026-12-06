@@ -7,7 +7,7 @@ use finance_inventory_curve::{
     valid_snapshot
 };
 
-use finance_inventory_hook::InventoryBook;
+use finance_inventory_hook::{InventoryAdjustment, InventoryBook};
 
 use finance_layouts::AssetData;
 
@@ -222,7 +222,7 @@ private fn valid_authority(intent: InventoryIntent, signer: Hash, wallet: Hash, 
     return (book_entry.size == ENTRY_BYTES) && (wallet_entry.size == ENTRY_BYTES) && (authority_entry.size == ENTRY_BYTES) && (witness::blake2b(book_entry) == witness::blake2b(wallet_entry)) && (witness::blake2b(book_entry) == witness::blake2b(authority_entry));
 }
 
-public fn inventory_settlement_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash) -> Hash {
+private fn inventory_roles(deployment: InventoryDeployment, pool: Hash) -> Hash {
     let before = source::input(0);
     let after = source::output(0);
     let prior_config = source::input(11);
@@ -231,11 +231,23 @@ public fn inventory_settlement_hash(intent: InventoryIntent, deployment: Invento
     ckb::require_cell_lock_hash(before, lock);
     ckb::require_cell_lock_hash(prior_config, lock);
     ckb::require_cell_lock_hash(next_config, lock);
-    if (ckb::cell_data_size(before) != BOOK_BYTES) || (ckb::cell_data_size(after) != BOOK_BYTES) || (ckb::cell_data_size(prior_config) != CONFIG_BYTES) || (ckb::cell_data_size(next_config) != CONFIG_BYTES) || ckb::cell_has_type(prior_config) || ckb::cell_has_type(next_config) || (ckb::cell_capacity(prior_config) != ckb::cell_capacity(next_config)) || (ckb::cell_data_hash_field(prior_config) != ckb::cell_data_hash_field(next_config)) {
+    if !((ckb::cell_data_size(before) == BOOK_BYTES) && (ckb::cell_data_size(after) == BOOK_BYTES)) {
+        return Hash::zero();
+    }
+    if !((ckb::cell_data_size(prior_config) == CONFIG_BYTES) && (ckb::cell_data_size(next_config) == CONFIG_BYTES)) {
+        return Hash::zero();
+    }
+    if !(!ckb::cell_has_type(prior_config) && !ckb::cell_has_type(next_config)) {
+        return Hash::zero();
+    }
+    if !(ckb::cell_capacity(prior_config) == ckb::cell_capacity(next_config)) {
+        return Hash::zero();
+    }
+    if !(ckb::cell_data_hash_field(prior_config) == ckb::cell_data_hash_field(next_config)) {
         return Hash::zero();
     }
     let index = ckb::input_out_point_index(before) as u64;
-    if index > 4294967284 {
+    if !(index <= 4294967284) {
         return Hash::zero();
     }
     let anchor = ckb::input_out_point_tx_hash(before);
@@ -244,6 +256,10 @@ public fn inventory_settlement_hash(intent: InventoryIntent, deployment: Invento
             ckb::require_input_out_point(source::input(i), anchor, index + i);
         }
     }
+    return lock;
+}
+
+private fn inventory_authority(intent: InventoryIntent, deployment: InventoryDeployment) -> Hash {
     let config = ckb::input::<InventoryConfig>(11).data;
     let wallet = ckb::cell_lock_hash(source::input(3));
     ckb::require_cell_lock_script_hash_type(source::input(3), deployment.signer, 4);
@@ -253,7 +269,20 @@ public fn inventory_settlement_hash(intent: InventoryIntent, deployment: Invento
         maximum_charge: config.maximum_charge,
         maximum_rebate: config.maximum_rebate,
     };
-    if !valid_authority(intent, deployment.signer, wallet, authority) {
+    if !(valid_authority(intent, deployment.signer, wallet, authority)) {
+        return Hash::zero();
+    }
+    return wallet;
+}
+
+public fn inventory_settlement_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash) -> Hash {
+    let lock = inventory_roles(deployment, pool);
+    if lock == Hash::zero() {
+        return Hash::zero();
+    }
+    let config = ckb::input::<InventoryConfig>(11).data;
+    let wallet = inventory_authority(intent, deployment);
+    if wallet == Hash::zero() {
         return Hash::zero();
     }
     let old = ckb::input::<InventoryBook>(0).data;
@@ -301,5 +330,90 @@ public fn inventory_settlement_hash(intent: InventoryIntent, deployment: Invento
         lp_fee: input.lp,
         protocol_fee: input.protocol,
         unused_input: cap - input.wallet,
+    });
+}
+
+private struct LiquidityLane {
+    valid: bool,
+    stock_in: u64,
+    stock_out: u64,
+    debit: u64,
+    payout: u64,
+    extension_in: u64,
+    extension_out: u64,
+}
+
+private fn invalid_liquidity_lane() -> LiquidityLane {
+    return new LiquidityLane { valid: false, stock_in: 0, stock_out: 0, debit: 0, payout: 0, extension_in: 0, extension_out: 0 };
+}
+
+private fn liquidity_lane(i: u64, asset: Hash, lock: Hash, wallet_lock: Hash, prior_reserve: u64, next_reserve: u64) -> LiquidityLane {
+    let principal = asset_pair(1 + i, asset, lock);
+    let wallet = asset_pair(3 + i, asset, wallet_lock);
+    let lp = asset_pair(5 + i, asset, lock);
+    let protocol = asset_pair(7 + i, asset, lock);
+    let extension = asset_pair(9 + i, asset, lock);
+    if !(principal.valid && wallet.valid && lp.valid && protocol.valid && extension.valid) {
+        return invalid_liquidity_lane();
+    }
+    if !((principal.prior == prior_reserve as u128) && (principal.next == next_reserve as u128)) {
+        return invalid_liquidity_lane();
+    }
+    if !((lp.prior == lp.next) && (protocol.prior == protocol.next)) {
+        return invalid_liquidity_lane();
+    }
+    let stock_in = if principal.next >= principal.prior { principal.next - principal.prior } else { 0 as u128 };
+    let stock_out = if principal.next < principal.prior { principal.prior - principal.next } else { 0 as u128 };
+    let credit = if extension.next >= extension.prior { extension.next - extension.prior } else { 0 as u128 };
+    let payout = if extension.next < extension.prior { extension.prior - extension.next } else { 0 as u128 };
+    let debit = stock_in + credit;
+    let receive = stock_out + payout;
+    if !((debit <= MAX_AMOUNT) && (receive <= MAX_AMOUNT) && (wallet.prior >= debit)) {
+        return invalid_liquidity_lane();
+    }
+    if !(wallet.prior + receive == wallet.next + debit) {
+        return invalid_liquidity_lane();
+    }
+    return new LiquidityLane { valid: true, stock_in: stock_in as u64, stock_out: stock_out as u64, debit: debit as u64,
+        payout: receive as u64, extension_in: credit as u64, extension_out: payout as u64 };
+}
+
+public fn inventory_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash) -> Hash {
+    let lock = inventory_roles(deployment, pool);
+    if lock == Hash::zero() {
+        return Hash::zero();
+    }
+    let config = ckb::input::<InventoryConfig>(11).data;
+    let wallet = inventory_authority(intent, deployment);
+    if wallet == Hash::zero() {
+        return Hash::zero();
+    }
+    if intent.mode < 22 {
+        if !(wallet == owner) {
+            return Hash::zero();
+        }
+    }
+    if intent.mode >= 23 {
+        if !(wallet == config.authority) {
+            return Hash::zero();
+        }
+    }
+    let old = ckb::input::<InventoryBook>(0).data;
+    let next = ckb::output::<InventoryBook>(0).data;
+    if !(ckb::cell_capacity(source::input(0)) == ckb::cell_capacity(source::output(0))) {
+        return Hash::zero();
+    }
+    if !(old.reserve_a == next.reserve_a) {
+        return Hash::zero();
+    }
+    let a = liquidity_lane(0, config.asset_a, lock, wallet, old.reserve_a, next.reserve_a);
+    let b = liquidity_lane(1, config.asset_b, lock, wallet, old.inventory_b, next.inventory_b);
+    if !a.valid || !b.valid || (a.extension_in != 0) {
+        return Hash::zero();
+    }
+    return ckb::hash_data_packed(new InventoryAdjustment {
+        accepted: true, inventory: next.inventory, remaining_b: next.inventory_b,
+        stock_in_b: b.stock_in, stock_out_b: b.stock_out, debit_b: b.debit, payout_b: b.payout,
+        extension_in_b: b.extension_in, extension_out_b: b.extension_out, extension_out_a: a.extension_out, payout_a: a.payout,
     });
 }

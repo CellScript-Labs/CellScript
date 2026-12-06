@@ -40,7 +40,6 @@ witness rebate: u64, witness expected: Hash) -> u64 {
     require ckb::cell_count(source::group_input(0)) == 1;
     ckb::require_cell_type_hash(before, own);
     require ckb::cell_count(source::input(0)) == 14;
-    require ckb::cell_count(source::output(0)) == 14; // OUTPUT_COUNT
     let intent = new InventoryIntent {
         mode,
         specified,
@@ -48,6 +47,8 @@ witness rebate: u64, witness expected: Hash) -> u64 {
         charge,
         rebate
     };
+    // INVENTORY_ADJUSTMENT
+    require ckb::cell_count(source::output(0)) == 14; // OUTPUT_COUNT
     let observed = inventory_settlement_hash(intent, deployment, own);
     require (observed != Hash::zero()) && (observed == expected);
     require false; // INVENTORY_CONSUMER

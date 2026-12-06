@@ -46,6 +46,14 @@ pub enum CurveError {
 }
 
 impl Curve {
+    pub fn inventory(self) -> u64 {
+        self.inventory
+    }
+
+    pub fn resize(self, inventory: u64) -> Result<Self, CurveError> {
+        Self::new(inventory, self.first_price, self.increment)
+    }
+
     pub fn new(inventory: u64, first_price: u64, increment: u64) -> Result<Self, CurveError> {
         let curve = Self { inventory, first_price, increment };
         if inventory == 0

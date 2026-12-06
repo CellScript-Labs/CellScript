@@ -156,6 +156,7 @@ struct Options {
     fee_tiers: bool,
     fee_treasury: Option<fee_treasury::Lane>,
     inventory: bool,
+    inventory_liquidity: bool,
     native_settlement: bool,
     native_pool: bool,
     backed_claims: bool,
@@ -195,6 +196,7 @@ impl Options {
             fee_tiers: false,
             fee_treasury: None,
             inventory: false,
+            inventory_liquidity: false,
             native_settlement: false,
             native_pool: false,
             backed_claims: false,
@@ -231,7 +233,8 @@ impl Options {
                         "fee-extension" => Some(fee_treasury::Lane::Extension),
                         _ => None,
                     };
-                    value.inventory = next == "inventory-settlement";
+                    value.inventory_liquidity = next == "inventory-liquidity";
+                    value.inventory = next == "inventory-settlement" || value.inventory_liquidity;
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
                     value.backed_claims = next == "backed-claims";
@@ -241,8 +244,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
                     }
                 }
                 "--profile" => {
@@ -340,6 +343,8 @@ impl Options {
             "fee-tiers"
         } else if let Some(lane) = self.fee_treasury {
             lane.name()
+        } else if self.inventory_liquidity {
+            "inventory-liquidity"
         } else if self.inventory {
             "inventory-settlement"
         } else if self.operations {
@@ -402,6 +407,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
         ("finance_node/inventory.rs", include_str!("finance_node/inventory.rs")),
+        ("finance_node/inventory_liquidity.rs", include_str!("finance_node/inventory_liquidity.rs")),
         ("finance_client/inventory_curve.rs", include_str!("../../finance_client/inventory_curve.rs")),
         ("finance_client/inventory_deployment.rs", include_str!("../../finance_client/inventory_deployment.rs")),
         (
@@ -771,7 +777,7 @@ fn execute(options: &Options) -> Result<()> {
             return fee_treasury::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
         }
         if options.inventory {
-            return inventory::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes);
+            return inventory::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, options.inventory_liquidity);
         }
         if options.native_settlement {
             let asset = native_settlement::compile(&node, &options.root, &options.cellc)?;

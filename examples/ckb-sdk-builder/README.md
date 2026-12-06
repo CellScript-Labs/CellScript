@@ -630,6 +630,13 @@ The report records the signed bytes, code Cells, pool admission and
 confirmation, and the balances read from the live successor Cells.
 [Inventory settlement contract](../finance/inventory-settlement/README.md)
 
+Use `--lane inventory-liquidity` and a fresh `--run-dir` for the opt-in
+owner-funded lifecycle. Each deployment commits a swap, a charged stock
+increase, a rebated stock removal, a donation, two extension withdrawals
+and a reverse swap using the resized book. The original trader and the
+extension authority have separate asset wallets and funding Cells.
+[Liquidity and extension contract](../finance/inventory-settlement/README.md#owner-funded-liquidity-and-extension-collection)
+
 ### Native CKB and token settlement
 
 ```bash

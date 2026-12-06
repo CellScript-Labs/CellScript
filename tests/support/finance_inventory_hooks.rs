@@ -57,16 +57,20 @@ fn book(program: &Program, sold: u64, revision: u64) -> Vec<u8> {
 }
 
 pub(super) fn book_for_rate(program: &Program, sold: u64, revision: u64, rate: u64) -> Vec<u8> {
+    book_for_inventory(program, 100, sold, revision, rate)
+}
+
+pub(super) fn book_for_inventory(program: &Program, inventory: u64, sold: u64, revision: u64, rate: u64) -> Vec<u8> {
     let reserve_a = (0..sold).map(|unit| 2 + unit).sum::<u64>();
     program.data(
         "InventoryBook",
         &[
-            ("inventory", 100u64.to_le_bytes().to_vec()),
+            ("inventory", inventory.to_le_bytes().to_vec()),
             ("first_price", 2u64.to_le_bytes().to_vec()),
             ("increment", 1u64.to_le_bytes().to_vec()),
             ("units_sold", sold.to_le_bytes().to_vec()),
             ("reserve_a", reserve_a.to_le_bytes().to_vec()),
-            ("inventory_b", (100 - sold).to_le_bytes().to_vec()),
+            ("inventory_b", (inventory - sold).to_le_bytes().to_vec()),
             ("rate_bps", rate.to_le_bytes().to_vec()),
             ("protocol_share_bps", 2500u64.to_le_bytes().to_vec()),
             ("revision", revision.to_le_bytes().to_vec()),

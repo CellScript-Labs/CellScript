@@ -54,7 +54,43 @@ off-chain quote before building each transaction and records the balances
 read from the committed outputs.
 [Pinned-node command](../../ckb-sdk-builder/README.md#alternate-curve-inventory-settlement)
 
-The scoped deployment covers trades with both signature roles present.
-LP deposit and withdrawal, vault withdrawal and permission changes remain
-outside this deployment's accepted operations.
-[Signed fixture](../../../tests/support/finance_inventory_settlement.rs)
+## Owner-funded liquidity and extension collection
+
+The opt-in controller pins an inventory owner's complete Lock hash. The
+owner and the existing extension authority sign a stock increase or decrease.
+The controller also accepts a signed B donation to the extension and lets the
+extension authority collect A or B into its own wallet. The stock owner and
+the extension recipient are checked separately against their exact Locks.
+
+| Mode | Operation | Signed `specified` and `limit` |
+| ---: | --- | --- |
+| 20 | Add unsold B stock | Exact B added and maximum gross B debit |
+| 21 | Remove unsold B stock | Exact B removed and minimum gross B payout |
+| 22 | Donate B to the extension | Exact B donated and maximum B debit |
+| 23 | Collect the extension's B | Exact B collected and minimum B payout |
+| 24 | Collect the extension's A | Exact A collected and minimum A payout |
+
+Modes 20 and 21 can carry a separately signed B charge or rebate under the
+existing permission bits and amount limits. A removal charge is a separate
+upfront debit from the owner's wallet. A rebate is paid from the spent
+extension vault. Modes 22–24 use dedicated transfers with both adjustment
+fields set to zero. The selected amount, wallet and both asset identities
+are bound by the same transaction and matching entry witnesses.
+
+Adding stock extends the unsold tail of the existing discrete price schedule.
+Removing stock contracts that tail while keeping total inventory at least one
+and at least the amount already sold. Both preserve the sold units, price
+schedule and A backing. Every operation
+preserves the LP and protocol fee vaults and consumes the authenticated
+book and its sibling vaults. The existing swap action can use the resized
+book in the next transaction. Proportional LP shares and fee entitlements
+are a separate accounting policy.
+
+```sh
+cargo test --locked -p cellscript --test finance_protocol signed_inventory_liquidity_and_extension_redemption_match_across_routes -- --nocapture
+```
+
+The VM fixtures execute both swaps and all five adjustment modes through
+each deployment. They archive signed transactions and verifier evidence
+under `target/finance-protocol-evidence/inventory-liquidity-{direct,child,receipt}`.
+[Signed lifecycle fixture](../../../tests/support/finance_inventory_liquidity.rs)

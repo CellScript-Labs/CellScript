@@ -6,7 +6,7 @@ use super::{
     bundle::submit_checked_with_budget,
     concentrated_swaps::{Amount, Direction},
     inventory_curve::{Curve, CurveQuote, CurveSnapshot, FeeTerms},
-    inventory_deployment::{write_controller, DeploymentCode, QuoteDelivery},
+    inventory_deployment::{write_controller, DeploymentCode, LiquidityDeployment, QuoteDelivery},
     protocol::{deploy_and_fund, issue_asset, token_cell, value},
     swap_fees::{ExtensionAdjustment, FeeMode, Schedule},
     CommitBudget,
@@ -32,6 +32,10 @@ const BUDGET: CommitBudget = CommitBudget { cycles: 5_000_000, transaction_bytes
 const ASSET_SLOTS: [usize; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const ASSERTION: i64 = CellScriptRuntimeError::AssertionFailed.code() as i64;
 const CHILD_DEPENDENCY: usize = 5;
+const ADJUSTMENT_DEPENDENCY: usize = CHILD_DEPENDENCY + 1;
+
+#[path = "inventory_liquidity.rs"]
+mod liquidity;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Route {
@@ -53,10 +57,19 @@ impl Route {
 struct Programs {
     controller: Program,
     callback: Option<Program>,
+    adjustment: Option<Program>,
 }
 
 impl Programs {
-    fn compile(node: &Backend, root: &Path, cellc: &Path, custody: &Program, asset: &Program, route: Route) -> Result<Self> {
+    fn compile(
+        node: &Backend,
+        root: &Path,
+        cellc: &Path,
+        custody: &Program,
+        asset: &Program,
+        route: Route,
+        lifecycle: bool,
+    ) -> Result<Self> {
         let artifacts = node.run_dir.join("artifacts");
         let compile = |package: &Path, name: &str, entry| {
             Program::compile_entry(package, name, EntrySelection::Action(entry), cellc, &node.chain, &node.genesis, &artifacts)
@@ -75,26 +88,47 @@ impl Programs {
             },
             Route::Receipt => QuoteDelivery::Receipt { code: hash(callback.as_ref().context("receipt code")?.code()) },
         };
+        let adjustment = match (lifecycle, route) {
+            (true, Route::Child) => {
+                Some(compile(&root.join("inventory-hook"), "inventory-adjustment-child", "adjustment_child".into())?)
+            }
+            (true, Route::Receipt) => {
+                Some(compile(&root.join("inventory-hook"), "inventory-adjustment-receipt", "adjustment_receipt".into())?)
+            }
+            _ => None,
+        };
+        let owner = node.owner(TRADER).calc_script_hash();
+        let liquidity = lifecycle.then(|| LiquidityDeployment {
+            owner: owner.as_slice().try_into().expect("packed lock hash is 32 bytes"),
+            delivery: match &adjustment {
+                Some(program) if route == Route::Child => {
+                    QuoteDelivery::Child { code: hash(program.code()), dependency_index: ADJUSTMENT_DEPENDENCY as u64 }
+                }
+                Some(program) => QuoteDelivery::Receipt { code: hash(program.code()) },
+                None => QuoteDelivery::Direct,
+            },
+        });
         let package = root.join(format!("inventory-parent-{}", route.name()));
         let deployment =
             DeploymentCode { custody: hash(custody.code()), asset: hash(asset.code()), signer: node.secp_code.as_slice().try_into()? };
-        write_controller(&package, deployment, delivery).map_err(anyhow::Error::from_boxed)?;
+        write_controller(&package, deployment, delivery, liquidity).map_err(anyhow::Error::from_boxed)?;
         let name = format!("inventory-controller-{}", route.name());
-        Ok(Self { controller: compile(&package, &name, "verify".into())?, callback })
+        Ok(Self { controller: compile(&package, &name, "verify".into())?, callback, adjustment })
     }
 
     fn installed<'a>(&'a self, asset: &'a Program, custody: &'a Program) -> Vec<&'a Program> {
         let mut installed = vec![&self.controller, asset, custody];
         installed.extend(&self.callback);
+        installed.extend(&self.adjustment);
         installed
     }
 }
 
-fn book(program: &Program, snapshot: CurveSnapshot, revision: u64) -> Result<Vec<u8>> {
+fn book(program: &Program, curve: Curve, snapshot: CurveSnapshot, revision: u64) -> Result<Vec<u8>> {
     program.data(
         "InventoryBook",
         &[
-            ("inventory", 100u64.to_le_bytes().to_vec()),
+            ("inventory", curve.inventory().to_le_bytes().to_vec()),
             ("first_price", 2u64.to_le_bytes().to_vec()),
             ("increment", 1u64.to_le_bytes().to_vec()),
             ("units_sold", snapshot.units_sold.to_le_bytes().to_vec()),
@@ -182,23 +216,43 @@ struct Pool {
     curve: Curve,
     state: CurveSnapshot,
     revision: u64,
+    authority_wallet: Option<[packed::OutPoint; 3]>,
 }
 
-fn genesis(node: &mut Backend, programs: &Programs, asset: &Program, custody: &Program) -> Result<Pool> {
+fn genesis(node: &mut Backend, programs: &Programs, asset: &Program, custody: &Program, lifecycle: bool) -> Result<Pool> {
     let installed = programs.installed(asset, custody);
     let base_dependencies = node.deps.clone();
-    let [mut trader, mut issuer] = deploy_and_fund(node, &installed, [(TRADER, 4), (ISSUER, 1)])?;
+    let [mut trader, mut issuer, mut authority] =
+        deploy_and_fund(node, &installed, [(TRADER, 4 + usize::from(lifecycle)), (ISSUER, 1), (AUTHORITY, usize::from(lifecycle))])?;
     let code_dependencies = node.deps[base_dependencies.len()..].to_vec();
     node.deps = base_dependencies[..2].iter().cloned().chain(code_dependencies).collect();
-    if let Some(callback) = &programs.callback {
-        let deployed = node.code_points.get(&callback.name).context("callback deployment is missing")?;
-        ensure!(
-            node.deps.get(CHILD_DEPENDENCY).is_some_and(|dependency| dependency.out_point() == *deployed),
-            "callback is outside the selected bundle dependency slot"
-        );
+    for (slot, callback) in [(CHILD_DEPENDENCY, &programs.callback), (ADJUSTMENT_DEPENDENCY, &programs.adjustment)] {
+        if let Some(callback) = callback {
+            let deployed = node.code_points.get(&callback.name).context("callback deployment is missing")?;
+            ensure!(
+                node.deps.get(slot).is_some_and(|dependency| dependency.out_point() == *deployed),
+                "callback is outside the selected bundle dependency slot"
+            );
+        }
     }
-    let (a, a_point) = issue_asset(asset, node, TRADER, TRADER, trader.funding()?, "inventory-issue-asset-a")?;
-    let (b, b_point) = issue_asset(asset, node, ISSUER, TRADER, issuer.funding()?, "inventory-issue-asset-b")?;
+    let (a, mut a_point) = issue_asset(asset, node, TRADER, TRADER, trader.funding()?, "inventory-issue-asset-a")?;
+    let (b, mut b_point) = issue_asset(asset, node, ISSUER, TRADER, issuer.funding()?, "inventory-issue-asset-b")?;
+    let authority_wallet = if lifecycle {
+        let mut outputs = vec![];
+        for (kind, point) in [(&a, &a_point), (&b, &b_point)] {
+            outputs.push(token_cell(asset, node, kind, TRADER, value(node, point)? - 40)?);
+            outputs.push(token_cell(asset, node, kind, AUTHORITY, 40)?);
+        }
+        outputs.push(cell(node.owner(TRADER), None, vec![]));
+        let funding = node.build(&[a_point, b_point, trader.funding()?], outputs, 4, vec![])?;
+        let signed = node.sign(&funding)?;
+        let split = node.commit(&signed, "fund-inventory-extension-authority-wallet")?;
+        a_point = split[0].clone();
+        b_point = split[2].clone();
+        Some([split[1].clone(), split[3].clone(), authority.funding()?])
+    } else {
+        None
+    };
     let funding = trader.funding()?;
     let custody_capacity = trader.funding()?;
     let sponsor = trader.funding()?;
@@ -224,7 +278,7 @@ fn genesis(node: &mut Backend, programs: &Programs, asset: &Program, custody: &P
     let a_wallet = value(node, &a_point)?.checked_sub(state.reserve_a + 2).context("initial A balance")?;
     let b_wallet = value(node, &b_point)?.checked_sub(u128::from(state.inventory_b) + 2).context("initial B balance")?;
     let outputs = vec![
-        cell(lock.clone(), Some(identity.clone()), book(&programs.controller, state, 0)?),
+        cell(lock.clone(), Some(identity.clone()), book(&programs.controller, curve, state, 0)?),
         vault(&a, state.reserve_a)?,
         vault(&b, state.inventory_b.into())?,
         token_cell(asset, node, &a, TRADER, a_wallet)?,
@@ -243,7 +297,7 @@ fn genesis(node: &mut Backend, programs: &Programs, asset: &Program, custody: &P
     let tx = node.build(&[funding, a_point, b_point, custody_capacity], outputs, 12, vec![witness])?;
     let mut points = submit_checked_with_budget(node, &installed, &tx, "inventory-funded-genesis", &BUDGET)?;
     points.push(sponsor);
-    Ok(Pool { identity, points, curve, state, revision: 0 })
+    Ok(Pool { identity, points, curve, state, revision: 0, authority_wallet })
 }
 
 struct Candidate {
@@ -251,25 +305,25 @@ struct Candidate {
     balances: [u128; 10],
 }
 
-fn candidate(node: &Backend, programs: &Programs, asset: &Program, pool: &Pool, trade: Trade, quote: CurveQuote) -> Result<Candidate> {
-    let fields = quote_fields(quote)?;
-    let quote_payload = std::iter::once(1).chain(fields.into_iter().flat_map(u64::to_le_bytes)).collect::<Vec<_>>();
-    let entry = trade.witness(&programs.controller, hash(&quote_payload))?;
-    let mut witnesses = vec![packed::WitnessArgs::default(); 14];
-    for index in [0, 3, 12] {
-        witnesses[index] = entry.clone();
-    }
-    let mut outputs =
-        pool.points.iter().map(|point| node.live.get(point).cloned().context("missing predecessor")).collect::<Result<Vec<_>>>()?;
-    let prior_book = outputs[0].1.clone();
-    let next_book = book(&programs.controller, quote.next, pool.revision + 1)?;
-    outputs[0].1 = Bytes::copy_from_slice(&next_book);
-    let sold = trade.sold();
-    let bought = 1 - sold;
+struct Settlement {
+    fields: [u64; 10],
+    balances: [u128; 10],
+    curve: Curve,
+    state: CurveSnapshot,
+}
+
+fn wallet_balances(node: &Backend, pool: &Pool) -> Result<[u128; 10]> {
     let mut balances = [0; 10];
     for (balance, index) in balances.iter_mut().zip(ASSET_SLOTS) {
         *balance = value(node, &pool.points[index])?;
     }
+    Ok(balances)
+}
+
+fn candidate(node: &Backend, programs: &Programs, asset: &Program, pool: &Pool, trade: Trade, quote: CurveQuote) -> Result<Candidate> {
+    let sold = trade.sold();
+    let bought = 1 - sold;
+    let mut balances = wallet_balances(node, pool)?;
     balances[0] = quote.next.reserve_a;
     balances[1] = quote.next.inventory_b.into();
     let debit = quote.fees.gross_debit;
@@ -283,10 +337,34 @@ fn candidate(node: &Backend, programs: &Programs, asset: &Program, pool: &Pool, 
     balances[4 + sold] += quote.fees.lp;
     balances[6 + sold] += quote.fees.protocol;
     balances[8 + sold] = (balances[8 + sold] + charge).checked_sub(rebate).context("unfunded extension rebate")?;
-    for (index, amount) in ASSET_SLOTS.into_iter().zip(balances) {
+    let settlement = Settlement { fields: quote_fields(quote)?, balances, curve: pool.curve, state: quote.next };
+    build_candidate(node, programs, asset, pool, trade, settlement)
+}
+
+fn build_candidate(
+    node: &Backend,
+    programs: &Programs,
+    asset: &Program,
+    pool: &Pool,
+    trade: Trade,
+    quote: Settlement,
+) -> Result<Candidate> {
+    let quote_payload = std::iter::once(1).chain(quote.fields.into_iter().flat_map(u64::to_le_bytes)).collect::<Vec<_>>();
+    let entry = trade.witness(&programs.controller, hash(&quote_payload))?;
+    let mut witnesses = vec![packed::WitnessArgs::default(); 14];
+    for index in [0, 3, 12] {
+        witnesses[index] = entry.clone();
+    }
+    let mut outputs =
+        pool.points.iter().map(|point| node.live.get(point).cloned().context("missing predecessor")).collect::<Result<Vec<_>>>()?;
+    let prior_book = outputs[0].1.clone();
+    let next_book = book(&programs.controller, quote.curve, quote.state, pool.revision + 1)?;
+    outputs[0].1 = Bytes::copy_from_slice(&next_book);
+    for (index, amount) in ASSET_SLOTS.into_iter().zip(quote.balances) {
         outputs[index].1 = Bytes::from(asset.data("AssetData", &[("amount", amount.to_le_bytes().to_vec())])?);
     }
-    if let Some(receipt) = programs.callback.as_ref().filter(|callback| callback.entry == "receipt") {
+    let callback = if trade.mode >= 20 { &programs.adjustment } else { &programs.callback };
+    if let Some(receipt) = callback.as_ref().filter(|item| item.entry.ends_with("receipt")) {
         let input_type = entry.input_type().to_opt().context("missing signed inventory entry")?.raw_data();
         let predecessor = &pool.points[0];
         let pool_hash = pool.identity.calc_script_hash();
@@ -303,12 +381,12 @@ fn candidate(node: &Backend, programs: &Programs, asset: &Program, pool: &Pool, 
             .concat(),
         );
         let data = receipt.data("InventoryQuoteReceipt", &[("operation", operation.to_vec()), ("quote", quote_payload)])?;
-        let (output, bytes) = cell(node.owner(TRADER), Some(receipt.script(pool_hash.as_slice())), data);
+        let (output, bytes) = cell(outputs[3].0.lock(), Some(receipt.script(pool_hash.as_slice())), data);
         let occupied = output.occupied_capacity(Capacity::bytes(bytes.len())?)?;
         outputs.push((output.as_builder().capacity(occupied.as_u64()).build(), bytes));
     }
     let transaction = node.build(&pool.points, outputs, 13, witnesses)?;
-    Ok(Candidate { transaction, balances })
+    Ok(Candidate { transaction, balances: quote.balances })
 }
 
 fn redirect(tx: &TransactionView, from: usize, to: usize, asset: &Program) -> Result<TransactionView> {
@@ -344,7 +422,7 @@ fn reject_wrong_binding(node: &mut Backend, programs: &Programs, tx: &Transactio
 
 fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &Program, route: Route) -> Result<Vec<[u128; 10]>> {
     let installed = programs.installed(asset, custody);
-    let mut pool = genesis(node, programs, asset, custody)?;
+    let mut pool = genesis(node, programs, asset, custody, false)?;
     let mut observed = Vec::new();
     for (trade, expected) in [
         (Trade { mode: 1, specified: 28, limit: 2, extension: ExtensionAdjustment::None }, [12, 90, 88, 25, 2, 26, 0, 1, 0, 2]),
@@ -358,7 +436,8 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
         for point in &pool.points {
             node.refresh(point)?;
         }
-        let quote = node.measure_quote("inventory-linear-curve", || trade.quote(pool.curve, pool.state))?;
+        let curve = pool.curve;
+        let quote = node.measure_quote("inventory-linear-curve", || trade.quote(curve, pool.state))?;
         ensure!(quote_fields(quote)? == expected, "independent inventory oracle differs");
         let label = format!("inventory-live-{}-mode-{}", route.name(), trade.mode);
         let proposed = candidate(node, programs, asset, &pool, trade, quote)?;
@@ -386,19 +465,7 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
             allowed.extend(programs.callback.iter().filter(|callback| callback.entry == "receipt"));
             node.reject_one_of(&capped.transaction, &allowed, &format!("{label}-reject-debit-cap"), ASSERTION)?;
         }
-        let points = submit_checked_with_budget(node, &installed, &proposed.transaction, &label, &BUDGET)?;
-        let mut actual = [0; 10];
-        for (amount, index) in actual.iter_mut().zip(ASSET_SLOTS) {
-            node.refresh(&points[index])?;
-            *amount = value(node, &points[index])?;
-        }
-        let expected_book = book(&programs.controller, quote.next, pool.revision + 1)?;
-        ensure!(node.refresh(&points[0])?.1.as_ref() == expected_book, "confirmed inventory book differs");
-        ensure!(actual == proposed.balances, "confirmed inventory balances differ from the signed quote");
-        node.records.last_mut().context("missing confirmed inventory case")?["inventory_settlement"] = json!({"quote": expected, "asset_balances_in_slot_order": actual, "pool": prefixed(pool.identity.calc_script_hash().as_slice())});
-        pool.points = points[..14].to_vec();
-        pool.state = quote.next;
-        pool.revision += 1;
+        let actual = confirm(node, &installed, &mut pool, &proposed, (curve, quote.next, expected), &label)?;
         observed.push(actual);
     }
     ensure!(
@@ -408,7 +475,40 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
     Ok(observed)
 }
 
-pub(super) fn run(node: &mut Backend, repository: &Path, cellc: &Path, hashes: &mut BTreeMap<String, String>) -> Result<()> {
+fn confirm(
+    node: &mut Backend,
+    installed: &[&Program],
+    pool: &mut Pool,
+    candidate: &Candidate,
+    successor: (Curve, CurveSnapshot, [u64; 10]),
+    label: &str,
+) -> Result<[u128; 10]> {
+    let (curve, next, quote) = successor;
+    let points = submit_checked_with_budget(node, installed, &candidate.transaction, label, &BUDGET)?;
+    let mut actual = [0; 10];
+    for (amount, index) in actual.iter_mut().zip(ASSET_SLOTS) {
+        node.refresh(&points[index])?;
+        *amount = value(node, &points[index])?;
+    }
+    let expected_book = book(installed[0], curve, next, pool.revision + 1)?;
+    ensure!(node.refresh(&points[0])?.1.as_ref() == expected_book, "confirmed inventory book differs");
+    ensure!(actual == candidate.balances, "confirmed inventory balances differ from the signed quote");
+    node.records.last_mut().context("missing confirmed inventory case")?["inventory_settlement"] =
+        json!({"quote": quote, "asset_balances_in_slot_order": actual, "pool": prefixed(pool.identity.calc_script_hash().as_slice())});
+    pool.points = points[..14].to_vec();
+    pool.curve = curve;
+    pool.state = next;
+    pool.revision += 1;
+    Ok(actual)
+}
+
+pub(super) fn run(
+    node: &mut Backend,
+    repository: &Path,
+    cellc: &Path,
+    hashes: &mut BTreeMap<String, String>,
+    lifecycle: bool,
+) -> Result<()> {
     let root = node.run_dir.join("packages/finance");
     for package in ["inventory-settlement", "inventory-curve", "inventory-hook", "asset", "layouts"] {
         copy_package(&repository.join("examples/finance").join(package), &root.join(package))?;
@@ -429,12 +529,16 @@ pub(super) fn run(node: &mut Backend, repository: &Path, cellc: &Path, hashes: &
     let mut reference = None;
     for route in [Route::Direct, Route::Child, Route::Receipt] {
         node.deps.clone_from(&genesis_dependencies);
-        let programs = Programs::compile(node, &root, cellc, &custody, &asset, route)?;
+        let programs = Programs::compile(node, &root, cellc, &custody, &asset, route, lifecycle)?;
         for program in programs.installed(&asset, &custody) {
             hashes.insert(program.name.clone(), prefixed(&hash(program.code())));
         }
         eprintln!("[finance-node] running inventory settlement route {}", route.name());
-        let balances = exercise(node, &programs, &asset, &custody, route)?;
+        let balances = if lifecycle {
+            liquidity::exercise(node, &programs, &asset, &custody, route)?
+        } else {
+            exercise(node, &programs, &asset, &custody, route)?
+        };
         if let Some(expected) = &reference {
             ensure!(&balances == expected, "inventory route changed the confirmed settlement");
         } else {

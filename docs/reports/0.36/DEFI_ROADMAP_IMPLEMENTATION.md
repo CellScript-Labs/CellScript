@@ -41,7 +41,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports checked code for both. Concentrated-pool integration remains open. |
-| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. Post-liquidity accounting and vault withdrawal remain open for this profile. |
+| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. Shared LP issuance and changes to extension permissions for this deployment remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. On-chain notifications, delegation and independent integration remain open. |
@@ -2181,6 +2181,70 @@ existing grammar, package resolver and exact callback ABI. The seven
 exported ELFs passed independent production artifact and source verification.
 The SHA-256 of `finance-node-report.json` was
 `9e2a16a05d92f5144ed678c0a481aa0edd7dee9e743050178f607a7ddbd4a9ca`.
+
+### Owner-funded inventory lifecycle
+
+This deployment adds an immutable inventory owner to the existing custody
+and extension authority. The owner can change the unsold tail of the
+pricing schedule with the extension authority's signature. The sold count,
+the cumulative A backing, and all prices for the retained schedule are
+preserved. The extension authority can collect a funded amount from its
+extension vault into its own wallet. A donor supplies real B units for a
+credit to that vault. LP and protocol fees retain their separate balances.
+[Operation modes and signed limits](../../../examples/finance/inventory-settlement/README.md#owner-funded-liquidity-and-extension-collection)
+
+Stock movements are explicit on the ledger. The purchase first earns 5 A
+of LP fees, 1 A of protocol fees and an 8 A extension charge. Adding 20 B
+costs the owner 23 B with a 3 B extension charge. Removing 10 B pays 13 B
+with a 3 B funded rebate. A separate 7 B donation funds the extension.
+The authority collects 6 B and 8 A. The final signed reversal spends the
+resized book and leaves principal of 65 A and 100 B, LP fees of 5 A and 1 B,
+protocol fees of 1 A and 0 B, and extension balances of 2 A and 3 B.
+
+All three deployments use the same stock, account, fee, authority and
+predecessor checks. The controller reconstructs the 81-byte adjustment
+from packed Cells and the accounting equation, then compares it with the
+direct result, the exact child result or the operation-bound receipt Type.
+The existing package grammar expresses the new modes. The deployment
+generator binds two separately named operations to exact callback identities
+where enabled, with the original swap entry still available.
+
+The pinned private node committed all 21 lifecycle transactions, including
+the two swaps per route, and matched all ten live balances at every step.
+Six signed dry runs matched the controller and its assertion error when
+the candidate omitted the charge or directed an extension payout to the
+trader. The VM suite also rejects a debit above the owner cap, a payout
+below the floor, an authority-only stock change and an overdrawn vault.
+
+| Pinned-node adjustment | Direct cycles | Child cycles | Receipt cycles |
+| --- | ---: | ---: | ---: |
+| Add stock with a charge | 3,734,943 | 3,822,286 | 3,778,015 |
+| Remove stock with a rebate | 3,715,321 | 3,805,149 | 3,806,824 |
+| Donate B | 3,701,906 | 3,817,915 | 3,769,485 |
+| Collect extension B | 2,076,374 | 2,158,538 | 2,125,074 |
+| Collect extension A | 2,046,182 | 2,150,360 | 2,140,461 |
+
+The node estimate and pool cycle counts agreed. For operations with both
+signer groups, the direct, child and receipt transactions took 4,528,
+4,602 and 4,933 bytes respectively. The withdrawals use one signer group
+and took 4,459, 4,533 and 4,864 bytes. The receipt occupies an extra 239
+CKB. It used fewer cycles than the child for four adjustments and used
+1,675 more cycles for the rebated stock removal. The child carries its
+result within execution and avoids a persistent receipt Cell. Both
+routes add code dependencies for the independent swap and adjustment
+entries. The direct baseline took the fewest cycles and bytes throughout.
+
+All nine exported ELFs passed independent production artifact and source
+verification. The pinned-node report SHA-256 was
+`ff764952afa95024885dd6d1e66d1201142330b626219278cdb4c5900b959016`.
+[Pinned-node command](../../../examples/ckb-sdk-builder/README.md#alternate-curve-inventory-settlement)
+
+The three separate VM archives replayed 33 accepted and 18 rejected
+transactions in fresh contexts. The swap-only node lane also repeated all
+12 committed transactions and 20 signed rejections with the shared
+controller generator. Its report SHA-256 was
+`7ef8c1275b6f2e68f91953a90c35593eab9ebf291dcc370cbdfca084c4ffa7f5`.
+[Archive replay procedure](../../CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
 
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

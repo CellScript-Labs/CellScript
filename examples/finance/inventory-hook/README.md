@@ -32,6 +32,16 @@ extension vault settlement.
 [Alternate-curve settlement](../inventory-settlement/README.md)
 [Comparison fixture](../../../tests/support/finance_inventory_hooks.rs)
 
+The opt-in liquidity controller uses `adjustment_child` or
+`adjustment_receipt` for its liquidity and extension operations. Their
+separate 81-byte `InventoryAdjustment` result names new inventory and stock,
+stock credited and debited, gross B wallet debit and payout, B extension
+credit and debit, and A extension debit and wallet payout. The receipt
+operation hash binds the adjustment mode through the exact entry witness.
+The liquidity controller independently reconstructs the result from the
+enforcing asset groups and their observed balances.
+[Owner-funded liquidity contract](../inventory-settlement/README.md#owner-funded-liquidity-and-extension-collection)
+
 ```sh
 cargo test --locked -p cellscript --test finance_protocol child_and_receipt_admit_the_same_signed_inventory_quotes -- --nocapture
 ```
