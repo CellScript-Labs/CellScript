@@ -1,5 +1,9 @@
 //! A funded two-asset claim lifecycle on the disposable pinned node.
 
+#[path = "signed_claim.rs"]
+mod signed_claim;
+pub(super) use signed_claim::run as run_signed_intent;
+
 #[path = "native_claims.rs"]
 mod native_claims;
 

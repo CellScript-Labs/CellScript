@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
 
 const VERIFIER_HASH: &str = "988bab12eab02ebfccc2d2a84da46f4119c5343797ada24104683e61cd07d26e";
-const VERIFIER_NAME: &str = "pinned-bip340";
+pub(super) const VERIFIER_NAME: &str = "pinned-bip340";
 const VERIFIER_INDEX: usize = 8;
 const REGISTERED: u64 = 0;
 const DETACHED: u64 = 1;
@@ -191,7 +191,7 @@ fn authorize(tx: &TransactionView, intent: &Program, mode: u64, signature: [u8; 
     Ok(tx.as_advanced_builder().set_witnesses(witnesses).build())
 }
 
-fn checked_signature(node: &Backend, programs: &[&Program], tx: &TransactionView) -> Result<(TransactionView, Value)> {
+pub(super) fn checked_signature(node: &Backend, programs: &[&Program], tx: &TransactionView) -> Result<(TransactionView, Value)> {
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), programs, node, tx)?;
     let (signed, evidence) = prepared.sign(programs, node)?;
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
@@ -201,7 +201,7 @@ fn checked_signature(node: &Backend, programs: &[&Program], tx: &TransactionView
     Ok((signed, json!({"bundle":prepared.report,"signing":evidence,"estimate_cycles":estimate,"tx_pool":pool})))
 }
 
-fn bytes_record(tx: &TransactionView, acceptance: Value) -> Value {
+pub(super) fn bytes_record(tx: &TransactionView, acceptance: Value) -> Value {
     json!({
         "raw_transaction_hash":prefixed(tx.hash().as_slice()),
         "serialized_transaction_hash":prefixed(&ckb_hash::blake2b_256(tx.data().as_slice())),
@@ -211,6 +211,13 @@ fn bytes_record(tx: &TransactionView, acceptance: Value) -> Value {
     })
 }
 
+pub(super) fn pinned_verifier(path: &Path) -> Result<(Vec<u8>, [u8; 32])> {
+    let verifier = fs::read(path)?;
+    let verifier_hash = ckb_hash::blake2b_256(&verifier);
+    ensure!(hex::encode(verifier_hash) == VERIFIER_HASH, "BIP340 verifier differs from the pinned executable");
+    Ok((verifier, verifier_hash))
+}
+
 pub(super) fn run(
     node: &mut Backend,
     programs: &Programs,
@@ -218,9 +225,7 @@ pub(super) fn run(
     verifier_path: &Path,
     elf_hashes: &mut BTreeMap<String, String>,
 ) -> Result<()> {
-    let verifier = fs::read(verifier_path)?;
-    let verifier_hash = ckb_hash::blake2b_256(&verifier);
-    ensure!(hex::encode(verifier_hash) == VERIFIER_HASH, "BIP340 verifier differs from the pinned executable");
+    let (verifier, verifier_hash) = pinned_verifier(verifier_path)?;
     let package = node.run_dir.join("packages/finance/signed-intent");
     freeze_deployment(&package, node.network_domain, node.secp_code.unpack(), verifier_hash).map_err(anyhow::Error::msg)?;
     let intent =

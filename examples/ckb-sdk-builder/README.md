@@ -781,3 +781,26 @@ witness-inclusive transaction hashes, measured cycles and byte sizes,
 and the actual BIP340 CellDep. It also records the executing Lock and exit code
 when a transaction omits the genesis dependency or selects another canonical
 header from the same private chain.
+
+### Delegated typed-asset claim redemption
+
+The `signed-claim-intent` lane compares registered and detached authorization
+against the same live mandate, vault, reserve, Claim Cell and final SDK-signed
+transaction. It spends the original vault in a separate holder redemption,
+then rebuilds the delegated redemption with the same owner signature. The
+fixture also confirms nonce use, owner revocation, full claim redemption and
+owner recovery of the original Claim Cell capacity.
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /absolute/path/to/pinned-ckb-source \
+  --ckb-bin /absolute/path/to/pinned-ckb \
+  --cellc /absolute/path/to/cellc \
+  --bip340-elf /absolute/path/to/novaseal_btc_verifier_riscv \
+  --lane signed-claim-intent \
+  --run-dir target/finance-node/signed-claim-intent
+```
+
+Use the [delegated Claim package](../finance/signed-claim-intent/README.md)
+for the witness layout and verifier build. Inspect `finance-node-report.json`
+for the paired transaction hashes, exact cycle counts and final live reserve.

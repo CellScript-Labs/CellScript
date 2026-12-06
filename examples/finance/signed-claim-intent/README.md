@@ -75,3 +75,11 @@ the vault predecessor. It checks partial redemption, nonce reuse, revocation,
 full redemption and owner recovery of the exact claim Cell capacity.
 The archived cases are written to
 `target/finance-protocol-evidence/signed-claim`.
+
+The [pinned private-node fixture](../../ckb-sdk-builder/README.md#delegated-typed-asset-claim-redemption)
+uses the same BIP340 executable and runs both SDK-signed candidates through
+`dry_run_transaction` and `test_tx_pool_accept`. The matched candidates differ
+only at the mandate witness. Separate transactions commit each authorization
+mode, check stale vault inputs and revoke a live detached signature. After the
+final redemption, it confirms the owner's capacity refund and reconciles the
+live reserve with the independent holder's remaining Claim Cell.
