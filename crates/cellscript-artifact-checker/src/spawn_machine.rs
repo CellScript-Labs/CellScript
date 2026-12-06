@@ -6,6 +6,8 @@ use crate::checker::jump_targets_runtime_error;
 use crate::{CheckerError, CheckerRejectionCode, ParsedElf, VerifiedLoweringRecord};
 use std::collections::BTreeMap;
 
+pub(crate) const SPAWN_OWNER: &str = "runtime:__ckb_spawn_with_fd1";
+
 fn invalid(message: impl Into<String>) -> CheckerError {
     CheckerError::new(CheckerRejectionCode::V2420TypedMachineBindingInvalid, format!("SPAWN machine contract: {}", message.into()))
 }
@@ -27,7 +29,7 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, sink: O
                 .as_ref()
                 .is_some_and(|call| call.contract == "versioned-runtime-helper" && spawn_failure_code(&call.target).is_some())
         });
-    let helper = record.entries.iter().find(|entry| entry.id == "runtime:__ckb_spawn_with_fd1");
+    let helper = record.entries.iter().find(|entry| entry.id == SPAWN_OWNER);
     if helper.is_none() && !typed_spawn {
         return Ok(());
     }

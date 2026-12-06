@@ -17,7 +17,10 @@ they do not authenticate the archive publisher or a remote live Cell set.
 records, and `load_case(index)`. Every case restoration creates a new empty
 `ckb-testtool::Context` using only the report's dependency and input bytes. It
 does not reuse a producer Ledger, call `complete_tx`, insert a replacement
-verifier, rewrite witnesses or repair a transaction. The current profile admits
+verifier, rewrite witnesses or repair a transaction. The producer captures
+direct code dependencies referenced by recorded transactions, including
+one-off substitutions in rejected candidates. The original dependency order
+remains in each transaction's Molecule bytes. The current profile admits
 direct code dependencies and transactions without header dependencies.
 
 Accepted cases must execute nonzero cycles and match their archived ordinary

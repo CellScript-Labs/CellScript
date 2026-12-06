@@ -30,6 +30,8 @@ mod finance_protocol_bundle;
 mod finance_route;
 #[path = "support/finance_settlement.rs"]
 mod finance_settlement;
+#[path = "support/finance_signed_intent.rs"]
+mod finance_signed_intent;
 #[path = "support/finance_ledger.rs"]
 mod ledger;
 #[path = "../examples/finance_client/liquidity_migration.rs"]

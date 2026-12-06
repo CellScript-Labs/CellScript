@@ -1,0 +1,86 @@
+# Scoped signed swap intents
+
+A CKB Type ID identifies the mandate's live state. Its companion asset Cell
+has the same Lock, whose argument names that exact Type ID Script hash.
+The owner funds both Cells with a native CKB signature. The state fixes the
+owner's complete Lock and x-only BIP340 key, delegate, recipient, exact pool
+Type and controller Lock, both exact asset Types, maximum A debit, minimum B
+receipt, and fee and custody-capacity ceilings. The compiler's ordinary
+fixed Cell encoder produces the packed state.
+
+## Authorization and revocation
+
+The registered path consumes an owner-signed registration of the current
+scope and nonce. The detached path verifies a BIP340 signature over the same
+scope and nonce at execution. Both require the exact delegate's native
+signature over the final CKB transaction. The pool runs the ordinary
+composed A-for-B swap verifier. The mandate Lock independently checks the
+actual pool debits and credits and the final recipient. Successful
+execution advances the nonce and clears the registered commitment.
+
+An intervening swap may replace the pool predecessor while leaving the
+mandate live. The delegate can re-quote and sign the new CKB transaction
+within the same owner's limits. The owner can advance the nonce without
+trading. Revocation spends the same state Cell execution requires, so the
+two transitions compete for one predecessor. The owner can also close the
+mandate and recover its remaining A and capacity, less the actual bounded
+transaction fee.
+
+| Operation | Witness tag | State transition |
+| --- | ---: | --- |
+| Execute registered | 0 | Consume the registered commitment and advance the nonce |
+| Execute detached | 1 | Verify the owner signature and advance the nonce |
+| Register | 2 | Write the authorization hash at the current nonce |
+| Revoke | 3 | Advance the nonce and clear the registration |
+| Refund | 4 | Close the Type ID and return all assets and capacity to the native owner |
+
+Every entry has a `u64` operation tag and a 64-byte signature field.
+The fixture passes zeros to the generated witness encoder for operations
+that use native signing or a prior registration. Both execute modes use
+the same state and transaction layout.
+
+## Exact authorization bytes
+
+The mandate data consists of a 304-byte immutable scope, a little-endian
+`u64` nonce and a 32-byte registered commitment. An all-zero registration
+field signifies the absence of registration. The scope packs eight
+32-byte hashes in declaration order, two little-endian `u128` amounts
+and two little-endian `u64` capacity limits.
+
+The 152-byte authorization message concatenates the 16 ASCII bytes
+`CSFIN-A-TO-B-V1!`, the deployment's 32-byte network label, its 32-byte
+genesis binding, the 32-byte mandate Type ID Script hash, the 32-byte CKB
+BLAKE2b hash of the scope, and the little-endian nonce. BIP340 signs the
+CKB BLAKE2b-256 digest of that message. The network label also matches the
+authenticated pool data. The genesis binding is frozen in the deployment.
+A consensus-backed comparison with the actual genesis header requires an
+exact HeaderDep hash accessor or a separately admitted chain proof.
+The current profile uses nonce revocation and has no clock field.
+
+The detached verifier is the exact `cellscript-btc-bip340-ipc-v0` build
+from NovaSeal revision `611b104f3b9a5749e6247c6c6cd2f79ecb265a4c`.
+Its CKB data hash is
+`988bab12eab02ebfccc2d2a84da46f4119c5343797ada24104683e61cd07d26e`.
+The controller checks that hash on the same resolved CellDep it spawns.
+The Rust deployment helper materializes the genesis and code pins in a
+fresh package snapshot.
+[Signature verifier ABI](../../../docs/CELLSCRIPT_SIGNATURE_VERIFIER_ABI.md)
+[Deployment and message builder](../../finance_client/signed_intent.rs)
+
+## Executable evidence
+
+Build the verifier with the pinned Rust toolchain and the
+`build_reproducible_release.sh` in the NovaSeal verifier crate. Then run:
+
+```sh
+CELLSCRIPT_FINANCE_BIP340_ELF=/absolute/path/to/novaseal_btc_verifier_riscv \
+  cargo test --locked -p cellscript --test finance_protocol \
+  delegated_intent_nonce_requote_and_revocation_execute_with_real_signatures -- --ignored --nocapture
+```
+
+The VM fixture runs both authorizations against the same raw transaction,
+then signs a rebuilt transaction after an independent market swap. It
+consumes the nonce, exercises the revoked world state, and reconciles the
+owner refund. The test records the original transactions, resolved inputs,
+and verifier dependency in `target/finance-protocol-evidence/signed-intent`.
+[VM fixture](../../../tests/support/finance_signed_intent.rs)

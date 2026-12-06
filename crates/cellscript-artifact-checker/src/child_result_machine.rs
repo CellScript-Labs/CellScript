@@ -14,7 +14,8 @@ pub(crate) const BYTES_OWNER: &str = "runtime:__ckb_spawn_read_cell_dep_bytes";
 pub(crate) const BYTES_SYMBOL: &str = "__ckb_spawn_read_cell_dep_bytes";
 pub(crate) const WRITE_OWNER: &str = "runtime:__ckb_pipe_write_bytes";
 const WRITE_SYMBOL: &str = "__ckb_pipe_write_bytes";
-pub(crate) const CHILD_WORD_HELPERS: &[&str] = &["runtime:__ckb_inherited_fd", "runtime:__ckb_pipe_write", "runtime:__ckb_close"];
+pub(crate) const CHILD_WORD_HELPERS: &[&str] =
+    &["runtime:__ckb_inherited_fd", "runtime:__ckb_pipe_write", "runtime:__ckb_close", "runtime:__ckb_wait"];
 
 fn invalid(message: impl Into<String>) -> CheckerError {
     CheckerError::new(CheckerRejectionCode::V2420TypedMachineBindingInvalid, format!("child result transport: {}", message.into()))
@@ -92,6 +93,28 @@ pub(crate) fn validate_child_word_helper(
             c.branch(0, 10, 0, done)?;
             c.constant(10, 1)?;
             c.bind(done)?;
+        }
+        "runtime:__ckb_wait" => {
+            let failed = c.label();
+            let exit_ok = c.label();
+            c.stack_adjust(-16)?;
+            c.stack_store(1, 8)?;
+            c.stack_store(0, 0)?;
+            c.addi(11, 2, 0)?;
+            syscall(&mut c, 2602)?;
+            c.branch(1, 10, 0, failed)?;
+            c.load(5, 2, 0, true)?;
+            c.branch(0, 5, 0, exit_ok)?;
+            c.addi(10, 5, 0)?;
+            c.jump(done)?;
+            c.bind(failed)?;
+            c.constant(10, 1)?;
+            c.jump(done)?;
+            c.bind(exit_ok)?;
+            c.constant(10, 0)?;
+            c.bind(done)?;
+            c.stack_load(1, 8)?;
+            c.stack_adjust(16)?;
         }
         _ => return Err(invalid("unknown child IPC helper")),
     }

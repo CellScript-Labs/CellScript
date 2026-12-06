@@ -11,7 +11,10 @@ use ckb_testtool::{
     context::Context,
 };
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 #[path = "finance_archive_format.rs"]
 mod archive_format;
@@ -355,8 +358,16 @@ impl Ledger {
                 "module_projection_id":program.module.projection().identity(),"source_content_hash":program.metadata.source_content_hash,
                 "elf_hash":archive_format::hash(program.code()),"files":files}));
         }
-        let dependencies = self
-            .deps
+        let mut archived_deps = self.deps.clone();
+        let mut seen_deps: HashSet<_> = archived_deps.iter().cloned().collect();
+        // A candidate can substitute a deployed dependency without changing
+        // the defaults used to build subsequent transactions.
+        for record in &self.records {
+            let raw = hex::decode(record["transaction"].as_str().unwrap()).unwrap();
+            let transaction = packed::Transaction::from_slice(&raw).unwrap();
+            archived_deps.extend(transaction.raw().cell_deps().into_iter().filter(|dep| seen_deps.insert(dep.clone())));
+        }
+        let dependencies = archived_deps
             .iter()
             .map(|dep| {
                 let (output, data) = self.context.get_cell(&dep.out_point()).unwrap();

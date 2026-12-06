@@ -46,7 +46,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. On-chain notifications, delegation and independent integration remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
-| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | Signed intents, bounded authority, nonce consumption and revocation with replay and scope-mutation coverage. |
+| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [scoped A-for-B mandate](#scoped-signed-swap-intents) runs owner-registered and detached authorization through the same settlement rules. The VM fixture exercises stale-quote rebuilding, replay, owner revocation and refund. Consensus-backed genesis verification, private-node acceptance, delegated position operations and batch authorization remain open. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
 ### Concentrated tick proofs and route inputs
@@ -2245,6 +2245,61 @@ transactions in fresh contexts. The swap-only node lane also repeated all
 controller generator. Its report SHA-256 was
 `7ef8c1275b6f2e68f91953a90c35593eab9ebf291dcc370cbdfca084c4ffa7f5`.
 [Archive replay procedure](../../CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
+
+### Scoped signed swap intents
+
+The mandate's CKB Type ID binds one live nonce to the exact pool, owner,
+delegate, recipient, assets, debit and credit limits, fee limit and
+custody-capacity limit. Both authorization paths enforce those terms in the
+same Lock. The pool performs the existing composed A-for-B reserve checks.
+The registered path refers to a commitment written by an owner-signed
+transaction. The detached path carries an owner BIP340 signature over the
+same message. The delegate signs the final transaction with the native
+CKB Lock in both paths. A new pool predecessor can change the quote and
+raw transaction while preserving the owner's nonce and message. The old
+delegate signature rejects on the rebuilt transaction. Execution and
+revocation spend the same mandate predecessor. The owner can close the
+mandate with the remaining A and capacity less the fee.
+[Package and signed byte layout](../../../examples/finance/signed-intent/README.md)
+
+| Authorization path | Swap cycles | Swap bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Registered | 4,111,036 | 3,331 | 413 |
+| Detached | 7,753,168 | 3,331 | 413 |
+
+The comparison uses the same raw transaction, pool predecessor, custody
+Cells and recipient. Both witnesses use the fixed 64-byte signature field.
+The registered path used a separate 1,349-byte registration transaction at
+2,722,147 cycles. The detached path also executed in VM preflight with an
+empty registration field. It shifts owner authorization off chain and pays
+the signature verification cost when the delegate executes the swap. The
+fixture also checks that an authentic second pool with identical assets
+cannot satisfy the signed pool scope.
+
+The independent archive replay reproduced 19 accepted and 20 rejected
+cases from archive `80d9f849c47acc358fba2917eb8be7418a246d1971296ee7fb2e75baffef7ede`.
+The archive producer now captures direct code Cells referenced by individual
+candidates, including the substituted verifier in the negative case. Replay
+uses each transaction's original serialized dependency order.
+[Archive replay procedure](../../CELLSCRIPT_FINANCE_ARCHIVE_REPLAY.md)
+
+The signing path exposed a general checker limitation when a typed Cell
+read and a pinned BIP340 witness share a caller. PIPE and SPAWN already had
+exact machine checks for private buffers and status guards. The lifetime
+checker now uses those validated contracts. The WAIT summary validates
+its entire private frame, exit-byte read and status forwarding. The
+mutation test rejects changes that move the exit-byte pointer to the
+saved-return slot or the caller frame.
+[BIP340 verifier ABI](../../CELLSCRIPT_SIGNATURE_VERIFIER_ABI.md)
+
+The signed genesis field currently comes from the frozen deployment
+configuration. CKB-VM tests reject signatures for a different domain and
+a different mandate instance. Checking the actual genesis against a
+consensus-resolved HeaderDep still needs an accessor for the CKB hash of
+the exact 208-byte packed header and an independent check of that machine
+path. The pinned CKB node already limits HeaderDeps to headers on the
+current main chain.
+[Pinned CKB HeaderDep validation](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/verification/contextual/src/contextual_block_verifier.rs#L74-L84)
 
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

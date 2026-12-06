@@ -102,6 +102,47 @@ fn every_spawn_call_requires_its_own_guard() {
 }
 
 #[test]
+fn detached_signature_and_typed_cell_reads_keep_wait_storage_private() {
+    let source = r#"
+module ipc_with_cell_values;
+resource SigningState has store { key: Hash, marker: u64 }
+
+public action verify(witness verifier_hash: Hash, witness message: Hash, witness signature: [u8; 64]) -> bool {
+    let state = ckb::input::<SigningState>(0).data;
+    ckb::require_cell_data_hash(source::cell_dep(3), verifier_hash);
+    verifier::btc::bip340::require_signature_from_cell_dep(3, message, state.key.0, signature);
+    return state.marker == 9;
+}
+"#;
+    let valid =
+        Fixture::from_result(compile(source, CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() }).unwrap());
+    let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+    let wait = "runtime:__ckb_wait";
+    let pointer = elf
+        .instructions
+        .iter()
+        .find(|instruction| {
+            instruction.word == (2 << 15) | (11 << 7) | 0x13
+                && valid.record.blocks.iter().any(|block| block.owner_entry == wait && block.range.contains(instruction.address))
+        })
+        .expect("wait supplies its private stack pointer as the exit-code buffer");
+    for offset in [8, 16] {
+        let mut changed = valid.clone();
+        changed.replace_machine_word(pointer.address, pointer.word | (offset << 20));
+        let error = check_bundle_values(
+            &changed.artifact,
+            &changed.metadata,
+            &changed.record,
+            &changed.source_map,
+            &CheckerBudgets::default(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid, "{error:?}");
+        assert!(error.message.contains("runtime:__ckb_wait private IPC frame"), "{error:?}");
+    }
+}
+
+#[test]
 fn exact_zk_spawn_calls_bind_each_profile_and_reject_guard_bypasses() {
     let hash = |byte: u8| format!("Hash::from_bytes(b\"{}\")", format!("\\x{byte:02x}").repeat(32));
     let source = format!(

@@ -6,6 +6,8 @@ use crate::checker::{canonical_abi_type, committed_state_type_width, jump_target
 use crate::{CheckerError, CheckerRejectionCode, ParsedElf, TypedSemanticEntry, VerifiedLoweringRecord};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) const PIPE_OWNER: &str = "runtime:__ckb_pipe";
+
 fn invalid(message: impl Into<String>) -> CheckerError {
     CheckerError::new(CheckerRejectionCode::V2420TypedMachineBindingInvalid, format!("PIPE machine contract: {}", message.into()))
 }
@@ -103,7 +105,7 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, sink: O
                     )
             })
         });
-    let helper = record.entries.iter().find(|entry| entry.id == "runtime:__ckb_pipe");
+    let helper = record.entries.iter().find(|entry| entry.id == PIPE_OWNER);
     if helper.is_none() && !typed_pipe {
         return Ok(());
     }

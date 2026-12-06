@@ -1249,6 +1249,10 @@ impl Proof<'_> {
                             }
                             let buffer = write(state.registers[13], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
+                        } else if matches!(callee.as_str(), crate::pipe_machine::PIPE_OWNER | crate::spawn_machine::SPAWN_OWNER) {
+                            // Both complete bodies and their incoming status guards
+                            // passed independent validation before lifetime analysis.
+                            // No syscall buffer points into caller storage.
                         } else if crate::child_result_machine::CHILD_WORD_HELPERS.contains(&callee.as_str()) {
                             if !self.done.contains(&callee) {
                                 crate::child_result_machine::validate_child_word_helper(
@@ -1257,7 +1261,8 @@ impl Proof<'_> {
                                     &self.words,
                                     &self.targets,
                                     self.terminal_sink,
-                                )?;
+                                )
+                                .map_err(|error| invalid(format!("{callee} private IPC frame: {}", error.message)))?;
                                 self.done.insert(callee.clone());
                             }
                         } else if callee == crate::child_result_machine::OWNER {

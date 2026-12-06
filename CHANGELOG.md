@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Typed CKB Cell reads compose with the pinned BIP340 IPC path. The independent
+lifetime checker uses the verified private PIPE and SPAWN buffers and checks
+the WAIT helper's exact exit-byte storage and status forwarding.
+
 Package manifest writers emit dependency and metadata keys in stable order.
 Repeated writes of the same package configuration preserve the manifest
 bytes used by the dependency lock and frozen source context.
