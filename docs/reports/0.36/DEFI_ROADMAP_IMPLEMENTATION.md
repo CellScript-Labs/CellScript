@@ -637,6 +637,44 @@ The standalone pair probe's ELF grows from 9,416 to 10,056 bytes. The
 linked Position alternative emits 107,232 bytes, so the deployed Position
 keeps the span-based check within its existing 106,496-byte budget.
 
+#### Matched Position hash implementations
+
+The comparison changes only the deployment digest expression within the
+Position package. Both expressions hash the same 64 receipt bytes in the
+same order. The pair version reads each 32-byte field and uses the
+compiler's checked fixed-preimage path. The span version reads the
+contiguous field range. Each deployment pins its actual code hashes and
+compiles every package with the same Rust and CellScript build settings,
+frozen dependencies and independent artifact checker. The signed CKB-VM
+fixtures share transaction roles, admission predicates, position accounting,
+and resource limits. Rebinding the pool identity changes its committed root.
+The replay checks each actual root and the comparison checks the same
+initialized leaves and settlement amounts. Both deployments pass the two
+signed mixed operations and return the expected rejection outcomes on
+seven existing invalid variants per operation.
+
+| Measurement | CellData span | Ordered Hash pair |
+| --- | ---: | ---: |
+| Position ELF bytes | 106,296 | 106,704 |
+| Position lowering record bytes | 2,451,834 | 2,456,258 |
+| Swap and deposit cycles | 3,373,982 | 3,403,267 |
+| Withdraw, swap and reopen cycles | 3,934,895 | 3,907,378 |
+
+The two operations use 6,621 and 7,985 transaction bytes and 2,959 and
+4,323 witness bytes in either deployment. Both meet the fixture's
+10,000,000 cycle, 12,288 transaction-byte and 8,192 witness-byte limits.
+The span fits the 106,496-byte Position limit. The pair is 208 bytes over
+that limit and saves cycles in the withdrawal sequence. The deployment
+retains the span. The old `V2420` failure was a compiler and verifier
+integration defect. After that repair the difference is in the cost of
+reading and materializing the same data. Both versions use the same
+receipt and authorization design.
+
+```bash
+cargo test --locked -p cellscript --test finance_concentrated_pool \
+  compare_position_deployment_hash_implementations -- --ignored --nocapture
+```
+
 ### Independently funded orders against one pool
 
 The [paired receipt profile](../../../examples/finance/concentrated-swap/README.md#two-independent-owners-against-one-pool)

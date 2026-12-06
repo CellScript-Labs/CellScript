@@ -9,11 +9,50 @@ use concentrated_swaps::{quote_swap, Amount, Direction, Request, Snapshot};
 fn one_position_reinvests_swap_outputs_and_reuses_withdrawn_principal_in_order() {
     let programs = Programs::compile();
     for withdraw in [false, true] {
-        execute(&programs, withdraw);
+        execute(&programs, withdraw, true);
     }
 }
 
-fn execute(programs: &Programs, withdraw: bool) {
+#[test]
+#[ignore = "builds two complete otherwise identical deployments for matched measurements"]
+fn compare_position_deployment_hash_implementations() {
+    let span = Programs::compile();
+    let pair = Programs::compile_with_position_source(|path| {
+        let source = fs::read_to_string(path).unwrap();
+        let span = "return ckb::cell_data_blake2b_span(receipt, 72, 64) == deployment;";
+        assert_eq!(source.matches(span).count(), 1, "the comparison must replace precisely the receipt digest");
+        let pair = "let funding_code = Hash::from_bytes(ckb::cell_data_bytes32(receipt, 72));\n    \
+                    return hash_pair(funding_code, expected_code) == deployment;";
+        fs::write(path, source.replacen(span, pair, 1)).unwrap();
+    });
+    for (name, programs) in [("cell-data span", &span), ("ordered Hash pair", &pair)] {
+        let elf = programs.position.code().len();
+        println!(
+            "{name}: Position ELF {elf} bytes, lowering {} bytes, size limit {MAX_POSITION_ELF} bytes, fits: {}",
+            programs.position.module.bundle()[2].len(),
+            elf <= MAX_POSITION_ELF
+        );
+    }
+    for withdraw in [false, true] {
+        println!("cell-data span");
+        let span = execute(&span, withdraw, false);
+        println!("ordered Hash pair");
+        let pair = execute(&pair, withdraw, false);
+        assert_eq!(span, pair, "same balances, payout and position after rebinding deployment identities");
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct SettlementEffects {
+    swap_amounts: [u64; 2],
+    wallet: [u128; 2],
+    pool: PoolBalances,
+    ticks: Vec<(u64, concentrated_tick_index::Tick)>,
+    position_liquidity: u64,
+    accrued_fees: FeeAccount,
+}
+
+fn execute(programs: &Programs, withdraw: bool, archive: bool) -> SettlementEffects {
     let mut fixture = PoolFixture::create(programs);
     let owned = fixture.mint(0, [4036, 4156], 4096, "range-swap-owned-position");
     fixture.mint(1, [4036, 4216], 8192, "range-swap-supporting-liquidity");
@@ -117,7 +156,17 @@ fn execute(programs: &Programs, withdraw: bool) {
     };
     assert!(prepare(foreign_pool).is_none());
 
-    verify_transaction(&mut fixture, &owned, [a, b], selected, &execution);
+    verify_transaction(&mut fixture, &owned, [a, b], selected, &execution, archive);
+    SettlementEffects {
+        swap_amounts: execution.swap_amounts,
+        wallet: execution.closing_wallet,
+        // The tree binds each deployment's pool identity. The replay checks
+        // that root, and the comparison uses the identical initialized leaves.
+        pool: PoolBalances { root: [0; 32], ..execution.deposit.balances },
+        ticks: execution.index.initialized().collect(),
+        position_liquidity: execution.deposit.position.opening.liquidity,
+        accrued_fees: execution.deposit.position.account,
+    }
 }
 
 fn verify_transaction(
@@ -126,6 +175,7 @@ fn verify_transaction(
     funding: [packed::OutPoint; 2],
     plan: RangeSwapPlan,
     execution: &RangeSwapExecution,
+    archive: bool,
 ) {
     let programs = fixture.programs;
     let owner = owner_lock(ALICE);
@@ -233,8 +283,10 @@ fn verify_transaction(
         }
     }
     verify_replay(fixture, &points[0], execution);
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence").join(label);
-    fixture.ledger.archive(&directory, &programs.all());
+    if archive {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence").join(label);
+        fixture.ledger.archive(&directory, &programs.all());
+    }
 }
 
 fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, execution: &RangeSwapExecution) {

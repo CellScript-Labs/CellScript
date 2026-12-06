@@ -77,16 +77,26 @@ struct Programs {
 
 impl Programs {
     fn compile() -> Self {
+        let programs = Self::compile_with_position_source(|_| {});
+        assert!(
+            programs.position.code().len() <= MAX_POSITION_ELF,
+            "range position artifact grew to {}",
+            programs.position.code().len()
+        );
+        programs
+    }
+
+    fn compile_with_position_source(edit_position: impl FnOnce(&Path)) -> Self {
         let snapshot = tempfile::tempdir().unwrap();
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
         let finance = snapshot.path().join("finance");
         copy_package(&examples.join("finance"), &finance);
         copy_package(&examples.join("finance_math"), &snapshot.path().join("finance_math"));
+        edit_position(&finance.join("concentrated-position/src/main.cell"));
         let asset = Program::compile(&finance.join("asset"), "asset", true);
         let reserve = Program::compile(&finance.join("reserve"), "reserve", false);
         let lock = Program::compile(&finance.join("concentrated-state-lock"), "range-state-lock", false);
         let position = Program::compile(&finance.join("concentrated-position"), "range-position", true);
-        assert!(position.code().len() <= MAX_POSITION_ELF, "range position artifact grew to {}", position.code().len());
         let swap = Program::compile(&finance.join("concentrated-swap"), "range-swap", true);
         let funding = Program::compile_entry(&finance.join("concentrated-swap"), "range-funding", true, "verify_funding");
         let hashes = [asset.code(), reserve.code(), lock.code(), position.code(), funding.code(), swap.code()].map(ckb_blake2b256);
