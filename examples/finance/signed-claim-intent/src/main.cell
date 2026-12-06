@@ -62,9 +62,9 @@ private struct ClaimAuthorization has fixed, serializable {
     nonce: u64,
 }
 
-private fn authorization(instance: Hash, scope: Hash, nonce: u64) -> Hash {
+private fn authorization(instance: Hash, scope: Hash, nonce: u64, domain: [u8; 16]) -> Hash {
     return ckb::hash_data_packed(new ClaimAuthorization {
-        domain: b"CSFIN-CLAIM-V1!!",
+        domain,
         network: network_domain(),
         genesis: genesis_hash(),
         instance,
@@ -162,6 +162,49 @@ private fn valid_redemption(lock: Hash) -> bool {
         && (ckb::output::<AssetData>(2).data.amount == burned);
 }
 
+private fn valid_native_redemption(lock: Hash) -> bool {
+    let state = ckb::input::<ClaimIntentState>(0).data;
+    if (state.owner == state.delegate) || (state.recipient == lock) || (state.asset != Hash::zero()) ||
+        (state.maximum_burn == 0) || (state.maximum_burn > MAX_AMOUNT) ||
+        (state.minimum_payment == 0) || (state.minimum_payment > state.maximum_burn) {
+        return false;
+    }
+    if !native_signer(3, state.delegate) || !native_signer(4, state.delegate) ||
+        !plain_output(4, state.delegate) || !fee_within(5, 5, state.maximum_fee) {
+        return false;
+    }
+    let before = source::input(1);
+    let after = source::output(0);
+    ckb::require_cell_type_hash(before, state.vault);
+    ckb::require_cell_type_hash(after, state.vault);
+    ckb::require_cell_type_script_hash_type(before, claim_code(), 4);
+    ckb::require_cell_lock_hash(before, state.controller);
+    ckb::require_cell_lock_hash(after, state.controller);
+    if (ckb::cell_data_size(before) != VAULT_BYTES) || (ckb::cell_data_size(after) != VAULT_BYTES) {
+        return false;
+    }
+    let old = ckb::input::<ClaimVault>(1).data;
+    let next = ckb::output::<ClaimVault>(0).data;
+    if (old.network != network_domain()) || (old.asset != state.asset) || (old.supply <= next.supply) {
+        return false;
+    }
+    let burned = old.supply - next.supply;
+    let ticket = source::input(2);
+    ckb::require_cell_type_hash(ticket, state.claim);
+    ckb::require_cell_type_script_hash_type(ticket, claim_code(), 4);
+    ckb::require_cell_type_args32(ticket, state.vault.0);
+    ckb::require_cell_lock_hash(ticket, lock);
+    if (ckb::cell_data_size(ticket) != CLAIM_BYTES) || (burned > state.maximum_burn) ||
+        (burned < state.minimum_payment) || (burned > ckb::input::<ClaimData>(2).data.amount) {
+        return false;
+    }
+    let payout = source::output(1);
+    let occupied = ckb::cell_occupied_capacity(payout);
+    let capacity = ckb::cell_capacity(payout);
+    return plain_output(1, state.recipient) && (capacity <= state.maximum_payment_capacity)
+        && (ckb::cell_capacity(source::input(3)) == occupied) && (capacity as u128 == occupied as u128 + burned);
+}
+
 private fn owner_refund(lock: Hash, owner: Hash, claim: Hash, maximum_fee: u64) -> bool {
     if !native_signer(2, owner) || !plain_output(1, owner) || !fee_within(3, 2, maximum_fee) {
         return false;
@@ -201,7 +244,7 @@ public lock verify(witness operation: u64, witness signature: [u8; 64]) {
         let next = ckb::output::<ClaimIntentState>(4).data;
         require (state.nonce < MAX_NONCE) && (next.nonce == state.nonce + 1) && (next.registered == Hash::zero());
         require valid_redemption(lock);
-        let message = authorization(instance, scope, state.nonce);
+        let message = authorization(instance, scope, state.nonce, b"CSFIN-CLAIM-V1!!");
         if operation == EXECUTE_REGISTERED {
             require state.registered == message;
         } else {
@@ -225,7 +268,56 @@ public lock verify(witness operation: u64, witness signature: [u8; 64]) {
     if operation == REGISTER {
         require ckb::header_dep(0).hash == genesis_hash();
         require (state.registered == Hash::zero()) && (next.nonce == state.nonce);
-        require next.registered == authorization(instance, scope, state.nonce);
+        require next.registered == authorization(instance, scope, state.nonce, b"CSFIN-CLAIM-V1!!");
+    } else {
+        require (state.nonce < MAX_NONCE) && (next.nonce == state.nonce + 1);
+        require next.registered == Hash::zero();
+    }
+    return true;
+}
+
+public lock verify_native(witness operation: u64, witness signature: [u8; 64]) {
+    let lock_view = source::group_input(0);
+    let lock = ckb::cell_lock_hash(lock_view);
+    let instance_args = ckb::cell_lock_args32(lock_view);
+    ckb::require_cell_lock_args32(lock_view, instance_args);
+    let instance = Hash::from_bytes(instance_args);
+    let inputs = ckb::cell_count(source::input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    let group = ckb::cell_count(source::group_input(0));
+    require valid_state_input(0, lock, instance);
+    let state = ckb::input::<ClaimIntentState>(0).data;
+    if operation == REFUND {
+        require (inputs == 3) && (outputs == 2) && (group == 2);
+        return owner_refund(lock, state.owner, state.claim, state.maximum_fee);
+    }
+    require state.asset == Hash::zero();
+    let scope = ckb::cell_data_blake2b_span(source::input(0), 0, SCOPE_BYTES);
+    if operation <= EXECUTE_DETACHED {
+        require ckb::header_dep(0).hash == genesis_hash();
+        require (inputs == 5) && (outputs == 5) && (group == 2);
+        require valid_state_output(3, lock, instance, scope, ckb::cell_capacity(source::input(0)));
+        let next = ckb::output::<ClaimIntentState>(3).data;
+        require (state.nonce < MAX_NONCE) && (next.nonce == state.nonce + 1) && (next.registered == Hash::zero());
+        require valid_native_redemption(lock);
+        let message = authorization(instance, scope, state.nonce, b"CSFIN-CKBCLM-V1!");
+        if operation == EXECUTE_REGISTERED {
+            require state.registered == message;
+        } else {
+            ckb::require_cell_data_hash(source::cell_dep(7), bip340_code());
+            verifier::btc::bip340::require_signature_from_cell_dep(7, message, state.owner_key.0, signature);
+        }
+        return true;
+    }
+    require (operation == REGISTER) || (operation == REVOKE);
+    require (inputs == 2) && (outputs == 2) && (group == 1);
+    require native_signer(1, state.owner) && plain_output(1, state.owner) && fee_within(2, 2, state.maximum_fee);
+    require valid_state_output(0, lock, instance, scope, ckb::cell_capacity(source::input(0)));
+    let next = ckb::output::<ClaimIntentState>(0).data;
+    if operation == REGISTER {
+        require ckb::header_dep(0).hash == genesis_hash();
+        require (state.registered == Hash::zero()) && (next.nonce == state.nonce);
+        require next.registered == authorization(instance, scope, state.nonce, b"CSFIN-CKBCLM-V1!");
     } else {
         require (state.nonce < MAX_NONCE) && (next.nonce == state.nonce + 1);
         require next.registered == Hash::zero();

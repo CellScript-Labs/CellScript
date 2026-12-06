@@ -828,3 +828,13 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
 Use the [delegated Claim package](../finance/signed-claim-intent/README.md)
 for the witness layout and verifier build. Inspect `finance-node-report.json`
 for the paired transaction hashes, exact cycle counts and final live reserve.
+
+### Delegated native CKB claim redemption
+
+Run the same command with `--lane signed-native-claim-intent` and a fresh
+`--run-dir`. This selects `verify_native` and the native digest domain.
+The fixture signs identical raw transactions with the two mandate witnesses.
+It confirms that the native payment deducts exactly the approved amount from
+the vault, the delegate covers the recipient Cell's occupied capacity, and
+the owner recovers the original custody Cell capacity after the full burn.
+The report records both admission results and the final zero-backed vault.

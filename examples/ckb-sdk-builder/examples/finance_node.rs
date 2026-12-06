@@ -167,6 +167,7 @@ struct Options {
     temporal: bool,
     signed_intent: bool,
     signed_claim_intent: bool,
+    native_claim_intent: bool,
     bip340_elf: Option<PathBuf>,
     lp_portfolio: bool,
     c4: bool,
@@ -211,6 +212,7 @@ impl Options {
             temporal: false,
             signed_intent: false,
             signed_claim_intent: false,
+            native_claim_intent: false,
             bip340_elf: None,
             lp_portfolio: false,
             c4: false,
@@ -253,13 +255,14 @@ impl Options {
                     value.migration = next == "liquidity-migration";
                     value.temporal = next == "temporal";
                     value.signed_intent = next == "signed-intent";
-                    value.signed_claim_intent = next == "signed-claim-intent";
+                    value.native_claim_intent = next == "signed-native-claim-intent";
+                    value.signed_claim_intent = next == "signed-claim-intent" || value.native_claim_intent;
                     value.lp_portfolio = next == "lp-portfolio";
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-claim-intent" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, temporal, lp-portfolio, signed-intent or signed-claim-intent"),
+                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-claim-intent" | "signed-native-claim-intent" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, temporal, lp-portfolio, signed-intent, signed-claim-intent or signed-native-claim-intent"),
                     }
                 }
                 "--profile" => {
@@ -297,7 +300,7 @@ impl Options {
             bail!("{} uses fixed fixture profiles", value.lane());
         }
         if (value.signed_intent || value.signed_claim_intent) != value.bip340_elf.is_some() {
-            bail!("Use --bip340-elf with the signed-intent or signed-claim-intent lane");
+            bail!("Use --bip340-elf with a signed-intent, signed-claim-intent or signed-native-claim-intent lane");
         }
         value.bip340_elf = value.bip340_elf.map(fs::canonicalize).transpose()?;
         value.ckb_repo = fs::canonicalize(value.ckb_repo)?;
@@ -355,6 +358,8 @@ impl Options {
             "backed-claims"
         } else if self.migration {
             "liquidity-migration"
+        } else if self.native_claim_intent {
+            "signed-native-claim-intent"
         } else if self.signed_claim_intent {
             "signed-claim-intent"
         } else if self.signed_intent {
@@ -454,6 +459,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/split_route.rs", include_str!("finance_node/split_route.rs")),
         ("finance_node/signed_intent.rs", include_str!("finance_node/signed_intent.rs")),
         ("finance_node/signed_claim.rs", include_str!("finance_node/signed_claim.rs")),
+        ("finance_node/signed_native_claim.rs", include_str!("finance_node/signed_native_claim.rs")),
         ("finance_client/signed_claim_intent.rs", include_str!("../../finance_client/signed_claim_intent.rs")),
         ("finance_client/signed_intent.rs", include_str!("../../finance_client/signed_intent.rs")),
         ("finance_node/temporal.rs", include_str!("finance_node/temporal.rs")),
@@ -828,7 +834,14 @@ fn execute(options: &Options) -> Result<()> {
             let verifier = options.bip340_elf.as_deref().context("missing pinned BIP340 ELF")?;
             let programs = backed_claims::Programs::compile(&node, &options.root, &options.cellc)?;
             eprintln!("[finance-node] comparing the two delegated claim authorizations");
-            return backed_claims::run_signed_intent(&mut node, &programs, &options.cellc, verifier, &mut protocol_elf_hashes);
+            return backed_claims::run_signed_intent(
+                &mut node,
+                &programs,
+                &options.cellc,
+                verifier,
+                &mut protocol_elf_hashes,
+                options.native_claim_intent,
+            );
         }
         if options.backed_claims {
             let programs = backed_claims::Programs::compile(&node, &options.root, &options.cellc)?;

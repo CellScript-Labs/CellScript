@@ -1,8 +1,9 @@
 # Scoped signed claim redemption
 
-A holder can move a backed typed-asset claim into custody under this Lock.
+A holder can move a backed typed-asset or native CKB claim into custody
+under the corresponding Lock entry.
 The holder creates a Type ID Cell that stores the immutable authorization
-scope and the current nonce. The vault, reserve and claim continue to use
+scope and the current nonce. The vault, any separate reserve and the claim continue to use
 their deployed Types and Locks. During redemption the claim Type still
 verifies one-to-one backing and the exact reduction of claim supply.
 
@@ -13,14 +14,18 @@ in that order. It then encodes maximum burn and minimum payment as little-endian
 little-endian `u64` values. The immutable scope is 304 bytes. A nonce and a
 32-byte registration commitment follow it.
 
-The 152-byte signing preimage concatenates `CSFIN-CLAIM-V1!!`, the network
+The 152-byte signing preimage concatenates the authorization tag, the network
 domain, genesis hash, full mandate Type ID Script hash, CKB BLAKE2b-256 of
 the scope, and little-endian nonce. The owner signs the CKB BLAKE2b-256
 digest of those bytes. This domain separates a claim redemption from a
 swap intent. Both routes use the same scope. Registration and execution
 compare the first HeaderDep's packed-header hash with the pinned genesis.
+The typed entry uses `CSFIN-CLAIM-V1!!`. The native entry uses
+`CSFIN-CKBCLM-V1!` with an all-zero asset field in the scope.
 
-## Transaction layout
+## Typed-asset transaction layout
+
+Select the `verify` Lock entry.
 
 | Absolute index | Input | Output |
 | --- | --- | --- |
@@ -38,6 +43,29 @@ group. Its Lock witness and the claim Type's witness then occupy distinct
 vault, reserve and claim storage capacities. The mandate preserves its
 own state capacity and binds the exact payment, recipient, delegate and
 fee. The delegate's native signature authorizes the final transaction.
+
+## Native CKB transaction layout
+
+Select the `verify_native` Lock entry. Native backing is the vault Cell's
+capacity above occupied capacity.
+
+| Absolute index | Input | Output |
+| --- | --- | --- |
+| 0 | Mandate state | Continuing native vault |
+| 1 | Native vault | Untyped CKB payment under the recipient Lock |
+| 2 | Claim in custody | Residual claim or untyped capacity rebate under the mandate Lock |
+| 3 | Delegate payment storage input | Continuing mandate state |
+| 4 | Delegate fee input | Delegate change |
+
+Use the same vault coordinates `(1, 0)` in the Claim Type witnesses at
+inputs 1 and 2. The payment and payment storage Cells have empty data.
+The delegate's native Lock signs both funding inputs. The payment storage
+input covers exactly the occupied capacity of the recipient Cell, whose
+remaining capacity equals the burned Claim amount in shannons. The
+mandate caps the total payment Cell capacity and the transaction fee.
+The same Claim Type preserves backing and the exact custody capacity.
+
+## Mandate operations
 
 | Operation | Witness tag | Effect |
 | --- | ---: | --- |
@@ -76,10 +104,11 @@ full redemption and owner recovery of the exact claim Cell capacity.
 The archived cases are written to
 `target/finance-protocol-evidence/signed-claim`.
 
-The [pinned private-node fixture](../../ckb-sdk-builder/README.md#delegated-typed-asset-claim-redemption)
+The [pinned private-node fixtures](../../ckb-sdk-builder/README.md#delegated-typed-asset-claim-redemption)
 uses the same BIP340 executable and runs both SDK-signed candidates through
 `dry_run_transaction` and `test_tx_pool_accept`. The matched candidates differ
 only at the mandate witness. Separate transactions commit each authorization
 mode, check stale vault inputs and revoke a live detached signature. After the
 final redemption, it confirms the owner's capacity refund and reconciles the
-live reserve with the independent holder's remaining Claim Cell.
+live backing with the independent holder's Claim balance. The native
+fixture also redeems that balance and confirms empty live backing.

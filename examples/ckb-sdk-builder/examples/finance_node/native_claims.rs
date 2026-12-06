@@ -54,7 +54,7 @@ pub(super) fn fund_payment_storage(node: &mut Backend, holder: &mut Wallet, stor
     Ok(node.commit(&node.sign(&funding_tx)?, "prepare-native-claim-payment-storage")?[0].clone())
 }
 
-fn redeem(
+pub(super) fn redeem(
     node: &mut Backend,
     programs: &Programs,
     vault: &mut NativeVault,

@@ -46,7 +46,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. On-chain notifications, delegation and independent integration remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes a prefunded two-pool migration and a prefunded three-pool migration with a distinct rebalance venue, each in one transaction. The existing CKB-VM fixture executes the separate-transaction shape with a rebalance on the destination. Repeated-pool atomic execution, authenticated optional branches and migration authority across different deployments remain open. |
-| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node) and [typed-asset Claim mandate](#scoped-signed-claim-redemption) run matched owner-registered and detached authorization on the pinned private node with the actual genesis HeaderDep. Both commit rebuilt transactions and exercise nonce use, revocation and owner recovery. Delegated native Claim and Position operations, and batch authorization remain open. |
+| [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption) and [native CKB Claim mandate](#native-ckb-claim-authorization) compare owner-registered and detached authorization on the pinned private node with the actual genesis HeaderDep. The claim fixtures exercise stale vault inputs, nonce use, revocation and owner recovery. Delegated Position operations and batch authorization remain open. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
 ### Concentrated tick proofs and route inputs
@@ -2560,8 +2560,41 @@ standalone production-mode verification with exact source files. The node
 report SHA-256 is
 `bebcc643eae41372125cee2d288dbab4ffafcc444c9aa16c66a959a6bfe3a463`.
 The SDK fixture uses the existing compiler, grammar and frozen package
-resolution. Native Claim and LP Position delegation and batch authorization
-remain open.
+resolution.
+
+### Native CKB Claim authorization
+
+The native entry binds the same immutable scope and nonce to a separate
+signing domain under the zero-asset vault. The vault's available capacity
+supplies the principal. The delegate signs a separate payment storage input
+whose capacity exactly covers the occupied capacity of the recipient Cell.
+Both authorization routes use the same vault and Claim Types, signer Lock,
+transaction layout and genesis. The pinned CKB 0.207.0 node estimated and
+accepted both variants of the same raw transaction. Only the mandate
+witness differed. Each variant used 2,266 transaction bytes and 289 witness
+bytes. The registered check used 2,921,955 cycles. The detached check used
+6,564,087 cycles, a difference of 3,642,132 cycles for this transaction.
+
+The native lane committed 19 transactions, observed 15 verifier rejections
+and observed one stale-input rejection. The committed replacement used
+the original owner authorization with a new delegate signature against the
+live vault successor. After three delegated withdrawals, the recipient had
+received 80 CKB above occupied capacity. The owner redeemed the other
+40 CKB and recovered all 154 CKB of custody Cell capacity. The final vault
+had zero capacity available for redemption. All five deployed CellScript
+ELFs passed standalone production verification with exact source files.
+
+The typed-asset regression on the same toolchain committed 13 transactions
+and independently replayed 28 archived CKB-VM cases. Both entries build
+with existing compiler, grammar and frozen package semantics. Separate
+entries bind the different payment layouts and signed domains while sharing
+the existing Claim Type and custody rules.
+
+The native node report SHA-256 is
+`1782e166d2835f8ab86b473031d6fb887e63bf86ee3bafffb0feb4927e0f88b8`.
+The typed-asset node regression report SHA-256 is
+`a2dc104f2a53b8b5cbb95d6e3cadcff119e7e00e0281a8d7e83a987aa73408d4`.
+[Native node lane](../../../examples/ckb-sdk-builder/README.md#delegated-native-ckb-claim-redemption)
 
 ## Foundation branch integration
 

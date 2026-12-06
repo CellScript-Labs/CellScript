@@ -9,6 +9,8 @@ pub use signing::AuthorizationDomain;
 use std::{error::Error, path::Path};
 
 const CLAIM_DOMAIN: &[u8; 16] = b"CSFIN-CLAIM-V1!!";
+const NATIVE_CLAIM_DOMAIN: &[u8; 16] = b"CSFIN-CKBCLM-V1!";
+const ASSET_FIELD: std::ops::Range<usize> = 192..224;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClaimScope {
@@ -50,7 +52,8 @@ impl ClaimScope {
 }
 
 pub fn claim_digest(domain: AuthorizationDomain, state: &[u8], nonce: u64) -> Option<[u8; 32]> {
-    Some(cellscript_artifact_checker::ckb_blake2b256(&domain.message_for(CLAIM_DOMAIN, state, nonce)?))
+    let tag = if state.get(ASSET_FIELD)? == [0; 32] { NATIVE_CLAIM_DOMAIN } else { CLAIM_DOMAIN };
+    Some(cellscript_artifact_checker::ckb_blake2b256(&domain.message_for(tag, state, nonce)?))
 }
 
 pub fn freeze_claim_deployment(

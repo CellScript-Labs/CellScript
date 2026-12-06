@@ -2,14 +2,16 @@
 
 #[path = "../../../finance_client/signed_claim_intent.rs"]
 mod client;
+#[path = "signed_native_claim.rs"]
+mod native;
 
 use super::super::{
-    backend::{cell, prefixed, Backend, Program, CELL_CAPACITY, FEE},
+    backend::{cell, prefixed, Backend, Cell, Program, CELL_CAPACITY, FEE},
     signed_intent::{bytes_record, checked_signature, pinned_verifier, VERIFIER_NAME},
 };
 use super::{deposit, issue_asset, observe_vault, open, protocol, submit, value, Position, Programs, Wallet};
 use anyhow::{ensure, Context, Result};
-use cellscript::{runtime_errors::CellScriptRuntimeError, EntryWitnessArg as Arg};
+use cellscript::{package::frozen_interface::EntrySelection, runtime_errors::CellScriptRuntimeError, EntryWitnessArg as Arg};
 use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
 use client::{claim_digest, freeze_claim_deployment, AuthorizationDomain, ClaimScope};
 use secp256k1::{Keypair, Secp256k1, SecretKey};
@@ -47,20 +49,6 @@ impl Mandate {
         signing_key: &Keypair,
     ) -> Result<(Self, packed::OutPoint)> {
         let [delegate, recipient] = keys;
-        let funding = owner.funding()?;
-        let input = packed::CellInput::new_builder().previous_output(funding.clone()).build();
-        let args = cellscript_ckb_adapter::type_id_args_from_first_input(&input, 0);
-        let identity = packed::Script::new_builder()
-            .code_hash(cellscript::ckb_abi::type_id::CODE_HASH)
-            .hash_type(1u8)
-            .args(Bytes::copy_from_slice(&args).pack())
-            .build();
-        let domain = AuthorizationDomain {
-            network: node.network_domain,
-            genesis: node.network_domain,
-            instance: identity.calc_script_hash().unpack(),
-        };
-        let lock = intent.script(&domain.instance);
         let scope = ClaimScope {
             owner: node.owner(owner.key).calc_script_hash().unpack(),
             owner_key: signing_key.x_only_public_key().0.serialize(),
@@ -75,18 +63,43 @@ impl Mandate {
             maximum_fee: FEE,
             maximum_payment_capacity: CELL_CAPACITY,
         };
-        let state = scope.state(&intent.metadata, 0, [0; 32]).map_err(anyhow::Error::msg)?;
-        let mut custody = programs.ticket(node, vault, owner.key, FUNDED)?;
-        custody.0 = custody.0.as_builder().lock(lock.clone()).build();
         let remainder = value(node, &ticket)?.checked_sub(FUNDED).context("insufficient claim for mandate")?;
+        let claims = [programs.ticket(node, vault, owner.key, FUNDED)?, programs.ticket(node, vault, owner.key, remainder)?];
+        Self::grant(node, programs, intent, owner, ticket, scope, claims)
+    }
+
+    fn grant(
+        node: &mut Backend,
+        programs: &Programs,
+        intent: &Program,
+        owner: &mut Wallet,
+        ticket: packed::OutPoint,
+        scope: ClaimScope,
+        [mut custody, remainder]: [Cell; 2],
+    ) -> Result<(Self, packed::OutPoint)> {
+        let funding = owner.funding()?;
+        let input = packed::CellInput::new_builder().previous_output(funding.clone()).build();
+        let args = cellscript_ckb_adapter::type_id_args_from_first_input(&input, 0);
+        let identity = packed::Script::new_builder()
+            .code_hash(cellscript::ckb_abi::type_id::CODE_HASH)
+            .hash_type(1u8)
+            .args(Bytes::copy_from_slice(&args).pack())
+            .build();
+        let domain = AuthorizationDomain {
+            network: node.network_domain,
+            genesis: node.network_domain,
+            instance: identity.calc_script_hash().unpack(),
+        };
+        let lock = intent.script(&domain.instance);
+        let state = scope.state(&intent.metadata, 0, [0; 32]).map_err(anyhow::Error::msg)?;
+        custody.0 = custody.0.as_builder().lock(lock.clone()).build();
+        if scope.asset == [0; 32] {
+            let occupied = custody.0.occupied_capacity(ckb_types::core::Capacity::bytes(custody.1.len())?)?.as_u64();
+            custody.0 = custody.0.as_builder().capacity(occupied).build();
+        }
         let grant = node.build(
             &[funding, ticket],
-            vec![
-                cell(lock, Some(identity), state),
-                custody,
-                programs.ticket(node, vault, owner.key, remainder)?,
-                cell(node.owner(owner.key), None, vec![]),
-            ],
+            vec![cell(lock, Some(identity), state), custody, remainder, cell(node.owner(owner.key), None, vec![])],
             3,
             programs.witness(&[(1, 0, 0)])?,
         )?;
@@ -197,12 +210,23 @@ fn authorize(tx: &TransactionView, intent: &Program, mode: u64, signature: [u8; 
     Ok(tx.as_advanced_builder().set_witnesses(witnesses).build())
 }
 
+fn require_matched(registered: &TransactionView, detached: &TransactionView) -> Result<()> {
+    ensure!(registered.data().raw().as_slice() == detached.data().raw().as_slice(), "the two claim modes changed the raw transaction");
+    ensure!(registered.witnesses().len() == detached.witnesses().len(), "the two claim modes changed witness cardinality");
+    for (index, (left, right)) in registered.witnesses().into_iter().zip(detached.witnesses()).enumerate() {
+        ensure!(left.raw_data().len() == right.raw_data().len(), "the two claim modes changed witness widths");
+        ensure!((left == right) == (index != 0), "the two claim modes changed a non-mandate witness");
+    }
+    Ok(())
+}
+
 pub(crate) fn run(
     node: &mut Backend,
     programs: &Programs,
     cellc: &Path,
     verifier_path: &Path,
     elf_hashes: &mut BTreeMap<String, String>,
+    native_claim: bool,
 ) -> Result<()> {
     let (verifier, verifier_hash) = pinned_verifier(verifier_path)?;
     let package = node.run_dir.join("packages/finance/signed-claim-intent");
@@ -214,8 +238,16 @@ pub(crate) fn run(
         ckb_hash::blake2b_256(programs.claims.code()),
     )
     .map_err(anyhow::Error::msg)?;
-    let intent =
-        Program::compile(&package, "signed-claim-intent", false, cellc, &node.chain, &node.genesis, &node.run_dir.join("artifacts"))?;
+    let (name, lock) = if native_claim { ("signed-native-claim-intent", "verify_native") } else { ("signed-claim-intent", "verify") };
+    let intent = Program::compile_entry(
+        &package,
+        name,
+        EntrySelection::Lock(lock.into()),
+        cellc,
+        &node.chain,
+        &node.genesis,
+        &node.run_dir.join("artifacts"),
+    )?;
     let sources = [&programs.pool.asset, &programs.pool.reserve, &programs.lock, &programs.claims, &intent];
     let mut deployment = sources.iter().map(|program| (program.name.as_str(), program.code())).collect::<Vec<_>>();
     deployment.insert(4, (VERIFIER_NAME, &verifier));
@@ -227,6 +259,9 @@ pub(crate) fn run(
     ensure!(ckb_hash::blake2b_256(&node.refresh(&verifier_point)?.1) == verifier_hash, "live BIP340 code differs from deployment");
     elf_hashes.extend(deployment.iter().map(|(name, code)| ((*name).to_owned(), prefixed(&ckb_hash::blake2b_256(code)))));
 
+    if native_claim {
+        return native::run(node, programs, &intent, &sources, holder, delegate_wallet, recipient);
+    }
     let (asset, issued) = issue_asset(&programs.pool.asset, node, owner, owner, holder.funding()?, "claim-intent-issue-asset")?;
     let (mut vault, fund) = open(node, programs, asset, &mut holder, issued)?;
     let deposited = deposit(node, programs, &mut vault, &mut holder, fund, SUPPLY)?;
@@ -296,12 +331,7 @@ pub(crate) fn run(
     }
     let [(registered, registered_evidence), (detached, detached_evidence)] =
         <[_; 2]>::try_from(matched).map_err(|_| anyhow::anyhow!("expected both claim authorization routes"))?;
-    ensure!(registered.data().raw().as_slice() == detached.data().raw().as_slice(), "the two claim modes changed the raw transaction");
-    ensure!(registered.witnesses().len() == detached.witnesses().len(), "the two claim modes changed witness cardinality");
-    for (index, (left, right)) in registered.witnesses().into_iter().zip(detached.witnesses()).enumerate() {
-        ensure!(left.raw_data().len() == right.raw_data().len(), "the two claim modes changed witness widths");
-        ensure!((left == right) == (index != 0), "the two claim modes changed a non-mandate witness");
-    }
+    require_matched(&registered, &detached)?;
     node.records.push(json!({"case":"matched-claim-authorizations","status":"both-node-tx-pool-accepted",
         "genesis":node.genesis,"verifier_cell_dep_index":VERIFIER_INDEX,"verifier_out_point":prefixed(verifier_point.as_slice()),
         "registered":bytes_record(&registered, registered_evidence),"detached":bytes_record(&detached, detached_evidence)}));
