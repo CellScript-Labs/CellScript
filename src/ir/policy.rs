@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::artifact::{ArtifactDeclaration, ArtifactDispatch};
+use cellscript_artifact_checker::counted_loops::{self, Limit, Write};
 
 const MAX_COMMON_CALL_DEPTH: usize = 256;
 const MAX_COMMON_CALLEE_BLOCKS: usize = 262_144;
@@ -307,19 +308,6 @@ fn successors(block: &IrBlock) -> Vec<BlockId> {
     }
 }
 
-fn reachable_blocks(body: &IrBody, start: BlockId) -> BTreeSet<usize> {
-    let mut visited = BTreeSet::new();
-    let mut pending = vec![start];
-    while let Some(id) = pending.pop() {
-        if visited.insert(id.0)
-            && let Some(block) = body.blocks.iter().find(|block| block.id == id)
-        {
-            pending.extend(successors(block));
-        }
-    }
-    visited
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum LifecycleRole {
     Input(usize),
@@ -511,14 +499,32 @@ fn fixed_record(ty: &IrType, layouts: Option<&aggregate_storage::FixedNominalLay
 }
 
 fn caller_value_type(ty: &IrType, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
-    bounded_value_type(ty) || (layouts.is_some() && *ty == IrType::U128) || fixed_record(ty, layouts)
+    bounded_value_type(ty)
+        || (layouts.is_some() && (matches!(ty, IrType::U128 | IrType::Hash | IrType::Address) || fixed_call_array(ty)))
+        || fixed_record(ty, layouts)
+}
+
+fn fixed_call_array(ty: &IrType) -> bool {
+    let IrType::Array(element, _) = ty else { return false };
+    matches!(
+        element.as_ref(),
+        IrType::Hash
+            | IrType::Address
+            | IrType::U128
+            | IrType::U8
+            | IrType::U16
+            | IrType::U32
+            | IrType::U64
+            | IrType::I32
+            | IrType::Bool
+    ) && fixed_layout_width(ty).is_some()
 }
 
 fn caller_value(operand: &IrOperand, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
     match operand {
         IrOperand::Var(var) => caller_value_type(&var.ty, layouts),
         IrOperand::Const(IrConst::Unit) => true,
-        IrOperand::Const(IrConst::U128(_)) => layouts.is_some(),
+        IrOperand::Const(IrConst::U128(_) | IrConst::Hash(_) | IrConst::Address(_)) => layouts.is_some(),
         _ => bounded_scalar(operand),
     }
 }
@@ -536,7 +542,7 @@ fn validate_bounded_signature(
         // Immutable data-view parameters use the existing caller-bound ABI.
         // Returning a view would additionally need a length/origin channel;
         // public source already prohibits references escaping a callable.
-        || return_type.is_some_and(|ty| matches!(ty, IrType::Ref(_)) || !caller_value_type(ty, layouts))
+        || return_type.is_some_and(|ty| matches!(ty, IrType::Ref(_) | IrType::Array(_, _)) || !caller_value_type(ty, layouts))
     {
         return Err(policy_error(format!("callee '{name}' has a parameter or result outside the bounded caller-value policy ABI")));
     }
@@ -555,10 +561,11 @@ fn validate_bounded_body(
             "callee '{name}' owns physical Cell operations; policy calls currently support caller-bound values only"
         )));
     }
+    let graph = body.blocks.iter().map(counted_block).collect::<Vec<_>>();
+    if !counted_loops::validate(&graph, layouts.is_some()) {
+        return Err(policy_error(format!("callee '{name}' may repeat without a bounded counter")));
+    }
     for block in &body.blocks {
-        if successors(block).iter().any(|next| reachable_blocks(body, *next).contains(&block.id.0)) {
-            return Err(policy_error(format!("callee '{name}' may repeat; policy calls require an acyclic bounded body")));
-        }
         if let Some(error) = block.runtime_error
             && (!matches!(
                 error,
@@ -589,19 +596,30 @@ fn validate_bounded_body(
                 IrInstruction::FieldAccess { dest, obj: IrOperand::Var(object), .. } => {
                     fixed_record(&object.ty, layouts) && ty(&dest.ty)
                 }
+                IrInstruction::Index { dest, arr: IrOperand::Var(array), idx } => {
+                    layouts.is_some()
+                        && fixed_call_array(&array.ty)
+                        && matches!(&array.ty, IrType::Array(element, _) if dest.ty == **element)
+                        && bounded_scalar(idx)
+                }
                 IrInstruction::Binary { dest, op, left, right } => {
                     let number = |operand: &IrOperand| bounded_scalar(operand) || (layouts.is_some() && operand_is_u128(operand));
                     (number(&IrOperand::Var(dest.clone())) && number(left) && number(right))
                         || (dest.ty == IrType::Bool
                             && matches!(op, BinaryOp::Eq | BinaryOp::Ne)
-                            && matches!((left, right), (IrOperand::Var(left), IrOperand::Var(right))
-                                if left.ty == right.ty && fixed_record(&left.ty, layouts)))
+                            && layouts.is_some()
+                            && same_fixed_comparison_type(left, right, layouts))
                 }
                 IrInstruction::Unary { op: UnaryOp::Not, dest, operand } => ty(&dest.ty) && bounded_scalar(operand),
                 IrInstruction::Call { dest, func, args } => {
-                    func.function_symbol().is_some_and(|name| helpers.contains_key(name) || actions.contains_key(name))
-                        && dest.as_ref().is_none_or(|dest| ty(&dest.ty))
-                        && args.iter().all(value)
+                    if func.runtime_helper() == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbHashDataPacked) {
+                        dest.as_ref().is_some_and(|dest| dest.ty == IrType::Hash)
+                            && matches!(args.as_slice(), [IrOperand::Var(input)] if fixed_record(&input.ty, layouts))
+                    } else {
+                        func.function_symbol().is_some_and(|name| helpers.contains_key(name) || actions.contains_key(name))
+                            && dest.as_ref().is_none_or(|dest| ty(&dest.ty))
+                            && args.iter().all(value)
+                    }
                 }
                 _ => false,
             };
@@ -611,6 +629,72 @@ fn validate_bounded_body(
         }
     }
     Ok(())
+}
+
+fn counted_block(block: &IrBlock) -> counted_loops::Block<usize> {
+    let test = match (&block.terminator, block.instructions.as_slice()) {
+        (
+            IrTerminator::Branch { cond: IrOperand::Var(cond), .. },
+            [IrInstruction::Binary { dest, op: BinaryOp::Lt, left: IrOperand::Var(index), right }],
+        ) if dest.id == cond.id && dest.ty == IrType::Bool && index.ty == IrType::U64 => match right {
+            IrOperand::Var(limit) if limit.ty == IrType::U64 => Some((index.id, Limit::Local(limit.id))),
+            IrOperand::Const(IrConst::U64(limit)) => Some((index.id, Limit::Constant(*limit))),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut writes = Vec::new();
+    for instruction in &block.instructions {
+        let write = match instruction {
+            IrInstruction::LoadConst { dest, value: IrConst::U64(value) }
+            | IrInstruction::Move { dest, src: IrOperand::Const(IrConst::U64(value)) }
+                if dest.ty == IrType::U64 =>
+            {
+                Some(Write::Constant { dest: dest.id, value: *value })
+            }
+            IrInstruction::Move { dest, src: IrOperand::Var(src) } if dest.ty == IrType::U64 && src.ty == IrType::U64 => {
+                Some(Write::Copy { dest: dest.id, from: src.id })
+            }
+            IrInstruction::Binary {
+                dest,
+                op: BinaryOp::Add,
+                left: IrOperand::Var(index),
+                right: IrOperand::Const(IrConst::U64(1)),
+            } if dest.ty == IrType::U64 && index.ty == IrType::U64 => Some(Write::Increment { dest: dest.id, from: index.id }),
+            _ => None,
+        };
+        if let Some(write) = write {
+            writes.push(write);
+        } else {
+            let _: std::result::Result<(), std::convert::Infallible> =
+                super::type_visit::visit_instruction_variable_accesses(instruction, |var, written| {
+                    if written {
+                        writes.push(Write::Other(var.id));
+                    }
+                    Ok(())
+                });
+        }
+    }
+    counted_loops::Block {
+        id: block.id.0,
+        successors: successors(block).iter().map(|id| id.0).collect(),
+        test,
+        writes,
+        opaque_store: block.instructions.iter().any(|instruction| matches!(instruction, IrInstruction::StoreVar { .. })),
+    }
+}
+
+fn same_fixed_comparison_type(left: &IrOperand, right: &IrOperand, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
+    fn ty(operand: &IrOperand) -> Option<&IrType> {
+        match operand {
+            IrOperand::Var(var) => Some(&var.ty),
+            IrOperand::Const(IrConst::Hash(_)) => Some(&IrType::Hash),
+            IrOperand::Const(IrConst::Address(_)) => Some(&IrType::Address),
+            _ => None,
+        }
+    }
+    ty(left)
+        .is_some_and(|left| Some(left) == ty(right) && (fixed_record(left, layouts) || matches!(left, IrType::Hash | IrType::Address)))
 }
 
 fn operand_is_u128(operand: &IrOperand) -> bool {
@@ -1022,7 +1106,7 @@ action common_graph() {
     }
 
     #[test]
-    fn bounded_scalar_helpers_exclude_field_and_wide_operations() {
+    fn export_helpers_admit_hash_values_and_exclude_cell_reference_fields() {
         for (helper, accepted) in [
             ("safe", true),
             ("view", false),
@@ -1030,7 +1114,7 @@ action common_graph() {
             ("empty", true),
             ("checked", true),
             ("fields", false),
-            ("wide", false),
+            ("wide", true),
         ] {
             let mut module = module();
             set_roles(&mut module, "main", 0, 1);

@@ -1,10 +1,10 @@
 # Runtime ABI evidence coverage
 
-Status: current coverage inventory, 2026-12-04. This inventories assurance;
+Status: current coverage inventory, 2026-12-06. This inventories assurance;
 it does not claim complete runtime-body verification or source equivalence.
 
 The [closed registry](../src/runtime_contract.rs)
-contains 220 helper contracts across 12 return conventions, including eight
+contains 221 helper contracts across 12 return conventions, including eight
 inline contracts. Counts below include inline and deferred/failing contracts.
 They count descriptions, not independent proofs. The checker test
 `runtime_abi_coverage_inventory_matches_documented_counts` binds these counts to
@@ -18,7 +18,7 @@ the actual registry and requires an explicit row for every convention.
 | `ScalarStatusA1` | 53 | a0 valid only after checking a1 | Four legacy getters have complete helper and incoming-guard decoding; typed property recognizers cover additional named shapes. No generic decoder covers all 53. |
 | `StatusA0` | 58 | Caller interprets a0; EXEC may return only on failure | Selected membership/instance/handle/profile paths are checked separately. No single class-wide proof establishes successful status semantics. |
 | `ReturnedStatusA0` | 6 | Explicit returned status/predicate in a0 | Call sites must interpret the public status contract. WAIT/write/close VM fixtures do not constitute complete independent decoding of every status body. |
-| `BufferStatusA0` | 39 | Caller-owned output buffer plus a0 status | Named hash/args/witness decoders bind finite buffer extents, calls and guards. General caller-provided destinations remain outside those finite contracts. |
+| `BufferStatusA0` | 40 | Caller-owned output buffer plus a0 status | Named hash/args/witness decoders bind finite buffer extents, calls and guards. General caller-provided destinations remain outside those finite contracts. |
 | `NoReturn` | 9 | No successful return | Abort sink and deferred-error paths are checked; six deferred symbols abort with 66/86/87, two inline collection guards with 24. Shared availability descriptions alone do not prove their bodies. |
 | `Void` | 6 | No result-register value promised | Compression has a pinned dependency shape; ZK/BIP transport has separate request/lifecycle checks. No general semantic proof follows for all six. |
 | `StatusA0ValueA1` | 1 | a0 status, a1 child id | `__ckb_spawn_with_fd1` independently decodes the complete finite body, disjoint private syscall buffers and every incoming status guard. Child identity, subsequent caller storage and child behavior require their separate contracts. |
@@ -295,6 +295,7 @@ above to each row. No unlisted helper can acquire an implicit ABI contract.
 | `__ckb_witness_blake2b_select_chunks` | `BufferStatusA0` | standalone |
 | `__ckb_witness_blake2b_span` | `BufferStatusA0` | standalone |
 | `__ckb_witness_bounded_blake2b` | `BufferStatusA0` | standalone |
+| `__ckb_witness_bounded_bytes32` | `BufferStatusA0` | standalone |
 | `__ckb_witness_bounded_size` | `ScalarStatusA1` | standalone |
 | `__ckb_witness_bounded_u32_le` | `ScalarStatusA1` | standalone |
 | `__ckb_witness_bounded_u64_le` | `ScalarStatusA1` | standalone |

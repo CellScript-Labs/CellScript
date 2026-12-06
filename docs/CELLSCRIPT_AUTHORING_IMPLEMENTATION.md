@@ -248,14 +248,21 @@ check binds the canonical scanner, selector, tag branches, selected argument
 range and exact action adapters to machine instructions. It does not prove
 arbitrary action semantics or deployment authentication.
 
-An exported action may call ordinary acyclic helpers using copied `u128`
-values and fixed records. Helpers may construct, project and compare those
-records and return them through the existing caller-owned result ABI.
-The independent checker resolves retained calls from their typed targets,
-checks the permitted bodies and uses the ordinary machine checks to verify
-fixed result placement, extent and return completion. Common checks and
-called actions retain their scalar and Unit ABI rules. The bound helper
-profile excludes lifecycle operations and caller-held transaction views.
+An exported action may call ordinary helpers over copied `u128`, `Hash`,
+`Address`, fixed records and fixed arrays of scalar or 32-byte elements.
+The profile admits fixed-array indexing, fixed-record projections and
+packed record hashing. Fixed records, `Hash` and `Address` can return
+through the ordinary caller-owned result ABI.
+
+Retained repetitions require an unsigned counter initialized from a
+constant, a constant upper bound and a one-step advance. The true edge of
+the strict comparison must dominate the advance after the candidate back
+edges are removed. The remaining graph is acyclic. The compiler projects
+the necessary operations from IR. The independent checker reconstructs
+them from the typed record and uses the ordinary machine checks for fixed
+result placement, extent and return completion. Common checks and called
+actions retain their acyclic scalar and Unit profiles. Cell authority
+remains in the entry bindings.
 
 Typed semantics v8 additionally records versioned trusted external verifier
 dependencies. That record is admissible only when emitted code checks the

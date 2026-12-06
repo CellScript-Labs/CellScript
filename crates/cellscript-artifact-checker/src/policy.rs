@@ -4,6 +4,7 @@
 //! boundaries to the typed record. The bundle checker separately decodes the
 //! bounded policy wrapper and adapters to bind those records to machine dispatch.
 
+use crate::counted_loops::{self, Limit, Write};
 use crate::schema::*;
 use crate::{canonical_hash, CheckerError, CheckerRejectionCode};
 use serde::{Deserialize, Serialize};
@@ -640,11 +641,31 @@ fn fixed_call_record(ty: &str, typed: &TypedSemanticRecord) -> bool {
     })
 }
 
+fn fixed_call_array_element(ty: &str) -> Option<String> {
+    let shape = policy_abi_type(ty, 0).ok()?;
+    shape.static_width().and_then(|width| u32::try_from(width).ok())?;
+    let PolicyAbiType::Array(element, _) = shape else { return None };
+    match *element {
+        PolicyAbiType::Scalar { name, .. } if scalar_call_type(&name) || matches!(name.as_str(), "hash" | "address" | "u128") => {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
 fn bounded_call_type(ty: &str, typed: &TypedSemanticRecord, fixed_values: bool) -> bool {
     scalar_call_type(ty)
         || matches!(ty, "unit" | "()")
         || ty.strip_prefix('&').is_some_and(|name| typed.types.iter().any(|schema| schema.name == name))
-        || (fixed_values && (ty == "u128" || fixed_call_record(ty, typed)))
+        || (fixed_values
+            && (matches!(ty, "u128" | "hash" | "address") || fixed_call_record(ty, typed) || fixed_call_array_element(ty).is_some()))
+}
+
+fn packed_hash_call(call: &TypedSemanticCall, typed: &TypedSemanticRecord) -> bool {
+    call.contract == "versioned-runtime-helper"
+        && call.target == crate::runtime_contract::RuntimeHelper::CkbHashDataPacked.symbol()
+        && call.return_type == "hash"
+        && matches!(call.params.as_slice(), [input] if fixed_call_record(input, typed))
 }
 
 fn calls(entry: &TypedSemanticEntry) -> impl Iterator<Item = Result<&TypedSemanticCall, CheckerError>> {
@@ -672,6 +693,7 @@ fn bounded_callee<'a>(
         || callee.params.iter().any(|param| param.mutable || !bounded_call_type(&param.ty, typed, fixed_values))
         || !bounded_call_type(&callee.return_type, typed, fixed_values)
         || callee.return_type.starts_with('&')
+        || callee.return_type.starts_with('[')
         || !callee.cell_bindings.is_empty()
         || !callee.ownership.is_empty()
         || typed.foundation.roles.iter().any(|role| role.entry_id == callee.id)
@@ -706,6 +728,9 @@ fn validate_export_calls<'a>(
         for call in calls(entry) {
             let call = call?;
             if entry.id == root.id && call.contract == "versioned-runtime-helper" {
+                continue;
+            }
+            if entry.kind == "helper" && packed_hash_call(call, typed) {
                 continue;
             }
             let callee = bounded_callee(call, typed, names, true)?;
@@ -764,15 +789,7 @@ fn validate_bounded_callee_body(
         return Err(invalid("policy callee has excessive blocks"));
     }
     let locals = entry.locals.iter().map(|local| (local.id, local.ty.as_str())).collect::<BTreeMap<_, _>>();
-    let blocks = entry.blocks.iter().map(|block| (block.id, block)).collect::<BTreeMap<_, _>>();
-    if blocks.len() != entry.blocks.len() {
-        return Err(invalid("policy callee has duplicated blocks"));
-    }
-    let mut incoming = blocks.keys().map(|id| (*id, 0usize)).collect::<BTreeMap<_, _>>();
     for block in &entry.blocks {
-        for successor in &block.successors {
-            *incoming.get_mut(successor).ok_or_else(|| invalid("policy callee has an unknown CFG successor"))? += 1;
-        }
         if block
             .runtime_error
             .as_ref()
@@ -781,12 +798,13 @@ fn validate_bounded_callee_body(
             return Err(invalid("policy callee has a failure outside the terminal contract"));
         }
         for operation in &block.operations {
-            let record_eq = fixed_values
+            let fixed_eq = fixed_values
                 && operation.opcode == "binary"
                 && matches!(&operation.detail, TypedSemanticOperationDetail::BinaryOperator { operator } if matches!(operator.as_str(), "eq" | "ne"))
-                && matches!(operation.operands.as_slice(), [left, right] if left.ty == right.ty && fixed_call_record(&left.ty, typed));
+                && matches!(operation.operands.as_slice(), [left, right] if left.ty == right.ty
+                    && (matches!(left.ty.as_str(), "hash" | "address") || fixed_call_record(&left.ty, typed)));
             let bounded = |ty: &str| {
-                if operation.opcode == "binary" && !record_eq {
+                if operation.opcode == "binary" && !fixed_eq {
                     scalar_call_type(ty) || (fixed_values && ty == "u128")
                 } else {
                     bounded_call_type(ty, typed, fixed_values)
@@ -802,6 +820,9 @@ fn validate_bounded_callee_body(
                         matches!(operation.destinations.as_slice(), [id] if locals.get(id).is_some_and(|ty| fixed_call_record(ty, typed)))
                     }
                     "field-access" => matches!(operation.operands.as_slice(), [receiver] if fixed_call_record(&receiver.ty, typed)),
+                    "index" => matches!((operation.operands.as_slice(), operation.destinations.as_slice()), ([array, index], [id])
+                        if scalar_call_type(&index.ty)
+                            && fixed_call_array_element(&array.ty).is_some_and(|element| locals.get(id) == Some(&element.as_str()))),
                     _ => false,
                 };
             if (!empty_tuple
@@ -828,22 +849,92 @@ fn validate_bounded_callee_body(
             }
         }
     }
-    let mut ready = incoming.iter().filter_map(|(id, count)| (*count == 0).then_some(*id)).collect::<Vec<_>>();
-    let mut visited = 0;
-    while let Some(id) = ready.pop() {
-        visited += 1;
-        for successor in &blocks[&id].successors {
-            let remaining = incoming.get_mut(successor).expect("checked CFG successor");
-            *remaining -= 1;
-            if *remaining == 0 {
-                ready.push(*successor);
-            }
-        }
-    }
-    if visited != blocks.len() {
-        return Err(invalid("policy callee must have an acyclic bounded CFG"));
+    let graph = entry.blocks.iter().map(|block| counted_block(block, &locals)).collect::<Vec<_>>();
+    if !counted_loops::validate(&graph, fixed_values) {
+        return Err(invalid("policy callee must have an acyclic or counted CFG"));
     }
     Ok(())
+}
+
+fn u64_constant(constant: &TypedSemanticConstant) -> Option<u64> {
+    let TypedSemanticConstant::U64(value) = constant else { return None };
+    value.parse().ok()
+}
+
+fn u64_operand(operand: &TypedSemanticOperand, locals: &BTreeMap<u32, &str>) -> Option<Limit<u32>> {
+    if operand.ty != "u64" {
+        return None;
+    }
+    match (&operand.constant, operand.local) {
+        (Some(constant), None) => Some(Limit::Constant(u64_constant(constant)?)),
+        (None, Some(id)) if locals.get(&id) == Some(&"u64") => Some(Limit::Local(id)),
+        _ => None,
+    }
+}
+
+fn counted_block(block: &TypedSemanticBlock, locals: &BTreeMap<u32, &str>) -> counted_loops::Block<u32> {
+    let test = (|| {
+        let [comparison, branch] = block.operations.as_slice() else { return None };
+        if block.terminator != "branch"
+            || comparison.opcode != "binary"
+            || branch.opcode != "branch-condition"
+            || !matches!(&comparison.detail, TypedSemanticOperationDetail::BinaryOperator { operator } if operator == "lt")
+        {
+            return None;
+        }
+        let ([dest], [left, right], [condition]) =
+            (comparison.destinations.as_slice(), comparison.operands.as_slice(), branch.operands.as_slice())
+        else {
+            return None;
+        };
+        if condition.ty != "bool"
+            || condition.local != Some(*dest)
+            || condition.constant.is_some()
+            || locals.get(dest) != Some(&"bool")
+        {
+            return None;
+        }
+        let Limit::Local(index) = u64_operand(left, locals)? else { return None };
+        Some((index, u64_operand(right, locals)?))
+    })();
+    let writes = block
+        .operations
+        .iter()
+        .flat_map(|op| {
+            op.destinations.iter().map(|&dest| {
+                if locals.get(&dest) == Some(&"u64") {
+                    match (op.opcode.as_str(), &op.detail, op.operands.as_slice()) {
+                        ("load-const", TypedSemanticOperationDetail::Constant { value }, []) => {
+                            if let Some(value) = u64_constant(value) {
+                                return Write::Constant { dest, value };
+                            }
+                        }
+                        ("move", _, [src]) => match u64_operand(src, locals) {
+                            Some(Limit::Constant(value)) => return Write::Constant { dest, value },
+                            Some(Limit::Local(from)) => return Write::Copy { dest, from },
+                            None => {}
+                        },
+                        ("binary", TypedSemanticOperationDetail::BinaryOperator { operator }, [left, right]) if operator == "add" => {
+                            if let (Some(Limit::Local(from)), Some(Limit::Constant(1))) =
+                                (u64_operand(left, locals), u64_operand(right, locals))
+                            {
+                                return Write::Increment { dest, from };
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Write::Other(dest)
+            })
+        })
+        .collect();
+    counted_loops::Block {
+        id: block.id,
+        successors: block.successors.clone(),
+        test,
+        writes,
+        opaque_store: block.operations.iter().any(|operation| operation.opcode == "store-var"),
+    }
 }
 
 #[cfg(test)]

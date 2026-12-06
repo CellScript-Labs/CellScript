@@ -7,6 +7,8 @@ pub mod cell_selection;
 mod checker;
 pub mod code_origin;
 pub mod constant_values;
+#[doc(hidden)]
+pub mod counted_loops;
 pub mod effect_facts;
 mod elf;
 pub mod entry_codec;

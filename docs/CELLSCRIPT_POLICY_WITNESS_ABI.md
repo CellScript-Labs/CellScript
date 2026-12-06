@@ -25,12 +25,14 @@ The compiler and independent metadata checker both enforce this bound.
 The supported scalar/Unit helper body and ABI boundaries are recorded in the
 [implementation contract](CELLSCRIPT_AUTHORING_IMPLEMENTATION.md#bounded-persistent-type-policy).
 
-Tagged actions can also call retained ordinary functions with acyclic bodies
-over `u128` and fixed records. Internal calls use the ordinary pointer, length
-and caller-owned result contracts. The policy path checks the retained graph
-and the bundle checker independently verifies the fixed-result transport.
-This is an internal ABI capability. Tags and positional witness encoding
-keep the same wire format.
+Tagged actions can also call retained ordinary functions over `u128`, fixed
+records, `Hash`, `Address` and the admitted fixed-array parameter types.
+Internal calls use the ordinary pointer, length and caller-owned result
+contracts. The policy path checks the retained graph, including counted
+traversal with a constant upper bound and one advance per back edge. The
+bundle checker independently derives this graph from the typed record and
+verifies fixed-result transport. Tags and positional witness encoding keep
+the same wire format.
 
 ```toml
 [[artifacts]]

@@ -692,3 +692,94 @@ fn sparse_index_proves_updates_and_exact_next_tick_in_both_directions() {
         &[("update", 32768, 1200), ("nearest", 32768, 1200), ("none", 32768, 1200), ("range", 33 * 1024, 1536)],
     );
 }
+
+#[test]
+fn tagged_policy_and_fixed_single_entries_verify_the_same_tick_proofs() {
+    use cellscript::artifact::{ArtifactAction, ArtifactDeclaration, ArtifactDispatch};
+    use cellscript::policy_witness::{encode_policy_witness_bundle, PolicyScriptRole, PolicyWitnessRecord};
+    use cellscript::{CompileEntryScope, CompilerDiagnostics, ExecutableSurfacePolicy};
+
+    let variants = [(7, "update"), (11, "nearest"), (19, "none"), (23, "range")];
+    let mut source = include_str!("support/finance_concentrated_tick_index.cell").to_string();
+    source.push_str("\nresource ProofMarker has store, consume { marker: u64, }\n");
+    for (_, entry) in variants {
+        source = source.replace(&format!("public action {entry}("), &format!("public action {entry}(input marker: ProofMarker, "));
+    }
+    source = source.replace(");\n}", ");\n    consume marker;\n}");
+    let dir = locked_probe("finance_tick_index_policy", &source, &[("finance_concentrated_tick_index", "concentrated-tick-index")]);
+    let root = camino::Utf8Path::from_path(dir.path()).unwrap();
+    let pinned = fs::read(root.join("Cell.lock")).unwrap();
+    let tagged = ArtifactDeclaration {
+        dispatch: ArtifactDispatch::PolicyWitnessV1,
+        entry: None,
+        actions: variants.iter().map(|&(tag, action)| ArtifactAction { tag, action: action.into() }).collect(),
+        ..ArtifactDeclaration::single_type_group("tick-policy", "update", "ProofMarker")
+    };
+    let cases = cases();
+    let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 1, 0);
+    fixture.inputs[0].data = Bytes::copy_from_slice(&0u64.to_le_bytes());
+    fixture.current_type_script_input_indices = vec![0];
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let compile = |declaration| {
+            cellscript::compile_path_with_executable_surface_policy(
+                root,
+                CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+                Some(CompileEntryScope::Artifact(declaration)),
+                ExecutableSurfacePolicy::DenyFailClosed,
+            )
+            .unwrap_or_else(|error| panic!("{diagnostics}: {error}"))
+        };
+        let policy = compile(tagged.clone());
+        policy.validate().unwrap();
+        for (tag, name) in variants {
+            let single = compile(ArtifactDeclaration::single_type_group("tick-single", name, "ProofMarker"));
+            single.validate().unwrap();
+            let single_action = single.metadata.actions.iter().find(|action| action.name == name).unwrap();
+            let tagged_action = policy.metadata.actions.iter().find(|action| action.name == name).unwrap();
+            let vectors = cases.iter().filter(|case| case.entry == name).collect::<Vec<_>>();
+            assert!(vectors.iter().any(|case| case.accepts) && vectors.iter().any(|case| !case.accepts));
+            for (compiled, selector) in [(&single, None), (&policy, Some(tag))] {
+                let elf = strip_vm_abi_trailer(&compiled.artifact_bytes);
+                let mut peak_cycles = 0;
+                let mut witness_bytes = 0;
+                for case in &vectors {
+                    let inner = single_action.entry_witness_args(&case.args).unwrap();
+                    assert_eq!(inner, tagged_action.entry_witness_args(&case.args).unwrap());
+                    let (execution, witness_len) = ckb_script_runner::execute_cellscript_script_with_observer(
+                        elf,
+                        &fixture,
+                        |transaction, script| {
+                            let payload = if let Some(tag) = selector {
+                                encode_policy_witness_bundle(&[PolicyWitnessRecord {
+                                    role: PolicyScriptRole::Type,
+                                    script_hash: script.calc_script_hash().as_slice().try_into().unwrap(),
+                                    tag,
+                                    args: inner,
+                                }])
+                                .unwrap()
+                            } else {
+                                inner
+                            };
+                            let witness = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build();
+                            transaction.as_advanced_builder().set_witnesses(vec![witness.as_bytes().pack()]).build()
+                        },
+                        |_, transaction, _| transaction.witnesses().get(0).unwrap().raw_data().len(),
+                    );
+                    assert_eq!(execution.exit_code, if case.accepts { 0 } else { 5 }, "{name}/{}", case.label);
+                    if case.accepts {
+                        peak_cycles = peak_cycles.max(execution.cycles);
+                    }
+                    witness_bytes = witness_bytes.max(witness_len);
+                }
+                assert!((1..=MAX_CYCLES).contains(&peak_cycles));
+                assert!(witness_bytes <= cellscript::policy_witness::MAX_POLICY_WITNESS_BYTES);
+                println!(
+                    "{diagnostics}/{name}/{selector:?}: {} cases, {} ELF bytes, {witness_bytes} witness bytes, {peak_cycles} peak cycles",
+                    vectors.len(),
+                    elf.len()
+                );
+            }
+        }
+    }
+    assert_eq!(fs::read(root.join("Cell.lock")).unwrap(), pinned);
+}
