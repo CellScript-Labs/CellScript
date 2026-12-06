@@ -121,6 +121,19 @@ pub fn deploy_and_fund<const N: usize>(
     programs: &[&Program],
     funding_plan: [(u8, usize); N],
 ) -> Result<[Wallet; N]> {
+    deploy_group(backend, programs, funding_plan, "disposable-miner-bootstrap-code-deployment-and-untyped-signed-wallet-funding")
+}
+
+pub fn deploy_code(backend: &mut Backend, programs: &[&Program], name: &str) -> Result<()> {
+    deploy_group(backend, programs, [], name).map(|_| ())
+}
+
+fn deploy_group<const N: usize>(
+    backend: &mut Backend,
+    programs: &[&Program],
+    funding_plan: [(u8, usize); N],
+    name: &str,
+) -> Result<[Wallet; N]> {
     let primary = backend.key_labels[0];
     let mut outputs = Vec::new();
     for program in programs {
@@ -149,7 +162,7 @@ pub fn deploy_and_fund<const N: usize>(
     }
     let change = outputs.len() - 1;
     let tx = backend.build(&inputs, outputs, change, vec![])?;
-    let points = backend.commit(&tx, "disposable-miner-bootstrap-code-deployment-and-untyped-signed-wallet-funding")?;
+    let points = backend.commit(&tx, name)?;
     for (index, program) in programs.iter().enumerate() {
         backend.code_points.insert(program.name.clone(), points[index].clone());
         backend.deps.push(packed::CellDep::new_builder().out_point(points[index].clone()).build());

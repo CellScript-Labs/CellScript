@@ -6,12 +6,13 @@ use finance_concentrated_deployment::{
     reserve_code_hash,
     state_lock_code_hash,
     position_code_hash,
-    swap_code_hash
+    swap_code_hash,
+    funding_code_hash
 };
 
 use finance_concentrated_math::sqrt_price_at_tick;
 
-use finance_concentrated_swap::SwapReceipt;
+use finance_concentrated_swap::{RangeSwapReceipt, SwapReceipt};
 
 use finance_concentrated_position::{
     PoolState,
@@ -70,7 +71,16 @@ private struct DeploymentCodes has fixed, serializable {
     reserve_code: Hash,
     state_code: Hash,
     position_code: Hash,
-    swap_code: Hash,
+}
+
+private struct FundingCodes has fixed, serializable {
+    base: Hash,
+    funding: Hash,
+}
+
+private struct SettlementCodes has fixed, serializable {
+    base: Hash,
+    swap: Hash,
 }
 
 public action verify(witness state_input: u64, witness state_output: u64) {
@@ -95,14 +105,16 @@ private fn admitted_key(key: PoolKey) -> bool {
     let state_code = state_lock_code_hash();
     let position_code = position_code_hash();
     let swap_code = swap_code_hash();
+    let funding_code = funding_code_hash();
     let codes = new DeploymentCodes {
         asset_code: asset_code,
         reserve_code: reserve_code,
         state_code: state_code,
         position_code: position_code,
-        swap_code: swap_code,
     };
-    return (key.version == 2) && (key.fee_mode == 0) && (key.fee_bps <= 1000) && (key.tick_spacing > 0) && (key.tick_spacing <= 4096) && (key.hook == Hash::zero()) && (key.hook_permissions == 0) && (key.network != Hash::zero()) && (key.network == network_domain()) && (asset_code != Hash::zero()) && (reserve_code != Hash::zero()) && (state_code != Hash::zero()) && (position_code != Hash::zero()) && (swap_code != Hash::zero()) && (key.deployment == ckb::hash_data_packed(codes));
+    let funding = new FundingCodes { base: ckb::hash_data_packed(codes), funding: funding_code };
+    let settlement = new SettlementCodes { base: ckb::hash_data_packed(funding), swap: swap_code };
+    return (funding_code != Hash::zero()) && (key.version == 2) && (key.fee_mode == 0) && (key.fee_bps <= 1000) && (key.tick_spacing > 0) && (key.tick_spacing <= 4096) && (key.hook == Hash::zero()) && (key.hook_permissions == 0) && (key.network != Hash::zero()) && (key.network == network_domain()) && (asset_code != Hash::zero()) && (reserve_code != Hash::zero()) && (state_code != Hash::zero()) && (position_code != Hash::zero()) && (swap_code != Hash::zero()) && (key.deployment == ckb::hash_data_packed(settlement));
 }
 
 private fn reserve_total(principal: u128, positions: u128, protocol: u128, extensions: u128, claims: u128,
@@ -202,7 +214,7 @@ pool: Hash, controller: Hash,) -> bool {
         return false;
     }
     if (existing_position(state_input + 3)) {
-        if (!valid_position_update(state_input, state_output, prior_view, next_view, pool)) {
+        if ((!range_swap_receipt(state_output + 4, pool)) && (!valid_position_update(state_input, state_output, prior_view, next_view, pool))) {
             return false;
         }
     } else if ((prior.tick_root != next.tick_root) && minted_position(state_output + 3)) {
@@ -238,6 +250,18 @@ private fn swap_receipt(index: u64, pool: Hash) -> bool {
     }
     let view = source::output(index);
     return ckb::cell_has_type(view) && (ckb::cell_type_hash_type(view) == 4) && (ckb::cell_type_code_hash(view) == swap_code_hash()) && (ckb::cell_data_size(view) == 104) && (ckb::output::<SwapReceipt>(index).data.pool == pool);
+}
+
+private fn range_swap_receipt(index: u64, pool: Hash) -> bool {
+    if (index >= ckb::cell_count(source::output(0))) {
+        return false;
+    }
+    let view = source::output(index);
+    if ((!ckb::cell_has_type(view)) || (ckb::cell_type_hash_type(view) != 4) || (ckb::cell_type_code_hash(view) != swap_code_hash()) || (ckb::cell_data_size(view) != 136)) {
+        return false;
+    }
+    let receipt = ckb::output::<RangeSwapReceipt>(index).data;
+    return (receipt.pool == pool) && (receipt.mode >= 12) && (receipt.mode <= 15);
 }
 
 private fn existing_position(index: u64) -> bool {

@@ -13,6 +13,22 @@ pub const KEY_BYTES: usize = 200;
 pub const STATE_BYTES: usize = 504;
 pub type Digest = [u8; 32];
 
+/// Data1 code digests committed by the concentrated pool at genesis.
+pub struct SettlementDeployment {
+    pub base: Digest,
+    pub funding: Digest,
+    pub committed: Digest,
+}
+
+impl SettlementDeployment {
+    pub fn new([asset, reserve, state_lock, position, funding, swap]: [Digest; 6]) -> Self {
+        let base = ckb_blake2b256(&[asset, reserve, state_lock, position].concat());
+        let funding = ckb_blake2b256(&[base, funding].concat());
+        let committed = ckb_blake2b256(&[funding, swap].concat());
+        Self { base, funding, committed }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PoolBalances {
     pub price: u128,

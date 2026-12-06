@@ -23,3 +23,7 @@ public fn position_code_hash() -> Hash {
 public fn swap_code_hash() -> Hash {
     return Hash::zero();
 }
+
+public fn funding_code_hash() -> Hash {
+    return Hash::zero();
+}

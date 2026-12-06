@@ -4,20 +4,23 @@ use super::{
     cell_index::{BlockRef, CellIndex, Filter},
     cell_index_rpc::sync_node_tip,
     concentrated_history::{read_concentrated_history, ConcentratedHistory, ConcentratedSample},
-    concentrated_pool::{script_hash, PoolBalances, PoolKey, PositionOpening, KEY_BYTES, STATE_BYTES},
+    concentrated_pool::{script_hash, PoolBalances, PoolKey, PositionOpening, SettlementDeployment, KEY_BYTES, STATE_BYTES},
     concentrated_positions::{quote_donation, quote_principal, FeeAccount, FundingChange, TickRange, MAX_PRICE, MIN_PRICE},
+    concentrated_range_settlement::PositionFunding,
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
     concentrated_tick_history::{
-        read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, ReplayLimits, TickCheckpoint, TickContracts, TickSnapshot,
+        read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, RangeReceiptContracts, ReplayLimits, TickCheckpoint,
+        TickContracts, TickSnapshot,
     },
     concentrated_tick_index::{RangeLiquidityChange, Tick, TickIndex},
     pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
     price_history::{HistoryError, MAX_OBSERVATIONS},
-    protocol::{deploy_and_fund, issue_asset, reserve_cell, token_cell, value, Wallet},
+    protocol::{deploy_and_fund, deploy_code, issue_asset, reserve_cell, token_cell, value, Wallet},
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::{
     fixed_cell_builder::{fixed_cell_contracts, FixedCellContract},
+    package::frozen_interface::EntrySelection,
     EntryWitnessArg as Arg,
 };
 use cellscript_ckb_adapter::CkbSdkAcceptance;
@@ -27,6 +30,8 @@ use std::{fs, path::Path};
 
 #[path = "concentrated_multiple_positions.rs"]
 mod multiple_positions;
+#[path = "concentrated_range_settlement.rs"]
+mod range_settlement;
 #[path = "concentrated_swap_batch.rs"]
 mod swap_batch;
 #[path = "concentrated_swap_transcript.rs"]
@@ -47,6 +52,7 @@ pub struct Programs {
     pool: Program,
     position: Program,
     swap: Program,
+    funding: Program,
 }
 
 impl Programs {
@@ -63,6 +69,15 @@ impl Programs {
         let state_lock = compile("concentrated-state-lock", false)?;
         let position = compile("concentrated-position", true)?;
         let swap = compile("concentrated-swap", true)?;
+        let funding = Program::compile_entry(
+            &finance.join("concentrated-swap"),
+            "concentrated-range-funding",
+            EntrySelection::Action("verify_funding".into()),
+            cellc,
+            &node.chain,
+            &node.genesis,
+            &artifacts,
+        )?;
         ensure!(position.code().len() <= 104 * 1024, "concentrated position exceeds its ELF budget");
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
@@ -71,6 +86,7 @@ impl Programs {
             ("state_lock_code_hash", ckb_hash::blake2b_256(state_lock.code())),
             ("position_code_hash", ckb_hash::blake2b_256(position.code())),
             ("swap_code_hash", ckb_hash::blake2b_256(swap.code())),
+            ("funding_code_hash", ckb_hash::blake2b_256(funding.code())),
             ("network_domain", node.network_domain),
         ] {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
@@ -79,11 +95,25 @@ impl Programs {
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool = compile("concentrated-pool", true)?;
         ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
-        Ok(Self { asset, reserve, state_lock, pool, position, swap })
+        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding })
     }
 
-    pub fn all(&self) -> [&Program; 6] {
-        [&self.asset, &self.reserve, &self.state_lock, &self.pool, &self.position, &self.swap]
+    pub fn all(&self) -> [&Program; 7] {
+        [&self.asset, &self.reserve, &self.state_lock, &self.pool, &self.position, &self.swap, &self.funding]
+    }
+
+    fn settlement(&self) -> SettlementDeployment {
+        SettlementDeployment::new(
+            [
+                self.asset.code(),
+                self.reserve.code(),
+                self.state_lock.code(),
+                self.position.code(),
+                self.funding.code(),
+                self.swap.code(),
+            ]
+            .map(ckb_hash::blake2b_256),
+        )
     }
 
     fn outputs(&self, key: &PoolKey, identity: &packed::Script, revision: u64, surplus: [u128; 2]) -> Result<Vec<Cell>> {
@@ -107,10 +137,11 @@ struct Pool {
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
-    let funding = [23, 7, 4, 2];
+    let funding = [29, 7, 4, 2];
     let keys: [u8; 4] = node.key_labels.as_slice().try_into().context("expected four fixture issuers")?;
     let [mut first, mut first_issuer, mut second, mut second_issuer] =
-        deploy_and_fund(node, &programs.all(), std::array::from_fn(|index| (keys[index], funding[index])))?;
+        deploy_and_fund(node, &programs.all()[..6], std::array::from_fn(|index| (keys[index], funding[index])))?;
+    deploy_code(node, &[&programs.funding], "concentrated-range-funding-code-deployment")?;
 
     let first_pool = genesis(node, programs, &mut first, &mut first_issuer, 0, 30, 60)?;
     let second_pool = genesis(node, programs, &mut second, &mut second_issuer, 1, 9, 10)?;
@@ -748,11 +779,7 @@ fn genesis(
     let mut assets = [a, b];
     assets.sort_by_key(|(asset, _)| script_hash(asset));
     let [(a, a_point), (b, b_point)] = assets;
-    let deployment = ckb_hash::blake2b_256(
-        [programs.asset.code(), programs.reserve.code(), programs.state_lock.code(), programs.position.code(), programs.swap.code()]
-            .map(ckb_hash::blake2b_256)
-            .concat(),
-    );
+    let deployment = programs.settlement().committed;
     let key = PoolKey { assets: [a, b], network: node.network_domain, deployment, fee, spacing };
 
     genesis_from_assets(
@@ -881,6 +908,11 @@ fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef
         reserve_code: programs.reserve.script(&[]).code_hash(),
         position_code: programs.position.script(&[]).code_hash(),
         receipt_code: programs.swap.script(&[]).code_hash(),
+        range_receipts: Some(RangeReceiptContracts {
+            swap: &layout(&programs.swap, "RangeSwapReceipt")?,
+            funding: &layout(&programs.funding, "RangeFundingReceipt")?,
+            funding_code: programs.funding.script(&[]).code_hash(),
+        }),
     };
     match mode {
         TickRead::Cold => Ok(read_ticks_paginated(&source, &pool.key, &contracts, tip, COLD_REPLAY, &node.rpc)?),

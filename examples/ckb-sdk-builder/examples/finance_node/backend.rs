@@ -65,12 +65,31 @@ pub struct Program {
     pub module: FrozenPackageModule,
     pub metadata: CompileMetadata,
     pub action: bool,
+    pub entry: String,
     pub encoding_nanoseconds: Counter<u64>,
     pub encoding_calls: Counter<u64>,
 }
 
 impl Program {
     pub fn compile(root: &Path, name: &str, action: bool, cellc: &Path, chain: &str, genesis: &str, artifacts: &Path) -> Result<Self> {
+        let entry = if action { EntrySelection::Action("verify".into()) } else { EntrySelection::Lock("verify".into()) };
+        Self::compile_entry(root, name, entry, cellc, chain, genesis, artifacts)
+    }
+
+    pub fn compile_entry(
+        root: &Path,
+        name: &str,
+        selection: EntrySelection,
+        cellc: &Path,
+        chain: &str,
+        genesis: &str,
+        artifacts: &Path,
+    ) -> Result<Self> {
+        let (action, entry) = match &selection {
+            EntrySelection::Action(entry) => (true, entry.clone()),
+            EntrySelection::Lock(entry) => (false, entry.clone()),
+            _ => bail!("{name} requires a named Lock or action"),
+        };
         let manifest = root.join("Cell.toml");
         let mut text = fs::read_to_string(&manifest)?;
         let environment = format!("\n[environments.dev]\nchain_id = {chain:?}\ngenesis_hash = {genesis:?}\n");
@@ -87,12 +106,8 @@ impl Program {
             bail!("{name} lock: {}", String::from_utf8_lossy(&locked.stderr));
         }
         let lock = fs::read(root.join("Cell.lock"))?;
-        let module = compile_module(
-            Utf8Path::from_path(root).context("non-UTF8 package path")?,
-            "dev",
-            CompileOptions::default(),
-            if action { EntrySelection::Action("verify".into()) } else { EntrySelection::Lock("verify".into()) },
-        )?;
+        let module =
+            compile_module(Utf8Path::from_path(root).context("non-UTF8 package path")?, "dev", CompileOptions::default(), selection)?;
         if fs::read(root.join("Cell.lock"))? != lock {
             bail!("compilation mutated the package lock");
         }
@@ -121,6 +136,7 @@ impl Program {
             module,
             metadata,
             action,
+            entry,
             encoding_nanoseconds: Counter::new(0),
             encoding_calls: Counter::new(0),
         })
@@ -138,9 +154,14 @@ impl Program {
     pub fn witness(&self, values: &[EntryWitnessArg]) -> Result<packed::WitnessArgs> {
         let started = Instant::now();
         let payload = if self.action {
-            self.metadata.actions.iter().find(|entry| entry.name == "verify").context("missing action")?.entry_witness_args(values)?
+            self.metadata
+                .actions
+                .iter()
+                .find(|entry| entry.name == self.entry)
+                .context("missing action")?
+                .entry_witness_args(values)?
         } else {
-            self.metadata.locks.iter().find(|entry| entry.name == "verify").context("missing lock")?.entry_witness_args(values)?
+            self.metadata.locks.iter().find(|entry| entry.name == self.entry).context("missing lock")?.entry_witness_args(values)?
         };
         let result = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build();
         self.record_encoding(started)?;

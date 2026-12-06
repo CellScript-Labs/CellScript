@@ -167,9 +167,28 @@ private fn valid_pool_operation(pool_in: u64, pool_out: u64, update: bool) -> bo
     if (update) {
         ckb::require_cell_type_hash(predecessor, ckb::current_script_hash());
         return (ckb::cell_data_size(predecessor) == 176) && (ckb::cell_data_blake2b_span(predecessor,
-        0, 80) == ckb::cell_data_blake2b_span(position, 0, 80)) && valid_position_update(pool_in, pool_out);
+        0, 80) == ckb::cell_data_blake2b_span(position, 0, 80)) && (valid_range_swap(pool_in, pool_out) || valid_position_update(pool_in, pool_out));
     }
     return valid_mint(pool_in, pool_out);
+}
+
+private fn valid_range_swap(pool_in: u64, pool_out: u64) -> bool {
+    let outputs = ckb::cell_count(source::output(0));
+    if (pool_out + 4 >= outputs) {
+        return false;
+    }
+    let receipt = source::output(pool_out + 4);
+    if (ckb::cell_data_size(receipt) != 136) {
+        return false;
+    }
+    let mode = ckb::cell_data_u8(receipt, 64);
+    if ((mode / 4) != 3) {
+        return false;
+    }
+    let expected_code = Hash::from_bytes(ckb::cell_data_bytes32(receipt, 104));
+    ckb::require_cell_type_script_hash_type(receipt, expected_code, 4);
+    let deployment = Hash::from_bytes(ckb::cell_data_bytes32(source::input(pool_in), 96));
+    return ckb::cell_data_blake2b_span(receipt, 72, 64) == deployment;
 }
 
 private fn owner_payout(index: u64, asset: Hash, owner: Hash, quantity: u128) -> bool {

@@ -111,6 +111,48 @@ each tick. The full transaction still consumes one pool and two reserve
 predecessors and writes one final successor of each. The Rust builder and
 history reader use the same three-stage donation schedule as the receipt.
 
+## Swap and fund an existing position
+
+Select `verify` for the swap Type and `verify_funding` from the same package
+for the funding Type. Deploy both as Data1 scripts. The pool deployment
+commits to the funding code digest and then the swap code digest, starting
+from the digest of the exact asset, reserve, state Lock and position code.
+The 136-byte `RangeSwapReceipt` uses modes 12 through 15. Subtract 12 to
+obtain the order mode. The companion 104-byte `RangeFundingReceipt` uses
+mode 16. Both receipts bind the genuine pool predecessor OutPoint and the
+same wallet. Their owner can recover the Cell capacity through the usual
+owner-locked receipt spend.
+
+| Relative index | Input | Output |
+| --- | --- | --- |
+| 0–2 | Pool and two reserves | Continuing pool and two reserves |
+| 3 | Owned position | Continuing position |
+| 4 | Wallet A | Range swap receipt |
+| 5 | Wallet B | Range funding receipt |
+| 6–7 | Optional fee inputs | Wallet A and B |
+
+Put the funding entry witness at `state_output + 5`. The swap and funding
+Types read the same signed trailing witness. The proof begins with a
+184-byte header in little-endian order. The header carries the specified
+amount, amount bound, price limit, opening balances, withdrawal and deposit
+liquidity, and the intermediate tick, price, active liquidity, tick root
+and fee growth. A nonzero withdrawal adds a 1,364-byte funding record
+before the required deposit record. The one-to-eight swap step records
+follow. A funding record contains both principal amounts, the resulting
+active liquidity and tick root, the position's fee and liquidity fields,
+and the two authenticated tick updates.
+
+The swap Type derives the intermediate state and checks the closing
+wallet and custody amounts. The funding Type independently authenticates
+the tick changes, position liquidity and accrued fees before each
+funding operation. Both require the exact companion Type with matching
+coordinates. A later deposit cannot pay for an earlier trade, and an
+earlier withdrawal can supply the principal for it. The transaction has
+one real successor of the pool and the position. The
+[range settlement SDK](../../finance_client/concentrated_range_settlement.rs)
+builds the signed tape and the [history reader](../../finance_client/concentrated_tick_history.rs)
+replays the ordered transitions from committed transaction bytes.
+
 ## Verification
 
 ```sh

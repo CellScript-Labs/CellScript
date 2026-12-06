@@ -9,11 +9,16 @@ mod concentrated_pool;
 #[path = "../examples/finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_range_settlement.rs"]
+mod concentrated_range_settlement;
 #[path = "../examples/finance_client/concentrated_settlement.rs"]
 mod concentrated_settlement;
 #[path = "../examples/finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;
+#[path = "../examples/finance_client/concentrated_tick_history.rs"]
+#[allow(dead_code)]
+mod concentrated_tick_history;
 #[path = "../examples/finance_client/concentrated_tick_index.rs"]
 #[allow(dead_code)]
 mod concentrated_tick_index;
@@ -22,6 +27,12 @@ mod concentrated_tick_index;
 mod ledger;
 #[path = "support/finance_concentrated_multiple_positions.rs"]
 mod multiple_positions;
+#[path = "../examples/finance_client/pool_history.rs"]
+#[allow(dead_code)]
+mod pool_history;
+#[path = "../examples/finance_client/price_history.rs"]
+#[allow(dead_code)]
+mod price_history;
 
 use cellscript::{ckb_blake2b256, EntryWitnessArg as Arg};
 use ckb_testtool::ckb_types::{
@@ -30,7 +41,9 @@ use ckb_testtool::ckb_types::{
     packed,
     prelude::*,
 };
-use concentrated_pool::{script_hash as hash, Digest, PoolBalances, PoolKey, PositionOpening, KEY_BYTES, STATE_BYTES};
+use concentrated_pool::{
+    script_hash as hash, Digest, PoolBalances, PoolKey, PositionOpening, SettlementDeployment, KEY_BYTES, STATE_BYTES,
+};
 use concentrated_positions::{quote_donation, quote_principal, FeeAccount, FundingChange, TickRange};
 use concentrated_swaps::price_at_tick;
 use concentrated_tick_index::{RangeLiquidityChange, TickIndex};
@@ -57,7 +70,9 @@ struct Programs {
     pool: Program,
     position: Program,
     swap: Program,
+    funding: Program,
     deployment: Digest,
+    settlement: SettlementDeployment,
 }
 
 impl Programs {
@@ -73,12 +88,21 @@ impl Programs {
         let position = Program::compile(&finance.join("concentrated-position"), "range-position", true);
         assert!(position.code().len() <= MAX_POSITION_ELF, "range position artifact grew to {}", position.code().len());
         let swap = Program::compile(&finance.join("concentrated-swap"), "range-swap", true);
-        let hashes = [asset.code(), reserve.code(), lock.code(), position.code(), swap.code()].map(ckb_blake2b256);
+        let funding = Program::compile_entry(&finance.join("concentrated-swap"), "range-funding", true, "verify_funding");
+        let hashes = [asset.code(), reserve.code(), lock.code(), position.code(), funding.code(), swap.code()].map(ckb_blake2b256);
+        let settlement = SettlementDeployment::new(hashes);
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
-        for (name, hash) in
-            ["asset_code_hash", "reserve_code_hash", "state_lock_code_hash", "position_code_hash", "swap_code_hash", "network_domain"]
-                .into_iter()
-                .zip(hashes.into_iter().chain([NETWORK]))
+        for (name, hash) in [
+            "asset_code_hash",
+            "reserve_code_hash",
+            "state_lock_code_hash",
+            "position_code_hash",
+            "funding_code_hash",
+            "swap_code_hash",
+            "network_domain",
+        ]
+        .into_iter()
+        .zip(hashes.into_iter().chain([NETWORK]))
         {
             let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
             bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
@@ -86,12 +110,12 @@ impl Programs {
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings).unwrap();
         let pool = Program::compile(&finance.join("concentrated-pool"), "range-pool", true);
         assert!(pool.code().len() <= MAX_POOL_ELF, "range pool artifact grew to {}", pool.code().len());
-        let deployment = ckb_blake2b256(&hashes.concat());
-        Self { _snapshot: snapshot, asset, reserve, lock, pool, position, swap, deployment }
+        let deployment = settlement.committed;
+        Self { _snapshot: snapshot, asset, reserve, lock, pool, position, swap, funding, deployment, settlement }
     }
 
-    fn all(&self) -> [&Program; 6] {
-        [&self.asset, &self.reserve, &self.lock, &self.pool, &self.position, &self.swap]
+    fn all(&self) -> [&Program; 7] {
+        [&self.asset, &self.reserve, &self.lock, &self.pool, &self.position, &self.swap, &self.funding]
     }
 }
 

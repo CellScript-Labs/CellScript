@@ -1,0 +1,301 @@
+use super::*;
+use concentrated_range_settlement::{
+    funding_receipt_fields, prepare_range_swap, range_receipt_fields, PositionFunding, RangeSwapExecution, RangeSwapPlan,
+};
+use concentrated_settlement::{receipt_script, swap_witnesses, SwapWitness};
+use concentrated_swaps::{quote_swap, Amount, Direction, Request, Snapshot};
+
+#[test]
+fn one_position_reinvests_swap_outputs_and_reuses_withdrawn_principal_in_order() {
+    let programs = Programs::compile();
+    for withdraw in [false, true] {
+        execute(&programs, withdraw);
+    }
+}
+
+fn execute(programs: &Programs, withdraw: bool) {
+    let mut fixture = PoolFixture::create(programs);
+    let owned = fixture.mint(0, [4036, 4156], 4096, "range-swap-owned-position");
+    fixture.mint(1, [4036, 4216], 8192, "range-swap-supporting-liquidity");
+    fixture.donate([96, 48], "range-swap-accrued-fees");
+    let prior = fixture.balances;
+    let pool = hash(&fixture.script);
+    let position = PositionFunding { opening: owned.opening, account: owned.account };
+    let a = fixture.fee_input(ALICE);
+    let b = if withdraw { fixture.fee_input(ALICE) } else { fixture.wallets[0].assets[1].clone() };
+    let plan = |opening_wallet, withdraw, deposit| RangeSwapPlan {
+        position,
+        owner: position.opening.owner,
+        opening_wallet,
+        withdraw,
+        swap: Request {
+            direction: Direction::BToA,
+            amount: Amount::ExactOutput { output: 6, maximum_input: 14 },
+            price_limit: price_at_tick(4130).unwrap(),
+            fee_bps: fixture.key.fee,
+            step_limit: 8,
+        },
+        deposit,
+    };
+    let prepare = |plan| prepare_range_swap(pool, fixture.key.spacing, prior, fixture.index(), plan);
+
+    let opening = [0, if withdraw { 0 } else { amount(&fixture.ledger, &b) }];
+    let removed = if withdraw { position.opening.liquidity } else { 0 };
+    let selected = plan(opening, removed, 512);
+    let execution = prepare(selected).unwrap();
+    {
+        let added = 512;
+        let withdrawn = execution.withdrawal.as_ref().map_or([0; 2], |step| step.principal);
+        let starting = execution.withdrawal.as_ref().map_or(prior, |step| step.balances);
+        let [lower, upper] = position.opening.boundaries.map(|tick| price_at_tick(tick).unwrap());
+        if let Some(step) = &execution.withdrawal {
+            let expected_withdrawal = [
+                u128::from(removed) * (1 << 32) * (upper - prior.price) / (upper * prior.price),
+                u128::from(removed) * (prior.price - lower) / (1 << 32),
+            ];
+            assert_eq!(withdrawn, expected_withdrawal);
+            assert_eq!(step.balances.liquidity, 8192);
+            assert_ne!(step.balances.root, prior.root);
+            assert_eq!(step.position.opening.liquidity, 0);
+            assert_eq!(step.position.account.owed, [32, 16]);
+            assert_eq!(step.position.account.fraction, [0, 0]);
+        }
+        let index = if let Some(step) = &execution.withdrawal {
+            fixture.index().apply_range_update(&step.update).unwrap()
+        } else {
+            fixture.index()
+        };
+        let reference = quote_swap(
+            Snapshot {
+                price: starting.price,
+                liquidity: starting.liquidity,
+                principal: starting.principal,
+                fee_inventory: starting.position_fees,
+                growth: starting.growth,
+            },
+            index.swap_ticks(),
+            selected.swap,
+        )
+        .unwrap();
+        assert_eq!(execution.swap_amounts, [reference.gross_input, reference.output]);
+        assert!(!execution.swap_tape.is_empty());
+        assert_eq!(execution.swapped.principal, reference.state.principal);
+        assert_eq!(execution.swapped.growth, reference.state.growth);
+        assert_eq!(execution.swapped.position_fees, reference.state.fee_inventory);
+
+        let midpoint = reference.state.price;
+        let funded = execution.deposit.principal;
+        assert_eq!(
+            funded,
+            [
+                (u128::from(added) * (1 << 32) * (upper - midpoint)).div_ceil(upper * midpoint),
+                (u128::from(added) * (midpoint - lower)).div_ceil(1 << 32),
+            ]
+        );
+        assert!(funded[0] > opening[0]);
+        if removed > 0 {
+            assert!(withdrawn[1] >= u128::from(reference.gross_input));
+            assert_eq!(execution.deposit.position.account.owed, [32, 16]);
+            assert_eq!(execution.deposit.position.account.checkpoint, execution.swapped.growth);
+        }
+        let received = [u128::from(reference.output), 0];
+        let spent = [0, u128::from(reference.gross_input)];
+        assert_eq!(execution.closing_wallet, std::array::from_fn(|i| opening[i] + withdrawn[i] + received[i] - spent[i] - funded[i]));
+        assert_eq!(execution.deposit.balances.principal, std::array::from_fn(|i| reference.state.principal[i] + funded[i]));
+        assert_eq!(execution.deposit.balances.revision, prior.revision + 1);
+        assert_eq!(execution.deposit.position.opening.liquidity, position.opening.liquidity - removed + added);
+        assert!(execution.index.matches(pool, execution.deposit.balances.root));
+    }
+
+    assert!(prepare(plan([0, 0], 0, 512)).is_none(), "a later deposit cannot fund the earlier swap");
+    assert!(prepare(plan([0, 0], 4097, 512)).is_none(), "withdrawal is limited by the owned position");
+    assert!(prepare(plan([0, 100], 0, 10_000)).is_none(), "a deposit cannot exceed the wallet after its swap");
+    assert!(prepare(RangeSwapPlan { owner: hash(&owner_lock(BOB)), ..plan([0, 100], 0, 512) }).is_none());
+    let foreign_pool = RangeSwapPlan {
+        position: PositionFunding { opening: PositionOpening { pool: [1; 32], ..position.opening }, ..position },
+        ..plan([0, 100], 0, 512)
+    };
+    assert!(prepare(foreign_pool).is_none());
+
+    verify_transaction(&mut fixture, &owned, [a, b], selected, &execution);
+}
+
+fn verify_transaction(
+    fixture: &mut PoolFixture<'_>,
+    owned: &Position,
+    funding: [packed::OutPoint; 2],
+    plan: RangeSwapPlan,
+    execution: &RangeSwapExecution,
+) {
+    let programs = fixture.programs;
+    let owner = owner_lock(ALICE);
+    let successor = &execution.deposit;
+    let mut outputs = successor.balances.cells(programs, &fixture.key, &fixture.script);
+    outputs.push(cell(
+        owner.clone(),
+        Some(owned.script.clone()),
+        programs.position.data("PositionState", &successor.position.opening.fields_with_fees(successor.position.account)),
+    ));
+    let pool = owned.opening.pool;
+    let receipt = receipt_script(pool, &fixture.cells[0], programs.swap.script(&[]).code_hash());
+    outputs.push(cell(
+        owner.clone(),
+        Some(receipt),
+        programs.swap.data(
+            "RangeSwapReceipt",
+            &range_receipt_fields(pool, hash(&owner), plan.swap, programs.settlement.funding, ckb_blake2b256(programs.swap.code())),
+        ),
+    ));
+    outputs.push(cell(
+        owner.clone(),
+        Some(receipt_script(pool, &fixture.cells[0], programs.funding.script(&[]).code_hash())),
+        programs.funding.data("RangeFundingReceipt", &funding_receipt_fields(pool, hash(&owner), programs.settlement.base)),
+    ));
+    for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
+        outputs.push(if quantity == 0 {
+            cell(owner.clone(), None, vec![])
+        } else {
+            wallet_asset(&programs.asset, &fixture.key.assets[asset], ALICE, quantity)
+        });
+    }
+    outputs.push(cell(owner.clone(), None, vec![]));
+    let fee = fixture.fee_input(ALICE);
+    let inputs = fixture.cells.iter().chain([&owned.point]).chain(&funding).chain([&fee]).cloned().collect::<Vec<_>>();
+    let entry = |program: &Program| packed::WitnessArgs::from_slice(&program.witness(&[Arg::U64(0), Arg::U64(0)]).raw_data()).unwrap();
+    let witness = |proof: &[u8]| {
+        let leg = SwapWitness {
+            state_input: 0,
+            state_output: 0,
+            pool_entry: entry(&programs.pool),
+            receipt_entry: entry(&programs.swap),
+            range_entries: Some([entry(&programs.position), entry(&programs.funding)]),
+            proof,
+        };
+        swap_witnesses([leg], inputs.len(), outputs.len()).unwrap().into_iter().map(|witness| witness.as_bytes().pack()).collect()
+    };
+    let proof = execution.tape(plan);
+    assert_eq!(proof.len(), 184 + 1364 * (1 + usize::from(plan.withdraw > 0)) + execution.swap_tape.len());
+    let tx = fixture.ledger.build(&inputs, outputs.clone(), 8, witness(&proof));
+    let label = if plan.withdraw == 0 { "range-swap-adds-liquidity-with-proceeds" } else { "range-swap-withdraws-swaps-and-reopens" };
+    let cycles = fixture.ledger.context.verify_tx(&tx, 10_000_000).unwrap_or_else(|error| panic!("{label}: {error:?}"));
+    let bytes = tx.data().as_slice().len();
+    let witness_size = tx.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
+    assert!(bytes <= 12_288 && witness_size <= 8_192);
+    println!(
+        "{label}: {cycles} cycles, {bytes} transaction bytes, {witness_size} witness bytes; swap {:?}, closing {:?}",
+        execution.swap_amounts, execution.closing_wallet
+    );
+
+    for (offset, group, label) in [
+        (184 + 176, "Outputs[5].Type", "range-swap-authenticates-the-funding-opening"),
+        (88, "Outputs[4].Type", "range-swap-binds-the-intermediate-price"),
+        (32, "Outputs[4].Type", "range-swap-binds-real-wallet-funding"),
+    ] {
+        let mut changed = proof.clone();
+        changed[offset] ^= 1;
+        let altered = fixture.ledger.build(&inputs, outputs.clone(), 8, witness(&changed));
+        fixture.ledger.reject(&altered, &[group], label);
+    }
+    let mut wrong_deployment = outputs.clone();
+    let mut receipt = wrong_deployment[4].1.to_vec();
+    receipt[72] ^= 1;
+    wrong_deployment[4].1 = receipt.into();
+    let wrong_deployment = fixture.ledger.build(&inputs, wrong_deployment, 8, witness(&proof));
+    fixture.ledger.reject(
+        &wrong_deployment,
+        &["Inputs[3].Type", "Outputs[4].Type", "Outputs[5].Type"],
+        "range-swap-binds-receipt-deployment",
+    );
+    let mut missing = outputs.clone();
+    missing[4] = cell(owner.clone(), None, vec![]);
+    let omitted = fixture.ledger.build(&inputs, missing, 8, witness(&proof));
+    fixture.ledger.reject(&omitted, &["Inputs[0].Type", "Inputs[3].Type", "Outputs[5].Type"], "range-swap-requires-the-receipt-group");
+
+    let mut missing_funding = outputs.clone();
+    missing_funding[5] = cell(owner.clone(), None, vec![]);
+    let omitted = fixture.ledger.build(&inputs, missing_funding, 8, witness(&proof));
+    fixture.ledger.reject(&omitted, &["Outputs[4].Type"], "range-swap-requires-the-funding-group");
+
+    let mut unrelated_funding = outputs.clone();
+    let wrong_origin = programs.funding.script(&[0; 32]);
+    unrelated_funding[5].0 = unrelated_funding[5].0.clone().as_builder().type_(Some(wrong_origin).pack()).build();
+    let counterfeit = fixture.ledger.build(&inputs, unrelated_funding, 8, witness(&proof));
+    fixture.ledger.reject(
+        &counterfeit,
+        &["Outputs[4].Type", "Outputs[5].Type"],
+        "range-swap-funding-group-must-bind-the-same-predecessor",
+    );
+
+    let points = fixture.ledger.commit(&tx, label);
+    for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
+        if quantity > 0 {
+            assert_eq!(amount(&fixture.ledger, &points[6 + asset]), quantity);
+        }
+    }
+    verify_replay(fixture, &points[0], execution);
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence").join(label);
+    fixture.ledger.archive(&directory, &programs.all());
+}
+
+fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, execution: &RangeSwapExecution) {
+    use cell_index::BlockRef;
+    use cellscript::fixed_cell_builder::fixed_cell_contracts;
+    use ckb_testtool::ckb_types::core::{BlockBuilder, EpochNumberWithFraction, HeaderBuilder};
+    use concentrated_tick_history::{RangeReceiptContracts, TickContracts, TickSnapshot};
+    use pool_history::{PoolHistoryError, PoolSource, TimedBlock};
+
+    let transactions = fixture
+        .ledger
+        .records
+        .iter()
+        .skip_while(|record| record["case"] != "multi-position-genesis")
+        .filter(|record| record["outcome"] == "accepted")
+        .map(|record| {
+            let bytes = hex::decode(record["transaction"].as_str().unwrap()).unwrap();
+            packed::Transaction::from_slice(&bytes).unwrap().into_view()
+        })
+        .collect::<Vec<_>>();
+    let mut parent = packed::Byte32::default();
+    let mut blocks = Vec::new();
+    for (height, tx) in transactions.iter().enumerate() {
+        let header = HeaderBuilder::default()
+            .parent_hash(parent)
+            .number(height as u64)
+            .epoch(EpochNumberWithFraction::new(0, height as u64, 10))
+            .build();
+        let block = BlockBuilder::default().header(header).transaction(tx.clone()).build();
+        parent = block.hash();
+        blocks.push(TimedBlock { block, median_millis: (height as u64 + 1) * 10 });
+    }
+    let reference = |block: &TimedBlock| BlockRef { hash: block.block.hash().unpack(), height: block.block.number() };
+    let source = PoolSource {
+        network: fixture.key.network,
+        pool_type: fixture.script.clone(),
+        state_lock: transactions[0].outputs().get(0).unwrap().lock(),
+        creation: packed::OutPoint::new(transactions[0].hash(), 0),
+        creation_block: reference(&blocks[0]),
+    };
+    let programs = fixture.programs;
+    let layout = |program: &Program, name| fixed_cell_contracts(&program.metadata).unwrap().remove(name).unwrap();
+    let contracts = TickContracts {
+        pool: &layout(&programs.pool, "PoolState"),
+        position: &layout(&programs.position, "PositionState"),
+        receipt: &layout(&programs.swap, "SwapReceipt"),
+        reserve_code: programs.reserve.script(&[]).code_hash(),
+        position_code: programs.position.script(&[]).code_hash(),
+        receipt_code: programs.swap.script(&[]).code_hash(),
+        range_receipts: Some(RangeReceiptContracts {
+            swap: &layout(&programs.swap, "RangeSwapReceipt"),
+            funding: &layout(&programs.funding, "RangeFundingReceipt"),
+            funding_code: programs.funding.script(&[]).code_hash(),
+        }),
+    };
+    let tip = reference(blocks.last().unwrap());
+    let replayed = TickSnapshot::replay(&source, &fixture.key, &contracts, tip, |height| {
+        blocks.get(height as usize).cloned().ok_or(PoolHistoryError::BlockRange)
+    })
+    .unwrap();
+    assert_eq!(&replayed.state, final_point);
+    assert_eq!(replayed.balances, execution.deposit.balances);
+    assert!(replayed.index.initialized().eq(execution.index.initialized()));
+}

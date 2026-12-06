@@ -10,6 +10,9 @@ mod concentrated_pool;
 #[path = "../examples/finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_range_settlement.rs"]
+#[allow(dead_code)]
+mod concentrated_range_settlement;
 #[path = "../examples/finance_client/concentrated_settlement.rs"]
 #[allow(dead_code)]
 mod concentrated_settlement;

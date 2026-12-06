@@ -2,8 +2,9 @@
 
 use super::{
     cell_index::BlockRef,
-    concentrated_pool::{script_hash, Digest, PoolBalances, PoolKey, PositionOpening},
+    concentrated_pool::{script_hash, Digest, PoolBalances, PoolKey, PositionOpening, SettlementDeployment},
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
+    concentrated_range_settlement::{replay_range_funding, RangeTape},
     concentrated_settlement::{prepare_swap, prepare_swap_pair, receipt_script, request_from_order, PairProof, STEP_BYTES},
     concentrated_swaps::Request,
     concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
@@ -29,6 +30,14 @@ pub struct TickContracts<'a> {
     pub reserve_code: packed::Byte32,
     pub position_code: packed::Byte32,
     pub receipt_code: packed::Byte32,
+    pub range_receipts: Option<RangeReceiptContracts<'a>>,
+}
+
+#[derive(Clone)]
+pub struct RangeReceiptContracts<'a> {
+    pub swap: &'a FixedCellContract,
+    pub funding: &'a FixedCellContract,
+    pub funding_code: packed::Byte32,
 }
 
 /// Bound a cold scan before fetching blocks. Adjacent windows share one
@@ -182,8 +191,14 @@ impl TickSnapshot {
             contracts.position_code.clone(),
             contracts.receipt_code.clone(),
         ];
-        let hashes = codes.iter().flat_map(|code| code.as_slice().iter().copied()).collect::<Vec<_>>();
-        if key.assets[1].code_hash() != asset || key.deployment != ckb_blake2b256(&hashes) {
+        let deployment = if let Some(range) = &contracts.range_receipts {
+            let [asset, reserve, lock, position, swap] = codes.map(|code| code.unpack());
+            SettlementDeployment::new([asset, reserve, lock, position, range.funding_code.unpack(), swap]).committed
+        } else {
+            let hashes = codes.iter().flat_map(|code| code.as_slice().iter().copied()).collect::<Vec<_>>();
+            ckb_blake2b256(&hashes)
+        };
+        if key.assets[1].code_hash() != asset || key.deployment != deployment {
             return Err(PoolHistoryError::TickDeployment.into());
         }
         let pool_hash = script_hash(&source.pool_type);
@@ -372,6 +387,16 @@ fn advance(
         let plan = prepare_swap(pool, prior.balances, prior.index, request)?;
         return (plan.successor == balances && same_swap_proof(&proof, &plan.proof)).then_some(plan.index);
     }
+    if let Some(range) = &contracts.range_receipts
+        && tx
+            .outputs()
+            .get(companion + 1)
+            .and_then(|cell| cell.type_().to_opt())
+            .is_some_and(|script| script.code_hash() == contracts.receipt_code && script.hash_type().as_slice() == [4])
+        && script.as_ref().is_some_and(|script| script.code_hash() == contracts.position_code && script.hash_type().as_slice() == [4])
+    {
+        return advance_range_swap(prior, balances, state, contracts, range, key);
+    }
     if balances.root == prior.balances.root {
         return (balances.tick == prior.balances.tick
             && balances.price == prior.balances.price
@@ -422,6 +447,76 @@ fn advance(
         return None;
     }
     prior.index.apply_range_update(&update)
+}
+
+fn advance_range_swap(
+    prior: TickSnapshot,
+    successor: PoolBalances,
+    state: &StateTransition<'_>,
+    contracts: &TickContracts<'_>,
+    range: &RangeReceiptContracts<'_>,
+    key: &PoolKey,
+) -> Option<TickIndex> {
+    let pool = prior.pool;
+    let state_output = usize::try_from(u32::from(state.point.index())).ok()?;
+    let tx = state.transaction;
+    let data = |offset| Some(tx.outputs_data().get(state_output + offset)?.raw_data());
+    let swap_output = tx.outputs().get(state_output + 4)?;
+    let funding_output = tx.outputs().get(state_output + 5)?;
+    let owner = script_hash(&swap_output.lock());
+    if script_hash(&funding_output.lock()) != owner
+        || swap_output.type_().to_opt()? != receipt_script(pool, &prior.state, contracts.receipt_code.clone())
+        || funding_output.type_().to_opt()? != receipt_script(pool, &prior.state, range.funding_code.clone())
+    {
+        return None;
+    }
+    let swap_data = data(4)?;
+    let funding_data = data(5)?;
+    let swap = range.swap.decode_fields(&swap_data).ok()?;
+    let funding = range.funding.decode_fields(&funding_data).ok()?;
+    for receipt in [&swap, &funding] {
+        if field::<32>(receipt, "pool")? != pool || field::<32>(receipt, "owner")? != owner {
+            return None;
+        }
+    }
+    let base = field::<32>(&funding, "deployment_base")?;
+    let swap_code = field::<32>(&swap, "swap_code")?;
+    let funding_base = field::<32>(&swap, "funding_base")?;
+    if u64::from_le_bytes(field(&funding, "mode")?) != 16
+        || swap_code != contracts.receipt_code.as_slice()
+        || funding_base != ckb_blake2b256(&[base.as_slice(), range.funding_code.as_slice()].concat())
+        || key.deployment != ckb_blake2b256(&[funding_base, swap_code].concat())
+    {
+        return None;
+    }
+    let position_output = tx.outputs().get(state_output + 3)?;
+    let position_data = data(3)?;
+    let position = contracts.position.decode_fields(&position_data).ok()?;
+    if field::<32>(&position, "pool")? != pool
+        || field::<32>(&position, "owner")? != owner
+        || script_hash(&position_output.lock()) != owner
+    {
+        return None;
+    }
+    let span =
+        TickRange::new(u64::from_le_bytes(field(&position, "lower")?), u64::from_le_bytes(field(&position, "upper")?), key.spacing)?;
+    let witness_index = tx.inputs().len().max(tx.outputs().len()).checked_add(state_output)?;
+    let proof = witness_output(tx, witness_index)??;
+    let tape = RangeTape::parse(&proof, u64::from_le_bytes(field(&swap, "mode")?), key.fee)?;
+    if !tape.matches_position_balance(position_data.get(80..)?) {
+        return None;
+    }
+    let (opening, index) = if let Some(withdrawal) = tape.withdrawal {
+        replay_range_funding(prior.balances, prior.index, span, FundingChange::Remove, tape.withdrawn, withdrawal)?
+    } else {
+        (prior.balances, prior.index)
+    };
+    let swap = prepare_swap(pool, opening, index, tape.request)?;
+    if !tape.matches_midpoint(swap.successor) || !same_swap_proof(tape.swaps, &swap.proof) {
+        return None;
+    }
+    let (closing, index) = replay_range_funding(swap.successor, swap.index, span, FundingChange::Add, tape.added, tape.deposit)?;
+    (closing == successor).then_some(index)
 }
 
 fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Digest, fee_bps: u64) -> Option<(u64, Request)> {

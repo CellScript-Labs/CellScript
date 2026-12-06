@@ -151,7 +151,7 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
         let id = format!("{}-{}", program.name, hex::encode(group.calc_script_hash().as_slice()));
         let stem = &program.name;
         artifacts_input.push(json!({"id":id,"package_coordinate":coordinate,"lock_node_id":format!("frozen-root:{}:{package_id}",context["lock_hash"].as_str().context("lock hash missing")?),
-            "entry":{"kind":if program.action{"action"}else{"lock"},"name":"verify"},"script_role":role,
+            "entry":{"kind":if program.action{"action"}else{"lock"},"name":program.entry},"script_role":role,
             "files":{"artifact":format!("{stem}.elf"),"metadata":format!("{stem}.elf.meta.json"),"lowering_record":format!("{stem}.elf.lowering.json"),"source_map":format!("{stem}.elf.sourcemap.json"),"builder_manifest":format!("{stem}-sdk/cellscript-builder-manifest.json")},
             "deployment":{"network":{"chain_id":backend.chain,"genesis_hash":backend.genesis},"artifact_hash":hex::encode(ckb_hash::blake2b_256(program.code())),"script":group_script,"code_cell_dep":dependency(&dep)}}));
         let (location, index) = group_inputs

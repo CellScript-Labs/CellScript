@@ -28,10 +28,15 @@ pub struct Program {
     pub name: String,
     source_snapshot: Value,
     action: bool,
+    entry: &'static str,
 }
 
 impl Program {
     pub fn compile(root: &Path, name: &str, action: bool) -> Self {
+        Self::compile_entry(root, name, action, "verify")
+    }
+
+    pub fn compile_entry(root: &Path, name: &str, action: bool, entry: &'static str) -> Self {
         let manifest = root.join("Cell.toml");
         let mut text = std::fs::read_to_string(&manifest).unwrap();
         if !text.contains("[environments.dev]") {
@@ -54,7 +59,7 @@ impl Program {
             Utf8Path::from_path(root).unwrap(),
             "dev",
             CompileOptions { diagnostics: CompilerDiagnostics::default(), ..Default::default() },
-            if action { EntrySelection::Action("verify".into()) } else { EntrySelection::Lock("verify".into()) },
+            if action { EntrySelection::Action(entry.into()) } else { EntrySelection::Lock(entry.into()) },
         )
         .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert_eq!(std::fs::read(root.join("Cell.lock")).unwrap(), lock, "compilation must not repin");
@@ -85,7 +90,7 @@ impl Program {
             .collect::<Vec<_>>();
         let source_snapshot =
             json!({"schema":"cellscript-finance-archived-source-v1","context_id":module.context_identity(),"units":units});
-        Self { module, metadata, name: name.into(), source_snapshot, action }
+        Self { module, metadata, name: name.into(), source_snapshot, action, entry }
     }
 
     pub fn code(&self) -> &[u8] {
@@ -102,9 +107,9 @@ impl Program {
 
     pub fn witness(&self, args: &[EntryWitnessArg]) -> packed::Bytes {
         let bytes = if self.action {
-            self.metadata.actions.iter().find(|action| action.name == "verify").unwrap().entry_witness_args(args)
+            self.metadata.actions.iter().find(|action| action.name == self.entry).unwrap().entry_witness_args(args)
         } else {
-            self.metadata.locks.iter().find(|lock| lock.name == "verify").unwrap().entry_witness_args(args)
+            self.metadata.locks.iter().find(|lock| lock.name == self.entry).unwrap().entry_witness_args(args)
         }
         .unwrap_or_else(|error| panic!("{} generated entry encoding: {error}", self.name));
         packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(bytes)).pack()).build().as_bytes().pack()

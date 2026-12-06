@@ -87,6 +87,7 @@ fn settle(
         state_output: 0,
         pool_entry: programs.pool.witness(&coordinates)?,
         receipt_entry: programs.swap.witness(&coordinates)?,
+        range_entries: None,
         proof: &plan.proof,
     };
     let witnesses = swap_witnesses([leg], inputs.len(), outputs.len())

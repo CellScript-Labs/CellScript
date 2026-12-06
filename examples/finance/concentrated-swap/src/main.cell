@@ -5,10 +5,13 @@ use finance_concentrated_math::{
     swap_step
 };
 
-use finance_concentrated_position::PoolState;
+use finance_concentrated_position::{PoolState, PositionState};
+
+use finance_concentrated_position_accounting::{PositionBalance, PositionSettlement, check_transcript_funding};
 
 use finance_concentrated_tick_index::{
     Tick,
+    RangeLiquidityChange,
     check_witness_swap_boundary,
     check_witness_swap_exhaustion,
     check_witness_swap_crossing
@@ -36,6 +39,10 @@ private const DONATING_PAIR_HEADER_BYTES: u64 = 136;
 
 private const MAX_TAPE_BYTES: u64 = 17192;
 
+private const RANGE_HEADER_BYTES: u64 = 184;
+
+private const RANGE_RECORD_BYTES: u64 = 1364;
+
 public resource SwapReceipt has store {
     pool: Hash,
     owner: Hash,
@@ -43,6 +50,21 @@ public resource SwapReceipt has store {
     specified: u64,
     limit: u64,
     price_limit: u128,
+}
+
+public resource RangeSwapReceipt has store {
+    pool: Hash,
+    owner: Hash,
+    mode: u64,
+    funding_base: Hash,
+    swap_code: Hash,
+}
+
+public resource RangeFundingReceipt has store {
+    pool: Hash,
+    owner: Hash,
+    mode: u64,
+    deployment_base: Hash,
 }
 
 private struct ReceiptOrigin has fixed, serializable {
@@ -58,12 +80,34 @@ private struct DonationAccount has fixed {
     growth: u128,
 }
 
+private struct FundingRecord has fixed {
+    principal_a: u128,
+    principal_b: u128,
+    active: u128,
+    root: Hash,
+}
+
 public action verify(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
     if (inputs == 0) {
         require outputs == 1;
-        require valid_swap(input_index, output_index);
+        let output = source::group_output(0);
+        let bytes = ckb::cell_data_size(output);
+        require (bytes == 104) || (bytes == 136);
+        require valid_swap(input_index, output_index, bytes == 136);
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
+public action verify_funding(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if (inputs == 0) {
+        require outputs == 1;
+        require valid_funding_receipt(input_index, output_index);
     } else {
         require (inputs == 1) && (outputs == 0);
         require valid_refund(input_index, output_index);
@@ -76,42 +120,49 @@ private fn valid_refund(input_index: u64, output_index: u64) -> bool {
     }
     let input = source::input(input_index);
     let output = source::output(output_index);
-    if ((ckb::cell_data_size(input) != 104) || ckb::cell_has_type(output) || (ckb::cell_data_size(output) != 0)) {
+    let bytes = ckb::cell_data_size(input);
+    if (((bytes != 104) && (bytes != 136)) || ckb::cell_has_type(output) || (ckb::cell_data_size(output) != 0)) {
         return false;
     }
     ckb::require_cell_type_hash(input, ckb::current_script_hash());
-    let owner = ckb::input::<SwapReceipt>(input_index).data.owner;
+    let owner = Hash::from_bytes(ckb::cell_data_bytes32(input, 32));
     ckb::require_cell_lock_hash(input, owner);
     ckb::require_cell_lock_hash(output, owner);
     return ckb::cell_capacity(input) == ckb::cell_capacity(output);
 }
 
-private fn valid_swap(input_index: u64, output_index: u64) -> bool {
+private fn valid_swap(input_index: u64, output_index: u64, mixed: bool) -> bool {
     if ((input_index > 28) || (output_index > 26)) {
         return false;
     }
     let before = source::input(input_index);
     let after = source::output(output_index);
-    let receipt_index = output_index + 3;
+    let receipt_index = output_index + (if mixed { 4 } else { 3 });
     let receipt_view = source::output(receipt_index);
-    if ((ckb::cell_data_size(before) != 504) || (ckb::cell_data_size(after) != 504) || (ckb::cell_data_size(receipt_view) != 104)) {
+    let receipt_size = if mixed { 136 } else { 104 };
+    if ((ckb::cell_data_size(before) != 504) || (ckb::cell_data_size(after) != 504) || (ckb::cell_data_size(receipt_view) != receipt_size)) {
         return false;
     }
-    let receipt = ckb::output::<SwapReceipt>(receipt_index).data;
-    if ((receipt.mode > 11) || ((receipt.mode >= 4) && (input_index > 27))) {
+    let mode = if mixed { ckb::output::<RangeSwapReceipt>(receipt_index).data.mode } else { ckb::output::<SwapReceipt>(receipt_index).data.mode };
+    if ((mode > 15) || ((mode >= 12) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
         return false;
     }
+    let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
+    let owner = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 32));
     ckb::require_cell_type_hash(receipt_view, ckb::current_script_hash());
-    ckb::require_cell_type_hash(before, receipt.pool);
-    ckb::require_cell_type_hash(after, receipt.pool);
-    ckb::require_cell_lock_hash(receipt_view, receipt.owner);
+    ckb::require_cell_type_hash(before, pool);
+    ckb::require_cell_type_hash(after, pool);
+    ckb::require_cell_lock_hash(receipt_view, owner);
     let identity = ckb::hash_data_packed(new ReceiptOrigin {
-        pool: receipt.pool,
+        pool: pool,
         previous_tx: ckb::input_out_point_tx_hash(before),
         previous_index: ckb::input_out_point_index(before),
     });
     ckb::require_cell_type_args32(receipt_view, identity.0);
-    return check_execution(input_index, output_index, receipt_index, receipt.pool, receipt.owner);
+    if (mixed && (!funding_receipt(receipt_index + 1, receipt_index, pool, owner, identity))) {
+        return false;
+    }
+    return check_execution(input_index, output_index, receipt_index, pool, owner, mode, mixed);
 }
 
 private fn read_u128(index: u64, offset: u64) -> u128 {
@@ -175,24 +226,226 @@ private fn donate(active: u128, root: Hash, amount: u128, wallet: u128, fees: u1
     };
 }
 
-private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> bool {
-    let receipt = ckb::output::<SwapReceipt>(receipt_index).data;
-    let paired = receipt.mode >= 4;
-    let donating = receipt.mode >= 8;
-    let mut a_to_b = (receipt.mode % 2) == 0;
-    let mut exact_input = receipt.mode % 4 < 2;
-    let mut remaining = receipt.specified as u128;
-    let mut limit = receipt.limit as u128;
-    let mut price_limit = receipt.price_limit;
+private fn read_funding(index: u64, offset: u64) -> FundingRecord {
+    let view = source::input(index);
+    return new FundingRecord {
+        principal_a: read_u128(index, offset),
+        principal_b: read_u128(index, offset + 16),
+        active: read_u128(index, offset + 32),
+        root: Hash::from_bytes(witness::bytes32(view, offset + 48)),
+    };
+}
+
+private fn read_funding_balance(index: u64, offset: u64) -> PositionBalance {
+    let view = source::input(index);
+    return new PositionBalance {
+        liquidity: read_u128(index, offset + 80),
+        checkpoint_a: read_u128(index, offset + 96),
+        checkpoint_b: read_u128(index, offset + 112),
+        owed_a: read_u128(index, offset + 128),
+        owed_b: read_u128(index, offset + 144),
+        fraction_a: witness::u64_le(view, offset + 160),
+        fraction_b: witness::u64_le(view, offset + 168),
+    };
+}
+
+private fn valid_transcript_funding(index: u64, beginning: u64, pool_input: u64, pool: Hash, price: u128,
+tick: u64, active: u128, root: Hash, growth_a: u128, growth_b: u128) -> bool {
+    let view = source::input(index);
+    let removed = witness::u64_le(view, beginning + 64) as u128;
+    let deposit = witness::u64_le(view, beginning + 72) as u128;
+    let first = beginning + RANGE_HEADER_BYTES;
+    let previous = ckb::input::<PoolState>(pool_input).data;
+    let opening = ckb::input::<PositionState>(pool_input + 3).data;
+    let mut position_liquidity = opening.liquidity;
+    let mut checkpoint_a = opening.checkpoint_a;
+    let mut checkpoint_b = opening.checkpoint_b;
+    let mut owed_a = opening.owed_a;
+    let mut owed_b = opening.owed_b;
+    let mut fraction_a = opening.fraction_a;
+    let mut fraction_b = opening.fraction_b;
+    for phase in 0..2 {
+        let increase = phase == 1;
+        if ((!increase) && (removed == 0)) {
+            continue;
+        }
+        let offset = first + (if increase && (removed != 0) { RANGE_RECORD_BYTES } else { 0 });
+        let record = read_funding(index, offset);
+        let balance = new PositionBalance {
+            liquidity: position_liquidity,
+            checkpoint_a: checkpoint_a,
+            checkpoint_b: checkpoint_b,
+            owed_a: owed_a,
+            owed_b: owed_b,
+            fraction_a: fraction_a,
+            fraction_b: fraction_b,
+        };
+        let current = if increase { tick } else { previous.tick_index };
+        let amount = if increase { deposit } else { removed };
+        let active_before = if increase { active } else { previous.active_liquidity };
+        let global_a = if increase { growth_a } else { previous.fee_growth_a };
+        let global_b = if increase { growth_b } else { previous.fee_growth_b };
+        let range = new RangeLiquidityChange {
+            lower: opening.lower,
+            upper: opening.upper,
+            current: current,
+            spacing: previous.tick_spacing,
+            amount: amount,
+            increase: increase,
+            active_before: active_before,
+            active_after: record.active,
+            global_a: global_a,
+            global_b: global_b,
+        };
+        let amounts = new PositionSettlement {
+            price: if increase { price } else { previous.sqrt_price },
+            principal_a: record.principal_a,
+            principal_b: record.principal_b,
+            collect_a: 0,
+            collect_b: 0,
+        };
+        let prior_root = if increase { root } else { previous.tick_root };
+        let next = read_funding_balance(index, offset);
+        if (!check_transcript_funding(index, offset + 176, pool, range, prior_root, record.root, balance, next, amounts)) {
+            return false;
+        }
+        position_liquidity = next.liquidity;
+        checkpoint_a = next.checkpoint_a;
+        checkpoint_b = next.checkpoint_b;
+        owed_a = next.owed_a;
+        owed_b = next.owed_b;
+        fraction_a = next.fraction_a;
+        fraction_b = next.fraction_b;
+    }
+    return true;
+}
+
+private struct FundingCodes has fixed, serializable {
+    base: Hash,
+    funding: Hash,
+}
+
+private fn funding_receipt(index: u64, swap_index: u64, pool: Hash, owner: Hash, identity: Hash) -> bool {
+    let peer = source::output(index);
+    let swap = source::output(swap_index);
+    if ((ckb::cell_data_size(peer) != 104) || (!ckb::cell_has_type(peer)) || (ckb::cell_type_hash_type(peer) != 4)) {
+        return false;
+    }
+    ckb::require_cell_type_args32(peer, identity.0);
+    ckb::require_cell_lock_hash(peer, owner);
+    let receipt = ckb::output::<RangeFundingReceipt>(index).data;
+    let codes = new FundingCodes {
+        base: receipt.deployment_base,
+        funding: ckb::cell_type_code_hash(peer),
+    };
+    return (receipt.pool == pool) && (receipt.owner == owner) && (receipt.mode == 16) &&
+        (ckb::hash_data_packed(codes) == Hash::from_bytes(ckb::cell_data_bytes32(swap, 72)));
+}
+
+private struct SwapCodes has fixed, serializable {
+    base: Hash,
+    swap: Hash,
+}
+
+private fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
+    let input_count = ckb::cell_count(source::input(0));
+    let output_count = ckb::cell_count(source::output(0));
+    if ((input_index > 26) || (output_index > 24) || (input_index + 5 >= input_count) || (output_index + 7 >= output_count)) {
+        return false;
+    }
+    let prior = source::input(input_index);
+    let next = source::output(output_index);
+    let swap = source::output(output_index + 4);
+    let peer = source::output(output_index + 5);
+    if or {
+        ckb::cell_data_size(prior) != 504,
+        ckb::cell_data_size(next) != 504,
+        ckb::cell_data_size(swap) != 136,
+        ckb::cell_data_size(peer) != 104,
+        ckb::cell_data_size(source::input(input_index + 3)) != 176,
+        ckb::cell_data_size(source::output(output_index + 3)) != 176,
+    }
+    {
+        return false;
+    }
+    ckb::require_cell_type_hash(peer, ckb::current_script_hash());
+    let receipt = ckb::output::<RangeSwapReceipt>(output_index + 4).data;
+    if ((receipt.mode < 12) || (receipt.mode > 15)) {
+        return false;
+    }
+    ckb::require_cell_type_hash(prior, receipt.pool);
+    ckb::require_cell_type_hash(next, receipt.pool);
+    let identity = ckb::hash_data_packed(new ReceiptOrigin {
+        pool: receipt.pool,
+        previous_tx: ckb::input_out_point_tx_hash(prior),
+        previous_index: ckb::input_out_point_index(prior),
+    });
+    if ((!ckb::cell_has_type(swap)) || (ckb::cell_type_hash_type(swap) != 4)) {
+        return false;
+    }
+    ckb::require_cell_type_args32(swap, identity.0);
+    ckb::require_cell_lock_hash(swap, receipt.owner);
+    let codes = new SwapCodes {
+        base: Hash::from_bytes(ckb::cell_data_bytes32(swap, 72)),
+        swap: ckb::cell_type_code_hash(swap),
+    };
+    let fixed_deployment = Hash::from_bytes(ckb::cell_data_bytes32(prior, 96));
+    if ((ckb::hash_data_packed(codes) != fixed_deployment) || (!funding_receipt(output_index + 5, output_index + 4, receipt.pool, receipt.owner, identity))) {
+        return false;
+    }
+    let cell_witnesses = if input_count > output_count { input_count } else { output_count };
+    let proof_index = cell_witnesses + output_index;
+    let proof_view = source::input(proof_index);
+    let tape = witness::bounded_output_type(proof_view, MAX_TAPE_BYTES);
+    let raw = witness::bounded_raw(proof_view, 65536);
+    if ((raw.size < tape.size) || (tape.size <= RANGE_HEADER_BYTES)) {
+        return false;
+    }
+    let beginning = raw.size - tape.size;
+    let withdrawn = witness::u64_le(proof_view, beginning + 64) as u128;
+    let deposit = witness::u64_le(proof_view, beginning + 72) as u128;
+    let offset = beginning + RANGE_HEADER_BYTES + (if withdrawn != 0 { RANGE_RECORD_BYTES } else { 0 });
+    if ((withdrawn > MAX_AMOUNT) || (deposit == 0) || (deposit > MAX_AMOUNT) || (tape.size <= offset + RANGE_RECORD_BYTES - beginning)) {
+        return false;
+    }
+    let tick = witness::u64_le(proof_view, beginning + 80);
+    let price = read_u128(proof_index, beginning + 88);
+    let active = read_u128(proof_index, beginning + 104);
+    let root = Hash::from_bytes(witness::bytes32(proof_view, beginning + 120));
+    let growth_a = read_u128(proof_index, beginning + 152);
+    let growth_b = read_u128(proof_index, beginning + 168);
+    return valid_transcript_funding(proof_index, beginning, input_index, receipt.pool, price, tick, active, root, growth_a, growth_b);
+}
+
+private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash, mode: u64,
+mixed: bool) -> bool {
+    let paired = (mode >= 4) && (!mixed);
+    let donating = paired && (mode >= 8);
+    let mut a_to_b = (mode % 2) == 0;
+    let mut exact_input = mode % 4 < 2;
+    let mut remaining = 0 as u128;
+    let mut limit = 0 as u128;
+    let mut price_limit = 0 as u128;
     let previous = ckb::input::<PoolState>(input_index).data;
     let successor = ckb::output::<PoolState>(output_index).data;
-    if ((!valid_order(previous.sqrt_price, price_limit, remaining, limit, a_to_b)) || (!same_accounting_scope(input_index,
-    output_index))) {
+    if (!same_accounting_scope(input_index, output_index)) {
         return false;
+    }
+    if (!mixed) {
+        let receipt = ckb::output::<SwapReceipt>(receipt_index).data;
+        remaining = receipt.specified as u128;
+        limit = receipt.limit as u128;
+        price_limit = receipt.price_limit;
+        if (!valid_order(previous.sqrt_price, price_limit, remaining, limit, a_to_b)) {
+            return false;
+        }
     }
     let input_count = ckb::cell_count(source::input(0));
     let output_count = ckb::cell_count(source::output(0));
     if (paired && ((input_index + 4 >= input_count) || (output_index + 5 >= output_count))) {
+        return false;
+    }
+    if (mixed && ((input_index + 5 >= input_count) || (output_index + 7 >= output_count))) {
         return false;
     }
     let cell_witnesses = if input_count > output_count {
@@ -204,14 +457,31 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
     let source_view = source::input(proof_index);
     let tape = witness::bounded_output_type(source_view, MAX_TAPE_BYTES);
     let raw = witness::bounded_raw(source_view, 65536);
-    let header_bytes = if donating {
+    if ((raw.size < tape.size) || (mixed && (tape.size <= RANGE_HEADER_BYTES))) {
+        return false;
+    }
+    let beginning = raw.size - tape.size;
+    if (mixed) {
+        remaining = witness::u64_le(source_view, beginning) as u128;
+        limit = witness::u64_le(source_view, beginning + 8) as u128;
+        price_limit = read_u128(proof_index, beginning + 16);
+        if (!valid_order(previous.sqrt_price, price_limit, remaining, limit, a_to_b)) {
+            return false;
+        }
+    }
+    let withdrawn = if mixed { witness::u64_le(source_view, beginning + 64) as u128 } else { 0 as u128 };
+    let deposit = if mixed { witness::u64_le(source_view, beginning + 72) as u128 } else { 0 as u128 };
+    let deposit_offset = beginning + RANGE_HEADER_BYTES + (if withdrawn != 0 { RANGE_RECORD_BYTES } else { 0 });
+    let header_bytes = if mixed {
+        deposit_offset + RANGE_RECORD_BYTES - beginning
+    } else if donating {
         DONATING_PAIR_HEADER_BYTES
     } else if paired {
         PAIR_HEADER_BYTES
     } else {
         0
     };
-    if ((raw.size < tape.size) || (tape.size <= header_bytes)) {
+    if (tape.size <= header_bytes) {
         return false;
     }
     let records = tape.size - header_bytes;
@@ -219,7 +489,6 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
         return false;
     }
     let slots = records / STEP_BYTES;
-    let beginning = raw.size - tape.size;
     let mut order_end = slots;
     let mut order_tick = successor.tick_index;
     let mut wallet_a = 0 as u128;
@@ -260,6 +529,45 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
     let mut net = 0 as u128;
     let mut payout = 0 as u128;
     let mut stopped = false;
+    if (mixed) {
+        let position_in = source::input(input_index + 3);
+        let position_out = source::output(output_index + 3);
+        if or {
+            ckb::cell_data_size(position_in) != 176,
+            ckb::cell_data_size(position_out) != 176,
+            ckb::cell_data_blake2b_span(position_in, 0, 80) != ckb::cell_data_blake2b_span(position_out, 0, 80),
+            ckb::input::<PositionState>(input_index + 3).data.pool != pool,
+            ckb::input::<PositionState>(input_index + 3).data.owner != owner,
+            deposit == 0,
+            deposit > MAX_AMOUNT,
+            withdrawn > MAX_AMOUNT,
+        }
+        {
+            return false;
+        }
+        ckb::require_cell_type_hash(position_out, ckb::cell_type_hash(position_in));
+        ckb::require_cell_lock_hash(position_in, owner);
+        ckb::require_cell_lock_hash(position_out, owner);
+        order_tick = witness::u64_le(source_view, beginning + 80);
+        wallet_a = read_u128(proof_index, beginning + 32);
+        wallet_b = read_u128(proof_index, beginning + 48);
+        if ((wallet_a > MAX_AMOUNT) || (wallet_b > MAX_AMOUNT) || (!pair_input(input_index + 4, owner, previous.asset_a, wallet_a)) || (!pair_input(input_index + 5, owner, previous.asset_b, wallet_b))) {
+            return false;
+        }
+        if (withdrawn != 0) {
+            let offset = beginning + RANGE_HEADER_BYTES;
+            let record = read_funding(proof_index, offset);
+            if ((principal_a < record.principal_a) || (principal_b < record.principal_b) || (record.active > MAX_AMOUNT)) {
+                return false;
+            }
+            wallet_a = wallet_a + record.principal_a;
+            wallet_b = wallet_b + record.principal_b;
+            principal_a = principal_a - record.principal_a;
+            principal_b = principal_b - record.principal_b;
+            root = record.root;
+            liquidity = record.active;
+        }
+    }
     if (donating) {
         let donation = beginning + PAIR_HEADER_BYTES;
         let first_a = witness::u64_le(source_view, donation);
@@ -403,7 +711,7 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
                 return false;
             }
             let final_order = slot + 1 == slots;
-            if (!paired) {
+            if ((!paired) && (!mixed)) {
                 return check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b) && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout);
             }
             let fee = gross - net;
@@ -444,6 +752,26 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
                 return false;
             }
             if (final_order) {
+                if (mixed) {
+                    let record = read_funding(proof_index, deposit_offset);
+                    return and {
+                        wallet_a >= record.principal_a,
+                        wallet_b >= record.principal_b,
+                        price == read_u128(proof_index, beginning + 88),
+                        liquidity == read_u128(proof_index, beginning + 104),
+                        root == Hash::from_bytes(witness::bytes32(source_view, beginning + 120)),
+                        growth_a == read_u128(proof_index, beginning + 152),
+                        growth_b == read_u128(proof_index, beginning + 168),
+                        check_successor(output_index, price, tick, record.active, record.root, growth_a, growth_b),
+                        ckb::cell_data_blake2b_span(source::output(output_index + 3), 80, 96) == ckb::hash_data_packed(read_funding_balance(proof_index, deposit_offset)),
+                        successor.principal_a == principal_a + record.principal_a,
+                        successor.principal_b == principal_b + record.principal_b,
+                        successor.position_fees_a == fees_a,
+                        successor.position_fees_b == fees_b,
+                        pair_output(output_index + 6, owner, previous.asset_a, wallet_a - record.principal_a),
+                        pair_output(output_index + 7, owner, previous.asset_b, wallet_b - record.principal_b),
+                    };
+                }
                 return and {
                     check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b),
                     successor.principal_a == principal_a,

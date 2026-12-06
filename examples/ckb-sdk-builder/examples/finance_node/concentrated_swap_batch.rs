@@ -62,6 +62,7 @@ pub(super) fn run(
             state_output,
             pool_entry: programs.pool.witness(&coordinates)?,
             receipt_entry: programs.swap.witness(&coordinates)?,
+            range_entries: None,
             proof: &plan.proof,
         });
     }
@@ -86,7 +87,7 @@ pub(super) fn run(
         [&points[6], &points[7], &points[8], &points[11], &points[5], &points[12]].map(Clone::clone),
         second_live.position.boundaries[1],
     )?;
-    let same_pool = swap_transcript::run(
+    let (same_pool, same_pool_cells) = swap_transcript::run(
         node,
         programs,
         second,
@@ -95,10 +96,19 @@ pub(super) fn run(
         [adjacent[6].clone(), adjacent[5].clone()],
         second_live.position.boundaries,
     )?;
+    let range_settlements = range_settlement::run(
+        node,
+        programs,
+        second,
+        wallet,
+        second_live,
+        [&same_pool_cells[0], &same_pool_cells[1], &same_pool_cells[2]].map(Clone::clone),
+        same_pool_cells[5].clone(),
+    )?;
     Ok(json!({"pools":[prefixed(&script_hash(&first.identity)),prefixed(&script_hash(&second.identity))],
         "amounts":[first_quote,second_quote],"wallet_before":opening,"wallet_after":closing,
         "pool_out_points":[prefixed(points[0].as_slice()),prefixed(points[6].as_slice())],
-        "crossings":[first_plan.crossings,second_plan.crossings],"same_pool":same_pool}))
+        "crossings":[first_plan.crossings,second_plan.crossings],"same_pool":same_pool,"range_settlements":range_settlements}))
 }
 
 fn quote(pool: &Pool, live: &LivePosition, request: Request) -> Result<(SwapExecution, [u64; 2])> {

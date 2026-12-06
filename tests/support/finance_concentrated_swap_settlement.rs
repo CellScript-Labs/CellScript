@@ -5,7 +5,14 @@ use concentrated_swaps::{quote_swap, Amount, Direction, Estimate, Request, Snaps
 pub(super) fn witness_leg<'a>(programs: &Programs, proof: &'a [u8], state_input: usize, state_output: usize) -> SwapWitness<'a> {
     let coordinates = [Arg::U64(state_input as u64), Arg::U64(state_output as u64)];
     let entry = |program: &Program| packed::WitnessArgs::from_slice(&program.witness(&coordinates).raw_data()).unwrap();
-    SwapWitness { state_input, state_output, pool_entry: entry(&programs.pool), receipt_entry: entry(&programs.swap), proof }
+    SwapWitness {
+        state_input,
+        state_output,
+        pool_entry: entry(&programs.pool),
+        receipt_entry: entry(&programs.swap),
+        range_entries: None,
+        proof,
+    }
 }
 
 fn swap_witnesses(programs: &Programs, proof: &[u8], inputs: usize, outputs: usize) -> Vec<packed::Bytes> {

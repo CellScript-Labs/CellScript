@@ -168,6 +168,7 @@ fn replays_funding_and_crossing_witnesses_at_nonzero_coordinates_across_replacem
         reserve_code: [2; 32].pack(),
         position_code: [4; 32].pack(),
         receipt_code: [5; 32].pack(),
+        range_receipts: None,
     };
     let empty = TickIndex::reconstruct(pool, [0; 32], []).unwrap();
     let (opened, first, index) = f.funding(&f.source.creation, f.initial, empty, position.boundaries);
@@ -259,6 +260,7 @@ fn resumes_nonempty_on_disk_checkpoint_past_the_genesis_replay_limit() {
         reserve_code: [2; 32].pack(),
         position_code: [4; 32].pack(),
         receipt_code: [5; 32].pack(),
+        range_receipts: None,
     };
     let empty = TickIndex::reconstruct(pool, [0; 32], []).unwrap();
     let (opened, balances, index) = f.funding(&f.source.creation, f.initial, empty, opening.boundaries);

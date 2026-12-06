@@ -347,6 +347,37 @@ next_root: Hash) -> bool {
     return check_witness_range_liquidity(pool, change, lower_before, lower_after, upper_before, upper_after,
     index, lower + 130, upper + 130, prior_root, intermediate_root, next_root);
 }
+
+public fn check_transcript_funding(index: u64, lower: u64, pool: Hash, change: RangeLiquidityChange,
+prior_root: Hash, next_root: Hash, before: PositionBalance, after: PositionBalance, amounts: PositionSettlement) -> bool {
+    let view = source::input(index);
+    let upper = lower + 578;
+    if or {
+        witness::byte(view, lower + 32) > 1,
+        witness::byte(view, lower + 97) > 1,
+        witness::byte(view, upper + 32) > 1,
+        witness::byte(view, upper + 97) > 1,
+    }
+    {
+        return false;
+    }
+    let lower_before = witness_tick(index, lower);
+    let lower_after = witness_tick(index, lower + 65);
+    let upper_before = witness_tick(index, upper);
+    let upper_after = witness_tick(index, upper + 65);
+    let intermediate_root = Hash::from_bytes(witness::bytes32(view, upper + 578));
+    return check_witness_range_liquidity(pool, change, lower_before, lower_after, upper_before, upper_after,
+    index, lower + 130, upper + 130, prior_root, intermediate_root, next_root) && funding_equations(
+        change: change,
+        amounts: amounts,
+        before: before,
+        after: after,
+        lower_before: lower_before,
+        lower_after: lower_after,
+        upper_before: upper_before,
+        upper_after: upper_after,
+    );
+}
 // The companion pool Type authenticates these exact four leaves against its
 // old and new tick roots. The position Type supplies its own balances.
 public fn check_witnessed_funding_amounts(index: u64, change: RangeLiquidityChange, before: PositionBalance,

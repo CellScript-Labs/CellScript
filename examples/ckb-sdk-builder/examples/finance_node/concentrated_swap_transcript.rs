@@ -72,7 +72,7 @@ pub(super) fn run(
     custody: [packed::OutPoint; 3],
     funding: [packed::OutPoint; 2],
     bounds: [u64; 2],
-) -> Result<Value> {
+) -> Result<(Value, Vec<packed::OutPoint>)> {
     let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
     ensure!(observed.state == custody[0], "ordered settlement has a stale pool predecessor");
     let funding_cell = node.refresh(&funding[0])?;
@@ -164,6 +164,7 @@ pub(super) fn run(
         state_output: 0,
         pool_entry: programs.pool.witness(&coordinates)?,
         receipt_entry: programs.swap.witness(&coordinates)?,
+        range_entries: None,
         proof: &plan.proof,
     };
     let witnesses = swap_witnesses([witness], inputs.len(), outputs.len())
@@ -181,8 +182,11 @@ pub(super) fn run(
             && reconstructed.index.initialized().eq(plan.index.initialized()),
         "confirmed replay recovered a different ordered successor"
     );
-    Ok(json!({"pool":prefixed(&identity),"amounts":amounts,"opening_wallet":opening,"closing_wallet":closing,"donations":donations,
+    Ok((
+        json!({"pool":prefixed(&identity),"amounts":amounts,"opening_wallet":opening,"closing_wallet":closing,"donations":donations,
         "pool_out_point":prefixed(points[0].as_slice()),"intermediate_tick":tape.first_tick,
         "intermediate_credit_a":first.output,"second_input_a":second.gross_input,
-        "revision":reconstructed.balances.revision,"replayed_root":prefixed(&reconstructed.balances.root)}))
+        "revision":reconstructed.balances.revision,"replayed_root":prefixed(&reconstructed.balances.root)}),
+        points,
+    ))
 }

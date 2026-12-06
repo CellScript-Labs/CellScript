@@ -23,6 +23,8 @@ mod concentrated_pool;
 #[path = "../../finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
+#[path = "../../finance_client/concentrated_range_settlement.rs"]
+mod concentrated_range_settlement;
 #[path = "../../finance_client/concentrated_settlement.rs"]
 mod concentrated_settlement;
 #[path = "../../finance_client/concentrated_swaps.rs"]
@@ -372,6 +374,8 @@ fn application_source_hashes() -> Value {
         ("finance_client/route_search.rs", include_str!("../../finance_client/route_search.rs")),
         ("finance_client/route_quote_rpc.rs", include_str!("../../finance_client/route_quote_rpc.rs")),
         ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
+        ("finance_client/concentrated_range_settlement.rs", include_str!("../../finance_client/concentrated_range_settlement.rs")),
+        ("finance_node/concentrated_range_settlement.rs", include_str!("finance_node/concentrated_range_settlement.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
         ("finance_client/concentrated_tick_index.rs", include_str!("../../finance_client/concentrated_tick_index.rs")),
     ];

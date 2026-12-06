@@ -1,0 +1,116 @@
+use super::*;
+use crate::concentrated_range_settlement::{funding_receipt_fields, prepare_range_swap, range_receipt_fields, RangeSwapPlan};
+use crate::concentrated_settlement::{receipt_script, swap_witnesses, SwapWitness, STEPS};
+
+pub(super) fn run(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    wallet: &mut Wallet,
+    live: &LivePosition,
+    custody: [packed::OutPoint; 3],
+    funding_b: packed::OutPoint,
+) -> Result<Value> {
+    let mut custody = [custody[0].clone(), custody[1].clone(), custody[2].clone(), live.cells[3].clone()];
+    let mut position = PositionFunding { opening: live.position, account: live.account };
+    let owner = node.owner(wallet.key);
+    let owner_hash = script_hash(&owner);
+    let pool_hash = script_hash(&pool.identity);
+    let deployment = programs.settlement();
+    let swap_code = programs.swap.script(&[]).code_hash();
+    let funding_code = programs.funding.script(&[]).code_hash();
+    let mut cases = Vec::new();
+    for withdraw in [false, true] {
+        let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
+        ensure!(observed.state == custody[0], "range settlement has a stale pool input");
+        let opening = [0, if withdraw { 0 } else { value(node, &funding_b)? }];
+        let funding = [wallet.funding()?, if withdraw { wallet.funding()? } else { funding_b.clone() }];
+        let price_limit = range::price_at_tick(position.opening.boundaries[1]).context("range reinvestment price limit")?;
+        let plan = RangeSwapPlan {
+            position,
+            owner: owner_hash,
+            opening_wallet: opening,
+            withdraw: if withdraw { position.opening.liquidity / 4 } else { 0 },
+            swap: Request {
+                amount: Amount::ExactOutput { output: 4, maximum_input: 10 },
+                direction: Direction::BToA,
+                price_limit,
+                fee_bps: pool.key.fee,
+                step_limit: STEPS,
+            },
+            deposit: 256,
+        };
+        let execution = prepare_range_swap(pool_hash, pool.key.spacing, observed.balances, observed.index, plan)
+            .context("quote ordered range settlement")?;
+        if withdraw {
+            let released = execution.withdrawal.as_ref().context("no withdrawn principal")?;
+            ensure!(released.principal[1] >= u128::from(execution.swap_amounts[0]), "withdrawal must fund the swap");
+        } else {
+            ensure!(execution.deposit.principal[0] > 0, "the deposit must use A acquired by the swap");
+        }
+        let closing = execution.deposit.balances;
+        let mut outputs = pool_cells(programs, pool, closing)?;
+        position = execution.deposit.position;
+        outputs.push(cell(
+            owner.clone(),
+            Some(live.script.clone()),
+            programs.position.data("PositionState", &position.opening.fields_with_fees(position.account))?,
+        ));
+        let receipt = |code| Some(receipt_script(pool_hash, &custody[0], code));
+        outputs.push(cell(
+            owner.clone(),
+            receipt(swap_code.clone()),
+            programs.swap.data(
+                "RangeSwapReceipt",
+                &range_receipt_fields(pool_hash, owner_hash, plan.swap, deployment.funding, swap_code.unpack()),
+            )?,
+        ));
+        outputs.push(cell(
+            owner.clone(),
+            receipt(funding_code.clone()),
+            programs.funding.data("RangeFundingReceipt", &funding_receipt_fields(pool_hash, owner_hash, deployment.base))?,
+        ));
+        for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
+            outputs.push(if quantity == 0 {
+                cell(owner.clone(), None, vec![])
+            } else {
+                token_cell(&programs.asset, node, &pool.key.assets[asset], wallet.key, quantity)?
+            });
+        }
+        let expected = outputs.clone();
+        outputs.push(cell(owner.clone(), None, vec![]));
+        let inputs = custody.iter().cloned().chain(funding).chain([wallet.funding()?]).collect::<Vec<_>>();
+        let coordinates = [Arg::U64(0), Arg::U64(0)];
+        let tape = execution.tape(plan);
+        let witness = SwapWitness {
+            state_input: 0,
+            state_output: 0,
+            pool_entry: programs.pool.witness(&coordinates)?,
+            receipt_entry: programs.swap.witness(&coordinates)?,
+            range_entries: Some([programs.position.witness(&coordinates)?, programs.funding.witness(&coordinates)?]),
+            proof: &tape,
+        };
+        let witnesses = swap_witnesses([witness], inputs.len(), outputs.len())
+            .map_err(|error| anyhow::anyhow!("range witness layout: {error:?}"))?;
+        let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
+        let (signed, admission) = submit_with_limits(node, programs, &tx, 12_288, 8_192)?;
+        let label = if withdraw { "concentrated-withdraw-swap-reinvest" } else { "concentrated-swap-reinvest" };
+        let points = node.complete_submitted(&signed, label, admission)?;
+        for (point, expected) in points.iter().zip(expected) {
+            ensure!(node.refresh(point)? == expected, "committed range settlement output differs from the quote");
+        }
+        let restored = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
+        ensure!(
+            restored.state == points[0]
+                && restored.balances == closing
+                && restored.index.initialized().eq(execution.index.initialized()),
+            "confirmed range settlement replay disagrees with the quote"
+        );
+        custody = [&points[0], &points[1], &points[2], &points[3]].map(Clone::clone);
+        cases.push(json!({"case":label,"opening_wallet":opening,"closing_wallet":execution.closing_wallet,
+            "amounts":execution.swap_amounts,"withdrawn_liquidity":plan.withdraw,"added_liquidity":plan.deposit,
+            "pool_out_point":prefixed(points[0].as_slice()),"position_out_point":prefixed(points[3].as_slice()),
+            "tick_root":prefixed(&closing.root),"revision":closing.revision}));
+    }
+    Ok(json!(cases))
+}

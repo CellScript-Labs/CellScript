@@ -46,7 +46,7 @@ pub fn receipt_script(pool: Digest, predecessor: &packed::OutPoint, code: packed
     packed::Script::new_builder().hash_type(4u8).code_hash(code).args(Bytes::from(ckb_blake2b256(&bytes).to_vec()).pack()).build()
 }
 
-fn order_words(request: Request) -> (u64, u64, u64) {
+pub(super) fn order_words(request: Request) -> (u64, u64, u64) {
     let (exact_input, specified, limit) = match request.amount {
         Amount::ExactInput { gross, minimum_output } => (true, gross, minimum_output),
         Amount::ExactOutput { output, maximum_input } => (false, output, maximum_input),
@@ -200,14 +200,14 @@ fn apply_donation(mut state: PoolBalances, mut wallet: [u128; 2], amounts: [u64;
     reserves_fit(state).then_some((state, wallet))
 }
 
-fn settle_balance(mut opening: [u128; 2], request: Request, quote: &SwapExecution) -> Option<[u128; 2]> {
+pub(super) fn settle_balance(mut opening: [u128; 2], request: Request, quote: &SwapExecution) -> Option<[u128; 2]> {
     let spent = usize::from(request.direction == Direction::BToA);
     opening[spent] = opening[spent].checked_sub(u128::from(quote.input))?;
     opening[1 - spent] = opening[1 - spent].checked_add(u128::from(quote.output))?;
     reserves_fit(quote.successor).then_some(opening)
 }
 
-fn reserves_fit(state: PoolBalances) -> bool {
+pub(super) fn reserves_fit(state: PoolBalances) -> bool {
     state.principal.into_iter().enumerate().all(|(asset, principal)| {
         principal
             .checked_add(state.position_fees[asset])
@@ -221,6 +221,7 @@ pub struct SwapWitness<'a> {
     pub state_output: usize,
     pub pool_entry: packed::WitnessArgs,
     pub receipt_entry: packed::WitnessArgs,
+    pub range_entries: Option<[packed::WitnessArgs; 2]>,
     pub proof: &'a [u8],
 }
 
@@ -252,10 +253,17 @@ pub fn swap_witnesses<'a>(
         if input > 28 || output > 26 || input + 3 >= input_count || output + 4 >= output_count {
             return Err(SwapWitnessError::InvalidCoordinates { input, output });
         }
+        let receipt_offset = if swap.range_entries.is_some() { 4 } else { 3 };
+        if swap.range_entries.is_some() && (input + 5 >= input_count || output + 7 >= output_count) {
+            return Err(SwapWitnessError::InvalidCoordinates { input, output });
+        }
         let tape = packed::WitnessArgs::new_builder().output_type(Some(Bytes::copy_from_slice(swap.proof)).pack()).build();
         let tape_index = entry_count + output;
         witnesses.resize(witnesses.len().max(tape_index + 1), None);
-        for (index, witness) in [(input, swap.pool_entry), (output + 3, swap.receipt_entry), (tape_index, tape)] {
+        let slots = [(input, swap.pool_entry), (output + receipt_offset, swap.receipt_entry), (tape_index, tape)];
+        let range_slots =
+            swap.range_entries.into_iter().flat_map(|[position, funding]| [(input + 3, position), (output + 5, funding)]);
+        for (index, witness) in slots.into_iter().chain(range_slots) {
             if witnesses[index].replace(witness).is_some() {
                 return Err(SwapWitnessError::ReusedSlot(index));
             }
