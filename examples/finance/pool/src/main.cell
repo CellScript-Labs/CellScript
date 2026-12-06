@@ -39,6 +39,8 @@ private const COMPOSE_EXACT_OUTPUT_A_FOR_B: u64 = 7;
 
 private const COMPOSE_EXACT_OUTPUT_B_FOR_A: u64 = 8;
 
+private const COMPOSE_DEPOSIT_LIQUIDITY: u64 = 9;
+
 private const MAX_AMOUNT: u128 = 1000000000000;
 
 private const MINIMUM_LP: u128 = 1000;
@@ -259,6 +261,12 @@ private struct PoolBalances {
     total_lp: u128,
 }
 
+private struct DepositQuote {
+    minted: u128,
+    used_a: u128,
+    used_b: u128,
+}
+
 private struct SwapSide {
     reserve_before: u128,
     witness_amount: u128,
@@ -396,11 +404,7 @@ next: PoolBalances, shares_to_burn: u128, minimum_a: u128, minimum_b: u128, owne
     owner);
 }
 
-private fn deposit_liquidity(output_base: u64, outputs: u64, assets: PoolAssets, wallet: WalletAssets,
-prior: PoolBalances, next: PoolBalances, maximum_a: u128, maximum_b: u128, minimum_shares: u128, owner: Hash) -> bool {
-    if !wallet.valid || (maximum_a > wallet.provided_a) || (maximum_b > wallet.provided_b) {
-        return false;
-    }
+private fn quote_deposit(prior: PoolBalances, maximum_a: u128, maximum_b: u128, minimum_shares: u128) -> DepositQuote {
     let from_a = mul_div_floor(maximum_a, prior.total_lp, prior.reserve_a);
     let from_b = mul_div_floor(maximum_b, prior.total_lp, prior.reserve_b);
     let mut minted = from_a;
@@ -408,25 +412,41 @@ prior: PoolBalances, next: PoolBalances, maximum_a: u128, maximum_b: u128, minim
         minted = from_b;
     }
     if (minted == 0) || (minted < minimum_shares) || (minted > MAX_AMOUNT - prior.total_lp) {
-        return false;
+        return new DepositQuote { minted: 0, used_a: 0, used_b: 0 };
     }
     let used_a = mul_div_ceil(minted, prior.reserve_a, prior.total_lp);
     let used_b = mul_div_ceil(minted, prior.reserve_b, prior.total_lp);
     if (used_a > maximum_a) || (used_b > maximum_b) {
+        return new DepositQuote { minted: 0, used_a: 0, used_b: 0 };
+    }
+    return new DepositQuote { minted, used_a, used_b };
+}
+
+private fn matches_deposit(prior: PoolBalances, next: PoolBalances, quote: DepositQuote) -> bool {
+    return (quote.minted > 0)
+        && (next.reserve_a == prior.reserve_a + quote.used_a)
+        && (next.reserve_b == prior.reserve_b + quote.used_b)
+        && (next.total_lp == prior.total_lp + quote.minted);
+}
+
+private fn deposit_liquidity(output_base: u64, outputs: u64, assets: PoolAssets, wallet: WalletAssets,
+prior: PoolBalances, next: PoolBalances, maximum_a: u128, maximum_b: u128, minimum_shares: u128, owner: Hash) -> bool {
+    if !wallet.valid || (maximum_a > wallet.provided_a) || (maximum_b > wallet.provided_b) {
         return false;
     }
-    if (next.reserve_a != prior.reserve_a + used_a) || (next.reserve_b != prior.reserve_b + used_b) || (next.total_lp != prior.total_lp + minted) {
+    let quote = quote_deposit(prior, maximum_a, maximum_b, minimum_shares);
+    if !matches_deposit(prior, next, quote) {
         return false;
     }
-    if !refund_asset(wallet.input_a, wallet.output_a, assets.asset_a, owner, wallet.provided_a - used_a) {
+    if !refund_asset(wallet.input_a, wallet.output_a, assets.asset_a, owner, wallet.provided_a - quote.used_a) {
         return false;
     }
-    if !refund_asset(wallet.input_b, wallet.output_b, assets.asset_b, owner, wallet.provided_b - used_b) {
+    if !refund_asset(wallet.input_b, wallet.output_b, assets.asset_b, owner, wallet.provided_b - quote.used_b) {
         return false;
     }
     let new_shares = output_base + 5;
     let change = output_base + 6;
-    if (outputs <= change) || !output_shares(new_shares, minted, assets.pool, assets.pool_code, assets.lp,
+    if (outputs <= change) || !output_shares(new_shares, quote.minted, assets.pool, assets.pool_code, assets.lp,
     owner) {
         return false;
     }
@@ -567,7 +587,7 @@ private fn valid_balances(balances: PoolBalances) -> bool {
 private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
-    if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) || (mode > COMPOSE_EXACT_OUTPUT_B_FOR_A) {
+    if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) || (mode > COMPOSE_DEPOSIT_LIQUIDITY) {
         return false;
     }
     if (mode <= REDEEM_LIQUIDITY) && ((input_base > 25) || (output_base > 24)) {
@@ -679,6 +699,14 @@ private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: Wit
     if !continues_reserve(reserve_b_in, reserve_b_out, predecessor, predecessor_index + 2, prior_balances.reserve_b,
     assets.pool, controller, assets.asset_b) {
         return false;
+    }
+    if mode == COMPOSE_DEPOSIT_LIQUIDITY {
+        if (amounts.min_a != 0) || (amounts.min_b != 0) || (output_base + 3 >= outputs) {
+            return false;
+        }
+        let quote = quote_deposit(prior_balances, amounts.a_max, amounts.b_max, amounts.shares);
+        return matches_deposit(prior_balances, next_balances, quote)
+            && output_shares(output_base + 3, quote.minted, assets.pool, assets.pool_code, assets.lp, owner);
     }
     if mode <= REDEEM_LIQUIDITY {
         if (inputs <= input_base + 4) || (outputs <= output_base + 5) || !wallet_funding(input_base + 3,

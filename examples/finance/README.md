@@ -126,6 +126,13 @@ destinations and intent limits.
 | 7, A→B exact output | `b_max>0` is exact desired B output; `a_max>0` bounds A input; both `min` fields are zero |
 | 8, B→A exact output | `a_max>0` is exact desired A output; `b_max>0` bounds B input; both `min` fields are zero |
 
+Mode 9 is a composed liquidity deposit. It shares mode 3's quote, maxima,
+and LP minimum. The three pool state and reserve Cells lead the pool role
+block. The next output holds the exact minted LP shares under the supplied
+owner Lock. The funding application checks the funding and any remaining
+balances. The [backed claim deposit](claims/README.md#constant-product-liquidity-deposit)
+provides a signed example.
+
 The Pool Lock binds the A/B reserves and amount fields to sold and bought
 sides before validating a swap. One reserve predicate checks both directions
 and both execution contexts. Wallet swaps then check the owner's asset refunds

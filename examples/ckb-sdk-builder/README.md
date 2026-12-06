@@ -323,7 +323,10 @@ capacity. Confirmed RPC state is reconciled with the independent custody,
 claim and wallet model. The same wallets then fund one constant-product
 swap in each direction directly from their respective vaults. The harness
 checks the signed execution, pool admission, confirmation, actual reserve
-deltas and holder payout for each trade. [Claim package](../finance/claims/README.md)
+deltas and holder payout for each trade. It also confirms a liquidity
+deposit funded by two claims under one holder Lock. The verifier and SDK
+check the resulting pool reserves, remaining claim supplies and LP
+quantity. [Claim package](../finance/claims/README.md)
 
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \

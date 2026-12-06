@@ -78,6 +78,36 @@ transition, the actual reserve deltas, the holder's payment and unchanged LP
 supply. The pool verifier checks its own quote and continuing reserve Cells.
 The holder signs the transaction containing those outputs.
 
+### Constant-product liquidity deposit
+
+Two claim Cells under the same holder Lock can fund both sides of a deposit.
+Use the same exact pool deployment binding as for swaps. The pool's mode 9
+uses the ordinary deposit quote and accepts the proposed maximum amounts
+and minimum LP shares. The signed transaction moves both assets directly
+from their respective vault reserves into the pool's existing reserves.
+The received LP Cell is separate from the remaining claim Cells.
+
+| Absolute index | Inputs | Outputs |
+| --- | --- | --- |
+| 0 | Pool state | Continuing pool state |
+| 1 | Pool reserve A | Continuing pool reserve A |
+| 2 | Pool reserve B | Continuing pool reserve B |
+| 3 | A vault | New LP shares under the holder Lock |
+| 4 | A vault reserve | Continuing A vault |
+| 5 | A claim | Continuing A vault reserve |
+| 6 | B vault | A claim change or empty capacity refund |
+| 7 | B vault reserve | Continuing B vault |
+| 8 | B claim | Continuing B vault reserve |
+| 9 | Optional fee funding | B claim change or empty capacity refund |
+
+Use pool bases `(0, 0)`, A vault bases `(3, 4)` and B vault bases
+`(6, 7)`. Each vault uses its own coordinates in the vault and claim
+group witnesses. Each claim debit must equal the increase of its pool
+reserve. The corresponding vault supply decreases by that debit. Both
+claim checks independently bind the same LP Cell to their holder Locks.
+Unspent claim units stay in the original claim class. A fully consumed
+claim returns its capacity to the holder.
+
 The verifier admits at most 32 inputs and 32 outputs, with a maximum amount of
 `1,000,000,000,000` base units per Cell or vault. The SDK exposes typed vault,
 reserve and claim identities and field encodings. The accounting model matches
@@ -90,6 +120,7 @@ observed custody, outstanding claims and wallet amounts.
 ```sh
 cargo test --locked -p cellscript --test finance_backed_claims --test finance_claim_accounting -- --nocapture
 cargo test --locked -p cellscript --test finance_protocol backed_claims_pay_both_directions -- --nocapture
+cargo test --locked -p cellscript --test finance_protocol backed_claims_fund_an_atomic_pool_deposit -- --nocapture
 ```
 
 The [roadmap report](../../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)

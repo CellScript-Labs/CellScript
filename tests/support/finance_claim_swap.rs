@@ -175,7 +175,11 @@ fn backed_claims_pay_both_directions_of_an_authentic_amm_swap() {
             let mut other_pool = outputs.clone();
             other_pool[4..7].clone_from_slice(&state_outputs(&programs, &unrelated, quote));
             let tx = ledger.build(&inputs, other_pool, 7, witnesses.clone());
-            ledger.reject(&tx, &["Inputs[0].Type", "Inputs[3].Lock"], "claim-swap-cannot-credit-a-different-pool");
+            ledger.reject(
+                &tx,
+                &["Inputs[0].Type", "Inputs[3].Lock", "Inputs[4].Lock", "Inputs[5].Lock"],
+                "claim-swap-cannot-credit-a-different-pool",
+            );
         }
 
         let tx = ledger.build(&inputs, outputs, 7, witnesses);
@@ -201,5 +205,84 @@ fn backed_claims_pay_both_directions_of_an_authentic_amm_swap() {
         assert_eq!(quoted_state(&ledger, &unrelated), unrelated_state);
     }
     let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/claim-swap");
+    ledger.archive(&archive, &installed);
+}
+
+#[test]
+fn backed_claims_fund_an_atomic_pool_deposit() {
+    let programs = Programs::compile();
+    let claim_programs = claim_programs(&programs);
+    let claims = &claim_programs.claims;
+    let installed = [programs.all().as_slice(), &[&claim_programs.control, claims]].concat();
+    let mut ledger = Ledger::new(&installed, &[PROVIDER, HOLDER, 0x71, 0x72]);
+    let (a, wallets_a) = issue(&mut ledger, &programs.asset, 0x71);
+    let (b, wallets_b) = issue(&mut ledger, &programs.asset, 0x72);
+    let mut provider = Wallet { key: PROVIDER, a: wallets_a[0].clone(), b: wallets_b[0].clone(), lp: None };
+    let model = model(&[json!({"kind":"deposit","a":"1000","b":"10000"})]);
+    let (mut pool, _) = initialise(&programs, &mut ledger, [a.clone(), b.clone()], &mut provider, &model[0]);
+    let vault_a = open_and_fund(&a, &wallets_a[1], 1_000, 401, &programs, &claim_programs, &mut ledger);
+    let vault_b = open_and_fund(&b, &wallets_b[1], 10_000, 411, &programs, &claim_programs, &mut ledger);
+    let expected = &model[1];
+    let minted = number(expected, "minted");
+    let used_a = number(expected, "usedA");
+    let used_b = number(expected, "usedB");
+    let remaining_b = vault_b.supply - used_b;
+    assert_eq!((minted, used_a, used_b, remaining_b), (2236, 1000, 5000, 5000));
+
+    let witnesses = |owner, minimum| {
+        let mut entries = vec![packed::WitnessArgs::default().as_bytes().pack(); 9];
+        entries[0] = witness(&programs.pool, 9, 0, vault_a.supply, vault_b.supply, minimum, 0, 0, owner);
+        for (vault_in, vault_out) in [(3, 4), (6, 7)] {
+            let entry = claims.witness(&[Arg::U64(vault_in), Arg::U64(vault_out)]);
+            entries[vault_in as usize] = entry.clone();
+            entries[vault_in as usize + 2] = entry;
+        }
+        entries
+    };
+    let fee = ledger.seed_funding(HOLDER, 420);
+    let claim_capacity = ledger.live[&vault_a.points[2]].0.capacity();
+    let inputs = [&pool.points[..], &vault_a.points[..3], &vault_b.points[..3], std::slice::from_ref(&fee)].concat();
+    let mut outputs = state_outputs(&programs, &pool, expected);
+    outputs.push(shares(&programs.lp, &pool, owner_lock(HOLDER), minted));
+    outputs.extend(vault_a.outputs(claims, &programs.reserve, 0, 2));
+    outputs.push(vault_a.change(claims, 0));
+    outputs.extend(vault_b.outputs(claims, &programs.reserve, remaining_b, 2));
+    outputs.push(vault_b.change(claims, remaining_b));
+    outputs.push(cell(owner_lock(HOLDER), None, vec![]));
+
+    let mut redirected = outputs.clone();
+    redirected[3] = shares(&programs.lp, &pool, owner_lock(PROVIDER), minted);
+    let tx = ledger.build(&inputs, redirected, 10, witnesses(PROVIDER, minted));
+    ledger.reject(&tx, &["Inputs[3].Type", "Inputs[6].Type"], "claim-funded-liquidity-rejects-a-different-lp-holder");
+
+    let mut mismatched = outputs.clone();
+    mismatched[4..6].clone_from_slice(&vault_a.outputs(claims, &programs.reserve, 1, 2));
+    mismatched[6] = vault_a.change(claims, 1);
+    let additional = vault_a.points[3].clone();
+    mismatched.push(token(&programs.asset, &a, HOLDER, value(&ledger, &additional) - 1));
+    let mixed_funding = [inputs.as_slice(), std::slice::from_ref(&additional)].concat();
+    let tx = ledger.build(&mixed_funding, mismatched, 10, witnesses(HOLDER, minted));
+    ledger.reject(&tx, &["Inputs[3].Type"], "another-funding-cell-cannot-cover-a-claim-debit-shortfall");
+
+    let tx = ledger.build(&inputs, outputs.clone(), 10, witnesses(HOLDER, minted + 1));
+    ledger.reject(&tx, &["Inputs[0].Lock"], "claim-funded-liquidity-enforces-the-minimum-lp-credit");
+
+    let tx = ledger.build(&inputs, outputs, 10, witnesses(HOLDER, minted));
+    let points = checked_commit_with("claim-liquidity", &installed, &mut ledger, &tx, "two-backed-claims-fund-one-lp-deposit");
+    let trade = ledger.records.last().unwrap();
+    println!(
+        "{}: {} cycles, {} tx bytes, {} witness bytes",
+        trade["case"], trade["transaction_cycles"], trade["transaction_bytes"], trade["witness_bytes"]
+    );
+    pool.points = points[..3].to_vec();
+    assert_model_state(quoted_state(&ledger, &pool), expected);
+    assert_eq!(value(&ledger, &points[3]), minted);
+    assert_eq!(value(&ledger, &points[5]), 0);
+    assert!(ledger.live[&points[6]].0.type_().is_none());
+    assert_eq!(ledger.live[&points[6]].0.capacity(), claim_capacity);
+    assert_eq!(value(&ledger, &points[8]), remaining_b);
+    assert_eq!(value(&ledger, &points[9]), remaining_b);
+    assert_eq!(ledger.live[&points[9]].0.lock(), owner_lock(HOLDER));
+    let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/claim-liquidity");
     ledger.archive(&archive, &installed);
 }

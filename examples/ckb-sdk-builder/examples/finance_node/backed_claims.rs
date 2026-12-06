@@ -119,30 +119,30 @@ impl Position {
         amount: u128,
     ) -> Result<[Cell; 4]> {
         let payment = token_cell(&programs.pool.asset, node, &self.asset, recipient, amount)?;
-        self.spend_claim(node, programs, holder, ticket, amount, payment)
+        let [state, reserve, change] = self.debit_claim(node, programs, holder, ticket, amount)?;
+        Ok([state, reserve, payment, change])
     }
 
-    fn spend_claim(
+    fn debit_claim(
         &self,
         node: &Backend,
         programs: &Programs,
         holder: u8,
         ticket: &packed::OutPoint,
         amount: u128,
-        payment: Cell,
-    ) -> Result<[Cell; 4]> {
+    ) -> Result<[Cell; 3]> {
         let supply = self.supply.checked_sub(amount).context("release exceeds the vault")?;
         let residual = value(node, ticket)?.checked_sub(amount).context("release exceeds the claim")?;
         let [state, reserve] = programs.vault_cells(&self.layout, &self.asset, supply, self.revision + 1)?;
         let change =
             if residual > 0 { programs.ticket(node, self, holder, residual)? } else { cell(node.owner(holder), None, vec![]) };
-        Ok([state, reserve, payment, change])
+        Ok([state, reserve, change])
     }
 }
 
 pub fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     let keys = [node.key_labels[0], node.key_labels[1]];
-    let [mut alice, mut bob] = deploy_and_fund(node, &programs.all(), keys.map(|key| (key, 12)))?;
+    let [mut alice, mut bob] = deploy_and_fund(node, &programs.all(), keys.map(|key| (key, 15)))?;
     let (asset_a, issued_a) = issue_asset(&programs.pool.asset, node, alice.key, alice.key, alice.funding()?, "claims-issue-asset-a")?;
     let (asset_b, issued_b) = issue_asset(&programs.pool.asset, node, bob.key, bob.key, bob.funding()?, "claims-issue-asset-b")?;
     let (mut a, a_wallet) = open(node, programs, asset_a, &mut alice, issued_a)?;
@@ -220,6 +220,9 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     pool.points = created[..3].to_vec();
     swap_claim(node, programs, &mut pool, &mut a, &mut alice, &swapped[3], 123)?;
     swap_claim(node, programs, &mut pool, &mut b, &mut bob, &swapped[7], 325)?;
+    let claim_a = deposit(node, programs, &mut a, &mut alice, created[3].clone(), 1_000)?;
+    let claim_b = deposit(node, programs, &mut b, &mut alice, created[4].clone(), 10_000)?;
+    fund_liquidity(node, programs, &pool, [&mut a, &mut b], &mut alice, [&claim_a[2], &claim_b[2]])?;
     Ok(())
 }
 
@@ -261,18 +264,11 @@ fn swap_claim(
     };
     let quote = node.measure_quote("claim-funded-swap", || quote::swap_exact_in(pool.state, direction, sold, 1))?;
     let payment = token_cell(&programs.pool.asset, node, bought, holder.key, quote.amount_out)?;
-    let mut outputs = vault.spend_claim(node, programs, holder.key, ticket, sold, payment)?.to_vec();
+    let [state, reserve, change] = vault.debit_claim(node, programs, holder.key, ticket, sold)?;
+    let mut outputs = vec![state, reserve, payment, change];
     let revision = pool.revision.checked_add(1).context("pool revision exhausted")?;
-    outputs.extend([
-        cell(
-            pool.controller.clone(),
-            Some(pool.identity.clone()),
-            protocol::pool_data(&programs.pool, node, pool, quote.next, revision)?,
-        ),
-        protocol::reserve(&programs.pool, pool, 0, quote.next.reserve_a)?,
-        protocol::reserve(&programs.pool, pool, 1, quote.next.reserve_b)?,
-        cell(node.owner(holder.key), None, vec![]),
-    ]);
+    outputs.extend(pool_successor(node, programs, pool, quote.next, revision)?);
+    outputs.push(cell(node.owner(holder.key), None, vec![]));
     let inputs = [&vault.points[..], std::slice::from_ref(ticket), &pool.points, &[holder.funding()?]].concat();
     let mut witnesses = programs.witness(&[(0, 0, 0), (2, 0, 0)])?;
     witnesses.push(protocol::composed_swap_witness(
@@ -289,15 +285,68 @@ fn swap_claim(
     let (output, _) = node.refresh(&points[2])?;
     ensure!(output.lock() == node.owner(holder.key) && output.type_().to_opt().as_ref() == Some(bought), "live claim payout differs");
     ensure!(value(node, &points[2])? == quote.amount_out, "live claim payout amount differs");
-    node.refresh(&points[5])?;
-    node.refresh(&points[6])?;
-    ensure!(
-        value(node, &points[5])? == quote.next.reserve_a && value(node, &points[6])? == quote.next.reserve_b,
-        "live pool reserves differ"
-    );
+    observe_pool_reserves(node, &points[4..7], quote.next)?;
     pool.points = points[4..7].to_vec();
     pool.state = quote.next;
     pool.revision = revision;
+    Ok(())
+}
+
+fn pool_successor(node: &Backend, programs: &Programs, pool: &Pool, next: quote::PoolState, revision: u64) -> Result<[Cell; 3]> {
+    Ok([
+        cell(pool.controller.clone(), Some(pool.identity.clone()), protocol::pool_data(&programs.pool, node, pool, next, revision)?),
+        protocol::reserve(&programs.pool, pool, 0, next.reserve_a)?,
+        protocol::reserve(&programs.pool, pool, 1, next.reserve_b)?,
+    ])
+}
+
+fn observe_pool_reserves(node: &mut Backend, points: &[packed::OutPoint], next: quote::PoolState) -> Result<()> {
+    node.refresh(&points[1])?;
+    node.refresh(&points[2])?;
+    ensure!(value(node, &points[1])? == next.reserve_a && value(node, &points[2])? == next.reserve_b, "live pool reserves differ");
+    Ok(())
+}
+
+fn fund_liquidity(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    [vault_a, vault_b]: [&mut Position; 2],
+    holder: &mut Wallet,
+    [ticket_a, ticket_b]: [&packed::OutPoint; 2],
+) -> Result<()> {
+    ensure!(vault_a.asset == pool.assets[0] && vault_b.asset == pool.assets[1], "claim assets differ from the pool pair");
+    let a_max = value(node, ticket_a)?;
+    let b_max = value(node, ticket_b)?;
+    let quote = node.measure_quote("claim-funded-deposit", || quote::deposit(pool.state, a_max, b_max, 1))?;
+    let revision = pool.revision.checked_add(1).context("pool revision exhausted")?;
+    let mut outputs = pool_successor(node, programs, pool, quote.next, revision)?.to_vec();
+    outputs.push(protocol::shares(&programs.pool, pool, node.owner(holder.key), quote.minted)?);
+    outputs.extend(vault_a.debit_claim(node, programs, holder.key, ticket_a, quote.used_a)?);
+    outputs.extend(vault_b.debit_claim(node, programs, holder.key, ticket_b, quote.used_b)?);
+    outputs.push(cell(node.owner(holder.key), None, vec![]));
+
+    let mut inputs = pool.points.clone();
+    for (vault, ticket) in [(&*vault_a, ticket_a), (&*vault_b, ticket_b)] {
+        inputs.extend(vault.points.iter().cloned());
+        inputs.push(ticket.clone());
+    }
+    inputs.push(holder.funding()?);
+    let mut witnesses = programs.witness(&[(3, 3, 4), (5, 3, 4), (6, 6, 7), (8, 6, 7)])?;
+    witnesses[0] = protocol::witness(&programs.pool, node, 9, 0, a_max, b_max, quote.minted, 0, 0, holder.key)?;
+    let tx = node.build(&inputs, outputs, 10, witnesses)?;
+    let points = submit(node, programs, &tx, "claim-funded-constant-product-liquidity")?;
+    vault_a.continue_at(&points[4..], vault_a.supply - quote.used_a);
+    vault_b.continue_at(&points[7..], vault_b.supply - quote.used_b);
+    observe_vault(node, vault_a)?;
+    observe_vault(node, vault_b)?;
+    observe_pool_reserves(node, &points, quote.next)?;
+    let (shares, _) = node.refresh(&points[3])?;
+    ensure!(shares.lock() == node.owner(holder.key) && shares.type_().to_opt().as_ref() == Some(&pool.lp), "live LP output differs");
+    ensure!(value(node, &points[3])? == quote.minted, "live LP quantity differs");
+    node.records.push(json!({"case":"claim-funded-liquidity-confirmed-balances","status":"matched",
+        "used":[quote.used_a,quote.used_b],"minted":quote.minted,"vault_supply":[vault_a.supply,vault_b.supply],
+        "pool_reserves":[quote.next.reserve_a,quote.next.reserve_b],"pool_lp_supply":quote.next.total_lp}));
     Ok(())
 }
 
