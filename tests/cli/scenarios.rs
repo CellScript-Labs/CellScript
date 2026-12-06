@@ -664,10 +664,28 @@ fn bundled_scenario_basics_executes_positive_and_exact_negative_cases_on_both_ba
             && row["steps"][0]["runtime_error"]["code"] == 5
             && row["steps"][0]["runtime_error"]["name"] == "assertion-failed"
     }));
+    assert!(scenarios.iter().all(|row| {
+        row["artifact_assurance"] == "not-requested" && row["checker_version"].is_null() && row["coverage"].is_null()
+    }));
+
+    let advanced = cellc_command()
+        .current_dir(&root)
+        .args(["test", "--frozen", "--offline", "--backend", "all", "--artifact-assurance", "independent", "--json"])
+        .output()
+        .unwrap();
+    assert!(advanced.status.success(), "{}", String::from_utf8_lossy(&advanced.stderr));
+    let advanced: serde_json::Value = serde_json::from_slice(&advanced.stdout).unwrap();
+    for (ordinary, checked) in scenarios.iter().zip(advanced["scenarios"].as_array().unwrap()) {
+        assert_eq!(ordinary["artifact_hash"], checked["artifact_hash"]);
+        assert_eq!(ordinary["steps"], checked["steps"]);
+        assert_eq!(checked["artifact_assurance"], "emitted");
+        assert!(checked["checker_version"].is_string());
+        assert!(checked["coverage"]["lowering_blocks"]["declared"].is_array());
+    }
 
     let build = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .current_dir(&root)
-        .args(["build", "--frozen", "--offline", "--json"])
+        .args(["build", "--artifact-assurance", "independent", "--frozen", "--offline", "--json"])
         .output()
         .unwrap();
     assert!(build.status.success(), "stderr: {}", String::from_utf8_lossy(&build.stderr));

@@ -47,6 +47,7 @@ impl CommandExecutor {
         for target in targets {
             let compile_options = CompileOptions {
                 source_contracts: false,
+                artifact_assurance: super::build_artifact_assurance(None, args.production, false),
                 edition: crate::CURRENT_EDITION,
                 diagnostics: crate::CompilerDiagnostics::default(),
                 output: None,
@@ -203,6 +204,7 @@ impl CommandExecutor {
             for target in targets.iter().copied() {
                 let compile_options = CompileOptions {
                     source_contracts: false,
+                    artifact_assurance: super::build_artifact_assurance(None, args.production, false),
                     edition: crate::CURRENT_EDITION,
                     diagnostics: crate::CompilerDiagnostics::default(),
                     output: None,

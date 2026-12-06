@@ -21,6 +21,7 @@ impl CommandExecutor {
             .ok_or_else(|| crate::error::CompileError::without_span(format!("path '{}' is not valid UTF-8", input_path.display())))?;
         let options = CompileOptions {
             source_contracts: false,
+            artifact_assurance: crate::ArtifactAssurance::Compiled,
             edition: crate::CURRENT_EDITION,
             diagnostics: crate::CompilerDiagnostics::default(),
             output: None,
@@ -63,6 +64,7 @@ impl CommandExecutor {
             input,
             CompileOptions {
                 source_contracts: false,
+                artifact_assurance: crate::ArtifactAssurance::Compiled,
                 edition: crate::CURRENT_EDITION,
                 diagnostics: crate::CompilerDiagnostics::default(),
                 output: None,
@@ -169,6 +171,7 @@ impl CommandExecutor {
             input,
             CompileOptions {
                 source_contracts: false,
+                artifact_assurance: crate::ArtifactAssurance::Compiled,
                 edition: crate::CURRENT_EDITION,
                 diagnostics: crate::CompilerDiagnostics::default(),
                 output: None,

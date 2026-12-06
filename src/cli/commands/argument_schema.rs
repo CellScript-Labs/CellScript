@@ -38,6 +38,7 @@ impl CliParser {
                 ClapCommand::new("build")
                     .display_order(10)
                     .about("Compile the current package")
+                    .arg(Arg::new("artifact-assurance").long("artifact-assurance").value_parser(["compiled", "independent"]).help("Select compiled output or add independent ELF verification"))
                     .arg(Arg::new("source-contracts").long("source-contracts").action(ArgAction::SetTrue).help("Emit bounded source declaration evidence for independent interface inspection"))
                     .arg(Arg::new("release").long("release").short('r').action(ArgAction::SetTrue).help("Build in release mode"))
                     .arg(Arg::new("target").long("target").short('t').value_name("TARGET").help("Target architecture"))
@@ -125,6 +126,7 @@ impl CliParser {
             .subcommand(
                 ClapCommand::new("test")
                     .about("Run the tests")
+                    .arg(Arg::new("artifact-assurance").long("artifact-assurance").value_parser(["compiled", "independent"]).help("Select compiled execution or add independent verification and coverage"))
                     .arg(Arg::new("filter").value_name("FILTER").help("Filter tests by name"))
                     .arg(
                         Arg::new("backend")
@@ -349,6 +351,7 @@ impl CliParser {
                 ClapCommand::new("build-plan")
                     .display_order(32)
                     .about("Inspect versioned build units without compiling or changing locks")
+                    .arg(Arg::new("artifact-assurance").long("artifact-assurance").value_parser(["compiled", "independent"]).help("Select the artifact assurance product to plan"))
                     .arg(Arg::new("source-contracts").long("source-contracts").action(ArgAction::SetTrue).help("Plan a build with bounded source declaration evidence"))
                     .arg(Arg::new("input").value_name("INPUT").help("Package, workspace, Cell.toml, or source path"))
                     .arg(Arg::new("package").long("package").short('p').value_name("NAME").help("Select one workspace member and its transitive closure"))
@@ -927,6 +930,7 @@ impl CliParser {
                 ClapCommand::new("verify-artifact")
                     .display_order(43)
                     .about("Verify an emitted CellScript artifact against its metadata sidecar")
+                    .arg(Arg::new("artifact-assurance").long("artifact-assurance").value_parser(["compiled", "independent"]).help("Check artifact and metadata identity only, or require independent ELF verification (default)"))
                     .arg(Arg::new("artifact").value_name("ARTIFACT").required(true).help("Artifact file to verify"))
                     .arg(
                         Arg::new("metadata")

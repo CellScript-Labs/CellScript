@@ -232,23 +232,29 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
         validate_protected_stack_regions(record, elf, entry)?;
     }
     // Require coverage from actual decoded call targets as well as producer
-    // records. Removing a call extension cannot bypass admission.
+    // records. Index the checked entry starts once for all decoded flow sites.
+    let result_targets = record
+        .entries
+        .iter()
+        .filter(|entry| entry.fixed_result_abi.is_some())
+        .map(|entry| {
+            let index = record
+                .blocks
+                .binary_search_by(|block| block.id.cmp(&entry.entry_block))
+                .map_err(|_| error("missing fixed result entry block"))?;
+            Ok((record.blocks[index].range.start, entry.id.as_str()))
+        })
+        .collect::<Result<BTreeMap<_, _>, CheckerError>>()?;
     for flow in &elf.control_flow {
-        let Some(callee) = record.entries.iter().find(|entry| {
-            entry.fixed_result_abi.is_some()
-                && record.blocks.iter().any(|block| block.id == entry.entry_block && block.range.start == flow.target)
-        }) else {
-            continue;
-        };
-        let word = elf
+        let Some(callee) = result_targets.get(&flow.target) else { continue };
+        let index = elf
             .instructions
-            .iter()
-            .find(|instruction| instruction.address == flow.address)
-            .map(|instruction| instruction.word)
-            .unwrap_or(0);
+            .binary_search_by_key(&flow.address, |instruction| instruction.address)
+            .map_err(|_| error("fixed result flow does not address a decoded instruction"))?;
+        let word = elf.instructions[index].word;
         require(
             word & 0x7f == 0x67 && (word >> 7) & 31 == 1 && checked_calls.contains(&flow.address),
-            &format!("unbound machine call to {}", callee.id),
+            &format!("unbound machine call to {callee}"),
         )?;
     }
     if uses_copy {

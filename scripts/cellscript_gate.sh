@@ -475,7 +475,7 @@ check_artifact_checker_dependency_boundary() {
 
 run_executable_package_scenarios() {
     local backend="$1"
-    run cargo run --quiet --locked -p cellscript --bin cellc -- test scenarios --backend "$backend"
+    run cargo run --quiet --locked -p cellscript --bin cellc -- test scenarios --backend "$backend" --artifact-assurance independent
 }
 
 check_workspace_graph_example() {

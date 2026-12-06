@@ -38,6 +38,7 @@ impl CommandExecutor {
             args.input.as_ref(),
             CompileOptions {
                 source_contracts: false,
+                artifact_assurance: crate::ArtifactAssurance::Compiled,
                 edition: crate::CURRENT_EDITION,
                 diagnostics: crate::CompilerDiagnostics::default(),
                 output: None,

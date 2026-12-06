@@ -47,6 +47,7 @@ impl CommandExecutor {
         let input = Utf8Path::new(".");
         let options = CompileOptions {
             source_contracts: args.source_contracts,
+            artifact_assurance: super::build_artifact_assurance(args.artifact_assurance, args.production, args.source_contracts),
             edition: crate::CURRENT_EDITION,
             diagnostics,
             output: None,
@@ -82,10 +83,8 @@ impl CommandExecutor {
         let planned_unit =
             inspected_plan.units.first().ok_or_else(|| CompileError::without_span("build plan did not select the current package"))?;
         validate_build_unit_result(planned_unit, &result, &output_path)?;
-        result.write_to_path(&output_path)?;
         let metadata_path = default_metadata_path_for_artifact(&output_path);
-        result.write_metadata_to_path(&metadata_path)?;
-        let verified_sidecars = result.write_verified_artifact_sidecars(&output_path)?;
+        let verified_sidecars = result.write_bundle_to_path(&output_path)?;
 
         if !args.frozen {
             refresh_lockfile_from_build(std::path::Path::new("."), &result.metadata)?;
@@ -142,6 +141,7 @@ impl CommandExecutor {
             "constraints": &result.metadata.constraints,
         });
         if let Some(object) = summary.as_object_mut() {
+            object.insert("artifact_assurance".to_string(), serde_json::json!(result.metadata.verified_artifact.state));
             object.insert("build_plan_schema".to_string(), serde_json::json!(&inspected_plan.schema));
             object.insert("build_plan_digest".to_string(), serde_json::json!(&inspected_plan.plan_digest));
             object.insert("resolve_graph_digest".to_string(), serde_json::json!(&inspected_plan.resolve_graph_digest));
@@ -238,6 +238,7 @@ impl CommandExecutor {
 
             let options = CompileOptions {
                 source_contracts: args.source_contracts,
+                artifact_assurance: super::build_artifact_assurance(args.artifact_assurance, args.production, args.source_contracts),
                 edition: crate::CURRENT_EDITION,
                 diagnostics,
                 output: None,
@@ -295,10 +296,8 @@ impl CommandExecutor {
                         failed += 1;
                         continue;
                     }
-                    result.write_to_path(&output_path)?;
                     let metadata_path = default_metadata_path_for_artifact(&output_path);
-                    result.write_metadata_to_path(&metadata_path)?;
-                    let verified_sidecars = result.write_verified_artifact_sidecars(&output_path)?;
+                    let verified_sidecars = result.write_bundle_to_path(&output_path)?;
                     if args.entry_action.is_none() && args.entry_lock.is_none() && args.artifact.is_none() {
                         crate::refresh_incremental_cache_for_input(member_dir, &cache_options, &result)?;
                     }
@@ -318,6 +317,7 @@ impl CommandExecutor {
                         "metadata": metadata_path.to_string(),
                         "lowering_record": verified_sidecars.as_ref().map(|paths| paths.0.to_string()),
                         "source_map": verified_sidecars.as_ref().map(|paths| paths.1.to_string()),
+                        "artifact_assurance": result.metadata.verified_artifact.state,
                         "artifact_format": result.artifact_format.display_name(),
                         "target_profile": result.metadata.target_profile.name,
                         "artifact_hash": result.metadata.artifact_hash,

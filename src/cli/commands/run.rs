@@ -11,6 +11,7 @@ impl CommandExecutor {
             ".",
             CompileOptions {
                 source_contracts: false,
+                artifact_assurance: crate::ArtifactAssurance::Compiled,
                 edition: crate::CURRENT_EDITION,
                 diagnostics,
                 output: None,

@@ -167,7 +167,12 @@ pub(super) fn compile_ast_with_build(
         }
         validate_executable_surface(&metadata, executable_surface_policy)?;
 
-        match codegen::generate_with_evidence(ir, &codegen_options, artifact_format) {
+        let generated = match options.artifact_assurance {
+            ArtifactAssurance::Compiled => codegen::generate(ir, &codegen_options, artifact_format)
+                .map(|bytes| codegen::GeneratedArtifact { bytes, machine_layout: None }),
+            ArtifactAssurance::Independent => codegen::generate_with_evidence(ir, &codegen_options, artifact_format),
+        };
+        match generated {
             Ok(generated) => break (prepared, metadata, generated),
             Err(error)
                 if inline_owned_arenas
@@ -231,6 +236,9 @@ pub(super) fn compile_ast_with_build(
 
     let verified_artifact_draft =
         generated.machine_layout.map(|layout| verified_artifact::VerifiedArtifactDraft::new(layout, lowering_ast, ir));
+    if artifact_format == ArtifactFormat::RiscvElf && options.artifact_assurance == ArtifactAssurance::Compiled {
+        metadata.verified_artifact = VerifiedArtifactMetadata::not_requested();
+    }
     Ok(CompileResult {
         artifact_bytes,
         artifact_format,

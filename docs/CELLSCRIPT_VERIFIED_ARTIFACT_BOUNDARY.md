@@ -76,8 +76,10 @@ Private template layout/phantom-use projection, universal template admission
 and full compatible-open receipts remain pending. The nested schema advances independently
 of metadata schema 79 and lowering record v16; v8 records are not silently upgraded.
 
-Every CKB RISC-V ELF build now emits two canonical sidecars in addition to the
-artifact and compile metadata:
+An ordinary `cellc build` emits the ELF and compile metadata. Its metadata
+records `verified_artifact.state = "not-requested"` and contains no
+verification bundle ID. Select `--artifact-assurance independent` to generate
+and check the two canonical evidence sidecars:
 
 ```text
 build/main.elf
@@ -580,11 +582,28 @@ semantic equivalence.
 
 ## CLI Verification
 
-For an ELF build, `verify-artifact` loads the default sidecars automatically:
+For a build with independent evidence, `verify-artifact` loads the bound
+sidecars automatically:
 
 ```bash
+cellc build --target riscv64-elf --artifact-assurance independent
 cellc verify-artifact build/main.elf --json
 ```
+
+The `--production` and `--source-contracts` build presets currently select
+independent evidence by default. Explicit `--artifact-assurance compiled`
+selects the compiled product while applying the requested source policy. The
+Rust API exposes the selection through `CompileOptions.artifact_assurance`.
+Package build plans report the selected product and the corresponding paths.
+Use `cellc verify-artifact --artifact-assurance compiled` to check ordinary
+artifact and metadata identity, optionally against an expected hash. The
+report has `structural_verification = "not-requested"` for an ELF and carries
+no checker report. Package scenarios also default to ordinary execution.
+`cellc test --backend ckb-vm --artifact-assurance independent` adds checker
+evidence and lowering coverage to the runtime report.
+Advanced consumers still require their validated checker report and exact
+sidecar identity. A previous build's sidecars cannot elevate compiled
+metadata to that state.
 
 Use `--lowering-record` and `--source-map` only when the sidecars use custom
 paths. The JSON report keeps these states separate:

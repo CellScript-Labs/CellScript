@@ -1696,6 +1696,12 @@ pub struct VerifiedArtifactMetadata {
     pub claim: String,
 }
 
+impl VerifiedArtifactMetadata {
+    pub fn not_requested() -> Self {
+        Self { state: VerifiedArtifactState::NotRequested, claim: "compiled".to_owned(), ..Self::default() }
+    }
+}
+
 impl Default for VerifiedArtifactMetadata {
     fn default() -> Self {
         Self {
@@ -1724,4 +1730,5 @@ impl Default for VerifiedArtifactMetadata {
 pub enum VerifiedArtifactState {
     Emitted,
     NotEmittedNonElf,
+    NotRequested,
 }

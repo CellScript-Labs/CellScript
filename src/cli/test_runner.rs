@@ -1,7 +1,7 @@
 use crate::error::{CompileError, Result};
 use crate::runtime_errors::CellScriptRuntimeError;
 use crate::simulate::{SimValue, SimulateError, SimulateInterpreter};
-use crate::{compile_path_with_entry_action, compile_path_with_entry_lock, CompileOptions, CompileResult};
+use crate::{compile_path_with_entry_action, compile_path_with_entry_lock, ArtifactAssurance, CompileOptions, CompileResult};
 use camino::Utf8PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -206,7 +206,7 @@ pub(super) fn collect_scenario_files(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-pub(super) fn run_scenario(path: &Path, backend: TestBackend) -> Result<Value> {
+pub(super) fn run_scenario(path: &Path, backend: TestBackend, artifact_assurance: ArtifactAssurance) -> Result<Value> {
     let bytes = std::fs::read(path)
         .map_err(|error| CompileError::without_span(format!("failed to read scenario '{}': {error}", path.display())))?;
     if bytes.is_empty() || bytes.len() as u64 > MAX_SCENARIO_BYTES {
@@ -223,6 +223,7 @@ pub(super) fn run_scenario(path: &Path, backend: TestBackend) -> Result<Value> {
     validate_oracle(path, scenario.oracle.as_ref())?;
 
     let options = CompileOptions {
+        artifact_assurance,
         target: Some("riscv64-elf".to_string()),
         target_profile: Some("ckb".to_string()),
         ..CompileOptions::default()
@@ -232,7 +233,7 @@ pub(super) fn run_scenario(path: &Path, backend: TestBackend) -> Result<Value> {
         "lock" => compile_path_with_entry_lock(&source, options, scenario.entry.name.clone())?,
         _ => unreachable!("validated entry kind"),
     };
-    let checker_report = checker_report(&result)?;
+    let checker_report = (artifact_assurance == ArtifactAssurance::Independent).then(|| checker_report(&result)).transpose()?;
 
     let args = scenario.entry.args.iter().map(scenario_argument_value).collect::<Result<Vec<_>>>()?;
     let mut step_reports = Vec::with_capacity(scenario.steps.len());
@@ -253,11 +254,12 @@ pub(super) fn run_scenario(path: &Path, backend: TestBackend) -> Result<Value> {
         "scenario_path": path.to_string_lossy(),
         "backend": backend.name(),
         "evidence_tier": backend.evidence_tier(),
+        "artifact_assurance": result.metadata.verified_artifact.state,
         "compiler_version": result.metadata.compiler_version,
         "artifact_hash": result.metadata.artifact_hash,
-        "checker_name": result.metadata.verified_artifact.checker_name,
-        "checker_version": checker_report.checker_version,
-        "checker_policy_schema": checker_report.checker_policy_schema,
+        "checker_name": checker_report.as_ref().map(|report| report.checker_name.as_str()),
+        "checker_version": checker_report.as_ref().map(|report| report.checker_version.as_str()),
+        "checker_policy_schema": checker_report.as_ref().map(|report| report.checker_policy_schema.as_str()),
         "lowering_record_hash": result.metadata.verified_artifact.lowering_record_hash,
         "source_map_hash": result.metadata.verified_artifact.source_map_hash,
         "target_profile": result.metadata.target_profile.name,

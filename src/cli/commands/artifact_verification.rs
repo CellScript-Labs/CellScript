@@ -37,7 +37,14 @@ impl CommandExecutor {
         let metadata: CompileMetadata = serde_json::from_slice(&metadata_bytes).map_err(|error| {
             crate::error::CompileError::without_span(format!("failed to parse metadata '{}': {}", metadata_path.display(), error))
         })?;
-        let (checker_report, lowering_record_path, source_map_path) = if metadata.artifact_format == "RISC-V ELF" {
+        let independent = args.artifact_assurance != Some(crate::ArtifactAssurance::Compiled);
+        if independent && metadata.verified_artifact.state == crate::VerifiedArtifactState::NotRequested {
+            return Err(crate::error::CompileError::without_span(
+                "this ELF was built without independent verification evidence; rebuild with --artifact-assurance independent",
+            ));
+        }
+        let elf = metadata.artifact_format == "RISC-V ELF";
+        let (checker_report, lowering_record_path, source_map_path) = if elf && independent {
             let lowering_record_path = args
                 .lowering_record
                 .clone()
@@ -72,7 +79,7 @@ impl CommandExecutor {
         } else {
             if args.lowering_record.is_some() || args.source_map.is_some() {
                 return Err(crate::error::CompileError::without_span(
-                    "--lowering-record/--source-map are only valid for RISC-V ELF artifacts",
+                    "--lowering-record/--source-map require independent RISC-V ELF verification",
                 ));
             }
             (None, None, None)
@@ -115,6 +122,13 @@ impl CommandExecutor {
         let expected_hashes_verified =
             args.expect_artifact_hash.is_some() || args.expect_source_hash.is_some() || args.expect_source_content_hash.is_some();
         let policy_verified = args.production || args.deny_fail_closed || args.deny_ckb_runtime || args.deny_runtime_obligations;
+        let structural_status = if checker_report.is_some() {
+            "verified"
+        } else if elf {
+            "not-requested"
+        } else {
+            "not-applicable"
+        };
 
         if args.json {
             let mut summary = serde_json::json!({
@@ -169,14 +183,8 @@ impl CommandExecutor {
                     serde_json::json!(source_map_path.as_ref().map(|path| path.display().to_string())),
                 );
                 object.insert("binding_verification".to_string(), serde_json::json!("verified"));
-                object.insert(
-                    "structural_verification".to_string(),
-                    serde_json::json!(if checker_report.is_some() { "verified" } else { "not-applicable" }),
-                );
-                object.insert(
-                    "lowering_record_verification".to_string(),
-                    serde_json::json!(if checker_report.is_some() { "verified" } else { "not-applicable" }),
-                );
+                object.insert("structural_verification".to_string(), serde_json::json!(structural_status));
+                object.insert("lowering_record_verification".to_string(), serde_json::json!(structural_status));
                 object.insert("ckb_vm_evidence".to_string(), serde_json::json!("not-executed"));
                 object.insert("chain_evidence".to_string(), serde_json::json!("not-provided"));
                 object.insert("semantic_equivalence_claimed".to_string(), serde_json::json!(false));
@@ -202,7 +210,7 @@ impl CommandExecutor {
             return Ok(());
         }
 
-        println!("{}", "Artifact verification succeeded".green());
+        println!("{}", if elf && !independent { "Artifact identity verified" } else { "Artifact verification succeeded" }.green());
         println!("  Artifact: {}", args.artifact.display());
         println!("  Metadata: {}", metadata_path.display());
         println!("  Metadata schema: {}", result.metadata.metadata_schema_version);

@@ -870,6 +870,7 @@ action ping() -> u64 {
     let output = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .current_dir(root)
         .arg("build")
+        .args(["--artifact-assurance", "independent"])
         .arg("--target-profile")
         .arg("ckb")
         .arg("--target")

@@ -250,6 +250,9 @@ pub(super) fn typescript_builder_manifest(
     manifest["interface_hash"] = serde_json::json!(metadata.interface_hash);
     manifest["typed_semantics_hash"] = serde_json::json!(metadata.typed_semantics_hash);
     manifest["verified_bundle_id"] = serde_json::json!(metadata.verified_artifact.verified_bundle_id);
+    if metadata.verified_artifact.state == crate::VerifiedArtifactState::NotRequested {
+        manifest["artifact_assurance"] = serde_json::json!("compiled");
+    }
     manifest["protocol_bundle_contract"]["exact_handle_receipt_schema"] =
         serde_json::json!(crate::script_handle::EXACT_SCRIPT_HANDLE_RECEIPT_SCHEMA);
     manifest["protocol_bundle_contract"]["exact_handle_value_schema"] =

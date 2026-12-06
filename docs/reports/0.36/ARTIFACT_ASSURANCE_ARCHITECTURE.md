@@ -120,6 +120,16 @@ ELF and earlier inlined ELF both pass advanced verification with this
 representation. The loop saves 915,072 bytes and leaves 190,556 bytes of
 headroom under the same cap.
 
+A separate decoder experiment read RISC-V instructions directly from the
+loaded ELF and reused the record's block boundaries. It recovered all 7,059
+endpoint pairs for the unified loop once same-block loops and relaxed branches
+were recognized, and recovered all endpoint pairs for both split controls.
+It still disagreed on the edge kind for 170 unified-loop edges, 128 swap
+edges and 119 funding edges. A relaxed two-instruction branch and other
+conditional sequences can give the same local instruction shape. This
+experiment does not establish that the compiler's graph classifications or
+typed labels can be elided.
+
 | Archived comparison specimen | ELF bytes | Baseline record bytes | Compact record bytes |
 | --- | ---: | ---: | ---: |
 | Unified loop | 217,720 | 4,918,820 | 4,003,748 |
@@ -133,17 +143,57 @@ The algebraic identity of the repacked executable keeps its execution
 semantics for identical inputs. A signed unified settlement is a separate
 test and requires matching its original transaction and deployment inputs.
 
+The advanced split control committed all 44 signed transactions on the pinned
+private CKB node. Its report SHA-256 is
+`b7bde9370da7c169d03ed3768d1d9a6a05c14ad81ac7737b1af4a52417a267af`.
+The two-wallet settlement took 6,955,007 cycles, 7,208 transaction bytes and
+3,745 witness bytes. The earlier 44-case run recorded 7,018,712 cycles at the
+same transaction and witness sizes. Five of seven compiled artifacts matched
+the archived run. The pool and reserve differed, so this node comparison does
+not isolate the cost of assurance. The byte-identical recovered-source builds
+isolate the assurance setting for the unified verifier.
+
+The standalone checker admitted the reconstructed unified package in
+41.087 seconds at 175,200 KiB peak RSS in the debug build. The pre-change
+wire was rejected at preflight in 0.088 seconds, which is an admission
+baseline rather than a performance baseline for successful verification.
+Matched successful checks with the same checker measured 24.224 versus
+24.621 seconds on the original and compact split swap artifacts, and 7.632
+versus 7.656 seconds for the funding artifacts. Peak RSS moved from 121,944
+to 119,456 KiB and from 71,480 to 69,440 KiB respectively. The representation
+change solves admission size in these samples. It does not establish a
+verification latency improvement.
+
+## Ordinary versus independently checked compilation
+
+A frozen offline build of the recovered unified source under Rust 1.97.1
+emits the 217,720-byte historical ELF with either assurance setting. In the
+first matched debug CLI sample the compiled run took 19.240 seconds and
+peaked at 163,664 KiB. The advanced run took 190.024 seconds and peaked at
+237,576 KiB. This sample predates consolidation of output-time checks and
+indexing of fixed result call targets. It records both the cost of choosing
+advanced assurance and the need to measure the complete pipeline, including
+output writing.
+
+All 15 executable packages under `examples/finance` produced ELF output
+through the ordinary frozen build. The 7 library packages passed the locked
+package check. Neither operation emitted a lowering record. The CLI
+differential fixture checks the exact successful and failing CKB-VM outcomes,
+entry ABI, runtime costs and generated SDK manifest for both build modes. It
+also rejects a request for independent verification after an ordinary rebuild
+when stale advanced sidecar files exist at the same paths.
+
 ## Migration inventory
 
 | Owner | Mandatory contract | Independent or separately selected check |
 | --- | --- | --- |
-| Native compiler and CLI | Source admission, type safety, ownership and lifecycle checks, checked runtime operations, deterministic ELF, metadata and witness ABI | Machine evidence collection, sidecar hashing and independent checking |
+| Native compiler and CLI | Source admission, type safety, ownership and lifecycle checks, checked runtime operations, deterministic ELF, metadata and witness ABI | `--artifact-assurance independent` selects machine evidence collection, sidecar hashing and independent checking |
 | Cache and build plan | Exact source, target, compiler, lock graph and admission-mode keys | Separate cache entries and complete validation for advanced sidecars |
 | Package graph and upgrades | Lock-authoritative package and interface compatibility with independent package/chain identity | Frozen interfaces and code-origin receipts whose policy relies on a checker report |
 | ProtocolBundle and SDK | Selected compiled entry, Script group, exact CellDep, ABI, live observations and signed bytes | Verified exact and compatible-open handles where configured, and participation claims backed by their own verified evidence |
 | Registry and deploy tooling | Canonical artifact and source origin, authenticated publication, declared policy and concrete deployment observations | Independent checks and certification under a policy selecting them, with a separate machine-readable assurance state |
 | LSP and WASM | Source admission and bounded metadata projections | Native-only machine verification product |
-| CI and release | Differential ordinary and advanced builds for representative code, exact signed VM and pinned-chain agreement | Explicit advanced regression and strict publication policies |
+| CI and release | Differential ordinary and advanced builds for representative code, exact signed VM and pinned-chain agreement | Scenario gates explicitly request advanced coverage. Publication policies retain their existing strict checker requirements. |
 
 Tracking issues cover [record scalability](https://github.com/CellScript-Labs/CellScript/issues/119),
 [build and API separation](https://github.com/CellScript-Labs/CellScript/issues/138),

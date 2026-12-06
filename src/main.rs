@@ -289,6 +289,7 @@ fn main() {
     let output = cli.output.clone();
     let options = CompileOptions {
         source_contracts: false,
+        artifact_assurance: Default::default(),
         edition: cellscript::CURRENT_EDITION,
         diagnostics: cellscript::CompilerDiagnostics::default(),
         output: output.clone(),
@@ -322,16 +323,9 @@ fn main() {
                 .unwrap_or_else(|| default_output_path_for_input(Utf8Path::new(&input_file), &resolved_input, result.artifact_format))
                 .unwrap_or_else(|e| terminate_cli_error(&e, message_format, None, None));
 
-            if let Err(e) = result.write_to_path(&output_path) {
-                terminate_cli_error(&e, message_format, None, None);
-            }
             let metadata_path = default_metadata_path_for_artifact(&output_path);
-            if let Err(e) = result.write_metadata_to_path(&metadata_path) {
-                terminate_cli_error(&e, message_format, None, None);
-            }
-            let verified_sidecars = result
-                .write_verified_artifact_sidecars(&output_path)
-                .unwrap_or_else(|e| terminate_cli_error(&e, message_format, None, None));
+            let verified_sidecars =
+                result.write_bundle_to_path(&output_path).unwrap_or_else(|e| terminate_cli_error(&e, message_format, None, None));
 
             if message_format == MessageFormat::Json {
                 let payload = serde_json::json!({
