@@ -133,6 +133,31 @@ The algebraic identity of the repacked executable keeps its execution
 semantics for identical inputs. A signed unified settlement is a separate
 test and requires matching its original transaction and deployment inputs.
 
+### Admission for the current range settlement
+
+The compiler rebuilt the recovered 217,720-byte unified loop with the same
+ELF SHA-256 and independently verified the frozen sources and lowering
+record. The current settlement source supports additional swap modes. Its
+full unified entry emitted a 223,064-byte ELF and a 4,428,274-byte record
+after edge compression. The default checker rejected that record at the
+existing 4,194,304-byte limit. All 5,193 machine blocks had four empty
+inventory arrays. Omitting those fields saves 405,054 bytes before adding
+the format marker. Rebuilding produced a 4,023,250-byte record with the same
+ELF at SHA-256 `fd5c90244c63e0a0c66a15e0b41768ee72e4edf6b24de9b010720f7179e590d5`.
+The standalone checker admitted the artifact and verified its source files.
+It restores every empty inventory and performs its existing checks over the
+full machine graph. Both receipt architectures can therefore be evaluated
+under the same byte and graph budgets.
+
+The pool's required nominal owner catalog also exposed a separate compiler
+limit. Its starting catalog had 127 callables. Two source declarations for
+the unified entry brought the count to 129 even though the pool only imports
+receipt types from that module. When that catalog exceeds 128 entries, the
+producer now omits dependency actions and locks, whose defining modules own
+their entry verification. The artifact module retains its complete entry
+surface, all linked function declarations and every nominal owner binding.
+Both the 128-callable and 4,096-node checks remain in force.
+
 ## Migration inventory
 
 | Owner | Mandatory contract | Independent or separately selected check |

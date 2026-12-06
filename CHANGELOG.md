@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Large lowering records can omit empty machine-block inventories after edge
+compaction. Independent verification restores the same typed block inventory
+and binds the canonical encoding. Artifact cache generation v332 refreshes
+affected compile products.
+
+Nominal declaration catalogs retain the artifact module's full entry surface
+and its linked function declarations when dependency actions and locks would
+exhaust the callable bound.
+
 Typed `HeaderDepView.hash` returns CKB BLAKE2b-256 over the exact packed
 208-byte Header. The checker validates the complete read, digest and caller
 output extent. Both signed swap intent paths compare the selected HeaderDep

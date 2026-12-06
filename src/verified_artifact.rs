@@ -4,11 +4,11 @@ use crate::error::{CompileError, Result, Span};
 use crate::{CompileMetadata, ParamMetadata};
 use cellscript_artifact_checker::{
     canonical_bytes, canonical_hash, check_bundle_values, domain_hash_bytes, parse_elf, CheckerBudgets, CompatibilityProfileIdentity,
-    EdgeKind, EntryKind, LoweringBlock, LoweringEdge, LoweringEdges, LoweringEntry, MachineRange, MachineTerminator, ProofRecord,
-    RuntimeErrorExit, SemanticSourceMapping, SourceArtifactMap, SourceMapCoverageClaim, SourceMapInterval, StorageClass, SyscallSite,
-    TypedBlockBinding, TypedParameter, VerificationClaim, VerifiedArtifactMetadata, VerifiedArtifactState, VerifiedLoweringRecord,
-    CHECKER_POLICY_SCHEMA, CHECKER_VERSION, LOWERING_RECORD_SCHEMA, LOWERING_RECORD_VERSION, SOURCE_MAP_SCHEMA, SOURCE_MAP_VERSION,
-    VERIFIED_ARTIFACT_BOUNDARY_SCHEMA,
+    EdgeKind, EntryKind, LoweringBlock, LoweringBlocks, LoweringEdge, LoweringEdges, LoweringEntry, MachineRange, MachineTerminator,
+    ProofRecord, RuntimeErrorExit, SemanticSourceMapping, SourceArtifactMap, SourceMapCoverageClaim, SourceMapInterval, StorageClass,
+    SyscallSite, TypedBlockBinding, TypedParameter, VerificationClaim, VerifiedArtifactMetadata, VerifiedArtifactState,
+    VerifiedLoweringRecord, CHECKER_POLICY_SCHEMA, CHECKER_VERSION, LOWERING_RECORD_SCHEMA, LOWERING_RECORD_VERSION,
+    SOURCE_MAP_SCHEMA, SOURCE_MAP_VERSION, VERIFIED_ARTIFACT_BOUNDARY_SCHEMA,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -360,7 +360,7 @@ pub(crate) fn build_verified_artifact_boundary(
         typed_semantics_hash: metadata.typed_semantics_hash.clone(),
         text_range: MachineRange { start: draft.machine_layout.text_start, end: draft.machine_layout.text_end },
         entries,
-        blocks,
+        blocks: LoweringBlocks::from_blocks(blocks),
         edges: LoweringEdges::from_edges(edges),
         proof_records: entry_proofs,
         syscall_sites,
@@ -377,6 +377,10 @@ pub(crate) fn build_verified_artifact_boundary(
     let mut record_bytes = canonical_bytes(&record).map_err(|error| boundary_error(error.to_string()))?;
     if record_bytes.len() as u64 > budgets.record_bytes {
         record.edges.use_numbered_encoding();
+        record_bytes = canonical_bytes(&record).map_err(|error| boundary_error(error.to_string()))?;
+    }
+    if record_bytes.len() as u64 > budgets.record_bytes {
+        record.blocks.use_sparse_encoding();
         record_bytes = canonical_bytes(&record).map_err(|error| boundary_error(error.to_string()))?;
     }
     let record_hash = domain_hash_bytes(LOWERING_RECORD_SCHEMA, &record_bytes);

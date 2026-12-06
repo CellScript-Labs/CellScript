@@ -45,6 +45,51 @@ fn numbered_edge_table_checks_the_same_graph_and_exact_wire_identity() {
 }
 
 #[test]
+fn sparse_block_table_checks_the_same_blocks_and_exact_wire_identity() {
+    use cellscript_artifact_checker::{canonical_bytes, check_bundle, parse_lowering_record};
+
+    let mut fixture = Fixture::new();
+    let original = fixture.record.blocks.to_vec();
+    let legacy = canonical_bytes(&fixture.record).unwrap();
+    let budgets = CheckerBudgets::default();
+    assert_eq!(parse_lowering_record(&legacy, &budgets).unwrap().blocks.as_slice(), original);
+
+    fixture.record.blocks.use_sparse_encoding();
+    let compact = canonical_bytes(&fixture.record).unwrap();
+    assert!(compact.len() < legacy.len());
+    assert_eq!(parse_lowering_record(&compact, &budgets).unwrap().blocks.as_slice(), original);
+    let check = |fixture: &Fixture, bytes: &[u8]| {
+        check_bundle(
+            &fixture.artifact,
+            &serde_json::to_vec(&fixture.metadata).unwrap(),
+            bytes,
+            &canonical_bytes(&fixture.source_map).unwrap(),
+            &budgets,
+        )
+    };
+    assert_eq!(check(&fixture, &compact).unwrap_err().code, CheckerRejectionCode::V2410MetadataBindingMismatch);
+    fixture.rebind_sidecars();
+    check(&fixture, &compact).unwrap();
+
+    let mut noncanonical: Value = serde_json::from_slice(&compact).unwrap();
+    noncanonical["blocks"]["omit_empty_inventories_v1"][0]["stack_slots"] = serde_json::json!([]);
+    assert_eq!(
+        parse_lowering_record(&serde_json::to_vec(&noncanonical).unwrap(), &budgets).unwrap_err().code,
+        CheckerRejectionCode::V2402NonCanonicalJson
+    );
+
+    let mut nonempty = fixture.record.clone();
+    nonempty.blocks[0].proof_ids.push("required-proof".to_string());
+    let restored = parse_lowering_record(&canonical_bytes(&nonempty).unwrap(), &budgets).unwrap();
+    assert_eq!(restored.blocks.as_slice(), nonempty.blocks.as_slice());
+
+    fixture.record.blocks[0].byte_digest = "00".repeat(32);
+    fixture.rebind_sidecars();
+    let error = check(&fixture, &canonical_bytes(&fixture.record).unwrap()).unwrap_err();
+    assert_eq!(error.code, CheckerRejectionCode::V2415BlockDigestMismatch);
+}
+
+#[test]
 fn exact_handle_contract_cannot_be_reclassified_after_hash_rebinding() {
     let fixture = Fixture::from_result(
         compile(

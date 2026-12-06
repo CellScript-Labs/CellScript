@@ -10,6 +10,8 @@ use cellscript_artifact_checker::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+const MAX_CATALOG_CALLABLES: usize = 128;
+
 /// Aliases and interface-designating handle leaves require independent source
 /// bindings even when optional source export is disabled. Inspect retained
 /// structures, never equal layouts or rendered type text.
@@ -203,6 +205,12 @@ pub(crate) fn nominal_catalog(
             source_name: origin.name.clone(),
             lowered_name: ty.name.clone(),
         });
+    }
+    if catalog.callables.len() > MAX_CATALOG_CALLABLES {
+        // Dependency actions and locks select entries of their own artifacts.
+        // The linker only imports functions. Keep the root's complete entry
+        // surface and all function declarations under the original bound.
+        catalog.callables.retain(|callable| callable.module == root.name || callable.kind == "function");
     }
     if !bounded(&catalog) {
         return None;
@@ -414,7 +422,7 @@ fn params(renderer: &crate::generics::SourceTypeRenderer<'_>, parameters: &[crat
 fn bounded(catalog: &NominalDeclarationCatalog) -> bool {
     if catalog.declarations.len() > 256
         || catalog.scopes.len() > 256
-        || catalog.callables.len() > 128
+        || catalog.callables.len() > MAX_CATALOG_CALLABLES
         || catalog.constants.len() > 256
         || catalog.layout_bindings.len() > 256
     {

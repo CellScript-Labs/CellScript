@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 
+#[path = "schema/block_table.rs"]
+mod block_table;
 #[path = "schema/edge_table.rs"]
 mod edge_table;
+pub use block_table::LoweringBlocks;
 pub use edge_table::LoweringEdges;
 
 pub const COMPILE_METADATA_SCHEMA_VERSION: u32 = 79;
@@ -64,7 +67,7 @@ pub struct VerifiedLoweringRecord {
     pub typed_semantics_hash: String,
     pub text_range: MachineRange,
     pub entries: Vec<LoweringEntry>,
-    pub blocks: Vec<LoweringBlock>,
+    pub blocks: LoweringBlocks,
     pub edges: LoweringEdges,
     pub proof_records: Vec<ProofRecord>,
     pub syscall_sites: Vec<SyscallSite>,

@@ -541,6 +541,20 @@ validation. Both forms bind the exact canonical wire bytes into the source map
 and bundle identity. The compiler uses the numbered form when the ordinary
 encoding would exceed the record byte budget.
 
+If numbered edges still leave the record above budget, the compiler can emit
+`blocks` as `{"omit_empty_inventories_v1":[...]}`. Each block keeps its original
+fields in lexical key order. Empty `stack_slots`, `scratch_register_avoid`,
+`capabilities`, and `proof_ids` arrays are omitted. The checker restores those
+arrays before the usual block, graph, stack, and ELF checks. The wire identity
+binds the sparse encoding and the same byte and block budgets apply to it.
+Legacy block arrays keep their original field requirements and canonical bytes.
+
+When the nominal catalog would exceed 128 callable declarations, its producer
+omits the actions and locks of dependency modules. Those entries are verified
+with their own artifacts. The current module retains every local entry and the
+catalog preserves function declarations, type owners, layouts, and binding
+checks under the existing limits.
+
 An entry with multiple fixed-result calls emits its common scalar and aggregate
 frame boundaries and typed buffer layout once. Every call still binds the
 result destination and its concrete setup and receive ranges. The checker

@@ -7,6 +7,52 @@ use super::common;
 
 #[test]
 #[cfg(feature = "cli")]
+fn dependency_entry_declarations_do_not_displace_required_nominal_bindings() {
+    use std::fmt::Write as _;
+
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("src");
+    std::fs::create_dir(&src).unwrap();
+    std::fs::write(root.path().join("Cell.toml"), "[package]\nname = \"alias_entry_catalog\"\nversion = \"0.1.0\"\ncellscript_version = \">=0.33.0-alpha.1\"\nedition = \"2027\"\n").unwrap();
+    let mut dependency = String::from(
+        "module dependency;\npublic struct Value { amount: u64, }\npublic fn amount(value: Value) -> u64 { return value.amount; }\n",
+    );
+    for index in 0..128 {
+        writeln!(dependency, "public action unused_{index}(witness valid: bool) {{ require valid; }}").unwrap();
+    }
+    std::fs::write(src.join("dependency.cell"), dependency).unwrap();
+    std::fs::write(
+        src.join("main.cell"),
+        r#"
+module alias_entry_catalog;
+use dependency::Value as First;
+use dependency::Value as Alias;
+use dependency::amount;
+public action verify(witness left: First, witness right: Alias) {
+    require amount(left) == amount(right);
+}
+"#,
+    )
+    .unwrap();
+    let locked = common::cellc_command().current_dir(root.path()).args(["lock", "--json"]).output().unwrap();
+    assert!(locked.status.success(), "{}", String::from_utf8_lossy(&locked.stdout));
+    let result = cellscript::compile_path_with_executable_surface_policy(
+        camino::Utf8Path::from_path(root.path()).unwrap(),
+        CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
+        None,
+        cellscript::ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    let fixture = Fixture::from_result(result);
+    let declarations = fixture.record.typed_semantics.nominal_declarations.as_ref().unwrap();
+    assert!(declarations.callables.iter().any(|entry| entry.module == "dependency" && entry.name == "amount"));
+    assert!(declarations.callables.iter().any(|entry| entry.module == "alias_entry_catalog" && entry.name == "verify"));
+    assert!(declarations.callables.iter().all(|entry| !entry.name.starts_with("unused_")));
+    fixture.check().unwrap();
+}
+
+#[test]
+#[cfg(feature = "cli")]
 fn prelude_option_never_erases_nominal_argument_owners_after_rebinding() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("src")).unwrap();
