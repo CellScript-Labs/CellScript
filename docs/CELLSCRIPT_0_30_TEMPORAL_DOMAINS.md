@@ -131,18 +131,21 @@ constructor/decoder contract as `since_abi = ckb-since-rfc0017-typed-v1`.
 
 - `ckb::since_epoch_absolute(number, index, length)`;
 - `ckb::since_epoch_relative(number, index, length)`;
-- `ckb::input_since_at(input_view)`;
 - `ckb::input_since()` and the existing no-argument header helpers; and
 - `env::current_timepoint()`.
 
-New code obtains an opaque input value from `InputView.since`, validates it with
-`since_decode`, and narrows it to the required domain. No existing raw function
-silently changes meaning. Compiler and LSP diagnostic `W3012` identifies each
-legacy call with a total raw-compatible replacement. The language-server
-quick-fix rewrites every such call in the document while preserving comments
-and the surrounding `u64` result. The legacy untyped GroupInput#0 reader becomes
-the explicitly named `ckb::input_since_raw()` alias because no Cell type can be
-inferred from that no-argument call.
+Use `InputView.since` to read an opaque input value, then validate it with
+`since_decode` and narrow it to the required domain. Use
+`ckb::input_since_at(view)` to read the raw `u64` from a specific input,
+including selectors constructed with `source::input(index)` and
+`source::group_input(index)`. Those two selectors carry an input coordinate
+without the typed `InputView.since` field.
+
+Compiler and LSP diagnostic `W3012` identifies legacy calls with a
+raw-compatible replacement that applies to every admitted call of that form.
+The language-server quick fix preserves comments and the surrounding `u64`
+result. It rewrites the no-argument GroupInput#0 reader to
+`ckb::input_since_raw()`.
 
 Canonical `cellscript-package-interface-v7` records the fixed scalar/wire
 representation, all six constructors, both checked decoder entry points, the

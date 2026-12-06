@@ -21,7 +21,6 @@ enum LegacyTemporalApi {
     HeaderEpochStartBlockNumber,
     HeaderEpochLength,
     InputSince,
-    InputSinceAt,
     SinceEpochAbsolute,
     SinceEpochRelative,
 }
@@ -34,7 +33,6 @@ impl LegacyTemporalApi {
             ("ckb", "header_epoch_start_block_number") => Some(Self::HeaderEpochStartBlockNumber),
             ("ckb", "header_epoch_length") => Some(Self::HeaderEpochLength),
             ("ckb", "input_since") => Some(Self::InputSince),
-            ("ckb", "input_since_at") => Some(Self::InputSinceAt),
             ("ckb", "since_epoch_absolute") => Some(Self::SinceEpochAbsolute),
             ("ckb", "since_epoch_relative") => Some(Self::SinceEpochRelative),
             _ => None,
@@ -48,7 +46,6 @@ impl LegacyTemporalApi {
             Self::HeaderEpochStartBlockNumber => "ckb::header_epoch_start_block_number",
             Self::HeaderEpochLength => "ckb::header_epoch_length",
             Self::InputSince => "ckb::input_since",
-            Self::InputSinceAt => "ckb::input_since_at",
             Self::SinceEpochAbsolute => "ckb::since_epoch_absolute",
             Self::SinceEpochRelative => "ckb::since_epoch_relative",
         }
@@ -60,7 +57,6 @@ impl LegacyTemporalApi {
             Self::HeaderEpochStartBlockNumber => "ckb::block_number_to_u64(ckb::header_dep(0).epoch_start_block_number)",
             Self::HeaderEpochLength => "ckb::epoch_length_to_u64(ckb::header_dep(0).epoch_length)",
             Self::InputSince => "ckb::input_since_raw()",
-            Self::InputSinceAt => "ckb::since_to_raw((input).since)",
             Self::SinceEpochAbsolute => "ckb::since_to_raw(ckb::since_absolute_epoch(...))",
             Self::SinceEpochRelative => "ckb::since_to_raw(ckb::since_relative_epoch(...))",
         }
@@ -85,8 +81,6 @@ struct LegacyTemporalCall {
     start: usize,
     name_start: usize,
     name_end: usize,
-    lparen_end: usize,
-    rparen_start: usize,
     end: usize,
 }
 
@@ -124,10 +118,6 @@ pub fn migrate_legacy_temporal_source(source: &str, edition: CellScriptEdition) 
             }),
             LegacyTemporalApi::InputSince => {
                 edits.push(SourceEdit { start: call.start, end: call.end, replacement: "ckb::input_since_raw()" })
-            }
-            LegacyTemporalApi::InputSinceAt => {
-                edits.push(SourceEdit { start: call.start, end: call.lparen_end, replacement: "ckb::since_to_raw((" });
-                edits.push(SourceEdit { start: call.rparen_start, end: call.rparen_start, replacement: ").since" });
             }
             LegacyTemporalApi::SinceEpochAbsolute | LegacyTemporalApi::SinceEpochRelative => {
                 edits.push(SourceEdit { start: call.start, end: call.start, replacement: "ckb::since_to_raw(" });
@@ -228,8 +218,6 @@ fn legacy_temporal_calls(source: &str) -> Result<Vec<LegacyTemporalCall>> {
             start,
             name_start: tokens[index + 2].span.start,
             name_end: tokens[index + 2].span.end,
-            lparen_end: tokens[index + 3].span.end,
-            rparen_start: tokens[rparen_index].span.start,
             end,
         });
         index += 1;
@@ -279,14 +267,17 @@ fn inspect() -> u64 {
     let length = ckb::header_epoch_length();
     let implicit_since = ckb::input_since();
     let observed = ckb::input_since_at(input /* keep */);
+    let raw_view = source::group_input(0);
+    let raw_since = ckb::input_since_at(raw_view) + ckb::input_since_at(source::input(1));
     let required = ckb::since_epoch_absolute(42, 3, 10);
     let nested = ckb::since_epoch_relative(ckb::header_epoch_number(), 1, 4);
-    return epoch + header_epoch + start + length + implicit_since + observed + required + nested;
+    return epoch + header_epoch + start + length + implicit_since + observed + raw_since + required + nested;
 }
 "#;
         let candidate = migrate_legacy_temporal_source(source, CellScriptEdition::Edition2027).unwrap();
-        assert_eq!(candidate.replacements, 9);
-        assert!(candidate.source.contains("input /* keep */).since"));
+        assert_eq!(candidate.replacements, 8);
+        assert!(candidate.source.contains("ckb::input_since_at(input /* keep */)"));
+        assert!(candidate.source.contains("ckb::input_since_at(raw_view) + ckb::input_since_at(source::input(1))"));
         assert!(candidate.source.contains("ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number)"));
         assert!(candidate.source.contains(
             "ckb::since_to_raw(ckb::since_relative_epoch(ckb::epoch_number_to_u64(ckb::header_dep(0).epoch_number), 1, 4))"
@@ -310,7 +301,7 @@ fn inspect() -> u64 {
         assert_eq!(original.metadata.functions[0].return_type, migrated.metadata.functions[0].return_type);
         assert!(legacy_temporal_migration_diagnostics(&candidate.source).is_empty());
         let diagnostics = legacy_temporal_migration_diagnostics(source);
-        assert_eq!(diagnostics.len(), 9);
+        assert_eq!(diagnostics.len(), 8);
         assert!(diagnostics.iter().all(|diagnostic| diagnostic.code.as_deref() == Some("W3012")));
     }
 }
