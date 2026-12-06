@@ -56,14 +56,45 @@ different genesis. It also exercises the immutable permit Lock.
 Developer and Architect produce identical ELF and candidate bytes and
 agree on validation outcomes and successful cycle counts.
 
-The quote and permit are the inputs for a future atomic node lane. The
-two pool Types and two Position Types still need to enforce the command's
-value movement, owner signature and capacity constraints in the same
-live transaction. The current CKB-VM evidence covers command and permit
-admission.
+## Atomic withdrawal and redeposit
+
+Opted-in deployments compile the dedicated export and import Position
+entries. Each entry uses its regular lifecycle path in mode 0. Mode 1
+consumes two exact pool predecessors with their reserves, the two
+current Positions, and one untyped owner funding Cell.
+
+| Coordinates | Inputs | Outputs |
+| --- | --- | --- |
+| 0–3 | Source pool, reserves A/B, Position | Their exact successors |
+| 4–7 | Destination pool, reserves A/B, Position | Their exact successors |
+| 8 | Owner-funded CKB Cell | Refund A |
+| 9 | | Refund B |
+| 10 | | Owner change containing the 32-byte command hash |
+
+The same typed command appears in both generated Position entry
+witnesses. Both verify its hash against the owner-signed raw
+transaction and require the immutable permit. Each pool Type
+authenticates its own continuing custody, tick root and funding proof.
+Each Position Type verifies its accrued fee balance and its own
+liquidity delta. The exact owner refunds, network fee and capacity
+debit are checked over the whole transaction. A zero asset refund
+has the occupied capacity of an empty untyped Cell.
+
+The signed CKB-VM fixture initializes real pools and Positions under
+distinct executable hashes, issues their actual test assets and
+publishes the policy Cell under its native Type ID. It verifies shared
+Developer and Architect artifact and ABI bytes through the executed
+migration. The fixture exercises partial and full source withdrawal,
+an unchanged command after a competing target update, and fee claims
+that remain on the exhausted source Position. The atomic path
+implements the explicit skip branch. A selected swap requires a
+destination verifier for the ordered swap and funding transcript.
+Pinned-node submission for the concentrated migration is a separate
+acceptance path.
 
 ```sh
 cargo test --locked -p cellscript --test finance_concentrated_position_migration
+cargo test --locked -p cellscript --test finance_concentrated_pool signed_concentrated_migration_settles_two_deployed_position_policies
 ```
 
 [CellScript command and permit](src/lib.cell) · [SDK quote](../../finance_client/concentrated_position_migration.rs)

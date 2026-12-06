@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Length-prefixed fixed-record witnesses require their declared byte width
+before entering the action. The independent checker verifies that guard
+and the pointer and length received by fixed hash borrowers. The
+existing witness encoding and public policy decoder profiles are
+preserved. Artifact cache generation v336 refreshes compile products.
+
 Calls that consume a copied field from a fixed-width ordinary record now
 receive the field's exact ABI length. Forwarding the copy through a local
 preserves the same extent. Artifact cache generation v335 refreshes affected

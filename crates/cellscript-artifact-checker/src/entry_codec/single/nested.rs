@@ -5,7 +5,7 @@ mod script_args;
 
 enum Shape {
     Runtime,
-    Dynamic,
+    Dynamic { exact_width: Option<u32> },
     Fixed { width: u32, pointer: bool },
 }
 
@@ -35,7 +35,7 @@ pub(crate) fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result
                 .iter()
                 .find(|entry| entry.name == "_cellscript_entry")
                 .ok_or_else(|| invalid("missing nested single-entry wrapper"))?;
-            verify_transport(record, elf, entry, wrapper, false)
+            verify_transport(record, elf, entry, wrapper, false).map(|_| ())
         }
         EntryDispatchContract::PolicyWitnessV1(policy) => {
             // The ordinary policy checker has already bound the outer envelope,
@@ -56,12 +56,56 @@ pub(crate) fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result
                     .iter()
                     .find(|entry| entry.id == variant.entry_id)
                     .ok_or_else(|| invalid("nested policy variant has no typed owner"))?;
-                verify_transport(record, elf, entry, adapter, true)?;
+                if entry.params.iter().any(|param| param.ty.contains("NestedValues<")) {
+                    verify_transport(record, elf, entry, adapter, true)?;
+                }
             }
             Ok(())
         }
         _ => Ok(()),
     }
+}
+
+fn framed_record_width(record: &VerifiedLoweringRecord, ty: &str) -> Option<u32> {
+    let types = &record.typed_semantics.types;
+    let layout = types.iter().find(|layout| layout.kind == "struct" && crate::checker::canonical_abi_type(&layout.name) == ty)?;
+    let width = layout.fields.iter().try_fold(0u32, |offset, field| {
+        let width = u32::try_from(crate::checker::committed_state_type_width(&field.ty, types)?).ok()?;
+        (field.offset == offset && field.width_bytes == Some(width)).then_some(())?;
+        offset.checked_add(width)
+    })?;
+    (width > 0 && layout.encoded_size == Some(width)).then_some(width)
+}
+
+pub(in crate::entry_codec) fn verify_fixed_borrows(
+    record: &VerifiedLoweringRecord,
+    elf: &ParsedElf,
+    entry: &TypedSemanticEntry,
+    wrapper: &crate::LoweringEntry,
+    borrowed: &BTreeMap<u32, i64>,
+) -> Result<bool, CheckerError> {
+    let uses_framed_records =
+        entry.params.iter().any(|param| framed_record_width(record, &crate::checker::canonical_abi_type(&param.ty)).is_some());
+    if !uses_framed_records {
+        return Ok(false);
+    }
+    let arguments = verify_transport(record, elf, entry, wrapper, false)?;
+    for (&word, &width) in borrowed {
+        let matches = arguments.iter().any(|argument| {
+            argument.abi == word
+                && argument.words == 2
+                && match argument.shape {
+                    Shape::Fixed { width: bytes, pointer: true } | Shape::Dynamic { exact_width: Some(bytes) } => {
+                        width == i64::from(bytes)
+                    }
+                    _ => false,
+                }
+        });
+        if !matches {
+            return Err(invalid("hash borrow differs from its checked length-prefixed witness transport"));
+        }
+    }
+    Ok(true)
 }
 
 fn verify_transport(
@@ -70,11 +114,8 @@ fn verify_transport(
     entry: &TypedSemanticEntry,
     wrapper: &crate::LoweringEntry,
     policy: bool,
-) -> Result<(), CheckerError> {
+) -> Result<Vec<Argument>, CheckerError> {
     let contract = &record.typed_semantics.foundation.entry_contract;
-    if !entry.params.iter().any(|param| param.ty.contains("NestedValues<")) {
-        return Ok(());
-    }
     let has_script_args = entry.params.iter().any(|param| param.source == "lockargs");
     let mut arguments = Vec::new();
     let mut abi = 0u32;
@@ -97,7 +138,7 @@ fn verify_transport(
             if words == 1 {
                 Shape::Fixed { width: 8, pointer: false }
             } else {
-                Shape::Dynamic
+                Shape::Dynamic { exact_width: framed_record_width(record, &ty) }
             }
         } else {
             let width = (ty == "unit")
@@ -110,7 +151,7 @@ fn verify_transport(
         };
         let width = match shape {
             Shape::Runtime => 0,
-            Shape::Dynamic => 4,
+            Shape::Dynamic { .. } => 4,
             Shape::Fixed { width, .. } => width,
         };
         let script_args = param.source == "lockargs";
@@ -193,9 +234,9 @@ fn verify_transport(
     }
     c.load(30, 2, 0, false)?;
     c.li(31, 8)?;
-    for argument in arguments {
+    for argument in &arguments {
         if argument.script_args {
-            script_args::argument(&mut c, &argument, outgoing, fail)?;
+            script_args::argument(&mut c, argument, outgoing, fail)?;
             continue;
         }
         match argument.shape {
@@ -204,7 +245,7 @@ fn verify_transport(
                     immediate_arg(&mut c, argument.abi + index, 0, outgoing)?;
                 }
             }
-            Shape::Dynamic => {
+            Shape::Dynamic { exact_width } => {
                 c.i(6, 31, 4)?;
                 c.r(7, 30, 6, 0x3000)?;
                 guard(&mut c, fail)?;
@@ -217,6 +258,10 @@ fn verify_transport(
                         c.shift(6, 6, index as u32 * 8, false)?;
                     }
                     c.r(29, 29, 6, 0x6000)?;
+                }
+                if let Some(width) = exact_width {
+                    c.li(6, u64::from(width))?;
+                    c.b(29, 6, 1, fail)?;
                 }
                 c.i(6, 31, 4)?;
                 c.r(6, 6, 29, 0)?;
@@ -297,7 +342,7 @@ fn verify_transport(
     if owned.iter().any(|block| block.range.start < start || block.range.end > c.address) {
         return Err(invalid("unchecked code in nested entry wrapper"));
     }
-    Ok(())
+    Ok(arguments)
 }
 
 fn guard(c: &mut Cursor<'_>, fail: u64) -> Result<(), CheckerError> {

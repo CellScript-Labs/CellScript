@@ -181,6 +181,17 @@ pub(crate) fn verify_fixed_hash_caller(
     {
         return Ok(false);
     }
+    let owner = record
+        .typed_semantics
+        .entries
+        .iter()
+        .find(|entry| entry.id == callee)
+        .ok_or_else(|| invalid("hash borrower has no exact typed entry"))?;
+    let wrapper =
+        record.entries.iter().find(|entry| entry.id == caller).ok_or_else(|| invalid("hash borrower has no exact entry wrapper"))?;
+    if single::verify_fixed_borrows(record, elf, owner, wrapper, arguments)? {
+        return Ok(true);
+    }
     let variants = single::verify(record, elf)?;
     let variant = variants.get(&0).ok_or_else(|| invalid("single-entry hash borrow has no decoded parameters"))?;
     for (&word, &width) in arguments {

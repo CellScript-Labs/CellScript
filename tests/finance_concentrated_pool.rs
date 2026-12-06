@@ -6,6 +6,9 @@
 mod cell_index;
 #[path = "../examples/finance_client/concentrated_pool.rs"]
 mod concentrated_pool;
+#[path = "../examples/finance_client/concentrated_position_migration.rs"]
+#[allow(dead_code)]
+mod concentrated_position_migration;
 #[path = "../examples/finance_client/concentrated_position_watch.rs"]
 mod concentrated_position_watch;
 #[path = "../examples/finance_client/concentrated_positions.rs"]
@@ -32,6 +35,8 @@ mod multiple_positions;
 #[path = "../examples/finance_client/pool_history.rs"]
 #[allow(dead_code)]
 mod pool_history;
+#[path = "support/finance_concentrated_position_migration.rs"]
+mod position_migration;
 #[path = "../examples/finance_client/price_history.rs"]
 #[allow(dead_code)]
 mod price_history;
@@ -92,17 +97,29 @@ impl Programs {
         Self::compile_with_receipts(false, edit_position)
     }
 
-    fn compile_with_receipts(unified: bool, edit_position: impl FnOnce(&Path)) -> Self {
+    fn source_snapshot() -> tempfile::TempDir {
         let snapshot = tempfile::tempdir().unwrap();
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-        let finance = snapshot.path().join("finance");
-        copy_package(&examples.join("finance"), &finance);
+        copy_package(&examples.join("finance"), &snapshot.path().join("finance"));
         copy_package(&examples.join("finance_math"), &snapshot.path().join("finance_math"));
-        edit_position(&finance.join("concentrated-position/src/main.cell"));
+        snapshot
+    }
+
+    fn compile_with_receipts(unified: bool, edit_position: impl FnOnce(&Path)) -> Self {
+        let snapshot = Self::source_snapshot();
+        edit_position(&snapshot.path().join("finance/concentrated-position/src/main.cell"));
+        Self::compile_snapshot(snapshot, unified, None)
+    }
+
+    fn compile_snapshot(snapshot: tempfile::TempDir, unified: bool, migration_entry: Option<&'static str>) -> Self {
+        let finance = snapshot.path().join("finance");
         let asset = Program::compile(&finance.join("asset"), "asset", true);
         let reserve = Program::compile(&finance.join("reserve"), "reserve", false);
         let lock = Program::compile(&finance.join("concentrated-state-lock"), "range-state-lock", false);
-        let position = Program::compile(&finance.join("concentrated-position"), "range-position", true);
+        let position = match migration_entry {
+            Some(entry) => Program::compile_entry(&finance.join("concentrated-migration-position"), "migration-position", true, entry),
+            None => Program::compile(&finance.join("concentrated-position"), "range-position", true),
+        };
         let swap_entry = if unified { "verify_unified" } else { "verify" };
         let swap = Program::compile_entry(&finance.join("concentrated-swap"), "range-swap", true, swap_entry);
         let funding =

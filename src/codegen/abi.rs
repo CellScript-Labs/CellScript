@@ -448,6 +448,10 @@ impl CodeGenerator {
                         }
                         self.emit("or t4, t4, t1");
                     }
+                    if let Some(width) = self.fixed_witness_record_width(&param.ty) {
+                        self.emit(format!("li t1, {width}"));
+                        self.emit(format!("bne t4, t1, {fail_label}"));
+                    }
                     self.emit_add_immediate("t1", "t6", 4);
                     self.emit("add t1, t1, t4");
                     self.emit("sltu t2, t5, t1");
@@ -678,6 +682,14 @@ impl CodeGenerator {
         self.emit_add_immediate("t2", "t2", 1);
         self.emit(format!("j {copy}"));
         self.emit_label(&copied);
+    }
+
+    fn fixed_witness_record_width(&self, ty: &IrType) -> Option<usize> {
+        let IrType::Named(name) = ty else { return None };
+        if self.cell_type_names.contains(name) || self.enum_layouts.contains_key(name) || !self.type_layouts.contains_key(name) {
+            return None;
+        }
+        self.type_fixed_sizes.get(name).copied().filter(|width| *width > 0)
     }
 
     /// Normalize the selected entry placement ABI into the payload buffer

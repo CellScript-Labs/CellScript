@@ -1,0 +1,14 @@
+module finance_concentrated_migration_deployment;
+
+// Each opted-in deployment freezes the authority before compiling its entries.
+public fn migration_genesis() -> Hash {
+    return Hash::zero();
+}
+
+public fn migration_permit_type() -> Hash {
+    return Hash::zero();
+}
+
+public fn migration_immutable_lock() -> Hash {
+    return Hash::zero();
+}

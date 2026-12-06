@@ -5,6 +5,7 @@ use super::*;
 mod nested;
 mod spawn;
 pub(crate) use nested::verify as verify_nested;
+pub(super) use nested::verify_fixed_borrows;
 pub(crate) use spawn::verify as verify_spawn;
 
 impl Cursor<'_> {

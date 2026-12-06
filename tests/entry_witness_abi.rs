@@ -1326,3 +1326,53 @@ fn u128_literal_delta_checks_carry_and_borrow_across_immediate_widths() {
         }
     }
 }
+
+#[test]
+fn length_prefixed_fixed_records_bind_the_exact_hash_preimage() {
+    const SOURCE: &str = r#"
+module witness_fixed_record;
+struct Packet has fixed, serializable { payload: Hash, limit: u64, }
+action verify(witness tag: u64, witness packet: Packet, witness expected: Hash) {
+    require tag == 7;
+    require ckb::hash_data_packed(packet) == expected;
+}
+"#;
+    use cellscript::{ArtifactAssurance, CompileOptions, EntryWitnessArg as Arg};
+    let packet = [[0x2a; 32].as_slice(), &19u64.to_le_bytes()].concat();
+    let expected = blake2b_256(&packet);
+    let mut variants = Vec::new();
+    for artifact_assurance in [ArtifactAssurance::Compiled, ArtifactAssurance::Independent] {
+        let artifact = cellscript::compile(
+            SOURCE,
+            CompileOptions {
+                edition: cellscript::CURRENT_EDITION,
+                target: Some("riscv64-elf".into()),
+                artifact_assurance,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let witness =
+            artifact.metadata.actions[0].entry_witness_args(&[Arg::U64(7), Arg::Bytes(packet.clone()), Arg::Hash(expected)]).unwrap();
+        let execute = |payload: Vec<u8>| {
+            let mut fixture = build_simple_fixture(Bytes::default(), 1, 1);
+            fixture.witnesses = vec![canonical_multisig_v2_witness(Bytes::from(payload)).as_bytes()];
+            execute_cellscript_script(&artifact.artifact_bytes, &fixture)
+        };
+        assert_eq!(execute(witness.clone()).exit_code, 0);
+        let invalid = cellscript::runtime_errors::CellScriptRuntimeError::EntryWitnessAbiInvalid as i64;
+        for width in [39, 41] {
+            // The outer envelope and all unrelated arguments retain their
+            // canonical shape. The selected record extent alone differs.
+            let mut payload = b"CSARGv1\0".to_vec();
+            payload.extend_from_slice(&7u64.to_le_bytes());
+            payload.extend_from_slice(&(width as u32).to_le_bytes());
+            payload.extend_from_slice(&packet[..width.min(packet.len())]);
+            payload.resize(20 + width, 0);
+            payload.extend_from_slice(&expected);
+            assert_eq!(execute(payload).exit_code, invalid);
+        }
+        variants.push((artifact.artifact_bytes, witness));
+    }
+    assert_eq!(variants[0], variants[1]);
+}
