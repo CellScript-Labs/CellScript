@@ -13,16 +13,18 @@ sends one fixed request over an inherited VM2 pipe.
 Use the explicit form for new code:
 
 ```cellscript
-ckb::require_cell_data_hash(source::cell_dep(3), pinned_verifier_data_hash);
+ckb::require_cell_data_hash(source::cell_dep(VERIFIER_DEP), pinned_verifier_data_hash);
 verifier::btc::bip340::require_signature_from_cell_dep(
-    3,
+    VERIFIER_DEP,
     message_hash,
     xonly_pubkey,
     signature,
 )
 ```
 
-The dependency index must be an integer literal in `0..=63`. The
+Declare `private const VERIFIER_DEP: u64 = 3;` at module scope. The dependency
+index accepts an integer literal or a resolved `u64` module constant in
+`0..=63`. The
 `require_cell_data_hash` preflight binds the selected resolved CellDep's data
 hash before it is spawned. `require_signature(message_hash, xonly_pubkey,
 signature)` remains a compatibility spelling that selects CellDep index `0`;

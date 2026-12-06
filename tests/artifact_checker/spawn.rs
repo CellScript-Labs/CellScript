@@ -21,6 +21,31 @@ fn rejects_spawn(changed: &Fixture) {
 }
 
 #[test]
+fn named_bip340_cell_dep_preserves_the_checked_machine_operand() {
+    let source = r#"
+module named_spawn;
+private const VERIFIER_DEP: u64 = 3;
+public action verify(witness key: [u8; 32], witness message: Hash, witness signature: [u8; 64], witness verifier_hash: Hash) {
+    ckb::require_cell_data_hash(source::cell_dep(VERIFIER_DEP), verifier_hash);
+    verifier::btc::bip340::require_signature_from_cell_dep(VERIFIER_DEP, message, key, signature);
+}
+"#;
+    let literal = source
+        .replace("source::cell_dep(VERIFIER_DEP)", "source::cell_dep(3)")
+        .replace("from_cell_dep(VERIFIER_DEP,", "from_cell_dep(3,");
+    let options = CompileOptions {
+        diagnostics: CompilerDiagnostics::without_optimizations(),
+        target: Some("riscv64-elf".into()),
+        ..Default::default()
+    };
+    let named = compile(source, options.clone()).unwrap();
+    let literal = compile(&literal, options).unwrap();
+    assert_eq!(named.artifact_bytes, literal.artifact_bytes);
+    named.validate().unwrap();
+    literal.validate().unwrap();
+}
+
+#[test]
 fn spawn_private_buffers_child_id_and_status_reject_rebound_machine_changes() {
     for (diagnostics, explicit) in
         [(cellscript::CompilerDiagnostics::default(), false), (cellscript::CompilerDiagnostics::without_optimizations(), true)]

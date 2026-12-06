@@ -1077,11 +1077,20 @@ action inspect(
 }
 
 #[test]
-fn bip340_explicit_cell_dep_requires_a_small_literal_index() {
-    for (dep_index, expected) in [("64", "must be in 0..=63"), ("runtime_index", "must be an integer literal")] {
+fn bip340_explicit_cell_dep_requires_a_small_static_index() {
+    for (dep_index, expected) in [
+        ("63", None),
+        ("LIMIT", None),
+        ("64", Some("must be in 0..=63")),
+        ("OUTSIDE", Some("must be in 0..=63")),
+        ("runtime_index", Some("must be an integer literal or a u64 module constant")),
+        ("LIMIT + 0", Some("must be an integer literal or a u64 module constant")),
+    ] {
         let module = source_module(&format!(
             r#"
 module test;
+private const LIMIT: u64 = 63;
+private const OUTSIDE: u64 = 64;
 
 action inspect(
     witness runtime_index: u64,
@@ -1100,8 +1109,12 @@ action inspect(
 }}
 "#
         ));
-        let err = check(&module).unwrap_err();
-        assert!(err.message.contains(expected), "unexpected error for dep index {dep_index}: {}", err.message);
+        if let Some(expected) = expected {
+            let err = check(&module).unwrap_err();
+            assert!(err.message.contains(expected), "unexpected error for dep index {dep_index}: {}", err.message);
+        } else {
+            check(&module).unwrap();
+        }
     }
 }
 

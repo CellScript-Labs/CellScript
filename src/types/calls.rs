@@ -897,21 +897,13 @@ impl TypeChecker<'_> {
                                 ));
                             }
                             if explicit_dep {
-                                match &call.args[0] {
-                                    Expr::Integer(0..=63) => {}
-                                    Expr::Integer(_) => {
-                                        return Err(CompileError::new(
-                                            "verifier::btc::bip340::require_signature_from_cell_dep dep_index must be in 0..=63",
-                                            call.span,
-                                        ));
-                                    }
-                                    _ => {
-                                        return Err(CompileError::new(
-                                            "verifier::btc::bip340::require_signature_from_cell_dep dep_index must be an integer literal",
-                                            call.span,
-                                        ));
-                                    }
-                                }
+                                crate::source_bounds::bip340_dep_index(
+                                    call,
+                                    self.current_module.as_deref().unwrap_or_default(),
+                                    self.resolver,
+                                    &self.constants,
+                                    |path| env.has_callable_binding(path),
+                                )?;
                             }
                             Type::Unit
                         }

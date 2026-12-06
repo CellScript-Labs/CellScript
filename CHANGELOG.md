@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The explicit BIP340 verifier dependency index accepts a resolved `u64`
+module constant under the existing `0..=63` bound. Lowering uses the same
+literal machine operand and runtime access record as the numeric spelling.
+Artifact cache generation v333 refreshes affected compile products.
+
 Large lowering records can omit empty machine-block inventories after edge
 compaction. Independent verification restores the same typed block inventory
 and binds the canonical encoding. Artifact cache generation v332 refreshes

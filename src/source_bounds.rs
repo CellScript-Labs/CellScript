@@ -49,6 +49,21 @@ pub(crate) fn child_result_width(
     Ok(width as u64)
 }
 
+pub(crate) fn bip340_dep_index(
+    call: &CallExpr,
+    module: &str,
+    resolver: Option<&ModuleResolver>,
+    local_constants: &HashMap<String, ConstDef>,
+    is_local_binding: impl Fn(&str) -> bool,
+) -> Result<u64> {
+    const NAME: &str = "verifier::btc::bip340::require_signature_from_cell_dep";
+    let index = unsigned_argument(NAME, call, (0, "dep_index"), module, resolver, local_constants, is_local_binding)?;
+    if index > 63 {
+        return Err(error(format!("{NAME} dep_index must be in 0..=63"), call.span));
+    }
+    Ok(index as u64)
+}
+
 fn unsigned_argument(
     name: &str,
     call: &CallExpr,

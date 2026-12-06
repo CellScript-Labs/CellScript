@@ -660,13 +660,24 @@ impl IrGenerator<'_> {
                 "verifier::btc::bip340::require_signature" if call.args.len() == 3 => {
                     self.lower_void_runtime_call("__novaseal_bip340_require_signature", &call.args, current, blocks, vars)
                 }
-                "verifier::btc::bip340::require_signature_from_cell_dep" if call.args.len() == 4 => self.lower_void_runtime_call(
-                    "__novaseal_bip340_require_signature_from_cell_dep",
-                    &call.args,
-                    current,
-                    blocks,
-                    vars,
-                ),
+                "verifier::btc::bip340::require_signature_from_cell_dep" if call.args.len() == 4 => {
+                    let index = match crate::source_bounds::bip340_dep_index(
+                        call,
+                        &self.module.name,
+                        self.nested_resolver,
+                        &self.constants,
+                        |path| vars.contains_key(path),
+                    ) {
+                        Ok(index) => index,
+                        Err(error) => {
+                            self.errors.borrow_mut().push(error);
+                            return None;
+                        }
+                    };
+                    let mut args = call.args.clone();
+                    args[0] = Expr::Integer(index.into());
+                    self.lower_void_runtime_call("__novaseal_bip340_require_signature_from_cell_dep", &args, current, blocks, vars)
+                }
                 "ckb::cell_lock_hash_low" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     "__ckb_cell_lock_hash_low",
                     "ckb_cell_lock_hash_low",
