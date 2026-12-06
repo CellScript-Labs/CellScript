@@ -612,14 +612,25 @@ cases from frozen artifacts and signed bytes in fresh CKB-VM contexts.
 The tick history reader reconstructs the successor and initialized leaves
 from the signed transactions in both sequences.
 
+The pinned CKB node committed 42 transactions. The first mixed transaction
+spent 5 A for 4 B and used 3 B to add 256 liquidity. It took 3,384,556
+cycles, 6,658 transaction bytes and 2,959 witness bytes. The next
+transaction started with neither asset in its wallet, withdrew 1,814
+liquidity, spent 5 B for 3 A and added 256 liquidity. It took 4,023,203
+cycles, 8,022 transaction bytes and 4,323 witness bytes. Reading confirmed
+blocks recovered the committed pool and initialized ticks at revisions 5
+and 6. The node report has SHA-256
+`afa2261fab6e5f1934cb235e0961601975fd660b181676ebd1011d18efac8b32`.
+
 The fixture deploys the two code groups in separate transactions. Placing
 all seven code Cells and the fixture wallet Cells in one transaction
 produced 542,921 bytes, above the pinned node's 512,000-byte admission
-limit. The SDK loads code by exact CellDep and uses the named entries from
-both artifacts. The `hash_pair` alternative still returns `V2420` in the
-linked Position program. A minimal direct `hash_pair` action with dynamic
-inputs passes production compilation, which bounds the current failure
-to a larger composition.
+limit. The split deployment measured 436,528 and 106,831 bytes. The SDK
+loads code by exact CellDep and uses the named entries from both artifacts.
+The `hash_pair` alternative still returns `V2420` in the linked Position
+program. A minimal direct `hash_pair` action with dynamic inputs passes
+production compilation, which bounds the current failure to a larger
+composition.
 
 ### Concentrated price history
 
