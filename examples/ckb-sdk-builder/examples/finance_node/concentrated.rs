@@ -6,7 +6,7 @@ use super::{
     concentrated_history::{read_concentrated_history, ConcentratedHistory, ConcentratedSample},
     concentrated_pool::{script_hash, PoolBalances, PoolKey, PositionOpening, SettlementDeployment, KEY_BYTES, STATE_BYTES},
     concentrated_positions::{quote_donation, quote_principal, FeeAccount, FundingChange, TickRange, MAX_PRICE, MIN_PRICE},
-    concentrated_range_settlement::PositionFunding,
+    concentrated_range_settlement::{prepare_funding, PositionFunding},
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
     concentrated_tick_history::{
         read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, RangeReceiptContracts, ReplayLimits, TickCheckpoint,
@@ -519,60 +519,22 @@ impl LivePosition {
         label: &str,
     ) -> Result<Value> {
         let adding = direction == FundingChange::Add;
-        let [lower, upper] = self.position.boundaries;
-        let range = TickRange::new(lower, upper, pool.key.spacing).context("invalid live position range")?;
         let balances = self.balances;
         let index = TickIndex::reconstruct(
             self.position.pool,
             balances.root,
-            range.bounds().into_iter().zip(self.ticks).filter(|(_, tick)| tick.gross != 0),
+            self.position.boundaries.into_iter().zip(self.ticks).filter(|(_, tick)| tick.gross != 0),
         )
         .map_err(|error| anyhow::anyhow!("funding predecessor root: {error:?}"))?;
-        let update = index
-            .range_liquidity_update(RangeLiquidityChange {
-                range,
-                current: balances.tick,
-                amount: delta,
-                funding: direction,
-                active_before: balances.liquidity,
-                growth: balances.growth,
-            })
-            .context("could not derive the two funding paths")?;
+        let opening = PositionFunding { opening: self.position, account: self.account };
+        let funding = prepare_funding(pool.key.spacing, balances, &index, opening, direction, delta)
+            .context("position funding quote does not match the authenticated pool state")?;
+        let update = funding.update;
         let next_ticks = [update.lower.after, update.upper.after];
-        let accruing_ticks = if self.position.liquidity == 0 { next_ticks } else { self.ticks };
-        let inside = range
-            .inside_growth(balances.tick, balances.growth, accruing_ticks[0].growth_outside, accruing_ticks[1].growth_outside)
-            .context("invalid inside fee growth")?;
-        let account = if self.position.liquidity == 0 {
-            FeeAccount { checkpoint: inside, ..self.account }
-        } else {
-            self.account.accrue(self.position.liquidity, inside, balances.growth).context("invalid funding fee checkpoint")?
-        };
-        let principal = quote_principal(
-            [range::price_at_tick(lower).context("lower price")?, range::price_at_tick(upper).context("upper price")?],
-            balances.price,
-            delta,
-            direction,
-        )
-        .context("invalid funding principal")?
-        .map(u128::from);
-        let [a, b] = [0, 1].map(|asset| {
-            if adding {
-                balances.principal[asset].checked_add(principal[asset])
-            } else {
-                balances.principal[asset].checked_sub(principal[asset])
-            }
-        });
-        let next = PoolBalances {
-            principal: [a.context("A reserve principal")?, b.context("B reserve principal")?],
-            liquidity: update.active_after,
-            root: update.next_root,
-            revision: balances.revision.checked_add(1).context("revision overflow")?,
-            ..balances
-        };
-        let liquidity = if adding { self.position.liquidity.checked_add(delta) } else { self.position.liquidity.checked_sub(delta) }
-            .context("invalid position liquidity")?;
-        let position = PositionOpening { liquidity, ..self.position };
+        let principal = funding.principal;
+        let next = PoolBalances { revision: balances.revision.checked_add(1).context("revision overflow")?, ..funding.balances };
+        let PositionFunding { opening: position, account } = funding.position;
+        let liquidity = position.liquidity;
         let mut inputs = self.cells.clone();
         if adding {
             inputs.extend(self.funding_cells.iter().cloned());

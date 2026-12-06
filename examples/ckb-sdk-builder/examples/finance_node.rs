@@ -24,7 +24,7 @@ mod concentrated_pool;
 #[allow(dead_code)]
 mod concentrated_positions;
 #[path = "../../finance_client/concentrated_range_settlement.rs"]
-mod concentrated_range_settlement;
+pub mod concentrated_range_settlement;
 #[path = "../../finance_client/concentrated_settlement.rs"]
 mod concentrated_settlement;
 #[path = "../../finance_client/concentrated_swaps.rs"]

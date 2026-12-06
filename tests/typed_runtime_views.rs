@@ -371,6 +371,37 @@ fn input_out_point_index_retains_its_u32_type_through_verified_lowering() {
     assert_eq!(call.expect("input OutPoint index runtime call").return_type, "u32");
 }
 
+#[test]
+fn packed_record_hash_admits_widened_dynamic_unsigned_values() {
+    let source = r#"module runtime_views::widened_record;
+        private struct Filled has fixed, serializable { amount: u128, tick: u64, }
+
+        public action inspect(witness value: u64, witness tick: u64, witness expected: Hash) {
+            let record = new Filled { amount: value as u128, tick: tick };
+            require ckb::hash_data_packed(record) == expected;
+        }"#;
+    const TICK: u64 = 4130;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let result = compile_with_executable_surface_policy(
+            source,
+            CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        for (value, high) in [(0, 0u64), (1, 0), (u64::MAX, 0), (u64::MAX, 1)] {
+            let digest = blake2b_256([value.to_le_bytes(), high.to_le_bytes(), TICK.to_le_bytes()].concat());
+            let payload = result.metadata.actions[0]
+                .entry_witness_args(&[EntryWitnessArg::U64(value), EntryWitnessArg::U64(TICK), EntryWitnessArg::Hash(digest)])
+                .unwrap();
+            let witness = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build().as_bytes();
+            let execution = execute_cellscript_script(&result.artifact_bytes, &bounded_witness_fixture(witness));
+            let expected = if high == 0 { 0 } else { cellscript::runtime_errors::CellScriptRuntimeError::AssertionFailed as i64 };
+            assert_eq!(execution.exit_code, expected, "{diagnostics}, value {value}, expected high limb {high}");
+        }
+    }
+}
+
 fn witness(result: &cellscript::CompileResult, expected_data_hash: [u8; 32]) -> Bytes {
     let payload = result.metadata.actions[0]
         .entry_witness_args(&[EntryWitnessArg::Hash(expected_data_hash)])

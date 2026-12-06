@@ -103,7 +103,7 @@ pub(super) fn run(
         wallet,
         second_live,
         [&same_pool_cells[0], &same_pool_cells[1], &same_pool_cells[2]].map(Clone::clone),
-        same_pool_cells[5].clone(),
+        same_pool_cells[4].clone(),
     )?;
     Ok(json!({"pools":[prefixed(&script_hash(&first.identity)),prefixed(&script_hash(&second.identity))],
         "amounts":[first_quote,second_quote],"wallet_before":opening,"wallet_after":closing,
