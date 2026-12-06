@@ -9,8 +9,8 @@ artifact identity layer of
 ## Boundary
 
 `cellscript-protocol-bundle-v1` is an off-chain composition object for one or
-more independently verified CKB Script artifacts. A single artifact must
-describe a direct Lock or Type group. The offline checker:
+more CKB Script artifacts. The source-admitted Developer path supports
+direct Lock and Type groups. The independent offline checker:
 
 1. loads each referenced ELF, compile metadata, lowering record, source map,
    and action-builder manifest from paths confined to the input document's
@@ -34,6 +34,25 @@ Script from another, query RPC, sign, submit, or claim CKB-VM/chain evidence.
 The separate `cellscript-ckb-adapter` materialization boundary can turn a
 successful report with concrete fields into one packed CKB transaction without
 changing those limits.
+
+## Developer admission from locked source
+
+The finance SDK selects compiled admission by default. The corresponding
+CLI command is `cellc protocol bundle check --artifact-assurance compiled
+<input>`. A compiled input supplies a `compiled_source` recipe with a
+local package path and locked environment for each artifact, plus the
+artifact, metadata and generated builder manifest when applicable. The
+checker reproduces the frozen build and verifies the exact bytes,
+selected entry, package, lock, network and deployment identities. This
+path accepts direct CKB data-hash Lock and Type groups and reports source
+admission without independent receipts or sidecars. Rust materialization
+requires the admission digest from the trusted local report.
+
+Explicit `--artifact-assurance independent` selects the independent
+route described by the input contract below. Exact and open handles,
+closed roles and Type-hash deployment-line admission use that route.
+Both routes validate transaction roles, witness claims and dependencies.
+[Finance SDK runs](../examples/ckb-sdk-builder/README.md#disposable-financial-node-example)
 
 ## Schemas and hash
 
@@ -63,7 +82,7 @@ The top-level input contains:
 | Field | Contract |
 |---|---|
 | `network` | Non-empty chain ID plus canonical `0x`-prefixed 32-byte lowercase genesis hash |
-| `artifacts` | 2 to 64 independent checked ELF references |
+| `artifacts` | 1 to 64 independently checked ELF references |
 | `deployment_lines` | Required exact active Type ID admission/code Cell evidence for every `ckb-type-hash` artifact; forbidden for other profiles |
 | `transaction` | Version-0 transaction skeleton with exact ordered cell, witness, CellDep, HeaderDep, fee-policy, and change-policy commitments; optional concrete adapter fields and bounded-output-plan evidence are hash-bound when present |
 | `roles` | Named input/output indexes with exclusive or shared-read ownership and optional exact Script/resource/cell/capacity requirements |

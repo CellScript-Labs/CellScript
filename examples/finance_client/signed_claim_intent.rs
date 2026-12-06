@@ -1,8 +1,6 @@
 //! Canonical owner authorization and state encoding for claim redemption.
 
-#[path = "signed_intent.rs"]
-#[allow(dead_code)]
-mod signing;
+use crate::intent_signing as signing;
 
 use cellscript::{fixed_cell_builder::encode_fixed_cell_data, CompileMetadata};
 pub use signing::AuthorizationDomain;

@@ -115,6 +115,34 @@ fn target_migration_encodes_destination_direction_and_authenticates_explicit_ski
 }
 
 #[test]
+fn authorized_migration_binds_the_ordered_policies_and_dependency_index() {
+    use liquidity_migration::{quote_authorized_migration, MigrationPolicy};
+
+    let (source, target) = pools();
+    let binding = MigrationPolicy {
+        genesis: [9; 32],
+        source_pool: source.market.pool,
+        destination_pool: target.market.pool,
+        source_code: [20; 32],
+        destination_code: [21; 32],
+    }
+    .encode();
+    assert_eq!(&binding[..8], b"CSPOL-V1");
+    assert_eq!(
+        binding[8..].chunks_exact(32).collect::<Vec<_>>(),
+        [&[9; 32], &source.market.pool, &target.market.pool, &[20; 32], &[21; 32],]
+    );
+    let limits = MigrationLimits { maximum_fee: 1_000_000, maximum_capacity_debit: 3_000_000 };
+    let (plan, proof) = quote_authorized_migration(&source, &target, request(), limits, 31).unwrap();
+    let unauthenticated = quote_target_migration(&source, &target, request(), limits).unwrap();
+    assert_eq!(plan, unauthenticated.plan);
+    assert_eq!(&proof[..8], b"CSXPL-V1");
+    assert_eq!(proof[8..80], unauthenticated.witness[8..]);
+    assert_eq!(proof[80..], 31u64.to_le_bytes());
+    assert_eq!(quote_authorized_migration(&source, &target, request(), limits, 32), Err(MigrationError::PolicyDependencyOutOfRange));
+}
+
+#[test]
 fn migration_limits_and_snapshot_conflicts_are_explicit() {
     let (source, mut destination) = pools();
     let expensive = Request { rebalance: Some(Rebalance { currency_in: A, amount_in: 1001, minimum_output: 0 }), ..request() };

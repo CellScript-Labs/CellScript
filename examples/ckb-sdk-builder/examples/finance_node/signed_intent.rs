@@ -2,8 +2,7 @@
 
 #[path = "signed_batch.rs"]
 mod batch;
-#[path = "../../../finance_client/signed_intent.rs"]
-mod client;
+use super::intent_signing as client;
 
 use super::{
     backend::{cell, prefixed, Backend, Cell, Program, FEE},

@@ -340,6 +340,15 @@ pub fn sum_amounts<'a>(mut cells: impl Iterator<Item = &'a Cell>) -> Result<u128
     cells.try_fold(0u128, |total, (_, data)| total.checked_add(decode_amount(data)?).context("total asset amount overflow"))
 }
 
+pub(super) fn type_id_for_output(funding: &packed::OutPoint, index: u64) -> packed::Script {
+    let first = packed::CellInput::new_builder().previous_output(funding.clone()).build();
+    packed::Script::new_builder()
+        .code_hash(cellscript::ckb_abi::type_id::CODE_HASH)
+        .hash_type(1u8)
+        .args(Bytes::copy_from_slice(&cellscript_ckb_adapter::type_id_args_from_first_input(&first, index)).pack())
+        .build()
+}
+
 pub fn initialise(
     programs: &Programs,
     backend: &mut Backend,
@@ -350,20 +359,29 @@ pub fn initialise(
     a: u128,
     b: u128,
 ) -> Result<(Pool, ckb_types::core::TransactionView)> {
+    initialise_with_controller(programs, &programs.pool, backend, wallet, assets, fee, nonce, a, b)
+}
+
+pub(super) fn initialise_with_controller(
+    programs: &Programs,
+    controller: &Program,
+    backend: &mut Backend,
+    wallet: &mut Wallet,
+    assets: [packed::Script; 2],
+    fee: u64,
+    nonce: u64,
+    a: u128,
+    b: u128,
+) -> Result<(Pool, ckb_types::core::TransactionView)> {
     let funding = wallet.funding()?;
-    let first = packed::CellInput::new_builder().previous_output(funding.clone()).build();
-    let identity = packed::Script::new_builder()
-        .code_hash(cellscript::ckb_abi::type_id::CODE_HASH)
-        .hash_type(1u8)
-        .args(Bytes::copy_from_slice(&cellscript_ckb_adapter::type_id_args_from_first_input(&first, 0)).pack())
-        .build();
+    let identity = type_id_for_output(&funding, 0);
     let configuration =
-        [identity.calc_script_hash().as_slice(), packed::CellOutput::calc_data_hash(programs.pool.code()).as_slice()].concat();
+        [identity.calc_script_hash().as_slice(), packed::CellOutput::calc_data_hash(controller.code()).as_slice()].concat();
     let quotation = backend.measure_quote("pool-initialise", || quote::initialise(a, b, fee, 1))?;
     let mut pool = Pool {
         points: vec![],
         identity,
-        controller: programs.pool.script(&[]),
+        controller: controller.script(&[]),
         assets,
         lp: programs.lp.script(&ckb_hash::blake2b_256(&configuration)),
         minimum: programs.minimum.script(&[]),
@@ -372,7 +390,7 @@ pub fn initialise(
         revision: 0,
     };
     let state = pool_data(programs, backend, &pool, pool.state, 0)?;
-    pool.controller = programs.pool.script(&ckb_hash::blake2b_256(&state[..208]));
+    pool.controller = controller.script(&ckb_hash::blake2b_256(&state[..208]));
     let bootfund = wallet.funding()?;
     let unsigned = backend.build(
         &[bootfund],
@@ -410,7 +428,7 @@ pub fn initialise(
         7,
         vec![
             packed::WitnessArgs::default(),
-            witness(programs, backend, 0, 1, a, b, quotation.minted, 0, 0, wallet.key)?,
+            controller.witness(&witness_args(backend, 0, 1, a, b, quotation.minted, 0, 0, wallet.key))?,
             programs.asset.witness(&[])?,
             programs.asset.witness(&[])?,
             packed::WitnessArgs::default(),

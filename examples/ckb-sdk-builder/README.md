@@ -510,25 +510,35 @@ lifecycle. Standalone transfer and closure are bounded at 1,900,000 cycles,
 
 #### Comparing the range receipt Types
 
-Run the concentrated fixture twice with the same pinned node, compiler,
-SDK and fixture profile. Select `concentrated-pool` for the two receipt Types
-and `concentrated-unified` for one receipt Type.
+Select `concentrated-pool` for the two receipt Types and
+`concentrated-unified` for one receipt Type. For integration acceptance,
+run each with the Developer default and explicit Architect admission.
+Use the same pinned node, compiler, SDK and fixture profile and a fresh
+directory for each run.
 
 ```bash
 for lane in concentrated-pool concentrated-unified; do
-  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
-    --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
-    --cellc target/debug/cellc --lane "$lane" \
-    --run-dir "target/finance-node/$lane"
+  for mode in developer architect; do
+    assurance=()
+    if [ "$mode" = architect ]; then
+      assurance=(--artifact-assurance independent)
+    fi
+    cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+      --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+      --cellc target/debug/cellc --lane "$lane" \
+      --run-dir "target/finance-node/$lane-$mode" "${assurance[@]}" || exit
+  done
 done
 ```
 
-Both runs sign the same economic fixture and reconstruct confirmed tick
-roots. Each deployment commits its own code hashes, so transaction and
-root hashes bind their respective deployment. Compare stage amounts, final
+Within each receipt architecture, require identical ELFs and signed
+transactions across the assurance modes. Each architecture commits
+its own code hashes and reconstructs its own confirmed tick roots.
+Across the two architectures, compare stage amounts, final
 balances, authenticated ticks, cycles, serialized bytes and signed witness
 bytes for `concentrated-swap-reinvest` and
 `concentrated-withdraw-swap-reinvest` in the reports.
+[Artifact assurance acceptance](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
 ### Atomic split routes
 
@@ -768,6 +778,30 @@ submission and the reconstructed transaction separately. Each accepted
 candidate is bounded by 14,000,000 cycles, 7,000 transaction bytes and
 900 witness bytes.
 [Exact two-pool transaction layout](../finance/README.md#migration-with-a-destination-pool-rebalance)
+
+### Authorized pool policy migration
+
+Run the finance node example with `--lane authorized-pool-migration`
+and a fresh run directory. The SDK reserves an authority Cell out point,
+freezes separate export and import entries, deploys them, and publishes
+the exact authorization after both pools have been initialized. It
+resolves the live policy and both predecessor states to build the signed
+transaction.
+
+The node observes an authorized swap and a complete source exit through
+the explicit skip branch. The stale-state case requotes after a competing
+destination swap and signs a new raw transaction with the original plan
+and policy dependency. The negative cases exercise the immutable
+authorization Lock, an absent dependency, an out-of-range selection, a
+byte-identical authorization with a different Type ID, an ordinary old
+pool lacking the migration entry, and an unapproved pool deployed under
+the same valid import code.
+
+Use the Developer default for source admission or run with
+`--artifact-assurance independent` for Architect admission. The SDK
+uses the same signing, CellDep resolution and node preflight in both
+modes.
+[Policy record and deployment order](../finance/README.md#authorized-migration-between-deployed-pool-policies)
 
 ### CKB temporal admission
 

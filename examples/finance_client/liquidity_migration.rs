@@ -31,6 +31,7 @@ pub struct Request {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MigrationError {
     RepeatedPool,
+    PolicyDependencyOutOfRange,
     DifferentCurrencies,
     RebalanceCurrency,
     InsufficientProceeds,
@@ -54,6 +55,33 @@ pub struct MigrationPlan {
 }
 
 pub const MIGRATION_PLAN_BYTES: usize = 80;
+pub const AUTHORIZED_PLAN_BYTES: usize = MIGRATION_PLAN_BYTES + 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MigrationPolicy {
+    pub genesis: ScriptHash,
+    pub source_pool: ScriptHash,
+    pub destination_pool: ScriptHash,
+    pub source_code: ScriptHash,
+    pub destination_code: ScriptHash,
+}
+
+impl MigrationPolicy {
+    pub fn encode(self) -> [u8; 168] {
+        let mut encoded = [0; 168];
+        encoded[..8].copy_from_slice(b"CSPOL-V1");
+        for (slot, hash) in encoded[8..].chunks_exact_mut(32).zip([
+            self.genesis,
+            self.source_pool,
+            self.destination_pool,
+            self.source_code,
+            self.destination_code,
+        ]) {
+            slot.copy_from_slice(&hash);
+        }
+        encoded
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct MigrationLimits {
@@ -126,6 +154,22 @@ pub fn quote_target_migration(
     let witness = encode_plan(*b"CSXMG-V1", target.market.assets, request, limits)?;
     let plan = quote_migration(source, target, request)?;
     Ok(TargetMigration { plan, witness })
+}
+
+pub fn quote_authorized_migration(
+    source: &PoolSnapshot,
+    target: &PoolSnapshot,
+    request: Request,
+    limits: MigrationLimits,
+    policy_dependency_index: u64,
+) -> Result<(MigrationPlan, [u8; AUTHORIZED_PLAN_BYTES]), MigrationError> {
+    if policy_dependency_index >= 32 {
+        return Err(MigrationError::PolicyDependencyOutOfRange);
+    }
+    let mut proof = [0; AUTHORIZED_PLAN_BYTES];
+    proof[..MIGRATION_PLAN_BYTES].copy_from_slice(&encode_plan(*b"CSXPL-V1", target.market.assets, request, limits)?);
+    proof[MIGRATION_PLAN_BYTES..].copy_from_slice(&policy_dependency_index.to_le_bytes());
+    Ok((quote_migration(source, target, request)?, proof))
 }
 
 fn encode_plan(

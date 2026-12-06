@@ -135,9 +135,9 @@ fn donate(
         ..prior
     };
     let mut outputs = pool_cells(programs, pool, balances)?;
-    for index in 0..2 {
+    for (index, donation) in amounts.into_iter().enumerate() {
         let amount =
-            value(node, &position.funding_cells[index])?.checked_sub(amounts[index].into()).context("insufficient donation assets")?;
+            value(node, &position.funding_cells[index])?.checked_sub(donation.into()).context("insufficient donation assets")?;
         outputs.push(token_cell(&programs.asset, node, &pool.key.assets[index], owner.key, amount)?);
     }
     outputs.push(cell(node.owner(owner.key), None, vec![]));

@@ -4,8 +4,7 @@
 use super::*;
 use secp256k1::{Keypair, Secp256k1, SecretKey};
 
-#[path = "../../examples/finance_client/signed_intent.rs"]
-mod signed_intent;
+use crate::intent_signing as signed_intent;
 use signed_intent::{freeze_deployment, AuthorizationDomain, Scope};
 
 const OWNER: u8 = 0x61;

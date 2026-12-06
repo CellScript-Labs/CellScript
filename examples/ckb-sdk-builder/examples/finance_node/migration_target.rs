@@ -1,30 +1,39 @@
 //! Settle withdrawal proceeds through an ordered swap and deposit at the destination.
 
-use super::super::liquidity_migration::{quote_target_migration, MigrationLimits, TargetMigration, MIGRATION_PLAN_BYTES};
+use super::super::backend::Program;
+use super::super::liquidity_migration::{quote_target_migration, MigrationLimits, MigrationPlan, MIGRATION_PLAN_BYTES};
 use super::*;
 use cellscript::runtime_errors::CellScriptRuntimeError;
 use cellscript_ckb_adapter::CkbSdkAcceptance;
 use ckb_types::bytes::Bytes;
 
 const MODE: u64 = 14;
-const BUDGET: CommitBudget = CommitBudget { cycles: 14_000_000, transaction_bytes: 7000, witness_bytes: 900 };
-const LIMITS: MigrationLimits = MigrationLimits { maximum_fee: FEE, maximum_capacity_debit: 3 * CELL_CAPACITY + FEE };
+pub(super) const BUDGET: CommitBudget = CommitBudget { cycles: 14_000_000, transaction_bytes: 7000, witness_bytes: 900 };
+pub(super) const LIMITS: MigrationLimits = MigrationLimits { maximum_fee: FEE, maximum_capacity_debit: 3 * CELL_CAPACITY + FEE };
 
-fn candidate(
+pub(super) struct MigrationCommand<'a> {
+    pub plan: &'a MigrationPlan,
+    pub proof: &'a [u8],
+    pub request: Request,
+    pub entries: [&'a Program; 2],
+    pub mode: u64,
+    pub policy_dep: Option<packed::CellDep>,
+}
+
+pub(super) fn candidate(
     node: &mut Backend,
     programs: &Programs,
     owner: &Wallet,
     pools: [&Pool; 2],
     funding: &packed::OutPoint,
-    migration: &TargetMigration,
-    burned: u128,
+    command: MigrationCommand<'_>,
 ) -> Result<TransactionView> {
     let [source, target] = pools;
     ensure!(
-        [source.points[0].clone(), target.points[0].clone()] == migration.plan.predecessors,
+        [source.points[0].clone(), target.points[0].clone()] == command.plan.predecessors,
         "migration requires the quoted live source and destination"
     );
-    let steps = &migration.plan.candidates.steps;
+    let steps = &command.plan.candidates.steps;
     let mut outputs = vec![];
     let mut inputs = vec![];
     for (pool, state) in [(source, steps[0].after), (target, steps.last().context("missing target deposit")?.after)] {
@@ -41,26 +50,28 @@ fn candidate(
     }
     let lock = node.owner(owner.key);
     let shares = owner.lp.as_ref().context("missing source LP shares")?;
-    let remainder = protocol::value(node, shares)?.checked_sub(burned).context("insufficient source LP shares")?;
+    let remainder =
+        protocol::value(node, shares)?.checked_sub(command.request.shares_to_burn).context("insufficient source LP shares")?;
     outputs.push(if remainder == 0 {
         cell(lock.clone(), None, vec![])
     } else {
         protocol::shares(programs, source, lock.clone(), remainder)?
     });
-    outputs.push(protocol::shares(programs, target, lock.clone(), migration.plan.new_shares)?);
-    for (token, amount) in target.assets.iter().zip(migration.plan.returned) {
+    outputs.push(protocol::shares(programs, target, lock.clone(), command.plan.new_shares)?);
+    for (token, amount) in target.assets.iter().zip(command.plan.returned) {
         outputs.push(protocol::token(programs, node, token, owner.key, amount)?);
     }
-    outputs.push(cell(lock, None, ckb_hash::blake2b_256(migration.witness).to_vec()));
+    outputs.push(cell(lock, None, ckb_hash::blake2b_256(command.proof).to_vec()));
     for (index, input) in inputs.iter().chain([shares]).enumerate() {
         let capacity = node.refresh(input)?.0.capacity();
         outputs[index].0 = outputs[index].0.clone().as_builder().capacity(capacity).build();
     }
     inputs.extend([funding.clone(), shares.clone()]);
-    let entry = protocol::witness(programs, node, MODE, 0, 0, 0, 0, 0, 0, owner.key)?;
-    let plan = entry.clone().as_builder().output_type(Some(Bytes::copy_from_slice(&migration.witness)).pack()).build();
+    let args = protocol::witness_args(node, command.mode, 0, 0, 0, 0, 0, 0, owner.key);
+    let plan = command.entries[0].witness(&args)?.as_builder().output_type(Some(Bytes::copy_from_slice(command.proof)).pack()).build();
+    let entry = command.entries[1].witness(&args)?;
     let asset = programs.asset.witness(&[])?;
-    node.build(
+    let transaction = node.build(
         &inputs,
         outputs,
         10,
@@ -74,13 +85,18 @@ fn candidate(
             packed::WitnessArgs::default(),
             programs.lp.witness(&[])?,
         ],
-    )
+    )?;
+    if let Some(policy) = command.policy_dep {
+        let deps = transaction.cell_deps().into_iter().chain([policy]).collect::<Vec<_>>();
+        return Ok(transaction.as_advanced_builder().set_cell_deps(deps).build());
+    }
+    Ok(transaction)
 }
 
-fn replace_plan(tx: &TransactionView, proof: [u8; MIGRATION_PLAN_BYTES], recommit: bool) -> Result<TransactionView> {
+pub(super) fn replace_plan(tx: &TransactionView, proof: &[u8], recommit: bool) -> Result<TransactionView> {
     let mut witnesses = tx.witnesses().into_iter().collect::<Vec<_>>();
     let entry = packed::WitnessArgs::from_slice(&witnesses[0].raw_data())?;
-    witnesses[0] = entry.as_builder().output_type(Some(Bytes::copy_from_slice(&proof)).pack()).build().as_bytes().pack();
+    witnesses[0] = entry.as_builder().output_type(Some(Bytes::copy_from_slice(proof)).pack()).build().as_bytes().pack();
     let mut builder = tx.as_advanced_builder().set_witnesses(witnesses);
     if recommit {
         let mut data = tx.outputs_data().into_iter().collect::<Vec<_>>();
@@ -100,7 +116,7 @@ fn reject_plan_changes(
     let mut skipped = witness;
     skipped[8..16].fill(0);
     skipped[40..56].fill(0);
-    let changed = replace_plan(tx, skipped, false)?;
+    let changed = replace_plan(tx, &skipped, false)?;
     ensure!(
         changed.hash() == tx.hash() && node.sign(&changed)?.witnesses().get(6) == node.sign(tx)?.witnesses().get(6),
         "proof-only change must preserve the owner's raw transaction signature"
@@ -115,7 +131,7 @@ fn reject_plan_changes(
 
     let mut impossible = witness;
     impossible[48..56].copy_from_slice(&1_000_000u64.to_le_bytes());
-    let invalid = replace_plan(tx, impossible, true)?;
+    let invalid = replace_plan(tx, &impossible, true)?;
     node.reject(&invalid, &programs.pool, "target-migration-rejects-failed-selected-swap", assertion)?;
 
     let mut data = tx.outputs_data().into_iter().collect::<Vec<_>>();
@@ -128,10 +144,11 @@ fn reject_plan_changes(
     Ok(())
 }
 
-struct Pending {
-    request: Request,
-    quote: TargetMigration,
-    transaction: TransactionView,
+pub(super) struct Pending {
+    pub request: Request,
+    pub quote: MigrationPlan,
+    pub proof: Vec<u8>,
+    pub transaction: TransactionView,
 }
 
 fn prepare(
@@ -147,13 +164,28 @@ fn prepare(
     let destination = snapshot(node, programs, target)?;
     let quote = quote_target_migration(&start, &destination, request, LIMITS)
         .map_err(|error| anyhow::anyhow!("target migration quote: {error:?}"))?;
-    let transaction = candidate(node, programs, owner, pools, funding, &quote, request.shares_to_burn)?;
-    Ok(Pending { request, quote, transaction })
+    let transaction = candidate(
+        node,
+        programs,
+        owner,
+        pools,
+        funding,
+        MigrationCommand {
+            plan: &quote.plan,
+            proof: &quote.witness,
+            request,
+            entries: [&programs.pool; 2],
+            mode: MODE,
+            policy_dep: None,
+        },
+    )?;
+    Ok(Pending { request, quote: quote.plan, proof: quote.witness.into(), transaction })
 }
 
-fn confirm(
+pub(super) fn confirm(
     node: &mut Backend,
     programs: &Programs,
+    entries: &[&Program],
     [source, target]: [&mut Pool; 2],
     owner: &mut Wallet,
     pending: &Pending,
@@ -178,9 +210,9 @@ fn confirm(
         maximum_capacity_debit_shannons: LIMITS.maximum_capacity_debit,
         maximum_occupied_capacity_shannons: MAX_OCCUPIED,
     })?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &pending.transaction)?;
-    let points = checked_operation_with_budget(node, programs, &prepared, intent, label, Some(BUDGET))?;
-    let ledger = &pending.quote.plan.candidates;
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), entries, node, &pending.transaction)?;
+    let points = super::super::checked_operation_for_programs(node, entries, &prepared, intent, label, Some(BUDGET))?;
+    let ledger = &pending.quote.candidates;
     let source_market = advance(node, programs, source, &points[..3], ledger.steps[0].after)?;
     let destination_market =
         advance(node, programs, target, &points[3..6], ledger.steps.last().context("missing destination step")?.after)?;
@@ -201,8 +233,8 @@ fn confirm(
         .map_err(|error| anyhow::anyhow!("confirmed destination migration differs from its ordered quote: {error:?}"))?;
     node.records.last_mut().context("missing target migration commitment")?["target_migration"] = json!({
         "steps":ledger.steps.len(),
-        "source_predecessor":prefixed(pending.quote.plan.predecessors[0].as_slice()),
-        "target_predecessor":prefixed(pending.quote.plan.predecessors[1].as_slice()),
+        "source_predecessor":prefixed(pending.quote.predecessors[0].as_slice()),
+        "target_predecessor":prefixed(pending.quote.predecessors[1].as_slice()),
         "source_shares_burned":pending.request.shares_to_burn,
         "target_shares_minted":minted,
         "refund_in_target_order":[asset_a,asset_b],
@@ -252,7 +284,7 @@ pub(super) fn run(
             let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &next.transaction)?;
             let (signed, _) = prepared.sign(&programs.all(), node)?;
             CkbSdkAcceptance::new(&node.rpc).test_tx_pool_accept(&signed).context("valid target migration preflight")?;
-            reject_plan_changes(node, programs, owner, &next.transaction, next.quote.witness)?;
+            reject_plan_changes(node, programs, owner, &next.transaction, next.proof.as_slice().try_into()?)?;
             let peer_funding = peer.funding()?;
             let (competing, state, _) = protocol::swap(programs, node, &target, peer, peer_funding, 30, Direction::AForB)?;
             let points =
@@ -261,9 +293,9 @@ pub(super) fn run(
             let observation = node.submit_stale_original(&signed)?;
             let rebuilt = prepare(node, programs, [&source, &target], owner, &funding, request)?;
             ensure!(
-                rebuilt.quote.witness == next.quote.witness
-                    && rebuilt.quote.plan.predecessors[0] == next.quote.plan.predecessors[0]
-                    && rebuilt.quote.plan.predecessors[1] != next.quote.plan.predecessors[1]
+                rebuilt.proof == next.proof
+                    && rebuilt.quote.predecessors[0] == next.quote.predecessors[0]
+                    && rebuilt.quote.predecessors[1] != next.quote.predecessors[1]
                     && signed.hash() != rebuilt.transaction.hash(),
                 "stale rebuild changed the authorized command or reused the stale destination"
             );
@@ -271,7 +303,7 @@ pub(super) fn run(
                 "old_raw_hash":prefixed(signed.hash().as_slice()),"rebuilt_raw_hash":prefixed(rebuilt.transaction.hash().as_slice()),"observation":observation}));
             next = rebuilt;
         }
-        confirm(node, programs, [&mut source, &mut target], owner, &next, label)?;
+        confirm(node, programs, &programs.all(), [&mut source, &mut target], owner, &next, label)?;
     }
     std::mem::swap(&mut peer.a, &mut peer.b);
     ensure!(owner.lp.is_none() && source.state.total_lp == super::super::quote::LOCKED_MINIMUM, "source shares remain in circulation");

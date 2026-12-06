@@ -52,6 +52,8 @@ mod fee_treasury;
 mod history_observation;
 #[path = "finance_node/index_observation.rs"]
 mod index_observation;
+#[path = "../../finance_client/signed_intent.rs"]
+mod intent_signing;
 #[path = "finance_node/inventory.rs"]
 mod inventory;
 #[path = "../../finance_client/inventory_curve.rs"]
@@ -165,6 +167,7 @@ struct Options {
     native_pool: bool,
     backed_claims: bool,
     migration: bool,
+    policy_migration: bool,
     temporal: bool,
     signed_intent: bool,
     batch_intent: bool,
@@ -213,6 +216,7 @@ impl Options {
             native_pool: false,
             backed_claims: false,
             migration: false,
+            policy_migration: false,
             temporal: false,
             signed_intent: false,
             batch_intent: false,
@@ -266,6 +270,7 @@ impl Options {
                     value.native_pool = next == "native-pool";
                     value.backed_claims = next == "backed-claims";
                     value.migration = next == "liquidity-migration";
+                    value.policy_migration = next == "authorized-pool-migration";
                     value.temporal = next == "temporal";
                     value.batch_intent = next == "signed-batch-intent";
                     value.signed_intent = next == "signed-intent" || value.batch_intent;
@@ -276,8 +281,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, authorized-pool-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -305,6 +310,7 @@ impl Options {
             || value.native_settlement
             || value.native_pool
             || value.backed_claims
+            || value.policy_migration
             || value.migration
             || value.temporal
             || value.lp_portfolio
@@ -372,6 +378,8 @@ impl Options {
             "native-pool"
         } else if self.backed_claims {
             "backed-claims"
+        } else if self.policy_migration {
+            "authorized-pool-migration"
         } else if self.migration {
             "liquidity-migration"
         } else if self.signed_position_intent {
@@ -467,6 +475,7 @@ fn application_source_hashes() -> Value {
             include_str!("../../finance/inventory-settlement/controller-template.cell"),
         ),
         ("finance_node/migration.rs", include_str!("finance_node/migration.rs")),
+        ("finance_node/migration_policy.rs", include_str!("finance_node/migration_policy.rs")),
         ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
         ("finance_node/native_pool.rs", include_str!("finance_node/native_pool.rs")),
         ("finance_client/native_pool.rs", include_str!("../../finance_client/native_pool.rs")),
@@ -671,6 +680,17 @@ fn checked_operation_with_budget(
     name: &str,
     budget: Option<CommitBudget>,
 ) -> Result<Vec<ckb_types::packed::OutPoint>> {
+    checked_operation_for_programs(node, &programs.all(), prepared, intent, name, budget)
+}
+
+fn checked_operation_for_programs(
+    node: &mut backend::Backend,
+    programs: &[&backend::Program],
+    prepared: &bundle::Prepared,
+    intent: recovery::FinanceIntent,
+    name: &str,
+    budget: Option<CommitBudget>,
+) -> Result<Vec<ckb_types::packed::OutPoint>> {
     let operation_started = Instant::now();
     let journal = recovery::FinanceJournal::new(node.run_dir.join("journal"))?;
     let policy =
@@ -688,7 +708,7 @@ fn checked_operation_with_budget(
     client.prepare(prepared.candidate(), &prepared.observed_inputs)?;
     let recovery_prepare_ms = operation_started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
-    let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    let (signed, signing) = prepared.sign(programs, node)?;
     client.bind_signed(&signed, &signing)?;
     let sign_ms = started.elapsed().as_secs_f64() * 1000.0;
     let acceptance = cellscript_ckb_adapter::CkbSdkAcceptance::new(&node.rpc);
@@ -916,6 +936,17 @@ fn execute(options: &Options) -> Result<()> {
         if options.lp_portfolio {
             eprintln!("[finance-node] exercising LP ownership and portfolio observations");
             return portfolio::run(&mut node, &programs, &mut wallet, &mut secondary, assets);
+        }
+        if options.policy_migration {
+            return migration::policy::run(
+                &mut node,
+                &programs,
+                &mut wallet,
+                &mut secondary,
+                assets,
+                &options.cellc,
+                &mut protocol_elf_hashes,
+            );
         }
         if options.migration {
             eprintln!("[finance-node] executing funded atomic liquidity migrations");

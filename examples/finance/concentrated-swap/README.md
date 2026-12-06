@@ -196,8 +196,10 @@ their original coordinate rules. The wallet recovers the combined receipt's
 capacity under the same owner Lock and refund predicate.
 
 The [SDK comparison fixture](../../ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
-uses new deployments with the same wallet keys, spend limits, settlement
-inputs and independent verification requirements.
+uses new deployments with the same wallet keys, spend limits and settlement
+inputs. The Developer default checks each deployment from locked source.
+The Architect option independently admits the same executables. Run both
+options for each receipt architecture when qualifying a change.
 
 ## Verification
 

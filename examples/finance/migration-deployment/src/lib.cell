@@ -1,0 +1,6 @@
+module finance_migration_deployment;
+
+// Bind the authorized pair's immutable Type ID before freezing either pool.
+public fn migration_policy_type() -> Hash {
+    return Hash::zero();
+}

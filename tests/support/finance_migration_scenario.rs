@@ -2,7 +2,8 @@
 
 use super::*;
 use liquidity_migration::{
-    quote_funded_migration, quote_same_pool, quote_target_migration, MigrationError, MigrationLimits, PoolSnapshot, Rebalance, Request,
+    quote_authorized_migration, quote_funded_migration, quote_same_pool, quote_target_migration, MigrationError, MigrationLimits,
+    MigrationPolicy, PoolSnapshot, Rebalance, Request,
 };
 use settlement_batch::{Action, Holding, Market};
 
@@ -125,6 +126,24 @@ fn migration_quote_matches_existing_signed_withdraw_swap_and_deposit_groups() {
     )
     .unwrap();
     assert_eq!(&signed_plan.witness[..16], b"CSXMG-V1\x02\x00\x00\x00\x00\x00\x00\x00");
+    let (authorized, evidence) = quote_authorized_migration(
+        &before[0],
+        &before[1],
+        request,
+        MigrationLimits { maximum_fee: 100_000_000, maximum_capacity_debit: 300_100_000_000 },
+        9,
+    )
+    .unwrap();
+    assert_eq!(authorized, signed_plan.plan);
+    assert_eq!(&evidence[8..80], &signed_plan.witness[8..]);
+    let binding = MigrationPolicy {
+        genesis: [1; 32],
+        source_pool: before[0].market.pool,
+        destination_pool: before[1].market.pool,
+        source_code: [2; 32],
+        destination_code: [3; 32],
+    };
+    assert_eq!(&binding.encode()[40..72], &before[0].market.pool);
     let estimate = signed_plan.plan;
     assert_eq!(
         quote_funded_migration(&before[0], &before[1], Some(&before[1]), request, [10_000, 30_000]),

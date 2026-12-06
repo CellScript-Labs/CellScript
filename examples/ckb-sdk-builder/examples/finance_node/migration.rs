@@ -17,6 +17,8 @@ use cellscript_ckb_adapter::recovery::RecoverySubject;
 use ckb_types::{core::TransactionView, packed, prelude::*, H256};
 use serde_json::json;
 
+#[path = "migration_policy.rs"]
+pub(super) mod policy;
 #[path = "migration_repeated.rs"]
 mod repeated;
 #[path = "migration_target.rs"]

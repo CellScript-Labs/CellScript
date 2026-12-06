@@ -45,7 +45,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
-| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. Migration authority across distinct deployed code policies remains open. |
+| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. The [authorized policy lane](#authorized-migration-between-deployed-pool-policies) settles fixed-fee share migration between distinct export and import ELFs. Concentrated Position migration and additional command-family routing remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
@@ -678,10 +678,11 @@ as the split records of 3,582,677 and 2,278,584 bytes. The split entries
 continue to support separate deployment and verification of the two checks.
 [Matched fixture](../../../tests/support/finance_concentrated_range_settlement.rs)
 
-The same pinned SDK and CKB binaries committed both mixed cases in each
-architecture. Both node paths independently verified the deployed ELFs and
-reconstructed the post-settlement tick roots. The balances and Position data
-match after accounting for the deployment-specific identifiers. Dry runs and
+The original Architect runs used the same pinned SDK and CKB binaries
+and committed both mixed cases in each architecture. Both runs independently
+verified the deployed ELFs and reconstructed the post-settlement tick roots.
+The balances and Position data match after accounting for the
+deployment-specific identifiers. Dry runs and
 transaction-pool admission agree on every cycle count in the table.
 
 | Committed CKB transaction | Architecture | Cycles | Transaction bytes | Witness bytes |
@@ -706,7 +707,17 @@ The split report SHA-256 is
 `794f52b83cea4293bf18eb7f7deec2bc064c74fc738822793713f5841925e923`.
 The unified report SHA-256 is
 `d511c83a6de8d84adebdf6bf867f3bc483225f3615e8aee56b41d804b495f080`.
-[Node fixture](../../../examples/ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
+The later paired acceptance runs reproduced all 44 signed transactions
+for two receipt Types and all 43 for one receipt Type in both Developer
+and Architect modes. Each pair matched exact ELF and signed-transaction
+bytes, fees and cycle counts. The two receipt designs again agreed on
+the stage amounts, wallet balances, liquidity and revisions. Each
+node reconstructed its deployment's confirmed tick roots. Both Developer
+runs produced zero independent sidecars, and a captured withdrawal,
+swap and reinvestment replayed from locked source in each design.
+All 13 Architect ELF outputs passed standalone production verification
+against those frozen sources.
+[Node fixture](../../../examples/ckb-sdk-builder/README.md#comparing-the-range-receipt-types) · [Paired report digests](#integration-acceptance-criteria)
 
 #### Matched Position hash implementations
 
@@ -1360,6 +1371,68 @@ existing checked length sources. The migration retains its typed
 balance record and the same settlement rules. The resolver and source
 grammar were sufficient for the transaction.
 [Transaction layout](../../../examples/finance/README.md#migration-with-a-destination-pool-rebalance)
+
+### Authorized migration between deployed pool policies
+
+A pool deployment can select an export-only Lock entry and a separate
+deployment can select an import-only entry. Both use the ordinary
+fixed-fee settlement checks and the same migration arithmetic. The
+measured source charges 31 basis points. The destination charges 45
+basis points and uses the reverse asset order.
+
+The deployment reserves a funding input to derive one CKB Type ID at a
+known output coordinate. That gives both entries an immutable authority
+identity before the two executable hashes exist. After both pools are
+initialized, the deployment publishes the 168-byte policy under that
+exact Type ID and an always-rejecting Lock. The record binds the genesis
+domain, both exact pool Type hashes, and both distinct Lock code hashes.
+The signed candidate resolves it through an indexed CellDep. Each pool
+Lock authenticates its own predecessor, reserves and successor and applies
+its side of the same ordered plan. The holder signature covers the raw
+transaction with a change output committing to the generated witness.
+Ordinary deployed pools retain their existing entry.
+
+The node rejects a spend of the policy Cell, an omitted CellDep, an
+out-of-range dependency selector, a byte-identical policy at another
+Type ID, a source lacking the export entry, and an unapproved destination
+deployed with the exact same import ELF. A competing destination swap
+invalidates the original transaction. The rebuilt transaction keeps the
+plan and authority and carries a fresh holder signature. Both successful
+candidates reconcile the reserves, LP supply and total issued supply of
+both assets. They use no prefunded token inputs.
+
+| Authorized settlement | Source shares burned | Destination shares minted | Token refund in target order (B / A) | Cycles | Transaction bytes |
+| --- | ---: | ---: | --- | ---: | ---: |
+| B to A after rebuilding | 2,000 | 2,393 | 1,371 / 0 | 4,944,762 | 4,963 |
+| Explicit skip with full exit | 19,360 | 6,871 | 37,834 / 0 | 4,891,354 | 4,798 |
+
+Both candidates use 653 witness bytes and pay 100,000,000 shannons. The
+full exit refunds the spent LP Cell's full capacity and preserves the
+source's original 1,000 locked minimum shares.
+
+The matched Developer and Architect runs built the same nine ELFs and
+committed 17 identical signed transactions. They produced the same six
+script rejections and one stale-input rejection. Developer emitted zero
+independent sidecars. Its captured authorized swap replays through
+`cellc protocol bundle check --artifact-assurance compiled` with admission
+digest `a8eb764beaaa47dd7a0552898d090e9c783fb3dd8640bf2bb2b29e7588f8e852`.
+Architect independently admitted each authored group and emitted 18
+sidecars totaling 16,190,783 bytes. All nine ELFs passed standalone
+production verification against the frozen sources. Both the export
+and import ELFs are 160,176 bytes. The Developer report SHA-256 is
+`a48e11b1c2ba2d03a49502b4065972182df2d2e68b618b34d8d188009074bc96`.
+The Architect report SHA-256 is
+`0137950ae2aaa4bd7a29b151091c2d33fef297593caca0e471643a5296eba936`.
+
+The authority is an explicit deployment decision. Entry-specific code
+pins the policy Type ID and the policy then pins the two executable
+hashes. A commitment with both code hashes embedded in both executables
+would create a circular identity. This deployment uses the existing
+frozen resolver, data-hash execution, fixed-size entry arguments and
+typed CellDep views. The implementation needed no compiler, grammar
+or package manager change. The SDK shares one BIP340 signing implementation
+across delegated Claim and Position mandates.
+[Ordinary packages and policy layout](../../../examples/finance/README.md#authorized-migration-between-deployed-pool-policies) · [Pinned-node fixture](../../../examples/ckb-sdk-builder/README.md#authorized-pool-policy-migration)
 
 ### Temporal node observations
 
@@ -2816,9 +2889,8 @@ with byte-identical transactions under independent admission.
 The foundation branch's compiled-source experiment reported byte-identical
 ELFs and matching raw and signed hashes across 44 committed split-control
 transactions. That comparison measured execution parity on those transactions
-under different artifact assurance policies. The integration retained
-independent admission as the application default until the paired developer
-and Architect modes below. [Foundation branch measurements](https://github.com/CellScript-Labs/CellScript/blob/7031504dbdbb5cbce462f814d74f3488cdddb48a/docs/reports/0.36/ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
+under different artifact assurance policies. The paired Developer and
+Architect modes below record the current application behavior. [Foundation branch measurements](https://github.com/CellScript-Labs/CellScript/blob/7031504dbdbb5cbce462f814d74f3488cdddb48a/docs/reports/0.36/ARTIFACT_ASSURANCE_ARCHITECTURE.md#architecture-candidates-on-the-recovered-records)
 
 ## Developer and Architect acceptance
 
@@ -2840,9 +2912,30 @@ direct, data-hash CKB Lock and Type groups. An external callback remains
 bound by its existing on-chain verifier identity. Both modes use the same
 role, ABI, dependency, capacity, signing and node-execution rules.
 
-The integration comparison used CKB 0.207.0 at
-`f7fa4436737756f97a24e254f22c13a36316ecea`, the same pinned SDK and
-compiler binaries, and fresh nodes with the same genesis. Signed transaction
+### Integration acceptance criteria
+
+A new finance lane or a change to the shared compiler or SDK admission
+path needs matching Developer and Architect node runs for the affected
+settlements. Run the Developer fixture without an assurance flag. Its
+artifacts must have frozen-source admission, zero independent sidecars
+and no independent receipts. The recorded ProtocolBundle input must replay
+with the compiled CLI option. The Architect run explicitly selects
+`independent`. Check the lowering and source-map sidecars, require
+independent receipts for every authored artifact in each ProtocolBundle,
+and independently verify the deployed ELFs against their frozen sources.
+
+Use the same SDK application, compiler, chain configuration, signers,
+fixture parameters and transaction rules in each run. Require byte-for-byte
+ELF and signed-transaction equality for the same deployment, the same
+fees and cycles, and matching rejection and stale-input outcomes. Compare
+separate financial architectures on their authenticated settlement
+results with those same requirements. Their deployment identities can
+differ when they use different code. Independent deployment commitments
+and any production assurance policy remain explicit acceptance inputs.
+
+The recorded integration comparisons used CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea`, matching pinned SDK and
+compiler binaries within each pair, and fresh nodes with the same genesis. Signed transaction
 bytes, raw and signed hashes, fee and cycle counts, input observations and
 rejection reasons matched. The evidence schemas intentionally produce
 different ProtocolBundle report digests. Confirmation block hashes belong
@@ -2851,13 +2944,16 @@ to their respective disposable node runs.
 | Paired lane | Committed transactions | Verifier rejections | Stale input rejections | Byte-identical ELFs per run | Architect sidecar bytes |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Liquidity migration | 18 | 6 | 1 | 7 | 6,454,505 |
+| Authorized pool policy migration | 17 | 6 | 1 | 9 | 16,190,783 |
+| Concentrated settlement, two receipt Types | 44 | 0 | 0 | 7 | 14,054,843 |
+| Concentrated settlement, one receipt Type | 43 | 0 | 0 | 6 | 12,088,523 |
 | Dual-mandate batch intent | 20 | 10 | 1 | 8 | 8,073,999 |
 | Fee extension, both callback routes | 32 | 12 | 0 | 17 | 20,691,921 |
 
-Every bundled artifact in the developer runs had source admission, and
-the three runs emitted zero independent sidecars. The Architect runs
-independently admitted every authored artifact. All 32 Architect ELFs
-also passed
+Every bundled artifact in the Developer runs had source admission and
+all runs emitted zero independent sidecars. The Architect runs
+independently admitted every authored artifact. The original three paired
+lanes also passed standalone verification for all 32 Architect ELFs with
 `cellc verify-artifact --production --verify-sources` over the frozen
 source. Replaying a captured developer batch input with
 `cellc protocol bundle check --artifact-assurance compiled` reproduced
@@ -2869,6 +2965,9 @@ runtime tests in both modes.
 | Lane | Developer report SHA-256 | Architect report SHA-256 |
 | --- | --- | --- |
 | Liquidity migration | `64feb6188fdfa9092075a17bffc74778d1cfe475223f3342e437c6a905efbf26` | `8b916c36fd28d63396dfe646c44f67d92bae95a082255af8f5ab06a673fbcd9d` |
+| Authorized pool policy migration | `a48e11b1c2ba2d03a49502b4065972182df2d2e68b618b34d8d188009074bc96` | `0137950ae2aaa4bd7a29b151091c2d33fef297593caca0e471643a5296eba936` |
+| Concentrated settlement, two receipt Types | `f7d0ad5e340ef7389c421a0efa585a679eef72bbcceecbecaf9df4525fbe7987` | `caf6f68b8d9b88e28ec46c7becb2dfc181aa1ff08d2700550b7950fbf39e3048` |
+| Concentrated settlement, one receipt Type | `58fc286e531b09e2a2f234aea6b001ddcb7b15cddb52d27c0c02d20b4cab5b77` | `3033818121c78189c2b193a01fe2807f36644e7ddcd300ec4a55f438584096e9` |
 | Dual-mandate batch intent | `e2adccf65b20a5f77d15b86227e8e04828aedd5230b783db3c7e515c68b14ca8` | `9d8c88426f7771bdcc1c95169d4b19891aa4e4c99fab5458f6e565df4966c384` |
 | Fee extension | `7af00ffcd7b64ec39e22c900ddeb3de096dce71e5bacdb045e9c40c6b7089de6` | `4b44951d2f1c716deac1cda41b631190f7aea134b5befa0a96937e763eaf68ea` |
 

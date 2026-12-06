@@ -247,6 +247,50 @@ transition. Both token and LP scripts verify the actual cells. Migrating
 between different pool code policies requires a separate admitted
 authority and handshake.
 [SDK verification fixture](../ckb-sdk-builder/README.md#migration-with-a-destination-pool-rebalance)
+
+### Authorized migration between deployed pool policies
+
+The `migration-policy` package exposes two Lock entries, `export` and
+`import`. Each keeps the ordinary fixed-fee lifecycle and admits its own
+role in mode 15. The entries compile to different executable code Cells.
+Both freeze the same authorization Type ID through the
+`migration-deployment` package.
+
+The deployment binds the Type ID before compiling either entry. Reserve
+the signed native funding input and compute the Type ID for its first
+output. Freeze the two entries with that identity, deploy their code
+Cells, and initialize the actual pools. Use the reserved funding input
+to publish the immutable authorization Cell at output zero. The Cell
+uses the built-in Type ID and the fixed minimum-share Lock, which
+always rejects spending. The pool Locks read the authorization as a
+CellDep.
+
+The authorization is a 168-byte record. It starts with the eight bytes
+`CSPOL-V1`, followed by five 32-byte commitments in this order.
+
+1. Genesis header hash.
+2. Source pool Type hash.
+3. Destination pool Type hash.
+4. Source Lock code data hash.
+5. Destination Lock code data hash.
+
+Both Locks bind the authorization's Type, data and immutable Lock before
+validating their exact role. A pair of identical code hashes cannot use
+mode 15. An approved code hash alone gives no authority over another
+pool's Type ID. The holder supplies the same eight input roles and eleven
+outputs as the destination-pool plan. The `CSXPL-V1` proof carries the
+same signed limits and ends with the little-endian `u64` resolved CellDep
+index. The holder signs the transaction containing that dependency and
+the change Cell carrying the proof hash.
+
+The source burns old shares against its authenticated reserve and closes
+the holder's source position on a full burn. The destination calculates
+its own ordered swap and deposit, mints only the derived new shares, and
+returns exact unused assets to the holder. The fixture limits this
+handoff to distinct fixed-fee pool policies over the same two assets.
+A deployment requires a migration-capable Lock at the time of its
+creation to use this authority.
+[SDK verification fixture](../ckb-sdk-builder/README.md#authorized-pool-policy-migration)
 [Native pool SDK](../finance_client/native_pool.rs)
 
 For an exact output `b` from reserves `x,y`, the required A input is exactly

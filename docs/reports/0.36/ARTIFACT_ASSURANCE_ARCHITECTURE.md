@@ -5,7 +5,9 @@ the concrete Script and CellDep selected in the transaction. Independent
 machine verification can strengthen confidence in those bytes under a defined
 policy. It must be a separately requested assurance level. This investigation
 starts at the published DeFi roadmap revision
-`a5cde47c30733a08a8acc7bf6dc9b90fdc9ec590`. The DeFi worktree stays paused.
+`a5cde47c30733a08a8acc7bf6dc9b90fdc9ec590`. The current SDK acceptance
+criteria exercise both the Developer default and explicit Architect
+admission. [Paired acceptance criteria](DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
 ## Version-pinned upstream practices
 

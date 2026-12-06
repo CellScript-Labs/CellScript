@@ -52,6 +52,13 @@ private const MIGRATE_LIQUIDITY: u64 = 13;
 
 private const MIGRATE_TO_POOL: u64 = 14;
 
+private const MIGRATE_ACROSS_POLICIES: u64 = 15;
+private const AUTHORIZED_MIGRATION_BYTES: u64 = 88;
+private const AUTHORIZED_MIGRATION_MAGIC: u64 = 3555078761644315459; // CSXPL-V1, little-endian.
+private const MIGRATION_POLICY_BYTES: u64 = 168;
+private const MIGRATION_POLICY_MAGIC: u64 = 3555078761627013955; // CSPOL-V1, little-endian.
+
+
 private const CROSS_MIGRATION_MAGIC: u64 = 3555078740119147331; // CSXMG-V1, little-endian.
 private const POOL_ENTRY_LIMIT: u64 = 256;
 
@@ -68,7 +75,7 @@ private const POOL_STATE_BYTES: u64 = 264;
 
 private const POOL_CONFIG_BYTES: u64 = 208;
 
-private struct WitnessAmounts {
+public struct WitnessAmounts {
     a_max: u128,
     b_max: u128,
     shares: u128,
@@ -603,10 +610,22 @@ private fn migrate_liquidity(assets: PoolAssets, prior: PoolBalances, next: Pool
     assets.asset_b, owner, available_b - deposited.used_b) && output_shares(5, shares - burned + deposited.minted,
     assets.pool, assets.pool_code, assets.lp, owner) && (ckb::cell_capacity(source::input(4)) == ckb::cell_capacity(source::output(5)));
 }
+private fn cross_migration_shape(input_base: u64, output_base: u64, amounts: WitnessAmounts) -> bool {
+    return (input_base == 0) && (output_base == 0) &&
+        (ckb::cell_count(source::input(0)) == 8) && (ckb::cell_count(source::output(0)) == 11) &&
+        (amounts.a_max == 0) && (amounts.b_max == 0) && (amounts.shares == 0) &&
+        (amounts.min_a == 0) && (amounts.min_b == 0);
+}
+
+private fn matching_pool_entries() -> bool {
+    let source_entry = witness::blake2b(witness::bounded_entry(source::input(0), POOL_ENTRY_LIMIT));
+    return source_entry == witness::blake2b(witness::bounded_entry(source::input(3), POOL_ENTRY_LIMIT));
+}
+
 // Both groups authenticate the same entry and read the plan from input 0.
 // Each group checks its own predecessor, reserves and final successor.
 private fn check_cross_migration(input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
-    if (input_base != 0) || (output_base != 0) || (ckb::cell_count(source::input(0)) != 8) || (ckb::cell_count(source::output(0)) != 11) || (amounts.a_max != 0) || (amounts.b_max != 0) || (amounts.shares != 0) || (amounts.min_a != 0) || (amounts.min_b != 0) {
+    if !cross_migration_shape(input_base, output_base, amounts) {
         return false;
     }
     let current = source::group_input(0);
@@ -615,19 +634,67 @@ private fn check_cross_migration(input_base: u64, output_base: u64, amounts: Wit
     let source_lock = ckb::cell_lock_hash(source);
     let destination_lock = ckb::cell_lock_hash(destination);
     let current_lock = ckb::cell_lock_hash(current);
-    if (source_lock == destination_lock) || ((current_lock != source_lock) && (current_lock != destination_lock)) || (ckb::cell_lock_hash_type(source) != 4) || (ckb::cell_lock_hash_type(destination) != 4) || (ckb::cell_lock_code_hash(source) != ckb::cell_lock_code_hash(destination)) {
+    if (source_lock == destination_lock) || ((current_lock != source_lock) && (current_lock != destination_lock)) ||
+        (ckb::cell_lock_hash_type(source) != 4) || (ckb::cell_lock_hash_type(destination) != 4) ||
+        (ckb::cell_lock_code_hash(source) != ckb::cell_lock_code_hash(destination)) || !matching_pool_entries() {
         return false;
     }
-    let source_entry = witness::blake2b(witness::bounded_entry(source, POOL_ENTRY_LIMIT));
-    if source_entry != witness::blake2b(witness::bounded_entry(destination, POOL_ENTRY_LIMIT)) {
-        return false;
-    }
-    let base = if current_lock == source_lock {
-        0
-    } else {
-        3
-    };
+    let base = if current_lock == source_lock { 0 } else { 3 };
     return check_pool_execution(MIGRATE_TO_POOL, base, base, amounts, owner, false, SwapFee::FixedMigration);
+}
+
+private fn migration_policy_allows(policy_index: u64, expected_type: Hash) -> bool {
+    if (expected_type == Hash::zero()) || (policy_index >= 32) ||
+        (policy_index >= ckb::cell_count(source::cell_dep(0))) {
+        return false;
+    }
+    let policy = source::cell_dep(policy_index);
+    if !ckb::cell_has_type(policy) || (ckb::cell_type_hash(policy) != expected_type) ||
+        (ckb::cell_data_size(policy) != MIGRATION_POLICY_BYTES) {
+        return false;
+    }
+    ckb::require_cell_type_script_hash_type(policy, type_id_code_hash(), 1);
+    ckb::require_cell_lock_script_hash_type(policy, minimum_code_hash(), 4);
+    if (ckb::cell_data_u64_le(policy, 0) != MIGRATION_POLICY_MAGIC) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(policy, 8)) != network_domain()) {
+        return false;
+    }
+    let source = source::input(0);
+    let destination = source::input(3);
+    let source_type = Hash::from_bytes(ckb::cell_data_bytes32(policy, 40));
+    let target_type = Hash::from_bytes(ckb::cell_data_bytes32(policy, 72));
+    let source_code = Hash::from_bytes(ckb::cell_data_bytes32(policy, 104));
+    let target_code = Hash::from_bytes(ckb::cell_data_bytes32(policy, 136));
+    if (source_type == target_type) || (source_code == target_code) ||
+        !ckb::cell_has_type(source) || !ckb::cell_has_type(destination) ||
+        (ckb::cell_type_hash(source) != source_type) || (ckb::cell_type_hash(destination) != target_type) ||
+        (ckb::cell_lock_code_hash(source) != source_code) || (ckb::cell_lock_code_hash(destination) != target_code) ||
+        (ckb::cell_lock_hash_type(source) != 4) || (ckb::cell_lock_hash_type(destination) != 4) {
+        return false;
+    }
+    return matching_pool_entries();
+}
+
+// Only the separate migration-policy entries select mode 15. A regular
+// pool Lock has no admission path for an authorized migration.
+public fn check_policy_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
+owner: Hash, policy_type: Hash, exporting: bool) -> bool {
+    if mode != MIGRATE_ACROSS_POLICIES {
+        return check_pool(mode, input_base, output_base, amounts, owner);
+    }
+    if !cross_migration_shape(input_base, output_base, amounts) {
+        return false;
+    }
+    let plan = witness::bounded_output_type(source::input(0), AUTHORIZED_MIGRATION_BYTES);
+    if (plan.size != AUTHORIZED_MIGRATION_BYTES) || (witness::u64_le(plan, 0) != AUTHORIZED_MIGRATION_MAGIC) ||
+        !migration_policy_allows(witness::u64_le(plan, 80), policy_type) {
+        return false;
+    }
+    let base = if exporting { 0 } else { 3 };
+    if ckb::cell_lock_hash(source::group_input(0)) != ckb::cell_lock_hash(source::input(base)) {
+        return false;
+    }
+    return check_pool_execution(mode, base, base, amounts, owner, false, SwapFee::FixedMigration);
 }
 
 private struct MigrationSwap {
@@ -676,10 +743,13 @@ fee: u64) -> MigrationSwap {
     return result;
 }
 
-private fn migrate_to_pool(base: u64, assets: PoolAssets, prior: PoolBalances, next: PoolBalances, fee: u64,
+private fn migrate_to_pool(mode: u64, base: u64, assets: PoolAssets, prior: PoolBalances, next: PoolBalances, fee: u64,
 owner: Hash) -> bool {
-    let plan = witness::bounded_output_type(source::input(0), MIGRATION_BYTES);
-    if (plan.size != MIGRATION_BYTES) || (witness::u64_le(plan, 0) != CROSS_MIGRATION_MAGIC) {
+    let plan = witness::bounded_output_type(source::input(0), AUTHORIZED_MIGRATION_BYTES);
+    let (width, magic) = if mode == MIGRATE_ACROSS_POLICIES {
+        (AUTHORIZED_MIGRATION_BYTES, AUTHORIZED_MIGRATION_MAGIC)
+    } else { (MIGRATION_BYTES, CROSS_MIGRATION_MAGIC) };
+    if (plan.size != width) || (witness::u64_le(plan, 0) != magic) {
         return false;
     }
     let burned = witness::u64_le(plan, 16) as u128;
@@ -972,7 +1042,7 @@ owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let migration = match swap_fee {
-        SwapFee::FixedMigration => (mode == MIGRATE_LIQUIDITY) || (mode == MIGRATE_TO_POOL),
+        SwapFee::FixedMigration => (mode == MIGRATE_LIQUIDITY) || (mode == MIGRATE_TO_POOL) || (mode == MIGRATE_ACROSS_POLICIES),
         _ => false,
     };
     if (inputs > 32) || (outputs > 32) || (input_base > 29) || (output_base > 29) ||
@@ -1108,8 +1178,8 @@ owner: Hash, allow_donation: bool, swap_fee: SwapFee,) -> bool {
     assets.pool, controller, assets.asset_b) {
         return false;
     }
-    if migration && (mode == MIGRATE_TO_POOL) {
-        return migrate_to_pool(input_base, assets, prior_balances, next_balances, committed.fee, owner);
+    if migration && ((mode == MIGRATE_TO_POOL) || (mode == MIGRATE_ACROSS_POLICIES)) {
+        return migrate_to_pool(mode, input_base, assets, prior_balances, next_balances, committed.fee, owner);
     }
     if migration {
         return (assets.asset_a != Hash::zero()) && wallet_funding(3, owner)
