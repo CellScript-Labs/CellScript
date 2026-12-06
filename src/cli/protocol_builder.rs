@@ -901,13 +901,13 @@ mod tests {
 
     #[test]
     fn generated_protocol_bundle_api_preserves_the_characterized_bytes() {
-        // Public generated source before moving wire literals to native owners.
+        // Public generated source includes explicit compiled-source admission.
         // A deliberate API change must review and refresh this byte contract.
         let source = typescript_protocol_bundle_api();
-        assert_eq!(source.len(), 39_479);
+        assert_eq!(source.len(), 40_508);
         assert_eq!(
             hex::encode(crate::ckb_blake2b256(source.as_bytes())),
-            "64f8cc07bb54b47a53cce7e079b4ea11c6c867e7d6be92861fb889cf4d621c38"
+            "b5e5cba0d83e0ea782844830eb45957e00abefd274c3d3958e053ce4451c7c9f"
         );
     }
 }
