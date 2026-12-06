@@ -1,0 +1,370 @@
+//! Matched registered and detached swap authorizations on the pinned node.
+
+#[path = "../../../finance_client/signed_intent.rs"]
+mod client;
+
+use super::{
+    backend::{cell, prefixed, Backend, Program, FEE},
+    bundle,
+    protocol::{self, Pool, Programs, SwapAmount, Wallet},
+    quote,
+};
+use anyhow::{ensure, Context, Result};
+use cellscript::{runtime_errors::CellScriptRuntimeError, EntryWitnessArg as Arg};
+use cellscript_ckb_adapter::CkbSdkAcceptance;
+use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
+use client::{freeze_deployment, AuthorizationDomain, Scope};
+use secp256k1::{Keypair, Secp256k1, SecretKey};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, fs, path::Path};
+
+const VERIFIER_HASH: &str = "988bab12eab02ebfccc2d2a84da46f4119c5343797ada24104683e61cd07d26e";
+const VERIFIER_NAME: &str = "pinned-bip340";
+const VERIFIER_INDEX: usize = 8;
+const REGISTERED: u64 = 0;
+const DETACHED: u64 = 1;
+const REGISTER: u64 = 2;
+const REVOKE: u64 = 3;
+const REFUND: u64 = 4;
+const FUNDED: u128 = 6_000;
+const TRADE: u128 = 2_000;
+
+struct Mandate {
+    scope: Scope,
+    domain: AuthorizationDomain,
+    state: packed::OutPoint,
+    custody: packed::OutPoint,
+    nonce: u64,
+}
+
+impl Mandate {
+    fn create(
+        node: &mut Backend,
+        programs: &Programs,
+        intent: &Program,
+        pool: &Pool,
+        owner: &mut Wallet,
+        delegate: u8,
+        signing_key: &Keypair,
+    ) -> Result<Self> {
+        let funding = owner.funding()?;
+        let input = packed::CellInput::new_builder().previous_output(funding.clone()).build();
+        let type_id = cellscript_ckb_adapter::type_id_args_from_first_input(&input, 0);
+        let identity = packed::Script::new_builder()
+            .code_hash(cellscript::ckb_abi::type_id::CODE_HASH)
+            .hash_type(1u8)
+            .args(Bytes::copy_from_slice(&type_id).pack())
+            .build();
+        let domain = AuthorizationDomain {
+            network: node.network_domain,
+            genesis: node.network_domain,
+            instance: identity.calc_script_hash().unpack(),
+        };
+        let owner_hash = node.owner(owner.key).calc_script_hash().unpack();
+        let scope = Scope {
+            owner: owner_hash,
+            owner_key: signing_key.x_only_public_key().0.serialize(),
+            delegate: node.owner(delegate).calc_script_hash().unpack(),
+            recipient: owner_hash,
+            pool: pool.identity.calc_script_hash().unpack(),
+            pool_controller: pool.controller.calc_script_hash().unpack(),
+            asset_a: pool.assets[0].calc_script_hash().unpack(),
+            asset_b: pool.assets[1].calc_script_hash().unpack(),
+            maximum_input: 2_200,
+            minimum_output: 8_000,
+            maximum_fee: FEE,
+            maximum_capacity_debit: 0,
+        };
+        let lock = intent.script(&domain.instance);
+        let state = scope.state(&intent.metadata, 0, [0; 32]).map_err(anyhow::Error::msg)?;
+        let mut custody = protocol::token(programs, node, &pool.assets[0], owner.key, FUNDED)?;
+        custody.0 = custody.0.as_builder().lock(lock.clone()).build();
+        let remainder = protocol::value(node, &owner.a)?.checked_sub(FUNDED).context("owner cannot fund mandate")?;
+        let transaction = node.build(
+            &[funding, owner.a.clone()],
+            vec![
+                cell(lock, Some(identity), state),
+                custody,
+                protocol::token(programs, node, &pool.assets[0], owner.key, remainder)?,
+                cell(node.owner(owner.key), None, vec![]),
+            ],
+            3,
+            vec![],
+        )?;
+        let outputs = node.commit(&node.sign(&transaction)?, "owner-creates-type-id-and-funds-signed-swap-mandate")?;
+        owner.a = outputs[2].clone();
+        Ok(Self { scope, domain, state: outputs[0].clone(), custody: outputs[1].clone(), nonce: 0 })
+    }
+
+    fn digest(&self, intent: &Program) -> Result<[u8; 32]> {
+        let state = self.scope.state(&intent.metadata, self.nonce, [0; 32]).map_err(anyhow::Error::msg)?;
+        self.domain.digest(&state, self.nonce).context("mandate has an invalid fixed state layout")
+    }
+
+    fn admin(&self, node: &mut Backend, intent: &Program, owner: &mut Wallet, register: bool) -> Result<TransactionView> {
+        let nonce = self.nonce + u64::from(!register);
+        let commitment = if register { self.digest(intent)? } else { [0; 32] };
+        let state = self.scope.state(&intent.metadata, nonce, commitment).map_err(anyhow::Error::msg)?;
+        let current = &node.live[&self.state].0;
+        let headers = if register { vec![self.domain.genesis.pack()] } else { vec![] };
+        node.build_with_header_deps(
+            &[self.state.clone(), owner.funding()?],
+            vec![(current.clone(), Bytes::from(state)), cell(node.owner(owner.key), None, vec![])],
+            1,
+            vec![witness(intent, if register { REGISTER } else { REVOKE }, [0; 64])?],
+            &headers,
+        )
+    }
+
+    fn candidate(
+        &self,
+        node: &Backend,
+        programs: &Programs,
+        intent: &Program,
+        pool: &Pool,
+        funding: &packed::OutPoint,
+        keys: [u8; 2],
+    ) -> Result<(TransactionView, quote::SwapQuote)> {
+        let [owner, delegate] = keys;
+        let quoted = node.measure_quote("signed-intent-exact-a-for-b", || {
+            quote::swap_exact_in(pool.state, quote::Direction::AForB, TRADE, self.scope.minimum_output)
+        })?;
+        let mut inputs = pool.points.clone();
+        inputs.extend([self.state.clone(), self.custody.clone(), funding.clone()]);
+        let reserve_a = protocol::reserve(programs, pool, 0, quoted.next.reserve_a)?;
+        let reserve_b = protocol::reserve(programs, pool, 1, quoted.next.reserve_b)?;
+        let state = self.scope.state(&intent.metadata, self.nonce + 1, [0; 32]).map_err(anyhow::Error::msg)?;
+        let custody = protocol::value(node, &self.custody)?.checked_sub(TRADE).context("mandate custody cannot fund swap")?;
+        let mut custody_output = protocol::token(programs, node, &pool.assets[0], owner, custody)?;
+        custody_output.0 = node.live[&self.custody].0.clone();
+        let mut outputs = vec![
+            cell(
+                pool.controller.clone(),
+                Some(pool.identity.clone()),
+                protocol::pool_data(programs, node, pool, quoted.next, pool.revision + 1)?,
+            ),
+            reserve_a,
+            reserve_b,
+            (node.live[&self.state].0.clone(), Bytes::from(state)),
+            custody_output,
+            protocol::token(programs, node, &pool.assets[1], owner, quoted.amount_out)?,
+            cell(node.owner(delegate), None, vec![]),
+        ];
+        for (output, point) in outputs.iter_mut().take(5).zip(&inputs) {
+            output.0 = output.0.clone().as_builder().capacity(node.live[point].0.capacity()).build();
+        }
+        let pool_witness = protocol::composed_swap_witness(
+            programs,
+            [0, 0],
+            quote::Direction::AForB,
+            SwapAmount::ExactInput { gross: TRADE, minimum_output: 1 },
+        )?;
+        let transaction = node.build_with_header_deps(&inputs, outputs, 6, vec![pool_witness], &[self.domain.genesis.pack()])?;
+        Ok((transaction, quoted))
+    }
+
+    fn settle(&mut self, node: &Backend, pool: &mut Pool, outputs: &[packed::OutPoint], quote: quote::SwapQuote) -> Result<()> {
+        self.nonce += 1;
+        self.state = outputs[3].clone();
+        self.custody = outputs[4].clone();
+        update_pool(pool, outputs, quote.next);
+        ensure!(protocol::value(node, &pool.points[1])? == quote.next.reserve_a, "incorrect live reserve A");
+        ensure!(protocol::value(node, &pool.points[2])? == quote.next.reserve_b, "incorrect live reserve B");
+        ensure!(protocol::value(node, &outputs[5])? == quote.amount_out, "recipient did not receive exact quote");
+        Ok(())
+    }
+}
+
+fn update_pool(pool: &mut Pool, outputs: &[packed::OutPoint], state: quote::PoolState) {
+    pool.points = outputs[..3].to_vec();
+    pool.state = state;
+    pool.revision += 1;
+}
+
+fn witness(intent: &Program, mode: u64, signature: [u8; 64]) -> Result<packed::WitnessArgs> {
+    intent.witness(&[Arg::U64(mode), Arg::Bytes(signature.to_vec())])
+}
+
+fn authorize(tx: &TransactionView, intent: &Program, mode: u64, signature: [u8; 64]) -> Result<TransactionView> {
+    let mut witnesses = tx.witnesses().into_iter().collect::<Vec<_>>();
+    witnesses[3] = witness(intent, mode, signature)?.as_bytes().pack();
+    Ok(tx.as_advanced_builder().set_witnesses(witnesses).build())
+}
+
+fn checked_signature(node: &Backend, programs: &[&Program], tx: &TransactionView) -> Result<(TransactionView, Value)> {
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), programs, node, tx)?;
+    let (signed, evidence) = prepared.sign(programs, node)?;
+    let acceptance = CkbSdkAcceptance::new(&node.rpc);
+    let estimate = acceptance.estimate_cycles(&signed)?;
+    let pool = acceptance.test_tx_pool_accept(&signed)?;
+    ensure!(estimate.cycles == pool.cycles, "estimation and tx-pool validation disagree for signed intent");
+    Ok((signed, json!({"bundle":prepared.report,"signing":evidence,"estimate_cycles":estimate,"tx_pool":pool})))
+}
+
+fn bytes_record(tx: &TransactionView, acceptance: Value) -> Value {
+    json!({
+        "raw_transaction_hash":prefixed(tx.hash().as_slice()),
+        "serialized_transaction_hash":prefixed(&ckb_hash::blake2b_256(tx.data().as_slice())),
+        "transaction_bytes":tx.data().as_slice().len(),
+        "witness_bytes":tx.witnesses().into_iter().map(|w| w.raw_data().len()).sum::<usize>(),
+        "acceptance":acceptance,
+    })
+}
+
+pub(super) fn run(
+    node: &mut Backend,
+    programs: &Programs,
+    cellc: &Path,
+    verifier_path: &Path,
+    elf_hashes: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    let verifier = fs::read(verifier_path)?;
+    let verifier_hash = ckb_hash::blake2b_256(&verifier);
+    ensure!(hex::encode(verifier_hash) == VERIFIER_HASH, "BIP340 verifier differs from the pinned executable");
+    let package = node.run_dir.join("packages/finance/signed-intent");
+    freeze_deployment(&package, node.network_domain, node.secp_code.unpack(), verifier_hash).map_err(anyhow::Error::msg)?;
+    let intent =
+        Program::compile(&package, "signed-intent", false, cellc, &node.chain, &node.genesis, &node.run_dir.join("artifacts"))?;
+    let admitted = [&programs.asset, &programs.reserve, &programs.lp, &programs.minimum, &programs.pool, &intent];
+    let mut deployment = admitted.iter().map(|program| (program.name.as_str(), program.code())).collect::<Vec<_>>();
+    deployment.insert(5, (VERIFIER_NAME, &verifier));
+    let keys = [node.key_labels[0], node.key_labels[1]];
+    let [mut owner, mut delegate] =
+        protocol::deploy_code_and_fund(node, &deployment, [(keys[0], 24), (keys[1], 12)], "deploy-intent-pool-and-pinned-bip340")?;
+    let verifier_point = node.code_points[VERIFIER_NAME].clone();
+    ensure!(node.deps[VERIFIER_INDEX].out_point() == verifier_point, "the pinned verifier has the wrong CellDep index");
+    ensure!(ckb_hash::blake2b_256(&node.refresh(&verifier_point)?.1) == verifier_hash, "live BIP340 code differs from the deployment");
+    elf_hashes.extend(deployment.iter().map(|(name, code)| ((*name).to_owned(), prefixed(&ckb_hash::blake2b_256(code)))));
+
+    let assets = protocol::issue_assets(programs, node, &mut owner, &mut delegate)?;
+    let (mut pool, create) = protocol::initialise(programs, node, &mut owner, assets, 30, 1, 100_000, 500_000)?;
+    let outputs = node.commit(&node.sign(&create)?, "bootstrap-live-pool-for-the-matched-intent-paths")?;
+    pool.points = outputs[..3].to_vec();
+    owner.a = outputs[3].clone();
+    owner.b = outputs[4].clone();
+    let curve = Secp256k1::new();
+    let signing_key = Keypair::from_secret_key(&curve, &SecretKey::from_byte_array(&[keys[0]; 32])?);
+    let mut mandate = Mandate::create(node, programs, &intent, &pool, &mut owner, keys[1], &signing_key)?;
+
+    let funding = delegate.funding()?;
+    let (candidate, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
+    let detached_signature = curve.sign_schnorr_no_aux_rand(&mandate.digest(&intent)?, &signing_key).to_byte_array();
+    let before = authorize(&candidate, &intent, REGISTERED, [0; 64])?;
+    node.reject(
+        &before,
+        &intent,
+        "unregistered-mandate-cannot-use-the-registered-path",
+        CellScriptRuntimeError::AssertionFailed as i64,
+    )?;
+    let detached = authorize(&candidate, &intent, DETACHED, detached_signature)?;
+    let (detached, evidence) = checked_signature(node, &admitted, &detached)?;
+    node.records.push(
+        json!({"case":"detached-without-registration","status":"node-tx-pool-accepted","candidate":bytes_record(&detached, evidence)}),
+    );
+
+    let register = mandate.admin(node, &intent, &mut owner, true)?;
+    let wrong = node.node.get_block_by_number(1)?;
+    let wrong_hash = wrong["header"]["hash"].as_str().context("missing canonical non-genesis header")?;
+    let wrong_hash = packed::Byte32::from_slice(&hex::decode(wrong_hash.trim_start_matches("0x"))?)?;
+    let wrong_register = register.as_advanced_builder().set_header_deps(vec![wrong_hash.clone()]).build();
+    node.reject(
+        &wrong_register,
+        &intent,
+        "registration-rejects-another-canonical-header",
+        CellScriptRuntimeError::AssertionFailed as i64,
+    )?;
+    let (register, _) = checked_signature(node, &admitted, &register)?;
+    mandate.state = node.commit(&register, "owner-registers-nonce-zero")?[0].clone();
+
+    let (candidate, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
+    let mut matched = Vec::new();
+    for (name, mode, signature) in [("registered", REGISTERED, [0; 64]), ("detached", DETACHED, detached_signature)] {
+        let candidate = authorize(&candidate, &intent, mode, signature)?;
+        let wrong = candidate.as_advanced_builder().set_header_deps(vec![wrong_hash.clone()]).build();
+        node.reject(
+            &wrong,
+            &intent,
+            &format!("{name}-rejects-another-canonical-header"),
+            CellScriptRuntimeError::AssertionFailed as i64,
+        )?;
+        let absent = candidate.as_advanced_builder().set_header_deps(vec![]).build();
+        node.reject(
+            &absent,
+            &intent,
+            &format!("{name}-rejects-an-absent-header"),
+            CellScriptRuntimeError::HeaderDepMissing.code() as i64,
+        )?;
+        matched.push(checked_signature(node, &admitted, &candidate)?);
+    }
+    let [(registered, registered_evidence), (detached, detached_evidence)] =
+        <[_; 2]>::try_from(matched).map_err(|_| anyhow::anyhow!("expected both authorization routes"))?;
+    ensure!(registered.data().raw().as_slice() == detached.data().raw().as_slice(), "the two modes changed the raw transaction");
+    for (index, (left, right)) in registered.witnesses().into_iter().zip(detached.witnesses()).enumerate() {
+        ensure!(left.raw_data().len() == right.raw_data().len(), "the two modes changed the witness sizes");
+        ensure!((left == right) == (index != 3), "the two modes changed witnesses outside the mandate Lock");
+    }
+    node.records.push(json!({"case":"matched-authorizations","status":"both-node-tx-pool-accepted",
+        "genesis":node.genesis,"verifier_cell_dep_index":VERIFIER_INDEX,"verifier_out_point":prefixed(verifier_point.as_slice()),
+        "registered":bytes_record(&registered, registered_evidence),"detached":bytes_record(&detached, detached_evidence)}));
+
+    let market_funding = owner.funding()?;
+    let (market, state, _) = protocol::swap(programs, node, &pool, &owner, market_funding, 175, quote::Direction::AForB)?;
+    let points = node.commit(&node.sign(&market)?, "market-swap-replaces-the-quoted-pool-predecessor")?;
+    update_pool(&mut pool, &points, state);
+    let stale = node.submit_stale_original(&detached)?;
+    node.records.push(
+        json!({"case":"original-signed-quote-spends-a-dead-pool-predecessor","status":"stale-input-rejected","observation":stale}),
+    );
+    let (replacement, quote) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
+    let replacement = authorize(&replacement, &intent, DETACHED, detached_signature)?;
+    let (replacement, _) = checked_signature(node, &admitted, &replacement)?;
+    ensure!(replacement.hash() != detached.hash(), "the successor quote did not change the raw transaction");
+    ensure!(replacement.witnesses().get(3) == detached.witnesses().get(3), "owner had to sign again");
+    ensure!(replacement.witnesses().get(5) != detached.witnesses().get(5), "delegate failed to sign the new transaction");
+    let points = node.commit(&replacement, "settle-detached-intent-after-requote-and-delegate-resign")?;
+    mandate.settle(node, &mut pool, &points, quote)?;
+
+    let funding = delegate.funding()?;
+    let (next, quote) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
+    let replay = authorize(&next, &intent, DETACHED, detached_signature)?;
+    node.reject(
+        &replay,
+        &intent,
+        "advancing-the-nonce-invalidates-the-prior-owner-signature",
+        CellScriptRuntimeError::Bip340ChildRejected as i64,
+    )?;
+    let register = mandate.admin(node, &intent, &mut owner, true)?;
+    let (register, _) = checked_signature(node, &admitted, &register)?;
+    mandate.state = node.commit(&register, "owner-registers-at-the-next-nonce")?[0].clone();
+    let (next, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
+    let registered = authorize(&next, &intent, REGISTERED, [0; 64])?;
+    let (registered, _) = checked_signature(node, &admitted, &registered)?;
+    let points = node.commit(&registered, "settle-an-owner-registered-intent-on-the-live-pool")?;
+    mandate.settle(node, &mut pool, &points, quote)?;
+
+    let funding = delegate.funding()?;
+    let (pending, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
+    let signature = curve.sign_schnorr_no_aux_rand(&mandate.digest(&intent)?, &signing_key).to_byte_array();
+    let pending = authorize(&pending, &intent, DETACHED, signature)?;
+    checked_signature(node, &admitted, &pending)?;
+    let revoke = mandate.admin(node, &intent, &mut owner, false)?;
+    let (revoke, _) = checked_signature(node, &admitted, &revoke)?;
+    mandate.state = node.commit(&revoke, "owner-revokes-a-still-executable-signed-intent")?[0].clone();
+    mandate.nonce += 1;
+    let (revoked, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
+    let revoked = authorize(&revoked, &intent, DETACHED, signature)?;
+    node.reject(&revoked, &intent, "revoked-signature-rejects-with-live-inputs", CellScriptRuntimeError::Bip340ChildRejected as i64)?;
+
+    let remainder = protocol::value(node, &mandate.custody)?;
+    ensure!(remainder == FUNDED - 2 * TRADE, "mandate custody conservation failed");
+    let refund = node.build(
+        &[mandate.state, mandate.custody, owner.funding()?],
+        vec![protocol::token(programs, node, &pool.assets[0], owner.key, remainder)?, cell(node.owner(owner.key), None, vec![])],
+        1,
+        vec![witness(&intent, REFUND, [0; 64])?],
+    )?;
+    let (refund, _) = checked_signature(node, &admitted, &refund)?;
+    let points = node.commit(&refund, "owner-refunds-all-unspent-assets-and-closes-the-mandate")?;
+    ensure!(protocol::value(node, &points[0])? == remainder, "incorrect final owner refund");
+    Ok(())
+}

@@ -2316,13 +2316,65 @@ The first registered authorization used 2,735,472 cycles and 1,381 bytes in
 a separate owner-signed transaction. The VM archive includes packed Header
 resolutions so replay can reconstruct fresh contexts. These fixtures use
 synthetic resolved headers. CKB consensus checks HeaderDep membership in
-the current canonical chain. Private-node acceptance for the complete
-signed intent, delegated LP operations and batched authorizations remain
-open.
+the current canonical chain. Delegated claim and LP operations and batched
+authorizations remain open.
 [Pinned CKB HeaderDep validation](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/verification/contextual/src/contextual_block_verifier.rs#L74-L84)
 
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)
+
+#### Signed intent acceptance on the pinned CKB node
+
+The `signed-intent` lane runs against CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea` with ckb-sdk-rust v5.1.0 at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Registration and execution
+take the private chain's actual genesis hash from block 0. The node
+resolves the pinned BIP340 child as a direct CellDep at index 8. The same
+compiled Lock checks both paths and the public SDK resolves and signs
+each candidate. [Reproduction command](../../../examples/ckb-sdk-builder/README.md#signed-swap-intents)
+
+| Authorization path | Node cycles | Serialized transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Registered | 4,135,272 | 3,400 | 413 |
+| Detached | 7,777,404 | 3,400 | 413 |
+
+The two candidates share the complete raw transaction, including all inputs,
+outputs, HeaderDeps, CellDeps and the 1 CKB fixture fee. Only the mandate
+Lock witness differs. Dry-run and transaction-pool cycle counts match for
+each candidate. The registered path uses 3,642,132 fewer cycles during
+settlement and requires an earlier owner-signed transaction. The first
+registration used 2,734,293 cycles and 1,418 bytes. The detached path
+preflight succeeds before registration and uses one settlement transaction.
+These are costs of the two authorization designs under matched settlement
+requirements.
+
+The node committed thirteen transactions. The lifecycle commits a
+detached swap after a market trade consumes the original pool predecessor.
+The replacement keeps the original owner signature and uses a new
+delegate signature. The original signed transaction is rejected when
+submitted with its stale input. The node also commits an independently
+registered swap, an owner revocation and a refund of exactly 2,000
+unspent asset A units. Eight signed dry runs reach the mandate Lock and
+reject. They cover missing registration, a missing or wrong resolved
+header, nonce reuse and revocation. The non-genesis negative is an
+actual canonical header on the same node.
+
+The application now forwards explicit HeaderDeps through the existing
+transaction materializer and uses independent ProtocolBundle admission
+for a single authored group. ProtocolBundle evidence files use the
+witness-inclusive candidate hash so two authorizations of the same raw
+transaction retain separate reports. These are builder and evidence
+changes. The existing source grammar, compiler and package resolver
+support the complete swap fixture without changes.
+
+The signed-intent ELF data hash is
+`45d8ceae5c6c1a4a8be24aa8b0f19a64183875d0e0c92f059e02a478445ae34d`.
+All eight CellScript ELF exports pass
+`cellc verify-artifact --production --verify-sources`. The captured
+`finance-node-report.json` has SHA-256
+`d43e75296f789366e87bc776a680cee562ba2968fa699854d6a99bdfae9b24a9`.
+Measurements describe a disposable private node and this fixture.
+Independent review and frozen financial resource ceilings remain open.
 
 ## Foundation branch integration
 

@@ -88,3 +88,10 @@ header. The archive stores the original transactions, packed headers, resolved
 inputs and verifier dependency in `target/finance-protocol-evidence/signed-intent`.
 The VM uses locally resolved headers.
 [VM fixture](../../../tests/support/finance_signed_intent.rs)
+
+
+The [pinned private-node lane](../../ckb-sdk-builder/README.md#signed-swap-intents)
+repeats registration, both swap modes, late rebuilding, nonce rejection,
+revocation and refund through the public CKB SDK. The node compares two
+witnesses on the same raw transaction before any spend and rejects a
+different canonical HeaderDep at the mandate Lock.

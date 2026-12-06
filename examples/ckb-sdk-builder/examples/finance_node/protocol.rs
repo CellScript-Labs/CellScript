@@ -134,10 +134,20 @@ fn deploy_group<const N: usize>(
     funding_plan: [(u8, usize); N],
     name: &str,
 ) -> Result<[Wallet; N]> {
+    let programs = programs.iter().map(|program| (program.name.as_str(), program.code())).collect::<Vec<_>>();
+    deploy_code_and_fund(backend, &programs, funding_plan, name)
+}
+
+pub(super) fn deploy_code_and_fund<const N: usize>(
+    backend: &mut Backend,
+    programs: &[(&str, &[u8])],
+    funding_plan: [(u8, usize); N],
+    name: &str,
+) -> Result<[Wallet; N]> {
     let primary = backend.key_labels[0];
     let mut outputs = Vec::new();
-    for program in programs {
-        let mut output = cell(backend.owner(primary), None, program.code().to_vec());
+    for (_, code) in programs {
+        let mut output = cell(backend.owner(primary), None, code.to_vec());
         let capacity = output.0.occupied_capacity(ckb_types::core::Capacity::bytes(output.1.len())?)?.as_u64() + CELL_CAPACITY;
         output.0 = output.0.as_builder().capacity(capacity).build();
         outputs.push(output);
@@ -163,8 +173,8 @@ fn deploy_group<const N: usize>(
     let change = outputs.len() - 1;
     let tx = backend.build(&inputs, outputs, change, vec![])?;
     let points = backend.commit(&tx, name)?;
-    for (index, program) in programs.iter().enumerate() {
-        backend.code_points.insert(program.name.clone(), points[index].clone());
+    for (index, (name, _)) in programs.iter().enumerate() {
+        backend.code_points.insert((*name).to_owned(), points[index].clone());
         backend.deps.push(packed::CellDep::new_builder().out_point(points[index].clone()).build());
     }
     Ok(funding_ranges.map(|(key, range)| Wallet {

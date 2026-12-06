@@ -351,9 +351,20 @@ impl Backend {
     pub fn build(
         &self,
         inputs: &[packed::OutPoint],
+        outputs: Vec<Cell>,
+        change: usize,
+        witnesses: Vec<packed::WitnessArgs>,
+    ) -> Result<TransactionView> {
+        self.build_with_header_deps(inputs, outputs, change, witnesses, &[])
+    }
+
+    pub fn build_with_header_deps(
+        &self,
+        inputs: &[packed::OutPoint],
         mut outputs: Vec<Cell>,
         change: usize,
         mut witnesses: Vec<packed::WitnessArgs>,
+        header_deps: &[packed::Byte32],
     ) -> Result<TransactionView> {
         let started = Instant::now();
         let total = inputs.iter().try_fold(0u64, |sum, point| {
@@ -380,7 +391,7 @@ impl Backend {
             outputs: outputs.into_iter().map(|(output, data)| CellOutputWithData { output, data }).collect(),
             witnesses,
             cell_deps: self.deps.clone(),
-            header_deps: vec![],
+            header_deps: header_deps.to_vec(),
             lineage: vec![],
             fee_shannons: FEE,
         };

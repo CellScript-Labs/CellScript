@@ -171,9 +171,6 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
             claims.push(json!({"artifact":id,"name":"generated-entry","index":index,"field":"input_type","ownership":"shared-read","abi":"cellscript-entry-witness-v1","value_commitment":commitment}));
         }
     }
-    if artifacts_input.len() < 2 {
-        bail!("use the ordinary single-action adapter for fewer than two custom groups");
-    }
     let fee = cellscript_artifact_checker::canonical_hash("cellscript-finance-fee-policy-v1", &json!({"fee":super::backend::FEE}))?;
     let change = cellscript_artifact_checker::canonical_hash(
         "cellscript-finance-exact-untyped-outputs-v1",
@@ -202,7 +199,7 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
     let live = acceptance.verify_protocol_bundle_live_inputs(&transaction, &materialization)?;
     let dependencies = acceptance.verify_protocol_bundle_live_dependencies(&transaction, &materialization, &live)?;
     let signing = protocol_bundle_ready_to_sign_evidence(&transaction, &materialization, &live, &dependencies)?;
-    let hash = hex::encode(tx.hash().as_slice());
+    let hash = hex::encode(tx.witness_hash().as_slice());
     fs::write(artifacts.join(format!("{hash}.protocol-input.json")), serde_json::to_vec_pretty(&input)?)?;
     fs::write(artifacts.join(format!("{hash}.protocol-report.json")), &bytes)?;
     let report = json!({"offline_report":report,"materialization":materialization,"live_resolution":live,"dependency_resolution":dependencies,"ready_to_sign":signing,"external_groups":external,

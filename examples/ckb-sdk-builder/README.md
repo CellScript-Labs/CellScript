@@ -750,3 +750,34 @@ retains pilot identities, the earlier shared scope-label defect and the exact
 identity-only correction. All case metrics, availability bindings and numeric
 ceilings survived that correction unchanged. A successful business run and a
 successful budget validation remain separate outcomes.
+
+### Signed swap intents
+
+The `signed-intent` lane uses the same pool, live nonce, final transaction
+and SDK-signed delegate Lock for registered authorization and a detached
+BIP340 signature. It submits both variants to the node's dry run and
+transaction-pool checks before consuming their shared predecessors.
+The separate lifecycle runs commit both modes, replace a quoted pool
+predecessor, revoke an outstanding owner signature and close the mandate
+with an owner refund. Genesis is the first HeaderDep for registration and
+execution.
+
+Build the pinned NovaSeal BIP340 verifier using the reproduction instructions in
+the [signed-intent package](../finance/signed-intent/README.md). Pass that ELF
+to the node example together with the existing pinned node and compiler.
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /absolute/path/to/pinned-ckb-source \
+  --ckb-bin /absolute/path/to/pinned-ckb \
+  --cellc /absolute/path/to/cellc \
+  --bip340-elf /absolute/path/to/novaseal_btc_verifier_riscv \
+  --lane signed-intent \
+  --run-dir target/finance-node/signed-intent
+```
+
+The run report includes matching raw transaction hashes, separate
+witness-inclusive transaction hashes, measured cycles and byte sizes,
+and the actual BIP340 CellDep. It also records the executing Lock and exit code
+when a transaction omits the genesis dependency or selects another canonical
+header from the same private chain.
