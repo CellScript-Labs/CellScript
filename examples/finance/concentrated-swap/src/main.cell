@@ -35,6 +35,8 @@ private const STEP_BYTES: u64 = 1066;
 
 private const PAIR_HEADER_BYTES: u64 = 88;
 
+private const TWO_OWNER_PAIR_HEADER_BYTES: u64 = 120;
+
 private const DONATING_PAIR_HEADER_BYTES: u64 = 136;
 
 private const MAX_TAPE_BYTES: u64 = 17192;
@@ -144,7 +146,7 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool) -> bool 
         return false;
     }
     let mode = if mixed { ckb::output::<RangeSwapReceipt>(receipt_index).data.mode } else { ckb::output::<SwapReceipt>(receipt_index).data.mode };
-    if ((mode > 15) || ((mode >= 12) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
+    if ((mode > 19) || (((mode >= 12) && (mode <= 15)) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
         return false;
     }
     let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
@@ -420,7 +422,8 @@ private fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
 private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash, mode: u64,
 mixed: bool) -> bool {
     let paired = (mode >= 4) && (!mixed);
-    let donating = paired && (mode >= 8);
+    let separate_owners = mode >= 16;
+    let donating = (mode >= 8) && (mode <= 11);
     let mut a_to_b = (mode % 2) == 0;
     let mut exact_input = mode % 4 < 2;
     let mut remaining = 0 as u128;
@@ -446,6 +449,9 @@ mixed: bool) -> bool {
         return false;
     }
     if (mixed && ((input_index + 5 >= input_count) || (output_index + 7 >= output_count))) {
+        return false;
+    }
+    if (separate_owners && ((input_index > 25) || (output_index > 24) || (input_index + 6 >= input_count) || (output_index + 7 >= output_count))) {
         return false;
     }
     let cell_witnesses = if input_count > output_count {
@@ -476,6 +482,8 @@ mixed: bool) -> bool {
         deposit_offset + RANGE_RECORD_BYTES - beginning
     } else if donating {
         DONATING_PAIR_HEADER_BYTES
+    } else if separate_owners {
+        TWO_OWNER_PAIR_HEADER_BYTES
     } else if paired {
         PAIR_HEADER_BYTES
     } else {
@@ -493,6 +501,8 @@ mixed: bool) -> bool {
     let mut order_tick = successor.tick_index;
     let mut wallet_a = 0 as u128;
     let mut wallet_b = 0 as u128;
+    let mut wallet_owner = owner;
+    let mut wallet_output_index = output_index + 4;
     if (paired) {
         order_end = witness::u64_le(source_view, beginning);
         if ((order_end == 0) || (order_end > 8) || (slots <= order_end) || (slots - order_end > 8)) {
@@ -778,9 +788,30 @@ mixed: bool) -> bool {
                     successor.principal_b == principal_b,
                     successor.position_fees_a == fees_a,
                     successor.position_fees_b == fees_b,
-                    pair_output(output_index + 4, owner, previous.asset_a, wallet_a),
-                    pair_output(output_index + 5, owner, previous.asset_b, wallet_b),
+                    pair_output(wallet_output_index, wallet_owner, previous.asset_a, wallet_a),
+                    pair_output(wallet_output_index + 1, wallet_owner, previous.asset_b, wallet_b),
                 };
+            }
+            if (separate_owners) {
+                if ((!pair_output(wallet_output_index, wallet_owner, previous.asset_a, wallet_a)) || (!pair_output(wallet_output_index + 1, wallet_owner, previous.asset_b, wallet_b))) {
+                    return false;
+                }
+                let second_input = input_index + 5;
+                let second_owner = ckb::cell_lock_hash(source::input(second_input));
+                wallet_a = read_u128(proof_index, beginning + PAIR_HEADER_BYTES);
+                wallet_b = read_u128(proof_index, beginning + PAIR_HEADER_BYTES + 16);
+                if or {
+                    second_owner == owner,
+                    wallet_a > MAX_AMOUNT,
+                    wallet_b > MAX_AMOUNT,
+                    !pair_input(second_input, second_owner, previous.asset_a, wallet_a),
+                    !pair_input(second_input + 1, second_owner, previous.asset_b, wallet_b),
+                }
+                {
+                    return false;
+                }
+                wallet_owner = second_owner;
+                wallet_output_index = output_index + 6;
             }
             let next_mode = witness::u64_le(source_view, beginning + 16);
             if (next_mode > 3) {

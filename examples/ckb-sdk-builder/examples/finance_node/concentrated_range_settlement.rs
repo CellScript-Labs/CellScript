@@ -10,7 +10,7 @@ pub(super) fn run(
     live: &LivePosition,
     custody: [packed::OutPoint; 3],
     funding_a: packed::OutPoint,
-) -> Result<Value> {
+) -> Result<(Value, Vec<packed::OutPoint>)> {
     let mut custody = [custody[0].clone(), custody[1].clone(), custody[2].clone(), live.cells[3].clone()];
     let mut position = PositionFunding { opening: live.position, account: live.account };
     let owner = node.owner(wallet.key);
@@ -20,6 +20,7 @@ pub(super) fn run(
     let swap_code = programs.swap.script(&[]).code_hash();
     let funding_code = programs.funding.script(&[]).code_hash();
     let mut cases = Vec::new();
+    let mut final_outputs = None;
     for withdraw in [false, true] {
         let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
         ensure!(observed.state == custody[0], "range settlement has a stale pool input");
@@ -114,6 +115,7 @@ pub(super) fn run(
             "amounts":execution.swap_amounts,"withdrawn_liquidity":plan.withdraw,"added_liquidity":plan.deposit,
             "pool_out_point":prefixed(points[0].as_slice()),"position_out_point":prefixed(points[3].as_slice()),
             "tick_root":prefixed(&closing.root),"revision":closing.revision}));
+        final_outputs = Some(points);
     }
-    Ok(json!(cases))
+    Ok((json!(cases), final_outputs.context("no ordered range outputs")?))
 }

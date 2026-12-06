@@ -384,6 +384,14 @@ fixture checks the amounts, fee growth at the active ranges, one pool
 revision increment and the closing wallet, then rebuilds the final tick
 root from confirmed blocks. This case is bounded at 5,000,000 cycles,
 12,288 transaction bytes and 8,192 witness bytes.
+The same pool then executes a swap followed by a deposit and a withdrawal
+followed by a swap and redeposit. Both use the authenticated position and
+continuing reserves. A final pair of ordered swaps uses two independent
+wallets and a separate fee payer. The fixture reconstructs the final tick
+root and checks each wallet's actual outputs after commitment. The
+three-signer transaction uses limits of 9,000,000 cycles, 12,288
+transaction bytes and 8,192 witness bytes.
+
 The four initial pool transactions each have a fixed ceiling
 of 5,000,000 cycles, 4,096 serialized bytes and 512 witness bytes. The
 pool and position ELF ceilings are 128 and 104 KiB. Fee settlement uses

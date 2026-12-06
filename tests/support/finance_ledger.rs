@@ -314,13 +314,16 @@ impl Ledger {
     }
 
     pub fn reject(&mut self, tx: &TransactionView, groups: &[&str], name: &str) {
-        let tx = self.authorize(tx);
-        self.capacity(&tx);
-        let error = self.context.verify_tx(&tx, EXPLORATORY_CYCLES).expect_err("hostile transaction must reject");
+        self.reject_signed(&self.authorize(tx), groups, name);
+    }
+
+    pub fn reject_signed(&mut self, tx: &TransactionView, groups: &[&str], name: &str) {
+        self.capacity(tx);
+        let error = self.context.verify_tx(tx, EXPLORATORY_CYCLES).expect_err(name);
         let error = format!("{error:?}");
         assert!(error.contains("ValidationFailure"), "{name}: a VM/tool failure is not the intended policy rejection: {error}");
         assert!(groups.iter().any(|group| error.contains(group)), "{name}: expected {groups:?}, observed {error}");
-        let mut record = self.record(&tx, name);
+        let mut record = self.record(tx, name);
         record["outcome"] = json!("rejected");
         record["expected_groups"] = json!(groups);
         record["error"] = json!(error);

@@ -89,6 +89,36 @@ assemble this form. Confirmed-history replay reads the first order from
 the receipt and the second from the trailer header, then reconstructs both
 transitions against the existing boundaries.
 
+## Two independent owners against one pool
+
+Use mode 16 through 19 in `SwapReceipt`. Subtract 16 to obtain the first
+order's mode. The 88-byte paired header still contains the first wallet's
+opening balances. Write the second wallet's opening A and B balances at
+byte offsets 88 and 104 as little-endian `u128` values, followed by the
+two step tapes. Each tape has one to eight steps. The transaction has one
+pool predecessor, one final pool revision and the continuing reserve pair.
+
+| Owner | Input offsets from pool input | Output offsets from pool output |
+| --- | --- | --- |
+| First trader | 3, 4 | 4, 5 |
+| Second trader | 5, 6 | 6, 7 |
+
+Each pair is ordered A then B. A zero balance uses an empty untyped Cell
+under the corresponding wallet Lock. The receipt binds the first trader.
+The verifier derives the distinct second trader's complete Lock hash from
+the second pair's first input. It checks all four opening and closing
+balances against the exact asset Types in the pool key. The first wallet
+closes at the end of the first order. The second order takes the resulting
+pool state and spends the second wallet's actual inputs. Additional
+fee and change Cells can follow the required coordinates.
+
+With the standard CKB secp256k1 Lock, both traders sign the trailing
+proof independently. `prepare_two_owner_swaps` computes the two wallet
+results and `two_owner_receipt_fields` builds the receipt. The history
+reader replays both orders from the confirmed witness and compares both
+sets of wallet outputs with the quote. See the
+[CKB signing guide](https://docs.nervos.org/docs/how-tos/how-to-sign-a-tx).
+
 ## Donations in the ordered transcript
 
 Use receipt modes 8 through 11 when the same wallet donates before the

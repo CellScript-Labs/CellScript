@@ -6,7 +6,7 @@ use crate::concentrated_settlement::{
 pub(super) fn run(
     node: &mut Backend,
     programs: &Programs,
-    wallet: &mut Wallet,
+    [wallet, second_owner, fee_payer]: [&mut Wallet; 3],
     [(first, first_live), (second, second_live)]: [(&Pool, &LivePosition); 2],
 ) -> Result<Value> {
     ensure!(
@@ -96,7 +96,7 @@ pub(super) fn run(
         [adjacent[6].clone(), adjacent[5].clone()],
         second_live.position.boundaries,
     )?;
-    let range_settlements = range_settlement::run(
+    let (range_settlements, final_outputs) = range_settlement::run(
         node,
         programs,
         second,
@@ -105,10 +105,11 @@ pub(super) fn run(
         [&same_pool_cells[0], &same_pool_cells[1], &same_pool_cells[2]].map(Clone::clone),
         same_pool_cells[4].clone(),
     )?;
+    let separate_wallets = two_owner::run(node, programs, second, [wallet, second_owner, fee_payer], &final_outputs)?;
     Ok(json!({"pools":[prefixed(&script_hash(&first.identity)),prefixed(&script_hash(&second.identity))],
         "amounts":[first_quote,second_quote],"wallet_before":opening,"wallet_after":closing,
         "pool_out_points":[prefixed(points[0].as_slice()),prefixed(points[6].as_slice())],
-        "crossings":[first_plan.crossings,second_plan.crossings],"same_pool":same_pool,"range_settlements":range_settlements}))
+        "crossings":[first_plan.crossings,second_plan.crossings],"same_pool":same_pool,"range_settlements":range_settlements,"separate_wallets":separate_wallets}))
 }
 
 fn quote(pool: &Pool, live: &LivePosition, request: Request) -> Result<(SwapExecution, [u64; 2])> {

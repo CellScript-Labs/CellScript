@@ -13,6 +13,7 @@ pub const STEPS: usize = 8;
 pub const STEP_BYTES: usize = size_of::<u64>() + 2 * OPENING_BYTES + 32;
 const NO_TICK: u64 = MAX_TICK + 1;
 pub const PAIR_HEADER_BYTES: usize = 88;
+const TWO_OWNER_PAIR_HEADER_BYTES: usize = PAIR_HEADER_BYTES + 2 * size_of::<u128>();
 const DONATING_PAIR_HEADER_BYTES: usize = PAIR_HEADER_BYTES + 6 * size_of::<u64>();
 
 pub struct SwapExecution {
@@ -73,6 +74,12 @@ pub fn pair_receipt_fields(pool: Digest, owner: Digest, first: Request, donation
     fields
 }
 
+pub fn two_owner_receipt_fields(pool: Digest, first_owner: Digest, first: Request) -> [(&'static str, Vec<u8>); 6] {
+    let mut fields = receipt_fields(pool, first_owner, first);
+    fields[2].1 = (order_words(first).0 + 16).to_le_bytes().to_vec();
+    fields
+}
+
 pub fn request_from_order(mode: u64, specified: u64, limit: u64, price_limit: u128, fee_bps: u64) -> Option<Request> {
     let amount = match mode {
         0 | 1 => Amount::ExactInput { gross: specified, minimum_output: limit },
@@ -87,6 +94,7 @@ pub struct PairProof<'a> {
     pub first_tick: u64,
     pub second: Request,
     pub opening: [u128; 2],
+    pub second_opening: Option<[u128; 2]>,
     pub donations: [[u64; 2]; 3],
     pub tapes: [&'a [u8]; 2],
 }
@@ -95,6 +103,7 @@ impl<'a> PairProof<'a> {
     pub fn parse(proof: &'a [u8], fee_bps: u64) -> Option<Self> {
         let header_size = match proof.len() % STEP_BYTES {
             PAIR_HEADER_BYTES => PAIR_HEADER_BYTES,
+            TWO_OWNER_PAIR_HEADER_BYTES => TWO_OWNER_PAIR_HEADER_BYTES,
             DONATING_PAIR_HEADER_BYTES => DONATING_PAIR_HEADER_BYTES,
             _ => return None,
         };
@@ -122,6 +131,11 @@ impl<'a> PairProof<'a> {
             first_tick: word(8)?,
             second: request_from_order(word(16)?, word(24)?, word(32)?, wide(40)?, fee_bps)?,
             opening: [wide(56)?, wide(72)?],
+            second_opening: if header_size == TWO_OWNER_PAIR_HEADER_BYTES {
+                Some([wide(PAIR_HEADER_BYTES)?, wide(PAIR_HEADER_BYTES + size_of::<u128>())?])
+            } else {
+                None
+            },
             donations,
             tapes: [first, second],
         })
@@ -130,6 +144,8 @@ impl<'a> PairProof<'a> {
 
 pub struct PairExecution {
     pub successor: PoolBalances,
+    /// The first wallet closes before the second order in a two-owner pair.
+    pub first_closing: Option<[u128; 2]>,
     pub closing: [u128; 2],
     pub amounts: [[u64; 2]; 2],
     pub proof: Vec<u8>,
@@ -142,10 +158,35 @@ pub fn prepare_swap_pair(
     initial: PoolBalances,
     index: TickIndex,
     opening: [u128; 2],
+    orders: [Request; 2],
+    donations: [[u64; 2]; 3],
+) -> Option<PairExecution> {
+    prepare_order_pair(pool, initial, index, opening, None, orders, donations)
+}
+
+/// Execute two orders against one pool while funding and returning each order
+/// through its own wallet. The intermediate state belongs to the pool.
+pub fn prepare_two_owner_swaps(
+    pool: Digest,
+    initial: PoolBalances,
+    index: TickIndex,
+    [first, second]: [[u128; 2]; 2],
+    orders: [Request; 2],
+) -> Option<PairExecution> {
+    prepare_order_pair(pool, initial, index, first, Some(second), orders, [[0; 2]; 3])
+}
+
+fn prepare_order_pair(
+    pool: Digest,
+    initial: PoolBalances,
+    index: TickIndex,
+    opening: [u128; 2],
+    second_opening: Option<[u128; 2]>,
     [first_request, second_request]: [Request; 2],
     donations: [[u64; 2]; 3],
 ) -> Option<PairExecution> {
-    if opening.iter().any(|&quantity| quantity > u128::from(MAX_AMOUNT)) || first_request.fee_bps != second_request.fee_bps {
+    let within_limit = |wallet: [u128; 2]| wallet.into_iter().all(|amount| amount <= u128::from(MAX_AMOUNT));
+    if !within_limit(opening) || !second_opening.is_none_or(within_limit) || first_request.fee_bps != second_request.fee_bps {
         return None;
     }
     let (initial, prefunded) = apply_donation(initial, opening, donations[0])?;
@@ -154,14 +195,24 @@ pub fn prepare_swap_pair(
     let first_state = PoolBalances { revision: initial.revision, ..first.successor };
     let (first_state, intermediate) = apply_donation(first_state, intermediate, donations[1])?;
     let second = prepare_swap(pool, first_state, first.index, second_request)?;
-    let closing = settle_balance(intermediate, second_request, &second)?;
+    let first_closing = second_opening.map(|_| intermediate);
+    if !first_closing.is_none_or(within_limit) {
+        return None;
+    }
+    let closing = settle_balance(second_opening.unwrap_or(intermediate), second_request, &second)?;
     let (successor, closing) = apply_donation(second.successor, closing, donations[2])?;
-    if closing.iter().any(|&quantity| quantity > u128::from(MAX_AMOUNT)) {
+    if !within_limit(closing) {
         return None;
     }
 
     let (mode, specified, limit) = order_words(second_request);
-    let header_size = if donations == [[0; 2]; 3] { PAIR_HEADER_BYTES } else { DONATING_PAIR_HEADER_BYTES };
+    let header_size = if second_opening.is_some() {
+        TWO_OWNER_PAIR_HEADER_BYTES
+    } else if donations != [[0; 2]; 3] {
+        DONATING_PAIR_HEADER_BYTES
+    } else {
+        PAIR_HEADER_BYTES
+    };
     let mut proof = Vec::with_capacity(header_size + first.proof.len() + second.proof.len());
     proof.extend((first.proof.len() as u64 / STEP_BYTES as u64).to_le_bytes());
     proof.extend(first_state.tick.to_le_bytes());
@@ -171,13 +222,16 @@ pub fn prepare_swap_pair(
     proof.extend(second_request.price_limit.to_le_bytes());
     proof.extend(opening[0].to_le_bytes());
     proof.extend(opening[1].to_le_bytes());
-    if header_size == DONATING_PAIR_HEADER_BYTES {
+    if let Some(second_opening) = second_opening {
+        proof.extend(second_opening.into_iter().flat_map(u128::to_le_bytes));
+    } else if header_size == DONATING_PAIR_HEADER_BYTES {
         proof.extend(donations.into_iter().flatten().flat_map(u64::to_le_bytes));
     }
     proof.extend(first.proof);
     proof.extend(second.proof);
     Some(PairExecution {
         successor,
+        first_closing,
         closing,
         amounts: [[first.input, first.output], [second.input, second.output]],
         proof,

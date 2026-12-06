@@ -36,7 +36,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) supplies those proofs and both openings for fee settlement. The deployed pool verifies paired changes from the spent root through an intermediate root to its successor. A live swap authenticates the nearest boundary, its changed leaf and the root used for the next step. The [tick history reader](../../../examples/finance_client/concentrated_tick_history.rs) reconstructs the complete nonempty index from confirmed funding and swap transactions. |
 | [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, origin identity and range. Signed VM transactions settle fees for identical, overlapping and disjoint positions. The pinned node accepts two separate owners at the same range, funding changes, full withdrawal, reopening, transfer and funded closure after the new owner collects the position's fees. Three positions also collect their own post-crossing fees in signed CKB-VM transactions. |
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Both node swaps build their proofs from the confirmed tick history. General route materialization remains open. |
-| [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Multi-owner net settlement remains open. |
+| [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. Delegated payment, claim-funded operations and general multi-owner net settlement remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [client claim ledger](../../../examples/finance_client/claim_accounting.rs) models deposit, holder transfer, claim-funded principal and redemption for distinct custody, chain and asset scopes. An independent journal covers two assets and two holders. The live custody, claim Type and settlement integration remain open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#native-ckb-and-token-settlement) executes four wallet-funded native/token swaps, rejects an underfunded output and verifies storage top-up and recovery by the same owner. Native pool custody, claim execution and stateful liquidity integration remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | Independent extension execution with a result bound to the specific operation, its position in the plan and its permissions. |
@@ -631,6 +631,38 @@ The `hash_pair` alternative still returns `V2420` in the linked Position
 program. A minimal direct `hash_pair` action with dynamic inputs passes
 production compilation, which bounds the current failure to a larger
 composition.
+
+### Independently funded orders against one pool
+
+The [paired receipt profile](../../../examples/finance/concentrated-swap/README.md#two-independent-owners-against-one-pool)
+settles each of two orders against its own wallet. The first trade closes
+its wallet before the verifier reads the second opening balance. The
+second trade starts at the first trade's price, tick root and fee growth.
+Each order spends Cells bound to its full Lock and receives both asset
+outputs at its own coordinates. The exact asset Type hashes come from the
+live pool key. One pool revision covers both orders and a third signer can
+provide separate fee capacity and receive change.
+
+The independent swap model replays both orders and each owner's debits
+and credits. The signed VM case crosses two ticks in each direction and
+settles `(1,458 A, 48,213 B)` to the first wallet and `(48,366 A, 1,050 B)`
+to the second. It takes 8,515,264 cycles, 10,369 transaction bytes and
+6,943 witness bytes, including both wallet signatures and the fee payer
+signature. It rejects a switched payout Lock, a conserved aggregate that
+uses the first wallet's credit to fund the second, and a transaction
+without the second wallet signature. A fresh CKB-VM context replays all
+11 archived cases from frozen artifacts and signed bytes. The 157,592-byte
+swap ELF has a 3,726,848-byte lowering record, within the independent 4 MiB
+admission limit.
+
+The pinned private node committed all 44 fixture transactions. In the
+three-signer pair, the first wallet starts with 11 B and receives 3 A for
+5 B. The second starts with 4 A and receives 1 B for 2 A. The final
+wallets hold `(3 A, 6 B)` and `(2 A, 1 B)`. The pair takes 7,018,712 cycles,
+7,208 transaction bytes and 3,745 witness bytes. Dry run and transaction
+pool admission charge the same cycles. Confirmed-block replay recovers
+revision 7 and the exact tick root. The node report has SHA-256
+`c9f3394919460fb3c7462e3ba3798065081797f610c84bbbbf911c89658cdaf7`.
 
 ### Concentrated price history
 

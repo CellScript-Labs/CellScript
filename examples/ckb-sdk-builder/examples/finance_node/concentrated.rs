@@ -16,6 +16,7 @@ use super::{
     pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
     price_history::{HistoryError, MAX_OBSERVATIONS},
     protocol::{deploy_and_fund, deploy_code, issue_asset, reserve_cell, token_cell, value, Wallet},
+    CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::{
@@ -36,6 +37,8 @@ mod range_settlement;
 mod swap_batch;
 #[path = "concentrated_swap_transcript.rs"]
 mod swap_transcript;
+#[path = "concentrated_two_owner.rs"]
+mod two_owner;
 
 const COLD_REPLAY: ReplayLimits = ReplayLimits { window_blocks: 4, max_windows: 128 };
 
@@ -247,7 +250,12 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         &state_contract,
         "concentrated-batch-second-pool-funding",
     )?;
-    let batch = swap_batch::run(node, programs, &mut first, [(&first_pool, &active), (&batch_pool, &other)])?;
+    let batch = swap_batch::run(
+        node,
+        programs,
+        [&mut first, &mut second, &mut first_issuer],
+        [(&first_pool, &active), (&batch_pool, &other)],
+    )?;
     Ok(json!({"pools":pools,"shared_pool_elf_bytes":programs.pool.code().len(),"index_tip_hash":prefixed(&tip.hash),
         "donation_inputs_disjoint":true,"both_donations_submitted_before_mining":true,
         "price_history":histories,"first_position":opening,"swap_batch":batch}))
@@ -832,19 +840,26 @@ fn submit_with_limits(
     transaction_limit: usize,
     witness_limit: usize,
 ) -> Result<(TransactionView, Value)> {
+    submit_with_budget(
+        node,
+        programs,
+        tx,
+        CommitBudget { cycles: 5_000_000, transaction_bytes: transaction_limit, witness_bytes: witness_limit },
+    )
+}
+
+fn submit_with_budget(
+    node: &Backend,
+    programs: &Programs,
+    tx: &TransactionView,
+    budget: CommitBudget,
+) -> Result<(TransactionView, Value)> {
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
     let (signed, signing) = prepared.sign(&programs.all(), node)?;
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
     let pool = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
-    let witness_bytes = signed.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
-    ensure!(
-        dry.aggregate_cycles <= 5_000_000
-            && pool.tx_pool_cycles <= 5_000_000
-            && signed.data().as_slice().len() <= transaction_limit
-            && witness_bytes <= witness_limit,
-        "concentrated pool transaction exceeded its fixed fixture budget"
-    );
+    budget.check(&signed, dry.aggregate_cycles.max(pool.tx_pool_cycles))?;
     let submission = acceptance.submit_signed_protocol_bundle(&signed, &signing, &pool)?;
     Ok((
         signed,

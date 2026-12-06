@@ -376,6 +376,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/concentrated_positions.rs", include_str!("../../finance_client/concentrated_positions.rs")),
         ("finance_client/concentrated_range_settlement.rs", include_str!("../../finance_client/concentrated_range_settlement.rs")),
         ("finance_node/concentrated_range_settlement.rs", include_str!("finance_node/concentrated_range_settlement.rs")),
+        ("finance_node/concentrated_two_owner.rs", include_str!("finance_node/concentrated_two_owner.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
         ("finance_client/concentrated_tick_index.rs", include_str!("../../finance_client/concentrated_tick_index.rs")),
     ];

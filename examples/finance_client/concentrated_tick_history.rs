@@ -5,7 +5,9 @@ use super::{
     concentrated_pool::{script_hash, Digest, PoolBalances, PoolKey, PositionOpening, SettlementDeployment},
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
     concentrated_range_settlement::{replay_range_funding, RangeTape},
-    concentrated_settlement::{prepare_swap, prepare_swap_pair, receipt_script, request_from_order, PairProof, STEP_BYTES},
+    concentrated_settlement::{
+        prepare_swap, prepare_swap_pair, prepare_two_owner_swaps, receipt_script, request_from_order, PairProof, STEP_BYTES,
+    },
     concentrated_swaps::Request,
     concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
     pool_history::{
@@ -368,17 +370,25 @@ fn advance(
         let proof = witness_output(tx, witness_index)??;
         if mode >= 4 {
             let transcript = PairProof::parse(&proof, key.fee)?;
-            if (mode >= 8) != (transcript.donations != [[0; 2]; 3]) {
+            if (mode >= 16) != transcript.second_opening.is_some() || (8..=11).contains(&mode) != (transcript.donations != [[0; 2]; 3])
+            {
                 return None;
             }
-            let plan = prepare_swap_pair(
-                pool,
-                prior.balances,
-                prior.index,
-                transcript.opening,
-                [request, transcript.second],
-                transcript.donations,
-            )?;
+            let orders = [request, transcript.second];
+            let plan = if let Some(second) = transcript.second_opening {
+                let plan = prepare_two_owner_swaps(pool, prior.balances, prior.index, [transcript.opening, second], orders)?;
+                let first_owner = output.lock();
+                let second_owner = tx.outputs().get(state_output + 6)?.lock();
+                if first_owner == second_owner
+                    || !check_wallet_outputs(tx, state_output + 4, &first_owner, &key.assets, plan.first_closing?)
+                    || !check_wallet_outputs(tx, state_output + 6, &second_owner, &key.assets, plan.closing)
+                {
+                    return None;
+                }
+                plan
+            } else {
+                prepare_swap_pair(pool, prior.balances, prior.index, transcript.opening, orders, transcript.donations)?
+            };
             let expected = PairProof::parse(&plan.proof, key.fee)?;
             let matches = transcript.first_tick == expected.first_tick
                 && transcript.tapes.into_iter().zip(expected.tapes).all(|(actual, expected)| same_swap_proof(actual, expected));
@@ -525,7 +535,7 @@ fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Dige
         return None;
     }
     let mode = u64::from_le_bytes(field(&fields, "mode")?);
-    if mode > 11 {
+    if mode > 19 || (12..=15).contains(&mode) {
         return None;
     }
     let request = request_from_order(
@@ -536,6 +546,27 @@ fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Dige
         fee_bps,
     )?;
     Some((mode, request))
+}
+
+fn check_wallet_outputs(
+    tx: &TransactionView,
+    index: usize,
+    owner: &packed::Script,
+    assets: &[packed::Script; 2],
+    amounts: [u128; 2],
+) -> bool {
+    (0..2).all(|asset| {
+        let Some(output) = tx.outputs().get(index + asset) else { return false };
+        let Some(data) = tx.outputs_data().get(index + asset) else { return false };
+        if output.lock() != *owner {
+            return false;
+        }
+        if amounts[asset] == 0 {
+            output.type_().is_none() && data.raw_data().is_empty()
+        } else {
+            output.type_().to_opt().as_ref() == Some(&assets[asset]) && data.raw_data().as_ref() == amounts[asset].to_le_bytes()
+        }
+    })
 }
 
 fn witness_output(tx: &TransactionView, index: usize) -> Option<Option<Bytes>> {
