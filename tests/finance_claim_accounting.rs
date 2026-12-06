@@ -43,6 +43,7 @@ fn reference(vaults: &[Vault], wallets: &[WalletAsset], operations: &[Operation]
                 Action::Transfer { recipient } => ("transfer", recipient[0]),
                 Action::SettleIntoPrincipal => ("settle", 0),
                 Action::Redeem => ("redeem", 0),
+                Action::RedeemTo { recipient } => ("redeem_to", recipient[0]),
             };
             json!([op.claim.custody[0], op.owner[0], action, op.amount.to_string(), receiver])
         })
@@ -86,7 +87,7 @@ fn two_assets_and_two_holders_match_independent_inventory_journal() {
         operation(TOKEN, BOB, Action::Transfer { recipient: ALICE }, 125),
         operation(TOKEN, ALICE, Action::SettleIntoPrincipal, 100),
         operation(NATIVE, BOB, Action::Redeem, 20),
-        operation(TOKEN, ALICE, Action::Redeem, 25),
+        operation(TOKEN, ALICE, Action::RedeemTo { recipient: BOB }, 25),
         operation(NATIVE, ALICE, Action::SettleIntoPrincipal, 30),
     ];
     let expected = reference(&vaults, &wallets, &operations);

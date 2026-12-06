@@ -71,6 +71,7 @@ pub enum Action {
     Transfer { recipient: ScriptHash },
     SettleIntoPrincipal,
     Redeem,
+    RedeemTo { recipient: ScriptHash },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,11 +203,15 @@ impl Estimate {
                 vault.claim_backing -= amount;
                 vault.pool_principal = add(vault.pool_principal, amount)?;
             }
-            Action::Redeem => {
+            Action::Redeem | Action::RedeemTo { .. } => {
+                let recipient = match action {
+                    Action::RedeemTo { recipient } => recipient,
+                    _ => owner,
+                };
                 debit(&mut self.claims, holding, amount).ok_or(StepError::InsufficientClaim)?;
                 vault.claim_backing -= amount;
                 vault.assets -= amount;
-                credit(&mut self.wallets, wallet, amount)?;
+                credit(&mut self.wallets, (claim.network, claim.asset, recipient), amount)?;
             }
         }
         self.steps.push(Transition { operation, before, after: *vault });

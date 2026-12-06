@@ -1,0 +1,17 @@
+module finance_claim_deployment;
+// Fill these bindings from the actual deployed code Cells and network.
+public fn network_domain() -> Hash {
+    return Hash::zero();
+}
+
+public fn asset_code_hash() -> Hash {
+    return Hash::zero();
+}
+
+public fn reserve_code_hash() -> Hash {
+    return Hash::zero();
+}
+
+public fn state_lock_code_hash() -> Hash {
+    return Hash::zero();
+}

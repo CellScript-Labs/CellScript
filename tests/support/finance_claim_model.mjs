@@ -37,10 +37,11 @@ for (const [id, owner, action, amount, other] of input.operations) {
             balances.principal += value;
             break;
         case 'redeem':
+        case 'redeem_to':
             add(claims, claim, -value);
             balances.backing -= value;
             balances.custody -= value;
-            add(wallets, wallet, value);
+            add(wallets, action === 'redeem' ? wallet : `${balances.asset}/${other}`, value);
             break;
         default:
             throw new Error(action);

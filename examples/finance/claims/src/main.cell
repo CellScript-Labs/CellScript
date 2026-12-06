@@ -1,0 +1,246 @@
+module finance_claims;
+
+use finance_claim_deployment::{network_domain, asset_code_hash, reserve_code_hash, state_lock_code_hash};
+use finance_layouts::{AssetData, ReserveData};
+
+private const MAX_AMOUNT: u128 = 1000000000000;
+private const MAX_CELLS: u64 = 32;
+private const VAULT_BYTES: u64 = 88;
+private const CLAIM_BYTES: u64 = 16;
+private const RESERVE_BYTES: u64 = 112;
+private const MAX_U64: u64 = 18446744073709551615;
+
+public resource ClaimVault has store {
+    network: Hash,
+    asset: Hash,
+    supply: u128,
+    revision: u64,
+}
+
+public resource ClaimData has store {
+    amount: u128,
+}
+
+private struct VaultOrigin has fixed, serializable {
+    version: u64,
+    network: Hash,
+    asset: Hash,
+    previous_tx: Hash,
+    previous_index: u32,
+    output_index: u64,
+}
+
+public action verify(witness vault_input: u64, witness vault_output: u64) {
+    let input_count = ckb::cell_count(source::input(0));
+    let output_count = ckb::cell_count(source::output(0));
+    require (input_count <= MAX_CELLS) && (output_count <= MAX_CELLS);
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    require (inputs > 0) || (outputs > 0);
+    let size = if inputs > 0 {
+        ckb::cell_data_size(source::group_input(0))
+    } else {
+        ckb::cell_data_size(source::group_output(0))
+    };
+    if (size == VAULT_BYTES) {
+        require (inputs <= 1) && (outputs == 1);
+        require (vault_input < input_count) && (vault_output < MAX_CELLS - 1) && (vault_output + 1 < output_count);
+        require valid_vault(vault_input, vault_output, inputs == 0, input_count, output_count);
+    } else {
+        require size == CLAIM_BYTES;
+        require valid_claims(vault_input, vault_output, inputs, outputs, input_count, output_count);
+    }
+}
+
+private fn valid_vault(vault_input: u64, vault_output: u64, genesis: bool, input_count: u64, output_count: u64) -> bool {
+    let after = source::output(vault_output);
+    if ((ckb::cell_data_size(after) != VAULT_BYTES) || (ckb::cell_type_hash_type(after) != 4)) {
+        return false;
+    }
+    let vault = ckb::current_script_hash();
+    let code = ckb::cell_type_code_hash(after);
+    ckb::require_cell_type_hash(after, vault);
+    ckb::require_cell_lock_script_hash_type(after, state_lock_code_hash(), 4);
+    ckb::require_cell_lock_args32(after, vault.0);
+    let controller = ckb::cell_lock_hash(after);
+    let next = ckb::output::<ClaimVault>(vault_output).data;
+    if or {
+        network_domain() == Hash::zero(),
+        next.network != network_domain(),
+        next.asset == Hash::zero(),
+        next.supply > MAX_AMOUNT,
+        !reserve_output(vault_output + 1, next.supply, vault, controller, next.asset),
+    }
+    {
+        return false;
+    }
+    let before = source::input(vault_input);
+    if (genesis) {
+        let args = ckb::hash_data_packed(new VaultOrigin {
+            version: 1,
+            network: next.network,
+            asset: next.asset,
+            previous_tx: ckb::input_out_point_tx_hash(before),
+            previous_index: ckb::input_out_point_index(before),
+            output_index: vault_output,
+        });
+        ckb::require_cell_type_args32(after, args.0);
+        return (next.supply == 0) && (next.revision == 0);
+    }
+    if ((vault_input + 2 >= input_count) || (vault_output + 2 >= output_count) || (ckb::cell_data_size(before) != VAULT_BYTES)) {
+        return false;
+    }
+    ckb::require_cell_type_hash(before, vault);
+    ckb::require_cell_lock_hash(before, controller);
+    let prior = ckb::input::<ClaimVault>(vault_input).data;
+    if or {
+        prior.network != next.network,
+        prior.asset != next.asset,
+        prior.revision == MAX_U64,
+        next.revision != prior.revision + 1,
+        ckb::cell_capacity(before) != ckb::cell_capacity(after),
+        !reserve_input(vault_input, vault_output, prior.supply, vault, controller, prior.asset),
+    }
+    {
+        return false;
+    }
+    if (next.supply > prior.supply) {
+        return valid_deposit(vault_input + 2, vault_output + 2, next.supply - prior.supply, vault, code, next.asset, output_count);
+    }
+    if (next.supply < prior.supply) {
+        return valid_release(vault_input + 2, vault_output + 2, prior.supply - next.supply, vault, code, next.asset, output_count);
+    }
+    return false;
+}
+
+private fn reserve_output(index: u64, amount: u128, vault: Hash, controller: Hash, asset: Hash) -> bool {
+    let cell = source::output(index);
+    if (ckb::cell_data_size(cell) != RESERVE_BYTES) {
+        return false;
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    ckb::require_cell_type_script_hash_type(cell, asset_code_hash(), 4);
+    ckb::require_cell_lock_script_hash_type(cell, reserve_code_hash(), 4);
+    ckb::require_cell_lock_args32(cell, ckb::cell_data_blake2b_span(cell, 16, 96).0);
+    let data = ckb::output::<ReserveData>(index).data;
+    return (data.amount == amount) && (data.pool == vault) && (data.controller == controller) && (data.asset == asset);
+}
+
+private fn reserve_input(vault_input: u64, vault_output: u64, amount: u128, vault: Hash, controller: Hash, asset: Hash) -> bool {
+    let previous = source::input(vault_input);
+    let index = ckb::input_out_point_index(previous) as u64;
+    let reserve_index = vault_input + 1;
+    let cell = source::input(reserve_index);
+    if (amount > MAX_AMOUNT || index == 4294967295 || ckb::cell_data_size(cell) != RESERVE_BYTES) {
+        return false;
+    }
+    ckb::require_input_out_point(cell, ckb::input_out_point_tx_hash(previous), index + 1);
+    ckb::require_cell_type_hash(cell, asset);
+    ckb::require_cell_type_script_hash_type(cell, asset_code_hash(), 4);
+    ckb::require_cell_lock_script_hash_type(cell, reserve_code_hash(), 4);
+    ckb::require_cell_lock_args32(cell, ckb::cell_data_blake2b_span(cell, 16, 96).0);
+    let data = ckb::input::<ReserveData>(reserve_index).data;
+    return (data.amount == amount) && (data.pool == vault) && (data.controller == controller) && (data.asset == asset) && (ckb::cell_capacity(cell) == ckb::cell_capacity(source::output(vault_output + 1)));
+}
+
+private fn valid_deposit(input_index: u64, output_index: u64, added: u128, vault: Hash, code: Hash, asset: Hash, outputs: u64) -> bool {
+    let input = source::input(input_index);
+    let ticket = source::output(output_index);
+    if ((ckb::cell_data_size(input) != 16) || (ckb::cell_data_size(ticket) != CLAIM_BYTES)) {
+        return false;
+    }
+    ckb::require_cell_type_hash(input, asset);
+    ckb::require_cell_type_script_hash_type(ticket, code, 4);
+    ckb::require_cell_type_args32(ticket, vault.0);
+    let owner = ckb::cell_lock_hash(input);
+    ckb::require_cell_lock_hash(ticket, owner);
+    let funded = ckb::input::<AssetData>(input_index).data.amount;
+    if ((funded < added) || (ckb::output::<ClaimData>(output_index).data.amount != added)) {
+        return false;
+    }
+    if (funded == added) {
+        return ckb::cell_capacity(input) == ckb::cell_capacity(ticket);
+    }
+    if (output_index + 1 >= outputs) {
+        return false;
+    }
+    let change = source::output(output_index + 1);
+    ckb::require_cell_lock_hash(change, owner);
+    ckb::require_cell_type_hash(change, asset);
+    return (ckb::cell_data_size(change) == 16) && (ckb::output::<AssetData>(output_index + 1).data.amount == funded - added) && (ckb::cell_capacity(input) == ckb::cell_capacity(change));
+}
+
+private fn valid_release(input_index: u64, output_index: u64, removed: u128, vault: Hash, code: Hash, asset: Hash, outputs: u64) -> bool {
+    let ticket = source::input(input_index);
+    let payment = source::output(output_index);
+    if ((ckb::cell_data_size(ticket) != CLAIM_BYTES) || (ckb::cell_data_size(payment) != 16) || (output_index + 1 >= outputs)) {
+        return false;
+    }
+    ckb::require_cell_type_script_hash_type(ticket, code, 4);
+    ckb::require_cell_type_args32(ticket, vault.0);
+    ckb::require_cell_type_hash(payment, asset);
+    let old_amount = ckb::input::<ClaimData>(input_index).data.amount;
+    if ((old_amount < removed) || (ckb::output::<AssetData>(output_index).data.amount != removed)) {
+        return false;
+    }
+    let change = source::output(output_index + 1);
+    ckb::require_cell_lock_hash(change, ckb::cell_lock_hash(ticket));
+    if (ckb::cell_capacity(change) != ckb::cell_capacity(ticket)) {
+        return false;
+    }
+    if (old_amount == removed) {
+        return (!ckb::cell_has_type(change)) && (ckb::cell_data_size(change) == 0);
+    }
+    ckb::require_cell_type_hash(change, ckb::cell_type_hash(ticket));
+    return (ckb::cell_data_size(change) == CLAIM_BYTES) && (ckb::output::<ClaimData>(output_index + 1).data.amount == old_amount - removed);
+}
+
+private fn valid_claims(vault_input: u64, vault_output: u64, inputs: u64, outputs: u64, input_count: u64, output_count: u64) -> bool {
+    let mut incoming = 0 as u128;
+    let mut outgoing = 0 as u128;
+    for index in 0..inputs {
+        if (ckb::cell_data_size(source::group_input(index)) != CLAIM_BYTES) {
+            return false;
+        }
+        let amount = ckb::group_input::<ClaimData>(index).data.amount;
+        if ((amount == 0) || (amount > MAX_AMOUNT)) {
+            return false;
+        }
+        incoming = incoming + amount;
+    }
+    for index in 0..outputs {
+        if (ckb::cell_data_size(source::group_output(index)) != CLAIM_BYTES) {
+            return false;
+        }
+        let amount = ckb::group_output::<ClaimData>(index).data.amount;
+        if ((amount == 0) || (amount > MAX_AMOUNT)) {
+            return false;
+        }
+        outgoing = outgoing + amount;
+    }
+    let sample = if inputs > 0 { source::group_input(0) } else { source::group_output(0) };
+    if (ckb::cell_type_hash_type(sample) != 4) {
+        return false;
+    }
+    if (incoming == outgoing) {
+        return incoming > 0;
+    }
+    if ((vault_input >= input_count) || (vault_output >= output_count)) {
+        return false;
+    }
+    let before = source::input(vault_input);
+    let after = source::output(vault_output);
+    if ((ckb::cell_data_size(before) != VAULT_BYTES) || (ckb::cell_data_size(after) != VAULT_BYTES)) {
+        return false;
+    }
+    let vault = ckb::cell_type_hash(before);
+    ckb::require_cell_type_args32(sample, vault.0);
+    ckb::require_cell_type_script_hash_type(before, ckb::cell_type_code_hash(sample), 4);
+    ckb::require_cell_type_hash(after, vault);
+    let prior = ckb::input::<ClaimVault>(vault_input).data.supply;
+    let next = ckb::output::<ClaimVault>(vault_output).data.supply;
+    if ((prior > MAX_AMOUNT) || (next > MAX_AMOUNT)) {
+        return false;
+    }
+    return incoming + next == outgoing + prior;
+}

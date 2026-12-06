@@ -311,6 +311,17 @@ limits and raw results. The new result is `operations_budget_validation`, with
 an explicit namespace `kind`; the historical v2 result remains
 `resource_budget_validation`.
 
+### Fully backed claim fixture
+
+The `--lane backed-claims` fixture freezes the claim deployment to the
+selected network and actual asset, reserve and controller code Cells. It
+opens two vaults, deposits real assets and splits a transferable holding.
+Two independent wallets then authorize a direct exchange by burning their
+respective claims and receiving the other underlying asset in one
+transaction. A subsequent redemption refunds the consumed claim Cell's
+capacity. Confirmed RPC state is reconciled with the independent custody,
+claim and wallet model. [Claim package](../finance/claims/README.md)
+
 ### Concentrated pool node fixture
 
 ```bash
