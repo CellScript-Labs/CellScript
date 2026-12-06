@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Tagged fixed-group Type policies can call retained acyclic helpers with
+`u128` and fixed record arguments and results. The ordinary call ABI and
+independent fixed-result checks apply to these calls. Common checks keep
+their existing scalar call profile.
+
 Ordinary expressions can read bindings named `claim` and `settle`.
 The lifecycle forms keep their named Cell operands.
 

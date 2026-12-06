@@ -265,7 +265,7 @@ fn interface_callable_signature_cannot_be_forged_after_outer_hash_rebinding() {
     assert_eq!(error.message, "interface callable return type differs from checked entry");
 }
 
-fn fixed_result_fixture(diagnostics: cellscript::CompilerDiagnostics) -> Fixture {
+fn fixed_result_fixture(diagnostics: cellscript::CompilerDiagnostics, tagged: bool) -> Fixture {
     let source = r#"
 module checked_result;
 struct Pair { left: u64, right: u64, }
@@ -279,6 +279,18 @@ action verify(witness value: Pair, witness expected: Pair) {
     require result.right == expected.right;
 }
 "#;
+    if tagged {
+        let source = source
+            .replace("action verify(", "resource Guard has store, consume { value: u64, }\naction verify(input guard: Guard, ")
+            .replace("require result.right == expected.right;", "require result.right == expected.right; consume guard;");
+        let selected = ArtifactDeclaration {
+            dispatch: ArtifactDispatch::PolicyWitnessV1,
+            entry: None,
+            actions: vec![ArtifactAction { tag: 9, action: "verify".into() }],
+            ..ArtifactDeclaration::single_type_group("check-pair", "verify", "Guard")
+        };
+        return Fixture::new_source_with(&source, CellScriptEdition::Edition2027, diagnostics, selected);
+    }
     let compiled = cellscript::compile_with_executable_surface_policy(
         source,
         CompileOptions { source_contracts: true, diagnostics, target: Some("riscv64-elf".into()), ..CompileOptions::default() },
@@ -297,8 +309,8 @@ action verify(witness value: Pair, witness expected: Pair) {
 
 #[test]
 fn fixed_result_contracts_reject_rebound_placement_extent_and_coverage_mutations() {
-    for diagnostics in retained_result_diagnostics() {
-        let valid = fixed_result_fixture(diagnostics);
+    for (diagnostics, tagged) in fixed_result_dispatches() {
+        let valid = fixed_result_fixture(diagnostics, tagged);
         for mutation in 0..19 {
             let mut changed = valid.clone();
             let helper = changed.record.entries.iter().position(|entry| entry.name == "build").unwrap();
@@ -333,7 +345,7 @@ fn fixed_result_contracts_reject_rebound_placement_extent_and_coverage_mutations
             }
             changed.rebind_sidecars();
             let error = changed.check().expect_err("rebound fixed result contract must fail independently");
-            assert_eq!(error.code, CheckerRejectionCode::V2407AbiOrStackInvalid, "{diagnostics}, mutation {mutation}: {error}");
+            assert_eq!(error.code, CheckerRejectionCode::V2407AbiOrStackInvalid, "{diagnostics}/{tagged}, mutation {mutation}: {error}");
             assert!(error.message.contains("fixed struct result ABI"), "{error}");
         }
     }
@@ -341,8 +353,8 @@ fn fixed_result_contracts_reject_rebound_placement_extent_and_coverage_mutations
 
 #[test]
 fn fixed_result_machine_mutations_reject_after_elf_and_sidecars_are_rebound() {
-    for diagnostics in retained_result_diagnostics() {
-        let valid = fixed_result_fixture(diagnostics);
+    for (diagnostics, tagged) in fixed_result_dispatches() {
+        let valid = fixed_result_fixture(diagnostics, tagged);
         let helper = valid.record.entries.iter().find(|entry| entry.name == "build").unwrap();
         let abi = helper.fixed_result_abi.as_ref().unwrap();
         let call = &valid.record.entries.iter().find(|entry| entry.name == "verify").unwrap().fixed_result_calls[0];
@@ -379,15 +391,17 @@ fn fixed_result_machine_mutations_reject_after_elf_and_sidecars_are_rebound() {
             let mut changed = valid.clone();
             changed.replace_machine_word(address, word);
             let error = changed.check().expect_err("machine ABI mutation must fail after complete hash rebinding");
-            assert_eq!(error.code, CheckerRejectionCode::V2407AbiOrStackInvalid, "{diagnostics}, address {address:#x}: {error}");
+            assert_eq!(error.code, CheckerRejectionCode::V2407AbiOrStackInvalid, "{diagnostics}/{tagged}, address {address:#x}: {error}");
             assert!(error.message.contains("fixed struct result ABI"), "{error}");
         }
     }
 }
 
-fn retained_result_diagnostics() -> [cellscript::CompilerDiagnostics; 2] {
+fn fixed_result_dispatches() -> impl Iterator<Item = (cellscript::CompilerDiagnostics, bool)> {
     [
         cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
         cellscript::CompilerDiagnostics::without_optimizations(),
     ]
+    .into_iter()
+    .flat_map(|diagnostics| [(diagnostics, false), (diagnostics, true)])
 }

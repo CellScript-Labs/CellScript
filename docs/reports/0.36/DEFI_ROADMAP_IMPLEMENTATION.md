@@ -1225,7 +1225,7 @@ and after the parser change.
 | Builder composition | The native settlement uses one authored asset Type and two standard wallet Lock groups. The [ProtocolBundle materializer](../../../crates/cellscript-ckb-adapter/src/protocol_bundle.rs) requires at least two compiled artifacts. The fixture uses the ordinary signed transaction preflight for the three groups. | Evaluate a common live-resolution and receipt interface for transactions with one authored artifact and admitted external groups. Preserve the group's exact compiled artifact and CellDep bindings. |
 | Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. The production checker rejected an entry that mixed the dedicated `hash_pair` helper with the raw packed call. | The compiler now routes the fixed 64-byte pair through the checked raw hash. The minimal composition and original linked package pass production admission. The artifact cache generation advances with the lowering. |
 
-| Tagged Type-policy calls | A fixed-group `policy-witness-v1` probe rejected the linked tick validator with `E2101`. Its helper takes a fixed tick record and the call graph includes wide values. The ordinary single-entry action with the same validator passes production verification and VM tests. | Extend bounded policy call admission to checked fixed aggregate and wide arguments. Prove the same call ABI and byte bindings in both independent verification modes. |
+| Tagged Type-policy calls | A fixed-group `policy-witness-v1` probe rejected the linked tick validator with `E2101`. A separate linked range-quote probe reproduced the wide-value rejection with an acyclic body. | Fixed admission for `u128` and fixed records in acyclic retained helpers reached from exports. The range quote exercises stack arguments and a caller-owned fixed result under both compiler settings. The linked tick proof still needs admission for its traversal and hashing operations. |
 | Witness bound constants | `witness::bounded_output_type` originally rejected a named `u64` constant as its byte limit. The receipt needs 17,192 bytes for two tapes of at most eight records and a 136-byte donation header. | Bounded witness constructors resolve `u64` module constants through the existing closed unsigned-bound evaluator. The receipt now uses `MAX_TAPE_BYTES`. The resolved owner and size use the same checked lowering as a literal. |
 | Bundled package graph | The development gate returned `UPG3001` because the bundled package's lockfile still carried an older root-source fingerprint. | Refreshed the fixture through `cellc lock`. The offline schema-v2 update plan reports `ready`, retains canonical reverse-dependent build units and leaves the checked-in lockfile byte-for-byte intact. |
 | Variable proof payloads | A direct witness enum carrying a 14-hash proof passes production verification with a 449-byte fixed slot, including its empty variant. A `BoundedList` probe could not use length or indexing outside its lifecycle use, and a nested record rejected an array of hashes as a fixed field. | Exercise bounded variable-count fixed records through a general read-only witness interface. Specify canonical short/empty encoding, field and index bounds, and generated codec parity. |
@@ -1247,6 +1247,51 @@ boundary and reports both byte limits for a one-byte overrun. Supply the final
 signature placeholder length when planning the envelope. These checks move a
 known runtime failure into the builder. The VM decoder, witness placement and
 signed trailing proof continue to use their established formats.
+
+### Tagged dispatch for a linked range quote
+
+The fixed-group single-entry and tagged artifacts spend one `QuoteMarker`
+Cell and run the same range-amount predicate. The linked finance library
+receives four `u128` values and the rounding direction. It returns a 33-byte
+`RangeAmounts` record, which the retained comparison helper takes as a
+caller-owned result. With optimizations disabled, the result destination
+occupies machine argument word 9 and shares a 16-byte outgoing argument
+reservation with the final ordinary argument. The result storage itself
+belongs to the caller's local frame. The independent checker applies its
+existing fixed-result checks to both artifacts and validates the retained
+tagged call graph from the typed record.
+
+The matched CKB-VM runs use one locked source closure and byte-identical
+inner witness arguments. Forty quotes from the independent BigInt model
+cover in-range and out-of-range prices, zero and maximum liquidity and both
+rounding directions. Four cases reject a reversed range, excessive liquidity
+and incorrect quoted amounts for each asset. The same 44 cases run for
+each build, for 176 executions in total.
+
+| Compiler settings | Dispatch | ELF bytes | Serialized witness bytes | Peak successful cycles |
+| --- | --- | ---: | ---: | ---: |
+| Standard | Single entry | 8,920 | 125 | 28,944 |
+| Standard | Tagged policy | 10,272 | 202 | 33,636 |
+| Optimizations disabled | Single entry | 13,056 | 125 | 33,267 |
+| Optimizations disabled | Tagged policy | 14,408 | 202 | 37,959 |
+
+This is a compiler limitation removed from the tagged dispatch path.
+The measured overhead includes selecting a bounded record keyed by Script
+identity and dispatch tag. The same call layout, quote and lifecycle run
+behind both entry mechanisms. The test exercises a fixed-group marker
+transaction. The hook and custody design questions remain separate.
+
+A second frozen package used the same fixed group with the linked
+`check_tick_update` predicate. Its single-entry build passed. The tagged
+build reached the retained `leaf_hash` helper and rejected its `Hash` ABI.
+That graph also uses fixed-array indexing, bounded traversal and packed
+hashing. Those operations need independent admission before the same tick
+proof can run through the tagged entry.
+
+```bash
+cargo test --locked -p cellscript --test finance_concentrated_math \
+  tagged_range_quote_matches_fixed_single_entry_in_ckb_vm -- --nocapture
+```
 
 ### Bounded midpoint root reads
 
@@ -1411,7 +1456,7 @@ existing ownership design.
 The roadmap still needs a paired hook deployment for this comparison, the
 permissions for fee and balance changes, and scoped intent authorization.
 The current fixtures preserve the existing authorization, custody and
-settlement contracts. Tagged policy calls with wide aggregate arguments
+settlement contracts. Tagged admission for retained tick-proof traversal
 and compact checked projections remain separate general-purpose tooling
 work in the findings above.
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

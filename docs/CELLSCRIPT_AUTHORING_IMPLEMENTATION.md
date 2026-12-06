@@ -248,6 +248,15 @@ check binds the canonical scanner, selector, tag branches, selected argument
 range and exact action adapters to machine instructions. It does not prove
 arbitrary action semantics or deployment authentication.
 
+An exported action may call ordinary acyclic helpers using copied `u128`
+values and fixed records. Helpers may construct, project and compare those
+records and return them through the existing caller-owned result ABI.
+The independent checker resolves retained calls from their typed targets,
+checks the permitted bodies and uses the ordinary machine checks to verify
+fixed result placement, extent and return completion. Common checks and
+called actions retain their scalar and Unit ABI rules. The bound helper
+profile excludes lifecycle operations and caller-held transaction views.
+
 Typed semantics v8 additionally records versioned trusted external verifier
 dependencies. That record is admissible only when emitted code checks the
 selected CellDep's exact data hash before EXEC or SPAWN/WAIT. Its separate

@@ -25,6 +25,13 @@ The compiler and independent metadata checker both enforce this bound.
 The supported scalar/Unit helper body and ABI boundaries are recorded in the
 [implementation contract](CELLSCRIPT_AUTHORING_IMPLEMENTATION.md#bounded-persistent-type-policy).
 
+Tagged actions can also call retained ordinary functions with acyclic bodies
+over `u128` and fixed records. Internal calls use the ordinary pointer, length
+and caller-owned result contracts. The policy path checks the retained graph
+and the bundle checker independently verifies the fixed-result transport.
+This is an internal ABI capability. Tags and positional witness encoding
+keep the same wire format.
+
 ```toml
 [[artifacts]]
 name = "token-policy"
@@ -59,7 +66,7 @@ This dispatcher supports group-relative bindings and fixed-group coverage.
 Each variant has its own input and output counts under the selected layout.
 Typed transaction views and CellDep reads can check additional relationships.
 Actions can use `replace`, `pool`, `retire`, and `fresh` along with ordinary
-checked statements. Configure `dispatch = "single-entry"` and `action = "..."`
+checked statements. Configure `dispatch = "single-entry"` and `entry = "..."`
 to select the ordinary entry payload. Tagged dispatch uses the `actions` table
 above and its existing witness envelope.
 

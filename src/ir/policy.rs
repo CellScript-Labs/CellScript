@@ -3,7 +3,7 @@
 //! This pass does not change ordinary entry compilation. It validates the
 //! retained callable graph before committing any export binding changes. A
 //! called action is not an entry wrapper, and an ordinary helper does not carry
-//! a physical Cell-origin ABI merely because it has a type. Supported scalar
+//! a physical Cell-origin ABI merely because it has a type. Supported
 //! verification failures terminate execution rather than become return values.
 
 use super::*;
@@ -90,22 +90,24 @@ pub(crate) fn bind_artifact_policy(module: &mut IrModule, declaration: &Artifact
         // policy restriction, not a new limit on ordinary/scoped exports.
         validate_common_call_depth(&action.body, &action.name, &actions, &helpers, &mut BTreeSet::new(), &mut common_suffix_depths)?;
     }
-    let mut visited = BTreeSet::new();
-    let mut active = BTreeSet::new();
-    for (name, allow_unretained) in
-        exports.into_iter().map(|name| (name, true)).chain(common_checks.into_iter().map(|name| (name, false)))
-    {
-        validate_calls(
-            &actions[name].body,
-            name,
-            allow_unretained,
-            &actions,
-            &helpers,
-            &cell_types,
-            module,
-            &mut visited,
-            &mut active,
-        )?;
+    let layouts = fixed_nominal_layouts(module);
+    for (entries, fixed_values) in [(exports, Some(&layouts)), (common_checks, None)] {
+        let mut visited = BTreeSet::new();
+        let mut active = BTreeSet::new();
+        for name in entries {
+            validate_calls(
+                &actions[name].body,
+                name,
+                fixed_values.is_some(),
+                fixed_values,
+                &actions,
+                &helpers,
+                &cell_types,
+                module,
+                &mut visited,
+                &mut active,
+            )?;
+        }
     }
     // No partial rebinding on error: metadata and the emitter must observe the
     // same complete, validated plan.
@@ -449,6 +451,7 @@ fn validate_calls<'a>(
     body: &IrBody,
     owner: &str,
     allow_unretained: bool,
+    fixed_values: Option<&aggregate_storage::FixedNominalLayouts>,
     actions: &BTreeMap<&'a str, &'a IrAction>,
     helpers: &BTreeMap<&'a str, &'a IrFunction>,
     cell_types: &BTreeSet<&str>,
@@ -458,7 +461,13 @@ fn validate_calls<'a>(
 ) -> Result<()> {
     for instruction in body.blocks.iter().flat_map(|block| &block.instructions) {
         let IrInstruction::Call { func: IrCallTarget::Function(func), .. } = instruction else { continue };
-        if let Some(callee) = actions.get(func.as_str()) {
+        if active.contains(func) {
+            return Err(policy_error(format!("recursive policy call '{func}' has no bounded failure-propagation contract")));
+        }
+        if visited.contains(func) {
+            continue;
+        }
+        let callee_body = if let Some(callee) = actions.get(func.as_str()) {
             if has_lifecycle(&callee.body)
                 || !callee.body.cell_bindings.is_empty()
                 || !callee.body.bounded_collection_ops.is_empty()
@@ -468,11 +477,13 @@ fn validate_calls<'a>(
                     "'{owner}' calls Cell-bearing/stateful action '{func}'; entry bindings cannot be reused as a caller-bound Cell ABI"
                 )));
             }
-            validate_bounded_signature(func, &callee.params, callee.return_type.as_ref())?;
-            validate_bounded_body(func, &callee.body, helpers, actions)?;
+            validate_bounded_signature(func, &callee.params, callee.return_type.as_ref(), None)?;
+            validate_bounded_body(func, &callee.body, helpers, actions, None)?;
+            &callee.body
         } else if let Some(callee) = helpers.get(func.as_str()) {
-            validate_bounded_signature(func, &callee.params, callee.return_type.as_ref())?;
-            validate_bounded_body(func, &callee.body, helpers, actions)?;
+            validate_bounded_signature(func, &callee.params, callee.return_type.as_ref(), fixed_values)?;
+            validate_bounded_body(func, &callee.body, helpers, actions, fixed_values)?;
+            &callee.body
         } else {
             if !allow_unretained || module.external_callable_abis.iter().any(|callee| callee.name == *func) {
                 return Err(policy_error(format!("'{owner}' calls external '{func}' without a retained, failure-auditable body")));
@@ -480,16 +491,9 @@ fn validate_calls<'a>(
             // Export-owned builtins remain subject to the existing executable
             // surface classifier. They do not introduce another entry wrapper.
             continue;
-        }
-        if active.contains(func.as_str()) {
-            return Err(policy_error(format!("recursive policy call '{func}' has no bounded failure-propagation contract")));
-        }
-        if visited.contains(func.as_str()) {
-            continue;
-        }
+        };
         active.insert(func.clone());
-        let callee_body = helpers.get(func.as_str()).map(|callee| &callee.body).unwrap_or_else(|| &actions[func.as_str()].body);
-        validate_calls(callee_body, func, false, actions, helpers, cell_types, module, visited, active)?;
+        validate_calls(callee_body, func, false, fixed_values, actions, helpers, cell_types, module, visited, active)?;
         active.remove(func.as_str());
         visited.insert(func.clone());
     }
@@ -502,24 +506,39 @@ fn bounded_value_type(ty: &IrType) -> bool {
         || matches!(ty, IrType::Tuple(items) if items.is_empty())
 }
 
-fn bounded_value(operand: &IrOperand) -> bool {
+fn fixed_record(ty: &IrType, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
+    matches!(ty, IrType::Named(name) if layouts.is_some_and(|layouts| layouts.records.contains_key(name)))
+}
+
+fn caller_value_type(ty: &IrType, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
+    bounded_value_type(ty) || (layouts.is_some() && *ty == IrType::U128) || fixed_record(ty, layouts)
+}
+
+fn caller_value(operand: &IrOperand, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
     match operand {
-        IrOperand::Var(var) => bounded_value_type(&var.ty),
+        IrOperand::Var(var) => caller_value_type(&var.ty, layouts),
         IrOperand::Const(IrConst::Unit) => true,
+        IrOperand::Const(IrConst::U128(_)) => layouts.is_some(),
         _ => bounded_scalar(operand),
     }
 }
 
-fn validate_bounded_signature(name: &str, params: &[IrParam], return_type: Option<&IrType>) -> Result<()> {
-    if params.iter().any(|param| param.is_mut || !bounded_value_type(&param.ty))
+fn validate_bounded_signature(
+    name: &str,
+    params: &[IrParam],
+    return_type: Option<&IrType>,
+    layouts: Option<&aggregate_storage::FixedNominalLayouts>,
+) -> Result<()> {
+    if let Some(param) = params.iter().find(|param| param.is_mut || matches!(param.ty, IrType::MutRef(_))) {
+        return Err(policy_error(format!("callee '{name}' has a mutable parameter '{}' outside the policy call ABI", param.name)));
+    }
+    if params.iter().any(|param| !caller_value_type(&param.ty, layouts))
         // Immutable data-view parameters use the existing caller-bound ABI.
         // Returning a view would additionally need a length/origin channel;
         // public source already prohibits references escaping a callable.
-        || return_type.is_some_and(|ty| matches!(ty, IrType::Ref(_)) || !bounded_value_type(ty))
+        || return_type.is_some_and(|ty| matches!(ty, IrType::Ref(_)) || !caller_value_type(ty, layouts))
     {
-        return Err(policy_error(format!(
-            "callee '{name}' has an aggregate, mutable, wide-value, or reference-return ABI outside the bounded scalar/data-view-parameter policy call contract"
-        )));
+        return Err(policy_error(format!("callee '{name}' has a parameter or result outside the bounded caller-value policy ABI")));
     }
     Ok(())
 }
@@ -529,6 +548,7 @@ fn validate_bounded_body(
     body: &IrBody,
     helpers: &BTreeMap<&str, &IrFunction>,
     actions: &BTreeMap<&str, &IrAction>,
+    layouts: Option<&aggregate_storage::FixedNominalLayouts>,
 ) -> Result<()> {
     if has_lifecycle(body) || !body.cell_bindings.is_empty() || !body.bounded_collection_ops.is_empty() {
         return Err(policy_error(format!(
@@ -547,43 +567,54 @@ fn validate_bounded_body(
                     | CellScriptRuntimeError::ShiftAmountInvalid
             ) || !matches!(block.terminator, IrTerminator::Return(_)))
         {
-            return Err(policy_error(format!("callee '{name}' has a runtime failure outside the bounded scalar verifier contract")));
+            return Err(policy_error(format!("callee '{name}' has a runtime failure outside the bounded verifier contract")));
         }
         if let IrTerminator::Return(Some(value)) = &block.terminator
-            && !bounded_value(value)
+            && !caller_value(value, layouts)
         {
             return Err(policy_error(format!("callee '{name}' returns a value outside the bounded policy call ABI")));
         }
         for instruction in &block.instructions {
+            let value = |operand: &IrOperand| caller_value(operand, layouts);
+            let ty = |ty: &IrType| caller_value_type(ty, layouts);
             let safe = match instruction {
-                IrInstruction::LoadConst { dest, value } => {
-                    bounded_value_type(&dest.ty) && bounded_value(&IrOperand::Const(value.clone()))
-                }
-                IrInstruction::LoadVar { dest, .. } => bounded_value_type(&dest.ty),
-                IrInstruction::StoreVar { src, .. } => bounded_value(src),
-                IrInstruction::Move { dest, src } => bounded_value_type(&dest.ty) && bounded_value(src),
+                IrInstruction::LoadConst { dest, value: constant } => ty(&dest.ty) && value(&IrOperand::Const(constant.clone())),
+                IrInstruction::LoadVar { dest, .. } => ty(&dest.ty),
+                IrInstruction::StoreVar { src, .. } => value(src),
+                IrInstruction::Move { dest, src } => ty(&dest.ty) && value(src),
                 IrInstruction::Tuple { dest, fields } => {
-                    fields.is_empty() && (dest.ty == IrType::Unit || matches!(&dest.ty, IrType::Tuple(items) if items.is_empty()))
+                    (fields.is_empty() && (dest.ty == IrType::Unit || matches!(&dest.ty, IrType::Tuple(items) if items.is_empty())))
+                        || (fixed_record(&dest.ty, layouts) && fields.iter().all(value))
                 }
-                IrInstruction::Binary { dest, left, right, .. } => {
-                    bounded_scalar(&IrOperand::Var(dest.clone())) && bounded_scalar(left) && bounded_scalar(right)
+                IrInstruction::FieldAccess { dest, obj: IrOperand::Var(object), .. } => {
+                    fixed_record(&object.ty, layouts) && ty(&dest.ty)
                 }
-                IrInstruction::Unary { op: UnaryOp::Not, dest, operand } => bounded_value_type(&dest.ty) && bounded_scalar(operand),
+                IrInstruction::Binary { dest, op, left, right } => {
+                    let number = |operand: &IrOperand| bounded_scalar(operand) || (layouts.is_some() && operand_is_u128(operand));
+                    (number(&IrOperand::Var(dest.clone())) && number(left) && number(right))
+                        || (dest.ty == IrType::Bool
+                            && matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+                            && matches!((left, right), (IrOperand::Var(left), IrOperand::Var(right))
+                                if left.ty == right.ty && fixed_record(&left.ty, layouts)))
+                }
+                IrInstruction::Unary { op: UnaryOp::Not, dest, operand } => ty(&dest.ty) && bounded_scalar(operand),
                 IrInstruction::Call { dest, func, args } => {
-                    (helpers.contains_key(func.as_str()) || actions.contains_key(func.as_str()))
-                        && dest.as_ref().is_none_or(|dest| bounded_value_type(&dest.ty))
-                        && args.iter().all(bounded_value)
+                    func.function_symbol().is_some_and(|name| helpers.contains_key(name) || actions.contains_key(name))
+                        && dest.as_ref().is_none_or(|dest| ty(&dest.ty))
+                        && args.iter().all(value)
                 }
                 _ => false,
             };
             if !safe {
-                return Err(policy_error(format!(
-                    "callee '{name}' requires physical Cell metadata, field/index checks, or an unsupported runtime operation; keep it export-local until that bounded caller ABI is supported"
-                )));
+                return Err(policy_error(format!("callee '{name}' uses an operation outside the bounded caller-value policy body")));
             }
         }
     }
     Ok(())
+}
+
+fn operand_is_u128(operand: &IrOperand) -> bool {
+    matches!(operand, IrOperand::Var(var) if var.ty == IrType::U128) || matches!(operand, IrOperand::Const(IrConst::U128(_)))
 }
 
 fn bounded_scalar(operand: &IrOperand) -> bool {
@@ -634,6 +665,7 @@ fn fields(value: &Token) -> u64 { return value.amount; }
 fn view(value: &Token) -> &Token { return value; }
 fn view_scalar(value: &Token) -> u64 { return 7; }
 fn wide(value: Hash) -> Hash { return value; }
+fn wide_number(value: u128) -> u128 { return value + 1; }
 fn empty(value: ()) -> bool { return true; }
 fn unit() -> () { return (); }
 action checked_action(witness value: u64) {
@@ -811,6 +843,25 @@ action common_graph() {
     }
 
     #[test]
+    fn export_validation_does_not_admit_wide_helpers_into_common_checks() {
+        let mut module = module();
+        set_roles(&mut module, "main", 0, 1);
+        let call = IrInstruction::Call {
+            dest: None,
+            func: IrCallTarget::Function("wide_number".to_string()),
+            args: vec![IrOperand::Const(IrConst::U128(1))],
+        };
+        action_mut(&mut module, "main").body.blocks[0].instructions.push(call.clone());
+        let mut selected = declaration(&["main"]);
+        bind_artifact_policy(&mut module, &selected).unwrap();
+
+        action_mut(&mut module, "common_graph").body.blocks[0].instructions.push(call);
+        selected.common_checks.push("common_graph".to_string());
+        let error = bind_artifact_policy(&mut module, &selected).unwrap_err();
+        assert!(error.message.contains("wide_number") && error.message.contains("bounded caller-value policy ABI"));
+    }
+
+    #[test]
     fn common_graphs_reject_recursion_and_unretained_calls() {
         for case in ["recursive", "unknown", "external"] {
             let mut module = module();
@@ -942,7 +993,7 @@ action common_graph() {
                 }
                 "unsupported-error" => {
                     helper.body.blocks[0].runtime_error = Some(CellScriptRuntimeError::SighashAllUnsupported);
-                    "outside the bounded scalar verifier contract"
+                    "outside the bounded verifier contract"
                 }
                 _ => unreachable!(),
             };

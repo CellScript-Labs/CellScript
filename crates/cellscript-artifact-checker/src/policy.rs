@@ -1,7 +1,7 @@
 //! Parser-free checks for the bounded, single-resource policy dispatch record.
 //!
-//! These checks bind the selector, exports, fixed Cell roles and common-check
-//! declarations to the typed record. The bundle checker separately decodes the
+//! These checks bind the selector, exports, fixed Cell roles and callable
+//! boundaries to the typed record. The bundle checker separately decodes the
 //! bounded policy wrapper and adapters to bind those records to machine dispatch.
 
 use crate::schema::*;
@@ -445,7 +445,12 @@ pub(crate) fn validate_policy_contract(contract: &PolicyWitnessContract, typed: 
     // restrictions below additionally reject absolute, bounded and aliased
     // group roles that ordinary single-entry compilation may legitimately use.
     crate::bindings::validate(typed)?;
+    let names = typed.entries.iter().map(|entry| (entry.name.as_str(), entry)).collect::<BTreeMap<_, _>>();
+    if names.len() != typed.entries.len() {
+        return Err(invalid("policy calls require unique retained callable names"));
+    }
     let mut exports = BTreeSet::new();
+    let mut checked_callees = BTreeSet::new();
     for variant in &contract.variants {
         if !exports.insert(variant.entry_id.as_str()) {
             return Err(invalid("policy dispatch exports an action more than once"));
@@ -461,13 +466,14 @@ pub(crate) fn validate_policy_contract(contract: &PolicyWitnessContract, typed: 
         if inputs != variant.input_count || outputs != variant.output_count || (inputs == 0 && outputs == 0) {
             return Err(invalid(format!("policy export '{}' group counts do not match its fixed roles", entry.id)));
         }
+        validate_export_calls(entry, typed, &names, &mut checked_callees)?;
     }
     let mut common_checks = BTreeSet::new();
     for id in &contract.common_checks {
         if exports.contains(id.as_str()) || !common_checks.insert(id.as_str()) {
             return Err(invalid("policy common checks must be unique and must not also be selectable exports"));
         }
-        validate_common_check(action_entry(typed, id)?, typed)?;
+        validate_common_check(action_entry(typed, id)?, typed, &names)?;
     }
     Ok(())
 }
@@ -585,7 +591,11 @@ pub(crate) fn validate_fixed_bindings(
     Ok((inputs.len() as u32, outputs.len() as u32))
 }
 
-fn validate_common_check(entry: &TypedSemanticEntry, typed: &TypedSemanticRecord) -> Result<(), CheckerError> {
+fn validate_common_check(
+    entry: &TypedSemanticEntry,
+    typed: &TypedSemanticRecord,
+    names: &BTreeMap<&str, &TypedSemanticEntry>,
+) -> Result<(), CheckerError> {
     if entry.blocks.len() > MAX_COMMON_CALLEE_BLOCKS {
         return Err(invalid("policy common check has excessive blocks"));
     }
@@ -613,11 +623,7 @@ fn validate_common_check(entry: &TypedSemanticEntry, typed: &TypedSemanticRecord
             entry.id
         )));
     }
-    let names = typed.entries.iter().map(|entry| (entry.name.as_str(), entry)).collect::<BTreeMap<_, _>>();
-    if names.len() != typed.entries.len() {
-        return Err(invalid("policy common calls require unique retained callable names"));
-    }
-    validate_common_calls(entry, typed, &names, &mut BTreeSet::new(), &mut BTreeMap::new())?;
+    validate_common_calls(entry, typed, names, &mut BTreeSet::new(), &mut BTreeMap::new())?;
     Ok(())
 }
 
@@ -625,10 +631,91 @@ fn scalar_call_type(ty: &str) -> bool {
     matches!(ty, "u8" | "u16" | "u32" | "i32" | "u64" | "bool")
 }
 
-fn bounded_call_type(ty: &str, typed: &TypedSemanticRecord) -> bool {
+fn fixed_call_record(ty: &str, typed: &TypedSemanticRecord) -> bool {
+    typed.types.iter().any(|schema| {
+        schema.name == ty
+            && schema.kind == "struct"
+            && schema.encoded_size.is_some()
+            && schema.fields.iter().all(|field| field.width_bytes.is_some())
+    })
+}
+
+fn bounded_call_type(ty: &str, typed: &TypedSemanticRecord, fixed_values: bool) -> bool {
     scalar_call_type(ty)
         || matches!(ty, "unit" | "()")
         || ty.strip_prefix('&').is_some_and(|name| typed.types.iter().any(|schema| schema.name == name))
+        || (fixed_values && (ty == "u128" || fixed_call_record(ty, typed)))
+}
+
+fn calls(entry: &TypedSemanticEntry) -> impl Iterator<Item = Result<&TypedSemanticCall, CheckerError>> {
+    entry.blocks.iter().flat_map(|block| &block.operations).filter_map(|operation| {
+        match (&operation.call, operation.opcode.as_str()) {
+            (Some(call), "call") => Some(Ok(call)),
+            (None, "call") | (Some(_), _) => Some(Err(invalid("policy call has a missing or hidden callable contract"))),
+            (None, _) => None,
+        }
+    })
+}
+
+fn bounded_callee<'a>(
+    call: &TypedSemanticCall,
+    typed: &TypedSemanticRecord,
+    names: &BTreeMap<&str, &'a TypedSemanticEntry>,
+    export: bool,
+) -> Result<&'a TypedSemanticEntry, CheckerError> {
+    let callee = names.get(call.target.as_str()).copied().ok_or_else(|| invalid("policy call requires a retained callable body"))?;
+    let fixed_values = export && callee.kind == "helper";
+    if !matches!(callee.kind.as_str(), "action" | "helper")
+        || call.contract != "typed-local"
+        || !call.params.iter().map(String::as_str).eq(callee.params.iter().map(|param| param.ty.as_str()))
+        || call.return_type != callee.return_type
+        || callee.params.iter().any(|param| param.mutable || !bounded_call_type(&param.ty, typed, fixed_values))
+        || !bounded_call_type(&callee.return_type, typed, fixed_values)
+        || callee.return_type.starts_with('&')
+        || !callee.cell_bindings.is_empty()
+        || !callee.ownership.is_empty()
+        || typed.foundation.roles.iter().any(|role| role.entry_id == callee.id)
+        || typed.foundation.dispositions.iter().any(|disposition| disposition.entry_id == callee.id)
+    {
+        return Err(invalid(format!("policy callee '{}' exceeds its bounded caller-value contract", callee.id)));
+    }
+    Ok(callee)
+}
+
+fn validate_export_calls<'a>(
+    root: &'a TypedSemanticEntry,
+    typed: &TypedSemanticRecord,
+    names: &BTreeMap<&str, &'a TypedSemanticEntry>,
+    checked: &mut BTreeSet<&'a str>,
+) -> Result<(), CheckerError> {
+    let mut active = BTreeSet::new();
+    let mut pending = vec![(root, false)];
+    while let Some((entry, complete)) = pending.pop() {
+        if complete {
+            active.remove(entry.name.as_str());
+            checked.insert(entry.name.as_str());
+            continue;
+        }
+        if checked.contains(entry.name.as_str()) {
+            continue;
+        }
+        if !active.insert(entry.name.as_str()) {
+            return Err(invalid("policy export call graph is recursive"));
+        }
+        pending.push((entry, true));
+        for call in calls(entry) {
+            let call = call?;
+            if entry.id == root.id && call.contract == "versioned-runtime-helper" {
+                continue;
+            }
+            let callee = bounded_callee(call, typed, names, true)?;
+            if !checked.contains(callee.name.as_str()) {
+                validate_bounded_callee_body(callee, typed, callee.kind == "helper")?;
+                pending.push((callee, false));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_common_calls<'a>(
@@ -655,35 +742,10 @@ fn validate_common_calls<'a>(
     }
     active.insert(entry.name.as_str());
     let mut longest_suffix = 1;
-    for operation in entry.blocks.iter().flat_map(|block| &block.operations) {
-        if operation.opcode != "call" && operation.call.is_none() {
-            continue;
-        }
-        let call = operation
-            .call
-            .as_ref()
-            .filter(|_| operation.opcode == "call")
-            .ok_or_else(|| invalid("policy common call has a missing or hidden callable contract"))?;
-        let callee = names
-            .get(call.target.as_str())
-            .copied()
-            .ok_or_else(|| invalid("policy common call requires a retained scalar/Unit callable body"))?;
-        if !matches!(callee.kind.as_str(), "action" | "helper")
-            || call.contract != "typed-local"
-            || call.params != callee.params.iter().map(|param| param.ty.clone()).collect::<Vec<_>>()
-            || call.return_type != callee.return_type
-            || callee.params.iter().any(|param| param.mutable || !bounded_call_type(&param.ty, typed))
-            || !bounded_call_type(&callee.return_type, typed)
-            || callee.return_type.starts_with('&')
-            || !callee.cell_bindings.is_empty()
-            || !callee.ownership.is_empty()
-            || typed.foundation.roles.iter().any(|role| role.entry_id == callee.id)
-            || typed.foundation.dispositions.iter().any(|disposition| disposition.entry_id == callee.id)
-        {
-            return Err(invalid(format!("policy common callee '{}' exceeds its bounded caller-value contract", callee.id)));
-        }
+    for call in calls(entry) {
+        let callee = bounded_callee(call?, typed, names, false)?;
         if !suffix_depths.contains_key(callee.name.as_str()) {
-            validate_common_callee_body(callee, typed)?;
+            validate_bounded_callee_body(callee, typed, false)?;
         }
         let callee_depth = validate_common_calls(callee, typed, names, active, suffix_depths)?;
         longest_suffix = longest_suffix.max(1 + callee_depth);
@@ -693,35 +755,57 @@ fn validate_common_calls<'a>(
     Ok(longest_suffix)
 }
 
-fn validate_common_callee_body(entry: &TypedSemanticEntry, typed: &TypedSemanticRecord) -> Result<(), CheckerError> {
+fn validate_bounded_callee_body(
+    entry: &TypedSemanticEntry,
+    typed: &TypedSemanticRecord,
+    fixed_values: bool,
+) -> Result<(), CheckerError> {
     if entry.blocks.len() > MAX_COMMON_CALLEE_BLOCKS {
-        return Err(invalid("policy common callee has excessive blocks"));
+        return Err(invalid("policy callee has excessive blocks"));
     }
     let locals = entry.locals.iter().map(|local| (local.id, local.ty.as_str())).collect::<BTreeMap<_, _>>();
     let blocks = entry.blocks.iter().map(|block| (block.id, block)).collect::<BTreeMap<_, _>>();
     if blocks.len() != entry.blocks.len() {
-        return Err(invalid("policy common callee has duplicated blocks"));
+        return Err(invalid("policy callee has duplicated blocks"));
     }
     let mut incoming = blocks.keys().map(|id| (*id, 0usize)).collect::<BTreeMap<_, _>>();
     for block in &entry.blocks {
         for successor in &block.successors {
-            *incoming.get_mut(successor).ok_or_else(|| invalid("policy common callee has an unknown CFG successor"))? += 1;
+            *incoming.get_mut(successor).ok_or_else(|| invalid("policy callee has an unknown CFG successor"))? += 1;
         }
         if block
             .runtime_error
             .as_ref()
             .is_some_and(|error| !matches!(error.code, 5 | 20 | 65) || block.terminator != "verifier-failure")
         {
-            return Err(invalid("policy common callee has a failure outside the scalar terminal contract"));
+            return Err(invalid("policy callee has a failure outside the terminal contract"));
         }
         for operation in &block.operations {
-            let scalar = operation.opcode == "binary";
-            let bounded = |ty: &str| if scalar { scalar_call_type(ty) } else { bounded_call_type(ty, typed) };
+            let record_eq = fixed_values
+                && operation.opcode == "binary"
+                && matches!(&operation.detail, TypedSemanticOperationDetail::BinaryOperator { operator } if matches!(operator.as_str(), "eq" | "ne"))
+                && matches!(operation.operands.as_slice(), [left, right] if left.ty == right.ty && fixed_call_record(&left.ty, typed));
+            let bounded = |ty: &str| {
+                if operation.opcode == "binary" && !record_eq {
+                    scalar_call_type(ty) || (fixed_values && ty == "u128")
+                } else {
+                    bounded_call_type(ty, typed, fixed_values)
+                }
+            };
             let empty_tuple = operation.opcode == "tuple"
                 && operation.operands.is_empty()
                 && operation.destinations.len() == 1
                 && locals.get(&operation.destinations[0]).is_some_and(|ty| matches!(*ty, "unit" | "()"));
+            let fixed_operation = fixed_values
+                && match operation.opcode.as_str() {
+                    "tuple" => {
+                        matches!(operation.destinations.as_slice(), [id] if locals.get(id).is_some_and(|ty| fixed_call_record(ty, typed)))
+                    }
+                    "field-access" => matches!(operation.operands.as_slice(), [receiver] if fixed_call_record(&receiver.ty, typed)),
+                    _ => false,
+                };
             if (!empty_tuple
+                && !fixed_operation
                 && !matches!(
                     operation.opcode.as_str(),
                     "load-const"
@@ -740,7 +824,7 @@ fn validate_common_callee_body(entry: &TypedSemanticEntry, typed: &TypedSemantic
                 || (operation.opcode == "unary"
                     && !matches!(&operation.detail, TypedSemanticOperationDetail::UnaryOperator { operator } if operator == "not"))
             {
-                return Err(invalid(format!("policy common callee '{}' contains an unsupported operation", entry.id)));
+                return Err(invalid(format!("policy callee '{}' contains an unsupported operation", entry.id)));
             }
         }
     }
@@ -757,7 +841,7 @@ fn validate_common_callee_body(entry: &TypedSemanticEntry, typed: &TypedSemantic
         }
     }
     if visited != blocks.len() {
-        return Err(invalid("policy common callee must have an acyclic bounded CFG"));
+        return Err(invalid("policy callee must have an acyclic bounded CFG"));
     }
     Ok(())
 }
@@ -1200,6 +1284,32 @@ mod tests {
             });
         }
         format!("{prefix}1")
+    }
+
+    #[test]
+    fn wide_export_callees_keep_common_and_acyclic_body_limits() {
+        let (mut contract, mut typed) = fixture();
+        let helper = add_unit_chain(&mut typed, "wide", 1, None);
+        entry_mut(&mut typed, &helper).params.push(TypedSemanticParam { ty: "u128".into(), ..Default::default() });
+        let mut call = unit_call(&helper, 0);
+        call.call.as_mut().unwrap().params.push("u128".into());
+        call.operands.push(TypedSemanticOperand {
+            ty: "u128".into(),
+            constant: Some(TypedSemanticConstant::U128("1".into())),
+            local: None,
+        });
+        let block = TypedSemanticBlock { operations: vec![call], terminator: "return".into(), ..Default::default() };
+        entry_mut(&mut typed, "mint").blocks.push(block.clone());
+        validate_policy_contract(&contract, &typed).unwrap();
+
+        let mut cyclic = typed.clone();
+        let body = &mut entry_mut(&mut cyclic, &helper).blocks[0];
+        body.successors = vec![body.id];
+        assert!(validate_policy_contract(&contract, &cyclic).unwrap_err().message.contains("acyclic"));
+
+        add_common(&mut typed, &mut contract, "common");
+        entry_mut(&mut typed, "common").blocks.push(block);
+        assert!(validate_policy_contract(&contract, &typed).unwrap_err().message.contains("bounded caller-value contract"));
     }
 
     #[test]
