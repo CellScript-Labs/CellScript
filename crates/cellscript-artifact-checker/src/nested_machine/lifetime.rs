@@ -1264,7 +1264,10 @@ impl Proof<'_> {
                             // The separately checked body uses only its own frame
                             // and a read-only hash whose exact bytes are bound at each call.
                         } else if callee == crate::child_result_machine::BYTES_OWNER {
-                            let call = self.child_byte_calls.get(&pc).ok_or_else(|| invalid("unbound child result buffer"))?;
+                            let call = self
+                                .child_byte_calls
+                                .get(&pc)
+                                .ok_or_else(|| invalid(format!("unbound child result buffer in {owner} at {pc:#x}")))?;
                             let output = write(state.registers[12], call.width, 0, frame - 16, &protected, pc)?;
                             call.validate_publication(pc, output, frame, &self.words, &self.targets)?;
                             state.forget(output, call.width);

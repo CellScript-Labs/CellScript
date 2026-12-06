@@ -72,7 +72,7 @@ private fn cumulative(first_price: u64, increment: u64, units_sold: u64) -> u128
     return (first_price as u128 * sold) + (increment as u128 * sold * (sold - 1)) / 2;
 }
 
-private fn valid_snapshot(curve: Curve, state: InventorySnapshot) -> bool {
+public fn valid_snapshot(curve: Curve, state: InventorySnapshot) -> bool {
     if (curve.inventory == 0) || (curve.inventory > MAX_AMOUNT) || (curve.first_price == 0) || (curve.first_price > MAX_AMOUNT) || (curve.increment > MAX_AMOUNT) || (state.units_sold > curve.inventory) {
         return false;
     }

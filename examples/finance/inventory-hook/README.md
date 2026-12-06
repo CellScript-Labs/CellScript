@@ -25,9 +25,11 @@ entry witness encoders. It covers both directions and amount modes, including
 unused input, a charge and a rebate. Re-signed rejection cases change the
 successor book, each quote field, the signed limit, and either the child CellDep
 or the receipt operation hash. The same holder also spends an accepted receipt
-in a separate signed transaction. The measured scope is signed quote verification
-and book succession. Reserve custody, allowance for actual debits and credits,
-and extension vault settlement require the subsequent settlement integration.
+in a separate signed transaction. The measurements here cover signed quote
+verification and book succession. The live settlement profile extends the
+comparison to reserve custody, actual wallet debits and credits, and
+extension vault settlement.
+[Alternate-curve settlement](../inventory-settlement/README.md)
 [Comparison fixture](../../../tests/support/finance_inventory_hooks.rs)
 
 ```sh

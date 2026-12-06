@@ -53,6 +53,10 @@ fn compile_consumer(root: &Path, callback: &Program, child: bool) -> Program {
 }
 
 fn book(program: &Program, sold: u64, revision: u64) -> Vec<u8> {
+    book_for_rate(program, sold, revision, 30)
+}
+
+pub(super) fn book_for_rate(program: &Program, sold: u64, revision: u64, rate: u64) -> Vec<u8> {
     let reserve_a = (0..sold).map(|unit| 2 + unit).sum::<u64>();
     program.data(
         "InventoryBook",
@@ -63,22 +67,22 @@ fn book(program: &Program, sold: u64, revision: u64) -> Vec<u8> {
             ("units_sold", sold.to_le_bytes().to_vec()),
             ("reserve_a", reserve_a.to_le_bytes().to_vec()),
             ("inventory_b", (100 - sold).to_le_bytes().to_vec()),
-            ("rate_bps", 30u64.to_le_bytes().to_vec()),
+            ("rate_bps", rate.to_le_bytes().to_vec()),
             ("protocol_share_bps", 2500u64.to_le_bytes().to_vec()),
             ("revision", revision.to_le_bytes().to_vec()),
         ],
     )
 }
 
-fn quote_payload(fields: [u64; 10]) -> Vec<u8> {
+pub(super) fn quote_payload(fields: [u64; 10]) -> Vec<u8> {
     std::iter::once(1).chain(fields.into_iter().flat_map(u64::to_le_bytes)).collect()
 }
 
-fn digest(bytes: &[u8]) -> [u8; 32] {
+pub(super) fn digest(bytes: &[u8]) -> [u8; 32] {
     cellscript_artifact_checker::ckb_blake2b256(bytes)
 }
 
-fn receipt_payload(
+pub(super) fn receipt_payload(
     program: &Program,
     ledger: &Ledger,
     pool: &packed::Script,

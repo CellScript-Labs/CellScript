@@ -1,0 +1,305 @@
+module finance_inventory_settlement;
+
+use finance_inventory_curve::{
+    Curve,
+    InventoryQuote,
+    InventorySnapshot,
+    valid_snapshot
+};
+
+use finance_inventory_hook::InventoryBook;
+
+use finance_layouts::AssetData;
+
+private const MAX_AMOUNT: u128 = 1000000000000;
+
+private const ENTRY_BYTES: u64 = 80;
+
+private const BOOK_BYTES: u64 = 72;
+
+private const CONFIG_BYTES: u64 = 120;
+
+public resource InventoryConfig has store {
+    asset_a: Hash,
+    asset_b: Hash,
+    authority: Hash,
+    permissions: u64,
+    maximum_charge: u64,
+    maximum_rebate: u64,
+}
+
+public struct InventoryDeployment {
+    custody: Hash,
+    asset: Hash,
+    signer: Hash,
+}
+
+public struct InventoryIntent {
+    mode: u64,
+    specified: u64,
+    limit: u64,
+    charge: u64,
+    rebate: u64,
+}
+
+private struct AssetPair {
+    valid: bool,
+    prior: u128,
+    next: u128,
+}
+
+private struct Lane {
+    valid: bool,
+    curve: u64,
+    wallet: u64,
+    lp: u64,
+    protocol: u64,
+}
+
+private struct AdjustmentAuthority {
+    lock: Hash,
+    permissions: u64,
+    maximum_charge: u64,
+    maximum_rebate: u64,
+}
+// The holding Lock delegates every change to the exact pool Type. All ten
+// protected inputs include the book and the same transaction's vault siblings.
+public lock hold() {
+    require ckb::cell_count(source::group_input(0)) == 10;
+    let held = source::group_input(0);
+    let args = ckb::cell_lock_args32(held);
+    ckb::require_cell_lock_args32(held, args);
+    let pool = Hash::from_bytes(args);
+    ckb::require_cell_type_hash(source::input(0), pool);
+    ckb::require_cell_type_hash(source::output(0), pool);
+    return true;
+}
+
+private fn custody_hash(code: Hash, pool: Hash) -> Hash {
+    let book = source::output(0);
+    ckb::require_cell_lock_script_hash_type(book, code, 4);
+    ckb::require_cell_lock_args32(book, pool.0);
+    return ckb::cell_lock_hash(book);
+}
+
+private fn output_vault(index: u64, asset: Hash, lock: Hash) -> bool {
+    let output = source::output(index);
+    ckb::require_cell_lock_hash(output, lock);
+    ckb::require_cell_type_hash(output, asset);
+    return ckb::cell_data_size(output) == 16;
+}
+
+public fn valid_inventory_genesis(deployment: InventoryDeployment, pool: Hash) -> bool {
+    if (ckb::cell_count(source::output(0)) != 13) || (ckb::cell_data_size(source::output(0)) != BOOK_BYTES) || (ckb::cell_data_size(source::output(11)) != CONFIG_BYTES) || ckb::cell_has_type(source::output(11)) {
+        return false;
+    }
+    let lock = custody_hash(deployment.custody, pool);
+    ckb::require_cell_lock_hash(source::output(11), lock);
+    let state = ckb::output::<InventoryBook>(0).data;
+    let config = ckb::output::<InventoryConfig>(11).data;
+    if (state.revision != 0) || (state.rate_bps >= 10000) || (state.protocol_share_bps > 10000) || (config.asset_a == config.asset_b) || (config.permissions > 3) || (config.maximum_charge as u128 > MAX_AMOUNT) || (config.maximum_rebate as u128 > MAX_AMOUNT) || (config.authority == Hash::zero()) {
+        return false;
+    }
+    if !valid_snapshot(new Curve {
+        inventory: state.inventory,
+        first_price: state.first_price,
+        increment: state.increment
+    }, new InventorySnapshot {
+        units_sold: state.units_sold,
+        reserve_a: state.reserve_a,
+        inventory_b: state.inventory_b
+    }) {
+        return false;
+    }
+    ckb::require_cell_type_script_hash_type(source::output(1), deployment.asset, 4);
+    ckb::require_cell_type_script_hash_type(source::output(2), deployment.asset, 4);
+    for i in 0..2 {
+        let asset = if i == 0 {
+            config.asset_a
+        } else {
+            config.asset_b
+        };
+        if !output_vault(1 + i, asset, lock) || !output_vault(5 + i, asset, lock) || !output_vault(7 + i,
+        asset, lock) || !output_vault(9 + i, asset, lock) {
+            return false;
+        }
+    }
+    return (ckb::output::<AssetData>(1).data.amount == state.reserve_a as u128) && (ckb::output::<AssetData>(2).data.amount == state.inventory_b as u128) && (ckb::output::<AssetData>(5).data.amount == 0) && (ckb::output::<AssetData>(6).data.amount == 0) && (ckb::output::<AssetData>(7).data.amount == 0) && (ckb::output::<AssetData>(8).data.amount == 0);
+}
+
+private fn asset_pair(index: u64, asset: Hash, lock: Hash) -> AssetPair {
+    let input = source::input(index);
+    let output = source::output(index);
+    ckb::require_cell_lock_hash(input, lock);
+    ckb::require_cell_lock_hash(output, lock);
+    ckb::require_cell_type_hash(input, asset);
+    ckb::require_cell_type_hash(output, asset);
+    if (ckb::cell_data_size(input) != 16) || (ckb::cell_data_size(output) != 16) || (ckb::cell_capacity(input) != ckb::cell_capacity(output)) {
+        return new AssetPair {
+            valid: false,
+            prior: 0,
+            next: 0
+        };
+    }
+    let prior = ckb::input::<AssetData>(index).data.amount;
+    let next = ckb::output::<AssetData>(index).data.amount;
+    return new AssetPair {
+        valid: (prior <= MAX_AMOUNT) && (next <= MAX_AMOUNT),
+        prior,
+        next
+    };
+}
+
+private fn invalid_lane() -> Lane {
+    return new Lane {
+        valid: false,
+        curve: 0,
+        wallet: 0,
+        lp: 0,
+        protocol: 0
+    };
+}
+
+private fn settle_lane(i: u64, sold: bool, asset: Hash, lock: Hash, wallet_lock: Hash, intent: InventoryIntent) -> Lane {
+    let principal = asset_pair(1 + i, asset, lock);
+    let wallet = asset_pair(3 + i, asset, wallet_lock);
+    let lp = asset_pair(5 + i, asset, lock);
+    let protocol = asset_pair(7 + i, asset, lock);
+    let extension = asset_pair(9 + i, asset, lock);
+    if !principal.valid || !wallet.valid || !lp.valid || !protocol.valid || !extension.valid {
+        return invalid_lane();
+    }
+    if !sold {
+        if (principal.prior <= principal.next) || (wallet.next <= wallet.prior) || (principal.prior - principal.next != wallet.next - wallet.prior) || (lp.prior != lp.next) || (protocol.prior != protocol.next) || (extension.prior != extension.next) {
+            return invalid_lane();
+        }
+        return new Lane {
+            valid: true,
+            curve: (principal.prior - principal.next) as u64,
+            wallet: (wallet.next - wallet.prior) as u64,
+            lp: 0,
+            protocol: 0
+        };
+    }
+    let charge = intent.charge as u128;
+    let rebate = intent.rebate as u128;
+    if (principal.next <= principal.prior) || (lp.next < lp.prior) || (protocol.next < protocol.prior) || (extension.prior + charge != extension.next + rebate) || (extension.prior < rebate) {
+        return invalid_lane();
+    }
+    let debit = (principal.next - principal.prior) + (lp.next - lp.prior) + (protocol.next - protocol.prior) + charge;
+    if (debit > MAX_AMOUNT) || (debit > wallet.prior) || (wallet.prior + rebate != wallet.next + debit) {
+        return invalid_lane();
+    }
+    return new Lane {
+        valid: true,
+        curve: (principal.next - principal.prior) as u64,
+        wallet: debit as u64,
+        lp: (lp.next - lp.prior) as u64,
+        protocol: (protocol.next - protocol.prior) as u64
+    };
+}
+
+private fn plain_account(index: u64, lock: Hash) -> bool {
+    let input = source::input(index);
+    let output = source::output(index);
+    ckb::require_cell_lock_hash(input, lock);
+    ckb::require_cell_lock_hash(output, lock);
+    return !ckb::cell_has_type(input) && !ckb::cell_has_type(output) && (ckb::cell_data_size(input) == 0) && (ckb::cell_data_size(output) == 0);
+}
+
+private fn valid_authority(intent: InventoryIntent, signer: Hash, wallet: Hash, config: AdjustmentAuthority) -> bool {
+    let authority = source::input(12);
+    ckb::require_cell_lock_script_hash_type(authority, signer, 4);
+    if !plain_account(12, config.lock) || !plain_account(13, wallet) || (ckb::cell_capacity(authority) != ckb::cell_capacity(source::output(12))) {
+        return false;
+    }
+    if ((intent.charge != 0) && (intent.rebate != 0)) || (intent.charge > config.maximum_charge) || (intent.rebate > config.maximum_rebate) || ((intent.charge != 0) && (config.permissions % 2 != 1)) || ((intent.rebate != 0) && (config.permissions < 2)) {
+        return false;
+    }
+    let book_entry = witness::bounded_entry(source::input(0), ENTRY_BYTES);
+    let wallet_entry = witness::bounded_entry(source::input(3), ENTRY_BYTES);
+    let authority_entry = witness::bounded_entry(authority, ENTRY_BYTES);
+    return (book_entry.size == ENTRY_BYTES) && (wallet_entry.size == ENTRY_BYTES) && (authority_entry.size == ENTRY_BYTES) && (witness::blake2b(book_entry) == witness::blake2b(wallet_entry)) && (witness::blake2b(book_entry) == witness::blake2b(authority_entry));
+}
+
+public fn inventory_settlement_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash) -> Hash {
+    let before = source::input(0);
+    let after = source::output(0);
+    let prior_config = source::input(11);
+    let next_config = source::output(11);
+    let lock = custody_hash(deployment.custody, pool);
+    ckb::require_cell_lock_hash(before, lock);
+    ckb::require_cell_lock_hash(prior_config, lock);
+    ckb::require_cell_lock_hash(next_config, lock);
+    if (ckb::cell_data_size(before) != BOOK_BYTES) || (ckb::cell_data_size(after) != BOOK_BYTES) || (ckb::cell_data_size(prior_config) != CONFIG_BYTES) || (ckb::cell_data_size(next_config) != CONFIG_BYTES) || ckb::cell_has_type(prior_config) || ckb::cell_has_type(next_config) || (ckb::cell_capacity(prior_config) != ckb::cell_capacity(next_config)) || (ckb::cell_data_hash_field(prior_config) != ckb::cell_data_hash_field(next_config)) {
+        return Hash::zero();
+    }
+    let index = ckb::input_out_point_index(before) as u64;
+    if index > 4294967284 {
+        return Hash::zero();
+    }
+    let anchor = ckb::input_out_point_tx_hash(before);
+    for i in 1..12 {
+        if (i != 3) && (i != 4) {
+            ckb::require_input_out_point(source::input(i), anchor, index + i);
+        }
+    }
+    let config = ckb::input::<InventoryConfig>(11).data;
+    let wallet = ckb::cell_lock_hash(source::input(3));
+    ckb::require_cell_lock_script_hash_type(source::input(3), deployment.signer, 4);
+    let authority = new AdjustmentAuthority {
+        lock: config.authority,
+        permissions: config.permissions,
+        maximum_charge: config.maximum_charge,
+        maximum_rebate: config.maximum_rebate,
+    };
+    if !valid_authority(intent, deployment.signer, wallet, authority) {
+        return Hash::zero();
+    }
+    let old = ckb::input::<InventoryBook>(0).data;
+    let next = ckb::output::<InventoryBook>(0).data;
+    if (ckb::input::<AssetData>(1).data.amount != old.reserve_a as u128) || (ckb::input::<AssetData>(2).data.amount != old.inventory_b as u128) || (ckb::output::<AssetData>(1).data.amount != next.reserve_a as u128) || (ckb::output::<AssetData>(2).data.amount != next.inventory_b as u128) {
+        return Hash::zero();
+    }
+    let buy = (intent.mode == 1) || (intent.mode == 10);
+    let exact_input = (intent.mode == 1) || (intent.mode == 2);
+    if !exact_input && (intent.mode != 10) && (intent.mode != 11) {
+        return Hash::zero();
+    }
+    let first = settle_lane(0, buy, config.asset_a, lock, wallet, intent);
+    let second = settle_lane(1, !buy, config.asset_b, lock, wallet, intent);
+    if !first.valid || !second.valid {
+        return Hash::zero();
+    }
+    let input = if buy {
+        first
+    } else {
+        second
+    };
+    let output = if buy {
+        second.wallet
+    } else {
+        first.wallet
+    };
+    let cap = if exact_input {
+        intent.specified
+    } else {
+        intent.limit
+    };
+    if (input.wallet > cap) || (exact_input && (output < intent.limit)) || (!exact_input && (output != intent.specified)) {
+        return Hash::zero();
+    }
+    return ckb::hash_data_packed(new InventoryQuote {
+        accepted: true,
+        units_sold: next.units_sold,
+        reserve_a: next.reserve_a,
+        inventory_b: next.inventory_b,
+        curve_input: input.curve,
+        output,
+        wallet_debit: input.wallet,
+        wallet_rebate: intent.rebate,
+        lp_fee: input.lp,
+        protocol_fee: input.protocol,
+        unused_input: cap - input.wallet,
+    });
+}

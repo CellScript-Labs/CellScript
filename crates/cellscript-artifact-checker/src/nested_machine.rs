@@ -108,7 +108,17 @@ pub(crate) fn validate(
     {
         return Ok(BTreeMap::new());
     }
-    let normalized = crate::policy_machine::normalize_relaxed_branches(record, elf).map_err(invalid)?;
+    let logical_calls;
+    let (normalized, child_byte_calls) = if child_byte_calls.is_empty() {
+        (crate::policy_machine::normalize_relaxed_branches(record, elf).map_err(invalid)?, child_byte_calls)
+    } else if let Some(logical) = crate::policy_machine::normalize_relaxed_branches_with_addresses(record, elf).map_err(invalid)? {
+        // The transport and its literal hash were checked in the actual ELF.
+        // Lifetime execution and publication use the corresponding logical PCs.
+        logical_calls = crate::child_result_machine::logical_calls(child_byte_calls, &logical.actual_addresses)?;
+        (Some((logical.record, logical.elf)), &logical_calls)
+    } else {
+        (None, child_byte_calls)
+    };
     let (record, elf) = normalized.as_ref().map_or((record, elf), |(record, elf)| (record, elf));
     let cell_buffers = cells::validate(record, elf)?;
     let types = record.typed_semantics.types.iter().map(|ty| (ty.name.as_str(), ty)).collect();

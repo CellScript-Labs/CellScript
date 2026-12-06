@@ -37,7 +37,7 @@ acceptance flag and zero amounts.
 The caller supplies the effective fee rate and the permitted adjustment.
 Transaction authentication, live inventory backing and extension vault
 solvency belong to the settlement scripts.
-[Extension custody](../extension-fees/README.md)
+[Alternate-curve settlement](../inventory-settlement/README.md) · [Constant-product extension custody](../extension-fees/README.md)
 
 ## Evidence
 

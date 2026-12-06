@@ -320,12 +320,30 @@ fn fixed_bytes_width(ty: &str) -> Option<u64> {
     (1..=MAX_CHILD_RESULT_BYTES).contains(&width).then_some(width)
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ByteCall {
     pub owner: String,
     pub width: i64,
     result: Option<ByteResult>,
     next_target: Option<u64>,
+}
+
+pub(crate) fn logical_calls(
+    calls: &BTreeMap<u64, ByteCall>,
+    actual_addresses: &BTreeMap<u64, u64>,
+) -> Result<BTreeMap<u64, ByteCall>, CheckerError> {
+    let logical_addresses = actual_addresses.iter().map(|(&logical, &actual)| (actual, logical)).collect::<BTreeMap<_, _>>();
+    let relocate = |address: u64| {
+        logical_addresses.get(&address).copied().ok_or_else(|| invalid("child transport address is outside the normalized machine"))
+    };
+    calls
+        .iter()
+        .map(|(&address, call)| {
+            let mut call = call.clone();
+            call.next_target = call.next_target.map(relocate).transpose()?;
+            Ok((relocate(address)?, call))
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -99,6 +99,14 @@ private fn check_quote_transition() -> InventoryQuote {
     return quote;
 }
 
+public fn direct_inventory_quote_hash() -> Hash {
+    let quote = check_quote_transition();
+    if !quote.accepted {
+        return Hash::zero();
+    }
+    return ckb::hash_data_packed(quote);
+}
+
 public action child() -> u64 {
     let quote = check_quote_transition();
     require quote.accepted;
