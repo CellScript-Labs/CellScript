@@ -56,7 +56,9 @@ ckb::trusted_spawn_wait_cell_dep_hex4(
     len1,
     len2,
     len3
-)
+);
+
+let result = ckb::trusted_spawn_read_cell_dep_u64(dep, code_hash);
 ```
 
 `code_hash` must be a compile-time `Hash` literal. `dep` selects a transaction
@@ -65,6 +67,16 @@ data hash, compares all 32 bytes with `code_hash`, and only then invokes the
 bounded argument adapter. The four lengths partition the local byte vector into
 at most four hexadecimal arguments. The non-hex form passes up to four bounded
 single-byte arguments.
+
+`trusted_spawn_read_cell_dep_u64` passes no arguments and gives the child a
+single inherited file descriptor for writing. It reads exactly eight bytes
+as a little-endian `u64`, requires the stream to end, closes its read end and
+waits for a zero child exit status. A short stream, extra data, a syscall
+failure or a nonzero exit aborts the parent. End of stream can arrive as a
+successful read of zero bytes or `OTHER_END_CLOSED`, depending on when the
+child closes the descriptor. The caller interprets the returned word and
+enforces its own acceptance predicate.
+[CKB VM Syscalls 3](https://github.com/nervosnetwork/rfcs/blob/master/rfcs/0050-vm-syscalls-3/0050-vm-syscalls-3.md)
 
 Successful `EXEC` replaces the current VM process and therefore does not return.
 Statements written after a successful EXEC call are unreachable and must never
@@ -100,7 +112,7 @@ guarantees = [
 Valid scopes are the emitted semantic entry identities: `action:<name>`,
 `lock:<name>`, and `helper:<name>`. `operation` is `exec` or `spawn-wait`.
 The adapter is also exact: EXEC accepts `u8-args-v1` or `hex4-v1`, while
-SPAWN/WAIT accepts `hex4-v1`. This prevents a declaration reviewed for one
+SPAWN/WAIT accepts `hex4-v1` or `u64-output-v1`. This prevents a declaration reviewed for one
 argument ABI from authorizing another.
 Version 1 accepts only `hash_type = "data"`: the runtime contract is the exact
 CKB `DATA_HASH` of the selected CellDep, not a Type ID, Script hash, source-file
@@ -144,6 +156,11 @@ or evidence tier changes, the matching ProofPlan is absent, the target hash is
 not a typed constant, or the load/hash/delegate sequence no longer uses the
 same CellDep operand. Existing typed-to-machine checks then bind that typed
 sequence to the ELF.
+
+For `u64-output-v1` the checker binds the typed hash to the actual read-only
+ELF bytes loaded at the call site. It checks the call inventory and the
+runtime instructions for the hash comparison, descriptor transfer, exact
+read, stream closure, wait and abort paths.
 
 `trusted-external` means only:
 

@@ -113,6 +113,10 @@ pub(crate) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, sink: O
             .map(|(_, block)| *block)
             .filter(|block| block.range.contains(edge.address))
             .ok_or_else(|| invalid("SPAWN call has no owner"))?;
+        // This adapter is decoded in full before the shared SPAWN body.
+        if owner.owner_entry == crate::child_result_machine::OWNER {
+            continue;
+        }
         let block = anchors
             .get(owner.owner_entry.as_str())
             .and_then(|blocks| blocks.range(..=edge.address).next_back())

@@ -28,6 +28,26 @@ impl IrGenerator<'_> {
                 [0; 32]
             }
         };
+        let helper = crate::ir::IrCallTarget::runtime_symbol(runtime_helper);
+        let (adapter, result) = match runtime_helper {
+            "__ckb_exec_cell_dep_u8_args" => ("u8-args-v1", None),
+            "__ckb_exec_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_hex4" => ("hex4-v1", None),
+            "__ckb_spawn_read_cell_dep_u64" => ("u64-output-v1", Some(self.new_var("trusted_external_result", IrType::U64))),
+            _ => unreachable!("trusted external calls use a closed runtime-helper set"),
+        };
+        self.trusted_external_calls.push(IrTrustedExternalCall {
+            operation: operation.to_string(),
+            adapter: adapter.to_string(),
+            code_hash,
+        });
+        if let Some(result) = result {
+            self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
+                dest: Some(result.clone()),
+                func: helper,
+                args: lowered,
+            });
+            return Some(LoweredExpr { operand: IrOperand::Var(result), current: Some(active) });
+        }
         let source = self.new_var("trusted_external_cell_dep", IrType::context(crate::ast::ContextView::CellDep));
         self.block_mut(blocks, active).instructions.extend([
             IrInstruction::Call {
@@ -44,20 +64,10 @@ impl IrGenerator<'_> {
             },
             IrInstruction::Call {
                 dest: None,
-                func: crate::ir::IrCallTarget::runtime_symbol(runtime_helper),
+                func: helper,
                 args: std::iter::once(lowered[0].clone()).chain(lowered[2..].iter().cloned()).collect(),
             },
         ]);
-        let adapter = match runtime_helper {
-            "__ckb_exec_cell_dep_u8_args" => "u8-args-v1",
-            "__ckb_exec_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_hex4" => "hex4-v1",
-            _ => unreachable!("trusted external calls use a closed runtime-helper set"),
-        };
-        self.trusted_external_calls.push(IrTrustedExternalCall {
-            operation: operation.to_string(),
-            adapter: adapter.to_string(),
-            code_hash,
-        });
         Some(LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: Some(active) })
     }
 

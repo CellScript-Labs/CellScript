@@ -248,7 +248,13 @@ fn runtime_access_for_call(
             runtime_range_fixed(32),
         ));
     }
-    if matches!(func, "__ckb_exec_cell_dep_u8_args" | "__ckb_exec_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_hex4") {
+    if matches!(
+        func,
+        "__ckb_exec_cell_dep_u8_args"
+            | "__ckb_exec_cell_dep_hex4"
+            | "__ckb_spawn_wait_cell_dep_hex4"
+            | "__ckb_spawn_read_cell_dep_u64"
+    ) {
         return Some(runtime_access_metadata(
             operation,
             syscall,
@@ -463,6 +469,25 @@ pub(super) fn body_ckb_runtime_accesses(
                         runtime_scalar_not_applicable(),
                         runtime_range_not_applicable(),
                     ));
+                }
+                if func.runtime_helper() == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbSpawnReadCellDepU64)
+                {
+                    for (operation, syscall, range) in [
+                        ("spawn-result-u64-checked", "PIPE_READ", runtime_range_fixed(8)),
+                        ("spawn-child-exit-checked", "WAIT", runtime_range_not_applicable()),
+                    ] {
+                        accesses.push(runtime_access_metadata(
+                            operation,
+                            syscall,
+                            "Process",
+                            "ckb::trusted_spawn_read_cell_dep_u64",
+                            "Process",
+                            "external-adapter",
+                            None,
+                            runtime_scalar_not_applicable(),
+                            range,
+                        ));
+                    }
                 }
                 if matches!(
                     func.runtime_helper(),
@@ -702,6 +727,7 @@ fn ckb_v014_runtime_access(func: &str) -> Option<(&'static str, &'static str, &'
         "__ckb_exec_cell_dep_u8_args" => Some(("exec-process-replacement", "EXEC", "CellDep", "ckb::exec_cell_dep_u8_args")),
         "__ckb_exec_cell_dep_hex4" => Some(("exec-process-replacement", "EXEC", "CellDep", "ckb::exec_cell_dep_hex4")),
         "__ckb_spawn_wait_cell_dep_hex4" => Some(("spawn-wait-checked", "SPAWN", "CellDep", "ckb::spawn_wait_cell_dep_hex4")),
+        "__ckb_spawn_read_cell_dep_u64" => Some(("spawn-wait-checked", "SPAWN", "CellDep", "ckb::trusted_spawn_read_cell_dep_u64")),
         "__ckb_wait" => Some(("wait", "WAIT", "Process", "wait")),
         "__ckb_process_id" => Some(("process-id", "PROCESS_ID", "Process", "process_id")),
         "__ckb_pipe" => Some(("pipe", "PIPE", "Process", "pipe")),

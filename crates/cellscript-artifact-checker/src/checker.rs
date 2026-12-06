@@ -319,6 +319,7 @@ pub fn check_bundle_values(
     crate::nested_machine::validate_cell_data_reads(record, &elf)?;
     crate::nested_machine::validate_scalar_status_calls(record, &elf, terminal_sink)?;
     crate::pipe_machine::validate(record, &elf, terminal_sink)?;
+    crate::child_result_machine::validate(record, &elf, artifact, terminal_sink)?;
     crate::spawn_machine::validate(record, &elf, terminal_sink)?;
     zk::validate(record, &elf)?;
     let zk_contracts = crate::zk_profile::contracts(&record.typed_semantics)

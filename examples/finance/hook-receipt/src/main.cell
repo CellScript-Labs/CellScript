@@ -1,0 +1,22 @@
+module finance_hook_receipt;
+
+use finance_hook_policy::{
+    before_swap,
+    after_swap,
+    approved_swap_receipt_hash
+};
+
+public action verify() -> u64 {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if ((inputs == 1) && (outputs == 0)) {
+        return 0;
+    }
+    require ((inputs == 0) && (outputs == 1));
+    require before_swap() == 1;
+    require after_swap() == 1;
+    let output = source::group_output(0);
+    ckb::require_cell_type_args32(output, ckb::cell_type_hash(source::input(0)).0);
+    ckb::require_cell_data_hash(output, approved_swap_receipt_hash());
+    return 0;
+}

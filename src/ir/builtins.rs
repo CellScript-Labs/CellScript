@@ -1076,6 +1076,15 @@ impl IrGenerator<'_> {
                     vars,
                     call.span,
                 ),
+                "ckb::trusted_spawn_read_cell_dep_u64" if call.args.len() == 2 => self.lower_trusted_external_call(
+                    "spawn-wait",
+                    "__ckb_spawn_read_cell_dep_u64",
+                    &call.args,
+                    current,
+                    blocks,
+                    vars,
+                    call.span,
+                ),
                 "ckb::cell_count" | "ckb::cell_has_type" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     if name == "ckb::cell_count" { "__ckb_cell_count" } else { "__ckb_cell_has_type" },
                     if name == "ckb::cell_count" { "ckb_cell_count" } else { "ckb_cell_has_type" },

@@ -1,0 +1,66 @@
+module finance_hook_policy;
+
+use finance_layouts::PoolState;
+
+private struct SwapHookReceipt has fixed, serializable {
+    pool: Hash,
+    previous_tx: Hash,
+    previous_index: u32,
+    spent_state: Hash,
+    successor_state: Hash,
+    operation: u8,
+    permission: u8,
+    before: u64,
+    after: u64,
+}
+
+private fn swap_context() -> bool {
+    let spent = source::input(0);
+    let successor = source::output(0);
+    if ((ckb::cell_data_size(spent) != 264) || (ckb::cell_data_size(successor) != 264)) {
+        return false;
+    }
+    let before = ckb::input::<PoolState>(0);
+    let after = ckb::output::<PoolState>(0);
+    let pool = ckb::cell_type_hash(spent);
+    return (pool != Hash::zero()) && (after.data.pool == pool) && (before.data.pool == pool) && (ckb::cell_type_hash(successor) == pool) && (ckb::cell_lock_hash(spent) == ckb::cell_lock_hash(successor)) && (after.data.revision > before.data.revision) && ((after.data.revision - before.data.revision) == 1);
+}
+
+public fn before_swap() -> u64 {
+    if !swap_context() {
+        return 0;
+    }
+    let prior = ckb::input::<PoolState>(0).data.reserve_a;
+    let next = ckb::output::<PoolState>(0).data.reserve_a;
+    if ((next <= prior) || ((next - prior) > (prior / 4))) {
+        return 0;
+    }
+    return 1;
+}
+
+public fn after_swap() -> u64 {
+    if !swap_context() {
+        return 0;
+    }
+    let prior = ckb::input::<PoolState>(0).data.reserve_b;
+    let next = ckb::output::<PoolState>(0).data.reserve_b;
+    if ((next >= prior) || ((prior - next) > (prior / 10))) {
+        return 0;
+    }
+    return 1;
+}
+
+public fn approved_swap_receipt_hash() -> Hash {
+    let spent = source::input(0);
+    return ckb::hash_data_packed(new SwapHookReceipt {
+        pool: ckb::cell_type_hash(spent),
+        previous_tx: ckb::input_out_point_tx_hash(spent),
+        previous_index: ckb::input_out_point_index(spent),
+        spent_state: ckb::cell_data_hash_field(spent),
+        successor_state: ckb::cell_data_hash_field(source::output(0)),
+        operation: 1,
+        permission: 1,
+        before: 1,
+        after: 1,
+    });
+}

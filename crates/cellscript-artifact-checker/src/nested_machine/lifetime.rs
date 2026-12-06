@@ -1244,6 +1244,20 @@ impl Proof<'_> {
                             }
                             let buffer = write(state.registers[13], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
+                        } else if crate::child_result_machine::CHILD_WORD_HELPERS.contains(&callee.as_str()) {
+                            if !self.done.contains(&callee) {
+                                crate::child_result_machine::validate_child_word_helper(
+                                    self.record,
+                                    callee_entry,
+                                    &self.words,
+                                    &self.targets,
+                                    self.terminal_sink,
+                                )?;
+                                self.done.insert(callee.clone());
+                            }
+                        } else if callee == crate::child_result_machine::OWNER {
+                            // The separately checked body uses only its own frame
+                            // and a read-only hash whose exact bytes are bound at each call.
                         } else if matches!(callee.as_str(), memory_hashes::SCRIPT | memory_hashes::MEMORY) {
                             if !self.done.contains(&callee) {
                                 memory_hashes::validate(self.record, self.elf, &callee)?;

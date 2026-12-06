@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+The trusted `u64-output-v1` adapter binds a CKB child to its exact CellDep
+data hash and returns one little-endian `u64`. The runtime checks stream
+closure and the child exit status. The standalone checker binds the hash
+literal and call to the admitted machine implementation.
+IPC helpers used with live Cell views now have exact memory-boundary checks.
+The compiler and frozen SDK build the public interface after trusted
+delegation finalizes the transaction input requirements.
+
 Tagged fixed-group Type policies can call retained helpers with `u128`,
 fixed records, hashes and fixed-array arguments. Value-owned results and
 packed hashing use the ordinary checked ABI. The compiler and independent

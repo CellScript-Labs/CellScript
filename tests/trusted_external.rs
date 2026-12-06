@@ -3,7 +3,7 @@ use cellscript::{
     CompileEntryScope, CompileOptions, CompileResult, ExecutableSurfacePolicy,
 };
 use cellscript_artifact_checker::{
-    canonical_hash, check_bundle_values, CheckerBudgets, CheckerRejectionCode, SourceArtifactMap, VerifiedLoweringRecord,
+    canonical_hash, check_bundle_values, parse_elf, CheckerBudgets, CheckerRejectionCode, SourceArtifactMap, VerifiedLoweringRecord,
     LOWERING_RECORD_SCHEMA, SOURCE_MAP_SCHEMA, TYPED_SEMANTICS_SCHEMA,
 };
 use ckb_testtool::{builtin::ALWAYS_SUCCESS, ckb_types::bytes::Bytes};
@@ -388,6 +388,79 @@ fn trusted_external_spawn_wait_binds_hash_and_checks_child_exit() {
     fixture.cell_deps[0].data = Bytes::from_static(b"not-the-declared-verifier");
     let rejected = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture);
     assert_ne!(rejected.exit_code, 0, "a different child must fail before SPAWN");
+}
+
+#[test]
+fn trusted_child_u64_requires_the_exact_hash_result_length_and_exit() {
+    const VALUE: u64 = 0x89ab_cdef_0123_4567;
+    let child = |words: &[u64], exit: u64| {
+        let mut statements = "let fd = inherited_fd(0);\n".to_string();
+        for word in words {
+            statements.push_str(&format!("require pipe_write(fd, {word}) == 0;\n"));
+        }
+        statements.push_str(&format!("require close(fd) == 0;\nreturn {exit};"));
+        let source = format!("module child_output;\naction verify() -> u64 {{\n{statements}\n}}");
+        let compiled = compile_with_executable_surface_policy(
+            &source,
+            options(CellScriptEdition::Edition2027),
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        Bytes::copy_from_slice(strip_vm_abi_trailer(&compiled.artifact_bytes))
+    };
+    let parent = |bytes: &Bytes, declared: bool| {
+        let hash = cellscript_artifact_checker::ckb_blake2b256(bytes);
+        let source = format!(
+            "module child_result;\naction verify() -> u64 {{\nlet observed = ckb::trusted_spawn_read_cell_dep_u64(0, Hash::from_bytes(b\"{}\"));\nrequire observed == {VALUE};\nreturn 0;\n}}",
+            hash_literal(&hash),
+        );
+        let mut config = declaration(&hash);
+        config.operation = "spawn-wait".into();
+        config.adapter = "u64-output-v1".into();
+        config.guarantees = vec!["writes one little-endian result word for the test request".into()];
+        compile_custom_package(&source, if declared { vec![config] } else { vec![] })
+    };
+    let valid = child(&[VALUE], 0);
+    assert_eq!(parent(&valid, false).unwrap_err().code.as_deref(), Some("E2113"));
+    for (label, bytes, expected) in [
+        ("one word", valid.clone(), 0),
+        ("no word", child(&[], 0), 1),
+        ("extra word", child(&[VALUE, 0], 0), 1),
+        ("child rejection", child(&[VALUE], 3), 1),
+        ("wrong result", child(&[VALUE - 1], 0), 5),
+    ] {
+        let compiled = parent(&bytes, true).unwrap_or_else(|error| panic!("{label}: {error}"));
+        compiled.validate().unwrap();
+        if expected == 0 {
+            let mut artifact = compiled.artifact_bytes.clone();
+            let elf = parse_elf(&artifact, CheckerBudgets::default().instructions).unwrap();
+            let pinned = cellscript_artifact_checker::ckb_blake2b256(&bytes);
+            let rodata_start = elf.rodata.offset as usize;
+            let rodata = &artifact[rodata_start..rodata_start + elf.rodata.size as usize];
+            let offset = rodata.windows(pinned.len()).position(|window| window == pinned).unwrap();
+            artifact[rodata_start + offset] ^= 1;
+            let artifact_hash = hex::encode(cellscript_artifact_checker::ckb_blake2b256(&artifact));
+            let mut record = compiled.verified_lowering_record.clone().unwrap();
+            let mut source_map = compiled.source_artifact_map.clone().unwrap();
+            let mut metadata = serde_json::to_value(&compiled.metadata).unwrap();
+            record.artifact_hash.clone_from(&artifact_hash);
+            source_map.artifact_hash.clone_from(&artifact_hash);
+            metadata["artifact_hash"] = Value::String(artifact_hash.clone());
+            metadata["verified_artifact"]["deployable_artifact_id"] = Value::String(artifact_hash);
+            rebind(&mut record, &mut source_map, &mut metadata);
+            let error = check_bundle_values(&artifact, &metadata, &record, &source_map, &CheckerBudgets::default()).unwrap_err();
+            assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid, "{error}");
+            assert!(error.message.contains("pinned hash"), "{error}");
+        }
+        let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.cell_deps = vec![FixtureCell { capacity: 100_000_000_000, type_script: None, data: bytes }];
+        let elf = strip_vm_abi_trailer(&compiled.artifact_bytes);
+        let execution = execute_cellscript_script(elf, &fixture);
+        assert_eq!(execution.exit_code, expected, "{label}: {:?}", execution.captured_debug);
+        fixture.cell_deps[0].data = ALWAYS_SUCCESS.clone();
+        assert_eq!(execute_cellscript_script(elf, &fixture).exit_code, 1, "different CellDep code");
+    }
 }
 
 #[test]

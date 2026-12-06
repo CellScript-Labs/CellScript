@@ -245,6 +245,13 @@ impl TypeChecker<'_> {
                             }
                             Type::Unit
                         }
+                        ("ckb", "trusted_spawn_read_cell_dep_u64") => {
+                            self.validate_builtin_arity(name, 2, arg_types, call.span)?;
+                            if arg_types != [Type::U64, Type::Hash] {
+                                return Err(CompileError::new(format!("{name} expects (dep: u64, code_hash: Hash)"), call.span));
+                            }
+                            Type::U64
+                        }
                         ("ckb", "current_script_hash" | "transaction_hash" | "raw_transaction_hash_without_cell_deps") => {
                             self.validate_builtin_arity(name, 0, arg_types, call.span)?;
                             Type::Hash

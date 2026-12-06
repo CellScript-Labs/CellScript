@@ -184,6 +184,7 @@ helpers! {
         CkbTransactionBlake2bGather => ("__ckb_transaction_blake2b_gather", "CKB hash over ordered transaction spans with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbWitnessBlake2bSelectChunks => ("__ckb_witness_blake2b_select_chunks", "CKB hash over selected fixed-width witness chunks with local prefix/suffix", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbSpawnWaitCellDepHex4 => ("__ckb_spawn_wait_cell_dep_hex4", "checked returning SPAWN and WAIT with four hexadecimal arguments", StatusA0, RuntimeAvailability::Implemented),
+        CkbSpawnReadCellDepU64 => ("__ckb_spawn_read_cell_dep_u64", "read exactly one u64 from a CellDep child before checking its exit", ScalarOrAbort, RuntimeAvailability::Implemented),
         CkbCurrentRole => ("__ckb_current_role", "current script role inferred from group input lock/type hashes", ScalarStatusA1, RuntimeAvailability::Implemented),
         CkbCurrentScriptHash => ("__ckb_current_script_hash", "current script hash loaded via LOAD_SCRIPT_HASH", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbTransactionHash => ("__ckb_transaction_hash", "canonical raw transaction hash loaded via LOAD_TX_HASH", BufferStatusA0, RuntimeAvailability::Implemented),
@@ -436,7 +437,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 221, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 222, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

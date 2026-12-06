@@ -5,6 +5,7 @@ pub mod bounded_nested;
 mod cell_data_view;
 pub mod cell_selection;
 mod checker;
+mod child_result_machine;
 pub mod code_origin;
 pub mod constant_values;
 #[doc(hidden)]

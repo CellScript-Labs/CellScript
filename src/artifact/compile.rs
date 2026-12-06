@@ -153,10 +153,11 @@ fn metadata_from_ast(
     let target_profile = crate::TargetProfile::from_options(options, build)?;
     target_profile.ensure_compile_supported()?;
     let artifact_format = crate::ArtifactFormat::from_target(crate::resolve_target(options, build))?;
-    let prepared = crate::prepare_compile_ir(ast, options, resolver, scope, trusted_external_verifiers.unwrap_or_default())?;
-    let mut metadata = prepared.metadata(ast, resolver.map(|(resolver, _)| resolver), artifact_format, target_profile, options)?;
+    let trusted = trusted_external_verifiers.unwrap_or_default();
+    let prepared = crate::prepare_compile_ir(ast, options, resolver, scope, trusted)?;
+    let mut metadata =
+        prepared.metadata(ast, resolver.map(|(resolver, _)| resolver), artifact_format, target_profile, options, trusted)?;
     let ir = prepared.ir;
-    crate::apply_trusted_external_verifiers(&mut metadata, &ir, trusted_external_verifiers.unwrap_or_default())?;
     crate::bind_typed_semantics(&mut metadata, &ir, ast, resolver.map(|(resolver, _)| resolver), options.source_contracts)?;
     // Executable-surface policy intentionally does not reject metadata-only
     // inspection. Target/profile shape checks still apply to the requested view.

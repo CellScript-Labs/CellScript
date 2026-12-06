@@ -43,6 +43,11 @@ impl RuntimeHelper {
             H::CkbSpawnWaitCellDepHex4 => {
                 RuntimeEffectTemplate { reads: &[], processes: &[P::Spawn, P::Wait], result: SourceResult::Value }
             }
+            H::CkbSpawnReadCellDepU64 => RuntimeEffectTemplate {
+                reads: &[RuntimeRead::Field { source: R::Fixed(S::CellDep), access: A::CellData }],
+                processes: &[P::PipeCreate, P::Spawn, P::PipeRead, P::Close, P::Wait],
+                result: SourceResult::Value,
+            },
             H::CkbCurrentScriptHash | H::CkbRequireCurrentScriptArgsEmpty => RuntimeEffectTemplate {
                 reads: &[RuntimeRead::Field { source: R::Fixed(S::CurrentScript), access: A::Script }],
                 processes: &[],

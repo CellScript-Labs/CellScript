@@ -137,7 +137,7 @@ fn trusted_external_invocations(ir: &ir::IrModule) -> Result<Vec<TrustedExternal
                         ir::IrInstruction::Call { func, .. }
                             if (operation == "exec"
                                 && matches!(func.runtime_helper(), Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbExecCellDepU8Args | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbExecCellDepHex4)))
-                                || (operation == "spawn-wait" && func.runtime_helper() == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbSpawnWaitCellDepHex4))
+                                || (operation == "spawn-wait" && matches!(func.runtime_helper(), Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbSpawnWaitCellDepHex4 | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbSpawnReadCellDepU64)))
                     )
                 })
                 .count();
@@ -306,7 +306,7 @@ fn validate_trusted_external_declaration(declaration: &CkbTrustedExternalVerifie
     ];
     let adapter_valid = matches!(
         (declaration.operation.as_str(), declaration.adapter.as_str()),
-        ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "hex4-v1")
+        ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "hex4-v1" | "u64-output-v1")
     );
     if declaration.schema != TRUSTED_EXTERNAL_VERIFIER_SCHEMA
         || !adapter_valid
@@ -319,7 +319,7 @@ fn validate_trusted_external_declaration(declaration: &CkbTrustedExternalVerifie
         || declaration.guarantees.iter().any(|guarantee| guarantee.trim().is_empty() || guarantee.len() > 4_096)
     {
         return Err(CompileError::without_span(format!(
-            "trusted external verifier declaration '{}' is invalid: require schema '{}', operation/adapter exec+(u8-args-v1|hex4-v1) or spawn-wait+hex4-v1, hash_type=data, a canonical lowercase 32-byte code_hash, bounded non-empty identity/applicability/trust text, and 1..=64 bounded guarantees",
+            "trusted external verifier declaration '{}' is invalid: require schema '{}', operation/adapter exec+(u8-args-v1|hex4-v1) or spawn-wait+(hex4-v1|u64-output-v1), hash_type=data, a canonical lowercase 32-byte code_hash, bounded non-empty identity/applicability/trust text, and 1..=64 bounded guarantees",
             declaration.name, TRUSTED_EXTERNAL_VERIFIER_SCHEMA
         ))
         .with_code(crate::error::DiagnosticCode::E2113));

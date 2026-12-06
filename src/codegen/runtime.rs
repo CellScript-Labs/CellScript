@@ -2,6 +2,7 @@ use super::*;
 
 mod cell_data;
 mod cell_membership;
+mod child_result;
 mod commitment_arithmetic;
 mod dao;
 mod exact_cell_reads;

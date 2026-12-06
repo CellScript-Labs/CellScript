@@ -39,7 +39,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. Claim-funded constant-product swaps also commit on the private node. Delegated payment, mixed claim-funded batches and general multi-owner net settlement remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. Delegated authority remains open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
-| [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | Independent extension execution with a result bound to the specific operation, its position in the plan and its permissions. |
+| [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Persistent extension state, remaining lifecycle callbacks and additional result permissions remain open. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) reads live constant-product pool fees at 0, 30 and 1,000 basis points, settles both directions and amount modes and routes across the observed tiers. On-chain fee updates, extension results and fee collection remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
@@ -1226,6 +1226,9 @@ and after the parser change.
 | Hash interfaces | `hash_blake2b_packed` adds a CellScript type-domain header. The CKB origin and deployment key use the raw `ckb::hash_data_packed` interface. The production checker rejected an entry that mixed the dedicated `hash_pair` helper with the raw packed call. | The compiler now routes the fixed 64-byte pair through the checked raw hash. The minimal composition and original linked package pass production admission. The artifact cache generation advances with the lowering. |
 
 | Tagged Type-policy calls | A fixed-group `policy-witness-v1` probe rejected the linked tick validator with `E2101`. A linked range quote reproduced the wide-value rejection with an acyclic body. | Admitted `u128`, fixed records, fixed-array arguments, hash values and counted traversal in export-owned helpers. The matched range quote and four tick predicates pass single and tagged dispatch under both compiler settings. |
+| Returning child result ABI | Trusted SPAWN admitted a child exit status. The hook also needs to deliver one independently checked decision word. | Added the exact hash-bound `u64-output-v1` adapter with checked byte count, EOF and child status. The standalone checker binds the literal to read-only ELF bytes. [Trusted external verifiers](../../CELLSCRIPT_TRUSTED_EXTERNAL_VERIFIERS.md) |
+| IPC and live Cell views | The checker could verify a raw pipe transport fixture, then rejected the same child helpers when the callback also read typed Cells. | Added complete private-frame proofs for inherited FD selection, word writing and descriptor closure. Calls can now compose with checked Cell views under the existing lifetime rules. |
+| Frozen builder contract | Declaring a trusted callback finalizes its transaction requirements after the public interface was hashed. A Lock with those requirements failed the independent builder digest check. | The ELF and frozen SDK paths now build the public interface from the finalized requirements. Cache generation v327 refreshes existing cached metadata. |
 | Witness bound constants | `witness::bounded_output_type` originally rejected a named `u64` constant as its byte limit. The receipt needs 17,192 bytes for two tapes of at most eight records and a 136-byte donation header. | Bounded witness constructors resolve `u64` module constants through the existing closed unsigned-bound evaluator. The receipt now uses `MAX_TAPE_BYTES`. The resolved owner and size use the same checked lowering as a literal. |
 | Bundled package graph | The development gate returned `UPG3001` because the bundled package's lockfile still carried an older root-source fingerprint. | Refreshed the fixture through `cellc lock`. The offline schema-v2 update plan reports `ready`, retains canonical reverse-dependent build units and leaves the checked-in lockfile byte-for-byte intact. |
 | Variable proof payloads | A direct witness enum carrying a 14-hash proof passes production verification with a 449-byte fixed slot, including its empty variant. A `BoundedList` probe could not use length or indexing outside its lifecycle use, and a nested record rejected an array of hashes as a fixed field. | Exercise bounded variable-count fixed records through a general read-only witness interface. Specify canonical short/empty encoding, field and index bounds, and generated codec parity. |
@@ -1465,31 +1468,41 @@ The resulting `finance-node-report.json` had SHA-256
 
 ## Hook execution alternatives
 
-The proposed hook lifecycle has two execution boundaries. An exact CKB-VM
-child can evaluate a pure operation against a bounded context and return
-canonical result bytes to its parent. A separate Type group can enforce a
-hook-owned Cell transition and bind an observed result to the same operation
-through a receipt. The parent/child byte-context tests exercise the first
-execution mechanism. The mixed range settlement executes mandatory receipt
-Types against their actual predecessor Cells. These fixtures establish
-their respective mechanisms on different business operations.
-[Child execution fixture](../../../examples/bounded-byte-context/README.md) · [Range settlement package](../../../examples/finance/concentrated-swap/README.md)
+Both deployments execute the same check-only A-for-B swap predicates against
+the actual pool input and successor. They share the quoted amounts, owner
+authorization, pool Type identity, predecessor binding, revision and custody
+requirements. The pool calls one pinned child on each side of its ordinary
+swap check. The receipt Type runs the same two predicates and commits their
+approved results to the exact spent OutPoint, both state data hashes, the
+pool Type hash and the operation and permission tags. The pool requires the
+exact receipt Type, its pool argument and its canonical data hash.
+[Hook packages and fixture](../../../examples/finance/hook-policy/README.md)
 
-A matched hook experiment needs the same exact implementation and deployment
-binding, pool and operation identity, before/after statement, authorized
-effect, checked return bytes and settled amounts in both deployments. It also
-needs the same failure cases and limits for execution, witness and storage
-costs. The receipt design can carry its own persistent state through Cell
-succession. A pure child gains that capability only when a transaction
-also supplies and validates the corresponding state transition. The choice
-changes which Script owns persistent state. Ordering the same hash
-preimage as in the Position experiment changes the cost of a read within an
-existing ownership design.
+Full signed transactions ran through CKB-VM. Both variants settled reserves
+of 105,000 A and 476,259 B and wallet balances of 9,895,000 A and 9,523,741 B.
+Both rejected an input above the before-hook bound and depletion above the
+after-hook bound. The pool rejected a substituted child and a missing or
+predecessor-mismatched receipt. The child ABI suite separately checks missing
+and extra data, wrong results and nonzero exit status. Changing the pinned
+ELF literal while preserving the typed declaration fails artifact checking.
+
+| Deployment | Full transaction cycles | Transaction bytes | Witness bytes | Additional occupied capacity |
+| --- | ---: | ---: | ---: | ---: |
+| Exact children | 3,271,531 | 2,669 | 321 | 0 CKB |
+| Separate Type receipt | 3,109,846 | 3,000 | 337 | 276 CKB |
+
+The Type receipt saved 161,685 cycles for this swap and used an additional
+331 transaction bytes. Its occupied capacity is reclaimable under the holder
+Lock when the receipt is spent. The child design consumes transient process
+resources and leaves no receipt Cell. A future persistent hook would need an
+authenticated Cell transition in either design. Which Script owns and checks
+that transition is an architectural choice. The word transport, frame checks
+and frozen interface fixes above are reusable compiler and verification work.
+
+This evidence covers complete signed VM transactions with two check-only
+callbacks at fixed pool roles. Private-node commitment, persistent hook
+state, the remaining lifecycle callbacks and additional return permissions
+are open. Fee and balance changes and signed intents keep their own protocol
+requirements.
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
-
-The roadmap still needs a paired hook deployment for this comparison, the
-permissions for fee and balance changes, and scoped intent authorization.
-The current fixtures preserve the existing authorization, custody and
-settlement contracts. Compact checked projections remain separate
-general-purpose tooling work in the findings above.
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

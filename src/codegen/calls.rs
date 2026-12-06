@@ -519,6 +519,18 @@ impl CodeGenerator {
                 self.emit(format!("# call {}", func));
                 self.emit_hex4_transport_call(helper, args)
             }
+            RuntimeHelper::CkbSpawnReadCellDepU64 => {
+                let (Some(dest), [index, IrOperand::Const(IrConst::Hash(hash))]) = (dest, args) else {
+                    return Err(CompileError::without_span(
+                        "trusted child output requires one index, an exact hash literal and a result",
+                    ));
+                };
+                self.emit_operand_to_register("a0", index);
+                self.emit_fixed_byte_source_pointer_or_const_to("a1", &ExpectedFixedByteSource::Const(hash.to_vec()));
+                self.emit(format!("call {func}"));
+                self.emit_stack_store("a0", self.scalar_slot_offset(dest.id));
+                Ok(())
+            }
             RuntimeHelper::CkbExecCellDepU8Args
             | RuntimeHelper::CkbTransactionU32Le
             | RuntimeHelper::CkbCurrentRole

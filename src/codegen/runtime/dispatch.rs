@@ -375,6 +375,7 @@ impl CodeGenerator {
                 S::CkbExecCellDepU8Args => self.emit_runtime_exec_cell_dep_u8_args(enabled),
                 S::CkbExecCellDepHex4 => self.emit_runtime_cell_dep_hex4(enabled, false),
                 S::CkbSpawnWaitCellDepHex4 => self.emit_runtime_cell_dep_hex4(enabled, true),
+                S::CkbSpawnReadCellDepU64 => self.emit_runtime_spawn_read_cell_dep_u64(enabled),
                 S::CkbCellCapacity => {
                     self.emit_runtime_cell_field_u64_helper(name, detail, CKB_CELL_FIELD_CAPACITY, enabled);
                 }

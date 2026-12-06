@@ -8,6 +8,8 @@ mod cost_measurement;
 
 #[path = "support/finance_claim_swap.rs"]
 mod finance_claim_swap;
+#[path = "support/finance_hook_comparison.rs"]
+mod finance_hook_comparison;
 #[path = "support/finance_migration_scenario.rs"]
 mod finance_migration_scenario;
 #[path = "support/finance_native_pool.rs"]

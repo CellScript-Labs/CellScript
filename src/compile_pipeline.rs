@@ -18,8 +18,10 @@ impl PreparedIr {
         format: ArtifactFormat,
         profile: TargetProfile,
         options: &CompileOptions,
+        trusted: &[package::CkbTrustedExternalVerifierConfig],
     ) -> Result<CompileMetadata> {
         let mut metadata = compile_metadata_from_ir(&self.ir, format, profile, options.edition, options.primitive_compat.as_deref());
+        apply_trusted_external_verifiers(&mut metadata, &self.ir, trusted)?;
         // The AST retains public declarations whose helper frames were erased.
         bind_public_interface(&mut metadata, ast, resolver)?;
         Ok(metadata)
@@ -151,8 +153,8 @@ pub(super) fn compile_ast_with_build(
     let (prepared, mut metadata, generated) = loop {
         let prepared = prepare_compile_ir_with_arena_inlining(ast, options, resolver, entry_scope, trusted, inline_owned_arenas)?;
         let ir = &prepared.ir;
-        let mut metadata = prepared.metadata(ast, resolver.map(|(resolver, _)| resolver), artifact_format, target_profile, options)?;
-        apply_trusted_external_verifiers(&mut metadata, ir, trusted)?;
+        let mut metadata =
+            prepared.metadata(ast, resolver.map(|(resolver, _)| resolver), artifact_format, target_profile, options, trusted)?;
         if let Some(ckb) = ckb_deploy {
             zk_package::validate(ir, ckb)?;
         }

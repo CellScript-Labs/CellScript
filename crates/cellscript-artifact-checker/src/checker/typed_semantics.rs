@@ -372,6 +372,24 @@ pub(super) fn validate_trusted_external_verifiers(
 ) -> Result<(), CheckerError> {
     let binding_for_delegate =
         |block: &crate::schema::TypedSemanticBlock, delegate_index: usize| -> Option<(&'static str, &'static str, String)> {
+            let delegate = block.operations.get(delegate_index)?;
+            if delegate
+                .call
+                .as_ref()
+                .is_some_and(|call| call.contract == "versioned-runtime-helper" && call.target == "__ckb_spawn_read_cell_dep_u64")
+            {
+                let [index, hash] = delegate.operands.as_slice() else { return None };
+                let Some(TypedSemanticConstant::Hash(hash_value)) = &hash.constant else { return None };
+                if index.ty != "u64"
+                    || hash.ty != "hash"
+                    || hash.local.is_some()
+                    || delegate.destinations.len() != 1
+                    || delegate.call.as_ref()?.return_type != "u64"
+                {
+                    return None;
+                }
+                return Some(("spawn-wait", "u64-output-v1", hash_value.clone()));
+            }
             let [source_operation, hash_operation, delegate_operation] =
                 block.operations.get(delegate_index.checked_sub(2)?..=delegate_index)?
             else {
@@ -416,7 +434,7 @@ pub(super) fn validate_trusted_external_verifiers(
             || !matches!(verifier.operation.as_str(), "exec" | "spawn-wait")
             || !matches!(
                 (verifier.operation.as_str(), verifier.adapter.as_str()),
-                ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "hex4-v1")
+                ("exec", "u8-args-v1" | "hex4-v1") | ("spawn-wait", "hex4-v1" | "u64-output-v1")
             )
             || !canonical_hash
             || verifier.hash_type != "data"
@@ -476,17 +494,17 @@ pub(super) fn validate_trusted_external_verifiers(
     }
     for entry in &typed.entries {
         let declared = typed.trusted_external_verifiers.iter().filter(|verifier| verifier.scope == entry.id).collect::<Vec<_>>();
-        if declared.is_empty() {
-            continue;
-        }
         for block in &entry.blocks {
             for (index, operation) in block.operations.iter().enumerate() {
                 let Some(call) = operation.call.as_ref() else { continue };
+                let child_result = call.target == "__ckb_spawn_read_cell_dep_u64";
                 if call.contract != "versioned-runtime-helper"
-                    || !matches!(
-                        call.target.as_str(),
-                        "__ckb_exec_cell_dep_u8_args" | "__ckb_exec_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_hex4"
-                    )
+                    || (!child_result
+                        && (declared.is_empty()
+                            || !matches!(
+                                call.target.as_str(),
+                                "__ckb_exec_cell_dep_u8_args" | "__ckb_exec_cell_dep_hex4" | "__ckb_spawn_wait_cell_dep_hex4"
+                            )))
                 {
                     continue;
                 }
