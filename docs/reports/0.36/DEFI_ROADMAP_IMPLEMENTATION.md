@@ -40,7 +40,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. Delegated authority remains open. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. Native claim-funded pool composition and explicit pool storage expansion or closure remain open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
-| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) covers token and native-capacity vaults, beneficiary collection, and wallet LP deposit and redemption. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports checked code for both routes. Extension balances, concentrated-pool integration and private-node treasury settlement remain open. |
+| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) covers token and native-capacity vaults, beneficiary collection, and wallet LP deposit and redemption. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports checked code for both routes. The [private-node treasury lane](../../../examples/ckb-sdk-builder/README.md#governed-protocol-fees-on-the-pinned-node) exercises the mixed CKB/token lifecycle. Extension balances and concentrated-pool integration remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [alternative inventory curve](../../../examples/finance_client/inventory_curve.rs) quotes both directions and amount modes and composes with the fee calculation. Independent summation checks 12,096 quotes. The extension ABI, returned-delta permissions and on-chain settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
@@ -1794,7 +1794,67 @@ chain, and a policy from a different frozen source snapshot. The governed
 fees, token treasury and native treasury fixtures still agree across both
 routes on the same signed balances, limits and custody transitions.
 
-Extension balances, concentrated settlement and private-node treasury
-commitment remain open.
+### Governed protocol fees on the pinned node
+
+The `fee-treasury` lane deploys the child and State Type fee routes under
+one pinned CKB node and uses separately anchored pools with the same
+economic inputs. The fee profiles share the deployed asset and LP code
+identities, the beneficiary and governor roles, the slippage bounds and
+the native vault capacity rule. The lane constructs and signs each
+financial transaction through ProtocolBundle and the upstream SDK.
+It checks node admission and block inclusion, then reads back the actual
+reserve, vault, LP, wallet and beneficiary Cells.
+[Reproduction command](../../../examples/ckb-sdk-builder/README.md#governed-protocol-fees-on-the-pinned-node)
+
+The test uses CKB 0.207.0 at `f7fa4436737756f97a24e254f22c13a36316ecea`
+and `ckb_integration_test` genesis
+`0xb1308c5915db1ae2ed1511f83daf95224bbdef11e226d7054b5720b9efee90d5`.
+The sibling SDK checkout reports version 5.1.0. Its compiled `src/` matches
+the v5.1.0 tag after applying the repository's Rust formatter to the tag.
+[Node pin](../../../scripts/ckb_acceptance_pin.json)
+
+The node program loader now reads the development environment through
+typed package metadata and checks the chain ID and genesis hash. It had
+required that the environment table occupy the end of the manifest, which
+rejected the deployment builder's valid machine-written layout. It keeps
+an already matching environment byte-for-byte and uses the existing lock
+and freeze path. The financial scripts, grammar and ABI remain the same.
+
+Each route confirms 11 financial transactions on the private node. The
+signed negative cases reach the actual node verifiers. An otherwise valid
+swap priced at an unauthorized rate is rejected by the Pool Lock in the
+child route and by FeeState in the State Type route. Both routes reject
+an attempted beneficiary rate update, a governor collection, an underfunded
+native vault and a payout one shannon above the liability reduction.
+
+Both routes mint and redeem 2,432,696 LP units and preserve the remaining
+158,113,883 LP supply. Final pool reserves are 50,705,113,417 shannons and
+493,337 tokens. The beneficiary receives 5,423,171 shannons and 45 tokens
+in two confirmed transactions. The pool and FeeState remain at their
+original OutPoints through collection, and the empty treasury retains
+54,900,000,001 shannons of capacity.
+
+| Confirmed swap | Child preflight cycles | State Type preflight cycles |
+| --- | ---: | ---: |
+| CKB-for-token exact input | 3,459,961 | 3,304,316 |
+| Token-for-CKB exact input | 3,458,307 | 3,319,565 |
+| CKB-for-token exact output | 3,449,403 | 3,319,573 |
+| Token-for-CKB exact output | 3,472,238 | 3,310,083 |
+
+Each swap uses 413 witness bytes. The State Type swaps use 3,945
+serialized bytes, saving 37 bytes and 129,830–162,155 preflight cycles.
+That byte difference is one callback CellDep. The fixture also leaves the
+callback CellDep in child-route liquidity and collection transactions,
+where their scripts do not execute it.
+
+The final `finance-node-report.json` records financial transactions at
+blocks 201–231 and 424–454 and ten Script rejections across the two routes.
+Its SHA-256 is `63bfcb50d555c76995f1f0cc45e19381832728038822b36c367a7c2587f082ee`.
+The existing fixed-fee native-pool node lane also passes with the shared
+loader and transaction helpers.
+
+The mixed-pair node lane covers both native and token vaults. The
+token-only pair has its own signed CKB-VM fixture. Extension balances
+and concentrated settlement remain open.
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)
 [Fee policy](https://github.com/CellScript-Labs/CellScript/issues/70) · [Custom accounting](https://github.com/CellScript-Labs/CellScript/issues/71) · [Signed intents](https://github.com/CellScript-Labs/CellScript/issues/76)

@@ -548,6 +548,32 @@ The lane then quotes the same pair across all three pools using live state.
 It signs the selected two-pool split and checks that the remaining pool's
 predecessor is still live after settlement.
 
+### Governed protocol fees on the pinned node
+
+```bash
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned-ckb-binary \
+  --cellc target/debug/cellc --lane fee-treasury \
+  --run-dir target/finance-node/fee-treasury
+```
+
+The lane creates two CKB/token pools on one disposable node and binds the
+governed fee and treasury artifacts using the offline deployment builder's
+configuration. The child and State Type routes use identical pool balances,
+governor and beneficiary roles, fee rates, trade limits and LP operations.
+Each executes a signed rate update, both swap directions in both amount
+modes, an LP deposit and two redemptions, and partial and final collection.
+It checks the committed reserve, wallet and vault Cells through `get_live_cell`.
+It also reads the original pool and FeeState OutPoints after each collection.
+
+Signed negative candidates reach the actual verifiers during dry runs. The
+checks cover an otherwise valid swap priced at an unauthorized rate, a
+beneficiary attempting to update the rate, a governor attempting to collect,
+and a one-shannon error in native backing or payout.
+The node report captures signed transaction bytes, verifier identities,
+preflight cycles, block inclusion, and the matching final effects for both
+routes. [Protocol fee rules](../finance/protocol-fees/README.md)
+
 ### Native CKB and token settlement
 
 ```bash

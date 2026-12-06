@@ -13,25 +13,26 @@ use super::{
     CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
+use cellscript::EntryWitnessArg;
 use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
 use serde_json::json;
 
-const CKB: u128 = 100_000_000;
+pub(super) const CKB: u128 = 100_000_000;
 const BUDGET: CommitBudget = CommitBudget { cycles: 5_000_000, transaction_bytes: 8192, witness_bytes: 1024 };
 
 pub fn programs(programs: &Programs) -> [&Program; 5] {
     [&programs.asset, &programs.reserve, &programs.lp, &programs.minimum, &programs.pool]
 }
 
-struct Pool {
-    cells: NativePoolCells,
-    points: Vec<packed::OutPoint>,
-    state: PoolState,
-    revision: u64,
+pub(super) struct Pool {
+    pub(super) cells: NativePoolCells,
+    pub(super) points: Vec<packed::OutPoint>,
+    pub(super) state: PoolState,
+    pub(super) revision: u64,
 }
 
 impl Pool {
-    fn outputs(&self, programs: &Programs, state: PoolState, revision: u64) -> Result<Vec<Cell>> {
+    pub(super) fn outputs(&self, programs: &Programs, state: PoolState, revision: u64) -> Result<Vec<Cell>> {
         let state_data = programs.pool.data("PoolState", &self.cells.state_fields(state, revision))?;
         let native_data = programs.reserve.data("ReserveData", &self.cells.reserve_fields(state.reserve_a, true))?;
         let token_data = programs.reserve.data("ReserveData", &self.cells.reserve_fields(state.reserve_b, false))?;
@@ -47,7 +48,7 @@ impl Pool {
         Ok(cell(owner, Some(self.cells.lp.clone()), data))
     }
 
-    fn observe(&mut self, node: &mut Backend, points: &[packed::OutPoint], state: PoolState, revision: u64) -> Result<()> {
+    pub(super) fn observe(&mut self, node: &mut Backend, points: &[packed::OutPoint], state: PoolState, revision: u64) -> Result<()> {
         self.points = points[..3].to_vec();
         self.state = state;
         self.revision = revision;
@@ -74,7 +75,7 @@ impl Pool {
         Ok(())
     }
 
-    fn native(&self, node: &Backend) -> Result<NativeReserve> {
+    pub(super) fn native(&self, node: &Backend) -> Result<NativeReserve> {
         let (output, data) = &node.live[&self.points[1]];
         ensure!(output.type_().is_none() && output.lock() == self.cells.native_reserve, "native reserve envelope differs");
         let storage = measure(output, data.len()).map_err(|error| anyhow::anyhow!("{error:?}"))?.occupied;
@@ -83,25 +84,36 @@ impl Pool {
     }
 }
 
-fn wallet_output(node: &Backend, owner: u8, amount: u128) -> Result<Cell> {
+pub(super) fn wallet_output(node: &Backend, owner: u8, amount: u128) -> Result<Cell> {
     let output = native_output(node.owner(owner), 0, amount).context("native wallet capacity")?;
     Ok((output, Bytes::new()))
 }
 
-fn wallet_principal(node: &Backend, point: &packed::OutPoint) -> Result<u128> {
+pub(super) fn wallet_principal(node: &Backend, point: &packed::OutPoint) -> Result<u128> {
     let (output, data) = node.live.get(point).context("native wallet input missing")?;
     Ok(measure(output, data.len()).map_err(|error| anyhow::anyhow!("{error:?}"))?.available.into())
 }
 
 fn submit(node: &mut Backend, deployment: &Programs, tx: &TransactionView, label: &str) -> Result<Vec<packed::OutPoint>> {
-    let installed = programs(deployment);
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &installed, node, tx)?;
-    let (signed, _) = prepared.sign(&installed, node)?;
+    submit_checked(node, &programs(deployment), tx, label)
+}
+
+pub(super) fn submit_checked(
+    node: &mut Backend,
+    installed: &[&Program],
+    tx: &TransactionView,
+    label: &str,
+) -> Result<Vec<packed::OutPoint>> {
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, tx)?;
+    let (signed, signing) = prepared.sign(installed, node)?;
     let capacity =
         capacity_report(&signed, &prepared.observed_inputs).map_err(|error| anyhow::anyhow!("native pool capacity: {error:?}"))?;
     ensure!(capacity.fee == FEE, "native pool transaction fee differs from the funding plan");
     let points = node.commit_with_budget(&signed, label, Some(&BUDGET))?;
-    node.records.last_mut().context("missing native pool receipt")?["capacity"] = json!({
+    let record = node.records.last_mut().context("missing native pool receipt")?;
+    record["formal_bundle"] = prepared.report;
+    record["signing"] = serde_json::to_value(signing)?;
+    record["capacity"] = json!({
         "input_occupied_shannons":capacity.inputs.occupied,"output_occupied_shannons":capacity.outputs.occupied,
         "input_total_shannons":capacity.inputs.total,"output_total_shannons":capacity.outputs.total,"fee_shannons":capacity.fee,
     });
@@ -109,6 +121,26 @@ fn submit(node: &mut Backend, deployment: &Programs, tx: &TransactionView, label
 }
 
 fn initialise(node: &mut Backend, programs: &Programs, token: packed::Script, provider: &mut Wallet) -> Result<Pool> {
+    let (mut pool, transaction) = initialise_candidate(node, programs, token, provider, false)?;
+    let tx = node.build(&transaction.inputs, transaction.outputs, 7, transaction.witnesses)?;
+    let points = submit(node, programs, &tx, "native-pool-initialise-real-reserves")?;
+    pool.observe(node, &points, pool.state, 0)?;
+    Ok(pool)
+}
+
+pub(super) struct GenesisCandidate {
+    pub(super) inputs: [packed::OutPoint; 4],
+    pub(super) outputs: Vec<Cell>,
+    pub(super) witnesses: Vec<packed::WitnessArgs>,
+}
+
+pub(super) fn initialise_candidate(
+    node: &mut Backend,
+    programs: &Programs,
+    token: packed::Script,
+    provider: &mut Wallet,
+    governed: bool,
+) -> Result<(Pool, GenesisCandidate)> {
     let anchor = provider.funding()?;
     let first = packed::CellInput::new_builder().previous_output(anchor.clone()).build();
     let deployed = NativePoolDeployment {
@@ -122,7 +154,7 @@ fn initialise(node: &mut Backend, programs: &Programs, token: packed::Script, pr
     let cells = deployed.open(&first, token, 30, 1).context("native pool configuration")?;
     let [a, b] = [500 * CKB, 500_000];
     let quoted = node.measure_quote("native-pool-initialise", || quote::initialise(a, b, 30, 1))?;
-    let mut pool = Pool { cells, points: Vec::new(), state: quoted.next, revision: 0 };
+    let pool = Pool { cells, points: Vec::new(), state: quoted.next, revision: 0 };
     let data = programs.pool.data("PoolState", &pool.cells.state_fields(quoted.next, 0))?;
     let bootstrap = node.build(
         &[provider.funding()?],
@@ -140,12 +172,19 @@ fn initialise(node: &mut Backend, programs: &Programs, token: packed::Script, pr
         cell(node.owner(provider.key), None, vec![]),
     ]);
     let inputs = [anchor, boot[0].clone(), provider.a.clone(), provider.b.clone()];
-    let entries =
-        vec![packed::WitnessArgs::default(), protocol::witness(programs, node, 0, 1, a, b, quoted.minted, 0, 0, provider.key)?];
-    let tx = node.build(&inputs, outputs, 7, entries)?;
-    let points = submit(node, programs, &tx, "native-pool-initialise-real-reserves")?;
-    pool.observe(node, &points, quoted.next, 0)?;
-    Ok(pool)
+    let args = protocol::witness_args(node, 0, 1, a, b, quoted.minted, 0, 0, provider.key);
+    let witnesses = vec![packed::WitnessArgs::default(), liquidity_witness(&programs.pool, args, governed)?];
+    Ok((pool, GenesisCandidate { inputs, outputs, witnesses }))
+}
+
+fn liquidity_witness(program: &Program, args: [EntryWitnessArg; 9], governed: bool) -> Result<packed::WitnessArgs> {
+    if governed {
+        let mut args = args.to_vec();
+        args.extend([EntryWitnessArg::U64(0), EntryWitnessArg::U64(0)]);
+        program.witness(&args)
+    } else {
+        program.witness(&args)
+    }
 }
 
 fn trade(
@@ -204,7 +243,14 @@ fn trade(
     pool.observe(node, &points, quote.next, revision)
 }
 
-fn liquidity(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &mut Wallet, change: LiquidityChange) -> Result<()> {
+pub(super) fn liquidity(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &mut Pool,
+    wallet: &mut Wallet,
+    change: LiquidityChange,
+    governed: bool,
+) -> Result<()> {
     let native = pool.native(node)?;
     let (quoted, _) = node.measure_quote("native-pool-liquidity", || {
         quote_native_liquidity(native, pool.state.reserve_b, pool.state.total_lp, pool.state.fee_bps, change)
@@ -227,7 +273,7 @@ fn liquidity(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &
             (
                 deposit.next,
                 outputs,
-                protocol::witness(programs, node, 3, 0, offered[0], offered[1], minimum_shares, 0, 0, wallet.key)?,
+                protocol::witness_args(node, 3, 0, offered[0], offered[1], minimum_shares, 0, 0, wallet.key),
                 "native-pool-lp-deposit",
             )
         }
@@ -246,7 +292,7 @@ fn liquidity(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &
             (
                 withdraw.next,
                 outputs,
-                protocol::witness(programs, node, 4, 0, 0, 0, shares, minimum[0], minimum[1], wallet.key)?,
+                protocol::witness_args(node, 4, 0, 0, 0, shares, minimum[0], minimum[1], wallet.key),
                 "native-pool-lp-withdrawal",
             )
         }
@@ -254,7 +300,7 @@ fn liquidity(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &
     };
     let change_index = outputs.len();
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
-    let tx = node.build(&inputs, outputs, change_index, vec![entry])?;
+    let tx = node.build(&inputs, outputs, change_index, vec![liquidity_witness(&programs.pool, entry, governed)?])?;
     let points = submit(node, programs, &tx, label)?;
     wallet.a = points[3].clone();
     wallet.b = points[4].clone();
@@ -262,17 +308,14 @@ fn liquidity(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &
     pool.observe(node, &points, next, revision)
 }
 
-pub fn run(node: &mut Backend, deployment: &Programs) -> Result<()> {
-    let funds = [(node.key_labels[0], 12), (node.key_labels[1], 12)];
-    let [mut provider, mut trader] = protocol::deploy_and_fund(node, &programs(deployment), funds)?;
+pub(super) fn fund_wallets(node: &mut Backend, asset: &Program, provider: &mut Wallet, trader: &mut Wallet) -> Result<packed::Script> {
     let funding = provider.funding()?;
-    let (token, issued) =
-        protocol::issue_asset(&deployment.asset, node, provider.key, provider.key, funding, "native-pool-issue-token")?;
+    let (token, issued) = protocol::issue_asset(asset, node, provider.key, provider.key, funding, "native-pool-issue-token")?;
     let outputs = vec![
         wallet_output(node, provider.key, 2_000 * CKB)?,
         wallet_output(node, trader.key, 2_000 * CKB)?,
-        protocol::token_cell(&deployment.asset, node, &token, provider.key, 600_000)?,
-        protocol::token_cell(&deployment.asset, node, &token, trader.key, 400_000)?,
+        protocol::token_cell(asset, node, &token, provider.key, 600_000)?,
+        protocol::token_cell(asset, node, &token, trader.key, 400_000)?,
         cell(node.owner(provider.key), None, vec![]),
     ];
     let tx = node.build(&[issued, provider.funding()?], outputs, 4, vec![])?;
@@ -281,6 +324,13 @@ pub fn run(node: &mut Backend, deployment: &Programs) -> Result<()> {
     trader.a = wallets[1].clone();
     provider.b = wallets[2].clone();
     trader.b = wallets[3].clone();
+    Ok(token)
+}
+
+pub fn run(node: &mut Backend, deployment: &Programs) -> Result<()> {
+    let funds = [(node.key_labels[0], 12), (node.key_labels[1], 12)];
+    let [mut provider, mut trader] = protocol::deploy_and_fund(node, &programs(deployment), funds)?;
+    let token = fund_wallets(node, &deployment.asset, &mut provider, &mut trader)?;
     let mut pool = initialise(node, deployment, token, &mut provider)?;
     for (direction, mode) in [
         (Direction::AForB, AmountMode::ExactInput { input: 20 * CKB, minimum_output: 1 }),
@@ -290,10 +340,17 @@ pub fn run(node: &mut Backend, deployment: &Programs) -> Result<()> {
     ] {
         trade(node, deployment, &mut pool, &mut trader, direction, mode)?;
     }
-    liquidity(node, deployment, &mut pool, &mut trader, LiquidityChange::Deposit { offered: [8 * CKB, 20_000], minimum_shares: 1 })?;
-    liquidity(node, deployment, &mut pool, &mut trader, LiquidityChange::Withdraw { shares: 1_000_000, minimum: [1, 1] })?;
+    liquidity(
+        node,
+        deployment,
+        &mut pool,
+        &mut trader,
+        LiquidityChange::Deposit { offered: [8 * CKB, 20_000], minimum_shares: 1 },
+        false,
+    )?;
+    liquidity(node, deployment, &mut pool, &mut trader, LiquidityChange::Withdraw { shares: 1_000_000, minimum: [1, 1] }, false)?;
     let shares = protocol::value(node, trader.lp.as_ref().context("remaining LP shares")?)?;
-    liquidity(node, deployment, &mut pool, &mut trader, LiquidityChange::Withdraw { shares, minimum: [1, 1] })?;
+    liquidity(node, deployment, &mut pool, &mut trader, LiquidityChange::Withdraw { shares, minimum: [1, 1] }, false)?;
     ensure!(trader.lp.is_none(), "final LP burn left a remainder");
     Ok(())
 }

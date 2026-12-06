@@ -2,6 +2,7 @@ use anyhow::{bail, Context, Result};
 use camino::Utf8Path;
 use cellscript::{
     package::frozen_interface::{compile_module, EntrySelection, FrozenPackageModule},
+    package::{CkbEnvironment, PackageManager},
     CompileMetadata, CompileOptions, EntryWitnessArg,
 };
 use cellscript_ckb_adapter::{build_action_transaction, CellOutputWithData, ResolvedActionTx};
@@ -60,6 +61,20 @@ pub fn copy_package(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn pin_environment(root: &Path, chain: &str, genesis: &str) -> Result<()> {
+    let manager = PackageManager::new(root);
+    let mut manifest = manager.read_manifest()?;
+    if let Some(environment) = manifest.environments.get("dev") {
+        if environment.chain_id != chain || environment.genesis_hash != genesis {
+            bail!("snapshot has a different development environment");
+        }
+        return Ok(());
+    }
+    manifest.environments.insert("dev".into(), CkbEnvironment { chain_id: chain.into(), genesis_hash: genesis.into() });
+    manager.write_manifest(&manifest)?;
+    Ok(())
+}
+
 pub struct Program {
     pub name: String,
     pub module: FrozenPackageModule,
@@ -90,17 +105,7 @@ impl Program {
             EntrySelection::Lock(entry) => (false, entry.clone()),
             _ => bail!("{name} requires a named Lock or action"),
         };
-        let manifest = root.join("Cell.toml");
-        let mut text = fs::read_to_string(&manifest)?;
-        let environment = format!("\n[environments.dev]\nchain_id = {chain:?}\ngenesis_hash = {genesis:?}\n");
-        if text.contains("\n[environments.dev]") {
-            if !text.ends_with(&environment) {
-                bail!("snapshot has a different development environment");
-            }
-        } else {
-            text.push_str(&environment);
-        }
-        fs::write(manifest, text)?;
+        pin_environment(root, chain, genesis)?;
         let locked = Command::new(cellc).current_dir(root).args(["lock", "--json"]).output()?;
         if !locked.status.success() {
             bail!("{name} lock: {}", String::from_utf8_lossy(&locked.stderr));

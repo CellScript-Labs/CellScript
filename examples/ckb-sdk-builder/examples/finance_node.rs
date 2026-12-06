@@ -42,8 +42,12 @@ mod concentrated_tick_history;
 #[path = "../../finance_client/concentrated_tick_index.rs"]
 #[allow(dead_code)]
 mod concentrated_tick_index;
+#[path = "../../finance_client/fee_deployment.rs"]
+mod fee_deployment;
 #[path = "finance_node/fee_tiers.rs"]
 mod fee_tiers;
+#[path = "finance_node/fee_treasury.rs"]
+mod fee_treasury;
 #[path = "finance_node/history_observation.rs"]
 mod history_observation;
 #[path = "finance_node/index_observation.rs"]
@@ -105,6 +109,9 @@ mod settlement_batch;
 mod share_portfolio;
 #[path = "finance_node/split_route.rs"]
 mod split_route;
+#[path = "../../finance_client/swap_fees.rs"]
+#[allow(dead_code)] // The node uses the constant-product split from the shared quote module.
+mod swap_fees;
 #[path = "finance_node/temporal.rs"]
 mod temporal;
 #[path = "../../finance_client/time_observation.rs"]
@@ -141,6 +148,7 @@ struct Options {
     concentrated: bool,
     split_route: bool,
     fee_tiers: bool,
+    fee_treasury: bool,
     native_settlement: bool,
     native_pool: bool,
     backed_claims: bool,
@@ -178,6 +186,7 @@ impl Options {
             concentrated: false,
             split_route: false,
             fee_tiers: false,
+            fee_treasury: false,
             native_settlement: false,
             native_pool: false,
             backed_claims: false,
@@ -209,6 +218,7 @@ impl Options {
                     value.concentrated = next == "concentrated-pool";
                     value.split_route = next == "split-route";
                     value.fee_tiers = next == "fee-tiers";
+                    value.fee_treasury = next == "fee-treasury";
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
                     value.backed_claims = next == "backed-claims";
@@ -218,8 +228,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
+                        "pool-route" | "concentrated-pool" | "split-route" | "fee-tiers" | "fee-treasury" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "temporal" | "lp-portfolio" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, split-route, fee-tiers, fee-treasury, native-settlement, native-pool, backed-claims, liquidity-migration, temporal or lp-portfolio"),
                     }
                 }
                 "--profile" => {
@@ -242,6 +252,7 @@ impl Options {
             || value.concentrated
             || value.split_route
             || value.fee_tiers
+            || value.fee_treasury
             || value.native_settlement
             || value.native_pool
             || value.backed_claims
@@ -313,6 +324,8 @@ impl Options {
             "split-route"
         } else if self.fee_tiers {
             "fee-tiers"
+        } else if self.fee_treasury {
+            "fee-treasury"
         } else if self.operations {
             "operations"
         } else if self.c4 {
@@ -366,6 +379,9 @@ fn application_source_hashes() -> Value {
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
+        ("finance_node/fee_treasury.rs", include_str!("finance_node/fee_treasury.rs")),
+        ("finance_client/fee_deployment.rs", include_str!("../../finance_client/fee_deployment.rs")),
+        ("finance_client/swap_fees.rs", include_str!("../../finance_client/swap_fees.rs")),
         ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),
         ("finance_node/index_observation.rs", include_str!("finance_node/index_observation.rs")),
         ("finance_node/migration.rs", include_str!("finance_node/migration.rs")),
@@ -711,7 +727,7 @@ fn execute(options: &Options) -> Result<()> {
     if options.c4 {
         keys.push(if options.second { 0x69 } else { 0x67 });
     }
-    if options.concentrated {
+    if options.concentrated || options.fee_treasury {
         keys.push(0x67);
     }
     eprintln!("[finance-node] starting disposable pinned node");
@@ -723,6 +739,9 @@ fn execute(options: &Options) -> Result<()> {
             return temporal::run(&mut node);
         }
         eprintln!("[finance-node] compiling public finance packages for genesis {}", node.genesis);
+        if options.fee_treasury {
+            return fee_treasury::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes);
+        }
         if options.native_settlement {
             let asset = native_settlement::compile(&node, &options.root, &options.cellc)?;
             protocol_elf_hashes.insert(asset.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(asset.code())));

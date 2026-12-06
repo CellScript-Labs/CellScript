@@ -290,7 +290,21 @@ pub fn witness(
     min_b: u128,
     key: u8,
 ) -> Result<packed::WitnessArgs> {
-    programs.pool.witness(&[
+    programs.pool.witness(&witness_args(backend, mode, ib, a, b, shares, min_a, min_b, key))
+}
+
+pub(super) fn witness_args(
+    backend: &Backend,
+    mode: u64,
+    ib: u64,
+    a: u128,
+    b: u128,
+    shares: u128,
+    min_a: u128,
+    min_b: u128,
+    key: u8,
+) -> [Arg; 9] {
+    [
         Arg::U64(mode),
         Arg::U64(ib),
         Arg::U64(0),
@@ -300,7 +314,7 @@ pub fn witness(
         Arg::U128(min_a),
         Arg::U128(min_b),
         Arg::Hash(backend.owner(key).calc_script_hash().unpack()),
-    ])
+    ]
 }
 fn decode_amount(data: &[u8]) -> Result<u128> {
     let bytes = data.first_chunk::<16>().context("asset data is shorter than a u128 amount")?;
