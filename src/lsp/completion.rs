@@ -484,7 +484,7 @@ impl LspServer {
         // Built-in namespace methods.
         match type_name {
             "HeaderDepView" => {
-                for field in ["epoch_number", "epoch_start_block_number", "epoch_length", "block_number", "timestamp"] {
+                for field in ["epoch_number", "epoch_start_block_number", "epoch_length", "block_number", "timestamp", "hash"] {
                     items.push(CompletionItem {
                         label: field.to_string(),
                         kind: CompletionItemKind::Field,

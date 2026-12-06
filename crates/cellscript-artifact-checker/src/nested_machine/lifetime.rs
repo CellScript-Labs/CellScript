@@ -331,11 +331,12 @@ pub(super) fn validate(
         cache,
         cache_borrowers: BTreeSet::new(),
         fixed_reads: BTreeMap::new(),
-        script_hash_calls: memory_hashes::calls(record, elf, true)?,
-        memory_hash_calls: memory_hashes::calls(record, elf, false)?,
+        script_hash_calls: memory_hashes::calls(record, elf, memory_hashes::SCRIPT)?,
+        memory_hash_calls: memory_hashes::calls(record, elf, memory_hashes::MEMORY)?,
         bounded_witness_calls: witness_bounded_bytes::calls(record, elf, terminal_sink)?,
         returning_syscalls: BTreeMap::new(),
     };
+    memory_hashes::calls(record, elf, header_hash::OWNER)?;
     let hash_callers = memory_hashes::callers(record, elf);
     let bounded_witness_callers = proof.bounded_witness_calls.values().map(|call| call.owner.clone()).collect::<BTreeSet<_>>();
     for owner in seeds
@@ -1214,6 +1215,9 @@ impl Proof<'_> {
                                 self.entry(witness_exact_hash::RESOLVER)?;
                                 self.done.insert(callee.clone());
                             }
+                            let buffer = write(state.registers[11], 32, 0, frame - 16, &protected, pc)?;
+                            state.forget(buffer, 32);
+                        } else if callee == header_hash::OWNER {
                             let buffer = write(state.registers[11], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
                         } else if context_hashes::syscall(&callee).is_some() {

@@ -1083,7 +1083,7 @@ struct HeaderDepAccessContract {
     width: u64,
 }
 
-const HEADER_DEP_ACCESS_CONTRACTS: [HeaderDepAccessContract; 5] = [
+const HEADER_DEP_ACCESS_CONTRACTS: [HeaderDepAccessContract; 6] = [
     HeaderDepAccessContract {
         target: "__ckb_header_dep_epoch_number",
         operation: "header-dep-epoch-number",
@@ -1114,6 +1114,14 @@ const HEADER_DEP_ACCESS_CONTRACTS: [HeaderDepAccessContract; 5] = [
         syscall: "LOAD_HEADER",
         binding: "HeaderDepView.block_number",
         return_type: "BlockNumber",
+        width: 208,
+    },
+    HeaderDepAccessContract {
+        target: "__ckb_header_dep_hash",
+        operation: "header-dep-hash",
+        syscall: "LOAD_HEADER",
+        binding: "HeaderDepView.hash",
+        return_type: "hash",
         width: 208,
     },
     HeaderDepAccessContract {

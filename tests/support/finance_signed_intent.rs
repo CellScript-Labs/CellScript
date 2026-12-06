@@ -59,10 +59,17 @@ struct Mandate {
 }
 
 impl Mandate {
-    fn new(ledger: &mut Ledger, programs: &Programs, intent: &Program, pool: &Pool, owner_asset: &packed::OutPoint) -> Self {
+    fn new(
+        ledger: &mut Ledger,
+        programs: &Programs,
+        intent: &Program,
+        pool: &Pool,
+        owner_asset: &packed::OutPoint,
+        genesis: [u8; 32],
+    ) -> Self {
         let funding = ledger.seed_funding(OWNER, 530);
         let identity = type_id(&funding);
-        let domain = AuthorizationDomain { network: [0x11; 32], genesis: [0x11; 32], instance: identity.calc_script_hash().unpack() };
+        let domain = AuthorizationDomain { network: [0x11; 32], genesis, instance: identity.calc_script_hash().unpack() };
         let lock = intent.script(&domain.instance);
         let scope = Scope {
             owner: owner_hash(OWNER),
@@ -108,11 +115,13 @@ impl Mandate {
         let nonce = self.nonce + u64::from(mode == REVOKE);
         let mut state = ledger.live[&self.state].clone();
         state.1 = Bytes::from(self.scope.state(&intent.metadata, nonce, digest).unwrap());
-        ledger.build(
+        let headers = if mode == REGISTER { vec![self.domain.genesis.pack()] } else { Vec::new() };
+        ledger.build_with_header_deps(
             &[self.state.clone(), funding],
             vec![state, cell(owner_lock(signer), None, vec![])],
             1,
             vec![Self::witness(intent, mode, [0; 64])],
+            &headers,
         )
     }
 
@@ -146,7 +155,7 @@ impl Mandate {
         let mut witnesses = vec![packed::WitnessArgs::default().as_bytes().pack(); 6];
         witnesses[0] = programs.pool.witness(&pool_args);
         witnesses[3] = Self::witness(intent, request.mode, request.signature);
-        ledger.build(&inputs, outputs, 6, witnesses)
+        ledger.build_with_header_deps(&inputs, outputs, 6, witnesses, &[self.domain.genesis.pack()])
     }
 }
 
@@ -183,13 +192,19 @@ fn delegated_intent_nonce_requote_and_revocation_execute_with_real_signatures() 
     let verifier = std::fs::read(executable).unwrap();
     let pinned = hash(&verifier);
     assert_eq!(hex::encode(pinned), VERIFIER_HASH);
-    let programs = Programs::compile();
+    let genesis = ckb_testtool::ckb_types::core::HeaderBuilder::default().number(0u64).nonce(0x31u128).build();
+    let other_genesis = ckb_testtool::ckb_types::core::HeaderBuilder::default().number(0u64).nonce(0x32u128).build();
+    let genesis_hash = genesis.hash().unpack();
+    let other_genesis_hash = other_genesis.hash();
+    let programs = Programs::compile_with_genesis(genesis_hash);
     let package = programs._directory.path().join("finance/signed-intent");
-    freeze_deployment(&package, [0x11; 32], owner_lock(OWNER).code_hash().unpack(), pinned).unwrap();
-    let intent = Program::compile(&package, "finance-signed-intent", false);
+    freeze_deployment(&package, genesis_hash, owner_lock(OWNER).code_hash().unpack(), pinned).unwrap();
+    let intent = Program::compile_entry_with_genesis(&package, "finance-signed-intent", false, "verify", genesis_hash);
     let mut installed = programs.all().to_vec();
     installed.push(&intent);
     let mut ledger = Ledger::new(&installed, &[OWNER, DELEGATE, OTHER, 0x71, 0x72]);
+    ledger.context.insert_header(genesis);
+    ledger.context.insert_header(other_genesis);
     assert_eq!(ledger.deps.len(), 8);
     let verifier_point = ledger.context.deploy_cell(Bytes::from(verifier));
     ledger.deps.push(packed::CellDep::new_builder().out_point(verifier_point).build());
@@ -205,7 +220,7 @@ fn delegated_intent_nonce_requote_and_revocation_execute_with_real_signatures() 
     let mut market_wallet = Wallet { key: DELEGATE, a: a[1].clone(), b: b[1].clone(), lp: None };
     let (other_pool, _) =
         initialise_configured(&programs, &mut ledger, pool.assets.clone(), &mut market_wallet, &model[0], 30, 2, 545);
-    let mut mandate = Mandate::new(&mut ledger, &programs, &intent, &pool, &owner.a);
+    let mut mandate = Mandate::new(&mut ledger, &programs, &intent, &pool, &owner.a, genesis_hash);
     let initial_digest = mandate.digest(&intent, mandate.domain, 0);
     assert_ne!(initial_digest, [0; 32]);
     let detached = sign(OWNER, initial_digest);
@@ -216,10 +231,21 @@ fn delegated_intent_nonce_requote_and_revocation_execute_with_real_signatures() 
     let unavailable = mandate.swap(&ledger, &programs, &pool, &intent, Request { mode: REGISTERED, signature: [0; 64], ..request });
     ledger.reject(&unavailable, &["Inputs[3].Lock"], "missing-native-registration-cannot-authorize-a-swap");
     let register = mandate.admin(&mut ledger, &intent, REGISTER, OWNER, 531);
+    let wrong_header = register.as_advanced_builder().set_header_deps(vec![other_genesis_hash.clone()]).build();
+    let wrong_header = ledger.authorize(&wrong_header);
+    ledger.reject(&wrong_header, &["Inputs[0].Lock"], "registration-rejects-a-different-resolved-header");
     mandate.state = ledger.commit(&register, "owner-registers-canonical-nonce-zero")[0].clone();
     let candidate = mandate.swap(&ledger, &programs, &pool, &intent, request);
     let registered = mandate.swap(&ledger, &programs, &pool, &intent, Request { mode: REGISTERED, signature: [0; 64], ..request });
     assert_eq!(candidate.hash(), registered.hash());
+    for (route, original) in [("detached", &candidate), ("registered", &registered)] {
+        let wrong = original.as_advanced_builder().set_header_deps(vec![other_genesis_hash.clone()]).build();
+        let wrong = ledger.authorize(&wrong);
+        ledger.reject(&wrong, &["Inputs[3].Lock"], &format!("{route}-rejects-a-different-resolved-header"));
+        let missing = original.as_advanced_builder().set_header_deps(Vec::new()).build();
+        let missing = ledger.authorize(&missing);
+        ledger.reject(&missing, &["Inputs[3].Lock"], &format!("{route}-rejects-a-missing-header"));
+    }
     let detached_cycles = ledger.accept_candidate(&candidate, "detached-intent-complete-candidate");
     let registered_cycles = ledger.accept_candidate(&registered, "registered-intent-same-raw-transaction");
     println!("intent authorization VM cycles: registered={registered_cycles}, detached={detached_cycles}");

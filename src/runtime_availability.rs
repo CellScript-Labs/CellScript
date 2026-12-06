@@ -807,6 +807,7 @@ pub(super) fn metadata_prelude_availability(
                             | RuntimeHelper::CkbCellLockHash
                             | RuntimeHelper::CkbCellTypeHash
                             | RuntimeHelper::CkbCellDataHashField
+                            | RuntimeHelper::CkbHeaderDepHash
                             | RuntimeHelper::CkbCellLockCodeHash
                             | RuntimeHelper::CkbCellTypeCodeHash
                             | RuntimeHelper::CkbCellLockArgs32

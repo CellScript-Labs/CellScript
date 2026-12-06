@@ -298,6 +298,11 @@ pub(crate) fn build_verified_artifact_boundary(
                 "runtime:__ckb_header_dep_block_number" => {
                     Some((crate::ckb_abi::syscall::LOAD_HEADER, "ckb-header-dep-block-number-v1", 208))
                 }
+                "runtime:__ckb_header_dep_hash" => Some((
+                    crate::ckb_abi::syscall::LOAD_HEADER,
+                    "ckb-header-dep-hash-v1",
+                    crate::ckb_abi::header::SERIALIZED_SIZE as u32,
+                )),
                 "runtime:__ckb_header_dep_timestamp_millis" => {
                     Some((crate::ckb_abi::syscall::LOAD_HEADER, "ckb-header-dep-timestamp-millis-v1", 208))
                 }

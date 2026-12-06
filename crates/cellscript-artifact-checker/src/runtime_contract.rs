@@ -351,6 +351,7 @@ helpers! {
         CkbHeaderDepEpochStartBlockNumber => ("__ckb_header_dep_epoch_start_block_number", ScalarOrAbort, RuntimeAvailability::Implemented),
         CkbHeaderDepEpochLength => ("__ckb_header_dep_epoch_length", ScalarOrAbort, RuntimeAvailability::Implemented),
         CkbHeaderDepBlockNumber => ("__ckb_header_dep_block_number", ScalarOrAbort, RuntimeAvailability::Implemented),
+        CkbHeaderDepHash => ("__ckb_header_dep_hash", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbHeaderDepTimestampMillis => ("__ckb_header_dep_timestamp_millis", ScalarOrAbort, RuntimeAvailability::Implemented),
         CellscriptCurrentScriptRoleAt => ("__cellscript_current_script_role_at", ScalarStatusA1, RuntimeAvailability::Implemented),
         CellscriptRequireCellMembership => ("__cellscript_require_cell_membership", ReturnedStatusA0, RuntimeAvailability::Implemented),
@@ -453,7 +454,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 224, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 225, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

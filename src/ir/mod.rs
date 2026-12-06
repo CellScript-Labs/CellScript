@@ -2263,6 +2263,7 @@ fn typed_view_property_runtime_helper(ty: &IrType, field: &str) -> Option<(&'sta
         (ContextView::HeaderDep, "block_number") => {
             Some(("__ckb_header_dep_block_number", "typed_header_block_number", IrType::Named("BlockNumber".to_string())))
         }
+        (ContextView::HeaderDep, "hash") => Some(("__ckb_header_dep_hash", "typed_header_hash", IrType::Hash)),
         (ContextView::HeaderDep, "timestamp") => {
             Some(("__ckb_header_dep_timestamp_millis", "typed_header_timestamp_millis", IrType::Named("TimestampMillis".to_string())))
         }

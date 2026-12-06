@@ -570,6 +570,40 @@ fn persistent_runtime_view_fixture() -> ckb_script_runner::CkbVmFixture {
 }
 
 #[test]
+fn typed_header_hash_uses_the_complete_selected_packed_header() {
+    let result = compile(
+        r#"
+module runtime_views::header_digest;
+action inspect(witness index: u64, witness expected: Hash) -> u64 {
+    let header = ckb::header_dep(index);
+    require header.hash == expected;
+    return 0;
+}
+"#,
+    );
+    assert!(result.metadata.runtime.ckb_runtime_accesses.iter().any(|access| {
+        access.operation == "header-dep-hash"
+            && access.syscall == "LOAD_HEADER"
+            && access.source == "HeaderDep"
+            && access.provenance.range.length.value == Some(208)
+    }));
+    let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+    fixture.header_dao_fields = vec![[0x12; 32], [0x34; 32]];
+    let expected = ckb_testtool::ckb_types::core::HeaderBuilder::default()
+        .number(0u64)
+        .dao([0x34u8; 32].pack())
+        .build()
+        .data()
+        .calc_header_hash()
+        .unpack();
+    for (index, exit_code) in [(1, 0), (0, 5), (2, 45)] {
+        fixture.witnesses = vec![dynamic_index_witness(&result, index, expected)];
+        let execution = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture);
+        assert_eq!(execution.exit_code, exit_code, "header index {index}: {execution:?}");
+    }
+}
+
+#[test]
 fn typed_cell_input_and_header_views_execute_and_fail_closed() {
     let result = compile(SOURCE);
     let dep_data = Bytes::from_static(b"cellscript-0.30-runtime-view");

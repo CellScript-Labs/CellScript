@@ -1,8 +1,8 @@
 # Financial transaction archive replay
 
 The v2 local-VM archive stores each transaction's original Molecule bytes,
-resolved input Cells, direct code dependency Cells, and accepted or rejected
-Script expectations. Each program includes its exact four-file artifact bundle,
+resolved input Cells, direct code dependency Cells, any referenced packed
+headers, and accepted or rejected Script expectations. Each program includes its exact four-file artifact bundle,
 frozen source context and the actual source bytes captured during its original
 compilation. Replaying an archive performs no CellScript source compilation.
 
@@ -15,13 +15,15 @@ they do not authenticate the archive publisher or a remote live Cell set.
 
 `tests/support/finance_archive.rs` exposes `load_archive`, immutable program/case
 records, and `load_case(index)`. Every case restoration creates a new empty
-`ckb-testtool::Context` using only the report's dependency and input bytes. It
+`ckb-testtool::Context` using the report's dependency, input and header bytes. It
 does not reuse a producer Ledger, call `complete_tx`, insert a replacement
 verifier, rewrite witnesses or repair a transaction. The producer captures
 direct code dependencies referenced by recorded transactions, including
 one-off substitutions in rejected candidates. The original dependency order
-remains in each transaction's Molecule bytes. The current profile admits
-direct code dependencies and transactions without header dependencies.
+remains in each transaction's Molecule bytes. When transactions use HeaderDeps,
+the optional `headers` object maps each referenced CKB header hash to its packed
+Molecule Header bytes. The loader recomputes the hash and requires an exact
+resolution for every HeaderDep. Headerless v2 archives retain their format.
 
 Accepted cases must execute nonzero cycles and match their archived ordinary
 transaction cycle count. Rejected cases must fail with `ValidationFailure` in

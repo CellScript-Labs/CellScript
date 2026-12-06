@@ -47,8 +47,8 @@ fn runtime_range_for_call(
         | "__ckb_require_cell_type_deployment_line_handle"
         | "__ckb_require_cell_dep_deployment_line_verifier_handle" => Some(32),
         // These helpers load and size-check the complete packed Header before
-        // reading the typed field at its canonical RawHeader offset.
-        "__ckb_header_dep_block_number" | "__ckb_header_dep_timestamp_millis" => Some(208),
+        // reading a typed field or hashing the canonical bytes.
+        "__ckb_header_dep_block_number" | "__ckb_header_dep_timestamp_millis" | "__ckb_header_dep_hash" => Some(208),
         "__ckb_pipe_write_bytes" => args
             .get(1)
             .and_then(|value| match value {
@@ -781,6 +781,7 @@ fn ckb_v014_runtime_access(func: &str) -> Option<(&'static str, &'static str, &'
             Some(("header-dep-epoch-length", "LOAD_HEADER_BY_FIELD", "HeaderDep", "HeaderDepView.epoch_length"))
         }
         "__ckb_header_dep_block_number" => Some(("header-dep-block-number", "LOAD_HEADER", "HeaderDep", "HeaderDepView.block_number")),
+        "__ckb_header_dep_hash" => Some(("header-dep-hash", "LOAD_HEADER", "HeaderDep", "HeaderDepView.hash")),
         "__ckb_header_dep_timestamp_millis" => {
             Some(("header-dep-timestamp-millis", "LOAD_HEADER", "HeaderDep", "HeaderDepView.timestamp"))
         }

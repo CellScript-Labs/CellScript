@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Typed `HeaderDepView.hash` returns CKB BLAKE2b-256 over the exact packed
+208-byte Header. The checker validates the complete read, digest and caller
+output extent. Both signed swap intent paths compare the selected HeaderDep
+with the deployment genesis.
+
 Typed CKB Cell reads compose with the pinned BIP340 IPC path. The independent
 lifetime checker uses the verified private PIPE and SPAWN buffers and checks
 the WAIT helper's exact exit-byte storage and status forwarding.

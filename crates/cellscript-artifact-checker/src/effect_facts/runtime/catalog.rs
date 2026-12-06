@@ -234,6 +234,7 @@ impl RuntimeHelper {
             | H::CkbHeaderDepEpochStartBlockNumber
             | H::CkbHeaderDepEpochLength
             | H::CkbHeaderDepBlockNumber
+            | H::CkbHeaderDepHash
             | H::CkbHeaderDepTimestampMillis => RuntimeEffectTemplate {
                 reads: &[RuntimeRead::Field { source: R::Argument(0), access: A::Header }],
                 processes: &[],

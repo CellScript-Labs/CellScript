@@ -66,7 +66,7 @@ indexed item fails through the field-specific terminal error.
 | `ckb::output<T>(i)` | Output | `capacity`, `occupied_capacity`, `unoccupied_capacity`, `data_size`, `data_hash`, `lock_hash`, `type_hash`, `lock`, `type_script`, `output_index` | `OutputView<T>` | Same scalar/hash bounds; output index is derived from the closed source view. |
 | `ckb::group_output<T>(i)` | GroupOutput | Same field set as `OutputView<T>` | `OutputView<T>` | Same fixed widths; current Script-group-relative index. |
 | `ckb::cell_dep(i)` | CellDep | `capacity`, `occupied_capacity`, `unoccupied_capacity`, `data_size`, `data_hash`, `lock_hash`, `type_hash`, `lock`, `type_script` | `CellDepView` | Same fixed widths. Resolved dep position is runtime evidence; original DepGroup/OutPoint identity remains builder or manifest evidence. |
-| `ckb::header_dep(i)` | HeaderDep | `epoch_number: EpochNumber`, `epoch_start_block_number: BlockNumber`, `epoch_length: EpochLength`, `block_number: BlockNumber`, `timestamp: TimestampMillis` | `HeaderDepView` | Epoch fields are exact 8-byte `LOAD_HEADER_BY_FIELD` reads. Block/timestamp fields require an exact 208-byte `LOAD_HEADER` result and fixed RawHeader offsets. Bad source uses error 44, malformed size uses error 4, and missing/one-past-last HeaderDep uses error 45. |
+| `ckb::header_dep(i)` | HeaderDep | `epoch_number: EpochNumber`, `epoch_start_block_number: BlockNumber`, `epoch_length: EpochLength`, `block_number: BlockNumber`, `timestamp: TimestampMillis`, `hash: Hash` | `HeaderDepView` | Epoch fields are exact 8-byte `LOAD_HEADER_BY_FIELD` reads. Block number, timestamp and hash require an exact 208-byte `LOAD_HEADER` result. The scalar projections use fixed RawHeader offsets. The hash covers the complete packed Header, including its nonce, with CKB BLAKE2b-256. Bad source uses error 44, malformed size uses error 4, and missing/one-past-last HeaderDep uses error 45. |
 | `witness::args(i)` | Witness/Input | `size`; explicit `witness::*_exact32(view)` reads | `WitnessArgsView` | `size` is 8 bytes. Field projections stream the selected bytes and are executable only when that Molecule field is exactly 32 bytes, regardless of sibling-field or total WitnessArgs size; absent or non-32-byte values use error 4 and malformed/truncated values use errors 42/43. |
 | `witness::bounded_raw(view, max)` | inherited Input/Output/GroupInput/GroupOutput | `size`, exact byte/u32/u64 reads, `witness::bytes32`, full-view CKB Blake2b | `WitnessBytesView<raw,max>` | `max` is a compile-time unsigned bound in `0..=65536`. The logical value is the complete serialized witness. Reads and hashing stream from `LOAD_WITNESS` without materializing the value. |
 | `witness::bounded_lock(view, max)` | inherited witness source | Same bounded operations over `WitnessArgs.lock` | `WitnessBytesView<lock,max>` | Missing differs from `Some(empty)`; absent uses error 67, values above `max` use 68, and malformed field encoding uses 42/43. This read-only view does not grant signer authority. |
@@ -236,13 +236,12 @@ transaction identities at 96,109 cycles, 21,368 ELF bytes, a 20,000-byte
 checked stack frame, 145 witness bytes, a 594-byte transaction, and 73
 dependency bytes.
 
-Two optional extensions are not required by the frozen 0.30 corpus. No scenario
-consumes a full Header hash; typed epoch/block/timestamp fields already cover
-the admitted temporal portfolio. Multisig authorization uses the pinned
-standard multisig-v2 Lock and its `WitnessArgs.lock` ownership boundary, so
-CellScript does not recreate the Lock's prefix-preserving signing-message
-transform. Adding either operation later requires a separately admitted typed,
-bounded contract rather than widening v1 implicitly.
+The frozen 0.30 temporal corpus uses typed epoch, block number and timestamp.
+`HeaderDepView.hash` lets later applications bind the selected header to an
+exact hash, such as a configured genesis hash. The CKB node resolves and
+validates HeaderDeps. The script decides which header identity its policy
+requires. Multisig authorization uses the pinned standard multisig-v2 Lock
+and its `WitnessArgs.lock` ownership boundary.
 
 ## Deferred and excluded surfaces
 

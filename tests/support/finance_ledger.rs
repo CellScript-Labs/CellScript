@@ -40,12 +40,16 @@ impl Program {
     }
 
     pub fn compile_entry(root: &Path, name: &str, action: bool, entry: &'static str) -> Self {
+        Self::compile_entry_with_genesis(root, name, action, entry, [0x11; 32])
+    }
+
+    pub fn compile_entry_with_genesis(root: &Path, name: &str, action: bool, entry: &'static str, genesis: [u8; 32]) -> Self {
         let manifest = root.join("Cell.toml");
         let mut text = std::fs::read_to_string(&manifest).unwrap();
         if !text.contains("[environments.dev]") {
             text.push_str(&format!(
                 "\n[environments.dev]\nchain_id = \"finance-local-vm\"\ngenesis_hash = \"0x{}\"\n",
-                "11".repeat(32)
+                hex::encode(genesis)
             ));
             std::fs::write(&manifest, text).unwrap();
         }
@@ -202,9 +206,20 @@ impl Ledger {
     pub fn build(
         &self,
         inputs: &[packed::OutPoint],
+        outputs: Vec<Cell>,
+        change: usize,
+        witnesses: Vec<packed::Bytes>,
+    ) -> TransactionView {
+        self.build_with_header_deps(inputs, outputs, change, witnesses, &[])
+    }
+
+    pub fn build_with_header_deps(
+        &self,
+        inputs: &[packed::OutPoint],
         mut outputs: Vec<Cell>,
         change: usize,
         witnesses: Vec<packed::Bytes>,
+        header_deps: &[packed::Byte32],
     ) -> TransactionView {
         let input_capacity: u64 = inputs.iter().map(|point| u64::from(self.live[point].0.capacity())).sum();
         let fixed: u64 =
@@ -212,6 +227,7 @@ impl Ledger {
         outputs[change].0 = outputs[change].0.clone().as_builder().capacity(input_capacity.checked_sub(fixed + FEE).unwrap()).build();
         let tx = TransactionBuilder::default()
             .cell_deps(self.deps.clone())
+            .header_deps(header_deps.iter().cloned())
             .inputs(inputs.iter().map(|point| packed::CellInput::new_builder().previous_output(point.clone()).build()))
             .outputs(outputs.iter().map(|cell| cell.0.clone()))
             .outputs_data(outputs.iter().map(|cell| cell.1.pack()))
@@ -360,12 +376,17 @@ impl Ledger {
         }
         let mut archived_deps = self.deps.clone();
         let mut seen_deps: HashSet<_> = archived_deps.iter().cloned().collect();
+        let mut headers = std::collections::BTreeMap::new();
         // A candidate can substitute a deployed dependency without changing
         // the defaults used to build subsequent transactions.
         for record in &self.records {
             let raw = hex::decode(record["transaction"].as_str().unwrap()).unwrap();
             let transaction = packed::Transaction::from_slice(&raw).unwrap();
             archived_deps.extend(transaction.raw().cell_deps().into_iter().filter(|dep| seen_deps.insert(dep.clone())));
+            for hash in transaction.raw().header_deps() {
+                let header = &self.context.headers[&hash];
+                headers.insert(hex::encode(hash.as_slice()), hex::encode(header.data().as_slice()));
+            }
         }
         let dependencies = archived_deps
             .iter()
@@ -396,6 +417,9 @@ impl Ledger {
             "node_acceptance":null, "external_reproduction":null, "frozen_financial_budgets":false,
             "dependencies":dependencies, "cases":cases,"programs":manifest,"local_observations":local_observations,
         });
+        if !headers.is_empty() {
+            report["headers"] = json!(headers);
+        }
         report["archive_id"] = json!(archive_format::archive_identity(&report).unwrap());
         std::fs::write(directory.join("report.json"), serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     }

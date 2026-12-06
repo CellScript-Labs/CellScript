@@ -113,6 +113,20 @@ fn archived_transaction_input_dependency_and_source_tampering_fail_closed() {
     report["dependencies"].as_array_mut().unwrap().pop();
     write_report(dir.path(), report);
     rejected(dir.path(), "resolution");
+    if let Some(headers) = original.report()["headers"].as_object() {
+        let hash = headers.keys().next().unwrap();
+        let (dir, mut report) = snapshot(&source);
+        report["headers"].as_object_mut().unwrap().remove(hash);
+        write_report(dir.path(), report);
+        rejected(dir.path(), "resolution");
+
+        let (dir, mut report) = snapshot(&source);
+        let mut packed_header = hex::decode(report["headers"][hash].as_str().unwrap()).unwrap();
+        packed_header[0] ^= 1;
+        report["headers"][hash] = json!(hex::encode(packed_header));
+        write_report(dir.path(), report);
+        rejected(dir.path(), "integrity");
+    }
     let (dir, mut report) = snapshot(&source);
     let file = report["programs"][0]["files"]["sources.json"]["file"].as_str().unwrap().to_string();
     let mut sources: Value = serde_json::from_slice(&std::fs::read(dir.path().join(&file)).unwrap()).unwrap();

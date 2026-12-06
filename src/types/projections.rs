@@ -139,9 +139,10 @@ impl TypeChecker<'_> {
                         "epoch_length" => Ok(Type::Named(CKB_EPOCH_LENGTH_TYPE.to_string())),
                         "block_number" => Ok(Type::Named(CKB_BLOCK_NUMBER_TYPE.to_string())),
                         "timestamp" => Ok(Type::Named(CKB_TIMESTAMP_MILLIS_TYPE.to_string())),
+                        "hash" => Ok(Type::Hash),
                         _ => Err(CompileError::new(
                             format!(
-                                "unknown HeaderDepView field '{}'; expected epoch_number, epoch_start_block_number, epoch_length, block_number, or timestamp",
+                                "unknown HeaderDepView field '{}'; expected epoch_number, epoch_start_block_number, epoch_length, block_number, timestamp, or hash",
                                 field
                             ),
                             span,

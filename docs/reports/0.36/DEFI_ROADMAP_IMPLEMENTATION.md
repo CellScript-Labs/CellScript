@@ -2292,13 +2292,33 @@ mutation test rejects changes that move the exit-byte pointer to the
 saved-return slot or the caller frame.
 [BIP340 verifier ABI](../../CELLSCRIPT_SIGNATURE_VERIFIER_ABI.md)
 
-The signed genesis field currently comes from the frozen deployment
-configuration. CKB-VM tests reject signatures for a different domain and
-a different mandate instance. Checking the actual genesis against a
-consensus-resolved HeaderDep still needs an accessor for the CKB hash of
-the exact 208-byte packed header and an independent check of that machine
-path. The pinned CKB node already limits HeaderDeps to headers on the
-current main chain.
+The initial measurements above used the genesis frozen in the signed
+message. The compiler now admits `HeaderDepView.hash` as an ordinary typed
+projection. It reads the exact 208-byte packed Header and computes CKB
+BLAKE2b-256 over all of it. The checker binds the HeaderDep source, index
+domain, syscall status, exact width, complete digest path and caller-owned
+32-byte output. The source grammar and package format already express this
+property and its use.
+
+Registration and both execution modes compare HeaderDep 0 with the frozen
+genesis. The two execution modes reject an absent header and a different
+resolved header even when their authorizations are otherwise valid.
+Revocation and refund retain their native owner checks. Both paths use the
+same raw transaction, pool predecessor, custody Cells, signer and recipient.
+
+| Authorization path with genesis check | Swap cycles | Swap bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Registered | 4,126,443 | 3,363 | 413 |
+| Detached | 7,768,575 | 3,363 | 413 |
+
+The header raises both swap costs by 15,407 cycles and 32 transaction bytes.
+The first registered authorization used 2,735,472 cycles and 1,381 bytes in
+a separate owner-signed transaction. The VM archive includes packed Header
+resolutions so replay can reconstruct fresh contexts. These fixtures use
+synthetic resolved headers. CKB consensus checks HeaderDep membership in
+the current canonical chain. Private-node acceptance for the complete
+signed intent, delegated LP operations and batched authorizations remain
+open.
 [Pinned CKB HeaderDep validation](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/verification/contextual/src/contextual_block_verifier.rs#L74-L84)
 
 [Hook execution contract](https://github.com/CellScript-Labs/CellScript/issues/69)

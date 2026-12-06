@@ -21,6 +21,10 @@ fn script_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbScriptHash)
 }
 
+fn header_operation(operation: &crate::TypedSemanticOperation) -> bool {
+    helper(operation) == Some(RuntimeHelper::CkbHeaderDepHash)
+}
+
 fn helper(operation: &crate::TypedSemanticOperation) -> Option<RuntimeHelper> {
     operation
         .call
@@ -35,7 +39,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
     let targets = record
         .entries
         .iter()
-        .filter(|entry| matches!(entry.id.as_str(), SCRIPT | MEMORY))
+        .filter(|entry| matches!(entry.id.as_str(), SCRIPT | MEMORY | header_hash::OWNER))
         .filter_map(|entry| record.blocks.iter().find(|block| block.id == entry.entry_block).map(|block| block.range.start))
         .collect::<BTreeSet<_>>();
     let mut callers = record
@@ -47,7 +51,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
                 .blocks
                 .iter()
                 .flat_map(|block| &block.operations)
-                .any(|operation| script_operation(operation) || memory_operation(operation))
+                .any(|operation| script_operation(operation) || memory_operation(operation) || header_operation(operation))
         })
         .map(|entry| entry.id.clone())
         .collect::<BTreeSet<_>>();
@@ -68,9 +72,14 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
 pub(super) fn calls(
     record: &VerifiedLoweringRecord,
     elf: &ParsedElf,
-    script: bool,
+    owner: &str,
 ) -> Result<BTreeMap<u64, Option<i64>>, CheckerError> {
-    let expected_operation = if script { script_operation } else { memory_operation };
+    let expected_operation: fn(&crate::TypedSemanticOperation) -> bool = match owner {
+        SCRIPT => script_operation,
+        MEMORY => memory_operation,
+        header_hash::OWNER => header_operation,
+        _ => return Err(invalid("unknown hash call inventory")),
+    };
     let expected_count = record
         .typed_semantics
         .entries
@@ -79,7 +88,7 @@ pub(super) fn calls(
         .flat_map(|block| &block.operations)
         .filter(|operation| expected_operation(operation))
         .count();
-    let Some(entry) = record.entries.iter().find(|entry| entry.id == if script { SCRIPT } else { MEMORY }) else {
+    let Some(entry) = record.entries.iter().find(|entry| entry.id == owner) else {
         return if expected_count == 0 { Ok(BTreeMap::new()) } else { Err(invalid("typed hash has no runtime helper")) };
     };
     let target = record
@@ -100,9 +109,21 @@ pub(super) fn calls(
             current.insert(block.owner_entry.as_str(), id);
         }
         for &address in addresses.range(block.range.start..block.range.end) {
+            if owner == header_hash::OWNER {
+                let position = elf
+                    .instructions
+                    .binary_search_by_key(&address, |instruction| instruction.address)
+                    .map_err(|_| invalid("header hash caller has no decoded instruction"))?;
+                let call = elf.instructions[position].word;
+                if !matches!(call & 0xfff, 0x0ef | 0x0e7) {
+                    return Err(invalid("header hash is entered without a returning call"));
+                }
+            }
             if typed.contains(block.owner_entry.as_str()) {
                 let id = *current.get(block.owner_entry.as_str()).ok_or_else(|| invalid("hash call has no typed body block"))?;
                 actual.entry((&block.owner_entry, id)).or_default().push(address);
+            } else if owner == header_hash::OWNER {
+                return Err(invalid("header hash call has no typed owner"));
             }
         }
     }
@@ -116,6 +137,7 @@ pub(super) fn calls(
             }
             for (operation, address) in expected.into_iter().zip(addresses) {
                 let data = helper(operation) == Some(RuntimeHelper::CkbHashDataPacked);
+                let script = owner == SCRIPT;
                 let width = if script || data {
                     let operand = operation
                         .operands

@@ -142,6 +142,58 @@ impl CodeGenerator {
         self.emit_process_failure(CellScriptRuntimeError::CkbSourceViewInvalid);
     }
 
+    pub(super) fn emit_runtime_header_dep_hash(&mut self, enabled: bool) {
+        self.emit_global("__ckb_header_dep_hash");
+        self.emit_label("__ckb_header_dep_hash");
+        if !enabled {
+            self.emit_process_failure(CellScriptRuntimeError::ConsumeInvalidOperand);
+            return;
+        }
+
+        const SIZE_OFFSET: usize = 0;
+        const OUTPUT_OFFSET: usize = 8;
+        const RETURN_OFFSET: usize = 16;
+        const HEADER_OFFSET: usize = 32;
+        const FRAME_SIZE: usize = HEADER_OFFSET + ckb_abi::header::SERIALIZED_SIZE;
+        const _: () = assert!(FRAME_SIZE.is_multiple_of(16));
+
+        let invalid = self.fresh_label("header_hash_view_invalid");
+        let malformed = self.fresh_label("header_hash_malformed");
+        let abi = self.runtime_abi();
+        self.emit_stack_adjustment(-(FRAME_SIZE as i64));
+        self.emit_stack_store("ra", RETURN_OFFSET);
+        self.emit_stack_store("a1", OUTPUT_OFFSET);
+        // Only the HeaderDep tag is admissible. The low word is its index.
+        self.emit("srli t0, a0, 32");
+        self.emit(format!("li t2, {}", abi.source_header_dep));
+        self.emit(format!("bne t0, t2, {invalid}"));
+        self.emit("slli a3, a0, 32");
+        self.emit("srli a3, a3, 32");
+        self.emit(format!("li t0, {}", ckb_abi::header::SERIALIZED_SIZE));
+        self.emit_stack_store("t0", SIZE_OFFSET);
+        self.emit_sp_addi("a0", HEADER_OFFSET);
+        self.emit_sp_addi("a1", SIZE_OFFSET);
+        self.emit("li a2, 0");
+        self.emit("mv a4, t2");
+        self.emit(format!("li a7, {}", abi.load_header));
+        self.emit("ecall");
+        self.emit_return_on_syscall_error(CellScriptRuntimeError::HeaderDepMissing);
+        self.emit_stack_load("t0", SIZE_OFFSET);
+        self.emit(format!("li a1, {}", ckb_abi::header::SERIALIZED_SIZE));
+        self.emit(format!("bne t0, a1, {malformed}"));
+        self.emit_sp_addi("a0", HEADER_OFFSET);
+        self.emit_stack_load("a2", OUTPUT_OFFSET);
+        self.emit("call __ckb_hash_blake2b_var");
+        self.emit_stack_load("ra", RETURN_OFFSET);
+        self.emit_stack_adjustment(FRAME_SIZE as i64);
+        self.emit("ret");
+
+        self.emit_label(&malformed);
+        self.emit_process_failure(CellScriptRuntimeError::ExactSizeMismatch);
+        self.emit_label(&invalid);
+        self.emit_process_failure(CellScriptRuntimeError::CkbSourceViewInvalid);
+    }
+
     pub(super) fn emit_runtime_input_field_u64(
         &mut self,
         symbol: &str,

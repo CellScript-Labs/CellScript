@@ -631,3 +631,49 @@ fn checker_binds_zero_lock_signing_domain_to_runtime_access_and_typed_call() {
     assert_eq!(error.code, CheckerRejectionCode::V2410MetadataBindingMismatch);
     assert!(error.message.contains("typed bounded sighash call"), "{error}");
 }
+
+#[test]
+fn checker_binds_the_complete_header_hash_read_and_digest() {
+    let fixture = Fixture::from_result(
+        compile(
+            r#"
+module header_hash_machine;
+action inspect(witness index: u64, witness expected: Hash) -> u64 {
+    require ckb::header_dep(index).hash == expected;
+    return 0;
+}
+"#,
+            CompileOptions {
+                edition: CURRENT_EDITION,
+                target: Some("riscv64-elf".to_string()),
+                target_profile: Some("ckb".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    fixture.check().unwrap();
+    let site = fixture
+        .record
+        .syscall_sites
+        .iter()
+        .find(|site| site.contract == "ckb-header-dep-hash-v1")
+        .expect("typed HeaderDep hash LOAD_HEADER");
+    let decoded = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+
+    for (delta, mutation) in [
+        (-32_i64, "syscall input length"),
+        (-16, "syscall offset"),
+        (-12, "syscall source"),
+        (4, "syscall status guard"),
+        (20, "digest input length"),
+        (28, "digest input address"),
+        (32, "digest output address"),
+    ] {
+        let address = site.address.checked_add_signed(delta).unwrap();
+        let instruction = decoded.instructions.iter().find(|instruction| instruction.address == address).unwrap();
+        let mut changed = fixture.clone();
+        changed.replace_machine_word(address, instruction.word ^ (1 << 20));
+        assert!(changed.check().is_err(), "rebound mutation passed: {mutation}");
+    }
+}

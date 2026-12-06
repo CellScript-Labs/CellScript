@@ -184,6 +184,7 @@ public lock verify(witness operation: u64, witness signature: [u8; 64]) {
     let outputs = ckb::cell_count(source::output(0));
     let group = ckb::cell_count(source::group_input(0));
     if operation <= EXECUTE_DETACHED {
+        require ckb::header_dep(0).hash == genesis_hash();
         require (inputs == 6) && (outputs == 7) && (group == 2);
         require valid_state_input(3, lock, instance);
         let state = ckb::input::<IntentState>(3).data;
@@ -217,6 +218,7 @@ public lock verify(witness operation: u64, witness signature: [u8; 64]) {
     require ckb::cell_capacity(source::input(0)) == ckb::cell_capacity(source::output(0));
     let next = ckb::output::<IntentState>(0).data;
     if operation == REGISTER {
+        require ckb::header_dep(0).hash == genesis_hash();
         require (state.registered == Hash::zero()) && (next.nonce == state.nonce);
         require next.registered == authorization(instance, scope, state.nonce);
     } else {

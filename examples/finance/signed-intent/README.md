@@ -52,9 +52,11 @@ The 152-byte authorization message concatenates the 16 ASCII bytes
 genesis binding, the 32-byte mandate Type ID Script hash, the 32-byte CKB
 BLAKE2b hash of the scope, and the little-endian nonce. BIP340 signs the
 CKB BLAKE2b-256 digest of that message. The network label also matches the
-authenticated pool data. The genesis binding is frozen in the deployment.
-A consensus-backed comparison with the actual genesis header requires an
-exact HeaderDep hash accessor or a separately admitted chain proof.
+authenticated pool data. Each execution and registration requires the
+deployment genesis as the first transaction HeaderDep. The Lock hashes the
+complete packed header through `HeaderDepView.hash` and compares all 32 bytes
+to the frozen genesis. CKB nodes check HeaderDep membership in their canonical
+chain. The owner uses the ordinary native Lock path for revocation and refund.
 The current profile uses nonce revocation and has no clock field.
 
 The detached verifier is the exact `cellscript-btc-bip340-ipc-v0` build
@@ -81,6 +83,8 @@ CELLSCRIPT_FINANCE_BIP340_ELF=/absolute/path/to/novaseal_btc_verifier_riscv \
 The VM fixture runs both authorizations against the same raw transaction,
 then signs a rebuilt transaction after an independent market swap. It
 consumes the nonce, exercises the revoked world state, and reconciles the
-owner refund. The test records the original transactions, resolved inputs,
-and verifier dependency in `target/finance-protocol-evidence/signed-intent`.
+owner refund. Both modes reject a missing header and a different resolved
+header. The archive stores the original transactions, packed headers, resolved
+inputs and verifier dependency in `target/finance-protocol-evidence/signed-intent`.
+The VM uses locally resolved headers.
 [VM fixture](../../../tests/support/finance_signed_intent.rs)

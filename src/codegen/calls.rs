@@ -401,7 +401,8 @@ impl CodeGenerator {
                 self.emit(format!("# call {}", func));
                 self.emit_runtime_input_out_point_tx_hash_call(dest, helper, args)
             }
-            RuntimeHelper::CkbCellDataHashField
+            RuntimeHelper::CkbHeaderDepHash
+            | RuntimeHelper::CkbCellDataHashField
             | RuntimeHelper::CkbCellLockArgs32
             | RuntimeHelper::CkbCellLockCodeHash
             | RuntimeHelper::CkbCellLockHash
@@ -409,7 +410,7 @@ impl CodeGenerator {
             | RuntimeHelper::CkbCellTypeCodeHash
             | RuntimeHelper::CkbCellTypeHash => {
                 self.emit(format!("# call {}", func));
-                self.emit_runtime_cell_script_hash_field_call(dest, helper, args)
+                self.emit_runtime_view_hash_call(dest, helper, args)
             }
             RuntimeHelper::CkbCellDataBytes32 => {
                 self.emit(format!("# call {}", func));
@@ -1285,12 +1286,7 @@ impl CodeGenerator {
         Ok(())
     }
 
-    fn emit_runtime_cell_script_hash_field_call(
-        &mut self,
-        dest: Option<&IrVar>,
-        helper: RuntimeHelper,
-        args: &[IrOperand],
-    ) -> Result<()> {
+    fn emit_runtime_view_hash_call(&mut self, dest: Option<&IrVar>, helper: RuntimeHelper, args: &[IrOperand]) -> Result<()> {
         let func = helper.symbol();
         let Some(dest) = dest else {
             return Err(invalid_runtime_call(func));
@@ -1305,22 +1301,24 @@ impl CodeGenerator {
             return Err(invalid_runtime_call(func));
         }
         let Some(size_offset) = self.cell_buffer_size_offsets.get(&dest.id).copied() else {
-            self.emit("# cellscript abi: ScriptRef hash destination has no 32-byte storage; fail closed");
+            self.emit("# cellscript abi: view hash destination has no 32-byte storage; fail closed");
             self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
             return Ok(());
         };
         let Some(buffer_offset) = self.cell_buffer_offsets.get(&dest.id).copied() else {
-            self.emit("# cellscript abi: ScriptRef hash destination has no buffer storage; fail closed");
+            self.emit("# cellscript abi: view hash destination has no buffer storage; fail closed");
             self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
             return Ok(());
         };
 
-        self.emit("# cellscript abi: load SourceView ScriptRef hash field into addressable Hash");
+        self.emit("# cellscript abi: materialize view hash in caller-owned storage");
         self.emit("li t0, 32");
         self.emit_schema_size_store("t0", size_offset);
         self.emit_operand_to_register("a0", &args[0]);
         self.emit_sp_addi("a1", buffer_offset);
-        self.emit_sp_addi("a2", size_offset);
+        if helper != RuntimeHelper::CkbHeaderDepHash {
+            self.emit_sp_addi("a2", size_offset);
+        }
         self.emit(format!("call {}", func));
         let ok_label = self.fresh_label("script_ref_hash_ok");
         self.emit(format!("beqz a0, {}", ok_label));

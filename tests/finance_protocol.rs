@@ -65,15 +65,21 @@ struct Programs {
 
 impl Programs {
     fn compile() -> Self {
+        Self::compile_with_genesis([0x11; 32])
+    }
+
+    fn compile_with_genesis(genesis: [u8; 32]) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
         let root = directory.path();
         copy_package(&repository.join("examples/finance"), &root.join("finance"));
         copy_package(&repository.join("examples/finance_math"), &root.join("finance_math"));
-        let asset = Program::compile(&root.join("finance/asset"), "asset", true);
-        let reserve = Program::compile(&root.join("finance/reserve"), "reserve", false);
-        let lp = Program::compile(&root.join("finance/lp"), "lp", true);
-        let minimum = Program::compile(&root.join("finance/minimum"), "minimum", false);
+        let compile =
+            |name, action| Program::compile_entry_with_genesis(&root.join("finance").join(name), name, action, "verify", genesis);
+        let asset = compile("asset", true);
+        let reserve = compile("reserve", false);
+        let lp = compile("lp", true);
+        let minimum = compile("minimum", false);
         let mut deployment = String::from("module finance_deployment;\n");
         for (name, hash) in [
             ("asset_code_hash", cellscript_artifact_checker::ckb_blake2b256(asset.code())),
@@ -87,7 +93,7 @@ impl Programs {
             deployment.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
         }
         std::fs::write(root.join("finance/deployment/src/lib.cell"), deployment).unwrap();
-        let pool = Program::compile(&root.join("finance/pool"), "pool", false);
+        let pool = compile("pool", false);
         Self { _directory: directory, evidence_namespace: "pool", asset, reserve, lp, minimum, pool }
     }
 

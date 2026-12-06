@@ -386,6 +386,13 @@ pub(super) fn header_dep_syscall_contract(owner_entry: &str) -> Option<HeaderDep
             buffer_bytes: 208,
             result_stack_offset: Some(32),
         }),
+        "runtime:__ckb_header_dep_hash" => Some(HeaderDepSyscallContract {
+            name: "ckb-header-dep-hash-v1",
+            syscall_number: 2072,
+            field_id: None,
+            buffer_bytes: 208,
+            result_stack_offset: None,
+        }),
         "runtime:__ckb_header_dep_timestamp_millis" => Some(HeaderDepSyscallContract {
             name: "ckb-header-dep-timestamp-millis-v1",
             syscall_number: 2072,
@@ -417,6 +424,10 @@ pub(super) fn validate_header_dep_syscall_site(
         || site.buffer_limit_bytes != expected.buffer_bytes
     {
         return Err(header_dep_machine_error(site, "the declared HeaderDep syscall contract differs from its helper"));
+    }
+
+    if block.owner_entry == crate::nested_machine::HEADER_HASH_OWNER {
+        return Ok(());
     }
 
     let word = |delta: i64| -> Result<u32, CheckerError> {

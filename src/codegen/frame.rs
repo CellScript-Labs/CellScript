@@ -744,6 +744,7 @@ impl CodeGenerator {
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellLockHash
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellTypeHash
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellDataHashField
+                                    | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbHeaderDepHash
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellDataBytes32
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellLockCodeHash
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellTypeCodeHash

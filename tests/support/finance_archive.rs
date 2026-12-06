@@ -4,7 +4,12 @@
 //! or correspondence to a remote node's live Cell set.
 use cellscript_artifact_checker::{CheckerBudgets, SourceArtifactMap, VerifiedLoweringRecord};
 use ckb_testtool::{
-    ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*},
+    ckb_types::{
+        bytes::Bytes,
+        core::{HeaderView, TransactionView},
+        packed,
+        prelude::*,
+    },
     context::Context,
 };
 use serde_json::{json, Value};
@@ -88,6 +93,7 @@ pub struct Archive {
     report: Value,
     programs: Vec<ArchivedProgram>,
     dependencies: Vec<Cell>,
+    headers: BTreeMap<packed::Byte32, HeaderView>,
     cases: Vec<Value>,
     local_observations: Vec<Value>,
     transactions: Vec<TransactionView>,
@@ -120,6 +126,9 @@ impl Archive {
             context.create_cell_with_out_point(cell.point.clone(), cell.output.clone(), cell.data.clone());
         }
         require(context.cells.len() == self.dependencies.len() + self.inputs[index].len(), "resolution", "restored Cells alias")?;
+        for hash in self.transactions[index].header_deps() {
+            context.insert_header(self.headers[&hash].clone());
+        }
         Ok((context, self.transactions[index].clone(), case.clone()))
     }
 
@@ -357,6 +366,18 @@ pub fn load_archive(directory: &Path) -> Result<Archive> {
             "checked ELF is absent from archived CellDeps",
         )?;
     }
+    let mut headers = BTreeMap::new();
+    if let Some(entries) = report.get("headers") {
+        let entries = entries.as_object().ok_or_else(|| error("parse", "header resolutions must be an object"))?;
+        for (hash, header) in entries {
+            let encoded = header.as_str().ok_or_else(|| error("parse", "header resolution must contain packed bytes"))?;
+            require(encoded.len() == packed::Header::TOTAL_SIZE * 2, "parse", "header resolution has an invalid length")?;
+            let data = hex::decode(encoded).map_err(|e| error("parse", format!("header: {e}")))?;
+            let header = packed::Header::from_slice(&data).map_err(|e| error("parse", format!("Header Molecule: {e}")))?.into_view();
+            require(*hash == hex::encode(header.hash().as_slice()), "integrity", "packed Header hash differs")?;
+            headers.insert(header.hash(), header);
+        }
+    }
     let cases = array(&report, "cases")?.clone();
     let local_observations = match report.get("local_observations") {
         None => Vec::new(),
@@ -417,7 +438,11 @@ pub fn load_archive(directory: &Path) -> Result<Archive> {
             "integrity",
             "witness byte count differs",
         )?;
-        require(tx.header_deps().is_empty(), "resolution", "archive lacks header resolutions")?;
+        require(
+            tx.header_deps().into_iter().all(|hash| headers.contains_key(&hash)),
+            "resolution",
+            "transaction HeaderDep is unresolved",
+        )?;
         for dep in tx.cell_deps() {
             require(
                 u8::from(dep.dep_type()) == 0 && points.contains(dep.out_point().as_slice()),
@@ -466,5 +491,5 @@ pub fn load_archive(directory: &Path) -> Result<Archive> {
         inputs.push(resolved);
         transactions.push(tx);
     }
-    Ok(Archive { report, programs, dependencies, cases, local_observations, transactions, inputs })
+    Ok(Archive { report, programs, dependencies, headers, cases, local_observations, transactions, inputs })
 }
