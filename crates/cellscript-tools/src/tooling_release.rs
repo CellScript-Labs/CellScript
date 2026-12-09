@@ -79,14 +79,6 @@ fn changelog_head() -> &'static Regex {
     })
 }
 
-/// Compute `release_surface`: first two dotted components of the version with
-/// any `-pre-release` stripped. Mirrors
-/// `".".join(crate_version.split("-", 1)[0].split(".")[:2])`.
-fn release_surface(crate_version: &str) -> String {
-    let base = crate_version.split('-').next().unwrap_or(crate_version);
-    base.split('.').take(2).collect::<Vec<_>>().join(".")
-}
-
 /// Entry point. Returns `Ok(())` on a valid boundary and a stable diagnostic on
 /// failure.
 pub fn run(root: &Path) -> Result<()> {
@@ -123,7 +115,6 @@ pub fn run(root: &Path) -> Result<()> {
         })
         .unwrap_or_default();
 
-    let surface = release_surface(&crate_version);
     let changelog_match = changelog_head().captures(&changelog);
 
     // Candidate inventories must never pass the release workflow through the
@@ -143,8 +134,11 @@ pub fn run(root: &Path) -> Result<()> {
     }
     for (start, end) in [("run_release_quick_gate() {", "run_release_gate() {"), ("run_release_gate() {", "case \"$MODE\" in")] {
         let body = slice_between(&gate, start, end)?;
+        let source = body.find("\n    check_release_source_identity\n");
+        let corpus = body.find("\n    check_release_business_corpus\n");
+        let ci = body.find("\n    run_ci_gate\n");
         require(
-            body.contains("check_release_source_identity\n    check_release_business_corpus\n    run_ci_gate"),
+            matches!((source, corpus, ci), (Some(source), Some(corpus), Some(ci)) if source < corpus && corpus < ci),
             format!("{start} must run strict business acceptance before CI"),
         )?;
     }
@@ -169,19 +163,16 @@ pub fn run(root: &Path) -> Result<()> {
         extension_changelog.contains(&format!("## {crate_version}")),
         "VS Code extension changelog must include the current package version",
     )?;
+    let source_contract = cellscript::source_language_contract();
     require(
-        extension_readme.contains(&format!("current {surface} authoring surface")),
-        "VS Code extension README must name the current authoring surface",
-    )?;
-    require(
-        !extension_readme.contains("current 0.15 authoring surface"),
-        "VS Code extension README must not describe the current surface as 0.15",
+        extension_readme.contains(&format!("`{}`", source_contract.source_semantics)),
+        format!("VS Code extension README must name the current source contract {}", source_contract.source_semantics),
     )?;
 
     // --- Stage C: source-pin contains checks ------------------------------
     require_contains(root, "src/lib.rs", &[r#"pub const VERSION: &str = env!("CARGO_PKG_VERSION");"#])?;
     require_contains(root, "src/main.rs", &["#[command(version = cellscript::VERSION)]"])?;
-    require_contains(root, "README.md", &[format!("version = \"{crate_version}\"")])?;
+    require_contains(root, "README.md", &[format!("| Native workspace version | `{crate_version}` |")])?;
 
     // --- Stage D: wiki gate-version loop -----------------------------------
     for wiki_path in &[
@@ -427,7 +418,7 @@ pub fn run(root: &Path) -> Result<()> {
     )?;
     require_contains(
         root,
-        "README.md",
+        "docs/wiki/Tutorial-07-LSP-and-Tooling.md",
         &["cellc action build", "cellc gen-builder --target typescript", "cellc package verify", "cellc registry verify --live"],
     )?;
     let website_scripts = website_package_json
