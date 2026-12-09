@@ -171,6 +171,7 @@ struct Options {
     observe_history: bool,
     concentrated: bool,
     unified_range_receipt: bool,
+    price_observation: bool,
     concentrated_migration: Option<concentrated::MigrationLane>,
     mixed_pool_route: Option<concentrated::MixedRouteLane>,
     split_route: bool,
@@ -222,6 +223,7 @@ impl Options {
             observe_history: false,
             concentrated: false,
             unified_range_receipt: false,
+            price_observation: false,
             concentrated_migration: None,
             mixed_pool_route: None,
             split_route: false,
@@ -272,8 +274,11 @@ impl Options {
                 "--observe-history" => value.observe_history = next.parse().context("--observe-history expects true or false")?,
                 "--lane" => {
                     value.operations = next == "operations";
-                    value.concentrated = matches!(next.as_str(), "concentrated-pool" | "concentrated-unified");
-                    value.unified_range_receipt = next == "concentrated-unified";
+                    value.price_observation =
+                        matches!(next.as_str(), "concentrated-observation-split" | "concentrated-observation-unified");
+                    value.concentrated =
+                        value.price_observation || matches!(next.as_str(), "concentrated-pool" | "concentrated-unified");
+                    value.unified_range_receipt = matches!(next.as_str(), "concentrated-unified" | "concentrated-observation-unified");
                     value.concentrated_migration = match next.as_str() {
                         "concentrated-position-migration" => Some(concentrated::MigrationLane::Skip),
                         "concentrated-position-migration-split" => Some(concentrated::MigrationLane::Split),
@@ -306,8 +311,8 @@ impl Options {
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
-                        _ if value.mixed_pool_route.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, authorized-pool-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ if value.mixed_pool_route.is_some() || value.price_observation => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, authorized-pool-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -395,7 +400,13 @@ impl Options {
     }
 
     fn lane(&self) -> &'static str {
-        if self.concentrated && self.unified_range_receipt {
+        if self.price_observation {
+            if self.unified_range_receipt {
+                "concentrated-observation-unified"
+            } else {
+                "concentrated-observation-split"
+            }
+        } else if self.concentrated && self.unified_range_receipt {
             "concentrated-unified"
         } else if let Some(lane) = self.concentrated_migration {
             lane.name()
@@ -491,6 +502,7 @@ fn application_source_hashes() -> Value {
         ("support/frozen_artifact.rs", include_str!("support/frozen_artifact.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
+        ("finance_node/concentrated_price_observation.rs", include_str!("finance_node/concentrated_price_observation.rs")),
         ("finance_node/concentrated_multiple_positions.rs", include_str!("finance_node/concentrated_multiple_positions.rs")),
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
         ("finance_node/fee_treasury.rs", include_str!("finance_node/fee_treasury.rs")),
@@ -901,6 +913,9 @@ fn execute(options: &Options) -> Result<()> {
         options.artifact_assurance,
     )?;
     node.c4 = options.c4;
+    if options.price_observation {
+        node.node.set_block_interval(std::num::NonZeroU64::new(1000).unwrap());
+    }
     let result = (|| -> Result<()> {
         if options.temporal {
             eprintln!("[finance-node] exercising the six CKB input time domains");
@@ -965,8 +980,14 @@ fn execute(options: &Options) -> Result<()> {
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
             }
-            eprintln!("[finance-node] deploying and exercising the two concentrated pools");
-            concentrated_pools = Some(concentrated::run(&mut node, &programs)?);
+            if options.price_observation {
+                eprintln!("[finance-node] checking the authenticated concentrated observation page");
+                concentrated_pools =
+                    Some(concentrated::run_price_observation(&mut node, &programs, &options.cellc, &mut protocol_elf_hashes)?);
+            } else {
+                eprintln!("[finance-node] deploying and exercising the two concentrated pools");
+                concentrated_pools = Some(concentrated::run(&mut node, &programs)?);
+            }
             return Ok(());
         }
         let programs = protocol::Programs::compile(&options.root, &node.run_dir, &options.cellc, &node, options.include_orders)?;

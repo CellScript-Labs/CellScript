@@ -84,6 +84,7 @@ pub struct Program {
     pub metadata: CompileMetadata,
     pub action: bool,
     pub entry: String,
+    pub artifact: Option<String>,
     pub encoding_nanoseconds: Counter<u64>,
     pub encoding_calls: Counter<u64>,
 }
@@ -102,10 +103,10 @@ impl Program {
         backend: &Backend,
         artifacts: &Path,
     ) -> Result<Self> {
-        let (action, entry) = match &selection {
-            EntrySelection::Action(entry) => (true, entry.clone()),
-            EntrySelection::Lock(entry) => (false, entry.clone()),
-            _ => bail!("{name} requires a named Lock or action"),
+        let artifact = match &selection {
+            EntrySelection::Artifact(artifact) => Some(artifact.clone()),
+            EntrySelection::Action(_) | EntrySelection::Lock(_) => None,
+            _ => bail!("{name} requires a named artifact, Lock or action"),
         };
         pin_environment(root, &backend.chain, &backend.genesis)?;
         let locked = Command::new(cellc).current_dir(root).args(["lock", "--json"]).output()?;
@@ -114,11 +115,30 @@ impl Program {
         }
         let lock = fs::read(root.join("Cell.lock"))?;
         let package = Utf8Path::from_path(root).context("non-UTF8 package path")?;
-        let module = ProgramModule::compile(package, "dev", selection, backend.artifact_assurance)?;
+        let module = ProgramModule::compile(package, "dev", selection.clone(), backend.artifact_assurance)?;
         if fs::read(root.join("Cell.lock"))? != lock {
             bail!("compilation mutated the package lock");
         }
         let metadata = module.write(artifacts, name)?;
+        let (action, entry) = match selection {
+            EntrySelection::Action(entry) => (true, entry),
+            EntrySelection::Lock(entry) => (false, entry),
+            EntrySelection::Artifact(_) => {
+                let (kind, entry) = metadata
+                    .typed_semantics
+                    .foundation
+                    .entry_contract
+                    .exact_entry
+                    .split_once(':')
+                    .context("named artifact has no exact entry")?;
+                match kind {
+                    "action" => (true, entry.to_owned()),
+                    "lock" => (false, entry.to_owned()),
+                    _ => bail!("{name} does not select an ordinary action or Lock"),
+                }
+            }
+            _ => unreachable!("entry selection checked before compilation"),
+        };
         let generated = Command::new(cellc)
             .args(["gen-builder", "--metadata"])
             .arg(artifacts.join(format!("{name}.elf.meta.json")))
@@ -135,6 +155,7 @@ impl Program {
             metadata,
             action,
             entry,
+            artifact,
             encoding_nanoseconds: Counter::new(0),
             encoding_calls: Counter::new(0),
         })
@@ -438,7 +459,7 @@ impl Backend {
             if observed["tx_status"]["status"] == "rejected" {
                 bail!("node rejected original transaction: {observed}");
             }
-            self.node.rpc("generate_block", vec![])?;
+            self.node.generate_block()?;
             std::thread::sleep(Duration::from_millis(50));
         }
         bail!("original transaction did not commit within the bounded mining window");

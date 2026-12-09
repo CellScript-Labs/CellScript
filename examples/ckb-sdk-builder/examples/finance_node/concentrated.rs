@@ -43,8 +43,11 @@ mod position_migration;
 pub(super) use position_migration::{run as run_position_migration, MigrationLane};
 #[path = "concentrated_position_intent.rs"]
 mod position_intent;
+#[path = "concentrated_price_observation.rs"]
+mod price_observation;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
+pub(super) use price_observation::run as run_price_observation;
 #[path = "concentrated_swap_batch.rs"]
 mod swap_batch;
 #[path = "concentrated_swap_transcript.rs"]
@@ -1011,8 +1014,17 @@ fn submit_with_budget(
     tx: &TransactionView,
     budget: CommitBudget,
 ) -> Result<(TransactionView, Value)> {
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
-    let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    submit_programs(node, &programs.all(), tx, &budget)
+}
+
+fn submit_programs(
+    node: &Backend,
+    programs: &[&Program],
+    tx: &TransactionView,
+    budget: &CommitBudget,
+) -> Result<(TransactionView, Value)> {
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), programs, node, tx)?;
+    let (signed, signing) = prepared.sign(programs, node)?;
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
     let pool = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;

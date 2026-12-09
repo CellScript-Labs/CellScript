@@ -170,6 +170,9 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
             ProgramModule::Compiled(module) => {
                 compiled_modules.insert(id.clone(), module.as_ref());
                 artifact["compiled_source"] = json!({"package":relative(&program.package_root)?,"environment":"dev"});
+                if let Some(name) = &program.artifact {
+                    artifact["compiled_source"]["artifact"] = json!(name);
+                }
             }
             ProgramModule::Independent(_) => {
                 artifact["files"]["lowering_record"] = json!(relative(&artifacts.join(format!("{stem}.elf.lowering.json")))?);

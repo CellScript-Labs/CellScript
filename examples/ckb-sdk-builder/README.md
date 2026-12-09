@@ -584,6 +584,46 @@ for lane in concentrated-pool concentrated-unified; do
 done
 ```
 
+#### Authenticated price observation pages
+
+The observation fixture publishes four consecutive observations alongside
+signed pool donations. It also commits a pool transition without an
+observation and checks that the page refuses to append across that gap.
+The node rejects a substituted creation header and a changed integral
+through the page Type. The fixture mines its normal templates at a fixed
+one-second interval so the actual header dependencies and signed
+transactions are reproducible within each assurance pair.
+
+```bash
+for lane in concentrated-observation-split concentrated-observation-unified; do
+  for mode in developer architect; do
+    assurance=()
+    if [ "$mode" = architect ]; then
+      assurance=(--artifact-assurance independent)
+    fi
+    cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+      --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+      --cellc target/debug/cellc --lane "$lane" \
+      --run-dir "target/finance-node/$lane-$mode" "${assurance[@]}" || exit
+  done
+done
+
+cargo run --locked -p cellscript-tools -- check-finance-observation-assurance \
+  --split-developer target/finance-node/concentrated-observation-split-developer \
+  --split-architect target/finance-node/concentrated-observation-split-architect \
+  --unified-developer target/finance-node/concentrated-observation-unified-developer \
+  --unified-architect target/finance-node/concentrated-observation-unified-architect \
+  --cellc target/debug/cellc
+```
+
+The check requires identical signed transactions, fees, cycles, and Cell
+data within each assurance pair. It replays the Developer ProtocolBundles
+from frozen source and independently verifies the Architect artifact
+inventory with source verification. The receipt-architecture comparison
+uses the same observed revision, price, tick, liquidity and elapsed
+interval in both deployments. Each deployment has its own Script and
+Cell identities.
+
 ### Atomic split routes
 
 ```bash

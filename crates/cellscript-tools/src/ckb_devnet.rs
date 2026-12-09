@@ -273,6 +273,7 @@ pub struct CkbDevnet {
     pub ckb_dir: PathBuf,
     pub log_path: PathBuf,
     pub rpc_url: String,
+    block_interval_millis: Option<std::num::NonZeroU64>,
     client: Client,
     process: Option<Child>,
     reserved: BTreeSet<(String, u64)>,
@@ -291,6 +292,7 @@ impl CkbDevnet {
             ckb_dir,
             log_path,
             rpc_url: format!("http://127.0.0.1:{rpc}"),
+            block_interval_millis: None,
             client,
             process: None,
             reserved: BTreeSet::new(),
@@ -368,6 +370,26 @@ impl CkbDevnet {
             thread::sleep(Duration::from_millis(50));
         }
         bail!("block not found: {hash}")
+    }
+
+    /// Mine the disposable node's regular template with reproducible header
+    /// timestamps when the fixture opts into a fixed interval.
+    pub fn set_block_interval(&mut self, millis: std::num::NonZeroU64) {
+        self.block_interval_millis = Some(millis);
+    }
+
+    pub fn generate_block(&self) -> Result<Value> {
+        let Some(interval) = self.block_interval_millis else {
+            return self.rpc("generate_block", vec![]);
+        };
+        self.wait_tx_pool_tip("fixed-interval block")?;
+        let tip = self.rpc("get_tip_header", vec![])?;
+        let mut template = self.rpc("get_block_template", vec![])?;
+        anyhow::ensure!(template["parent_hash"] == tip["hash"], "template is not based on the fixture tip");
+        let parent: ckb_jsonrpc_types::Timestamp = serde_json::from_value(tip["timestamp"].clone())?;
+        let timestamp = parent.value().checked_add(interval.get()).context("fixture timestamp overflow")?;
+        template["current_time"] = json!(format!("0x{timestamp:x}"));
+        self.rpc("generate_block_with_template", vec![template])
     }
 
     pub fn get_block_by_number(&self, number: u64) -> Result<Value> {
@@ -449,7 +471,7 @@ impl CkbDevnet {
 
     pub fn find_spendable(&mut self) -> Result<Value> {
         for _ in 0..80 {
-            let hash = self.rpc("generate_block", vec![])?.as_str().context("generate_block returned no hash")?.to_owned();
+            let hash = self.generate_block()?.as_str().context("generate_block returned no hash")?.to_owned();
             let block = self.get_block(&hash)?;
             let cellbase = &block["transactions"][0];
             let tx_hash = cellbase["hash"].as_str().context("cellbase hash missing")?;
@@ -500,7 +522,7 @@ impl CkbDevnet {
             if last["status"] == "rejected" {
                 bail!("{label} rejected: {hash}; status={last}");
             }
-            self.rpc("generate_block", vec![])?;
+            self.generate_block()?;
             thread::sleep(Duration::from_millis(50));
         }
         bail!("{label} not committed: {hash}; last_status={last}")

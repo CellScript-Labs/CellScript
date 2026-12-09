@@ -74,6 +74,7 @@ mod tests {
             ckb_dir: PathBuf::new(),
             log_path: PathBuf::new(),
             rpc_url: format!("http://127.0.0.1:{port}"),
+            block_interval_millis: None,
             client: ClientBuilder::new().no_proxy().timeout(Duration::from_secs(2)).build().unwrap(),
             process: None,
             reserved: BTreeSet::new(),

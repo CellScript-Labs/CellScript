@@ -54,3 +54,5 @@ cellc build --frozen --artifact page --deny-fail-closed --artifact-assurance com
 cellc build --frozen --artifact page --production --artifact-assurance independent
 cellc verify-artifact build/main.elf --production --verify-sources
 ```
+
+[Paired private-node acceptance](../../ckb-sdk-builder/README.md#authenticated-price-observation-pages)

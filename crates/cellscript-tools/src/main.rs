@@ -191,6 +191,19 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify authenticated observation pages on both receipt architectures.
+    CheckFinanceObservationAssurance {
+        #[arg(long)]
+        split_developer: PathBuf,
+        #[arg(long)]
+        split_architect: PathBuf,
+        #[arg(long)]
+        unified_developer: PathBuf,
+        #[arg(long)]
+        unified_architect: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify paired Developer and Architect tick checkpoint recovery.
     CheckFinanceTickRecovery {
         developer_dir: PathBuf,
@@ -540,6 +553,24 @@ fn main() -> ExitCode {
         }
         Command::CheckFinanceInventoryAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::inventory::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceObservationAssurance {
+            split_developer,
+            split_architect,
+            unified_developer,
+            unified_architect,
+            cellc,
+        } => {
+            match finance_assurance::price_observation::check(
+                &split_developer,
+                &split_architect,
+                &unified_developer,
+                &unified_architect,
+                &cellc,
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

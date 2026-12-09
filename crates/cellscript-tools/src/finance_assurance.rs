@@ -16,6 +16,7 @@ pub mod fee_export;
 pub mod fee_node;
 pub mod inventory;
 pub mod mixed_routes;
+pub mod price_observation;
 pub mod tick_recovery;
 
 const RUN_IDENTITY_FIELDS: &[&str] = &[

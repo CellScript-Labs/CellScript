@@ -194,7 +194,7 @@ fn check_inclusion(bound: InputLowerBound, birth: &HeaderView, included: &Header
     Ok(())
 }
 
-fn committed_header(node: &Backend, tx: &packed::Byte32) -> Result<HeaderView> {
+pub(super) fn committed_header(node: &Backend, tx: &packed::Byte32) -> Result<HeaderView> {
     let status = node.node.rpc("get_transaction", vec![json!(prefixed(tx.as_slice()))])?;
     let RecoveryObservation::Included(inclusion) = original_observation(&status)? else { bail!("payment was not included") };
     let header: HeaderView = node.rpc.get_header(inclusion.block_hash.clone())?.context("missing inclusion header")?.into();

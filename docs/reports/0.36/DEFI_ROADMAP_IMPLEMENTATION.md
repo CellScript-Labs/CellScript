@@ -1387,9 +1387,35 @@ The signed CKB-VM regression executes four observations at relative times
 0, 0, 11 and 17 ms in each receipt architecture. Both retain the same last
 three samples and reach 17 active milliseconds. Both reject a substituted
 HeaderDep, an altered integral and an append after an unobserved revision.
-Pinned-node execution, the separate read-only publisher and an external
-on-chain consumer remain open. The read-only design needs a fixed-schema
-CellDep read and its own evidence of revision continuity.
+
+The private-node fixture runs against CKB 0.207.0 at `f7fa443673775`.
+It mines ordinary node templates at a fixed one-second interval. Each
+receipt architecture records four confirmed observations at relative
+times 0, 3,000, 6,000 and 9,000 ms with page counts 1, 2, 3 and 3.
+Both record the same normalized price, tick, liquidity and accumulated
+active time. The paired check requires identical signed transactions,
+fees, cycles and confirmed page data within each assurance pair.
+Both modes commit a pool-only transition and execute the same three
+rejections against the page Type without submitting the candidates.
+
+| Receipt architecture | Developer frozen-source replays | Architect production-verified ELFs | Page transaction maximum cycles | Maximum serialized bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Two receipt Types | 7 | 8 | 2,157,507 | 3,617 |
+| One receipt Type | 7 | 7 | 2,159,822 | 3,580 |
+
+Each page update pays 100,000,000 shannons and carries 261 witness bytes.
+The split fixture carries one additional 37-byte code dependency. A
+builder that selects the dependencies used by an individual donation
+can omit the receipt code.
+The SDK now retains the named artifact selector in the Developer source
+recipe and derives its witness entry from compiler metadata. The SDK
+lane uses the existing grammar and frozen package closure. In the
+fixture, the page and optional funding code use a second deployment
+transaction to fit the node's 512,000-byte transaction limit. The
+separate read-only publisher and an external on-chain consumer remain
+open. The read-only design needs a fixed-schema CellDep read and its
+own evidence of revision continuity.
+[Paired node reproduction](../../../examples/ckb-sdk-builder/README.md#authenticated-price-observation-pages)
 
 ### Private-node execution and recovery
 
@@ -3831,6 +3857,15 @@ the signed swap receipts for each receipt architecture. Use
 `--require-price-checkpoints` to include that check and require the
 authenticated prefix recovery and bounded wallet replay evidence.
 [Tick recovery acceptance command](../../../examples/ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
+
+For the on-chain price observation page, run
+`cellscript-tools check-finance-observation-assurance` over both
+receipt architectures in both modes. The check binds the four recorded
+pages to the signed transaction outputs and HeaderDeps, verifies
+the intervals and cumulative values, and requires the three observed
+page rejections. It replays Developer ProtocolBundles and independently
+checks each Architect ELF with its frozen sources.
+[Observation page acceptance command](../../../examples/ckb-sdk-builder/README.md#authenticated-price-observation-pages)
 
 For the direct, child and Type receipt inventory deliveries, use
 `cellscript-tools check-finance-inventory-assurance` on the paired runs.
