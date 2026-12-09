@@ -25,7 +25,7 @@ mod executable_surface;
 mod external_attestation;
 mod external_handoff;
 mod fiber_experiments;
-mod finance_migration_assurance;
+mod finance_assurance;
 mod novaseal_agreement_live;
 mod novaseal_checkout;
 mod novaseal_core_live;
@@ -165,6 +165,19 @@ enum Command {
     CheckFinanceMigrationAssurance {
         developer_dir: PathBuf,
         architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
+    /// Qualify paired node runs for both mixed-pool receipt architectures.
+    CheckFinanceRouteAssurance {
+        #[arg(long)]
+        split_developer: PathBuf,
+        #[arg(long)]
+        split_architect: PathBuf,
+        #[arg(long)]
+        unified_developer: PathBuf,
+        #[arg(long)]
+        unified_architect: PathBuf,
         #[arg(long)]
         cellc: PathBuf,
     },
@@ -472,7 +485,19 @@ fn main() -> ExitCode {
             Err(error) => failure(error),
         },
         Command::CheckFinanceMigrationAssurance { developer_dir, architect_dir, cellc } => {
-            match finance_migration_assurance::check(&developer_dir, &architect_dir, &cellc) {
+            match finance_assurance::check_migration(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceRouteAssurance { split_developer, split_architect, unified_developer, unified_architect, cellc } => {
+            match finance_assurance::mixed_routes::check(
+                &split_developer,
+                &split_architect,
+                &unified_developer,
+                &unified_architect,
+                &cellc,
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

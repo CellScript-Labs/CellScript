@@ -3263,6 +3263,15 @@ source verification for each Architect ELF. Run it for each receipt
 architecture using the compiler recorded in the pair.
 [Commands and fixtures](../../../examples/ckb-sdk-builder/README.md#atomic-concentrated-position-migration)
 
+For mixed-pool routes, run `cellscript-tools check-finance-route-assurance`
+over the four split and unified run directories. It requires each
+direction and amount mode, the rejection before signing, byte-identical
+transactions and node measurements within each deployment, and the
+same settlement amounts and state across the two deployments. It replays
+the four Developer routes and independently verifies every Architect ELF
+for each architecture.
+[Mixed route acceptance command](../../../examples/ckb-sdk-builder/README.md#mixed-constant-product-and-concentrated-routes)
+
 Use the same SDK application, compiler, chain configuration, signers,
 fixture parameters and transaction rules in each run. Require byte-for-byte
 ELF and signed-transaction equality for the same deployment, the same

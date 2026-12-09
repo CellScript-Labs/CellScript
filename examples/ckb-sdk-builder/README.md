@@ -603,6 +603,22 @@ concentrated deployment. The Developer runner defaults to locked-source
 admission. Add `--artifact-assurance independent` to check the Architect
 products with the same node and compiler.
 
+Qualify the four run directories using the compiler recorded in their
+reports.
+
+```bash
+cargo run --locked -p cellscript-tools -- check-finance-route-assurance \
+  --split-developer /path/to/mixed-split-developer --split-architect /path/to/mixed-split-architect \
+  --unified-developer /path/to/mixed-unified-developer --unified-architect /path/to/mixed-unified-architect \
+  --cellc /path/to/run-cellc
+```
+
+The check requires matching signed transactions and node measurements
+within each deployment, including the rejection before signing. It
+compares wallet and pool state across deployments, replays each
+Developer route from frozen source, and verifies each Architect ELF
+with its independent sidecars and sources.
+
 The fixture builds a single two-leg route across a constant-product pool
 and a concentrated pool in both directions and amount modes. It reads the
 pool and reserve predecessors from the pinned node and rebuilds the

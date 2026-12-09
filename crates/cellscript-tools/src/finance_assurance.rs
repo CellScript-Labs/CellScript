@@ -1,12 +1,28 @@
-//! Paired node acceptance for the three concentrated Position migration lanes.
+//! Paired Developer and Architect admission for finance node experiments.
 
-use std::{collections::BTreeSet, fs, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+    process::Command,
+};
 
 use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
 use crate::crypto::{ckb_blake2b256, hex0x};
 
+pub mod mixed_routes;
+
+const RUN_IDENTITY_FIELDS: &[&str] = &[
+    "ckb_binary_hash",
+    "chain_id",
+    "genesis_header_hash",
+    "network_domain",
+    "compiler_binary_hash",
+    "application_binary_hash",
+    "application_compiled_source_hashes",
+];
 const VERIFIED: &[&str] =
     &["binding_verification", "structural_verification", "lowering_record_verification", "typed_semantics_verification"];
 const SETTLEMENTS: &[&str] = &["position-migration-after-competing-target-update", "position-migration-full-source-liquidity-exit"];
@@ -66,6 +82,19 @@ fn check_bundle(report: &Value, mode: &str) -> Result<BTreeSet<String>> {
     Ok(ids)
 }
 
+fn compare_bundle(developer: &Value, architect: &Value, name: &str) -> Result<bool> {
+    match (offline_report(developer), offline_report(architect)) {
+        (Some(developer), Some(architect)) => {
+            let a = check_bundle(developer, "compiled").with_context(|| format!("{name} Developer bundle"))?;
+            let b = check_bundle(architect, "independent").with_context(|| format!("{name} Architect bundle"))?;
+            ensure!(a == b, "{name}: authored Script groups differ");
+            Ok(true)
+        }
+        (None, None) => Ok(false),
+        _ => anyhow::bail!("{name}: missing bundle in one mode"),
+    }
+}
+
 fn execution_observation(mut value: Value) -> Value {
     // Block inclusion, timing and assurance identifiers belong to each run.
     match &mut value {
@@ -96,14 +125,18 @@ fn execution_observation(mut value: Value) -> Value {
     value
 }
 
-fn compare_cases<'a>(developer: &'a Value, architect: &Value) -> Result<Vec<&'a Value>> {
+fn paired_cases<'d, 'a>(developer: &'d Value, architect: &'a Value) -> Result<impl Iterator<Item = (&'d Value, &'a Value)>> {
     let developer_cases = developer["cases"].as_array().context("missing Developer cases")?;
     let architect_cases = architect["cases"].as_array().context("missing Architect cases")?;
     ensure!(developer_cases.len() == architect_cases.len(), "node case counts differ");
+    Ok(developer_cases.iter().zip(architect_cases))
+}
+
+fn compare_cases<'a>(developer: &'a Value, architect: &Value) -> Result<Vec<&'a Value>> {
     let mut settlements = Vec::new();
     let mut rejected = BTreeSet::new();
     let mut stale = false;
-    for (developer, architect) in developer_cases.iter().zip(architect_cases) {
+    for (developer, architect) in paired_cases(developer, architect)? {
         let name = developer["case"].as_str().context("missing case name")?;
         for field in [
             "case",
@@ -132,19 +165,11 @@ fn compare_cases<'a>(developer: &'a Value, architect: &Value) -> Result<Vec<&'a 
                 "{name}: {field} differs"
             );
         }
-        match (offline_report(developer), offline_report(architect)) {
-            (Some(developer), Some(architect)) => {
-                let a = check_bundle(developer, "compiled").with_context(|| format!("{name} Developer bundle"))?;
-                let b = check_bundle(architect, "independent").with_context(|| format!("{name} Architect bundle"))?;
-                ensure!(a == b, "{name}: authored Script groups differ");
-            }
-            (None, None) => {}
-            _ => anyhow::bail!("{name}: missing bundle in one mode"),
-        }
+        let has_bundle = compare_bundle(developer, architect, name)?;
         if SETTLEMENTS.contains(&name) {
             ensure!(
                 developer["status"] == "node-committed"
-                    && offline_report(developer).is_some()
+                    && has_bundle
                     && developer["transaction"].as_str().is_some_and(|tx| tx.starts_with("0x") && tx.len() > 2)
                     && developer["capacity"]["fee_shannons"].is_u64()
                     && developer["node_admission"]["tx_pool"]["cycles"].is_string(),
@@ -169,7 +194,13 @@ fn compare_cases<'a>(developer: &'a Value, architect: &Value) -> Result<Vec<&'a 
 
 fn run_cellc(command: &mut Command) -> Result<Value> {
     let output = command.output().with_context(|| format!("execute {command:?}"))?;
-    ensure!(output.status.success(), "{command:?} failed: {}", String::from_utf8_lossy(&output.stderr));
+    if !output.status.success() {
+        let diagnostic = serde_json::from_slice::<Value>(&output.stdout)
+            .ok()
+            .and_then(|error| error["diagnostics"][0]["message"].as_str().map(str::to_owned));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("{command:?} failed ({}): {}", output.status, diagnostic.as_deref().unwrap_or(&stderr).trim());
+    }
     serde_json::from_slice(&output.stdout).with_context(|| format!("parse output of {command:?}"))
 }
 
@@ -199,27 +230,57 @@ fn artifact_inventory(directory: &Path, report: &Value, independent: bool) -> Re
     Ok(elfs)
 }
 
-fn replay_developer(directory: &Path, expected: &Value, cellc: &Path) -> Result<()> {
+enum DeveloperReplay {
+    Individual,
+    Shared,
+}
+
+fn replay_developer(directory: &Path, settlements: &[&Value], cellc: &Path, replay: DeveloperReplay) -> Result<()> {
+    let expected = settlements
+        .iter()
+        .map(|case| offline_report(case).context("missing Developer settlement report"))
+        .collect::<Result<Vec<_>>>()?;
+    let mut inputs = BTreeMap::new();
     for entry in directory.read_dir()? {
         let entry = entry?;
         let name = entry.file_name();
-        if let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".protocol-report.json"))
-            && read_report(&entry.path())? == *expected
-        {
-            let input = directory.join(format!("{stem}.protocol-input.json"));
-            let observed = run_cellc(Command::new(cellc).args(["protocol", "bundle", "check"]).arg(&input).args([
-                "--artifact-assurance",
-                "compiled",
-                "--json",
-            ]))?;
-            ensure!(observed == *expected, "frozen-source replay differs for {}", input.display());
-            return Ok(());
+        if let Some(stem) = name.to_str().and_then(|name| name.strip_suffix(".protocol-report.json")) {
+            let report = read_report(&entry.path())?;
+            if let Some(index) = expected.iter().position(|expected| **expected == report) {
+                let input = directory.join(format!("{stem}.protocol-input.json"));
+                ensure!(
+                    inputs.insert(index, input).is_none(),
+                    "duplicate report for Developer settlement {}",
+                    settlements[index]["case"]
+                );
+            }
         }
     }
-    anyhow::bail!("missing captured Developer ProtocolBundle report");
+    ensure!(inputs.len() == expected.len(), "missing captured Developer settlement reports at {}", directory.display());
+    let observed: Vec<Value> = match replay {
+        DeveloperReplay::Individual => inputs
+            .values()
+            .map(|input| {
+                run_cellc(Command::new(cellc).args(["protocol", "bundle", "check"]).arg(input).args([
+                    "--artifact-assurance",
+                    "compiled",
+                    "--json",
+                ]))
+            })
+            .collect::<Result<_>>()?,
+        DeveloperReplay::Shared => {
+            let observed = run_cellc(Command::new(cellc).args(["protocol", "bundle", "replay"]).args(inputs.values()).arg("--json"))?;
+            serde_json::from_value(observed).context("expected frozen-source replay report array")?
+        }
+    };
+    ensure!(observed.len() == expected.len(), "incomplete Developer frozen-source replay");
+    for ((observed, expected), input) in observed.iter().zip(expected).zip(inputs.values()) {
+        ensure!(observed == expected, "frozen-source replay differs for {}", input.display());
+    }
+    Ok(())
 }
 
-pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result<()> {
+fn load_pair(developer_dir: &Path, architect_dir: &Path) -> Result<(Value, Value)> {
     let developer = read_report(&developer_dir.join("finance-node-report.json"))?;
     let architect = read_report(&architect_dir.join("finance-node-report.json"))?;
     for (report, mode) in [(&developer, "compiled"), (&architect, "independent")] {
@@ -232,20 +293,14 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
             "expected successful pinned-node {mode} run"
         );
     }
-    for field in [
-        "selected_lane",
-        "profile_parameters",
-        "ckb_binary_hash",
-        "chain_id",
-        "genesis_header_hash",
-        "network_domain",
-        "compiler_binary_hash",
-        "application_binary_hash",
-        "application_compiled_source_hashes",
-        "protocol_elf_hashes",
-    ] {
+    for field in RUN_IDENTITY_FIELDS.iter().copied().chain(["selected_lane", "profile_parameters", "protocol_elf_hashes"]) {
         ensure!(!developer[field].is_null() && developer[field] == architect[field], "paired node reports differ in {field}");
     }
+    Ok((developer, architect))
+}
+
+pub fn check_migration(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result<()> {
+    let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     let lane = developer["selected_lane"].as_str().context("missing lane")?;
     ensure!(
         matches!(
@@ -255,10 +310,23 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
         "unsupported Position migration lane {lane}"
     );
     let settlements = compare_cases(&developer, &architect)?;
+    // Position migration archives also use compiler snapshots that predate batch replay.
+    qualify_pair(developer_dir, architect_dir, &developer, &architect, &settlements, cellc, DeveloperReplay::Individual)
+}
+
+fn qualify_pair(
+    developer_dir: &Path,
+    architect_dir: &Path,
+    developer: &Value,
+    architect: &Value,
+    settlements: &[&Value],
+    cellc: &Path,
+    replay: DeveloperReplay,
+) -> Result<()> {
     let developer_artifacts = developer_dir.join("artifacts");
     let architect_artifacts = architect_dir.join("artifacts");
-    let elfs = artifact_inventory(&developer_artifacts, &developer, false)?;
-    ensure!(elfs == artifact_inventory(&architect_artifacts, &architect, true)?, "paired ELF inventories differ");
+    let elfs = artifact_inventory(&developer_artifacts, developer, false)?;
+    ensure!(elfs == artifact_inventory(&architect_artifacts, architect, true)?, "paired ELF inventories differ");
     let cellc = cellc.canonicalize()?;
     ensure!(
         developer["compiler_binary_hash"] == hex0x(&ckb_blake2b256(&fs::read(&cellc)?)?),
@@ -268,10 +336,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
         let artifact = architect_artifacts.join(name);
         ensure!(fs::read(developer_artifacts.join(name))? == fs::read(&artifact)?, "{name}: paired ELF bytes differ");
     }
-    for settlement in &settlements {
-        let expected = offline_report(settlement).context("missing Developer settlement report")?;
-        replay_developer(developer_dir, expected, &cellc)?;
-    }
+    replay_developer(developer_dir, settlements, &cellc, replay)?;
     for name in &elfs {
         let artifact = architect_artifacts.join(name);
         let report = run_cellc(Command::new(&cellc).arg("verify-artifact").arg(&artifact).args([
@@ -289,7 +354,12 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
             "{name}: incomplete standalone production verification"
         );
     }
-    println!("{lane} passed paired admission, node settlement parity, and production verification of {} Architect ELFs", elfs.len());
+    println!(
+        "{} passed paired node admission, {} Developer frozen-source replays, and production verification of {} Architect ELFs",
+        developer["selected_lane"].as_str().context("missing lane")?,
+        settlements.len(),
+        elfs.len()
+    );
     Ok(())
 }
 
