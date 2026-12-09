@@ -3,6 +3,7 @@ use camino::Utf8Path;
 use cellscript::{
     package::frozen_interface::{compile_module, compile_ordinary_module, EntrySelection, FrozenCompiledModule, FrozenPackageModule},
     package::{CkbEnvironment, PackageManager},
+    protocol_bundle::ProtocolBundleVerifier,
     ArtifactAssurance, CompileMetadata, CompileOptions, EntryWitnessArg,
 };
 use cellscript_ckb_adapter::{build_action_transaction, CellOutputWithData, ResolvedActionTx};
@@ -222,6 +223,7 @@ pub struct Backend {
     pub secp_code: packed::Byte32,
     pub run_dir: PathBuf,
     pub artifact_assurance: ArtifactAssurance,
+    pub independent_verifier: RefCell<ProtocolBundleVerifier>,
     pub code_points: HashMap<String, packed::OutPoint>,
     pub key_labels: Vec<u8>,
     run_clock: Instant,
@@ -274,6 +276,7 @@ impl Backend {
             secp_code,
             run_dir,
             artifact_assurance,
+            independent_verifier: RefCell::new(ProtocolBundleVerifier::default()),
             code_points: HashMap::new(),
             key_labels,
             run_clock,

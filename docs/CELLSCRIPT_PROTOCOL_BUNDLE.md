@@ -29,6 +29,15 @@ direct Lock and Type groups. The independent offline checker:
    interface, ELF, and deployment identities; and
 7. emits a stable bundle hash, conflict report, and runtime evidence template.
 
+A native application that checks multiple direct bundles can keep a
+`ProtocolBundleVerifier` for the run. It retains up to 64 successful
+standalone checker reports under the default checker policy, keyed by the
+hashes of the ELF, metadata, lowering record and source map. Each group
+resolves and reads its confined files before reuse. Each group still
+receives its own admission receipt and goes through metadata validation,
+entry and deployment binding, builder validation, role checks and
+transaction checks. One-shot CLI checks use a fresh independent check.
+
 This layer does not link ELF files, merge their trust boundaries, call one CKB
 Script from another, query RPC, sign, submit, or claim CKB-VM/chain evidence.
 The separate `cellscript-ckb-adapter` materialization boundary can turn a

@@ -1544,12 +1544,7 @@ all 12 group admissions independently. All ten deployed ELFs also pass
 Architect run's frozen sources. The existing unified range lane
 committed 43 transactions with the shared deployment builder.
 
-The independent ProtocolBundle path repeats machine verification for
-groups that share the same artifact files. It could reuse a checker
-result keyed by the exact ELF, metadata, lowering and source-map bytes
-and the checker policy. Each group would still need its own deployment,
-ABI, role and transaction checks. The node lane required no grammar or
-package-resolution changes.
+The node lane required no grammar or package-resolution changes.
 
 [Transaction layout and reproduction](../../../examples/finance/concentrated-position-migration/README.md#atomic-withdrawal-and-redeposit)
 
@@ -3093,8 +3088,9 @@ Architect modes below record the current application behavior. [Foundation branc
 The finance SDK node runner defaults to `compiled`. It freezes the local
 package and its locked source closure, generates the ELF and ABI metadata,
 and binds the candidate to those exact bytes, its deployment and the
-generated builder. The independent machine checker and its two sidecars
-are optional at this application boundary. Compiled reports carry source
+generated builder. The roadmap's lightweight Developer workflow uses this
+source admission by default. The separate Architect workflow runs the
+independent checker and preserves both sidecars. Compiled reports carry source
 admission and no independent receipt. The Rust adapter requires the digest
 from trusted local admission before it can materialize that report. The
 generated TypeScript client selects the mode from its builder identity.
@@ -3121,6 +3117,16 @@ with `--artifact-assurance compiled`. The Architect run explicitly selects
 `independent`. Check the lowering and source-map sidecars, require
 independent receipts for every authored artifact in each ProtocolBundle,
 and independently verify the deployed ELFs against their frozen sources.
+
+For the concentrated Position migration lanes, use
+`cellscript-tools check-finance-migration-assurance` on the two run
+directories. The check requires the expected assurance in each run, exact
+ELF and signed-node evidence, per-group validation, and both the verifier
+rejections and the stale-input rebuild. It replays the two Developer
+settlements from locked source and runs production verification with
+source verification for each Architect ELF. Run it for each receipt
+architecture using the compiler recorded in the pair.
+[Commands and fixtures](../../../examples/ckb-sdk-builder/README.md#atomic-concentrated-position-migration)
 
 Use the same SDK application, compiler, chain configuration, signers,
 fixture parameters and transaction rules in each run. Require byte-for-byte
@@ -3188,9 +3194,70 @@ The compiler now collects machine evidence only when the requested artifact
 needs it. Both modes share the executable pipeline. The compiler cache and
 build plans distinguish their output inventories. Frozen package identity
 uses the existing resolver and lock format. The grammar and on-chain
-protocol sources required no changes for this integration. Architect
-admission still repeats standalone checking when the same artifact serves
-several groups or transactions. Reusing an admission keyed by the complete
-immutable bundle is a separate performance opportunity, while each
-transaction still needs fresh role, witness and live Cell checks.
+protocol sources required no changes for this integration.
 [Run both modes](../../../examples/ckb-sdk-builder/README.md#disposable-financial-node-example)
+
+### Reusing independent artifact checks across transactions
+
+The Architect runner keeps a `ProtocolBundleVerifier` for each node run.
+The verifier reuses the standalone machine report only for the same ELF,
+metadata, lowering record and source-map bytes under a fixed checker policy.
+It reads each confined artifact again and checks the group-specific ABI,
+Script and CellDep identity, builder and transaction against the current
+inputs. The Developer path uses locked-source admission. This tooling
+change leaves the receipt designs and their on-chain rules intact.
+[ProtocolBundle verifier contract](../../CELLSCRIPT_PROTOCOL_BUNDLE.md#boundary)
+
+The pinned-node comparison used the previous runner at `aa0ed46bc` and the
+revised runner against the same fixture and node. Timings include artifact
+checking, packing and live input and dependency resolution for the named
+transaction. Each row records one node run per implementation. Both
+architectures again matched across Developer and Architect in ELF bytes,
+signed transaction bytes, fees, cycles, four verifier rejections and one
+stale rejection. Each run committed 16 transactions. The two receipt
+architectures produced the same authenticated settlement amounts.
+
+The skip lane also passed both node runs with the same 16 commits,
+four verifier rejections and one stale-input rejection. The three paired
+acceptance checks reproduced all six Developer settlement reports from
+frozen source and verified all 29 Architect ELFs with the standalone
+production checker and source verification. These are the SHA-256 hashes
+of the paired node reports for this revision.
+
+| Position migration lane | Developer report | Architect report |
+| --- | --- | --- |
+| Skip | `4c7dafdaecb73e2374d41a25ba3ce5d1a4a716b17332ecab94340ff3bb3c5f77` | `e6bd3cb90993f5e40635d3a1fdf30a3774fc9366eaf979d7d18eb40bdcd05ace` |
+| Split receipts | `573a0448bdf20598d3c17d2e3cd36891ab1f4d436e95916c61e1657c5545cb8b` | `3ca31211e7f0c5ee9828fd0a1732eaf6ca480d165073613585539bfa50d92baf` |
+| Unified receipt | `36cb680207a931ebbed52a70b6b3f710a6b60fa2a446d9c99bca44c1327e63e7` | `e34d5634cb11cb39c86f366dc0f5af8871b2765e85f26a2a0c5c315bbb62b575` |
+
+| Architect transaction | Previous runner (s) | Reused independent checks (s) |
+| --- | ---: | ---: |
+| Split receipt, partial migration | 75.38 | 11.10 |
+| Split receipt, full exit | 75.93 | 10.81 |
+| Unified receipt, partial migration | 75.71 | 10.19 |
+| Unified receipt, full exit | 78.26 | 10.23 |
+
+Rebuilding in a different frozen-source directory changes source provenance,
+metadata and bundle hashes. A repeated-call benchmark used the same captured
+partial and full-exit manifests for each runner to keep provenance and
+artifact bytes fixed. Both runs produced byte-identical ProtocolBundle
+reports for both inputs. The table gives medians from two runs of the
+unoptimized Rust builds on one Ryzen 9 7950X3D host. The benchmark times
+only the two API calls and starts each pair with a fresh verifier.
+
+| Receipt architecture | Stateless first call (s) | Stateless second call (s) | Reusable first call (s) | Reusable second call (s) |
+| --- | ---: | ---: | ---: | ---: |
+| Split | 79.64 | 77.76 | 84.37 | 10.88 |
+| Unified | 80.31 | 80.79 | 86.08 | 9.80 |
+
+The first reusable call incurs the cost of hashing its inputs. The
+second reuses the machine report for each shared artifact. The receipt
+choice determines on-chain execution costs. The verifier reuse affects
+local admission time.
+
+The optional Developer CLI replay rebuilds the locked source selected by
+each authored group. The live SDK already retains the frozen build and
+reuses it across transactions. A compiler or package-tooling optimization
+for CLI replay would need to bind shared work to the complete source and
+lock closure, selected environment and entry, while preserving each
+group's artifact, ABI and transaction checks.

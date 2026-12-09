@@ -1,6 +1,6 @@
 //! Deterministic, artifact-only composition for multiple CKB Script artifacts.
 //!
-//! This module owns the offline ProtocolBundle boundary. It verifies each ELF
+//! This module owns the offline ProtocolBundle boundary. It verifies each artifact
 //! with the standalone artifact checker, binds exact deployment identities,
 //! and rejects conflicting transaction-role claims before any signing or RPC
 //! work. It deliberately does not link ELF files or model calls between CKB
@@ -565,16 +565,50 @@ pub struct ProtocolBundleReport {
 
 /// Load, independently check, and compose one artifact-only ProtocolBundle.
 pub fn check_protocol_bundle_file(path: &Path) -> Result<ProtocolBundleReport> {
+    let (input, base) = read_protocol_bundle_input(path)?;
+    check_protocol_bundle(&input, base)
+}
+
+fn read_protocol_bundle_input(path: &Path) -> Result<(ProtocolBundleInput, &Path)> {
     let bytes = read_bounded_file(path, MAX_MANIFEST_BYTES, "ProtocolBundle manifest")?;
     let input: ProtocolBundleInput = serde_json::from_slice(&bytes)
         .map_err(|error| CompileError::without_span(format!("failed to parse ProtocolBundle '{}': {}", path.display(), error)))?;
     let base = path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    check_protocol_bundle(&input, base)
+    Ok((input, base))
 }
 
 /// Check an already parsed bundle using file paths relative to `base`.
 pub fn check_protocol_bundle(input: &ProtocolBundleInput, base: &Path) -> Result<ProtocolBundleReport> {
-    check_protocol_bundle_inner(input, base, |artifacts, metadata| {
+    check_direct_protocol_bundle(input, base, None)
+}
+
+/// Reuse successful standalone checks across direct bundles in one process.
+/// Each check still reads every artifact and independently binds each group
+/// to its deployment, entry, generated builder and transaction.
+#[derive(Default)]
+pub struct ProtocolBundleVerifier {
+    checked: CheckedArtifactReports,
+}
+
+impl ProtocolBundleVerifier {
+    /// Load and check a bundle under the standalone checker's default policy.
+    pub fn check_file(&mut self, path: &Path) -> Result<ProtocolBundleReport> {
+        let (input, base) = read_protocol_bundle_input(path)?;
+        self.check(&input, base)
+    }
+
+    /// Check a parsed bundle with file paths relative to `base`.
+    pub fn check(&mut self, input: &ProtocolBundleInput, base: &Path) -> Result<ProtocolBundleReport> {
+        check_direct_protocol_bundle(input, base, Some(&mut self.checked))
+    }
+}
+
+fn check_direct_protocol_bundle(
+    input: &ProtocolBundleInput,
+    base: &Path,
+    checked: Option<&mut CheckedArtifactReports>,
+) -> Result<ProtocolBundleReport> {
+    check_protocol_bundle_inner(input, base, checked, |artifacts, metadata| {
         if !open_handle_parameters(artifacts, metadata).is_empty() {
             return Err(CompileError::without_span("missing private receipt admission for an open handle; provide checked source policies and final bytes with the native cli feature").with_code(crate::error::DiagnosticCode::E2611));
         }
@@ -613,7 +647,7 @@ pub fn check_protocol_bundle_with_open_handles(
     base: &Path,
     open: &ProtocolOpenTransaction<'_>,
 ) -> Result<ProtocolBundleReport> {
-    check_protocol_bundle_inner(input, base, |artifacts, metadata| open_handles::admit(input, artifacts, metadata, open))
+    check_protocol_bundle_inner(input, base, None, |artifacts, metadata| open_handles::admit(input, artifacts, metadata, open))
 }
 
 /// Admit versioned instance policies, optionally alongside unchanged open
@@ -624,22 +658,25 @@ pub fn check_protocol_bundle_with_instance_handles(
     base: &Path,
     supplied: &ProtocolInstanceTransaction<'_>,
 ) -> Result<ProtocolBundleReport> {
-    check_protocol_bundle_inner(input, base, |artifacts, metadata| open_handles::admit_instances(input, artifacts, metadata, supplied))
+    check_protocol_bundle_inner(input, base, None, |artifacts, metadata| {
+        open_handles::admit_instances(input, artifacts, metadata, supplied)
+    })
 }
 
 fn check_protocol_bundle_inner(
     input: &ProtocolBundleInput,
     base: &Path,
+    mut checked: Option<&mut CheckedArtifactReports>,
     admit_open: impl FnOnce(&[ProtocolArtifactIdentity], &BTreeMap<String, CompileMetadata>) -> Result<Vec<ResolvedOpenHandle>>,
 ) -> Result<ProtocolBundleReport> {
-    assemble_protocol_report(input, base, false, admit_artifact, admit_open)
+    assemble_protocol_report(input, base, false, |artifact, base| admit_artifact(artifact, base, checked.as_deref_mut()), admit_open)
 }
 
 fn assemble_protocol_report(
     input: &ProtocolBundleInput,
     base: &Path,
     compiled: bool,
-    admit: impl Fn(&ProtocolArtifactInput, &Path) -> Result<(ProtocolArtifactIdentity, Option<CheckerReport>, CompileMetadata)>,
+    mut admit: impl FnMut(&ProtocolArtifactInput, &Path) -> Result<(ProtocolArtifactIdentity, Option<CheckerReport>, CompileMetadata)>,
     admit_open: impl FnOnce(&[ProtocolArtifactIdentity], &BTreeMap<String, CompileMetadata>) -> Result<Vec<ResolvedOpenHandle>>,
 ) -> Result<ProtocolBundleReport> {
     validate_input_shape(input)?;
@@ -1084,9 +1121,12 @@ fn confined_path(base: &Path, value: &str, label: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+type CheckedArtifactReports = BTreeMap<[[u8; 32]; 4], CheckerReport>;
+
 fn admit_artifact(
     input: &ProtocolArtifactInput,
     base: &Path,
+    checked: Option<&mut CheckedArtifactReports>,
 ) -> Result<(ProtocolArtifactIdentity, Option<CheckerReport>, CompileMetadata)> {
     if input.compiled_source.is_some() {
         return Err(CompileError::without_span("independent bundle admission requires independently verified artifacts"));
@@ -1112,20 +1152,23 @@ fn admit_artifact(
     let lowering_bytes = read_bounded_file(&lowering_path, MAX_RECORD_BYTES, "lowering record")?;
     let source_map_bytes = read_bounded_file(&source_map_path, MAX_RECORD_BYTES, "source map")?;
 
-    let report = check_bundle(&artifact_bytes, &metadata_bytes, &lowering_bytes, &source_map_bytes, &CheckerBudgets::default())
-        .map_err(|error| {
-            CompileError::without_span(format!("ProtocolBundle artifact '{}' failed standalone checking: {error}", input.id))
-        })?;
-    if report.binding_verification != EvidenceState::Verified
-        || report.structural_verification != EvidenceState::Verified
-        || report.lowering_record_verification != EvidenceState::Verified
-        || report.typed_semantics_verification != EvidenceState::Verified
-    {
-        return Err(CompileError::without_span(format!(
-            "ProtocolBundle artifact '{}' does not carry complete checked ELF evidence",
-            input.id
-        )));
-    }
+    let evidence = [&artifact_bytes[..], &metadata_bytes[..], &lowering_bytes[..], &source_map_bytes[..]];
+    let report = if let Some(checked) = checked {
+        // Bind reuse to the bytes read for this group after path validation.
+        let key = evidence.map(ckb_blake2b256);
+        if let Some(report) = checked.get(&key) {
+            report.clone()
+        } else {
+            let report = check_artifact_evidence(&input.id, evidence)?;
+            if checked.len() == MAX_ARTIFACTS {
+                checked.pop_first();
+            }
+            checked.insert(key, report.clone());
+            report
+        }
+    } else {
+        check_artifact_evidence(&input.id, evidence)?
+    };
 
     let metadata: CompileMetadata = serde_json::from_slice(&metadata_bytes).map_err(|error| {
         CompileError::without_span(format!("failed to parse ProtocolBundle metadata '{}': {}", metadata_path.display(), error))
@@ -1142,6 +1185,21 @@ fn admit_artifact(
     }
     let identity = resolve_artifact_identity(input, base, &metadata, Some(&report), None)?;
     Ok((identity, Some(report), metadata))
+}
+
+fn check_artifact_evidence(id: &str, [elf, metadata, lowering, source_map]: [&[u8]; 4]) -> Result<CheckerReport> {
+    let report = check_bundle(elf, metadata, lowering, source_map, &CheckerBudgets::default())
+        .map_err(|error| CompileError::without_span(format!("ProtocolBundle artifact '{id}' failed standalone checking: {error}")))?;
+    if report.binding_verification != EvidenceState::Verified
+        || report.structural_verification != EvidenceState::Verified
+        || report.lowering_record_verification != EvidenceState::Verified
+        || report.typed_semantics_verification != EvidenceState::Verified
+    {
+        return Err(CompileError::without_span(format!(
+            "ProtocolBundle artifact '{id}' does not carry complete checked ELF evidence",
+        )));
+    }
+    Ok(report)
 }
 
 fn resolve_artifact_identity(
@@ -2252,6 +2310,90 @@ mod tests {
 
     fn network(chain_id: &str, byte: &str) -> ProtocolNetworkIdentity {
         ProtocolNetworkIdentity { chain_id: chain_id.to_string(), genesis_hash: hash(byte) }
+    }
+
+    #[test]
+    #[cfg(not(feature = "wasm"))]
+    fn independent_admission_reuses_only_exact_checked_files() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let compiled = crate::compile(
+            "module authorization; lock authorize(witness approved: bool) { approved }",
+            crate::CompileOptions { target: Some("riscv64-elf".into()), ..Default::default() },
+        )
+        .unwrap();
+        let files = [
+            ("lock.elf", compiled.artifact_bytes),
+            ("lock.elf.meta.json", serde_json::to_vec(&compiled.metadata).unwrap()),
+            ("lock.elf.lowering.json", serde_json::to_vec(&compiled.verified_lowering_record.unwrap()).unwrap()),
+            ("lock.elf.sourcemap.json", serde_json::to_vec(&compiled.source_artifact_map.unwrap()).unwrap()),
+        ];
+        for (name, bytes) in &files {
+            std::fs::write(base.join(name), bytes).unwrap();
+            std::fs::write(base.join(format!("copy-{name}")), bytes).unwrap();
+        }
+        let artifact_hash = hex_encode(&compiled.artifact_hash);
+        let mut input = ProtocolArtifactInput {
+            id: "first".into(),
+            package_coordinate: "example/authorization@1.0.0".into(),
+            lock_node_id: "authorization@1.0.0|path:authorization|env=dev|features=default".into(),
+            entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Lock, name: "authorize".into() },
+            script_role: ProtocolScriptRole::Lock,
+            files: ProtocolArtifactFiles {
+                artifact: "lock.elf".into(),
+                metadata: "lock.elf.meta.json".into(),
+                lowering_record: Some("lock.elf.lowering.json".into()),
+                source_map: Some("lock.elf.sourcemap.json".into()),
+                builder_manifest: None,
+            },
+            compiled_source: None,
+            deployment: ProtocolDeploymentIdentity {
+                network: network("ckb-testnet", "0"),
+                script: ProtocolScriptIdentity {
+                    code_hash: format!("0x{artifact_hash}"),
+                    hash_type: "data2".into(),
+                    args: "0x".into(),
+                },
+                artifact_hash,
+                code_cell_dep: cell_dep("1", 0),
+            },
+        };
+        let mut checked = CheckedArtifactReports::new();
+        let (first, report, _) = admit_artifact(&input, &base, Some(&mut checked)).unwrap();
+        let (_, standalone, _) = admit_artifact(&input, &base, None).unwrap();
+        assert_eq!(standalone, report);
+        input.id = "second".into();
+        input.deployment.script.args = "0x01".into();
+        input.deployment.code_cell_dep = cell_dep("1", 1);
+        input.files.artifact = "copy-lock.elf".into();
+        input.files.metadata = "copy-lock.elf.meta.json".into();
+        input.files.lowering_record = Some("copy-lock.elf.lowering.json".into());
+        input.files.source_map = Some("copy-lock.elf.sourcemap.json".into());
+        let (second, reused, _) = admit_artifact(&input, &base, Some(&mut checked)).unwrap();
+        assert_eq!(checked.len(), 1);
+        assert_eq!(report, reused);
+        assert_ne!(first.exact_handle_hash, second.exact_handle_hash);
+
+        let invalid_group = ProtocolArtifactInput {
+            entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Lock, name: "another_lock".into() },
+            ..input.clone()
+        };
+        assert!(admit_artifact(&invalid_group, &base, Some(&mut checked)).unwrap_err().message.contains("does not expose"));
+
+        for (name, bytes) in &files {
+            let path = base.join(format!("copy-{name}"));
+            std::fs::write(&path, b"invalid").unwrap();
+            let error = admit_artifact(&input, &base, Some(&mut checked)).unwrap_err();
+            assert!(error.message.contains("failed standalone checking"), "{error}");
+            assert_eq!(checked.len(), 1);
+            std::fs::write(&path, bytes).unwrap();
+        }
+        let mut different_encoding = files[1].1.clone();
+        different_encoding.push(b'\n');
+        std::fs::write(base.join(&input.files.metadata), different_encoding).unwrap();
+        let (_, fresh, _) = admit_artifact(&input, &base, Some(&mut checked)).unwrap();
+        assert_eq!(fresh, report);
+        assert_eq!(checked.len(), 2);
     }
 
     fn artifact(id: &str, network: ProtocolNetworkIdentity) -> ProtocolArtifactIdentity {

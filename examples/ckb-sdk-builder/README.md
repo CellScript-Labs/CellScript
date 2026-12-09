@@ -832,6 +832,22 @@ separate swap and funding receipt Types or
 receipt Type. Each architecture supports the Developer default and the
 Architect's explicit independent assurance setting.
 
+After running a Developer and Architect pair, check both run directories
+with the same `cellc` used for those runs.
+
+```bash
+cargo run --locked -p cellscript-tools -- check-finance-migration-assurance \
+  target/finance-node/concentrated-position-migration-developer \
+  target/finance-node/concentrated-position-migration-architect \
+  --cellc target/debug/cellc
+```
+
+Use this command separately for the split and unified receipt lanes. It
+compares the ELFs and signed node cases, checks the evidence for every
+authored group in the captured bundles, replays both Developer migration
+settlements from their frozen sources, and runs standalone production
+verification on the Architect ELFs against their frozen sources.
+
 [Exact transaction layout](../finance/concentrated-position-migration/README.md#atomic-withdrawal-and-redeposit)
 
 ### CKB temporal admission

@@ -25,6 +25,7 @@ mod executable_surface;
 mod external_attestation;
 mod external_handoff;
 mod fiber_experiments;
+mod finance_migration_assurance;
 mod novaseal_agreement_live;
 mod novaseal_checkout;
 mod novaseal_core_live;
@@ -160,6 +161,13 @@ enum Command {
     CheckDocStatus,
     /// Validate versioned cost measurements and the frozen per-fixture ceilings.
     CheckCostEvidence { report: PathBuf, multi_script_report: PathBuf },
+    /// Qualify paired Developer and Architect Position migration node runs.
+    CheckFinanceMigrationAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Compare complete baseline/candidate report pairs without changing budgets.
     CompareCostEvidence {
         baseline: PathBuf,
@@ -463,6 +471,12 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => failure(error),
         },
+        Command::CheckFinanceMigrationAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_migration_assurance::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
         Command::CompareCostEvidence { baseline, baseline_multi, candidate, candidate_multi, output } => {
             match cost_comparison::run(&root, &baseline, &baseline_multi, &candidate, &candidate_multi, &output) {
                 Ok(()) => ExitCode::SUCCESS,

@@ -268,6 +268,7 @@ pub fn check_protocol_bundle_with_open_handles_file(bundle_path: &Path, request_
     check_protocol_bundle_inner(
         &input,
         bundle_path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or_else(|| Path::new(".")),
+        None,
         |artifacts, metadata| admit_bindings(&input, artifacts, metadata, &supplied, &bindings),
     )
 }

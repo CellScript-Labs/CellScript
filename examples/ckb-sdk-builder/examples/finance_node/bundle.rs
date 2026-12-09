@@ -6,7 +6,7 @@ use super::{
     CommitBudget,
 };
 use anyhow::{bail, ensure, Context, Result};
-use cellscript::protocol_bundle::{check_compiled_protocol_bundle, check_protocol_bundle, ProtocolBundleInput};
+use cellscript::protocol_bundle::{check_compiled_protocol_bundle, ProtocolBundleInput};
 use cellscript_ckb_adapter::*;
 use ckb_sdk::{
     traits::{DefaultTransactionDependencyProvider, SecpCkbRawKeySigner, TransactionDependencyProvider},
@@ -207,8 +207,11 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
         "transaction":{"version":tx.version(),"inputs":inputs,"outputs":outputs,"witnesses":witnesses,"cell_deps":tx.cell_deps().into_iter().map(|dep|dependency(&dep)).collect::<Vec<_>>(),
             "header_deps":tx.header_deps().into_iter().map(|hash|prefixed(hash.as_slice())).collect::<Vec<_>>(),"fee_policy_hash":format!("0x{fee}"),"change_policy_hash":format!("0x{change}")}}),
     )?;
-    let report =
-        if ordinary { check_compiled_protocol_bundle(&input, base, &compiled_modules)? } else { check_protocol_bundle(&input, base)? };
+    let report = if ordinary {
+        check_compiled_protocol_bundle(&input, base, &compiled_modules)?
+    } else {
+        backend.independent_verifier.borrow_mut().check(&input, base)?
+    };
     if report.status != "ok" {
         bail!(
             "public ProtocolBundle rejected: {:?}; metadata {:?}",
