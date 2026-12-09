@@ -212,6 +212,11 @@ pub(crate) fn nominal_catalog(
         // surface and all function declarations under the original bound.
         catalog.callables.retain(|callable| callable.module == root.name || callable.kind == "function");
     }
+    if catalog.callables.len() > MAX_CATALOG_CALLABLES {
+        // Private dependency helpers have no importable source signature.
+        // Executable helpers still have their full checked IR and effects.
+        catalog.callables.retain(|callable| callable.module == root.name || callable.visibility != "private");
+    }
     if !bounded(&catalog) {
         return None;
     }

@@ -92,7 +92,7 @@
     "cycles": 40672,
     "max_stack_frame_bytes": 5376,
     "occupied_capacity_shannons": 32800000000,
-    "protocol_bundle_hash": "e8d74930455fa75206bfd6e01aec0b05e2e9d6a0f83faf47f381efec0e8aac30",
+    "protocol_bundle_hash": "d26efe92feab966e3e96436c805fde959df4d5b7058302fc971744015490602a",
     "raw_transaction_hash": "0x2c387d8d17cf50c1ffde64173271fe1ba86561306d9d55fad3b35fdde3b9a6c7",
     "serialized_transaction_hash": "0xe665a5ff890a94d2544f62a02f45aa89ccd9bf93c8e87236cb5269a415f8b92b",
     "transaction_bytes": 1423,

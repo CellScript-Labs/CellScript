@@ -86,9 +86,8 @@ publishes the policy Cell under its native Type ID. It verifies shared
 Developer and Architect artifact and ABI bytes through the executed
 migration. The fixture exercises partial and full source withdrawal,
 an unchanged command after a competing target update, and fee claims
-that remain on the exhausted source Position. The atomic path
-implements the explicit skip branch. A selected swap requires a
-destination verifier for the ordered swap and funding transcript.
+that remain on the exhausted source Position. The layout above covers
+the explicit skip branch.
 
 The pinned-node lane runs the same skip branch through the standard
 wallet SDK. It reconstructs both confirmed tick trees, admits both
@@ -102,6 +101,27 @@ adds independent verification of each authored group.
 ```sh
 cargo test --locked -p cellscript --test finance_concentrated_position_migration
 cargo test --locked -p cellscript --test finance_concentrated_pool signed_concentrated_migration_settles_two_deployed_position_policies
+```
+
+## Selected destination swap
+
+The nine inputs stay in the same order. Outputs 0–7 carry the pool,
+reserve and Position successors. Output 8 carries the swap receipt.
+The split deployment also carries a funding receipt at output 9. The
+last three outputs carry the two asset refunds and the owner change
+with the signed command hash.
+
+The Position Types bind the selected direction, amount mode, limit,
+price limit, step limit and deposit to the command. The receipt
+validates the source withdrawal proceeds, crosses authenticated
+destination ticks as needed, and verifies the destination deposit
+and Position fee accounting against the post-swap state. Both receipt
+architectures enforce the same signed terms. The single-receipt entry
+checks both proofs in one Type group. The split entry binds the exact
+funding Type to the swap receipt and the destination deployment.
+
+```sh
+cargo test --locked -p cellscript --test finance_concentrated_pool signed_migration_rebalances_with_both_range_receipt_architectures
 ```
 
 [CellScript command and permit](src/lib.cell) · [SDK quote](../../finance_client/concentrated_position_migration.rs)

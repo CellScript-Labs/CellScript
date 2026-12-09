@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
     backend::{CELL_CAPACITY, FEE},
-    concentrated_position_migration::{quote, Order, Quote, Snapshot, ORDER_BYTES},
+    concentrated_position_migration::{migration_receipt_fields, quote, Order, Quote, Rebalance, Snapshot, ORDER_BYTES},
+    concentrated_range_settlement::funding_receipt_fields,
+    concentrated_settlement::receipt_script,
     protocol::{sum_amounts, type_id_for_output},
 };
 use cellscript::{ckb_blake2b256, runtime_errors::CellScriptRuntimeError};
@@ -9,6 +11,24 @@ use ckb_types::core::Capacity;
 use std::collections::BTreeMap;
 
 const BUDGET: CommitBudget = CommitBudget { cycles: 6_000_000, transaction_bytes: 12_288, witness_bytes: 4_096 };
+const SWAP_BUDGET: CommitBudget = CommitBudget { cycles: 12_000_000, transaction_bytes: 16_384, witness_bytes: 8_192 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MigrationLane {
+    Skip,
+    Split,
+    Unified,
+}
+
+impl MigrationLane {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Skip => "concentrated-position-migration",
+            Self::Split => "concentrated-position-migration-split",
+            Self::Unified => "concentrated-position-migration-unified",
+        }
+    }
+}
 
 pub(super) fn position_entry(order: Option<&[u8; ORDER_BYTES]>) -> [Arg; 4] {
     [Arg::U64(0), Arg::U64(0), Arg::U64(u64::from(order.is_some())), Arg::Bytes(order.copied().unwrap_or([0; ORDER_BYTES]).into())]
@@ -20,9 +40,9 @@ fn compile_opt_in(
     cellc: &Path,
     minimum: &Program,
     permit: &packed::Script,
-    entry: &str,
-    shared: Option<&Programs>,
+    deployment: (&str, MigrationLane, Option<&Programs>),
 ) -> Result<Programs> {
+    let (entry, lane, shared) = deployment;
     let packages = node.run_dir.join("packages").join(format!("concentrated-migration-{entry}"));
     let finance = packages.join("finance");
     copy_package(&root.join("examples/finance"), &finance)?;
@@ -40,7 +60,7 @@ fn compile_opt_in(
             literal(minimum.script(&[]).code_hash().as_slice())
         ),
     )?;
-    Programs::compile_deployment(node, &finance, cellc, false, Some(entry), shared)
+    Programs::compile_deployment(node, &finance, cellc, lane == MigrationLane::Unified, Some(entry), shared)
 }
 
 struct Leg<'a> {
@@ -153,6 +173,11 @@ fn plan(node: &mut Backend, legs: [&Leg<'_>; 2], order: Order) -> Result<Quote> 
         .map_err(|error| anyhow::anyhow!("concentrated Position migration quote: {error:?}"))
 }
 
+fn with_occupied_capacity((output, data): Cell) -> Result<Cell> {
+    let occupied = output.occupied_capacity(Capacity::bytes(data.len())?)?.as_u64();
+    Ok((output.as_builder().capacity(occupied).build(), data))
+}
+
 fn build(
     node: &Backend,
     owner: u8,
@@ -176,24 +201,57 @@ fn build(
         ));
         let coords = [Arg::U64((index * 4) as u64), Arg::U64((index * 4) as u64)];
         let pool = programs.pool.witness(&coords)?;
-        witnesses
-            .push(pool.as_builder().output_type(Some(Bytes::copy_from_slice(&result.update.position_funding_proof())).pack()).build());
+        if index == 1 && quote.rebalance.is_some() {
+            witnesses.push(pool);
+        } else {
+            witnesses.push(
+                pool.as_builder().output_type(Some(Bytes::copy_from_slice(&result.update.position_funding_proof())).pack()).build(),
+            );
+        }
         witnesses.extend([packed::WitnessArgs::default(), packed::WitnessArgs::default()]);
         witnesses.push(programs.position.witness(&position_entry(Some(&encoded)))?);
     }
     let source = legs[0];
+    let destination = legs[1];
+    let programs = destination.programs;
+    let tape = quote.destination_tape(order, destination.pool.key.fee);
+    if tape.is_some() {
+        let settlement = programs.settlement();
+        let coords = [Arg::U64(4), Arg::U64(4)];
+        let fields =
+            migration_receipt_fields(order, destination.pool.key.fee, settlement.funding, ckb_blake2b256(programs.swap.code()))
+                .context("selected migration receipt has no swap")?;
+        outputs.push(with_occupied_capacity(cell(
+            owner_lock.clone(),
+            Some(receipt_script(order.pools[1], &destination.position.cells[0], programs.swap.script(&[]).code_hash())),
+            programs.swap.data("RangeSwapReceipt", &fields)?,
+        ))?);
+        witnesses.push(programs.swap.witness(&coords)?);
+        if let Some(funding) = &programs.funding {
+            outputs.push(with_occupied_capacity(cell(
+                owner_lock.clone(),
+                Some(receipt_script(order.pools[1], &destination.position.cells[0], funding.script(&[]).code_hash())),
+                funding.data("RangeFundingReceipt", &funding_receipt_fields(order.pools[1], order.owner, settlement.base))?,
+            ))?);
+            witnesses.push(funding.witness(&coords)?);
+        }
+    }
     for (index, amount) in quote.refund.into_iter().enumerate() {
-        let (output, data) = if amount == 0 {
+        let refund = if amount == 0 {
             cell(owner_lock.clone(), None, vec![])
         } else {
             token_cell(&source.programs.asset, node, &source.pool.key.assets[index], owner, amount)?
         };
-        let occupied = output.occupied_capacity(Capacity::bytes(data.len())?)?.as_u64();
-        outputs.push((output.as_builder().capacity(occupied).build(), data));
+        outputs.push(with_occupied_capacity(refund)?);
     }
+    let change = outputs.len();
     outputs.push(cell(owner_lock, None, ckb_blake2b256(&encoded).to_vec()));
+    if let Some(tape) = tape {
+        witnesses.resize(outputs.len() + 4, packed::WitnessArgs::default());
+        witnesses.push(packed::WitnessArgs::new_builder().output_type(Some(Bytes::from(tape)).pack()).build());
+    }
     let inputs = legs.into_iter().flat_map(|leg| leg.position.cells.iter()).chain([fee]).cloned().collect::<Vec<_>>();
-    node.build(&inputs, outputs, 10, witnesses)
+    node.build(&inputs, outputs, change, witnesses)
 }
 
 fn confirm(
@@ -204,14 +262,19 @@ fn confirm(
     quote: Quote,
     label: &str,
 ) -> Result<()> {
-    let points = bundle::submit_checked_with_budget(node, installed, tx, label, &BUDGET)?;
+    let budget = if quote.rebalance.is_some() { &SWAP_BUDGET } else { &BUDGET };
+    let points = bundle::submit_checked_with_budget(node, installed, tx, label, budget)?;
+    let swap = quote.rebalance.map(|swap| swap.amounts);
     let results = [quote.withdrawal, quote.deposit];
-    let values = json!({
+    let mut values = json!({
         "withdrawn_principal":results[0].principal,"funded_principal":results[1].principal,"refund":quote.refund,
         "liquidity_after":results.each_ref().map(|leg| leg.position.opening.liquidity),
         "fees_retained_in_source":results[0].position.account.owed,
         "fractional_carry_in_source":results[0].position.account.fraction,
     });
+    if let Some(amounts) = swap {
+        values["swap_gross_input_and_output"] = json!(amounts);
+    }
     for (index, ((leg, result), ticks)) in legs.into_iter().zip(results).zip(quote.tick_successors).enumerate() {
         leg.apply(node, &points[index * 4..index * 4 + 4], result, ticks)?;
     }
@@ -219,7 +282,13 @@ fn confirm(
     Ok(())
 }
 
-pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, elf_hashes: &mut BTreeMap<String, String>) -> Result<()> {
+pub(crate) fn run(
+    node: &mut Backend,
+    root: &Path,
+    cellc: &Path,
+    elf_hashes: &mut BTreeMap<String, String>,
+    lane: MigrationLane,
+) -> Result<()> {
     let packages = node.run_dir.join("packages/minimum");
     copy_package(&root.join("examples/finance/minimum"), &packages)?;
     let minimum = Program::compile(&packages, "minimum", false, cellc, node, &node.run_dir.join("artifacts"))?;
@@ -227,8 +296,8 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, elf_hashes: &mu
     let [mut owner, mut issuer] = deploy_and_fund(node, &[&minimum], funding)?;
     let permit_funding = owner.funding()?;
     let permit = type_id_for_output(&permit_funding, 0);
-    let source = compile_opt_in(node, root, cellc, &minimum, &permit, "export", None)?;
-    let target = compile_opt_in(node, root, cellc, &minimum, &permit, "import", Some(&source))?;
+    let source = compile_opt_in(node, root, cellc, &minimum, &permit, ("export", lane, None))?;
+    let target = compile_opt_in(node, root, cellc, &minimum, &permit, ("import", lane, Some(&source)))?;
     ensure!(
         source.pool.code() != target.pool.code() && source.position.code() != target.position.code(),
         "expected distinct deployments"
@@ -282,6 +351,12 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, elf_hashes: &mu
         range::price_at_tick(upper).context("invalid destination upper tick")?,
     ];
     let limits = quote_principal(bounds, state.price, deposit, FundingChange::Add).context("deposit bounds")?;
+    let rebalance = (lane != MigrationLane::Skip).then_some(Rebalance {
+        direction: Direction::AToB,
+        amount: Amount::ExactInput { gross: 5, minimum_output: 2 },
+        price_limit: bounds[0],
+        step_limit: 2,
+    });
     let order = Order {
         genesis: node.network_domain,
         pools: [script_hash(&first.pool.identity), script_hash(&second.pool.identity)],
@@ -292,10 +367,10 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, elf_hashes: &mu
         withdraw: 2_200,
         deposit,
         minimum_withdrawal: [1, 1],
-        maximum_deposit: limits,
+        maximum_deposit: if rebalance.is_some() { limits.map(|limit| limit + 3) } else { limits },
         maximum_fee: FEE,
         maximum_capacity_debit: CELL_CAPACITY,
-        rebalance: None,
+        rebalance,
     };
     let data = order.permit_bytes().to_vec();
     let lock = minimum.script(&[]);
@@ -335,10 +410,13 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, elf_hashes: &mu
     let rejected = build(node, owner.key, [&first, &second], excess_fee, &original, &fee)?;
     node.reject_one_of(&rejected, &auth, "position-migration-exceeds-fee-limit", runtime_error)?;
     let mut redirected = candidate.outputs().into_iter().collect::<Vec<_>>();
-    redirected[8] = redirected[8].clone().as_builder().lock(node.owner(issuer.key)).build();
+    let refund = redirected.len() - 3;
+    redirected[refund] = redirected[refund].clone().as_builder().lock(node.owner(issuer.key)).build();
     let rejected = candidate.as_advanced_builder().set_outputs(redirected).build();
     let role_error = CellScriptRuntimeError::ScriptRoleMismatch as i64;
-    node.reject_one_of(&rejected, &auth, "position-migration-redirects-refund", role_error)?;
+    let receipt = [target.swap.as_ref()];
+    let refund_verifiers: &[&Program] = if rebalance.is_some() { &receipt } else { &auth };
+    node.reject_one_of(&rejected, refund_verifiers, "position-migration-redirects-refund", role_error)?;
 
     second.donate(node, &mut owner, [20, 15])?;
     let stale = node.submit_stale_original(&signed)?;
@@ -350,7 +428,8 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, elf_hashes: &mu
         original.predecessors[0] == rebuilt.predecessors[0]
             && original.predecessors[1] != rebuilt.predecessors[1]
             && signed.hash() != replacement.hash()
-            && signed.outputs_data().get(10) == replacement.outputs_data().get(10),
+            && signed.outputs_data().get(signed.outputs().len() - 1)
+                == replacement.outputs_data().get(replacement.outputs().len() - 1),
         "migration rebuild must retain the source and command and resolve the new destination"
     );
     node.records.push(json!({"case":"position-migration-stale-destination","status":"stale-input-rejected","observation":stale,
@@ -358,7 +437,16 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, elf_hashes: &mu
         "rebuilt_raw_hash":prefixed(replacement.hash().as_slice())}));
     confirm(node, &installed, [&mut first, &mut second], &replacement, rebuilt, "position-migration-after-competing-target-update")?;
 
-    let full = Order { withdraw: first.position.position.liquidity, ..order };
+    let full = Order {
+        withdraw: first.position.position.liquidity,
+        rebalance: rebalance.map(|swap| Rebalance {
+            direction: Direction::BToA,
+            amount: Amount::ExactOutput { output: 3, maximum_input: 8 },
+            price_limit: bounds[1],
+            ..swap
+        }),
+        ..order
+    };
     let exit = plan(node, [&first, &second], full)?;
     let fee = owner.funding()?;
     let tx = build(node, owner.key, [&first, &second], full, &exit, &fee)?;

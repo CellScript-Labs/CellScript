@@ -45,7 +45,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
-| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. The [authorized policy lane](#authorized-migration-between-deployed-pool-policies) settles fixed-fee share migration between distinct export and import ELFs. The [concentrated Position command and permit](#concentrated-position-migration-command-and-permit) quote both live ranges and pass paired CKB-VM admission tests. The [atomic skip branch](#signed-atomic-concentrated-migration-without-a-swap) settles both funding transitions in signed CKB-VM transactions and on the pinned CKB node in both assurance modes. Concentrated swap settlement and additional command-family routing remain open. |
+| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. The [authorized policy lane](#authorized-migration-between-deployed-pool-policies) settles fixed-fee share migration between distinct export and import ELFs. The [concentrated Position command and permit](#concentrated-position-migration-command-and-permit) quote both live ranges and pass paired CKB-VM admission tests. The [atomic skip branch](#signed-atomic-concentrated-migration-without-a-swap) settles both funding transitions in signed CKB-VM transactions and on the pinned CKB node in both assurance modes. The [selected swap](#selected-destination-swap-in-a-concentrated-position-migration) also settles on the pinned node under both receipt architectures and both assurance modes. Additional command-family routing remains open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. Concentrated routes require a reconstructed index for the selected pool and root. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. The [private-node split fixture](../../../examples/ckb-sdk-builder/README.md#atomic-split-routes) executes direct and mixed paths in both amount modes and rebuilds an exact-output split from live successor Cells after a same-tip transaction-pool conflict. Confirmed block replay and verified disk checkpoints feed the concentrated route quote. The private node reconciles the quoted input and output with the signed single-pool settlements. General multi-pool materialization, unattended checkpoint selection, fee claims and extension policies remain open. |
 
@@ -1551,9 +1551,84 @@ and the checker policy. Each group would still need its own deployment,
 ABI, role and transaction checks. The node lane required no grammar or
 package-resolution changes.
 
-The selected swap branch still needs an ordered destination swap and
-funding transcript.
 [Transaction layout and reproduction](../../../examples/finance/concentrated-position-migration/README.md#atomic-withdrawal-and-redeposit)
+
+### Selected destination swap in a concentrated Position migration
+
+The destination receipt verifies the ordered swap and funding proof.
+Both architectures use the source withdrawal to fund the swap and deposit.
+The Position entries bind the receipt terms to the existing holder
+command and immutable permit. The target receipt verifies execution,
+fee growth, the post-swap tick commitment and the deposit independently
+of the SDK quote. Both paths enforce the same refund, transaction fee,
+capacity debit and Position ownership rules.
+
+| Pinned-node settlement | Split cycles | Single-receipt cycles | Split bytes | Single-receipt bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Rebuilt partial migration, A-to-B exact input | 4,989,081 | 4,892,033 | 10,810 | 10,423 |
+| Full source exit, B-to-A exact output | 4,833,497 | 4,751,314 | 10,810 | 10,423 |
+
+Both architectures pay 100,000,000 shannons in each settlement. The
+gross inputs and outputs are 5 and 3 in the first settlement and 4 and
+3 in the second. The holder receives asset refunds of 13 and 22 after
+the partial migration and 52 and 46 after full exit. The source retains
+its 60 and 30 fee units and the same fractional carry. The successful
+settlements use 5,063 witness bytes with two receipts and 5,019 with one.
+
+Both architectures passed the paired Developer and Architect node runs.
+Each run committed 16 transactions, rejected four invalid candidates,
+and rejected the original stale signed transaction. Within each
+architecture, ELF bytes, signed transaction bytes, fees and cycles
+matched exactly. The Developer emitted zero independent sidecars and
+the captured partial migration replayed to its frozen-source digest.
+The Architect independently admitted all 14 authored groups for each
+split migration and all 13 groups for each single-receipt migration.
+All 19 deployed ELFs passed standalone production verification against
+their frozen sources.
+
+The signed CKB-VM fixture also accepts both directions in both amount
+modes with the same predecessor balances. It rejects a different but
+still achievable payout floor, invented source proceeds, a changed
+post-swap state, an invalid funding proof, redirected refunds and
+a deposit above the command maximum. The split path also rejects a
+missing funding receipt. Each path commits a partial migration and
+a complete source exit. The four accepted candidates took
+4,944,188–4,999,105 cycles with split receipts and
+4,852,575–4,897,948 with one receipt.
+
+The single receipt removes one output and one Type group. It saves
+36,424 bytes across the deployed receipt ELFs and 387 serialized bytes
+per settlement. Its individual lowering record is 4,179,932 bytes,
+14,372 bytes below the default standalone checker budget. The larger
+individual record makes further sharing of repeated evidence a compiler
+and checker optimization worth measuring.
+[Layout and test command](../../../examples/finance/concentrated-position-migration/README.md#selected-destination-swap)
+
+### Compiler repairs for the selected destination swap
+
+The migration's signed command and receipt checks exposed a host-stack
+overflow in generic specialization followed by a second overflow in
+expression type checking. The generic pass now uses a work list for
+binary trees, and the type checker iterates over the left-associated
+operator spine. Evaluation order and short-circuit state merging use
+the existing rules. A 255-operator condition with 128 generic calls
+compiles with the default Rust test stack, and an ill-typed rightmost
+operand is rejected through the usual type error.
+
+The pool's dependency closure also exceeded the callable limit in its
+nominal declaration catalog. When the optional callable inventory
+overflows, the producer can omit private dependency helpers while
+retaining importable signatures, the root declarations and the
+nominal owner bindings. The executable helper evidence still comes
+from checked IR. The independent checker applies its existing catalog
+bounds and owner checks. A package regression exercises aliases of one
+nominal type through a dependency with 128 private helpers and 128
+unselected entries.
+
+The four-artifact business anchor had a stale ProtocolBundle digest.
+The refreshed fixture passes with its recorded transaction bytes,
+artifact identities and execution measurements.
+The selected migration required no grammar or package-resolution changes.
 
 ### Temporal node observations
 
@@ -3069,6 +3144,8 @@ to their respective disposable node runs.
 | Liquidity migration | 18 | 6 | 1 | 7 | 6,454,505 |
 | Authorized pool policy migration | 17 | 6 | 1 | 9 | 16,190,783 |
 | Atomic concentrated Position migration, skip | 16 | 4 | 1 | 10 | 24,310,554 |
+| Concentrated Position migration, split swap and funding receipts | 16 | 4 | 1 | 10 | 24,339,924 |
+| Concentrated Position migration, one swap and funding receipt | 16 | 4 | 1 | 9 | 22,273,142 |
 | Concentrated settlement, two receipt Types | 44 | 0 | 0 | 7 | 14,054,843 |
 | Concentrated settlement, one receipt Type | 43 | 0 | 0 | 6 | 12,088,523 |
 | Dual-mandate batch intent | 20 | 10 | 1 | 8 | 8,073,999 |
@@ -3091,6 +3168,8 @@ runtime tests in both modes.
 | Liquidity migration | `64feb6188fdfa9092075a17bffc74778d1cfe475223f3342e437c6a905efbf26` | `8b916c36fd28d63396dfe646c44f67d92bae95a082255af8f5ab06a673fbcd9d` |
 | Authorized pool policy migration | `a48e11b1c2ba2d03a49502b4065972182df2d2e68b618b34d8d188009074bc96` | `0137950ae2aaa4bd7a29b151091c2d33fef297593caca0e471643a5296eba936` |
 | Atomic concentrated Position migration, skip | `7c388e1c8a2b799cbfaacad3c58e38585c1f5f39a476cd5c5155ed3eb58af406` | `fa600b32671d6998f6500439b79dbb667caf9b94f48ac4c8f2a509e22dd90975` |
+| Concentrated Position migration, split receipts | `61590ada03fac766f8d6dd05873ba9b665a66f3acec29472b6eb614cb5378664` | `60d5e64ab81f6813e9fa8567c80b2f907d32c2b69b3e0de755a48a6833318d1e` |
+| Concentrated Position migration, single receipt | `8dd34fb41c3714f4c30b7253bff06653d40bb5d8d6e0a0c538d8b539d90065e6` | `d736eacf0ef596fdf23dbd39262031a42e6ab850f29b719e380c6cec2355417b` |
 | Concentrated settlement, two receipt Types | `f7d0ad5e340ef7389c421a0efa585a679eef72bbcceecbecaf9df4525fbe7987` | `caf6f68b8d9b88e28ec46c7becb2dfc181aa1ff08d2700550b7950fbf39e3048` |
 | Concentrated settlement, one receipt Type | `58fc286e531b09e2a2f234aea6b001ddcb7b15cddb52d27c0c02d20b4cab5b77` | `3033818121c78189c2b193a01fe2807f36644e7ddcd300ec4a55f438584096e9` |
 | Dual-mandate batch intent | `e2adccf65b20a5f77d15b86227e8e04828aedd5230b783db3c7e515c68b14ca8` | `9d8c88426f7771bdcc1c95169d4b19891aa4e4c99fab5458f6e565df4966c384` |

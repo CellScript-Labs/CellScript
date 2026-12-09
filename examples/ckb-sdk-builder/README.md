@@ -825,7 +825,12 @@ destination update makes the original signed transaction stale, then
 rebuilds and signs with the same serialized command. Both settlements
 reuse the withdrawal proceeds, refund the remainder to the holder, and
 keep the source fees and fractional carry after a full liquidity exit.
-The fixture covers the explicit skip option in the migration command.
+The command shown runs the explicit skip option. Select
+`concentrated-position-migration-split` for a destination swap with
+separate swap and funding receipt Types or
+`concentrated-position-migration-unified` for the same operation with one
+receipt Type. Each architecture supports the Developer default and the
+Architect's explicit independent assurance setting.
 
 [Exact transaction layout](../finance/concentrated-position-migration/README.md#atomic-withdrawal-and-redeposit)
 

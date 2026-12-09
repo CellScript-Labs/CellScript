@@ -521,7 +521,16 @@ fn advance_range_swap(
         TickRange::new(u64::from_le_bytes(field(&position, "lower")?), u64::from_le_bytes(field(&position, "upper")?), key.spacing)?;
     let witness_index = tx.inputs().len().max(tx.outputs().len()).checked_add(state_output)?;
     let proof = witness_output(tx, witness_index)??;
-    let tape = RangeTape::parse(&proof, u64::from_le_bytes(field(&swap, "mode")?), key.fee)?;
+    let mode = u64::from_le_bytes(field(&swap, "mode")?);
+    if (20..=23).contains(&mode)
+        && (state.input_index != Some(4)
+            || state_output != 4
+            || tx.inputs().len() != 9
+            || tx.outputs().len() != 12 + usize::from(range.funding.is_some()))
+    {
+        return None;
+    }
+    let tape = RangeTape::parse(&proof, mode, key.fee)?;
     if !tape.matches_position_balance(position_data.get(80..)?) {
         return None;
     }

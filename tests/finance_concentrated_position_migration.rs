@@ -37,9 +37,9 @@ use ckb_testtool::{
     context::Context,
 };
 use concentrated_pool::{script_hash, PoolBalances, PoolKey, PositionOpening};
-use concentrated_position_migration::{quote, Order, QuoteError, Rebalance, Snapshot, ORDER_BYTES};
+use concentrated_position_migration::{migration_receipt_fields, quote, Order, QuoteError, Rebalance, Snapshot, ORDER_BYTES};
 use concentrated_positions::{FeeAccount, FundingChange, Q64};
-use concentrated_range_settlement::{prepare_funding, PositionFunding};
+use concentrated_range_settlement::{prepare_funding, PositionFunding, RangeTape};
 use concentrated_settlement::prepare_swap;
 use concentrated_swaps::{price_at_tick, Amount, Direction, Request};
 use concentrated_tick_index::TickIndex;
@@ -166,7 +166,18 @@ fn moves_withdrawal_principal_without_prefunding_and_preserves_source_fees() {
             funds[1 - input_asset] += u128::from(executed.amounts[1]);
             assert!(!executed.proof.is_empty());
             assert_eq!(executed.balances.revision, target.balances.revision + 1);
+            let fields = migration_receipt_fields(order, target.key.fee, [1; 32], [2; 32]).unwrap();
+            let mode = u64::from_le_bytes(fields[2].1.as_slice().try_into().unwrap());
+            let bytes = result.destination_tape(order, target.key.fee).unwrap();
+            let tape = RangeTape::parse(&bytes, mode, target.key.fee).unwrap();
+            assert_eq!(tape.withdrawn, 0);
+            assert_eq!(tape.added, order.deposit);
+            assert_eq!(tape.swaps, executed.proof);
+            assert!(tape.matches_midpoint(executed.balances));
             deposit_base = executed.balances;
+        } else {
+            assert!(result.destination_tape(order, target.key.fee).is_none());
+            assert!(migration_receipt_fields(order, target.key.fee, [1; 32], [2; 32]).is_none());
         }
         assert_eq!(result.withdrawal.balances.revision, source.balances.revision + 1);
         assert_eq!(result.deposit.balances.revision, target.balances.revision + 1);

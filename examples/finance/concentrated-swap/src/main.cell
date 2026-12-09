@@ -166,7 +166,7 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
         return false;
     }
     let mode = if mixed { ckb::output::<RangeSwapReceipt>(receipt_index).data.mode } else { ckb::output::<SwapReceipt>(receipt_index).data.mode };
-    if ((mode > 19) || (((mode >= 12) && (mode <= 15)) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
+    if ((mode > 23) || (range_swap_mode(mode) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
         return false;
     }
     let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
@@ -192,6 +192,10 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
         }
     }
     return check_execution(input_index, output_index, receipt_index, pool, owner, mode, mixed, unified);
+}
+
+private fn range_swap_mode(mode: u64) -> bool {
+    return ((mode >= 12) && (mode <= 15)) || ((mode >= 20) && (mode <= 23));
 }
 
 private fn read_u128(index: u64, offset: u64) -> u128 {
@@ -379,7 +383,7 @@ private struct SwapCodes has fixed, serializable {
 private fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
     let input_count = ckb::cell_count(source::input(0));
     let output_count = ckb::cell_count(source::output(0));
-    if ((input_index > 26) || (output_index > 24) || (input_index + 5 >= input_count) || (output_index + 7 >= output_count)) {
+    if ((input_index > 26) || (output_index > 24) || (input_index + 3 >= input_count) || (output_index + 5 >= output_count)) {
         return false;
     }
     let prior = source::input(input_index);
@@ -399,7 +403,14 @@ private fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
     }
     ckb::require_cell_type_hash(peer, ckb::current_script_hash());
     let receipt = ckb::output::<RangeSwapReceipt>(output_index + 4).data;
-    if ((receipt.mode < 12) || (receipt.mode > 15)) {
+    if !range_swap_mode(receipt.mode) {
+        return false;
+    }
+    if receipt.mode >= 20 {
+        if !migration_coordinates(input_index, output_index, input_count, output_count, false) {
+            return false;
+        }
+    } else if (input_index + 5 >= input_count) || (output_index + 7 >= output_count) {
         return false;
     }
     ckb::require_cell_type_hash(prior, receipt.pool);
@@ -423,6 +434,22 @@ private fn valid_funding_receipt(input_index: u64, output_index: u64) -> bool {
         return false;
     }
     return check_funding_transcript(input_index, output_index, receipt.pool);
+}
+
+private fn migration_coordinates(input_index: u64, output_index: u64, inputs: u64, outputs: u64, unified: bool) -> bool {
+    return (input_index == 4) && (output_index == 4) && (inputs == 9) &&
+        (outputs == (if unified { 12 } else { 13 }));
+}
+
+private fn migration_proceeds(asset_a: Hash, asset_b: Hash, amount_a: u128, amount_b: u128) -> bool {
+    if (ckb::cell_data_size(source::input(0)) != 504) || (ckb::cell_data_size(source::output(0)) != 504) {
+        return false;
+    }
+    let before = ckb::input::<PoolState>(0).data;
+    let after = ckb::output::<PoolState>(0).data;
+    return (before.asset_a == asset_a) && (before.asset_b == asset_b) &&
+        (before.principal_a >= after.principal_a) && (before.principal_b >= after.principal_b) &&
+        (before.principal_a - after.principal_a == amount_a) && (before.principal_b - after.principal_b == amount_b);
 }
 
 private fn check_funding_transcript(input_index: u64, output_index: u64, pool: Hash) -> bool {
@@ -454,8 +481,9 @@ private fn check_funding_transcript(input_index: u64, output_index: u64, pool: H
 
 private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash, mode: u64,
 mixed: bool, unified: bool) -> bool {
+    let migrating = mode >= 20;
     let paired = (mode >= 4) && (!mixed);
-    let separate_owners = mode >= 16;
+    let separate_owners = (mode >= 16) && (!migrating);
     let donating = (mode >= 8) && (mode <= 11);
     let mut a_to_b = (mode % 2) == 0;
     let mut exact_input = mode % 4 < 2;
@@ -482,7 +510,11 @@ mixed: bool, unified: bool) -> bool {
     if (paired && ((input_index + 4 >= input_count) || (output_index + 5 >= output_count))) {
         return false;
     }
-    if (mixed && ((input_index + 5 >= input_count) || (range_wallet + 1 >= output_count))) {
+    if migrating {
+        if !migration_coordinates(input_index, output_index, input_count, output_count, unified) {
+            return false;
+        }
+    } else if (mixed && ((input_index + 5 >= input_count) || (range_wallet + 1 >= output_count))) {
         return false;
     }
     if (separate_owners && ((input_index > 25) || (output_index > 24) || (input_index + 6 >= input_count) || (output_index + 7 >= output_count))) {
@@ -595,7 +627,14 @@ mixed: bool, unified: bool) -> bool {
         order_tick = witness::u64_le(source_view, beginning + 80);
         wallet_a = read_u128(proof_index, beginning + 32);
         wallet_b = read_u128(proof_index, beginning + 48);
-        if ((wallet_a > MAX_AMOUNT) || (wallet_b > MAX_AMOUNT) || (!pair_input(input_index + 4, owner, previous.asset_a, wallet_a)) || (!pair_input(input_index + 5, owner, previous.asset_b, wallet_b))) {
+        if (wallet_a > MAX_AMOUNT) || (wallet_b > MAX_AMOUNT) {
+            return false;
+        }
+        if migrating {
+            if (withdrawn != 0) || !migration_proceeds(previous.asset_a, previous.asset_b, wallet_a, wallet_b) {
+                return false;
+            }
+        } else if !pair_input(input_index + 4, owner, previous.asset_a, wallet_a) || !pair_input(input_index + 5, owner, previous.asset_b, wallet_b) {
             return false;
         }
         if (withdrawn != 0) {

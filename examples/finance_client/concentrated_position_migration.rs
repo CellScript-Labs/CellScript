@@ -3,7 +3,7 @@
 use super::{
     concentrated_pool::{script_hash, Digest, PoolBalances, PoolKey},
     concentrated_positions::{FundingChange, MAX_AMOUNT, MAX_PRICE, MIN_PRICE},
-    concentrated_range_settlement::{prepare_funding, FundingExecution, PositionFunding},
+    concentrated_range_settlement::{encode_range_tape, prepare_funding, range_receipt_fields, FundingExecution, PositionFunding},
     concentrated_settlement::{order_words, prepare_swap, settle_balance, STEPS},
     concentrated_swaps::{Amount, Direction, Request},
     concentrated_tick_index::TickIndex,
@@ -199,6 +199,34 @@ pub struct Quote {
     pub deposit: FundingExecution,
     pub tick_successors: [TickIndex; 2],
     pub refund: [u128; 2],
+}
+
+impl Quote {
+    pub fn destination_tape(&self, order: Order, fee_bps: u64) -> Option<Vec<u8>> {
+        let swap = order.rebalance?.request(fee_bps);
+        let rebalance = self.rebalance.as_ref()?;
+        Some(encode_range_tape(
+            swap,
+            self.withdrawal.principal,
+            order.deposit,
+            rebalance.balances,
+            (0, None),
+            &self.deposit,
+            &rebalance.proof,
+        ))
+    }
+}
+
+pub fn migration_receipt_fields(
+    order: Order,
+    fee_bps: u64,
+    funding_base: Digest,
+    swap_code: Digest,
+) -> Option<[(&'static str, Vec<u8>); 5]> {
+    let swap = order.rebalance?.request(fee_bps);
+    let mut fields = range_receipt_fields(order.pools[1], order.owner, swap, funding_base, swap_code);
+    fields[2].1 = (20 + order_words(swap).0).to_le_bytes().to_vec();
+    Some(fields)
 }
 
 #[derive(Debug, Eq, PartialEq)]

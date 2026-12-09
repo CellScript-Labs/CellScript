@@ -261,7 +261,8 @@ private fn range_swap_receipt(index: u64, pool: Hash) -> bool {
         return false;
     }
     let receipt = ckb::output::<RangeSwapReceipt>(index).data;
-    return (receipt.pool == pool) && (receipt.mode >= 12) && (receipt.mode <= 15);
+    return (receipt.pool == pool) && (((receipt.mode >= 12) && (receipt.mode <= 15)) ||
+        ((receipt.mode >= 20) && (receipt.mode <= 23)));
 }
 
 private fn existing_position(index: u64) -> bool {

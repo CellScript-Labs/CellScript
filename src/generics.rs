@@ -1733,11 +1733,7 @@ impl<'bounds> Monomorphizer<'bounds> {
                 value.value = Box::new(self.rewrite_expr(*value.value, substitution, context)?);
                 Ok(Expr::Assign(value))
             }
-            Expr::Binary(mut value) => {
-                value.left = Box::new(self.rewrite_expr(*value.left, substitution, context)?);
-                value.right = Box::new(self.rewrite_expr(*value.right, substitution, context)?);
-                Ok(Expr::Binary(value))
-            }
+            Expr::Binary(value) => self.rewrite_binary(value, substitution, context),
             Expr::Unary(mut value) => {
                 value.expr = Box::new(self.rewrite_expr(*value.expr, substitution, context)?);
                 Ok(Expr::Unary(value))
@@ -1918,6 +1914,38 @@ impl<'bounds> Monomorphizer<'bounds> {
                 Ok(Expr::StdlibCall(value))
             }
         }
+    }
+
+    fn rewrite_binary(
+        &mut self,
+        root: BinaryExpr,
+        substitution: &HashMap<String, Type>,
+        context: &mut RewriteContext,
+    ) -> Result<Expr> {
+        enum Task {
+            Visit(Expr),
+            Join(BinaryOp, Span),
+        }
+        // The parser admits long operator chains. Rewrite their original tree
+        // on the heap and visit operands in source order.
+        let mut pending = vec![Task::Visit(Expr::Binary(root))];
+        let mut rewritten = Vec::new();
+        while let Some(task) = pending.pop() {
+            match task {
+                Task::Visit(Expr::Binary(BinaryExpr { op, left, right, span })) => {
+                    pending.push(Task::Join(op, span));
+                    pending.push(Task::Visit(*right));
+                    pending.push(Task::Visit(*left));
+                }
+                Task::Visit(expr) => rewritten.push(self.rewrite_expr(expr, substitution, context)?),
+                Task::Join(op, span) => {
+                    let right = Box::new(rewritten.pop().expect("rewritten right operand"));
+                    let left = Box::new(rewritten.pop().expect("rewritten left operand"));
+                    rewritten.push(Expr::Binary(BinaryExpr { op, left, right, span }));
+                }
+            }
+        }
+        Ok(rewritten.pop().expect("rewritten binary expression"))
     }
 
     fn rewrite_match_pattern(&self, pattern: &mut MatchPattern, context: &RewriteContext, span: Span) -> Result<()> {
@@ -2633,6 +2661,26 @@ mod application_tests {
 
     fn parse(source: &str) -> Module {
         crate::parser::parse(&crate::lexer::lex(source).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn monomorphization_rewrites_long_binary_chains_with_generic_operands() {
+        let terms = (0..128).map(|value| format!("same::<u64>({value})")).collect::<Vec<_>>();
+        let expression = format!("{} - ({})", terms[..96].join(" + "), terms[96..].join(" + "));
+        let source = format!(
+            "module chains; fn same<T: fixed_value>(value: T) -> T {{ value }} action probe() -> u64 {{ return {expression}; }}"
+        );
+        let specialized = monomorphize(&parse(&source)).unwrap();
+        validate_specialization_origins(&specialized).unwrap();
+
+        let checks = terms.iter().enumerate().map(|(value, term)| format!("{term} == {value}")).collect::<Vec<_>>();
+        let predicate = checks.join(" && ");
+        let action =
+            format!("module chains; fn same<T: fixed_value>(value: T) -> T {{ value }} action probe() {{ require {predicate}; }}");
+        crate::compile_metadata(&action, crate::CellScriptEdition::Edition2027, None).unwrap();
+        let invalid = action.replace("; }", " && 1; }");
+        let error = crate::compile_metadata(&invalid, crate::CellScriptEdition::Edition2027, None).unwrap_err();
+        assert!(error.message.contains("logical operations require boolean types"), "{error}");
     }
 
     #[test]

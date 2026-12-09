@@ -7,7 +7,7 @@ use super::common;
 
 #[test]
 #[cfg(feature = "cli")]
-fn dependency_entry_declarations_do_not_displace_required_nominal_bindings() {
+fn non_importable_dependency_callables_do_not_displace_required_nominal_bindings() {
     use std::fmt::Write as _;
 
     let root = tempfile::tempdir().unwrap();
@@ -18,7 +18,8 @@ fn dependency_entry_declarations_do_not_displace_required_nominal_bindings() {
         "module dependency;\npublic struct Value { amount: u64, }\npublic fn amount(value: Value) -> u64 { return value.amount; }\n",
     );
     for index in 0..128 {
-        writeln!(dependency, "public action unused_{index}(witness valid: bool) {{ require valid; }}").unwrap();
+        writeln!(dependency, "public action unused_entry_{index}(witness valid: bool) {{ require valid; }}").unwrap();
+        writeln!(dependency, "private fn unused_helper_{index}(value: u64) -> u64 {{ return value; }}").unwrap();
     }
     std::fs::write(src.join("dependency.cell"), dependency).unwrap();
     std::fs::write(

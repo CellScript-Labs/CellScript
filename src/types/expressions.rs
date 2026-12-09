@@ -309,7 +309,8 @@ impl TypeChecker<'_> {
         if matches!(expr, Expr::Require(_) | Expr::RequireBlock(_) | Expr::Assert(_)) {
             self.collection_constraint = true;
         }
-        let result = self.infer_expr_inner(env, expr);
+        let result =
+            if matches!(expr, Expr::Binary(_)) { self.infer_binary_expr(env, expr) } else { self.infer_expr_inner(env, expr) };
         self.collection_constraint = previous;
         if let Ok(ty) = &result
             && self.contains_collection_owner(ty)
@@ -321,6 +322,122 @@ impl TypeChecker<'_> {
             ));
         }
         result
+    }
+
+    fn infer_binary_expr(&mut self, env: &mut TypeEnv, expr: &Expr) -> Result<Type> {
+        // A flat operator chain is left-associated. Walk its left spine on
+        // the heap, then check each right operand after its left type is ready.
+        let mut pending = Vec::new();
+        let mut next = expr;
+        while let Expr::Binary(binary) = next {
+            self.validate_expr_allowed_in_current_callable(next)?;
+            self.reject_direct_borrow_escape(next, binary.span)?;
+            pending.push((next, binary));
+            next = &binary.left;
+        }
+
+        let mut left = self.infer_value_expr(env, next)?;
+        while let Some((expression, binary)) = pending.pop() {
+            left = self.infer_binary_step(env, binary, left)?;
+            if !pending.is_empty() {
+                self.ensure_expr_has_value(expression, &left, binary.span)?;
+            }
+        }
+        Ok(left)
+    }
+
+    fn infer_binary_step(&mut self, env: &mut TypeEnv, bin: &BinaryExpr, left_ty: Type) -> Result<Type> {
+        if bin.op.short_circuit_value().is_some() {
+            let mut right_env = env.child();
+            let right_ty = self.infer_value_expr(&mut right_env, &bin.right)?;
+            if !self.is_bool_type(&left_ty) || !self.is_bool_type(&right_ty) {
+                return Err(CompileError::new("logical operations require boolean types", bin.span));
+            }
+            let skipped = env.child();
+            env.merge_branch_linear_states(&right_env, expression_fails_closed(&bin.right), Some(&skipped), false, bin.span)?;
+            return Ok(Type::Bool);
+        }
+        let right_ty = self.infer_value_expr(env, &bin.right)?;
+        if self.contains_collection_owner(&left_ty) || self.contains_collection_owner(&right_ty) {
+            return Err(CompileError::new(
+                "collection owners have no pointer identity, comparison or arithmetic operations",
+                bin.span,
+            ));
+        }
+        if matches!(bin.op, BinaryOp::Eq | BinaryOp::Ne) && self.check_record_equality(&left_ty, &right_ty, bin.span)? {
+            return Ok(Type::Bool);
+        }
+        if crate::cell_data_view::invocation_local(&left_ty) || crate::cell_data_view::invocation_local(&right_ty) {
+            return Err(CompileError::new(
+                "ExactCellSelection and CellDataView have no scalar, pointer-identity or arithmetic operations",
+                bin.span,
+            ));
+        }
+
+        match bin.op {
+            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
+                if !self.is_numeric_type(&left_ty) || !self.is_numeric_type(&right_ty) {
+                    return Err(CompileError::new("arithmetic operations require numeric types", bin.span));
+                }
+                self.numeric_binary_result_type(&bin.left, &left_ty, &bin.right, &right_ty, bin.span)
+            }
+            BinaryOp::Eq | BinaryOp::Ne => {
+                if nested::contains_nested_type(&left_ty) || nested::contains_nested_type(&right_ty) {
+                    return Err(CompileError::new(
+                        "nested views cannot be compared as pointers; compare their declared fields or indexed bytes",
+                        bin.span,
+                    ));
+                }
+                if !self.binary_operand_types_compatible(&bin.left, &left_ty, &bin.right, &right_ty, bin.span)? {
+                    return Err(CompileError::new("comparison requires matching types", bin.span));
+                }
+                Ok(Type::Bool)
+            }
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                if Self::is_ordered_ckb_temporal_type(&left_ty) || Self::is_ordered_ckb_temporal_type(&right_ty) {
+                    if left_ty != right_ty {
+                        return Err(CompileError::new("ordering comparison requires matching CKB temporal domains", bin.span));
+                    }
+                    return Ok(Type::Bool);
+                }
+                if !self.is_numeric_type(&left_ty) || !self.is_numeric_type(&right_ty) {
+                    return Err(CompileError::new("ordering comparison requires numeric types", bin.span));
+                }
+                if let Err(err) = self.numeric_binary_result_type(&bin.left, &left_ty, &bin.right, &right_ty, bin.span) {
+                    if err.code == Some(crate::error::DiagnosticCode::E1030) {
+                        return Err(err);
+                    }
+                    return Err(CompileError::new("ordering comparison requires matching numeric types", bin.span));
+                }
+                Ok(Type::Bool)
+            }
+            BinaryOp::And | BinaryOp::Or => unreachable!("logical operators are checked before eager operands"),
+            BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
+                if !self.is_numeric_type(&left_ty) || !self.is_numeric_type(&right_ty) {
+                    return Err(CompileError::new("bitwise operations require integer types", bin.span));
+                }
+                self.numeric_binary_result_type(&bin.left, &left_ty, &bin.right, &right_ty, bin.span)
+            }
+            BinaryOp::Shl | BinaryOp::Shr => {
+                if !self.is_numeric_type(&left_ty) {
+                    return Err(CompileError::new("shift left operand must be an integer", bin.span));
+                }
+                if !Self::is_unsigned_shift_count_type(&right_ty) {
+                    return Err(CompileError::new("shift amount must have type u8, u16, u32, or u64", bin.span));
+                }
+                if let Expr::Integer(amount) = bin.right.as_ref() {
+                    let width = Self::integer_type_width_bits(&left_ty).expect("numeric types have a width");
+                    if *amount >= width.into() {
+                        return Err(CompileError::new(
+                            format!("shift amount {} is out of range for {}-bit {}", amount, width, type_repr(&left_ty)),
+                            bin.span,
+                        )
+                        .with_code(crate::error::DiagnosticCode::E2106));
+                    }
+                }
+                Ok(left_ty)
+            }
+        }
     }
 
     fn infer_expr_inner(&mut self, env: &mut TypeEnv, expr: &Expr) -> Result<Type> {
@@ -361,101 +478,7 @@ impl TypeChecker<'_> {
                 }
             }
             Expr::Assign(assign) => self.infer_assign_expr(env, assign),
-            Expr::Binary(bin) => {
-                self.reject_direct_borrow_escape(expr, bin.span)?;
-                let left_ty = self.infer_value_expr(env, &bin.left)?;
-                if bin.op.short_circuit_value().is_some() {
-                    let mut right_env = env.child();
-                    let right_ty = self.infer_value_expr(&mut right_env, &bin.right)?;
-                    if !self.is_bool_type(&left_ty) || !self.is_bool_type(&right_ty) {
-                        return Err(CompileError::new("logical operations require boolean types", bin.span));
-                    }
-                    let skipped = env.child();
-                    env.merge_branch_linear_states(&right_env, expression_fails_closed(&bin.right), Some(&skipped), false, bin.span)?;
-                    return Ok(Type::Bool);
-                }
-                let right_ty = self.infer_value_expr(env, &bin.right)?;
-                if self.contains_collection_owner(&left_ty) || self.contains_collection_owner(&right_ty) {
-                    return Err(CompileError::new(
-                        "collection owners have no pointer identity, comparison or arithmetic operations",
-                        bin.span,
-                    ));
-                }
-                if matches!(bin.op, BinaryOp::Eq | BinaryOp::Ne) && self.check_record_equality(&left_ty, &right_ty, bin.span)? {
-                    return Ok(Type::Bool);
-                }
-                if crate::cell_data_view::invocation_local(&left_ty) || crate::cell_data_view::invocation_local(&right_ty) {
-                    return Err(CompileError::new(
-                        "ExactCellSelection and CellDataView have no scalar, pointer-identity or arithmetic operations",
-                        bin.span,
-                    ));
-                }
-
-                match bin.op {
-                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
-                        if !self.is_numeric_type(&left_ty) || !self.is_numeric_type(&right_ty) {
-                            return Err(CompileError::new("arithmetic operations require numeric types", bin.span));
-                        }
-                        self.numeric_binary_result_type(&bin.left, &left_ty, &bin.right, &right_ty, bin.span)
-                    }
-                    BinaryOp::Eq | BinaryOp::Ne => {
-                        if nested::contains_nested_type(&left_ty) || nested::contains_nested_type(&right_ty) {
-                            return Err(CompileError::new(
-                                "nested views cannot be compared as pointers; compare their declared fields or indexed bytes",
-                                bin.span,
-                            ));
-                        }
-                        if !self.binary_operand_types_compatible(&bin.left, &left_ty, &bin.right, &right_ty, bin.span)? {
-                            return Err(CompileError::new("comparison requires matching types", bin.span));
-                        }
-                        Ok(Type::Bool)
-                    }
-                    BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
-                        if Self::is_ordered_ckb_temporal_type(&left_ty) || Self::is_ordered_ckb_temporal_type(&right_ty) {
-                            if left_ty != right_ty {
-                                return Err(CompileError::new("ordering comparison requires matching CKB temporal domains", bin.span));
-                            }
-                            return Ok(Type::Bool);
-                        }
-                        if !self.is_numeric_type(&left_ty) || !self.is_numeric_type(&right_ty) {
-                            return Err(CompileError::new("ordering comparison requires numeric types", bin.span));
-                        }
-                        if let Err(err) = self.numeric_binary_result_type(&bin.left, &left_ty, &bin.right, &right_ty, bin.span) {
-                            if err.code == Some(crate::error::DiagnosticCode::E1030) {
-                                return Err(err);
-                            }
-                            return Err(CompileError::new("ordering comparison requires matching numeric types", bin.span));
-                        }
-                        Ok(Type::Bool)
-                    }
-                    BinaryOp::And | BinaryOp::Or => unreachable!("logical operators are checked before eager operands"),
-                    BinaryOp::BitAnd | BinaryOp::BitOr | BinaryOp::BitXor => {
-                        if !self.is_numeric_type(&left_ty) || !self.is_numeric_type(&right_ty) {
-                            return Err(CompileError::new("bitwise operations require integer types", bin.span));
-                        }
-                        self.numeric_binary_result_type(&bin.left, &left_ty, &bin.right, &right_ty, bin.span)
-                    }
-                    BinaryOp::Shl | BinaryOp::Shr => {
-                        if !self.is_numeric_type(&left_ty) {
-                            return Err(CompileError::new("shift left operand must be an integer", bin.span));
-                        }
-                        if !Self::is_unsigned_shift_count_type(&right_ty) {
-                            return Err(CompileError::new("shift amount must have type u8, u16, u32, or u64", bin.span));
-                        }
-                        if let Expr::Integer(amount) = bin.right.as_ref() {
-                            let width = Self::integer_type_width_bits(&left_ty).expect("numeric types have a width");
-                            if *amount >= width.into() {
-                                return Err(CompileError::new(
-                                    format!("shift amount {} is out of range for {}-bit {}", amount, width, type_repr(&left_ty)),
-                                    bin.span,
-                                )
-                                .with_code(crate::error::DiagnosticCode::E2106));
-                            }
-                        }
-                        Ok(left_ty)
-                    }
-                }
-            }
+            Expr::Binary(_) => unreachable!("binary expressions use the iterative type checker"),
             Expr::Unary(unary) => {
                 if unary.op != UnaryOp::Deref {
                     self.reject_direct_borrow_escape(expr, unary.span)?;

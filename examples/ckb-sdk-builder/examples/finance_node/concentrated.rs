@@ -33,7 +33,7 @@ use std::{fs, path::Path, rc::Rc};
 mod multiple_positions;
 #[path = "concentrated_position_migration.rs"]
 mod position_migration;
-pub(super) use position_migration::run as run_position_migration;
+pub(super) use position_migration::{run as run_position_migration, MigrationLane};
 #[path = "concentrated_position_intent.rs"]
 mod position_intent;
 #[path = "concentrated_range_settlement.rs"]

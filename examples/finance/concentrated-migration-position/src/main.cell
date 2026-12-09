@@ -10,6 +10,7 @@ use finance_concentrated_position::{
     PositionState,
     valid_position_transaction,
     valid_migrating_position,
+    migrating_position_identity,
 };
 use finance_concentrated_position_migration::{PositionMigrationOrder, valid_permit};
 use finance_layouts::AssetData;
@@ -77,25 +78,31 @@ private fn exact_refund(index: u64, owner: Hash, asset: Hash, amount: u128) -> b
     return ckb::output::<AssetData>(index).data.amount == amount;
 }
 
-private fn within_capacity(max_fee: u64, max_capacity_debit: u64) -> bool {
+private fn within_capacity(outputs: u64, max_fee: u64, max_capacity_debit: u64) -> bool {
     let mut input = 0 as u128;
     for i in 0..9 {
         input = input + ckb::cell_capacity(source::input(i)) as u128;
     }
     let mut output = 0 as u128;
-    for i in 0..11 {
+    for i in 0..13 {
+        if i >= outputs {
+            break;
+        }
         output = output + ckb::cell_capacity(source::output(i)) as u128;
     }
     let funding = ckb::cell_capacity(source::input(8)) as u128;
-    let change = ckb::cell_capacity(source::output(10)) as u128;
+    let change = ckb::cell_capacity(source::output(outputs - 1)) as u128;
     return (input >= output) && (input - output <= max_fee as u128) && (funding <= change + max_capacity_debit as u128);
 }
 
 private fn valid_migration(pool_index: u64, order: PositionMigrationOrder) -> bool {
-    if (ckb::cell_count(source::input(0)) != 9) || (ckb::cell_count(source::output(0)) != 11) {
+    let outputs = ckb::cell_count(source::output(0));
+    let rebalances = order.swap_mode != 0;
+    if (ckb::cell_count(source::input(0)) != 9) ||
+        (rebalances && (outputs != 12) && (outputs != 13)) || ((!rebalances) && (outputs != 11)) {
         return false;
     }
-    let change = source::output(10);
+    let change = source::output(outputs - 1);
     let funding = source::input(8);
     if ckb::cell_has_type(change) || (ckb::cell_data_size(change) != 32) ||
         ckb::cell_has_type(funding) || (ckb::cell_data_size(funding) != 0) {
@@ -105,8 +112,7 @@ private fn valid_migration(pool_index: u64, order: PositionMigrationOrder) -> bo
     let commitment = Hash::from_bytes(ckb::cell_data_bytes32(change, 0));
     let source_entry = witness::blake2b(witness::bounded_entry(source::input(3), 512));
     let target_entry = witness::blake2b(witness::bounded_entry(source::input(7), 512));
-    if (source_entry != target_entry) ||
-        (order.swap_mode != 0) || (ckb::hash_data_packed(order) != commitment) ||
+    if (source_entry != target_entry) || (ckb::hash_data_packed(order) != commitment) ||
         !valid_permit(order, migration_genesis(), migration_permit_type(), migration_immutable_lock()) {
         return false;
     }
@@ -117,11 +123,16 @@ private fn valid_migration(pool_index: u64, order: PositionMigrationOrder) -> bo
         !exact_position(7, order.destination_position, order.owner, order.destination_pool) {
         return false;
     }
-    return valid_settlement(order) && within_capacity(order.max_fee, order.max_capacity_debit) &&
-        valid_migrating_position(pool_index);
+    if !valid_settlement(order, outputs) || !within_capacity(outputs, order.max_fee, order.max_capacity_debit) {
+        return false;
+    }
+    if rebalances && (pool_index == 4) {
+        return migrating_position_identity(pool_index);
+    }
+    return valid_migrating_position(pool_index);
 }
 
-private fn valid_settlement(order: PositionMigrationOrder) -> bool {
+private fn valid_settlement(order: PositionMigrationOrder, outputs: u64) -> bool {
     let source = ckb::input::<PoolState>(0).data;
     let destination = ckb::input::<PoolState>(4).data;
     let source_next = ckb::output::<PoolState>(0).data;
@@ -138,17 +149,69 @@ private fn valid_settlement(order: PositionMigrationOrder) -> bool {
         (next_position.liquidity != position.liquidity - order.withdraw as u128) ||
         (next_target.liquidity < target.liquidity) ||
         (next_target.liquidity - target.liquidity != order.deposit as u128) ||
-        (source_next.principal_a > source.principal_a) || (source_next.principal_b > source.principal_b) ||
-        (destination_next.principal_a < destination.principal_a) || (destination_next.principal_b < destination.principal_b) {
+        (source_next.principal_a > source.principal_a) || (source_next.principal_b > source.principal_b) {
         return false;
     }
     let released_a = source.principal_a - source_next.principal_a;
     let released_b = source.principal_b - source_next.principal_b;
+    if (released_a < order.min_withdraw_a as u128) || (released_b < order.min_withdraw_b as u128) {
+        return false;
+    }
+    if order.swap_mode != 0 {
+        return valid_selected_swap(order, outputs);
+    }
+    if (destination_next.principal_a < destination.principal_a) || (destination_next.principal_b < destination.principal_b) {
+        return false;
+    }
     let funded_a = destination_next.principal_a - destination.principal_a;
     let funded_b = destination_next.principal_b - destination.principal_b;
-    return (released_a >= order.min_withdraw_a as u128) && (released_b >= order.min_withdraw_b as u128) &&
-        (funded_a <= order.max_deposit_a as u128) && (funded_b <= order.max_deposit_b as u128) &&
+    return (funded_a <= order.max_deposit_a as u128) && (funded_b <= order.max_deposit_b as u128) &&
         (funded_a <= released_a) && (funded_b <= released_b) &&
         exact_refund(8, order.owner, source.asset_a, released_a - funded_a) &&
         exact_refund(9, order.owner, source.asset_b, released_b - funded_b);
+}
+
+private fn valid_selected_swap(order: PositionMigrationOrder, outputs: u64) -> bool {
+    let receipt = source::output(8);
+    if (ckb::cell_data_size(receipt) != 136) || (!ckb::cell_has_type(receipt)) ||
+        (ckb::cell_data_u8(receipt, 64) as u64 != order.swap_mode + 19) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) != order.destination_pool) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 32)) != order.owner) ||
+        (ckb::cell_data_blake2b_span(receipt, 72, 64) != ckb::input::<PoolState>(4).data.deployment) {
+        return false;
+    }
+    let code = Hash::from_bytes(ckb::cell_data_bytes32(receipt, 104));
+    ckb::require_cell_type_script_hash_type(receipt, code, 4);
+    ckb::require_cell_lock_hash(receipt, order.owner);
+    let index = outputs + 4;
+    let view = source::input(index);
+    let tape = witness::bounded_output_type(view, 17192);
+    let raw = witness::bounded_raw(view, 65536);
+    let header = 184 + 1364;
+    if (raw.size < tape.size) || (tape.size <= header) {
+        return false;
+    }
+    let steps = tape.size - header;
+    if (steps % 1066 != 0) || (steps / 1066 > order.swap_steps) {
+        return false;
+    }
+    let start = raw.size - tape.size;
+    let first_refund = source::output(outputs - 3);
+    let second_refund = source::output(outputs - 2);
+    return and {
+        witness::u64_le(view, start) == order.swap_specified,
+        witness::u64_le(view, start + 8) == order.swap_limit,
+        tape_u128(index, start + 16) == order.swap_price_limit,
+        witness::u64_le(view, start + 64) == 0,
+        witness::u64_le(view, start + 72) == order.deposit,
+        tape_u128(index, start + 184) <= order.max_deposit_a as u128,
+        tape_u128(index, start + 200) <= order.max_deposit_b as u128,
+        ckb::cell_capacity(first_refund) == ckb::cell_occupied_capacity(first_refund),
+        ckb::cell_capacity(second_refund) == ckb::cell_occupied_capacity(second_refund),
+    };
+}
+
+private fn tape_u128(index: u64, offset: u64) -> u128 {
+    let view = source::input(index);
+    return (witness::u64_le(view, offset) as u128) + (witness::u64_le(view, offset + 8) as u128) * 18446744073709551616;
 }

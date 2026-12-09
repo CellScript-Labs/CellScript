@@ -4,8 +4,10 @@ use cellscript::{
     package::frozen_interface::{compile_ordinary_module, EntrySelection, FrozenCompiledModule},
     CompileOptions,
 };
-use concentrated_position_migration::{quote, Order, Quote, Snapshot, ORDER_BYTES};
-use concentrated_range_settlement::{prepare_funding, PositionFunding};
+use concentrated_position_migration::{migration_receipt_fields, quote, Order, Quote, Rebalance, Snapshot, ORDER_BYTES};
+use concentrated_range_settlement::{funding_receipt_fields, prepare_funding, PositionFunding};
+use concentrated_settlement::receipt_script;
+use concentrated_swaps::{Amount, Direction};
 use std::collections::HashSet;
 
 const OWNER: u8 = 0x68;
@@ -19,7 +21,7 @@ struct Deployment {
 }
 
 impl Deployment {
-    fn new(entry: &'static str, permit: &packed::Script, minimum: &Program) -> Self {
+    fn new(entry: &'static str, permit: &packed::Script, minimum: &Program, unified: bool) -> Self {
         let source = Programs::source_snapshot();
         let finance = source.path().join("finance");
         let literal = |bytes: &[u8]| bytes.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
@@ -33,7 +35,7 @@ impl Deployment {
             literal(minimum.script(&[]).code_hash().as_slice())
         );
         fs::write(finance.join("concentrated-migration-deployment/src/lib.cell"), root).unwrap();
-        let programs = Programs::compile_snapshot(source, false, Some(entry));
+        let programs = Programs::compile_snapshot(source, unified, Some(entry));
         let ordinary = |path: &str, entry: &str| {
             compile_ordinary_module(
                 Utf8Path::from_path(&finance.join(path)).unwrap(),
@@ -185,10 +187,14 @@ fn dependency(point: packed::OutPoint) -> packed::CellDep {
     packed::CellDep::new_builder().out_point(point).build()
 }
 
-fn refund(asset: &Program, ty: &packed::Script, quantity: u128) -> Cell {
-    let (output, data) = if quantity == 0 { cell(owner_lock(OWNER), None, vec![]) } else { wallet_asset(asset, ty, OWNER, quantity) };
+fn with_occupied_capacity((output, data): Cell) -> Cell {
     let exact = output.occupied_capacity(Capacity::bytes(data.len()).unwrap()).unwrap().as_u64();
     (output.as_builder().capacity(exact).build(), data)
+}
+
+fn refund(asset: &Program, ty: &packed::Script, quantity: u128) -> Cell {
+    let refund = if quantity == 0 { cell(owner_lock(OWNER), None, vec![]) } else { wallet_asset(asset, ty, OWNER, quantity) };
+    with_occupied_capacity(refund)
 }
 
 fn build(
@@ -212,14 +218,43 @@ fn build(
             programs.position.data("PositionState", &leg.position.opening.fields_with_fees(leg.position.account)),
         ));
         let proof = leg.update.position_funding_proof();
-        witnesses.extend(deployment.witnesses((index * 4) as u64, &proof, Some(&encoded)));
+        let proof = if index == 1 && execution.rebalance.is_some() { &[][..] } else { &proof };
+        witnesses.extend(deployment.witnesses((index * 4) as u64, proof, Some(&encoded)));
+    }
+    let target = &deployments[1].programs;
+    let destination = pools[1];
+    let tape = execution.destination_tape(order, destination.key.fee);
+    if tape.is_some() {
+        let fields =
+            migration_receipt_fields(order, destination.key.fee, target.settlement.funding, ckb_blake2b256(target.swap.code()))
+                .unwrap();
+        let coordinates = [Arg::U64(4), Arg::U64(4)];
+        outputs.push(with_occupied_capacity(cell(
+            owner_lock(OWNER),
+            Some(receipt_script(order.pools[1], &destination.cells[0], target.swap.script(&[]).code_hash())),
+            target.swap.data("RangeSwapReceipt", &fields),
+        )));
+        witnesses.push(target.swap.witness(&coordinates));
+        if let Some(funding) = &target.funding {
+            outputs.push(with_occupied_capacity(cell(
+                owner_lock(OWNER),
+                Some(receipt_script(order.pools[1], &destination.cells[0], funding.script(&[]).code_hash())),
+                funding.data("RangeFundingReceipt", &funding_receipt_fields(order.pools[1], order.owner, target.settlement.base)),
+            )));
+            witnesses.push(funding.witness(&coordinates));
+        }
     }
     for (index, value) in execution.refund.into_iter().enumerate() {
         outputs.push(refund(&deployments[0].programs.asset, &pools[0].key.assets[index], value));
     }
+    let change = outputs.len();
     outputs.push(cell(owner_lock(OWNER), None, ckb_blake2b256(&encoded).to_vec()));
+    if let Some(proof) = tape {
+        witnesses.resize(outputs.len() + 4, packed::WitnessArgs::default().as_bytes().pack());
+        witnesses.push(packed::WitnessArgs::new_builder().output_type(Some(Bytes::from(proof)).pack()).build().as_bytes().pack());
+    }
     let inputs = pools.into_iter().flat_map(|pool| pool.cells.iter()).chain([fee]).cloned().collect::<Vec<_>>();
-    ledger.build(&inputs, outputs, 10, witnesses)
+    ledger.build(&inputs, outputs, change, witnesses)
 }
 
 fn apply(ledger: &mut Ledger, tx: &TransactionView, quote: Quote, pools: [&mut PositionedPool; 2], label: &str) {
@@ -237,15 +272,25 @@ fn apply(ledger: &mut Ledger, tx: &TransactionView, quote: Quote, pools: [&mut P
     }
 }
 
-#[test]
-fn signed_concentrated_migration_settles_two_deployed_position_policies() {
+struct MigrationFixture {
+    ledger: Ledger,
+    source: Deployment,
+    target: Deployment,
+    first: PositionedPool,
+    second: PositionedPool,
+    order: Order,
+    permits: Vec<packed::OutPoint>,
+    assets: [packed::Script; 2],
+}
+
+fn migration_fixture(unified: bool) -> MigrationFixture {
     let minimum_source = Programs::source_snapshot();
     let minimum = Program::compile(&minimum_source.path().join("finance/minimum"), "migration-minimum", false);
     let authority_input = packed::OutPoint::new(owner_lock(OWNER).calc_script_hash(), AUTHORITY_FUNDING);
     let anchoring_type = permit_type(authority_input.clone(), 0);
     let lookalike_type = permit_type(authority_input.clone(), 1);
-    let source = Deployment::new("export", &anchoring_type, &minimum);
-    let target = Deployment::new("import", &anchoring_type, &minimum);
+    let source = Deployment::new("export", &anchoring_type, &minimum, unified);
+    let target = Deployment::new("import", &anchoring_type, &minimum, unified);
     assert_ne!(source.programs.position.code(), target.programs.position.code());
     assert_ne!(source.programs.pool.code(), target.programs.pool.code());
     let mut seen = HashSet::new();
@@ -285,7 +330,7 @@ fn signed_concentrated_migration_settles_two_deployed_position_policies() {
         [3976, 4216],
         105,
     );
-    let mut second = PositionedPool::open(
+    let second = PositionedPool::open(
         &mut ledger,
         &target,
         pool_key(&target.programs, 45),
@@ -328,6 +373,13 @@ fn signed_concentrated_migration_settles_two_deployed_position_policies() {
     );
     let permits = ledger.commit(&permit, "migration-permit-published-with-native-type-id");
     ledger.deps.push(dependency(permits[0].clone()));
+    MigrationFixture { ledger, source, target, first, second, order: original, permits, assets }
+}
+
+#[test]
+fn signed_concentrated_migration_settles_two_deployed_position_policies() {
+    let MigrationFixture { mut ledger, source, target, mut first, mut second, order: original, permits, assets } =
+        migration_fixture(false);
     let authorization_groups = ["Inputs[3].Type", "Inputs[7].Type"];
     let funding = ledger.seed_funding(OWNER, 111);
     let original_bytes = original.encode().unwrap();
@@ -397,4 +449,107 @@ fn signed_concentrated_migration_settles_two_deployed_position_policies() {
             record["case"], record["transaction_cycles"], record["transaction_bytes"], record["witness_bytes"]
         );
     }
+}
+
+fn change_tape(tx: &TransactionView, offset: usize, edit: impl FnOnce(&mut [u8])) -> TransactionView {
+    let index = tx.outputs().len() + 4;
+    let mut witnesses = tx.witnesses().into_iter().collect::<Vec<_>>();
+    let entry = packed::WitnessArgs::from_slice(&witnesses[index].raw_data()).unwrap();
+    let mut tape = entry.output_type().to_opt().unwrap().raw_data().to_vec();
+    edit(&mut tape[offset..]);
+    witnesses[index] = entry.as_builder().output_type(Some(Bytes::from(tape)).pack()).build().as_bytes().pack();
+    tx.as_advanced_builder().set_witnesses(witnesses).build()
+}
+
+#[test]
+fn signed_migration_rebalances_with_both_range_receipt_architectures() {
+    let directions = [Direction::AToB, Direction::BToA, Direction::AToB, Direction::BToA];
+    let amounts = [
+        Amount::ExactInput { gross: 80, minimum_output: 60 },
+        Amount::ExactInput { gross: 80, minimum_output: 60 },
+        Amount::ExactOutput { output: 60, maximum_input: 90 },
+        Amount::ExactOutput { output: 60, maximum_input: 90 },
+    ];
+    let outcomes = [false, true].map(|unified| {
+        let MigrationFixture { mut ledger, source, target, mut first, mut second, order, .. } = migration_fixture(unified);
+        let funding = ledger.seed_funding(OWNER, 111);
+        let command = |direction, amount| Order {
+            rebalance: Some(Rebalance {
+                direction,
+                amount,
+                price_limit: price_at_tick(if direction == Direction::AToB { 4036 } else { 4156 }).unwrap(),
+                step_limit: 2,
+            }),
+            maximum_deposit: [2_000; 2],
+            ..order
+        };
+        let architecture = if unified { "unified" } else { "split" };
+        let mut economics = Vec::new();
+        for (index, (direction, amount)) in directions.into_iter().zip(amounts).enumerate() {
+            let order = command(direction, amount);
+            let execution = quote(order, [first.snapshot(), second.snapshot()]).unwrap();
+            let tx = build(&ledger, [&source, &target], [&first, &second], order, &execution, &funding);
+            let cycles = ledger.accept_candidate(&tx, &format!("migration-{architecture}-order-{index}"));
+            eprintln!("migration-{architecture}-order-{index} cycles={cycles} bytes={}", tx.data().as_slice().len());
+            economics.push((execution.rebalance.as_ref().unwrap().amounts, execution.deposit.principal, execution.refund));
+            if index != 0 {
+                continue;
+            }
+            let policy_groups = ["Inputs[3].Type", "Inputs[7].Type"];
+            // Both floors admit this payout. The Position must still enforce
+            // the exact floor covered by the signed command.
+            let changed = change_tape(&tx, 8, |bytes| bytes[0] ^= 1);
+            ledger.reject(&changed, &policy_groups, "migration-tape-must-match-signed-order");
+            let changed = change_tape(&tx, 32, |bytes| bytes[0] ^= 1);
+            ledger.reject(&changed, &["Outputs[8].Type"], "migration-tape-cannot-invent-proceeds");
+            let changed = change_tape(&tx, 104, |bytes| bytes[0] ^= 1);
+            ledger.reject(&changed, &["Outputs[8].Type", "Outputs[9].Type"], "migration-tape-must-bind-post-swap-state");
+            let changed = change_tape(&tx, 184 + 176, |bytes| bytes[0] ^= 1);
+            ledger.reject(&changed, &["Outputs[8].Type", "Outputs[9].Type"], "migration-tape-must-prove-target-deposit");
+            let refund_index = tx.outputs().len() - 3;
+            let mut outputs = tx.outputs().into_iter().collect::<Vec<_>>();
+            outputs[refund_index] = outputs[refund_index].clone().as_builder().lock(owner_lock(0x42)).build();
+            ledger.reject(
+                &tx.as_advanced_builder().set_outputs(outputs).build(),
+                &["Outputs[8].Type"],
+                "migration-rejects-refund-redirection",
+            );
+            let bound = Order { maximum_deposit: [0, 0], ..order };
+            let invalid = build(&ledger, [&source, &target], [&first, &second], bound, &execution, &funding);
+            ledger.reject(&invalid, &policy_groups, "migration-deposit-must-obey-signed-maximum");
+            if !unified {
+                let mut outputs = tx.outputs().into_iter().collect::<Vec<_>>();
+                outputs[9] = outputs[9].clone().as_builder().type_(None::<packed::Script>.pack()).build();
+                ledger.reject(
+                    &tx.as_advanced_builder().set_outputs(outputs).build(),
+                    &["Outputs[8].Type"],
+                    "migration-split-requires-exact-funding-receipt",
+                );
+            }
+        }
+        let order = command(directions[0], amounts[0]);
+        let execution = quote(order, [first.snapshot(), second.snapshot()]).unwrap();
+        let tx = build(&ledger, [&source, &target], [&first, &second], order, &execution, &funding);
+        apply(&mut ledger, &tx, execution, [&mut first, &mut second], "migration-rebalance-partial-settlement");
+        let exit = Order { withdraw: first.funding.opening.liquidity, ..command(directions[3], amounts[3]) };
+        let funding = ledger.seed_funding(OWNER, 112);
+        let execution = quote(exit, [first.snapshot(), second.snapshot()]).unwrap();
+        let tx = build(&ledger, [&source, &target], [&first, &second], exit, &execution, &funding);
+        apply(&mut ledger, &tx, execution, [&mut first, &mut second], "migration-rebalance-full-exit");
+        assert_eq!(first.funding.opening.liquidity, 0);
+        assert_eq!(first.funding.account.owed, [60, 30]);
+        assert_ne!(first.funding.account.fraction, [0, 0]);
+        assert_eq!(first.balance.root, [0; 32]);
+        for asset in &first.key.assets {
+            let supply: u128 = ledger
+                .live
+                .iter()
+                .filter(|(_, (cell, _))| cell.type_().to_opt().as_ref() == Some(asset))
+                .map(|(point, _)| amount(&ledger, point))
+                .sum();
+            assert_eq!(supply, 100_000);
+        }
+        (economics, first.funding.account, second.funding.account, second.balance.principal, second.balance.position_fees)
+    });
+    assert_eq!(outcomes[0], outcomes[1]);
 }

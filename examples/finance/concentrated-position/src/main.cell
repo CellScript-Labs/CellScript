@@ -110,6 +110,10 @@ public fn valid_position_transaction(input_index: u64, output_index: u64) -> boo
 // The migration entry establishes the paired policy, signed command and
 // exact payout before calling this funding check for its own Position group.
 public fn valid_migrating_position(pool_index: u64) -> bool {
+    return migrating_position_identity(pool_index) && valid_position_update(pool_index, pool_index, FundingSettlement::Migration);
+}
+
+public fn migrating_position_identity(pool_index: u64) -> bool {
     if (pool_index > 28) || (ckb::cell_count(source::group_input(0)) != 1) ||
         (ckb::cell_count(source::group_output(0)) != 1) {
         return false;
@@ -124,7 +128,7 @@ public fn valid_migrating_position(pool_index: u64) -> bool {
         (ckb::cell_data_blake2b_span(input, 0, 80) != ckb::cell_data_blake2b_span(output, 0, 80)) {
         return false;
     }
-    return valid_position_update(pool_index, pool_index, FundingSettlement::Migration);
+    return true;
 }
 
 private fn valid_transfer(input_index: u64, output_index: u64) -> bool {

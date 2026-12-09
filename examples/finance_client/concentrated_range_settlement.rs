@@ -129,30 +129,50 @@ pub fn funding_receipt_fields(pool: Digest, owner: Digest, deployment_base: Dige
 
 impl RangeSwapExecution {
     pub fn tape(&self, plan: RangeSwapPlan) -> Vec<u8> {
-        let mut proof = Vec::new();
-        let (_, specified, limit) = order_words(plan.swap);
-        proof.extend(specified.to_le_bytes());
-        proof.extend(limit.to_le_bytes());
-        proof.extend(plan.swap.price_limit.to_le_bytes());
-        proof.extend(plan.opening_wallet.into_iter().flat_map(u128::to_le_bytes));
-        proof.extend([plan.withdraw, plan.deposit, self.swapped.tick].into_iter().flat_map(u64::to_le_bytes));
-        proof.extend(self.swapped.price.to_le_bytes());
-        proof.extend(u128::from(self.swapped.liquidity).to_le_bytes());
-        proof.extend(self.swapped.root);
-        proof.extend(self.swapped.growth.into_iter().flat_map(u128::to_le_bytes));
-        for record in self.withdrawal.iter().chain([&self.deposit]) {
-            proof.extend(record.principal.into_iter().flat_map(u128::to_le_bytes));
-            proof.extend(u128::from(record.balances.liquidity).to_le_bytes());
-            proof.extend(record.balances.root);
-            let fields = record.position.opening.fields_with_fees(record.position.account);
-            for (_, bytes) in fields.into_iter().skip(4) {
-                proof.extend(bytes);
-            }
-            proof.extend(record.update.position_funding_proof());
-        }
-        proof.extend_from_slice(&self.swap_tape);
-        proof
+        encode_range_tape(
+            plan.swap,
+            plan.opening_wallet,
+            plan.deposit,
+            self.swapped,
+            (plan.withdraw, self.withdrawal.as_ref()),
+            &self.deposit,
+            &self.swap_tape,
+        )
     }
+}
+
+pub(super) fn encode_range_tape(
+    swap: Request,
+    proceeds: [u128; 2],
+    added: u64,
+    midpoint: PoolBalances,
+    withdrawal: (u64, Option<&FundingExecution>),
+    deposit: &FundingExecution,
+    swaps: &[u8],
+) -> Vec<u8> {
+    let mut proof = Vec::new();
+    let (_, specified, limit) = order_words(swap);
+    proof.extend(specified.to_le_bytes());
+    proof.extend(limit.to_le_bytes());
+    proof.extend(swap.price_limit.to_le_bytes());
+    proof.extend(proceeds.into_iter().flat_map(u128::to_le_bytes));
+    proof.extend([withdrawal.0, added, midpoint.tick].into_iter().flat_map(u64::to_le_bytes));
+    proof.extend(midpoint.price.to_le_bytes());
+    proof.extend(u128::from(midpoint.liquidity).to_le_bytes());
+    proof.extend(midpoint.root);
+    proof.extend(midpoint.growth.into_iter().flat_map(u128::to_le_bytes));
+    for record in withdrawal.1.into_iter().chain([deposit]) {
+        proof.extend(record.principal.into_iter().flat_map(u128::to_le_bytes));
+        proof.extend(u128::from(record.balances.liquidity).to_le_bytes());
+        proof.extend(record.balances.root);
+        let fields = record.position.opening.fields_with_fees(record.position.account);
+        for (_, bytes) in fields.into_iter().skip(4) {
+            proof.extend(bytes);
+        }
+        proof.extend(record.update.position_funding_proof());
+    }
+    proof.extend_from_slice(swaps);
+    proof
 }
 
 const RANGE_HEADER_BYTES: usize = 184;
@@ -175,10 +195,15 @@ impl<'a> RangeTape<'a> {
         let (header, records) = proof.split_at_checked(RANGE_HEADER_BYTES)?;
         let word = |offset| Some(u64::from_le_bytes(header.get(offset..offset + 8)?.try_into().ok()?));
         let price_limit = u128::from_le_bytes(header[16..32].try_into().ok()?);
-        let request = request_from_order(mode.checked_sub(12)?, word(0)?, word(8)?, price_limit, fee)?;
+        let direction_and_amount = match mode {
+            12..=15 => mode - 12,
+            20..=23 => mode - 20,
+            _ => return None,
+        };
+        let request = request_from_order(direction_and_amount, word(0)?, word(8)?, price_limit, fee)?;
         let withdrawn = word(64)?;
         let added = word(72)?;
-        if withdrawn > MAX_AMOUNT || !(1..=MAX_AMOUNT).contains(&added) {
+        if withdrawn > MAX_AMOUNT || (mode >= 20 && withdrawn != 0) || !(1..=MAX_AMOUNT).contains(&added) {
             return None;
         }
         let (withdrawal, records) = if withdrawn == 0 {
