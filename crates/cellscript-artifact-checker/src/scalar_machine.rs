@@ -35,7 +35,8 @@ pub(crate) fn covered_entry(entry: &TypedSemanticEntry) -> bool {
     entry.locals.iter().any(|local| {
         let ty = local.ty.strip_prefix('&').unwrap_or(&local.ty);
         crate::checker::is_nested_source_type(ty)
-            || ["InputView<", "OutputView<", "CellDataView<", "ExactCellSelection<"].iter().any(|prefix| ty.starts_with(prefix))
+            || crate::cell_data_view::schema(ty).is_some()
+            || ["InputView<", "OutputView<", "ExactCellSelection<"].iter().any(|prefix| ty.starts_with(prefix))
     }) || entry.blocks.iter().flat_map(|block| &block.operations).any(|op| {
         matches!(
             op.detail,

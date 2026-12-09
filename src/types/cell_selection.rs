@@ -38,6 +38,20 @@ impl TypeChecker<'_> {
         let schema =
             if projection { crate::cell_data_view::ast_transaction_schema(ty) } else { crate::cell_data_view::ast_schema(ty) };
         let Some(schema) = schema else { return Ok(None) };
+        let dependency = matches!(ty.as_context_view(), Some(crate::ast::ContextView::CellDepData(_)));
+        let fields = self.cell_data_fields(schema, dependency, span)?;
+        if projection {
+            Ok(Some(Type::context_view(crate::ast::ContextView::CellData(Type::Named(schema.into())))))
+        } else {
+            fields
+                .get(field)
+                .cloned()
+                .map(Some)
+                .ok_or_else(|| CompileError::new(format!("Cell data schema '{schema}' has no field '{field}'"), span))
+        }
+    }
+
+    pub(super) fn cell_data_fields(&self, schema: &str, dependency: bool, span: Span) -> Result<HashMap<String, Type>> {
         let fields = self
             .type_fields
             .get(schema)
@@ -57,6 +71,13 @@ impl TypeChecker<'_> {
             let width = crate::nested_values::fixed_field_width(ty).map(usize::from).or_else(|| self.fixed_record_array_width(ty))?;
             total.checked_add(width)
         });
+        if dependency {
+            return if bytes.is_some_and(|bytes| (1..=512).contains(&bytes)) {
+                Ok(fields)
+            } else {
+                Err(CompileError::new("CellDep data views require a fixed 1–512 byte Cell schema", span))
+            };
+        }
         let mut table_bytes = Some(4 * (fields.len() + 1));
         let mut nested = false;
         for ty in fields.values() {
@@ -77,15 +98,7 @@ impl TypeChecker<'_> {
                 span,
             ));
         }
-        if projection {
-            Ok(Some(Type::context_view(crate::ast::ContextView::CellData(Type::Named(schema.into())))))
-        } else {
-            fields
-                .get(field)
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| CompileError::new(format!("Cell data schema '{schema}' has no field '{field}'"), span))
-        }
+        Ok(fields)
     }
 
     pub(super) fn infer_named_role_method(&self, receiver: &Type, call: &CallExpr, arg_types: &[Type]) -> Result<Option<Type>> {

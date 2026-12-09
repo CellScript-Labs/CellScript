@@ -903,6 +903,10 @@ fn test_fixed_cell_data_view_editor_contract() {
     assert!(!output.iter().any(|field| field.label == "creation_header_hash"));
     let data = server.member_completions(uri, "CellDataView<Token>");
     assert_eq!(data.iter().map(|field| field.label.as_str()).collect::<Vec<_>>(), ["id", "amount", "owner", "large", "bytes"]);
+    assert_eq!(
+        server.member_completions(uri, "CellDepDataView<Token>").iter().map(|field| field.label.as_str()).collect::<Vec<_>>(),
+        ["id", "amount", "owner", "large", "bytes"]
+    );
     let source = include_str!("../../examples/language/ckb/typed_cell_data.cell");
     for (prefix, expected) in [("input.", "data"), ("alias.", "amount"), ("output.data.", "owner")] {
         let offset = source.find(prefix).unwrap() + prefix.len();
@@ -956,6 +960,7 @@ fn test_cell_view_completions_recover_trailing_dot_and_preserve_scope() {
     let mut server = LspServer::new();
     for (body, expected) in [
         ("let view = ckb::input::<Token>(0);\nreturn view.data.|", Some("owner")),
+        ("let view = ckb::cell_dep_data::<Token>(0);\nlet alias = view;\nreturn alias.|", Some("owner")),
         ("let view = ckb::selected_successor::<Token>(selection, 0, 0);\nlet alias = view.data;\nreturn alias.|", Some("owner")),
         ("if true { let view = ckb::output::<Token>(0);\nreturn view.| }\nreturn 0;", Some("output_index")),
         ("if true { let view = ckb::output::<Token>(0); }\nreturn view.|", None),

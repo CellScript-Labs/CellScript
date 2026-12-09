@@ -279,6 +279,7 @@ pub(super) fn expression_type(
             let view = match name.as_str() {
                 "ckb::input" | "ckb::group_input" | "ckb::selected_input" => "InputView",
                 "ckb::output" | "ckb::group_output" | "ckb::selected_output" | "ckb::selected_successor" => "OutputView",
+                "ckb::cell_dep_data" => "CellDepDataView",
                 _ => return None,
             };
             Some(format!("{view}<{}>", type_to_string(&call.type_args[0])))

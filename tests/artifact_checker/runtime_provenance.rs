@@ -734,3 +734,53 @@ action inspect(witness input_index: u64, witness dep_index: u64, witness header_
     changed.rebind_sidecars();
     assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
 }
+
+#[test]
+fn checker_binds_fixed_cell_dep_view_source_and_extent() {
+    let fixture = Fixture::from_result(
+        compile(
+            r#"
+module fixed_cell_dep_data;
+resource Snapshot has store { revision: u64, owner: Hash, }
+action inspect(witness index: u64) -> u64 {
+    let data = ckb::cell_dep_data::<Snapshot>(index);
+    require data.revision == 9;
+    return 0;
+}
+"#,
+            CompileOptions {
+                edition: CURRENT_EDITION,
+                target: Some("riscv64-elf".to_string()),
+                target_profile: Some("ckb".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    fixture.check().unwrap();
+    for (path, value) in
+        [("/provenance/source/resolved_source", Value::from("Input")), ("/provenance/range/length/value", Value::from(39))]
+    {
+        let mut changed = fixture.clone();
+        for list in ["/runtime/ckb_runtime_accesses", "/actions/0/ckb_runtime_accesses"] {
+            let record = changed.metadata.pointer_mut(list).and_then(Value::as_array_mut).unwrap();
+            let read = record.iter_mut().find(|entry| entry["operation"] == "typed-cell-dep-data").unwrap();
+            *read.pointer_mut(path).unwrap() = value.clone();
+        }
+        changed.rebind_sidecars();
+        assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+    }
+    let mut changed = fixture.clone();
+    let read = fixture
+        .record
+        .blocks
+        .iter()
+        .find(|block| block.exact_role_labels.iter().any(|label| label.starts_with(".Lexact_role_data_") && !label.ends_with("_done")))
+        .expect("fixed CellDep data load boundary");
+    let decoded = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+    let site =
+        decoded.instructions.iter().find(|instruction| instruction.address >= read.range.start && instruction.word == 0x73).unwrap();
+    let status = decoded.instructions.iter().find(|instruction| instruction.address == site.address + 4).unwrap();
+    changed.replace_machine_word(status.address, status.word ^ (1 << 12));
+    assert!(changed.check().is_err(), "a rebound artifact with a changed load-status branch was admitted");
+}

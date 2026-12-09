@@ -740,6 +740,7 @@ fn validate_runtime_access_provenance_metadata(
     }
     validate_header_dep_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
     validate_creation_header_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
+    validate_dependency_data_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
     validate_script_hash_runtime_accesses(&module_accesses, typed_semantics)?;
     validate_sighash_zero_lock_domains(metadata, &module_accesses, typed_semantics)?;
     Ok(witness_reads)
@@ -910,6 +911,7 @@ fn validate_runtime_transaction_view_handle(prefix: &str, handle: &RuntimeTransa
         "InputView"
             | "OutputView"
             | "CellDataView"
+            | "CellDepDataView"
             | "CellDepView"
             | "HeaderDepView"
             | "WitnessArgsView"
@@ -1058,7 +1060,7 @@ fn parse_runtime_accesses(value: Option<&Value>, label: &str) -> Result<Vec<Runt
         }
         if !known_runtime_source(&access.source)
             || !known_runtime_syscall(&access.syscall)
-            || !runtime_syscall_allows_source(&access.syscall, &access.source)
+            || !runtime_syscall_allows_source(&access.syscall, &access.source, &access.operation)
         {
             return Err(metadata_binding_error(format!(
                 "{prefix} has an unknown or incompatible CKB runtime syscall/source pair '{}/{}'",
@@ -1279,6 +1281,55 @@ fn validate_creation_header_runtime_accesses(
         {
             return Err(metadata_binding_error("creation header access has no canonical typed cell source and exact header extent"));
         }
+    }
+    Ok(())
+}
+
+fn validate_dependency_data_runtime_accesses(
+    accesses: &[RuntimeAccess],
+    handles: &[RuntimeTransactionViewHandle],
+    typed: &TypedSemanticRecord,
+) -> Result<(), CheckerError> {
+    let mut matching_accesses = accesses.iter().filter(|access| access.operation == "typed-cell-dep-data").collect::<Vec<_>>();
+    let types = typed.types.iter().map(|ty| (ty.name.as_str(), ty)).collect();
+    for entry in &typed.entries {
+        for operation in entry.blocks.iter().flat_map(|block| &block.operations).filter(|op| op.opcode == "field-access") {
+            let Some(operand) = operation.operands.first() else { continue };
+            let Some(schema) = crate::cell_data_view::dependency_schema(&operand.ty) else { continue };
+            let width = crate::cell_data_view::fixed_cell_width(schema, &types)
+                .map(u64::from)
+                .ok_or_else(|| metadata_binding_error("CellDep data access lacks an exact fixed extent"))?;
+            let view = operand.local.and_then(|id| entry.locals.iter().find(|local| local.id == id));
+            let Some(index) = matching_accesses.iter().position(|access| {
+                let provenance = &access.provenance;
+                view.is_some_and(|view| access.binding == view.name)
+                    && access.source == "CellDep"
+                    && access.syscall == "LOAD_CELL_DATA"
+                    && provenance.source.resolved_source == "CellDep"
+                    && provenance.source.origin == "inherited-source-view"
+                    && matches!(provenance.index.kind.as_str(), "static" | "dynamic")
+                    && provenance.index.max_inclusive == Some(u64::from(u32::MAX))
+                    && provenance.range.kind == "fixed-width"
+                    && provenance.range.offset.kind == "not-applicable"
+                    && provenance.range.length.kind == "static"
+                    && provenance.range.length.value == Some(width)
+                    && provenance.range.length.max_inclusive == Some(width)
+                    && handles.iter().any(|handle| {
+                        handle.handle_type == operand.ty
+                            && handle.scope_name == entry.name
+                            && handle.source == "CellDep"
+                            && handle.binding == access.binding
+                            && provenance.source.binding.as_deref() == Some(handle.binding.as_str())
+                            && handle.provenance.index == provenance.index
+                    })
+            }) else {
+                return Err(metadata_binding_error("CellDep data load has no matching typed dependency view and fixed extent"));
+            };
+            matching_accesses.swap_remove(index);
+        }
+    }
+    if !matching_accesses.is_empty() {
+        return Err(metadata_binding_error("CellDep data metadata declares unproved reads"));
     }
     Ok(())
 }
@@ -1629,7 +1680,7 @@ fn known_runtime_syscall(syscall: &str) -> bool {
     )
 }
 
-fn runtime_syscall_allows_source(syscall: &str, source: &str) -> bool {
+fn runtime_syscall_allows_source(syscall: &str, source: &str, operation: &str) -> bool {
     match syscall {
         "LOAD_TRANSACTION" | "LOAD_TX_HASH" => source == "Transaction",
         "LOAD_CELL" => matches!(source, "Input" | "Output" | "CellDep" | "GroupInput" | "GroupOutput"),
@@ -1638,6 +1689,7 @@ fn runtime_syscall_allows_source(syscall: &str, source: &str) -> bool {
         }
         "LOAD_CELL_DATA" => {
             matches!(source, "Input" | "Output" | "GroupInput" | "GroupOutput" | "SourceView" | "GroupInput/GroupOutput")
+                || source == "CellDep" && operation == "typed-cell-dep-data"
         }
         "LOAD_HEADER" => matches!(source, "HeaderDep" | "Input/GroupInput" | "Input/HeaderDep" | "Input/GroupInput/CellDep"),
         "LOAD_HEADER_BY_FIELD" => source == "HeaderDep",

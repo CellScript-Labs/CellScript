@@ -125,7 +125,9 @@ pub(crate) fn is_reserved_builtin_type_name(name: &str) -> bool {
         || crate::zk_contract::fixed_width(name).is_some()
         || matches!(
             name,
-            crate::script_handle_contract::EXACT_SCRIPT_HANDLE_TYPE | crate::script_handle_contract::DEPLOYMENT_LINE_HANDLE_TYPE
+            crate::script_handle_contract::EXACT_SCRIPT_HANDLE_TYPE
+                | crate::script_handle_contract::DEPLOYMENT_LINE_HANDLE_TYPE
+                | "CellDepDataView"
         )
 }
 

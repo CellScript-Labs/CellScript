@@ -631,8 +631,11 @@ accepting path. Conditional relations account for their own execution paths.
 A fixed-group action can also check foreign funding and settlement Cells
 through typed transaction views. A `ckb::input::<Funding>(index)` binding
 observes a transaction input. Use a Script hash check when the foreign Cell
-must have a particular identity. Read-only CellDep references use their own
-source. Another Script can verify the same funding Cell in the same
+must have a particular identity. `ckb::cell_dep_data::<State>(index)` uses
+the resolved CellDep index and an exact fixed Cell schema of 1–512 bytes.
+The resulting `CellDepDataView<State>` supports local aliases and
+field reads. Use `ckb::cell_dep(index)` for the dependency's Script
+identity or creation header. Another Script can verify the same funding Cell in the same
 transaction. [CKB Script group execution](https://docs.nervos.org/docs/tech-explanation/script-group-exe)
 
 An action-defined artifact keeps coverage in the body. For example, a

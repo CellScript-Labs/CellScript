@@ -525,7 +525,7 @@ fn transaction_view_source_for_constructor(target: &ir::IrCallTarget, ty: &ir::I
         ("__ckb_source_group_input", "InputView") => "GroupInput",
         ("__ckb_source_output", "OutputView") => "Output",
         ("__ckb_source_group_output", "OutputView") => "GroupOutput",
-        ("__ckb_source_cell_dep", "CellDepView") => "CellDep",
+        ("__ckb_source_cell_dep", "CellDepView" | "CellDepDataView") => "CellDep",
         ("__ckb_source_header_dep", "HeaderDepView") => "HeaderDep",
         ("__ckb_source_input", "WitnessArgsView") => "WitnessArgs/Input",
         _ => return None,

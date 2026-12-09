@@ -4,9 +4,10 @@ use crate::ast::Type;
 use crate::ir::IrType;
 
 pub(crate) const PREFIX: &str = "CellDataView<";
+const CELL_DEP_PREFIX: &str = "CellDepDataView<";
 
 pub(crate) fn schema(name: &str) -> Option<&str> {
-    name.strip_prefix(PREFIX)?.strip_suffix('>')
+    name.strip_prefix(PREFIX).or_else(|| name.strip_prefix(CELL_DEP_PREFIX))?.strip_suffix('>')
 }
 
 pub(crate) fn transaction_schema(name: &str) -> Option<&str> {
@@ -15,7 +16,7 @@ pub(crate) fn transaction_schema(name: &str) -> Option<&str> {
 
 pub(crate) fn ast_schema(ty: &Type) -> Option<&str> {
     match ty.as_context_view()? {
-        ContextView::CellData(Type::Named(schema)) => Some(schema),
+        ContextView::CellData(Type::Named(schema)) | ContextView::CellDepData(Type::Named(schema)) => Some(schema),
         _ => None,
     }
 }
@@ -29,7 +30,7 @@ pub(crate) fn ast_transaction_schema(ty: &Type) -> Option<&str> {
 
 pub(crate) fn ir_schema(ty: &crate::ir::IrType) -> Option<&str> {
     use crate::ir::IrType;
-    let IrType::Context(ContextView::CellData(schema)) = ty else { return None };
+    let IrType::Context(ContextView::CellData(schema) | ContextView::CellDepData(schema)) = ty else { return None };
     match schema.as_ref() {
         IrType::Named(name) => Some(name),
         _ => None,
@@ -48,10 +49,10 @@ pub(crate) fn ir_transaction_schema(ty: &crate::ir::IrType) -> Option<&str> {
 pub(crate) fn contains(ty: &Type) -> bool {
     match ty {
         Type::Applied(application) => {
-            matches!(ty.as_context_view(), Some(ContextView::CellData(_)))
+            matches!(ty.as_context_view(), Some(ContextView::CellData(_) | ContextView::CellDepData(_)))
                 || application.arguments.iter().filter_map(crate::ast::TypeArgument::as_type).any(contains)
         }
-        Type::Named(name) => name.split('<').next().is_some_and(|base| base.trim() == "CellDataView"),
+        Type::Named(name) => name.split('<').next().is_some_and(|base| matches!(base.trim(), "CellDataView" | "CellDepDataView")),
         Type::Ref(inner) | Type::MutRef(inner) | Type::Array(inner, _) => contains(inner),
         Type::Tuple(items) => items.iter().any(contains),
         _ => false,

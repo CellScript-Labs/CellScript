@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+`ckb::cell_dep_data::<T>(index)` reads the fixed fields of a CellDep
+through an immutable local view. The standalone checker binds the
+dependency coordinate, fixed schema extent and checked load. The
+concentrated observation package can now publish a page from a live
+dependency. Artifact cache generation v339 covers the new view.
+
 Typed input and CellDep views expose `creation_header_hash` for the
 cell's confirmed creation header. The independent checker validates the
 source tag, packed Header extent, digest and caller output buffer.

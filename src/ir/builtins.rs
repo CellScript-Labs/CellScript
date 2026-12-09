@@ -1166,6 +1166,15 @@ impl IrGenerator<'_> {
                         vars,
                     )
                 }
+                "ckb::cell_dep_data" if call.args.len() == 1 && call.type_args.len() == 1 => self.lower_simple_runtime_call(
+                    "__ckb_source_cell_dep",
+                    "typed_cell_dep_data_view",
+                    IrType::context(crate::ast::ContextView::CellDepData(ast_type_to_ir(&call.type_args[0]))),
+                    &call.args,
+                    current,
+                    blocks,
+                    vars,
+                ),
                 "ckb::cell_dep" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     "__ckb_source_cell_dep",
                     "typed_cell_dep_view",

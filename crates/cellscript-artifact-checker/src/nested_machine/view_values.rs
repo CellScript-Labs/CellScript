@@ -6,7 +6,7 @@ use crate::cell_selection::machine::{cursor::Cursor, flow};
 use crate::{TypedSemanticConstant, TypedSemanticEntry, TypedSemanticOperation};
 
 pub(super) fn is_coordinate(ty: &str) -> bool {
-    ["InputView<", "OutputView<", "CellDataView<"].iter().any(|prefix| ty.starts_with(prefix)) && ty.ends_with('>')
+    crate::cell_data_view::schema(ty).is_some() || (ty.starts_with("InputView<") || ty.starts_with("OutputView<")) && ty.ends_with('>')
 }
 
 pub(super) struct ValueSite {
@@ -42,6 +42,7 @@ fn family(name: &str) -> Option<(u64, &'static str)> {
     Some(match name {
         "__ckb_source_input" => (1, "InputView<"),
         "__ckb_source_output" => (2, "OutputView<"),
+        "__ckb_source_cell_dep" => (3, "CellDepDataView<"),
         "__ckb_source_group_input" => (5, "InputView<"),
         "__ckb_source_group_output" => (6, "OutputView<"),
         _ => return None,

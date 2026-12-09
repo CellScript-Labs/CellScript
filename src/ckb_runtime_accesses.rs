@@ -351,8 +351,13 @@ pub(super) fn body_ckb_runtime_accesses(
                 let width = metadata_ir_type_fixed_width(&ir::IrType::Named(schema.to_string()), type_layouts);
                 let provenance = view_provenance.get(&view.id);
                 let source = provenance.map(|value| value.resolved_source.as_str()).unwrap_or("SourceView");
+                let operation = if matches!(&view.ty, ir::IrType::Context(crate::ast::ContextView::CellDepData(_))) {
+                    "typed-cell-dep-data"
+                } else {
+                    "typed-cell-data"
+                };
                 accesses.push(runtime_access_metadata(
-                    "typed-cell-data",
+                    operation,
                     "LOAD_CELL_DATA",
                     source,
                     view.name.clone(),

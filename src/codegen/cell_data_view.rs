@@ -20,7 +20,11 @@ impl CodeGenerator {
             return Ok(true);
         }
         let Some(schema) = crate::cell_data_view::ir_schema(&view.ty) else { return Ok(false) };
+        let dependency = matches!(&view.ty, IrType::Context(crate::ast::ContextView::CellDepData(_)));
         if let Some(table) = self.nested_cell_layout(schema)? {
+            if dependency {
+                return Err(CompileError::without_span("CellDep data view requires a fixed 1–512 byte schema"));
+            }
             self.emit_nested_data_view_field(dest, obj, schema, field, &table)?;
             return Ok(true);
         }
@@ -53,9 +57,13 @@ impl CodeGenerator {
         self.emit_operand_to_register("a0", obj);
         self.emit_decode_source_view_to_t1_t2(&invalid);
         self.emit(format!("li t0, {}", CKB_SOURCE_CELL_DEP));
-        self.emit(format!("beq t2, t0, {invalid}"));
-        self.emit(format!("li t0, {}", CKB_SOURCE_HEADER_DEP));
-        self.emit(format!("beq t2, t0, {invalid}"));
+        if dependency {
+            self.emit(format!("bne t2, t0, {invalid}"));
+        } else {
+            self.emit(format!("beq t2, t0, {invalid}"));
+            self.emit(format!("li t0, {}", CKB_SOURCE_HEADER_DEP));
+            self.emit(format!("beq t2, t0, {invalid}"));
+        }
         self.emit("mv a3, t1");
         self.emit("mv a4, t2");
         self.emit(format!("li t0, {total}"));

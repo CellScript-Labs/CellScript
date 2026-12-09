@@ -694,6 +694,7 @@ fn validate_unmigrated_named_type(name: &str) -> Result<()> {
                 | "InputView"
                 | "OutputView"
                 | "CellDataView"
+                | "CellDepDataView"
                 | "WitnessBytesView"
                 | "ExactCellSelection"
                 | "BoundedCellSet"

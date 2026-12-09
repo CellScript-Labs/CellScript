@@ -33,7 +33,7 @@ pub(crate) struct Effect {
 pub(super) fn is_operation(operation: &TypedSemanticOperation) -> bool {
     operation.opcode == "field-access"
         && operation.operands.first().is_some_and(|operand| {
-            operand.ty.starts_with("CellDataView<")
+            crate::cell_data_view::schema(&operand.ty).is_some()
                 || (matches!(&operation.detail, TypedSemanticOperationDetail::Field { name } if name == "data")
                     && (operand.ty.starts_with("InputView<") || operand.ty.starts_with("OutputView<")))
         })
@@ -58,7 +58,7 @@ pub(super) fn validate(
         end: c.end,
         source,
         destination,
-        projection: !operand.ty.starts_with("CellDataView<"),
+        projection: crate::cell_data_view::schema(&operand.ty).is_none(),
         array_bytes: None,
         writes: Vec::new(),
         result_buffer: None,
@@ -73,15 +73,15 @@ pub(super) fn validate(
         c.finish()?;
         return Ok(effect);
     }
-    let name = operand
-        .ty
-        .strip_prefix("CellDataView<")
-        .and_then(|name| name.strip_suffix('>'))
-        .ok_or_else(|| invalid("Cell data read lacks its schema"))?;
+    let name = crate::cell_data_view::schema(&operand.ty).ok_or_else(|| invalid("Cell data read lacks its schema"))?;
+    let dependency = crate::cell_data_view::dependency_schema(&operand.ty).is_some();
     let ty = record.typed_semantics.types.iter().find(|ty| ty.name == name).ok_or_else(|| invalid("missing Cell data schema"))?;
     let TypedSemanticOperationDetail::Field { name } = &operation.detail else { return Err(invalid("missing Cell data field")) };
     let field = ty.fields.iter().find(|field| field.name == *name).ok_or_else(|| invalid("unknown Cell data field"))?;
     if let Some(storage) = storage {
+        if dependency {
+            return Err(invalid("CellDep data read cannot use a nested table"));
+        }
         return nested::validate(record, elf, entry, operation, c, output, abort, storage, effect);
     }
     let total = ty.encoded_size.filter(|total| (1..=512).contains(total)).ok_or_else(|| invalid("unbounded Cell data layout"))?;
@@ -132,8 +132,12 @@ pub(super) fn validate(
     c.bind(direct)?;
     c.addi(7, 5, 0)?;
     c.bind(decoded)?;
-    for tag in [3, 4] {
-        c.constant(5, tag)?;
+    c.constant(5, 3)?;
+    if dependency {
+        c.branch(1, 7, 5, invalid_source)?;
+    } else {
+        c.branch(0, 7, 5, invalid_source)?;
+        c.constant(5, 4)?;
         c.branch(0, 7, 5, invalid_source)?;
     }
     c.addi(13, 6, 0)?;

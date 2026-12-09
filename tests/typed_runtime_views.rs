@@ -681,6 +681,70 @@ action inspect() -> u64 {
 }
 
 #[test]
+fn fixed_cell_dep_data_reads_the_selected_dependency_and_exact_layout() {
+    let result = compile(
+        r#"
+module runtime_views::dependency_data;
+struct Sample has fixed, serializable { height: u64, price: u128, }
+resource Checkpoint has store { revision: u64, samples: [Sample; 2], }
+action inspect(witness dep_index: u64) -> u64 {
+    let data = ckb::cell_dep_data::<Checkpoint>(dep_index);
+    let alias = data;
+    require alias.revision == 9;
+    let samples = alias.samples;
+    let head = samples[1];
+    let expected_price: u128 = 18446744073709551623;
+    require head.height == 101;
+    require head.price == expected_price;
+    return 0;
+}
+"#,
+    );
+    let accesses = result
+        .metadata
+        .runtime
+        .ckb_runtime_accesses
+        .iter()
+        .filter(|access| access.operation == "typed-cell-dep-data")
+        .collect::<Vec<_>>();
+    assert_eq!(accesses.len(), 2);
+    assert!(accesses
+        .iter()
+        .all(|access| access.provenance.source.resolved_source == "CellDep" && access.provenance.range.length.value == Some(56)));
+    let mut bytes = 9u64.to_le_bytes().to_vec();
+    for (height, price) in [(100u64, 7u128), (101, 18446744073709551623)] {
+        bytes.extend(height.to_le_bytes());
+        bytes.extend(price.to_le_bytes());
+    }
+    let width = bytes.len();
+    let run = |value: Vec<u8>, index| {
+        let witness = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::U64(index)]).unwrap();
+        let witness = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(witness)).pack()).build().as_bytes();
+        let mut fixture = fixture(Bytes::from(vec![0; width]), witness);
+        fixture.cell_deps.push(FixtureCell { capacity: 100_000_000_000, type_script: None, data: Bytes::from(value) });
+        execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture)
+    };
+    let accepted = run(bytes.clone(), 1);
+    assert_eq!(accepted.exit_code, 0, "{accepted:?}");
+    let mut excess = bytes.clone();
+    excess.push(0);
+    for (data, index) in [(bytes.clone(), 0), (bytes[..55].to_vec(), 1), (excess, 1), (bytes, u64::from(u32::MAX) + 1)] {
+        assert_ne!(run(data, index).exit_code, 0);
+    }
+}
+
+#[test]
+fn fixed_cell_dep_data_rejects_non_cell_and_oversize_schemas_even_without_reads() {
+    let program = |declaration: &str| {
+        format!("module dep_data_schema;\n{declaration}\naction inspect() {{ let data = ckb::cell_dep_data::<Token>(0); }}")
+    };
+    let wrong_kind = compile_failure(&program("struct Token has fixed, serializable { amount: u64, }"));
+    assert!(wrong_kind.to_string().contains("is not a cell-backed"));
+    let large = compile_failure(&program("resource Token has store { a: [u8; 256], b: [u8; 256], c: u8, }"));
+    assert!(large.to_string().contains("fixed 1–512 byte Cell schema"));
+}
+
+#[test]
 fn typed_cell_input_and_header_views_execute_and_fail_closed() {
     let result = compile(SOURCE);
     let dep_data = Bytes::from_static(b"cellscript-0.30-runtime-view");

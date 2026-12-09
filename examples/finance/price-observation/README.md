@@ -1,9 +1,10 @@
 # Concentrated pool observation page
 
-An optional Type Script maintains a page of up to three observations for
-one exact concentrated pool Type and state Lock. Each update co-spends a
-pool state and observes the header that created that state. Wallets can
-continue to transact through the usual pool entry points.
+Two optional Type artifacts maintain the same page format for one exact
+concentrated pool Type and state Lock. The `page` artifact co-spends the
+pool state. The `read-only-page` artifact publishes using the live pool
+state as a CellDep. Both authenticate the header that created the observed
+state. Wallets use the usual pool entry points.
 
 The first observed transition binds the page Type arguments to the first
 input OutPoint, its since field, the page output index and the pool
@@ -14,11 +15,14 @@ initialize every slot with the same sample. Appends shift the two newer
 slots and fill the head. A query can select the populated slots using
 the count.
 
-Each append requires the next pool revision and the signed transaction
-must also pass the pool and reserve scripts. If an intervening revision
-omits the observation, the existing page cannot bridge the gap. A new
-page can start a new observation sequence. Consumers must select the
-exact page Type hash for the sequence and market they accept.
+Each append requires the next pool revision. The co-spend path executes
+the pool and reserve scripts in the publication transaction. The read-only
+path binds the same state through its exact Type and state Lock, checks the
+creation header and reads the fixed pool layout through
+`ckb::cell_dep_data::<PoolState>(index)`. It can publish while the pool
+state is live. A publisher that misses the live revision loses continuity
+on that page, and a new origin can begin a new sequence. Consumers select
+the exact page Type hash for the sequence and market they accept.
 
 The time domain is the raw historical CKB block timestamp in milliseconds.
 Block number and timestamp must be nondecreasing. At identical timestamps
@@ -35,10 +39,12 @@ three observations and the base pool's ordinary spending rules. This
 profile has no page retirement entry. Chain-current freshness and a
 separate on-chain consumer remain open.
 
-The signed CKB-VM fixture attaches pages to real pool donations under
-both range receipt architectures. It exercises a repeated timestamp,
-positive-liquidity integration, page rollover, an unrelated HeaderDep,
-a changed integral and a skipped pool revision.
+The signed CKB-VM fixture publishes both pages from the same pool
+predecessor under both range receipt architectures. It compares the
+complete page bytes, exercises a repeated timestamp, positive-liquidity
+integration and rollover, and checks rejection of an unrelated HeaderDep,
+a changed integral and a skipped revision. A repeated publication of the
+same live revision also fails.
 
 ```bash
 cargo test --locked -p cellscript --test finance_concentrated_pool observation_page_rolls_verified_samples
@@ -46,12 +52,13 @@ cargo test --locked -p cellscript --test finance_concentrated_pool observation_p
 ```
 
 From this package, select Developer frozen-source admission or explicit
-Architect production verification after locking the source closure.
+Architect production verification after locking the source closure. Use
+`page` for co-spend or `read-only-page` for dependency-based publication.
 
 ```bash
 cellc lock
-cellc build --frozen --artifact page --deny-fail-closed --artifact-assurance compiled
-cellc build --frozen --artifact page --production --artifact-assurance independent
+cellc build --frozen --artifact read-only-page --deny-fail-closed --artifact-assurance compiled
+cellc build --frozen --artifact read-only-page --production --artifact-assurance independent
 cellc verify-artifact build/main.elf --production --verify-sources
 ```
 

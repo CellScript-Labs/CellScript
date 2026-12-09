@@ -7,6 +7,7 @@ pub enum ContextView<T> {
     Input(T),
     Output(T),
     CellData(T),
+    CellDepData(T),
     CellDep,
     HeaderDep,
     WitnessArgs,
@@ -19,6 +20,7 @@ impl<T> ContextView<T> {
             Self::Input(_) => "InputView",
             Self::Output(_) => "OutputView",
             Self::CellData(_) => "CellDataView",
+            Self::CellDepData(_) => "CellDepDataView",
             Self::CellDep => "CellDepView",
             Self::HeaderDep => "HeaderDepView",
             Self::WitnessArgs => "WitnessArgsView",
@@ -28,7 +30,7 @@ impl<T> ContextView<T> {
 
     pub fn schema(&self) -> Option<&T> {
         match self {
-            Self::Input(schema) | Self::Output(schema) | Self::CellData(schema) => Some(schema),
+            Self::Input(schema) | Self::Output(schema) | Self::CellData(schema) | Self::CellDepData(schema) => Some(schema),
             Self::CellDep | Self::HeaderDep | Self::WitnessArgs | Self::Script => None,
         }
     }
@@ -38,6 +40,7 @@ impl<T> ContextView<T> {
             Self::Input(schema) => ContextView::Input(map(schema)),
             Self::Output(schema) => ContextView::Output(map(schema)),
             Self::CellData(schema) => ContextView::CellData(map(schema)),
+            Self::CellDepData(schema) => ContextView::CellDepData(map(schema)),
             Self::CellDep => ContextView::CellDep,
             Self::HeaderDep => ContextView::HeaderDep,
             Self::WitnessArgs => ContextView::WitnessArgs,
@@ -57,9 +60,10 @@ impl Type {
     pub fn context_view(view: ContextView<Type>) -> Self {
         let name = view.constructor();
         match view {
-            ContextView::Input(schema) | ContextView::Output(schema) | ContextView::CellData(schema) => {
-                Self::applied(name, vec![TypeArgument::Type(schema)])
-            }
+            ContextView::Input(schema)
+            | ContextView::Output(schema)
+            | ContextView::CellData(schema)
+            | ContextView::CellDepData(schema) => Self::applied(name, vec![TypeArgument::Type(schema)]),
             ContextView::CellDep | ContextView::HeaderDep | ContextView::WitnessArgs | ContextView::Script => Self::Named(name.into()),
         }
     }
@@ -70,6 +74,7 @@ impl Type {
                 "InputView" => application.unary_type("InputView").map(ContextView::Input),
                 "OutputView" => application.unary_type("OutputView").map(ContextView::Output),
                 "CellDataView" => application.unary_type("CellDataView").map(ContextView::CellData),
+                "CellDepDataView" => application.unary_type("CellDepDataView").map(ContextView::CellDepData),
                 _ => None,
             },
             Self::Named(name) => match name.as_str() {

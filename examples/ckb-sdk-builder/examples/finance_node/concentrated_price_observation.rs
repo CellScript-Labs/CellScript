@@ -65,6 +65,10 @@ struct Page {
 }
 
 impl Page {
+    fn new(script: packed::Script, pool: [u8; 32], state_lock: [u8; 32]) -> Self {
+        Self { script, pool, state_lock, count: 0, samples: [Sample::default(); 3], point: None }
+    }
+
     fn record(&mut self, sample: Sample) {
         if self.count == 0 {
             self.samples = [sample; 3];
@@ -86,6 +90,46 @@ impl Page {
                 ("samples", self.samples.into_iter().flat_map(Sample::encode).collect()),
             ],
         )
+    }
+
+    fn read_only_transaction(
+        &self,
+        node: &mut Backend,
+        program: &Program,
+        pool: &packed::OutPoint,
+        funding: &packed::OutPoint,
+        header: &packed::Byte32,
+        header_deps: &[packed::Byte32],
+    ) -> Result<TransactionView> {
+        let owner = node.live.get(funding).context("read-only publication has no wallet funding")?.0.lock();
+        let inputs = self.point.iter().chain([funding]).cloned().collect::<Vec<_>>();
+        let outputs = vec![cell(owner.clone(), Some(self.script.clone()), self.data(program, header)?), cell(owner, None, vec![])];
+        let dep_index = node.deps.len() as u64;
+        let witness = program.witness(&[Arg::U64(dep_index), Arg::U64(0), Arg::U64(0), Arg::U64(0)])?;
+        node.deps.push(packed::CellDep::new_builder().out_point(pool.clone()).build());
+        let transaction = node.build_with_header_deps(&inputs, outputs, 1, vec![witness], header_deps);
+        node.deps.pop();
+        transaction
+    }
+
+    fn observe(
+        &mut self,
+        node: &mut Backend,
+        program: &Program,
+        header: &HeaderView,
+        pool: &packed::OutPoint,
+        point: &packed::OutPoint,
+    ) -> Result<Value> {
+        let observed = node.refresh(point)?;
+        let data = self.data(program, &header.hash())?;
+        ensure!(
+            observed.0.type_().to_opt() == Some(self.script.clone()) && observed.1.as_ref() == data,
+            "node page differs from the expected state"
+        );
+        self.point = Some(point.clone());
+        Ok(json!({ "header": prefixed(header.hash().as_slice()), "height": header.number(),
+            "timestamp_millis": header.timestamp(), "revision": self.samples[2].revision, "page_data": prefixed(&data),
+            "pool_predecessor": prefixed(pool.as_slice()), "page_out_point": prefixed(point.as_slice()), "count": self.count }))
     }
 }
 
@@ -153,27 +197,33 @@ impl Donation {
     }
 }
 
-fn origin(program: &Program, pool: [u8; 32], first: &packed::OutPoint) -> packed::Script {
+fn origin(program: &Program, pool: [u8; 32], first: &packed::OutPoint, output: usize) -> packed::Script {
     let mut origin = 0u64.to_le_bytes().to_vec();
     origin.extend_from_slice(first.as_slice());
-    origin.extend_from_slice(&(PAGE_OUTPUT as u64).to_le_bytes());
+    origin.extend_from_slice(&(output as u64).to_le_bytes());
     origin.extend_from_slice(&pool);
     program.script(&ckb_hash::blake2b_256(origin))
 }
 
 pub(crate) fn run(node: &mut Backend, programs: &Programs, cellc: &Path, elfs: &mut BTreeMap<String, String>) -> Result<Value> {
-    let program = Program::compile_entry(
-        &node.run_dir.join("packages/finance/price-observation"),
-        "price-observation",
-        EntrySelection::Artifact("page".into()),
-        cellc,
-        node,
-        &node.run_dir.join("artifacts"),
-    )?;
-    elfs.insert(program.name.clone(), prefixed(&ckb_hash::blake2b_256(program.code())));
+    let compile = |stem, name: &str| {
+        Program::compile_entry(
+            &node.run_dir.join("packages/finance/price-observation"),
+            stem,
+            EntrySelection::Artifact(name.into()),
+            cellc,
+            node,
+            &node.run_dir.join("artifacts"),
+        )
+    };
+    let program = compile("price-observation", "page")?;
+    let read_only = compile("read-only-price-observation", "read-only-page")?;
     let mut deployment = programs.all();
-    deployment.push(&program);
-    let [mut owner, mut issuer] = deploy_and_fund(node, &deployment[..6], [(node.key_labels[0], 12), (node.key_labels[1], 2)])?;
+    for artifact in [&program, &read_only] {
+        elfs.insert(artifact.name.clone(), prefixed(&ckb_hash::blake2b_256(artifact.code())));
+        deployment.push(artifact);
+    }
+    let [mut owner, mut issuer] = deploy_and_fund(node, &deployment[..6], [(node.key_labels[0], 18), (node.key_labels[1], 2)])?;
     deploy_code(node, &deployment[6..], "observation-page-and-optional-funding-code-deployment")?;
     let pool = genesis(node, programs, &mut owner, &mut issuer, 0, 30, 60)?;
     let initial = [
@@ -186,49 +236,72 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs, cellc: &Path, elfs: &
     let layout = fixed_cell_contracts(&programs.pool.metadata)?.remove("PoolState").context("missing PoolState layout")?;
     let mut state = open_position(node, programs, &pool, &mut owner, &initial, &layout, "observation-fund-position")?;
     let pool_hash = script_hash(&pool.identity);
-    let mut page = Page {
-        script: origin(&program, pool_hash, &state.cells[0]),
-        pool: pool_hash,
-        state_lock: script_hash(&node.refresh(&state.cells[0])?.0.lock()),
-        count: 0,
-        samples: [Sample::default(); 3],
-        point: None,
-    };
+    let state_lock = script_hash(&node.refresh(&state.cells[0])?.0.lock());
+    let mut page = Page::new(origin(&program, pool_hash, &state.cells[0], PAGE_OUTPUT), pool_hash, state_lock);
+    let funding = owner.funding()?;
+    let mut read_page = Page::new(origin(&read_only, pool_hash, &funding, 0), pool_hash, state_lock);
     let start = committed_header(node, &state.cells[0].tx_hash())?.timestamp();
     let budget = CommitBudget { cycles: 5_000_000, transaction_bytes: 6144, witness_bytes: 1024 };
     let assertion = CellScriptRuntimeError::AssertionFailed as i64;
     let mut observations = Vec::new();
+    let mut reads = Vec::new();
     for index in 0..4 {
-        let header = committed_header(node, &state.cells[0].tx_hash())?;
-        page.record(Sample::for_donation(state.balances, &header, start)?);
+        let predecessor = &state.cells[0];
+        let header = committed_header(node, &predecessor.tx_hash())?;
+        let sample = Sample::for_donation(state.balances, &header, start)?;
+        page.record(sample);
+        read_page.record(sample);
+        let read_funding = if index == 0 { funding.clone() } else { owner.funding()? };
         let donation = Donation::prepare(node, programs, &pool, &state, &mut owner)?;
         if index == 0 {
             let foreign: packed::Byte32 = packed::Byte32::from_slice(&pool.creation_block.hash)?;
             let candidate = donation
                 .build(node, Some((&page, &program, &foreign)))?
                 .as_advanced_builder()
-                .set_header_deps(vec![foreign, header.hash()])
+                .set_header_deps(vec![foreign.clone(), header.hash()])
                 .build();
             node.reject(&candidate, &program, "observation-unrelated-creation-header", assertion)?;
+            let candidate = read_page.read_only_transaction(
+                node,
+                &read_only,
+                predecessor,
+                &read_funding,
+                &foreign,
+                &[foreign.clone(), header.hash()],
+            )?;
+            node.reject(&candidate, &read_only, "read-only-observation-unrelated-creation-header", assertion)?;
         } else if index == 2 {
             page.samples[2].cumulative_price += 1;
             let candidate = donation.build(node, Some((&page, &program, &header.hash())))?;
             node.reject(&candidate, &program, "observation-changed-integral", assertion)?;
             page.samples[2].cumulative_price -= 1;
+            read_page.samples[2].cumulative_price += 1;
+            let candidate =
+                read_page.read_only_transaction(node, &read_only, predecessor, &read_funding, &header.hash(), &[header.hash()])?;
+            node.reject(&candidate, &read_only, "read-only-observation-changed-integral", assertion)?;
+            read_page.samples[2].cumulative_price -= 1;
         }
+        let pool_before = node.refresh(predecessor)?;
+        let tx = read_page.read_only_transaction(node, &read_only, predecessor, &read_funding, &header.hash(), &[header.hash()])?;
+        let (signed, evidence) = submit_programs(node, &deployment, &tx, &budget)?;
+        let outputs = node.complete_submitted(&signed, "read-only-observation-append", evidence)?;
+        ensure!(node.refresh(predecessor)? == pool_before, "read-only observation changed the actual pool Cell");
+        let read_observation = read_page.observe(node, &read_only, &header, predecessor, &outputs[0])?;
+        if index == 0 {
+            let funding = owner.funding()?;
+            read_page.count = 2;
+            let duplicate =
+                read_page.read_only_transaction(node, &read_only, predecessor, &funding, &header.hash(), &[header.hash()])?;
+            node.reject(&duplicate, &read_only, "read-only-observation-repeated-revision", assertion)?;
+            read_page.count = 1;
+        }
+        reads.push(read_observation);
         let tx = donation.build(node, Some((&page, &program, &header.hash())))?;
         let (signed, evidence) = submit_programs(node, &deployment, &tx, &budget)?;
         let outputs = node.complete_submitted(&signed, "observation-append", evidence)?;
-        let observed = node.refresh(&outputs[PAGE_OUTPUT])?;
-        let data = page.data(&program, &header.hash())?;
-        ensure!(
-            observed.0.type_().to_opt() == Some(page.script.clone()) && observed.1.as_ref() == data,
-            "node page differs from the expected state"
-        );
-        observations.push(json!({ "header": prefixed(header.hash().as_slice()), "height": header.number(),
-            "timestamp_millis": header.timestamp(), "revision": page.samples[2].revision, "page_data": prefixed(&data),
-            "page_out_point": prefixed(outputs[PAGE_OUTPUT].as_slice()), "count": page.count }));
-        page.point = Some(outputs[PAGE_OUTPUT].clone());
+        let committed = page.observe(node, &program, &header, predecessor, &outputs[PAGE_OUTPUT])?;
+        ensure!(committed["page_data"] == reads[index]["page_data"], "the page architectures recorded different states");
+        observations.push(committed);
         donation.apply(&mut state, &outputs);
     }
     let donation = Donation::prepare(node, programs, &pool, &state, &mut owner)?;
@@ -236,10 +309,16 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs, cellc: &Path, elfs: &
     let outputs = node.complete_submitted(&signed, "observation-pool-only-transition", evidence)?;
     donation.apply(&mut state, &outputs);
     let header = committed_header(node, &state.cells[0].tx_hash())?;
-    page.record(Sample::for_donation(state.balances, &header, start)?);
+    let sample = Sample::for_donation(state.balances, &header, start)?;
+    page.record(sample);
+    read_page.record(sample);
     let donation = Donation::prepare(node, programs, &pool, &state, &mut owner)?;
     let skip = donation.build(node, Some((&page, &program, &header.hash())))?;
     node.reject(&skip, &program, "observation-skipped-revision", assertion)?;
+    let funding = owner.funding()?;
+    let skip = read_page.read_only_transaction(node, &read_only, &state.cells[0], &funding, &header.hash(), &[header.hash()])?;
+    node.reject(&skip, &read_only, "read-only-observation-skipped-revision", assertion)?;
     Ok(json!({ "observation_page": observations, "page_type": prefixed(page.script.calc_script_hash().as_slice()),
+        "read_only_page": reads, "read_only_page_type": prefixed(read_page.script.calc_script_hash().as_slice()),
         "pool_type": prefixed(&pool_hash), "remaining_cell": prefixed(page.point.context("missing final page")?.as_slice()) }))
 }

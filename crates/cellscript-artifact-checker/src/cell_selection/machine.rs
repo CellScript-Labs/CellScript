@@ -67,8 +67,12 @@ pub(crate) fn validate(
         .flat_map(|entry| &entry.blocks)
         .flat_map(|block| &block.operations)
         .any(|op| matches!(op.opcode.as_str(), "verify-exact-cell-roles" | "read-exact-cell-role"));
-    let data_present =
-        record.typed_semantics.entries.iter().flat_map(|entry| &entry.locals).any(|local| local.ty.starts_with("CellDataView<"));
+    let data_present = record
+        .typed_semantics
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.locals)
+        .any(|local| crate::cell_data_view::schema(&local.ty).is_some());
     if !present && !data_present && record.blocks.iter().all(|block| block.exact_role_labels.is_empty()) {
         return Ok(Checked::default());
     }

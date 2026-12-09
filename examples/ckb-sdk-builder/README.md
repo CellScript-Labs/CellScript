@@ -586,13 +586,16 @@ done
 
 #### Authenticated price observation pages
 
-The observation fixture publishes four consecutive observations alongside
-signed pool donations. It also commits a pool transition without an
-observation and checks that the page refuses to append across that gap.
-The node rejects a substituted creation header and a changed integral
-through the page Type. The fixture mines its normal templates at a fixed
-one-second interval so the actual header dependencies and signed
-transactions are reproducible within each assurance pair.
+The observation fixture publishes four consecutive observations using
+both the co-spend and read-only artifacts. At each revision it first
+publishes against the live pool CellDep and then co-spends that exact
+cell in a signed donation. It also commits a pool transition without
+either page and checks that both reject an append across the gap.
+The node rejects a substituted creation header and changed integral
+through each page Type and rejects a repeated read of the same revision.
+The fixture mines its normal templates at a fixed one-second interval
+so actual HeaderDeps and signed transactions are reproducible within
+each assurance pair.
 
 ```bash
 for lane in concentrated-observation-split concentrated-observation-unified; do
@@ -619,10 +622,11 @@ cargo run --locked -p cellscript-tools -- check-finance-observation-assurance \
 The check requires identical signed transactions, fees, cycles, and Cell
 data within each assurance pair. It replays the Developer ProtocolBundles
 from frozen source and independently verifies the Architect artifact
-inventory with source verification. The receipt-architecture comparison
-uses the same observed revision, price, tick, liquidity and elapsed
-interval in both deployments. Each deployment has its own Script and
-Cell identities.
+inventory with source verification. The publication comparison also
+checks that the two page Types read the same pool predecessor and
+produce identical Page data. The receipt-architecture comparison uses
+the same observed revision, price, tick, liquidity and elapsed interval
+in both deployments. Each deployment has its own Script and Cell identities.
 
 ### Atomic split routes
 

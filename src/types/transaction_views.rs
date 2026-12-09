@@ -81,6 +81,16 @@ impl TypeChecker<'_> {
     }
 
     pub(super) fn infer_transaction_view_constructor(&self, name: &str, call: &CallExpr, arg_types: &[Type]) -> Result<Option<Type>> {
+        if name == "ckb::cell_dep_data" {
+            self.validate_builtin_arity(name, 1, arg_types, call.span)?;
+            if arg_types[0] != Type::U64 {
+                return Err(CompileError::new("ckb::cell_dep_data expects a u64 dependency index", call.span));
+            }
+            let schema = self.typed_view_type_argument(name, call)?;
+            let result = Type::context_view(crate::ast::ContextView::CellDepData(schema));
+            self.validate_type(&result)?;
+            return Ok(Some(result));
+        }
         let typed_view = match name {
             "ckb::input" | "ckb::group_input" => Some(CKB_INPUT_VIEW_TYPE),
             "ckb::output" | "ckb::group_output" => Some(CKB_OUTPUT_VIEW_TYPE),

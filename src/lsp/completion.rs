@@ -646,6 +646,7 @@ impl LspServer {
                     ("group_input", "ckb::group_input::<${1:CellType}>(${2:0})"),
                     ("group_output", "ckb::group_output::<${1:CellType}>(${2:0})"),
                     ("cell_dep", "ckb::cell_dep(${1:0})"),
+                    ("cell_dep_data", "ckb::cell_dep_data::<${1:CellType}>(${2:0})"),
                     ("header_dep", "ckb::header_dep(${1:0})"),
                     ("input_out_point", "ckb::input_out_point(${1:input})"),
                     ("lock_script", "ckb::lock_script(${1:cell})"),

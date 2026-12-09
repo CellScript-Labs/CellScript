@@ -99,6 +99,9 @@ impl TypeChecker<'_> {
                     ))
                     .with_code(crate::error::DiagnosticCode::E2111));
                 }
+                if matches!(view, crate::ast::ContextView::CellDepData(_)) {
+                    self.cell_data_fields(name, true, Span::default())?;
+                }
             }
             return Ok(());
         }
@@ -450,7 +453,7 @@ impl TypeChecker<'_> {
             ));
         }
 
-        if matches!(base_name, CKB_INPUT_VIEW_TYPE | CKB_OUTPUT_VIEW_TYPE | "CellDataView") {
+        if matches!(base_name, CKB_INPUT_VIEW_TYPE | CKB_OUTPUT_VIEW_TYPE | "CellDataView" | "CellDepDataView") {
             return Err(CompileError::new(format!("type '{}' requires one retained cell type argument", base_name), Span::default())
                 .with_code(crate::error::DiagnosticCode::E2111));
         }

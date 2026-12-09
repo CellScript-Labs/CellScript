@@ -243,7 +243,16 @@ fn carries(ty: &str, record: &TypedSemanticRecord) -> bool {
     let ty = ty.trim_start_matches('&').trim_start_matches("mut ");
     matches!(
         ty.split('<').next(),
-        Some("InputView" | "OutputView" | "CellDepView" | "HeaderDepView" | "CellDataView" | "WitnessArgsView" | "ScriptView")
+        Some(
+            "InputView"
+                | "OutputView"
+                | "CellDepView"
+                | "HeaderDepView"
+                | "CellDataView"
+                | "CellDepDataView"
+                | "WitnessArgsView"
+                | "ScriptView"
+        )
     ) || parse_witness_bytes_view_type(ty, WitnessViewSyntax::TrimArguments).is_some()
         || record
             .types

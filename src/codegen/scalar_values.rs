@@ -37,7 +37,10 @@ fn bounded_type(ty: &IrType) -> bool {
         IrType::Nested(_) => true,
         IrType::Context(view) => matches!(
             view,
-            crate::ast::ContextView::Input(_) | crate::ast::ContextView::Output(_) | crate::ast::ContextView::CellData(_)
+            crate::ast::ContextView::Input(_)
+                | crate::ast::ContextView::Output(_)
+                | crate::ast::ContextView::CellData(_)
+                | crate::ast::ContextView::CellDepData(_)
         ),
         IrType::Selection(_) => true,
         _ => false,

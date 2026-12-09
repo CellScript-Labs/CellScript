@@ -1388,8 +1388,8 @@ The signed CKB-VM regression executes four observations at relative times
 three samples and reach 17 active milliseconds. Both reject a substituted
 HeaderDep, an altered integral and an append after an unobserved revision.
 
-The private-node fixture runs against CKB 0.207.0 at `f7fa443673775`.
-It mines ordinary node templates at a fixed one-second interval. Each
+The initial co-spend private-node fixture ran against CKB 0.207.0 at
+`f7fa443673775`. It mined ordinary node templates at a fixed one-second interval. Each
 receipt architecture records four confirmed observations at relative
 times 0, 3,000, 6,000 and 9,000 ms with page counts 1, 2, 3 and 3.
 Both record the same normalized price, tick, liquidity and accumulated
@@ -1411,11 +1411,67 @@ The SDK now retains the named artifact selector in the Developer source
 recipe and derives its witness entry from compiler metadata. The SDK
 lane uses the existing grammar and frozen package closure. In the
 fixture, the page and optional funding code use a second deployment
-transaction to fit the node's 512,000-byte transaction limit. The
-separate read-only publisher and an external on-chain consumer remain
-open. The read-only design needs a fixed-schema CellDep read and its
-own evidence of revision continuity.
+transaction to fit the node's 512,000-byte transaction limit.
 [Paired node reproduction](../../../examples/ckb-sdk-builder/README.md#authenticated-price-observation-pages)
+
+#### Read-only price observation publication
+
+The `read-only-page` artifact publishes an observation from a live pool
+CellDep. It binds the resolved pool Type, state Lock and exact creation
+header. Both page artifacts require the next revision and use the same
+bounded sample layout and cumulative arithmetic. The read-only publisher
+can publish before an ordinary pool transition. It spends only page and
+publisher funding Cells. The co-spend artifact puts publication and the
+pool transition in one transaction. A separate publisher pays for its
+transaction and can lose the opportunity to observe when another
+transaction consumes that pool revision first.
+
+The compiler now exposes `ckb::cell_dep_data::<T>(index)` for immutable
+local reads from a Cell-backed fixed layout of 1–512 bytes. The independent
+checker binds the constructor and its index to the resolved dependency
+coordinate, validates the source, full extent, status test and result
+storage, and cross-checks the runtime access against its typed view.
+Ordinary Input and Output data views retain their existing source checks.
+The language uses the existing generic-call syntax and frozen resolver.
+
+The signed CKB-VM comparison runs both publishers against each of the
+same four pool predecessors at 0, 0, 11 and 17 ms. Each receipt
+architecture records identical 416-byte Page data across the two
+publication paths. Both publishers reject an unrelated creation header,
+a changed cumulative price and a skipped pool revision. The read-only
+publisher also rejects a repeated observation of a live revision. Its
+successful publication leaves the predecessor live.
+
+The pinned private-node comparison publishes both pages at four consecutive
+revisions under each receipt architecture. The two publishers read the
+same actual predecessors and produce the same Page data at 0, 6,000,
+12,000 and 18,000 ms relative to the first sample. Each Developer and
+Architect pair matches 15 signed commits and seven page rejections.
+The audit replays 11 frozen Developer ProtocolBundles per receipt
+architecture and verifies nine Architect ELFs for two receipt Types
+and eight ELFs for one receipt Type.
+
+| Receipt architecture | Co-spend maximum cycles and bytes | Read-only publication maximum cycles and bytes |
+| --- | ---: | ---: |
+| Two receipt Types | 2,162,247 cycles, 3,654 bytes | 1,770,026 cycles, 1,549 bytes |
+| One receipt Type | 2,142,849 cycles, 3,617 bytes | 1,754,661 cycles, 1,512 bytes |
+
+The co-spend measurement includes the pool donation. The read-only
+measurement covers the separate publication transaction. Each measured
+transaction pays 100,000,000 shannons. The read-only publisher leaves the
+pool and reserves available as inputs to the next transaction.
+
+The inliner currently counts calls before selecting the artifact closure.
+Adding the read-only entry retained the now-shared `with_interval` helper
+in the co-spend ELF. The same compiler builds the original co-spend-only
+package to its original 34,064-byte ELF. Selecting co-spend in the
+two-entry package yields 33,680 bytes. The read-only ELF is 33,176 bytes.
+These sizes record the compiler's project-wide inlining decision.
+Scoping that decision to the selected artifact remains a compiler
+optimization opportunity.
+
+The separate external on-chain consumer is still open under issue #73.
+[Observation package](../../../examples/finance/price-observation/README.md)
 
 ### Private-node execution and recovery
 
@@ -3860,11 +3916,11 @@ authenticated prefix recovery and bounded wallet replay evidence.
 
 For the on-chain price observation page, run
 `cellscript-tools check-finance-observation-assurance` over both
-receipt architectures in both modes. The check binds the four recorded
-pages to the signed transaction outputs and HeaderDeps, verifies
-the intervals and cumulative values, and requires the three observed
-page rejections. It replays Developer ProtocolBundles and independently
-checks each Architect ELF with its frozen sources.
+receipt architectures in both modes. The check binds both sets of four
+pages to the signed outputs, common pool predecessors and HeaderDeps.
+It verifies the intervals, cumulative values and page rejections, replays
+Developer ProtocolBundles, and independently checks each Architect ELF
+with its frozen sources.
 [Observation page acceptance command](../../../examples/ckb-sdk-builder/README.md#authenticated-price-observation-pages)
 
 For the direct, child and Type receipt inventory deliveries, use

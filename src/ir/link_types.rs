@@ -75,7 +75,10 @@ impl Bindings {
                 }
             }
             IrType::Context(view) => match view {
-                ContextView::Input(inner) | ContextView::Output(inner) | ContextView::CellData(inner) => self.ty(inner)?,
+                ContextView::Input(inner)
+                | ContextView::Output(inner)
+                | ContextView::CellData(inner)
+                | ContextView::CellDepData(inner) => self.ty(inner)?,
                 ContextView::CellDep | ContextView::HeaderDep | ContextView::WitnessArgs | ContextView::Script => {}
             },
             IrType::Bounded(collection) => self.ty(&mut collection.element_type)?,

@@ -1,7 +1,15 @@
 use super::*;
 use ckb_types::{packed, prelude::*};
 
-const REJECTIONS: &[&str] = &["observation-unrelated-creation-header", "observation-changed-integral", "observation-skipped-revision"];
+const REJECTIONS: &[&str] = &[
+    "observation-unrelated-creation-header",
+    "observation-changed-integral",
+    "observation-skipped-revision",
+    "read-only-observation-unrelated-creation-header",
+    "read-only-observation-changed-integral",
+    "read-only-observation-repeated-revision",
+    "read-only-observation-skipped-revision",
+];
 
 #[derive(Debug, PartialEq, Eq)]
 struct Sample {
@@ -17,7 +25,7 @@ fn hex_field(record: &Value, field: &str) -> Result<Vec<u8>> {
     Ok(hex::decode(value)?)
 }
 
-fn check_samples(settlements: &[&Value], observations: &Value, page_type: &Value) -> Result<Vec<Sample>> {
+fn check_samples(settlements: &[&Value], observations: &Value, page_type: &Value, read_only: bool) -> Result<Vec<Sample>> {
     let observations = observations.as_array().context("missing committed observations")?;
     ensure!(settlements.len() == 4 && observations.len() == 4, "expected four committed observations");
     let start = observations[0]["timestamp_millis"].as_u64().context("missing initial timestamp")?;
@@ -25,14 +33,26 @@ fn check_samples(settlements: &[&Value], observations: &Value, page_type: &Value
     let mut samples = Vec::<Sample>::new();
     for (index, (case, observation)) in settlements.iter().zip(observations).enumerate() {
         let signed = packed::Transaction::from_slice(&hex_field(case, "transaction")?)?.into_view();
+        let predecessor = packed::OutPoint::from_slice(&hex_field(observation, "pool_predecessor")?)?;
+        let page_index = if read_only {
+            ensure!(
+                signed.cell_deps().into_iter().filter(|dep| dep.out_point() == predecessor).count() == 1
+                    && signed.input_pts_iter().all(|point| point != predecessor),
+                "read-only observation must select the pool predecessor as a live dependency"
+            );
+            0
+        } else {
+            ensure!(signed.input_pts_iter().next() == Some(predecessor), "co-spend observation omitted the pool predecessor");
+            6
+        };
         let bytes = hex_field(observation, "page_data")?;
         ensure!(bytes.len() == 416, "invalid page footprint");
-        let (output, data) = signed.output_with_data(6).context("signed transaction omitted its observation page")?;
+        let (output, data) = signed.output_with_data(page_index).context("signed transaction omitted its observation page")?;
         let script = output.type_().to_opt().context("observation page has no Type")?;
         ensure!(
             page_type == &hex0x(script.calc_script_hash().as_slice())
                 && data.as_ref() == &bytes
-                && observation["page_out_point"] == hex0x(packed::OutPoint::new(signed.hash(), 6).as_slice()),
+                && observation["page_out_point"] == hex0x(packed::OutPoint::new(signed.hash(), page_index as u32).as_slice()),
             "committed Type, OutPoint or data differs from the recorded observation"
         );
         let header = signed.header_deps().get(0).context("signed transaction has no observed HeaderDep")?;
@@ -91,6 +111,7 @@ fn check_lane(developer_dir: &Path, architect_dir: &Path, cellc: &Path, lane: &s
     ensure!(observation == &architect["concentrated_pools"], "{lane}: confirmed observations differ");
     let mut settlements = Vec::new();
     let mut appends = Vec::new();
+    let mut read_appends = Vec::new();
     let mut rejects = BTreeSet::new();
     let mut pool_only = false;
     for (dev, arc) in paired_cases(&developer, &architect)? {
@@ -122,18 +143,27 @@ fn check_lane(developer_dir: &Path, architect_dir: &Path, cellc: &Path, lane: &s
             ensure!(ids.iter().any(|id| id.starts_with("price-observation-")), "append omitted the authored page Type");
             appends.push(dev);
         }
+        if name == "read-only-observation-append" {
+            let ids = check_bundle(offline_report(dev).context("read-only append has no Developer bundle")?, "compiled")?;
+            ensure!(
+                ids.iter().any(|id| id.starts_with("read-only-price-observation-")),
+                "append omitted the authored read-only page Type"
+            );
+            read_appends.push(dev);
+        }
         if name == "observation-pool-only-transition" {
             ensure!(has_bundle && !pool_only, "expected one committed pool transition outside the page");
             pool_only = true;
         }
         if REJECTIONS.contains(&name) {
+            let program = if name.starts_with("read-only-") { "read-only-price-observation" } else { "price-observation" };
             ensure!(
                 dev["status"] == "node-dry-run-rejected"
                     && dev["submitted"] == false
                     && arc["submitted"] == false
                     && dev["observation"]["matched_expected"] == true
                     && dev["observation"] == arc["observation"]
-                    && dev["expected_verifiers"] == serde_json::json!(["price-observation"])
+                    && dev["expected_verifiers"] == serde_json::json!([program])
                     && arc["expected_verifiers"] == dev["expected_verifiers"]
                     && rejects.insert(name),
                 "{name}: incorrect page rejection"
@@ -141,7 +171,16 @@ fn check_lane(developer_dir: &Path, architect_dir: &Path, cellc: &Path, lane: &s
         }
     }
     ensure!(pool_only && rejects.len() == REJECTIONS.len(), "incomplete observation rejection suite");
-    let samples = check_samples(&appends, &observation["observation_page"], &observation["page_type"])?;
+    let samples = check_samples(&appends, &observation["observation_page"], &observation["page_type"], false)?;
+    let reads = check_samples(&read_appends, &observation["read_only_page"], &observation["read_only_page_type"], true)?;
+    ensure!(samples == reads, "{lane}: page architectures disagree on sampled revisions or cumulative values");
+    let original = observation["observation_page"].as_array().context("missing co-spend pages")?;
+    let separate = observation["read_only_page"].as_array().context("missing read-only pages")?;
+    for (left, right) in original.iter().zip(separate) {
+        for field in ["pool_predecessor", "header", "page_data"] {
+            ensure!(left[field] == right[field], "{lane}: page architectures differ in {field}");
+        }
+    }
     qualify_pair(developer_dir, architect_dir, &developer, &architect, &settlements, cellc, DeveloperReplay::Shared)?;
     Ok(samples)
 }
@@ -150,6 +189,6 @@ pub fn check(split_dev: &Path, split_arc: &Path, unified_dev: &Path, unified_arc
     let split = check_lane(split_dev, split_arc, cellc, "concentrated-observation-split")?;
     let unified = check_lane(unified_dev, unified_arc, cellc, "concentrated-observation-unified")?;
     ensure!(split == unified, "observed revision, interval or financial sample differs between receipt architectures");
-    println!("Both receipt architectures committed the same four normalized price observations");
+    println!("Both receipt architectures committed matching co-spend and read-only price observations");
     Ok(())
 }

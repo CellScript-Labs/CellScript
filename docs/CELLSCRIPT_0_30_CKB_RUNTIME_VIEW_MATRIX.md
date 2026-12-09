@@ -53,8 +53,9 @@ CKB RFC0017 wire semantics.
 
 Every constructor takes a `u64` index. Static literals and dynamic parameter
 bindings remain distinct in provenance, and every source-view index carries
-`max_inclusive = 4294967295`. `InputView<T>` and `OutputView<T>` also require a
-declared cell-backed resource, shared type, or receipt type argument. The
+`max_inclusive = 4294967295`. `InputView<T>`, `OutputView<T>` and
+`CellDepDataView<T>` also require a declared cell-backed resource, shared
+type, or receipt type argument. The
 runtime representation is a closed source-kind/index pair. An out-of-domain
 dynamic index or malformed pair fails with `ckb-source-view-invalid`; a missing
 indexed item fails through the field-specific terminal error.
@@ -66,12 +67,8 @@ indexed item fails through the field-specific terminal error.
 | `ckb::output<T>(i)` | Output | `capacity`, `occupied_capacity`, `unoccupied_capacity`, `data_size`, `data_hash`, `lock_hash`, `type_hash`, `lock`, `type_script`, `output_index` | `OutputView<T>` | Same scalar/hash bounds; output index is derived from the closed source view. |
 | `ckb::group_output<T>(i)` | GroupOutput | Same field set as `OutputView<T>` | `OutputView<T>` | Same fixed widths; current Script-group-relative index. |
 | `ckb::cell_dep(i)` | CellDep | `capacity`, `occupied_capacity`, `unoccupied_capacity`, `data_size`, `data_hash`, `lock_hash`, `type_hash`, `lock`, `type_script`, `creation_header_hash: Hash` | `CellDepView` | Same fixed widths. The creation hash uses a complete packed Header tied to the resolved dependency. Original DepGroup/OutPoint identity remains builder or manifest evidence. |
+| `ckb::cell_dep_data::<T>(i)` | CellDep | Declared fixed fields of `T`, including fixed record arrays | `CellDepDataView<T>` | Each `LOAD_CELL_DATA` read requires the exact 1–512 byte schema width. The view supports immutable local aliases. |
 | `ckb::header_dep(i)` | HeaderDep | `epoch_number: EpochNumber`, `epoch_start_block_number: BlockNumber`, `epoch_length: EpochLength`, `block_number: BlockNumber`, `timestamp: TimestampMillis`, `hash: Hash` | `HeaderDepView` | Epoch fields are exact 8-byte `LOAD_HEADER_BY_FIELD` reads. Block number, timestamp and hash require an exact 208-byte `LOAD_HEADER` result. The scalar projections use fixed RawHeader offsets. The hash covers the complete packed Header, including its nonce, with CKB BLAKE2b-256. Bad source uses error 44, malformed size uses error 4, and missing/one-past-last HeaderDep uses error 45. |
-
-`InputView<T>.creation_header_hash` also works for GroupInput. Both creation
-projections need the actual creation header in the transaction's HeaderDeps.
-The runtime uses the resolved Cell coordinate and checks a complete 208-byte
-Header before hashing. Missing creation headers use error 45.
 | `witness::args(i)` | Witness/Input | `size`; explicit `witness::*_exact32(view)` reads | `WitnessArgsView` | `size` is 8 bytes. Field projections stream the selected bytes and are executable only when that Molecule field is exactly 32 bytes, regardless of sibling-field or total WitnessArgs size; absent or non-32-byte values use error 4 and malformed/truncated values use errors 42/43. |
 | `witness::bounded_raw(view, max)` | inherited Input/Output/GroupInput/GroupOutput | `size`, exact byte/u32/u64 reads, `witness::bytes32`, full-view CKB Blake2b | `WitnessBytesView<raw,max>` | `max` is a compile-time unsigned bound in `0..=65536`. The logical value is the complete serialized witness. Reads and hashing stream from `LOAD_WITNESS` without materializing the value. |
 | `witness::bounded_lock(view, max)` | inherited witness source | Same bounded operations over `WitnessArgs.lock` | `WitnessBytesView<lock,max>` | Missing differs from `Some(empty)`; absent uses error 67, values above `max` use 68, and malformed field encoding uses 42/43. This read-only view does not grant signer authority. |
@@ -80,6 +77,17 @@ Header before hashing. Missing creation headers use error 45.
 | `ckb::input_out_point(input)` or `input.out_point` | inherited Input/GroupInput | `tx_hash`, `index` | `OutPoint` | 32-byte transaction hash plus the exact 4-byte CKB `u32` index; incompatible source or malformed width terminates. |
 | `ckb::lock_script(cell)` or `cell.lock` | inherited Cell source | `hash`, `code_hash`, `hash_type`, `args_empty`, `args32` | `ScriptView` | Complete `hash` is `ScriptHash`; `code_hash` is raw `Hash`; `args32` is the exact 32-byte args projection returned as `[u8; 32]`, not a digest over arbitrary args. Scalar fields are bounded and Molecule-checked. |
 | `ckb::type_script(cell)` or `cell.type_script` | inherited Cell source | Same as Lock `ScriptView` | `ScriptView` | An absent Type Script is not fabricated. Use `ckb::cell_has_type(cell)` before a conditional read. |
+
+`InputView<T>.creation_header_hash` also works for GroupInput. Both creation
+projections need the actual creation header in the transaction's HeaderDeps.
+The runtime uses the resolved Cell coordinate and checks a complete 208-byte
+Header before hashing. Missing creation headers use error 45.
+
+The index for `ckb::cell_dep_data::<T>(i)` addresses CKB's resolved CellDep
+sequence. Use `ckb::cell_dep(i)` to check the full Type or Lock hash at that
+same coordinate. A data schema determines decoding. Contract code supplies
+the required Script identity. The independent checker binds a read to the
+CellDep constructor, its live coordinate, and the schema's exact extent.
 
 `ScriptHash`, `Hash`, and `Address` are separate source domains. `args32`
 requires Script args of exactly 32 bytes and returns error 38 for any other

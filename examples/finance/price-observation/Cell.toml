@@ -16,6 +16,14 @@ coverage = "action-defined"
 dispatch = "single-entry"
 entry = "verify_page"
 
+[[artifacts]]
+name = "read-only-page"
+context = { kind = "type-group" }
+bindings = "transaction-absolute"
+coverage = "action-defined"
+dispatch = "single-entry"
+entry = "verify_read_only_page"
+
 [build]
 target = "riscv64-elf"
 target_profile = "ckb"

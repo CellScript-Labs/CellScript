@@ -2,9 +2,21 @@
 use crate::TypedSemanticType;
 use std::collections::BTreeMap;
 
+const TRANSACTION_PREFIX: &str = "CellDataView<";
+const DEPENDENCY_PREFIX: &str = "CellDepDataView<";
+
+pub(crate) fn schema(ty: &str) -> Option<&str> {
+    ty.strip_prefix(TRANSACTION_PREFIX).or_else(|| ty.strip_prefix(DEPENDENCY_PREFIX))?.strip_suffix('>')
+}
+
+pub(crate) fn dependency_schema(ty: &str) -> Option<&str> {
+    ty.strip_prefix(DEPENDENCY_PREFIX)?.strip_suffix('>')
+}
+
 pub(crate) fn validate_types(typed: &crate::TypedSemanticRecord) -> Result<(), crate::CheckerError> {
-    let contains = |ty: &str| ty.contains("CellDataView<");
+    let contains = |ty: &str| ty.contains(TRANSACTION_PREFIX) || ty.contains(DEPENDENCY_PREFIX);
     let invalid = |message: &str| crate::CheckerError::new(crate::CheckerRejectionCode::V2419TypedSemanticsInvalid, message);
+    let types = typed.types.iter().map(|ty| (ty.name.as_str(), ty)).collect();
     if typed.types.iter().flat_map(|ty| &ty.fields).any(|field| contains(&field.ty)) {
         return Err(invalid("CellDataView cannot be stored or serialized"));
     }
@@ -13,8 +25,13 @@ pub(crate) fn validate_types(typed: &crate::TypedSemanticRecord) -> Result<(), c
             return Err(invalid("CellDataView cannot cross a callable boundary"));
         }
         for local in &entry.locals {
-            if contains(&local.ty) && !local.ty.starts_with("CellDataView<") {
+            if contains(&local.ty) && schema(&local.ty).is_none() {
                 return Err(invalid("CellDataView cannot be wrapped in a reference or container"));
+            }
+            if local.ty.starts_with(DEPENDENCY_PREFIX)
+                && dependency_schema(&local.ty).and_then(|schema| fixed_cell_width(schema, &types)).is_none()
+            {
+                return Err(invalid("CellDep data view requires a fixed 1–512 byte Cell schema"));
             }
         }
         for operation in entry.blocks.iter().flat_map(|block| &block.operations) {
@@ -28,18 +45,27 @@ pub(crate) fn validate_types(typed: &crate::TypedSemanticRecord) -> Result<(), c
     Ok(())
 }
 
+pub(crate) fn fixed_cell_width(schema: &str, types: &BTreeMap<&str, &TypedSemanticType>) -> Option<u32> {
+    let ty = types.get(schema).filter(|ty| matches!(ty.kind.as_str(), "resource" | "shared" | "receipt"))?;
+    let width = packed_width(ty, |ty| primitive_width(ty).or_else(|| record_array_layout(ty, types).map(|(_, _, bytes)| bytes)))?;
+    (1..=512).contains(&width).then_some(width)
+}
+
 pub(crate) fn field_type(owner: &str, field: &str, types: &BTreeMap<&str, &TypedSemanticType>) -> Option<String> {
     let projection = field == "data" && (owner.starts_with("InputView<") || owner.starts_with("OutputView<"));
     let schema = if projection {
         owner.strip_prefix("InputView<").or_else(|| owner.strip_prefix("OutputView<"))?.strip_suffix('>')?
     } else {
-        owner.strip_prefix("CellDataView<")?.strip_suffix('>')?
+        schema(owner)?
     };
     let ty = types.get(schema)?;
     if !matches!(ty.kind.as_str(), "resource" | "shared" | "receipt") {
         return None;
     }
     if ty.fields.iter().any(|field| crate::checker::is_nested_source_type(&field.ty)) {
+        if dependency_schema(owner).is_some() {
+            return None;
+        }
         let (_, capacity) = crate::nested_machine::cells::layout(ty, types).ok()?;
         if capacity > 32768 || ty.encoded_size.is_some() {
             return None;
@@ -50,10 +76,7 @@ pub(crate) fn field_type(owner: &str, field: &str, types: &BTreeMap<&str, &Typed
             ty.fields.iter().find(|candidate| candidate.name == field).map(|field| field.ty.clone())
         };
     }
-    let width = packed_width(ty, |ty| primitive_width(ty).or_else(|| record_array_layout(ty, types).map(|(_, _, bytes)| bytes)))?;
-    if !(1..=512).contains(&width) {
-        return None;
-    }
+    fixed_cell_width(schema, types)?;
     if projection {
         Some(format!("CellDataView<{schema}>"))
     } else {

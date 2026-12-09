@@ -482,7 +482,7 @@ fn validate_ckb_runtime_access_list(scope: &str, name: &str, accesses: &[CkbRunt
                 prefix, access.syscall
             )));
         }
-        if !ckb_runtime_syscall_allows_source(&access.syscall, &access.source) {
+        if !ckb_runtime_syscall_allows_source(&access.syscall, &access.source, &access.operation) {
             return Err(CompileError::without_span(format!(
                 "{} syscall '{}' does not allow source '{}'",
                 prefix, access.syscall, access.source
@@ -947,13 +947,14 @@ fn is_known_ckb_runtime_syscall(syscall: &str) -> bool {
     )
 }
 
-fn ckb_runtime_syscall_allows_source(syscall: &str, source: &str) -> bool {
+fn ckb_runtime_syscall_allows_source(syscall: &str, source: &str, operation: &str) -> bool {
     match syscall {
         "LOAD_TRANSACTION" | "LOAD_TX_HASH" => source == "Transaction",
         "LOAD_CELL" => matches!(source, "Input" | "Output" | "CellDep" | "GroupInput" | "GroupOutput"),
         "LOAD_CELL_BY_FIELD" => matches!(source, "Input" | "Output" | "GroupInput" | "GroupOutput" | "CellDep" | "SourceView"),
         "LOAD_CELL_DATA" => {
             matches!(source, "Input" | "Output" | "GroupInput" | "GroupOutput" | "SourceView" | "GroupInput/GroupOutput")
+                || source == "CellDep" && operation == "typed-cell-dep-data"
         }
         "LOAD_HEADER" => matches!(source, "HeaderDep" | "Input/GroupInput" | "Input/HeaderDep" | "Input/GroupInput/CellDep"),
         "LOAD_HEADER_BY_FIELD" => source == "HeaderDep",
