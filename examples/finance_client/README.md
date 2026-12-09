@@ -213,6 +213,15 @@ The [private-node operations fixture](../ckb-sdk-builder/README.md#finance-cell-
 starts separate observer processes for inclusion, rollback and reinclusion.
 It compares the pool state, reserves and LP Cells against a clean replay.
 
+For concentrated tick state, call `concentrated_tick_history::cache::read_ticks_cached`
+with a reusable cache root and a `ReplayLimits` budget. The [tick cache](concentrated_tick_cache.rs)
+selects checkpoints by canonical tip within the exact network and pool
+scope. It reconstructs the committed tick root and replays the suffix in
+bounded windows. The result still requires the confirmed live pool Cell
+at the selected tip. Invalid files and replaced branch checkpoints can
+fall back to an older valid snapshot or a bounded replay from creation.
+The recovery record identifies the selected checkpoint and skipped candidates.
+
 [`share_portfolio.rs`](share_portfolio.rs) reads ordinary constant-product
 LP Cells for an exact pool and owner Lock. A subscription compares complete
 wallet snapshots at selected node tips. A holding carries its exact

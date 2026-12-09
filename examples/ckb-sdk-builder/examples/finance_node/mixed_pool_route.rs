@@ -483,11 +483,10 @@ fn step(
 ) -> Result<()> {
     let market = pool_discovery::observe(node, programs.fixed, &mut pools.fixed)?;
     let reference = BlockRef { hash: market.origin.tip, height: market.origin.height };
-    let observed = pools
-        .range
-        .iter()
-        .map(|pool| observe_ticks(node, programs.range, pool, reference, TickRead::Cold))
-        .collect::<Result<Vec<_>>>()?;
+    let recovered =
+        pools.range.iter().map(|pool| observe_cached_ticks(node, programs.range, pool, reference)).collect::<Result<Vec<_>>>()?;
+    let (observed, checkpoint_recovery): (Vec<_>, Vec<_>) =
+        recovered.into_iter().map(|result| (result.snapshot, result.recovery)).unzip();
     let quote = quote_route(node, &market, pools, observed, book.scripts.each_ref().map(script_hash), case, split)?;
     if case.label == "mixed-split-beyond-single-pool-liquidity" {
         ensure!(
@@ -596,7 +595,8 @@ fn step(
         fixed.points = points[coordinates.fixed_output..coordinates.fixed_output + 3].to_vec();
         fixed.state = path.fixed_quote.next;
         fixed.revision += 1;
-        let after = observe_ticks(node, programs.range, range, tip, TickRead::Cold)?;
+        let CachedTickSnapshot { snapshot: after, recovery: successor_recovery } =
+            observe_cached_ticks(node, programs.range, range, tip)?;
         ensure!(
             after.state == points[coordinates.range_output] && after.balances == path.range_execution.successor,
             "range replay differs from the quoted successor"
@@ -613,7 +613,9 @@ fn step(
                 "principal":after.balances.principal.map(|value|value.to_string()),"fee_inventory":after.balances.position_fees.map(|value|value.to_string()),
                 "fee_growth":after.balances.growth.map(|value|value.to_string()),"surplus":after.balances.surplus.map(|value|value.to_string()),
                 "revision":after.balances.revision},
-            "tick_successor":prefixed(&after.balances.root)
+            "tick_successor":prefixed(&after.balances.root),
+            "checkpoint_recovery":checkpoint_recovery[path.range_index],
+            "successor_checkpoint_recovery":successor_recovery,
         }));
     }
     let mut report = json!({

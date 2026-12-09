@@ -9,6 +9,7 @@ use super::{
     concentrated_range_settlement::{prepare_funding, PositionFunding},
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
     concentrated_tick_history::{
+        cache::{read_ticks_cached, CachedTickSnapshot},
         read_ticks, read_ticks_from_checkpoint, read_ticks_paginated, FundingReceiptContract, RangeReceiptContracts, ReplayLimits,
         TickCheckpoint, TickContracts, TickSnapshot,
     },
@@ -997,6 +998,31 @@ fn submit_with_budget(
 }
 
 fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef, mode: TickRead<'_>) -> Result<TickSnapshot> {
+    with_tick_contracts(node, programs, pool, |source, contracts| match mode {
+        TickRead::Cold => Ok(read_ticks_paginated(source, &pool.key, contracts, tip, COLD_REPLAY, &node.rpc)?),
+        TickRead::Checkpoint(path) => {
+            Ok(read_ticks_from_checkpoint(source, &pool.key, contracts, tip, TickCheckpoint::load(path)?, &node.rpc)?)
+        }
+        TickRead::Historical => Ok(read_ticks(source, &pool.key, contracts, tip, &node.rpc)?),
+    })
+}
+
+fn observe_cached_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef) -> Result<CachedTickSnapshot> {
+    with_tick_contracts(node, programs, pool, |source, contracts| {
+        Ok(read_ticks_cached(source, &pool.key, contracts, tip, COLD_REPLAY, &tick_cache_root(node), &node.rpc)?)
+    })
+}
+
+fn tick_cache_root(node: &Backend) -> std::path::PathBuf {
+    node.run_dir.join("tick-checkpoints")
+}
+
+fn with_tick_contracts<T>(
+    node: &Backend,
+    programs: &Programs,
+    pool: &Pool,
+    read: impl FnOnce(&PoolSource, &TickContracts<'_>) -> Result<T>,
+) -> Result<T> {
     let source = PoolSource {
         network: node.network_domain,
         pool_type: pool.identity.clone(),
@@ -1024,11 +1050,5 @@ fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef
                 .map(|(program, layout)| FundingReceiptContract { layout, code: program.script(&[]).code_hash() }),
         }),
     };
-    match mode {
-        TickRead::Cold => Ok(read_ticks_paginated(&source, &pool.key, &contracts, tip, COLD_REPLAY, &node.rpc)?),
-        TickRead::Checkpoint(path) => {
-            Ok(read_ticks_from_checkpoint(&source, &pool.key, &contracts, tip, TickCheckpoint::load(path)?, &node.rpc)?)
-        }
-        TickRead::Historical => Ok(read_ticks(&source, &pool.key, &contracts, tip, &node.rpc)?),
-    }
+    read(&source, &contracts)
 }

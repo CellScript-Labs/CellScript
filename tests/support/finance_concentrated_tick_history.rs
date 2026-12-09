@@ -268,15 +268,18 @@ fn resumes_nonempty_on_disk_checkpoint_past_the_genesis_replay_limit() {
         TimedBlock { block: f.first.block.clone(), median_millis: f.first.median_millis },
         block(Some(&f.first), 11, vec![opened.clone()]),
     ];
+    let append_empty_blocks = |blocks: &mut Vec<TimedBlock>, end| {
+        for height in blocks.len() as u64..=end {
+            let header = HeaderBuilder::default()
+                .number(height)
+                .parent_hash(blocks.last().unwrap().block.hash())
+                .epoch(EpochNumberWithFraction::new(height / 10, height % 10, 10))
+                .build();
+            blocks.push(TimedBlock { block: BlockBuilder::default().header(header).build(), median_millis: 10 + height });
+        }
+    };
     let tip_height = MAX_REPLAY_BLOCKS as u64 + 1;
-    for height in 2..=tip_height {
-        let header = HeaderBuilder::default()
-            .number(height)
-            .parent_hash(blocks.last().unwrap().block.hash())
-            .epoch(EpochNumberWithFraction::new(height / 10, height % 10, 10))
-            .build();
-        blocks.push(TimedBlock { block: BlockBuilder::default().header(header).build(), median_millis: 10 + height });
-    }
+    append_empty_blocks(&mut blocks, tip_height);
     let checkpoint_height = MAX_REPLAY_BLOCKS - 1;
     let mut fetches = Vec::new();
     let tip = reference(blocks.last().unwrap());
@@ -328,6 +331,43 @@ fn resumes_nonempty_on_disk_checkpoint_past_the_genesis_replay_limit() {
     assert_eq!(cold.state, restored.state);
     assert_eq!(cold.balances, restored.balances);
     assert!(cold.index.initialized().eq(restored.index.initialized()));
+
+    let long_tip_height = checkpoint_height as u64 + MAX_REPLAY_BLOCKS as u64 + 1;
+    append_empty_blocks(&mut blocks, long_tip_height);
+    let long_tip = reference(blocks.last().unwrap());
+    let pages = ReplayLimits { window_blocks: 257, max_windows: 17 };
+    let too_few_pages = ReplayLimits { max_windows: 16, ..pages };
+    assert!(matches!(
+        TickSnapshot::resume_paginated(
+            &f.source,
+            &f.key,
+            &contracts,
+            long_tip,
+            TickCheckpoint::load(&path).unwrap(),
+            too_few_pages,
+            |_| -> Result<TimedBlock, PoolHistoryError> { panic!("out-of-budget resume fetched a block") }
+        ),
+        Err(PoolHistoryError::BlockRange)
+    ));
+    let mut resumed_heights = Vec::new();
+    let recovered = TickSnapshot::resume_paginated(
+        &f.source,
+        &f.key,
+        &contracts,
+        long_tip,
+        TickCheckpoint::load(&path).unwrap(),
+        pages,
+        |height| {
+            resumed_heights.push(height);
+            Ok::<_, PoolHistoryError>(blocks[height as usize].clone())
+        },
+    )
+    .unwrap();
+    resumed_heights.sort_unstable();
+    assert_eq!(resumed_heights, std::iter::once(1).chain(checkpoint_height as u64..=long_tip_height).collect::<Vec<_>>());
+    assert_eq!(recovered.tip, long_tip);
+    assert_eq!((recovered.state, recovered.balances), (cold.state, cold.balances));
+    assert!(recovered.index.initialized().eq(cold.index.initialized()));
 
     let mut bytes = std::fs::read(&path).unwrap();
     *bytes.last_mut().unwrap() ^= 1;

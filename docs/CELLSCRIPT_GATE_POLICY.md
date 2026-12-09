@@ -503,7 +503,8 @@ Use `cellscript-tools check-finance-migration-assurance` for concentrated
 Position migration and `cellscript-tools check-finance-route-assurance`
 for the split and unified mixed-pool routes. Use
 `cellscript-tools check-finance-inventory-assurance` for direct, child and
-Type receipt inventory quotes. These checks require Developer
+Type receipt inventory quotes, and `cellscript-tools check-finance-tick-recovery`
+for the concentrated swap and checkpoint fixtures. These checks require Developer
 frozen-source replay and Architect independent production verification
 of the exact deployed ELFs, with source verification. Run these checks
 for changes to the corresponding settlements or shared admission paths.

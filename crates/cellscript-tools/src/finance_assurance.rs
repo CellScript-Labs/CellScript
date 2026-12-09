@@ -14,6 +14,7 @@ use crate::crypto::{ckb_blake2b256, hex0x};
 
 pub mod inventory;
 pub mod mixed_routes;
+pub mod tick_recovery;
 
 const RUN_IDENTITY_FIELDS: &[&str] = &[
     "ckb_binary_hash",

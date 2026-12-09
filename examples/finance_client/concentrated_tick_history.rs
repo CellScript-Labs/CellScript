@@ -23,6 +23,8 @@ use std::{collections::BTreeMap, path::Path};
 #[path = "concentrated_tick_checkpoint.rs"]
 mod checkpoint;
 pub use checkpoint::TickCheckpoint;
+#[path = "concentrated_tick_cache.rs"]
+pub mod cache;
 
 #[derive(Clone)]
 pub struct TickContracts<'a> {
@@ -98,11 +100,23 @@ impl TickSnapshot {
         contracts: &TickContracts<'_>,
         tip: BlockRef,
         limits: ReplayLimits,
+        fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    ) -> Result<Self, E> {
+        Self::replay_windows(source, key, contracts, tip, limits, None, fetch)
+    }
+
+    fn replay_windows<E: From<PoolHistoryError>>(
+        source: &PoolSource,
+        key: &PoolKey,
+        contracts: &TickContracts<'_>,
+        tip: BlockRef,
+        limits: ReplayLimits,
+        mut snapshot: Option<Self>,
         mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
     ) -> Result<Self, E> {
-        let windows = limits.window_count(source.creation_block, tip)?;
-        let mut end_height = source.creation_block.height;
-        let mut snapshot = None;
+        let first = snapshot.as_ref().map_or(source.creation_block, |prior| prior.tip);
+        let windows = limits.window_count(first, tip)?;
+        let mut end_height = first.height;
         let mut boundary: Option<TimedBlock> = None;
         for _ in 0..windows {
             end_height = end_height.saturating_add(limits.window_blocks - 1).min(tip.height);
@@ -139,6 +153,32 @@ impl TickSnapshot {
         checkpoint: TickCheckpoint,
         mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
     ) -> Result<Self, E> {
+        let prior = Self::restore_anchor(source, key, contracts, tip, checkpoint, &mut fetch)?;
+        Self::replay_from(source, key, contracts, tip, Some(prior), fetch)
+    }
+
+    pub(super) fn resume_paginated<E: From<PoolHistoryError>>(
+        source: &PoolSource,
+        key: &PoolKey,
+        contracts: &TickContracts<'_>,
+        tip: BlockRef,
+        checkpoint: TickCheckpoint,
+        limits: ReplayLimits,
+        mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    ) -> Result<Self, E> {
+        limits.window_count(checkpoint.tip, tip)?;
+        let prior = Self::restore_anchor(source, key, contracts, tip, checkpoint, &mut fetch)?;
+        Self::replay_windows(source, key, contracts, tip, limits, Some(prior), fetch)
+    }
+
+    fn restore_anchor<E: From<PoolHistoryError>>(
+        source: &PoolSource,
+        key: &PoolKey,
+        contracts: &TickContracts<'_>,
+        tip: BlockRef,
+        checkpoint: TickCheckpoint,
+        mut fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    ) -> Result<Self, E> {
         let pool = script_hash(&source.pool_type);
         if checkpoint.network != source.network
             || checkpoint.pool != pool
@@ -162,14 +202,14 @@ impl TickSnapshot {
         let coordinate = u32::from(checkpoint.state.index()) as usize;
         let cell = tx.outputs().get(coordinate).ok_or(PoolHistoryError::TickCheckpoint)?;
         let data = tx.outputs_data().get(coordinate).ok_or(PoolHistoryError::TickCheckpoint)?.raw_data();
-        let balances = observe_balances(source, key, contracts.pool, &cell, &data)?;
+        let balances = observe_balances(source, key, contracts.pool, &cell, &data).map_err(|_| PoolHistoryError::TickCheckpoint)?;
         if (balances.revision == 0) != (checkpoint.state == source.creation)
             || (balances.revision == 0 && actual != source.creation_block)
         {
             return Err(PoolHistoryError::TickCheckpoint.into());
         }
         let index = TickIndex::reconstruct(pool, balances.root, checkpoint.leaves).map_err(|_| PoolHistoryError::TickCheckpoint)?;
-        let prior = Self {
+        Ok(Self {
             tip: checkpoint.tip,
             state: checkpoint.state,
             balances,
@@ -178,8 +218,7 @@ impl TickSnapshot {
             pool,
             state_block: actual,
             data_hash: ckb_blake2b256(&data),
-        };
-        Self::replay_from(source, key, contracts, tip, Some(prior), fetch)
+        })
     }
 
     fn replay_from<E: From<PoolHistoryError>>(

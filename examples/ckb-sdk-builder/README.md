@@ -469,11 +469,13 @@ and spends each receipt to recover its capacity. The swap transaction and
 witness limits are 7,500 and 4,608 bytes with the same 5,000,000-cycle
 ceiling. [Swap package](../finance/concentrated-swap/README.md)
 The SDK rebuilds the complete tick index from confirmed blocks in
-four-block windows before the first swap. It resumes from a disk
-checkpoint before the second. After the
-second swap, the fixture rolls back to the previous root, rejects the
-replaced checkpoint, and verifies that re-including the same signed
-transaction recovers the same new root and state OutPoint.
+four-block windows before the first swap. It automatically selects a
+disk checkpoint before the second. After the second swap, the fixture
+recovers from a newer file that skipped the spend and from a truncated
+file. It rolls back to the previous root, skips the replaced branch's
+checkpoint, and verifies that re-including the same signed transaction
+recovers the same new root and state OutPoint. The reusable local cache
+is under `tick-checkpoints/` in the run directory.
 The direct route quote uses the same confirmed pool predecessor and tick root
 as the proof builder. Both swaps reconcile their input and output amounts
 with the signed settlement.
@@ -539,6 +541,17 @@ balances, authenticated ticks, cycles, serialized bytes and signed witness
 bytes for `concentrated-swap-reinvest` and
 `concentrated-withdraw-swap-reinvest` in the reports.
 [Artifact assurance acceptance](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
+
+Check automatic tick recovery for each receipt architecture after both
+runs finish.
+
+```bash
+for lane in concentrated-pool concentrated-unified; do
+  cargo run --locked -p cellscript-tools -- check-finance-tick-recovery \
+    "target/finance-node/$lane-developer" "target/finance-node/$lane-architect" \
+    --cellc target/debug/cellc || exit
+done
+```
 
 ### Atomic split routes
 

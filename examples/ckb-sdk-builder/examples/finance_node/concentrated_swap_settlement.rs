@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     backend::FEE,
     concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, SwapWitness, STEPS},
+    concentrated_tick_history::cache::{store_tick_checkpoint, TickCheckpointRejection},
     pool_history::NodeHistoryError,
     route_search::{discover, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, Trade},
 };
@@ -44,18 +45,20 @@ fn settle(
     request: Request,
     label: &str,
 ) -> Result<Value> {
-    let checkpoint = node.run_dir.join("confirmed-concentrated-ticks.bin");
     let tip = current_tip(node)?;
-    let (mode, cold_windows) = if request.direction == Direction::BToA {
+    let cold_windows = if request.direction == Direction::BToA {
         let windows =
             COLD_REPLAY.window_count(pool.creation_block, tip).map_err(|error| anyhow::anyhow!("cold tick window: {error:?}"))?;
         ensure!(windows > 1, "cold tick replay fixture should cross a window boundary");
-        (TickRead::Cold, Some(windows))
+        Some(windows)
     } else {
-        (TickRead::Checkpoint(&checkpoint), None)
+        None
     };
-    let before = observe_ticks(node, programs, pool, tip, mode)?;
-    before.save_checkpoint(&checkpoint)?;
+    let CachedTickSnapshot { snapshot: before, recovery } = observe_cached_ticks(node, programs, pool, tip)?;
+    ensure!(
+        recovery.resumed_from.is_none() == cold_windows.is_some() && recovery.cache_errors.is_empty(),
+        "{label} recovered the quote by an unexpected path {recovery:?}"
+    );
     ensure!(before.state == live.cells[0] && before.balances == live.balances, "{label} replayed a different pool predecessor");
     let hash = script_hash(&pool.identity);
     let source_asset = usize::from(request.direction == Direction::BToA);
@@ -99,7 +102,9 @@ fn settle(
     for (point, output) in points.iter().zip(&expected) {
         ensure!(node.refresh(point)? == *output, "{label} committed a different Cell than the SDK built");
     }
-    let mut after = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Checkpoint(&checkpoint))?;
+    let CachedTickSnapshot { snapshot: mut after, recovery: successor_recovery } =
+        observe_cached_ticks(node, programs, pool, current_tip(node)?)?;
+    ensure!(successor_recovery.resumed_from == Some(before.tip), "{label} did not resume the validated quote checkpoint");
     ensure!(after.state == points[0] && after.balances == plan.successor, "{label} replayed a different successor");
     ensure!(after.index.swap_ticks() == plan.index.swap_ticks(), "{label} replayed different boundary changes");
     let mut reorganization = Value::Null;
@@ -118,6 +123,24 @@ fn settle(
             ),
             "{label} accepted a checkpoint that skipped the committed swap"
         );
+        store_tick_checkpoint(&tick_cache_root(node), &skipped_successor)?;
+        let recovered = observe_cached_ticks(node, programs, pool, after.tip)?;
+        ensure!(
+            recovered.recovery.resumed_from == Some(before.tip)
+                && recovered.recovery.rejected == [(after.tip, TickCheckpointRejection::InactiveState)]
+                && recovered.snapshot.state == after.state
+                && recovered.snapshot.index.swap_ticks() == after.index.swap_ticks(),
+            "{label} failed to recover from a cached cursor that skipped a committed swap"
+        );
+        let cache_file = store_tick_checkpoint(&tick_cache_root(node), &recovered.snapshot)?;
+        fs::write(cache_file, b"truncated checkpoint")?;
+        let corrupted = observe_cached_ticks(node, programs, pool, after.tip)?;
+        ensure!(
+            corrupted.recovery.resumed_from == Some(before.tip)
+                && corrupted.recovery.rejected == [(after.tip, TickCheckpointRejection::Unreadable)]
+                && corrupted.snapshot.state == after.state,
+            "{label} failed to recover from a corrupted newer checkpoint"
+        );
         node.node.rpc("truncate", vec![json!(prefixed(&before.tip.hash))])?;
         let reverted_tip = current_tip(node)?;
         ensure!(reverted_tip == before.tip, "{label} rolled back to a different tip");
@@ -129,8 +152,13 @@ fn settle(
             ),
             "{label} accepted the replaced checkpoint"
         );
-        let reverted = observe_ticks(node, programs, pool, reverted_tip, TickRead::Checkpoint(&checkpoint))?;
+        let CachedTickSnapshot { snapshot: reverted, recovery: rollback } = observe_cached_ticks(node, programs, pool, reverted_tip)?;
         ensure!(reverted.state == before.state && reverted.balances == before.balances, "{label} retained a reverted tick root");
+        ensure!(
+            rollback.resumed_from == Some(reverted_tip)
+                && rollback.rejected.contains(&(after.tip, TickCheckpointRejection::FutureTip)),
+            "{label} did not select the surviving checkpoint during rollback"
+        );
 
         node.live = saved_live;
         node.node.rpc("generate_block", vec![])?;
@@ -138,7 +166,8 @@ fn settle(
         CkbSdkAcceptance::new(&node.rpc).send_transaction(&signed)?;
         let rebroadcast = json!({"test_driver_action":"rebroadcast identical signed swap bytes after a test-chain reorganization"});
         let repeated = node.complete_submitted(&signed, &format!("{label}-reincluded"), rebroadcast)?;
-        let replacement = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Checkpoint(&checkpoint))?;
+        let CachedTickSnapshot { snapshot: replacement, recovery: reinclusion } =
+            observe_cached_ticks(node, programs, pool, current_tip(node)?)?;
         let abandoned = observe_ticks(node, programs, pool, replacement.tip, TickRead::Checkpoint(&branch_checkpoint));
         ensure!(
             matches!(
@@ -155,6 +184,11 @@ fn settle(
             replacement.balances == after.balances && replacement.index.swap_ticks() == after.index.swap_ticks(),
             "{label} reinclusion reconstructed a different tick index"
         );
+        ensure!(
+            reinclusion.resumed_from == Some(reverted_tip)
+                && reinclusion.rejected.contains(&(after.tip, TickCheckpointRejection::NonCanonicalTip)),
+            "{label} did not reject the cached checkpoint on the replaced branch"
+        );
         reorganization = json!({
             "original_tip":prefixed(&after.tip.hash),
             "rollback_tip":prefixed(&reverted.tip.hash),
@@ -163,11 +197,14 @@ fn settle(
             "rejects_replaced_inclusion":true,
             "replacement_tip":prefixed(&replacement.tip.hash),
             "replacement_root":prefixed(&replacement.balances.root),
+            "cache_skipped_state":recovered.recovery,
+            "cache_corruption":corrupted.recovery,
+            "cache_rollback":rollback,
+            "cache_reinclusion":reinclusion,
         });
         after = replacement;
     }
 
-    after.save_checkpoint(&checkpoint)?;
     live.cells[..3].clone_from_slice(&points[..3]);
     live.funding_cells[source_asset] = points[5].clone();
     live.balances = plan.successor;
@@ -183,6 +220,7 @@ fn settle(
         "proof_bytes":plan.proof.len(), "tick_root":prefixed(&live.balances.root), "replay_tip":prefixed(&after.tip.hash),
         "replayed_state":prefixed(after.state.as_slice()), "initialized_ticks":after.index.swap_ticks().len(), "cold_replay_windows":cold_windows,
         "route_quote_amounts":quoted, "occupied_shannons":occupied_shannons,
+        "checkpoint_recovery":recovery,"successor_checkpoint_recovery":successor_recovery,
         "reorganization":reorganization, "receipt_capacity_refund":prefixed(refund_point.as_slice())}))
 }
 
