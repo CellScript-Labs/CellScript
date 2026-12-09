@@ -184,8 +184,9 @@ exact tip coordinates and compares the observed OutPoints, Cell outputs and
 data with the node's transaction-pool view. It rechecks the tip after the
 input reads. A same-tip spend, changed Cell bytes and a replaced tip have
 distinct results. The split fixture uses this check before building and
-again on every materialized input before signing. Requoting uses a fresh
-block replay and preserves the requested maximum input and exact output.
+again on every materialized input before signing. Requoting reconciles the
+index with the new node tip and preserves the requested maximum input
+and exact output.
 
 [`cell_index.rs`](cell_index.rs) reconstructs matching live Cells from
 ordered CKB blocks. It preserves the full Cell bytes, OutPoint and creation
@@ -209,9 +210,33 @@ The reader checks the format, checksum and rollback records and accepts files
 up to 16 MiB. Select a fresh node tip after loading the cache. A fork older
 than the retained ancestor requires a rebuild from node data.
 
+For unattended recovery, open a
+[`CheckpointStore`](cell_index_recovery.rs) with an application-owned key
+path outside the cache directory. Then call `sync_node_tip` with a fresh
+`CellIndex` defining the expected genesis, filters and rollback depth.
+The store keeps up to eight snapshots per canonical scope. Each snapshot
+authenticates the complete live set and the undo journal with HMAC-SHA-256.
+Keep the private key accessible to the writer and its restart processes.
+An ordinary checksum export can still be exchanged with callers of
+`load_checkpoint`. Automatic recovery starts from an authenticated
+checkpoint or a clean replay.
+
+The reader follows exact packed CKB blocks to a retained ancestor and checks
+the header's transaction commitment. A replacement branch can roll back a
+checkpoint if its journal retains the common ancestor. A damaged candidate
+or an unavailable ancestor triggers fallback to an older candidate or the
+bounded clean replay. The replay limit applies to each checkpoint attempt
+and to the cold scan. Choose a limit that covers the application's history.
+The SDK reports the chosen checkpoint, fetched blocks, rejected candidates
+and whether it wrote a new snapshot. A changed node tip returns an error before
+any new snapshot is published. Quote construction still resolves the exact
+live predecessors, and transaction builders check freshness before signing.
+
 The [private-node operations fixture](../ckb-sdk-builder/README.md#finance-cell-index-restart)
-starts separate observer processes for inclusion, rollback and reinclusion.
-It compares the pool state, reserves and LP Cells against a clean replay.
+starts separate observer processes for inclusion, rollback and reinclusion,
+and compares the pool state, reserves and LP Cells against a clean replay.
+The split-route fixture uses the same store to discover the live pool
+successor after a competing swap.
 
 For concentrated tick state, call `concentrated_tick_history::cache::read_ticks_cached`
 with a reusable cache root and a `ReplayLimits` budget. The [tick cache](concentrated_tick_cache.rs)

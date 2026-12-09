@@ -3,7 +3,7 @@
 use super::{
     backend::Backend,
     cell_index::{CellIndex, Filter, IndexedCell},
-    cell_index_rpc::sync_node_tip,
+    cell_index_recovery::{CheckpointStore, Recovery},
     protocol::{self, Pool, Programs},
     quote::PoolState,
     route_search::{ChainSnapshot, Costs, Identity, IndexedPool, PoolModel, RoutePlan},
@@ -12,11 +12,16 @@ use anyhow::{anyhow, ensure, Context, Result};
 use cellscript::fixed_cell_builder::{fixed_cell_contracts, FixedCellContract};
 use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
 use ckb_types::{core::Capacity, prelude::*};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
+
+pub(super) fn index_store(run: &Path) -> Result<CheckpointStore> {
+    CheckpointStore::open(&run.join("cell-index"), &run.join("finance-cell-index.key"))
+}
 
 pub struct Market {
     pub origin: ChainSnapshot,
     pub snapshots: Vec<IndexedPool<'static>>,
+    pub index_recovery: Recovery,
     inputs: BTreeMap<Identity, [ProtocolBundleLiveCellObservation; 3]>,
 }
 
@@ -43,8 +48,9 @@ pub fn observe(node: &Backend, programs: &Programs, pools: &mut [Pool]) -> Resul
             filters.push(Filter::LockHash(lock.calc_script_hash().unpack()));
         }
     }
-    let mut index = CellIndex::new(node.network_domain, filters, 64).map_err(|error| anyhow!("pool index: {error:?}"))?;
-    let tip = sync_node_tip(&mut index, &node.rpc, 4096).map_err(|error| anyhow!("pool index: {error:?}"))?;
+    let scope = CellIndex::new(node.network_domain, filters, 64).map_err(|error| anyhow!("pool index: {error:?}"))?;
+    let (index, index_recovery) = index_store(&node.run_dir)?.sync_node_tip(scope, &node.rpc, 4096)?;
+    let tip = index_recovery.selected;
     let origin = ChainSnapshot { genesis: node.network_domain, tip: tip.hash, height: tip.height, confirmed: false };
     let contract = fixed_cell_contracts(&programs.pool.metadata)?.remove("PoolState").context("missing fixed PoolState layout")?;
     let mut snapshots = Vec::new();
@@ -93,7 +99,7 @@ pub fn observe(node: &Backend, programs: &Programs, pools: &mut [Pool]) -> Resul
         pool.revision = revision;
         pool.points = points;
     }
-    Ok(Market { origin, snapshots, inputs })
+    Ok(Market { origin, snapshots, inputs, index_recovery })
 }
 
 pub(super) fn read_state(contract: &FixedCellContract, data: &[u8]) -> Result<(PoolState, u64)> {

@@ -313,15 +313,17 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
 #### Finance Cell index restart
 
 Add `--observe-index true` to the operations command and use a fresh run
-directory. The fixture saves `finance-cell-index.checkpoint` before the
-first inclusion. Separate observer processes load that file for the first
-inclusion, the private-node rollback and the reinclusion of the same signed
-transaction. They verify the node genesis and preserve exact pool and LP
-Type Script filters and both reserve Lock Script filters across restarts.
-After reinclusion the fixture compares all live Cells and their creation
-blocks with a new replay from genesis. `finance-cell-index-reorg.json`
-records both inclusion hashes, the restored tip, scope and replay result.
-Timing includes the additional RPC, subprocess and replay work.
+directory. The fixture saves its initial snapshot under `cell-index/` with
+a writer key in `finance-cell-index.key`. Separate observer processes select
+a checkpoint for first inclusion, private-node rollback and reinclusion of
+the same signed transaction. They verify the node genesis and preserve
+the pool and LP Type Script filters and both reserve Lock Script filters.
+The rollback uses the orphan snapshot's undo journal. The test driver then
+damages that file so the third process must select the older valid snapshot.
+After reinclusion, the fixture compares all live Cells and creation blocks
+with a new replay from genesis and writes a checksum export to
+`finance-cell-index.checkpoint`. The `finance-cell-index-reorg.json` report
+records both inclusions, scope, selected checkpoints and block fetch counts.
 
 #### Pool price history
 
@@ -599,9 +601,11 @@ The stale exact-output case prepares a quote, then sends a competing swap
 from a second wallet. The original quote becomes stale at the same tip
 because the transaction pool already uses one of its inputs. The builder
 refuses the old quote before spending any wallet funding. After the
-competing swap commits, discovery reads its live successor, requotes with
-the same input cap and output requirement, and checks the rebuilt
-candidate's full input bytes again before signing.
+competing swap commits, discovery replays the new blocks from its saved
+index to find the live successor. It requotes with the same input cap and
+output requirement and checks the rebuilt candidate's full input bytes
+again before signing. The `cell_index_recovery` field records the prior
+checkpoint, selected tip and block fetch count.
 
 The four-pool case compares one two-hop path with two pool-disjoint two-hop
 paths. Both signed candidates use the same observed market, trader and

@@ -626,6 +626,7 @@ fn step(
         "fresh_input_count":prepared.observed_inputs.len(),"fee_shannons":FEE,
     });
     let record = node.records.last_mut().context("missing mixed-route commitment")?;
+    record["fixed_pool_index_recovery"] = json!(market.index_recovery);
     if let Some(search) = quote.split_search {
         report["paths"] = json!(settlements);
         report["search"] = search;

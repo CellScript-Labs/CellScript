@@ -14,6 +14,8 @@ mod bundle;
 mod cell_index;
 #[path = "../../finance_client/cell_index_checkpoint.rs"]
 mod cell_index_checkpoint;
+#[path = "../../finance_client/cell_index_recovery.rs"]
+mod cell_index_recovery;
 #[path = "../../finance_client/cell_index_rpc.rs"]
 mod cell_index_rpc;
 #[path = "../../finance_client/claim_accounting.rs"]
@@ -534,6 +536,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index.rs", include_str!("../../finance_client/cell_index.rs")),
         ("finance_client/cell_index_checkpoint.rs", include_str!("../../finance_client/cell_index_checkpoint.rs")),
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
+        ("finance_client/cell_index_recovery.rs", include_str!("../../finance_client/cell_index_recovery.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
         ("finance_client/concentrated_history.rs", include_str!("../../finance_client/concentrated_history.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),

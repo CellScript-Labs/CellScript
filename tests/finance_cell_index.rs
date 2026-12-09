@@ -2,6 +2,8 @@
 mod cell_index;
 #[path = "../examples/finance_client/cell_index_checkpoint.rs"]
 mod cell_index_checkpoint;
+#[path = "../examples/finance_client/cell_index_recovery.rs"]
+mod cell_index_recovery;
 #[path = "../examples/finance_client/cell_index_rpc.rs"]
 mod cell_index_rpc;
 
@@ -42,6 +44,122 @@ fn block(parent: Option<&BlockView>, nonce: u128, txs: Vec<TransactionView>) -> 
 
 fn reference(block: &BlockView) -> BlockRef {
     BlockRef { hash: block.hash().unpack(), height: block.number() }
+}
+
+#[test]
+fn authenticated_recovery_skips_rehashed_incomplete_checkpoints() -> anyhow::Result<()> {
+    use cell_index_recovery::CheckpointStore;
+    use std::fs;
+
+    let initial = tx(&[], vec![(output(1, 5, 4), 1), (output(1, 6, 4), 2)]);
+    let omitted = packed::OutPoint::new(initial.hash(), 0);
+    let genesis = block(None, 0, vec![initial]);
+    let selected = block(Some(&genesis), 1, Vec::new());
+    let filter = Filter::TypeCode { code_hash: CODE, hash_type: 4 };
+    let scope = || CellIndex::new(reference(&genesis).hash, vec![filter], 1).unwrap();
+    let directory = tempfile::tempdir()?;
+    let key = directory.path().join("index.key");
+    let root = directory.path().join("cache");
+    let store = CheckpointStore::open(&root, &key)?;
+    let mut index = scope();
+    index.apply(&genesis).unwrap();
+    store.persist(&index)?;
+    index.apply(&selected).unwrap();
+    store.persist(&index)?;
+    let latest = store.checkpoint_path(&index, reference(&selected))?;
+
+    let bytes = fs::read(&latest)?;
+    let prefix = &bytes[..bytes.iter().position(|byte| *byte == b'\n').unwrap() + 1];
+    let mut payload: serde_json::Value = serde_json::from_slice(&bytes[prefix.len() + 32..])?;
+    payload["live"].as_array_mut().unwrap().remove(0);
+    let payload = serde_json::to_vec(&payload)?;
+    let checksum = cellscript::ckb_blake2b256(&payload);
+    let ordinary = directory.path().join("legacy.checkpoint");
+    fs::write(&ordinary, [b"cellscript-cell-index-v1\n".as_slice(), &checksum, &payload].concat())?;
+    let unchecked = CellIndex::load_checkpoint(&ordinary, index.genesis(), vec![filter], 1)?;
+    assert_eq!(unchecked.cells().count(), 1, "the omitted Cell predates the undo journal");
+    fs::write(&latest, [prefix, &checksum, &payload].concat())?;
+
+    let store = CheckpointStore::open(&root, &key)?;
+    assert!(store.read_saved(&scope(), reference(&selected)).is_err());
+    let blocks = [&genesis, &selected];
+    let fetch = |hash| Ok(blocks.iter().find(|block| reference(block).hash == hash).map(|block| (**block).clone()));
+    let (recovered, recovery) = store.recover_to(scope(), reference(&selected), 1, fetch)?;
+    assert_eq!(recovery.resumed_from, Some(reference(&genesis)));
+    assert_eq!(recovery.fetched_blocks, 1);
+    assert_eq!(recovery.rejected_checkpoints, 1);
+    assert!(recovered.get(&omitted).is_some());
+    assert!(recovered.cells().eq(index.cells()));
+
+    let wrong_key = CheckpointStore::open(&root, &directory.path().join("different.key"))?;
+    assert!(wrong_key.recover_to(scope(), reference(&selected), 1, fetch).is_err());
+    let (rebuilt, recovery) = wrong_key.recover_to(scope(), reference(&selected), 2, fetch)?;
+    assert_eq!(recovery.resumed_from, None);
+    assert_eq!(recovery.fetched_blocks, 2);
+    assert_eq!(recovery.rejected_checkpoints, 2);
+    assert!(rebuilt.cells().eq(index.cells()));
+    Ok(())
+}
+
+#[test]
+fn fork_outside_newest_journal_recovers_from_older_anchor_or_cold_replay() -> anyhow::Result<()> {
+    use cell_index_recovery::CheckpointStore;
+
+    let initial = tx(&[], vec![(output(1, 5, 4), 1)]);
+    let first = packed::OutPoint::new(initial.hash(), 0);
+    let genesis = block(None, 0, vec![initial]);
+    let orphan_tx = tx(std::slice::from_ref(&first), vec![(output(1, 5, 4), 2)]);
+    let orphan = packed::OutPoint::new(orphan_tx.hash(), 0);
+    let a1 = block(Some(&genesis), 1, vec![orphan_tx]);
+    let a2 = block(Some(&a1), 2, Vec::new());
+    let a3 = block(Some(&a2), 3, Vec::new());
+    let b1 = block(Some(&genesis), 4, vec![tx(&[first], vec![(output(1, 5, 4), 3)])]);
+    let b2 = block(Some(&b1), 5, Vec::new());
+    let filter = Filter::TypeCode { code_hash: CODE, hash_type: 4 };
+    let scope = || CellIndex::new(reference(&genesis).hash, vec![filter], 2).unwrap();
+    let directory = tempfile::tempdir()?;
+    let store = CheckpointStore::open(&directory.path().join("cache"), &directory.path().join("index.key"))?;
+    let mut original = scope();
+    for block in [&genesis, &a1, &a2, &a3] {
+        original.apply(block).unwrap();
+        if block.number() >= 2 {
+            store.persist(&original)?;
+        }
+    }
+    let mut clean = scope();
+    let blocks = [&genesis, &b1, &b2];
+    for block in blocks {
+        clean.apply(block).unwrap();
+    }
+    let fetch = |hash| Ok(blocks.iter().find(|block| reference(block).hash == hash).map(|block| (**block).clone()));
+    let (recovered, recovery) = store.recover_to(scope(), reference(&b2), 2, fetch)?;
+    assert_eq!(recovery.resumed_from, Some(reference(&a2)));
+    assert_eq!(recovery.unavailable_ancestors, 1);
+    assert!(!recovered.retains(reference(&a1)));
+    assert!(recovered.get(&orphan).is_none());
+    assert!(recovered.cells().eq(clean.cells()));
+    std::fs::remove_file(store.checkpoint_path(&original, reference(&a2))?)?;
+    let (rebuilt, cold) = store.recover_to(scope(), reference(&b2), 3, fetch)?;
+    assert_eq!(cold.resumed_from, None);
+    assert_eq!(cold.unavailable_ancestors, 1);
+    assert!(rebuilt.cells().eq(clean.cells()));
+    Ok(())
+}
+
+#[test]
+fn index_rejects_a_body_outside_the_header_commitment_before_mutation() {
+    let initial = tx(&[], vec![(output(1, 5, 4), 1)]);
+    let point = packed::OutPoint::new(initial.hash(), 0);
+    let genesis = block(None, 0, vec![initial]);
+    let committed = block(Some(&genesis), 1, vec![tx(&[point], vec![(output(1, 5, 4), 2)])]);
+    let substituted = tx(&[], vec![(output(1, 6, 4), 99)]);
+    let wrong = committed.data().as_builder().transactions(vec![substituted.data()].pack()).build().into_view_without_reset_header();
+    assert_eq!(reference(&wrong), reference(&committed));
+    let mut index = CellIndex::new(reference(&genesis).hash, vec![Filter::TypeCode { code_hash: CODE, hash_type: 4 }], 1).unwrap();
+    index.apply(&genesis).unwrap();
+    assert_eq!(index.apply(&wrong), Err(IndexError::BlockCommitment));
+    assert_eq!(index.tip(), Some(reference(&genesis)));
+    assert_eq!(index.cells().count(), 1);
 }
 
 #[test]
@@ -218,15 +336,8 @@ fn branch_sync_is_atomic_when_fetch_or_replay_cannot_finish() {
 
 #[test]
 fn ckb_rpc_bridge_pins_the_selected_tip_and_replaces_an_orphan_branch() {
-    use ckb_sdk::rpc::CkbRpcClient;
     use ckb_testtool::ckb_jsonrpc_types::{BlockView as JsonBlock, HeaderView as JsonHeader};
-    use serde_json::{json, Value};
-    use std::{
-        io::{BufRead, BufReader, Read, Write},
-        net::TcpListener,
-        thread,
-        time::Duration,
-    };
+    use serde_json::json;
 
     let initial = tx(&[], vec![(output(1, 5, 4), 1)]);
     let first = packed::OutPoint::new(initial.hash(), 0);
@@ -238,13 +349,84 @@ fn ckb_rpc_bridge_pins_the_selected_tip_and_replaces_an_orphan_branch() {
     let b_point = packed::OutPoint::new(b_tx.hash(), 0);
     let branch_b = block(Some(&genesis), 2, vec![b_tx]);
 
-    let replies = [
+    let replies = vec![
         ("get_tip_header", None, json!(JsonHeader::from(branch_a.header()))),
         ("get_block", Some(reference(&branch_a).hash), json!(JsonBlock::from(branch_a.clone()))),
         ("get_block", Some(reference(&genesis).hash), json!(JsonBlock::from(genesis.clone()))),
         ("get_tip_header", None, json!(JsonHeader::from(branch_b.header()))),
         ("get_block", Some(reference(&branch_b).hash), json!(JsonBlock::from(branch_b.clone()))),
     ];
+    let (client, server) = rpc_fixture(replies);
+
+    let filter = Filter::TypeCode { code_hash: CODE, hash_type: 4 };
+    let mut index = CellIndex::new(reference(&genesis).hash, vec![filter], 4).unwrap();
+    assert_eq!(cell_index_rpc::sync_node_tip(&mut index, &client, 2).unwrap(), reference(&branch_a));
+    assert!(index.get(&a_point).is_some());
+    assert_eq!(cell_index_rpc::sync_node_tip(&mut index, &client, 1).unwrap(), reference(&branch_b));
+    assert!(index.get(&a_point).is_none());
+    assert_eq!(index.get(&b_point).unwrap().data.as_ref(), &[3]);
+    server.join().unwrap();
+}
+
+#[test]
+fn rpc_recovery_saves_only_a_stable_tip_and_skips_same_tip_block_fetches() -> anyhow::Result<()> {
+    use cell_index_recovery::CheckpointStore;
+    use ckb_testtool::ckb_jsonrpc_types::{HeaderView as JsonHeader, JsonBytes};
+    use serde_json::json;
+
+    let genesis = block(None, 0, vec![tx(&[], vec![(output(1, 5, 4), 1)])]);
+    let next = block(Some(&genesis), 1, Vec::new());
+    let genesis_hash = reference(&genesis).hash;
+    let filter = Filter::TypeCode { code_hash: CODE, hash_type: 4 };
+    let scope = || CellIndex::new(genesis_hash, vec![filter], 4).unwrap();
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().join("cache");
+    let store = CheckpointStore::open(&root, &directory.path().join("index.key"))?;
+    let tip = json!(JsonHeader::from(genesis.header()));
+    let get_genesis = ("get_block_hash", None, json!(format!("0x{}", hex::encode(genesis_hash))));
+    let get_tip = ("get_tip_header", None, tip);
+    let get_block = ("get_block", Some(genesis_hash), json!(JsonBytes::from_bytes(genesis.data().as_bytes())));
+    let replies = vec![
+        get_genesis.clone(),
+        get_tip.clone(),
+        get_block.clone(),
+        ("get_tip_header", None, json!(JsonHeader::from(next.header()))),
+        get_genesis.clone(),
+        get_tip.clone(),
+        get_block,
+        get_tip.clone(),
+        get_genesis,
+        get_tip.clone(),
+        get_tip,
+    ];
+    let (client, server) = rpc_fixture(replies);
+    let Err(error) = store.sync_node_tip(scope(), &client, 1) else { panic!("changing tip was accepted") };
+    assert!(error.to_string().contains("tip moved"));
+    assert!(!root.exists());
+    let (cold, replay) = store.sync_node_tip(scope(), &client, 1)?;
+    assert_eq!(replay.resumed_from, None);
+    assert_eq!(replay.fetched_blocks, 1);
+    assert!(replay.checkpoint_written);
+    let (warm, replay) = store.sync_node_tip(scope(), &client, 0)?;
+    assert_eq!(replay.resumed_from, Some(reference(&genesis)));
+    assert_eq!(replay.fetched_blocks, 0);
+    assert!(!replay.checkpoint_written);
+    assert!(warm.cells().eq(cold.cells()));
+    server.join().unwrap();
+    Ok(())
+}
+
+fn rpc_fixture(
+    replies: Vec<(&'static str, Option<[u8; 32]>, serde_json::Value)>,
+) -> (ckb_sdk::rpc::CkbRpcClient, std::thread::JoinHandle<()>) {
+    use ckb_sdk::rpc::CkbRpcClient;
+    use serde_json::{json, Value};
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        thread,
+        time::Duration,
+    };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let client = CkbRpcClient::new(&format!("http://{}", listener.local_addr().unwrap()));
     let server = thread::spawn(move || {
@@ -274,6 +456,9 @@ fn ckb_rpc_bridge_pins_the_selected_tip_and_replaces_an_orphan_branch() {
             if let Some(hash) = hash {
                 assert_eq!(request["params"][0], format!("0x{}", hex::encode(hash)));
             }
+            if response.is_string() && method == "get_block" {
+                assert_eq!(request["params"][1], "0x0");
+            }
             let payload = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": request["id"], "result": response })).unwrap();
             write!(
                 stream,
@@ -285,12 +470,5 @@ fn ckb_rpc_bridge_pins_the_selected_tip_and_replaces_an_orphan_branch() {
         }
     });
 
-    let filter = Filter::TypeCode { code_hash: CODE, hash_type: 4 };
-    let mut index = CellIndex::new(reference(&genesis).hash, vec![filter], 4).unwrap();
-    assert_eq!(cell_index_rpc::sync_node_tip(&mut index, &client, 2).unwrap(), reference(&branch_a));
-    assert!(index.get(&a_point).is_some());
-    assert_eq!(cell_index_rpc::sync_node_tip(&mut index, &client, 1).unwrap(), reference(&branch_b));
-    assert!(index.get(&a_point).is_none());
-    assert_eq!(index.get(&b_point).unwrap().data.as_ref(), &[3]);
-    server.join().unwrap();
+    (client, server)
 }

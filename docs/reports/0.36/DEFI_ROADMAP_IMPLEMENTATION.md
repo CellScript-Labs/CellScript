@@ -47,7 +47,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. The [authorized policy lane](#authorized-migration-between-deployed-pool-policies) settles fixed-fee share migration between distinct export and import ELFs. The [concentrated Position command and permit](#concentrated-position-migration-command-and-permit) quote both live ranges and pass paired CKB-VM admission tests. The [atomic skip branch](#signed-atomic-concentrated-migration-without-a-swap) settles both funding transitions in signed CKB-VM transactions and on the pinned CKB node in both assurance modes. The [selected swap](#selected-destination-swap-in-a-concentrated-position-migration) also settles on the pinned node under both receipt architectures and both assurance modes. Additional command-family routing remains open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
-| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [scoped checkpoint](../../../examples/finance_client/cell_index_checkpoint.rs) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. General Cell index checkpoint selection, fee claims and other extension policies remain open. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. Fee claims and other extension policies remain open. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -1177,6 +1177,83 @@ were `35d5e1de0b22e6c39c6d06e2fa6d60ba16f0648747e5d48ebd9e442136699d7a`
 and `24852ffc2fb1c685a631d9227d7a14e8c1894007853d02519a3ec076f9ab64d8`.
 The restart uses the existing SDK RPC and packed Cell interfaces. A fork
 past the retained ancestor requires reconstruction from node data.
+
+### Automatic Cell index recovery
+
+Pool discovery now opens the saved scope from the expected genesis, exact
+filters and rollback depth. The cache retains eight snapshots per scope.
+A private writer key authenticates all matching Cells and undo records
+before automatic recovery uses them. This preserves completeness across a
+restart, including a Cell whose creation precedes the retained journal.
+The key resides outside the cache directory. A fresh store reconstructs
+the complete scope from node history. An older checkpoint or a clean
+replay can replace a damaged snapshot or one whose journal cannot reach
+the selected branch. The SDK checks the node tip again before returning
+the observation and writing a new checkpoint.
+
+The packed RPC reader preserves the original header while recalculating
+the transaction commitment, including the witness root. The CKB JSON
+convenience conversion can reconstruct fields derived from the body.
+The packed decoder accepts the CKB block's optional extension field.
+Tests reject a substituted body, a changed tip and a checksummed snapshot
+with a matching pre-journal Cell removed. A reorg older than the newest
+journal exercises both older-checkpoint and clean-replay fallbacks.
+[CKB packed RPC implementation](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/rpc/src/module/chain.rs)
+
+The node fixture follows the exact signed swap through first inclusion,
+rollback and reinclusion in separate processes. It damages the newest
+checkpoint after rollback, then verifies that automatic recovery from an
+older checkpoint matches the newly replayed live set and creation blocks.
+The same store supplies the constant-product pool and reserve states for
+the signed single-model and mixed-model route fixtures. Their builders
+bind and check the live inputs again before signing.
+[Reproduction command](../../../examples/ckb-sdk-builder/README.md#finance-cell-index-restart)
+
+The Developer and Architect operations fixtures recorded identical recovery
+counts on CKB `f7fa4436`. First inclusion advanced from height 705 to 708.
+Truncation restored height 705 using the retained journal. After the test
+driver damaged the height-708 checkpoint, reinclusion advanced to height
+709 from the older checkpoint. All six live Cells matched a clean replay,
+including the three LP Cells and every creation coordinate.
+
+| Operations stage | Blocks fetched in each assurance mode |
+| --- | ---: |
+| Initial replay from genesis | 706 |
+| First inclusion from checkpoint | 3 |
+| Rollback through the journal | 0 |
+| Reinclusion after rejecting the damaged checkpoint | 4 |
+
+The Developer and Architect reorg report SHA-256 digests are
+`598e0d55ddb3cc115127213e3db30d20eecf57cde6bba155663fc898742713fa`
+and `34278dea3e3be553fedf66fd186119ad00d9035b7d295abc05e5a8eefd9154c3`.
+
+The pure constant-product split fixture resumed from height 662 and read
+three blocks to rebuild the stale exact-output quote. It spent the
+observed pool successor with the original input cap and output floor.
+Both assurance modes matched signed bytes and node costs across the
+operations and split-route runs. The Developer replay reproduced all
+36 captured ProtocolBundles across the two fixtures. The standalone
+verifier checked all 17 Architect ELFs with source verification.
+
+Each mixed split deployment ran five route quotes in both assurance modes.
+The split receipt deployment fetched 511 blocks on the cold quote and
+the unified receipt deployment fetched 495. Each subsequent quote
+fetched three blocks from the preceding checkpoint. Both deployments
+retained the exact ELF hashes and signed transaction bytes from the
+previous runs. The paired mixed-route gate matched authenticated settlement
+on all five cases, replayed ten Developer bundles and independently
+verified all 23 Architect ELFs with their sources.
+
+| Receipt deployment | Developer node report SHA-256 | Architect node report SHA-256 |
+| --- | --- | --- |
+| Split | `cd159a4e863990838102c868ce0411d89aa8f0e2d3da4fe4a76b6dc6a5f0bec6` | `8fc874f2e8566976def30d1aa766bf1b2b37d2ba4d8bb56984d4ab1e98950928` |
+| Unified | `4ceab55f39cbac7313a9d2f99d9f897cfb3fbc02eade0d61d8da5755afbad9e9` | `915b64d526f7520b80325c58b29201b26b37294033c01a5f920a9ee255f49139` |
+
+This work changes SDK storage and RPC handling. It reuses the already
+locked `ring` version for local checkpoint authentication. The compiler,
+source grammar and CellScript package resolver need no new capability.
+
+### Price history and wallet recovery
 
 The price history fixture replayed 47 blocks from the confirmed creation at
 height 630 to the replacement tip at height 676. It recovered nine states

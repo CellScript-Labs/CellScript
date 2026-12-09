@@ -225,7 +225,7 @@ pub(super) fn execute(
     let single = compare_single_route(market.origin, &market.snapshots, search, plan, hops)?;
     let plan = RoutePlan::from(plan);
     let quote = BuildQuote { plan, inputs: &market.inputs(plan)?, trade };
-    let record = settle(
+    let mut record = settle(
         node,
         programs,
         pools,
@@ -233,6 +233,7 @@ pub(super) fn execute(
         assets,
         Settlement { quote, label, maximum_bytes: if hops == 1 { 8192 } else { 12288 } },
     )?;
+    record["cell_index_recovery"] = json!(market.index_recovery);
     record_split(node, record, single, &result)
 }
 
@@ -479,6 +480,15 @@ fn stale_and_rebuild(
     let replacement = prefixed(points[0].as_slice());
     let rebuilt = node.records.last_mut().context("missing rebuilt split receipt")?;
     let split = &rebuilt["split_route"];
+    let recovery = serde_json::from_value::<super::cell_index_recovery::Recovery>(split["cell_index_recovery"].clone())?;
+    ensure!(
+        recovery.resumed_from == Some(market.index_recovery.selected)
+            && recovery.selected != market.index_recovery.selected
+            && recovery.fetched_blocks > 0
+            && recovery.fetched_blocks as u64 <= recovery.selected.height
+            && recovery.checkpoint_written,
+        "requote did not resume the prior pool index: {recovery:?}"
+    );
     ensure!(
         split["paths"]
             .as_array()
@@ -503,6 +513,7 @@ fn stale_and_rebuild(
         "original_unsigned_hash":original_hash,"original_node_status":original_status,
         "original_signed":false,"original_submitted":false,
         "before_competing_commit":"input-unavailable-at-same-tip","after_competing_commit":"tip-changed",
+        "initial_cell_index_recovery":market.index_recovery,
     });
     Ok(())
 }

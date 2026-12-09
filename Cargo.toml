@@ -147,6 +147,7 @@ ckb-system-scripts-v0_6_0 = { package = "ckb-system-scripts", version = "=0.6.0"
 ckb-std = { version = "1.1.0", default-features = false, features = ["type-id"] }
 secp256k1 = { version = "=0.30.0", features = ["recovery"] }
 sha2 = "0.10"
+ring = "0.17"
 regex = "1"
 cellscript-ckb-adapter = { path = "crates/cellscript-ckb-adapter" }
 ckb-types = "1.0.0"

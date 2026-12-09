@@ -55,6 +55,7 @@ pub enum IndexError {
     RollbackDepth,
     UnexpectedGenesis,
     BlockDoesNotExtendTip,
+    BlockCommitment,
     UnknownAncestor,
     OutputDataCount,
     TooManyOutputs,
@@ -129,6 +130,9 @@ impl CellIndex {
         } else if reference.height != 0 || reference.hash != self.genesis {
             return Err(IndexError::UnexpectedGenesis);
         }
+        if block.header().data().calc_header_hash() != block.hash() || block.calc_transactions_root() != block.transactions_root() {
+            return Err(IndexError::BlockCommitment);
+        }
         let mut undo = Vec::new();
         if let Err(error) = self.apply_transactions(block, reference, &mut undo) {
             self.undo(undo);
@@ -149,6 +153,9 @@ impl CellIndex {
         fetch_limit: usize,
         mut fetch: impl FnMut(Hash) -> Result<Option<BlockView>, E>,
     ) -> Result<(), SyncError<E>> {
+        if self.tip() == Some(target) {
+            return Ok(());
+        }
         let mut wanted = target;
         let mut branch = Vec::new();
         let ancestor = loop {

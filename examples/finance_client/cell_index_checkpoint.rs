@@ -8,6 +8,7 @@ use ckb_types::{
     packed::{CellOutput, OutPoint},
     prelude::*,
 };
+use ring::hmac;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,6 +18,7 @@ use std::{
 };
 
 const FORMAT: &[u8] = b"cellscript-cell-index-v1\n";
+const SEALED_FORMAT: &[u8] = b"cellscript-sealed-cell-index-v1\n";
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -71,6 +73,16 @@ impl CellIndex {
     /// Atomically replace the previous cache file. The directory must already
     /// exist and the caller owns sequencing of index updates and writes.
     pub fn save_checkpoint(&self, path: &Path) -> Result<()> {
+        let payload = self.checkpoint_payload()?;
+        write_checkpoint(path, FORMAT, &ckb_blake2b256(&payload), &payload)
+    }
+
+    pub(super) fn seal_checkpoint(&self, path: &Path, key: &hmac::Key) -> Result<()> {
+        let payload = self.checkpoint_payload()?;
+        write_checkpoint(path, SEALED_FORMAT, hmac::sign(key, &payload).as_ref(), &payload)
+    }
+
+    fn checkpoint_payload(&self) -> Result<Vec<u8>> {
         let saved = SavedIndex {
             genesis: self.genesis,
             filters: self.filters.clone(),
@@ -93,39 +105,37 @@ impl CellIndex {
                 })
                 .collect(),
         };
-        let payload = serde_json::to_vec(&saved)?;
-        ensure!(FORMAT.len() + 32 + payload.len() <= MAX_BYTES, "Cell index checkpoint exceeds its byte limit");
-        let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-        let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        file.write_all(FORMAT)?;
-        file.write_all(&ckb_blake2b256(&payload))?;
-        file.write_all(&payload)?;
-        file.as_file().sync_all()?;
-        file.persist(path).context("atomically replace Cell index checkpoint")?;
-        #[cfg(unix)]
-        File::open(directory)?.sync_all()?;
-        Ok(())
+        Ok(serde_json::to_vec(&saved)?)
     }
 
     /// Recover a locally written snapshot for the exact expected scope.
     /// The checksum detects corrupt bytes. Current liveness comes from the node.
     pub fn load_checkpoint(path: &Path, genesis: Hash, filters: Vec<Filter>, max_depth: usize) -> Result<Self> {
-        let mut index = Self::new(genesis, filters, max_depth).map_err(|error| anyhow!("Cell index checkpoint scope: {error:?}"))?;
-        let mut bytes = Vec::new();
-        File::open(path)?.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() <= MAX_BYTES, "Cell index checkpoint exceeds its byte limit");
-        let (digest, payload) = bytes
-            .strip_prefix(FORMAT)
-            .and_then(|bytes| bytes.split_at_checked(32))
-            .context("unknown or truncated Cell index checkpoint")?;
+        let index = Self::new(genesis, filters, max_depth).map_err(|error| anyhow!("Cell index checkpoint scope: {error:?}"))?;
+        let bytes = read_checkpoint(path)?;
+        let (digest, payload) = split_checkpoint(&bytes, FORMAT)?;
         ensure!(digest == ckb_blake2b256(payload), "Cell index checkpoint checksum mismatch");
+        index.decode_checkpoint(payload)
+    }
+
+    pub(super) fn open_sealed_checkpoint(&self, path: &Path, key: &hmac::Key) -> Result<Self> {
+        ensure!(path.symlink_metadata()?.is_file(), "sealed checkpoint must be a regular file");
+        let bytes = read_checkpoint(path)?;
+        let (digest, payload) = split_checkpoint(&bytes, SEALED_FORMAT)?;
+        hmac::verify(key, payload, digest).map_err(|_| anyhow!("Cell index checkpoint authentication failed"))?;
+        Self::new(self.genesis, self.filters.clone(), self.max_depth)
+            .map_err(|error| anyhow!("Cell index checkpoint scope: {error:?}"))?
+            .decode_checkpoint(payload)
+    }
+
+    fn decode_checkpoint(mut self, payload: &[u8]) -> Result<Self> {
         let saved: SavedIndex = serde_json::from_slice(payload).context("invalid Cell index checkpoint payload")?;
         ensure!(
-            saved.genesis == genesis && saved.filters == index.filters && saved.max_depth == max_depth,
+            saved.genesis == self.genesis && saved.filters == self.filters && saved.max_depth == self.max_depth,
             "Cell index checkpoint scope mismatch"
         );
-        ensure!(saved.journal.len() <= max_depth, "Cell index checkpoint journal exceeds rollback depth");
-        index.floor = saved.floor;
+        ensure!(saved.journal.len() <= self.max_depth, "Cell index checkpoint journal exceeds rollback depth");
+        self.floor = saved.floor;
         for record in saved.journal {
             let undo = record
                 .undo
@@ -135,15 +145,40 @@ impl CellIndex {
                     SavedUndo::Restore(cell) => cell.into_cell().map(|(point, cell)| Undo::Restore(point, cell)),
                 })
                 .collect::<Result<_>>()?;
-            index.journal.push_back(Journal { block: record.block, undo });
+            self.journal.push_back(Journal { block: record.block, undo });
         }
         for cell in saved.live {
             let (point, cell) = cell.into_cell()?;
-            ensure!(index.live.insert(point, cell).is_none(), "duplicate live OutPoint in Cell index checkpoint");
+            ensure!(self.live.insert(point, cell).is_none(), "duplicate live OutPoint in Cell index checkpoint");
         }
-        validate(&index)?;
-        Ok(index)
+        validate(&self)?;
+        Ok(self)
     }
+}
+
+fn write_checkpoint(path: &Path, format: &[u8], digest: &[u8], payload: &[u8]) -> Result<()> {
+    ensure!(format.len() + digest.len() + payload.len() <= MAX_BYTES, "Cell index checkpoint exceeds its byte limit");
+    let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(format)?;
+    file.write_all(digest)?;
+    file.write_all(payload)?;
+    file.as_file().sync_all()?;
+    file.persist(path).context("atomically replace Cell index checkpoint")?;
+    #[cfg(unix)]
+    File::open(directory)?.sync_all()?;
+    Ok(())
+}
+
+fn read_checkpoint(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    File::open(path)?.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+    ensure!(bytes.len() <= MAX_BYTES, "Cell index checkpoint exceeds its byte limit");
+    Ok(bytes)
+}
+
+fn split_checkpoint<'a>(bytes: &'a [u8], format: &[u8]) -> Result<(&'a [u8], &'a [u8])> {
+    bytes.strip_prefix(format).and_then(|bytes| bytes.split_at_checked(32)).context("unknown or truncated Cell index checkpoint")
 }
 
 fn validate(index: &CellIndex) -> Result<()> {
