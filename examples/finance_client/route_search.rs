@@ -4,10 +4,11 @@ use super::{concentrated_swaps as range, concentrated_tick_index::TickIndex, quo
 use ckb_types::packed::OutPoint;
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
 };
 
 pub type Identity = [u8; 32];
+const MAX_ROUTE_HOPS: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChainSnapshot {
@@ -26,7 +27,7 @@ pub struct Costs {
 }
 
 impl Costs {
-    fn accumulate(self, extra: Self, limit: Self) -> Option<Self> {
+    pub(crate) fn accumulate(self, extra: Self, limit: Self) -> Option<Self> {
         let total = Self {
             fee_shannons: self.fee_shannons.checked_add(extra.fee_shannons)?,
             occupied_shannons: self.occupied_shannons.checked_add(extra.occupied_shannons)?,
@@ -147,6 +148,91 @@ pub struct SplitQuote {
     pub fees_in_ranking_units: u128,
     pub costs: Costs,
     pub paths: [Vec<Leg>; 2],
+}
+
+/// Shared transaction plan view for a single route or disjoint split paths.
+#[derive(Debug, Clone, Copy)]
+pub struct RoutePlan<'a> {
+    pub origin: ChainSnapshot,
+    pub amounts: [u64; 2],
+    pub costs: Costs,
+    pub paths: &'a [Vec<Leg>],
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum RoutePlanError {
+    Bounds,
+    WrongEndpoints,
+    DiscontinuousPath,
+    RepeatedCurrency,
+    RepeatedPool,
+    RepeatedPredecessor,
+    AmountMismatch,
+    TradeLimit,
+}
+
+impl<'a> From<&'a Route> for RoutePlan<'a> {
+    fn from(route: &'a Route) -> Self {
+        Self { origin: route.origin, amounts: route.amounts, costs: route.costs, paths: std::slice::from_ref(&route.legs) }
+    }
+}
+
+impl<'a> From<&'a SplitQuote> for RoutePlan<'a> {
+    fn from(quote: &'a SplitQuote) -> Self {
+        Self { origin: quote.origin, amounts: quote.amounts, costs: quote.costs, paths: &quote.paths }
+    }
+}
+
+impl RoutePlan<'_> {
+    /// Validate caller-supplied path topology and the trader's amount bounds
+    /// before a transaction builder resolves and re-quotes each leg.
+    pub fn validate(&self, endpoints: [Identity; 2], trade: Trade) -> Result<(), RoutePlanError> {
+        if endpoints[0] == endpoints[1] || !(1..=2).contains(&self.paths.len()) {
+            return Err(RoutePlanError::Bounds);
+        }
+        let mut pools = BTreeSet::new();
+        let mut predecessors = BTreeSet::new();
+        let mut amounts = [0u64; 2];
+        for path in self.paths {
+            if path.len() > MAX_ROUTE_HOPS {
+                return Err(RoutePlanError::Bounds);
+            }
+            let (Some(first), Some(last)) = (path.first(), path.last()) else {
+                return Err(RoutePlanError::Bounds);
+            };
+            if [first.currencies[0], last.currencies[1]] != endpoints {
+                return Err(RoutePlanError::WrongEndpoints);
+            }
+            if path.windows(2).any(|pair| pair[0].currencies[1] != pair[1].currencies[0] || pair[0].amounts[1] != pair[1].amounts[0]) {
+                return Err(RoutePlanError::DiscontinuousPath);
+            }
+            let mut currencies = BTreeSet::from([endpoints[0]]);
+            for leg in path {
+                if !currencies.insert(leg.currencies[1]) {
+                    return Err(RoutePlanError::RepeatedCurrency);
+                }
+                if !pools.insert(leg.pool) {
+                    return Err(RoutePlanError::RepeatedPool);
+                }
+                if !predecessors.insert(&leg.predecessor) {
+                    return Err(RoutePlanError::RepeatedPredecessor);
+                }
+                if leg.amounts.contains(&0) {
+                    return Err(RoutePlanError::AmountMismatch);
+                }
+            }
+            amounts[0] = amounts[0].checked_add(first.amounts[0]).ok_or(RoutePlanError::AmountMismatch)?;
+            amounts[1] = amounts[1].checked_add(last.amounts[1]).ok_or(RoutePlanError::AmountMismatch)?;
+        }
+        if amounts != self.amounts {
+            return Err(RoutePlanError::AmountMismatch);
+        }
+        let admitted = match trade {
+            Trade::ExactInput { gross, minimum_output } => amounts[0] == gross && amounts[1] >= minimum_output,
+            Trade::ExactOutput { output, maximum_input } => amounts[1] == output && amounts[0] <= maximum_input,
+        };
+        admitted.then_some(()).ok_or(RoutePlanError::TradeLimit)
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -298,7 +384,7 @@ pub fn discover_split(
         || !(2..=quote::MAX_AMOUNT as u64).contains(&amount)
         || !(1..=256).contains(&search.maximum_partitions)
         || !(1..=1024).contains(&search.maximum_examined)
-        || !(1..=4).contains(&maximum_hops)
+        || !(1..=MAX_ROUTE_HOPS).contains(&maximum_hops)
         || !(1..=256).contains(&maximum_discovered)
         || search.fee_units_per_shannon.1 == 0
         || supplied.len() > 256
@@ -447,7 +533,7 @@ fn find_paths(
 
 pub fn discover(origin: ChainSnapshot, supplied: &[IndexedPool<'_>], search: Search) -> Result<SearchResult, SearchError> {
     if search.currency_in == search.currency_out
-        || !(1..=4).contains(&search.maximum_hops)
+        || !(1..=MAX_ROUTE_HOPS).contains(&search.maximum_hops)
         || !(1..=1024).contains(&search.maximum_examined)
         || search.fee_units_per_shannon.1 == 0
         || supplied.len() > 256

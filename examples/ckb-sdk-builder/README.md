@@ -566,7 +566,7 @@ and marks the prior quote stale. For the two-hop path, the intermediate
 asset moves between reserves with equal amounts. The transaction consumes
 and creates no intermediate asset in the trader's wallet.
 
-The final exact-output case prepares a quote, then sends a competing swap
+The stale exact-output case prepares a quote, then sends a competing swap
 from a second wallet. The original quote becomes stale at the same tip
 because the transaction pool already uses one of its inputs. The builder
 refuses the old quote before spending any wallet funding. After the
@@ -574,10 +574,21 @@ competing swap commits, discovery reads its live successor, requotes with
 the same input cap and output requirement, and checks the rebuilt
 candidate's full input bytes again before signing.
 
+The four-pool case compares one two-hop path with two pool-disjoint two-hop
+paths. Both signed candidates use the same observed market, trader and
+amount limits. The node preflights the single-path candidate and the SDK
+submits the split. A later transaction commits a separate single-path quote.
+All use the same route-to-transaction builder. The trader's intermediate
+Cell stays live with its original balance. Use `--artifact-assurance
+independent` and a fresh run directory to collect the Architect evidence
+for the same lane.
+
 The two-pool ceiling is 10,000,000 cycles, 8,192 transaction bytes, 768
 witness bytes and 240,000,000,000 shannons of occupied output capacity.
 The three-pool ceiling is 14,000,000 cycles, 12,288 transaction bytes, 1,024
-witness bytes and 340,000,000,000 occupied shannons. The fee for each
+witness bytes and 340,000,000,000 occupied shannons. The four-pool ceiling
+is 18,000,000 cycles, 16,384 transaction bytes, 1,280 witness bytes and
+440,000,000,000 occupied shannons. The fee for each
 transaction is 100,000,000 shannons. The fixture uses a zero
 token-to-network-fee conversion for its sample assets. The SDK accepts a
 caller-supplied conversion for ranking. The

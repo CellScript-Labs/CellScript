@@ -16,8 +16,8 @@ mod route_search;
 use ckb_types::{packed, prelude::*};
 use quote::{Direction, PoolState};
 use route_search::{
-    discover, discover_direct_split, discover_split, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, SearchError, SplitSearch,
-    Trade, Unavailable,
+    discover, discover_direct_split, discover_split, ChainSnapshot, Costs, IndexedPool, PoolModel, RoutePlan, RoutePlanError, Search,
+    SearchError, SplitSearch, Trade, Unavailable,
 };
 
 const A: [u8; 32] = [1; 32];
@@ -61,6 +61,41 @@ fn split_request(trade: Trade) -> SplitSearch {
         costs: Costs { fee_shannons: 100, occupied_shannons: 1000, witness_bytes: 500, cycles: 1_000_000 },
         fee_units_per_shannon: (3, 2),
     }
+}
+
+#[test]
+fn multi_pool_transaction_plan_rechecks_continuity_predecessors_and_amounts() {
+    let market = [
+        fixed_pool(10, [A, B], 400_000, 1),
+        fixed_pool(11, [B, C], 300_000, 1),
+        fixed_pool(12, [A, B], 405_000, 1),
+        fixed_pool(13, [B, C], 302_000, 1),
+    ];
+    let trade = Trade::ExactOutput { output: 500, maximum_input: 1000 };
+    let search = split_request(trade);
+    let split = discover_split(CHAIN, &market, 2, 16, search).unwrap().best.unwrap();
+    assert_eq!(split.paths.each_ref().map(Vec::len), [2, 2]);
+    let plan = RoutePlan::from(&split);
+    assert_eq!((plan.origin, plan.costs), (CHAIN, split.costs));
+    assert_eq!(plan.validate([A, C], trade), Ok(()));
+    let single = discover(CHAIN, &market, request(trade)).unwrap().best.unwrap();
+    assert_eq!(single.legs.len(), 2);
+    assert_eq!(RoutePlan::from(&single).validate([A, C], trade), Ok(()));
+
+    let mut altered = split.clone();
+    altered.paths[1][0].predecessor = split.paths[0][0].predecessor.clone();
+    assert_eq!(RoutePlan::from(&altered).validate([A, C], trade), Err(RoutePlanError::RepeatedPredecessor));
+    let mut altered = split.clone();
+    altered.paths[1][0].pool = split.paths[0][0].pool;
+    assert_eq!(RoutePlan::from(&altered).validate([A, C], trade), Err(RoutePlanError::RepeatedPool));
+    let mut altered = split.clone();
+    altered.paths[0][0].amounts[1] += 1;
+    assert_eq!(RoutePlan::from(&altered).validate([A, C], trade), Err(RoutePlanError::DiscontinuousPath));
+    let mut altered = split.clone();
+    altered.amounts[1] -= 1;
+    assert_eq!(RoutePlan::from(&altered).validate([A, C], trade), Err(RoutePlanError::AmountMismatch));
+    let tighter = Trade::ExactOutput { output: 500, maximum_input: split.amounts[0] - 1 };
+    assert_eq!(RoutePlan::from(&split).validate([A, C], tighter), Err(RoutePlanError::TradeLimit));
 }
 
 #[test]

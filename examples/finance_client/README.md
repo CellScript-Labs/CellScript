@@ -155,10 +155,14 @@ the plan carries the common source snapshot.
 
 The [private-node split fixture](../ckb-sdk-builder/README.md#atomic-split-routes)
 materializes both amount modes through the existing constant-product
-pool policies. It executes two direct legs on the same pair and a direct
-leg alongside a two-hop route. Each split is one holder-signed transaction
-with a single funding change output and exact remaining asset balances.
-Extension-aware materialization remains open.
+pool policies. Its shared `RoutePlan` view checks a single path or two
+disjoint paths before the builder recomputes each swap from the observed
+pool Cells. The fixture executes direct splits, a direct leg alongside a
+two-hop path and two pool-disjoint two-hop paths. It also commits a separate
+single-path quote. Each settlement is one holder-signed transaction with a
+single funding change output and exact remaining asset balances.
+Concentrated and extension-aware materialization have separate funding and
+receipt requirements.
 
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and

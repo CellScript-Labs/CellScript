@@ -1,4 +1,4 @@
-//! Wallet-signed splits through the existing constant-product pool entries.
+//! Wallet-signed routing through the existing constant-product pool entries.
 
 use super::{
     backend::{cell, prefixed, Backend, Cell, CELL_CAPACITY, FEE},
@@ -10,7 +10,8 @@ use super::{
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
     route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{
-        discover, discover_split, ChainSnapshot, Costs, IndexedPool, Leg, Search, SplitQuote, SplitResult, SplitSearch, Trade,
+        discover, discover_split, ChainSnapshot, Costs, IndexedPool, Leg, RoutePlan, Search, SplitQuote, SplitResult, SplitSearch,
+        Trade,
     },
     CommitBudget,
 };
@@ -28,6 +29,8 @@ use std::collections::BTreeSet;
 const SHARED_COSTS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 40_000_000_000, witness_bytes: 256, cycles: 2_000_000 };
 const DIRECT_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 240_000_000_000, witness_bytes: 768, cycles: 10_000_000 };
 const HOP_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 340_000_000_000, witness_bytes: 1024, cycles: 14_000_000 };
+const TWO_HOP_BRANCH_LIMITS: Costs =
+    Costs { fee_shannons: FEE, occupied_shannons: 440_000_000_000, witness_bytes: 1280, cycles: 18_000_000 };
 
 pub(super) struct Execution {
     pub(super) trade: Trade,
@@ -84,6 +87,7 @@ pub fn run(
     )?;
     trader.b = provider.b;
     trader.funding = provider.funding;
+    let middle_change = provider.a;
     let held_middle = protocol::sum_amounts(
         node.live
             .values()
@@ -108,8 +112,100 @@ pub fn run(
     ensure!(still_held == held_middle, "wallet intermediate balance changed");
     node.records.push(json!({"case":"split-intermediate-asset-accounting","status":"matched",
         "total":middle_total.to_string(),"wallet_before":held_middle.to_string(),"wallet_after":still_held.to_string()}));
-    let [one, _, _] = mixed;
-    stale_and_rebuild(node, programs, &mut [one, other], trader, second, &assets)
+    let [one, left, right] = mixed;
+    stale_and_rebuild(node, programs, &mut [one, other], trader, second, &assets)?;
+    let mut provider =
+        Wallet { key: trader.key, funding: std::mem::take(&mut trader.funding), a: trader.a.clone(), b: middle_change, lp: None };
+    let second_left = operations::initialise_with_reserves(
+        node,
+        programs,
+        &mut provider,
+        [assets[0].clone(), middle.clone()],
+        805,
+        [12_000, 29_000],
+    )?;
+    trader.a = provider.a;
+    provider.a = trader.b.clone();
+    let second_right = operations::initialise_with_reserves(
+        node,
+        programs,
+        &mut provider,
+        [assets[1].clone(), middle.clone()],
+        806,
+        [35_000, 26_000],
+    )?;
+    trader.b = provider.a;
+    trader.funding = provider.funding;
+    let wallet_middle = provider.b;
+    let opening = protocol::value(node, &wallet_middle)?;
+    let mut pairs = [left, right, second_left, second_right];
+    run_two_hop_paths(node, programs, &mut pairs, trader, &assets)?;
+    node.refresh(&wallet_middle)?;
+    let total = protocol::sum_amounts(node.live.values().filter(|(output, _)| output.type_().to_opt().as_ref() == Some(&middle)))?;
+    ensure!(
+        protocol::value(node, &wallet_middle)? == opening && total == 1_000_000,
+        "multi-pool routes changed wallet intermediate funds or supply"
+    );
+    node.records.push(json!({"case":"multi-pool-intermediate-asset-accounting","status":"matched", "total":total.to_string(),
+        "unchanged_wallet_out_point":prefixed(wallet_middle.as_slice()),"wallet_balance":opening.to_string()}));
+    Ok(())
+}
+
+fn run_two_hop_paths(
+    node: &mut Backend,
+    programs: &Programs,
+    pools: &mut [Pool],
+    trader: &mut Wallet,
+    assets: &[packed::Script; 2],
+) -> Result<()> {
+    for (trade, label) in [
+        (Trade::ExactInput { gross: 2500, minimum_output: 3000 }, "atomic-two-branch-two-hop-exact-input"),
+        (Trade::ExactOutput { output: 5000, maximum_input: 4000 }, "atomic-two-branch-two-hop-exact-output"),
+    ] {
+        let market = pool_discovery::observe(node, programs, pools)?;
+        let search = SplitSearch { costs: TWO_HOP_BRANCH_LIMITS, ..search_for(assets, trade, 2) };
+        let result = find_split(node, &market, search, 2)?;
+        let split = result.best.as_ref().context("no two-hop split meets the requested limits")?;
+        ensure!(split.paths.each_ref().map(Vec::len) == [2; 2], "expected two complete two-hop paths");
+        let alternate = preflight_single_path(node, programs, pools, trader, assets, &market, search)?;
+        let plan = RoutePlan::from(split);
+        let quote = BuildQuote { plan, inputs: &market.inputs(plan)?, trade };
+        let record = settle(node, programs, pools, trader, assets, Settlement { quote, label, maximum_bytes: 16_384 })?;
+        record_split(node, record, alternate, &result)?;
+    }
+
+    let trade = Trade::ExactOutput { output: 1000, maximum_input: 1000 };
+    let market = pool_discovery::observe(node, programs, pools)?;
+    let [currency_in, currency_out] = assets.each_ref().map(|asset| asset.calc_script_hash().unpack());
+    let search = Search {
+        currency_in,
+        currency_out,
+        trade,
+        maximum_hops: 4,
+        maximum_examined: 256,
+        costs: HOP_LIMITS,
+        fee_units_per_shannon: (0, 1),
+    };
+    let result = node.measure_quote("wallet-signed-route", || {
+        discover(market.origin, &market.snapshots, search).map_err(|error| anyhow::anyhow!("route search {error:?}"))
+    })?;
+    let route = result.best.context("no single multi-hop route meets the requested limits")?;
+    ensure!(route.legs.len() == 2, "expected a two-hop route");
+    let costs = SHARED_COSTS.accumulate(route.costs, HOP_LIMITS).context("single route and wallet costs exceed limits")?;
+    let plan = RoutePlan { costs, ..RoutePlan::from(&route) };
+    let quote = BuildQuote { plan, inputs: &market.inputs(plan)?, trade };
+    let mut record = settle(
+        node,
+        programs,
+        pools,
+        trader,
+        assets,
+        Settlement { quote, label: "atomic-single-two-hop-exact-output", maximum_bytes: 8192 },
+    )?;
+    record["candidate_evaluations"] = json!(result.examined);
+    record["path_discovery_truncated"] = json!(result.truncated);
+    node.records.last_mut().context("missing single two-hop commitment")?["route"] = record;
+    Ok(())
 }
 
 pub(super) fn execute(
@@ -124,19 +220,68 @@ pub(super) fn execute(
     let market = pool_discovery::observe(node, programs, pools)?;
     let search = search_for(assets, trade, hops);
     let result = find_split(node, &market, search, hops)?;
-    let plan = result.best.context("no split meets the requested limits")?;
+    let plan = result.best.as_ref().context("no split meets the requested limits")?;
     ensure!(plan.paths.iter().map(Vec::len).sum::<usize>() == hops + 1, "expected a direct leg and the requested second path");
-    let [spent, received] = plan.amounts.map(u128::from);
-    let single = compare_single_route(market.origin, &market.snapshots, search, &plan, hops)?;
-    let before = [protocol::value(node, &trader.a)?, protocol::value(node, &trader.b)?];
-    let ready = build(node, programs, pools, trader, assets, BuildQuote { plan: &plan, inputs: &market.inputs(&plan)?, trade })?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &ready.transaction)?;
-    let (mode, debit, credit, unused_input) = match trade {
-        Trade::ExactInput { gross, minimum_output } => ("exact-input", u128::from(gross), u128::from(minimum_output), 0),
-        Trade::ExactOutput { output, maximum_input } => {
-            ("exact-output", u128::from(maximum_input), u128::from(output), u128::from(maximum_input) - spent)
+    let single = compare_single_route(market.origin, &market.snapshots, search, plan, hops)?;
+    let plan = RoutePlan::from(plan);
+    let quote = BuildQuote { plan, inputs: &market.inputs(plan)?, trade };
+    let record = settle(
+        node,
+        programs,
+        pools,
+        trader,
+        assets,
+        Settlement { quote, label, maximum_bytes: if hops == 1 { 8192 } else { 12288 } },
+    )?;
+    record_split(node, record, single, &result)
+}
+
+fn record_split(node: &mut Backend, mut record: serde_json::Value, single: serde_json::Value, result: &SplitResult) -> Result<()> {
+    record["best_single_path"] = single;
+    record["candidate_evaluations"] = json!(result.examined);
+    record["sampled_partitions"] = json!(result.sampled_partitions);
+    record["budget_exhausted"] = json!(result.budget_exhausted);
+    record["path_discovery_truncated"] = json!(result.path_discovery_truncated);
+    node.records.last_mut().context("missing split-route commitment")?["split_route"] = record;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Settlement<'a> {
+    quote: BuildQuote<'a>,
+    label: &'static str,
+    maximum_bytes: usize,
+}
+
+impl Settlement<'_> {
+    fn budget(self) -> CommitBudget {
+        CommitBudget {
+            cycles: self.quote.plan.costs.cycles,
+            transaction_bytes: self.maximum_bytes,
+            witness_bytes: self.quote.plan.costs.witness_bytes as usize,
         }
-    };
+    }
+}
+
+fn trade_limits(trade: Trade) -> (&'static str, u128, u128) {
+    match trade {
+        Trade::ExactInput { gross, minimum_output } => ("exact-input", u128::from(gross), u128::from(minimum_output)),
+        Trade::ExactOutput { output, maximum_input } => ("exact-output", u128::from(maximum_input), u128::from(output)),
+    }
+}
+
+fn prepare_route(
+    node: &mut Backend,
+    programs: &Programs,
+    pools: &[Pool],
+    trader: &Wallet,
+    assets: &[packed::Script; 2],
+    settlement: Settlement<'_>,
+) -> Result<(Candidate, bundle::Prepared, FinanceIntent)> {
+    let Settlement { quote, label, .. } = settlement;
+    let ready = build(node, programs, pools, trader, assets, quote)?;
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &ready.transaction)?;
+    let (_, debit, credit) = trade_limits(quote.trade);
     let owner = node.owner(trader.key);
     let scope = ready.legs.iter().flat_map(|(index, _)| pools[*index].identity.as_slice()).copied().collect::<Vec<_>>();
     let intent = FinanceIntent::new(FinanceIntentParameters {
@@ -155,23 +300,76 @@ pub(super) fn execute(
                 [RecoverySubject::Type(pools[*index].identity.clone()), RecoverySubject::Lock(pools[*index].controller.clone())]
             })
             .collect(),
-        maximum_fee_shannons: plan.costs.fee_shannons,
+        maximum_fee_shannons: quote.plan.costs.fee_shannons,
         maximum_capacity_debit_shannons: FEE,
-        maximum_occupied_capacity_shannons: plan.costs.occupied_shannons,
+        maximum_occupied_capacity_shannons: quote.plan.costs.occupied_shannons,
     })?;
-    require_current(node, plan.origin, &prepared.observed_inputs)?;
-    let points = checked_operation_with_budget(
-        node,
-        programs,
-        &prepared,
-        intent,
-        label,
-        Some(CommitBudget {
-            cycles: plan.costs.cycles,
-            transaction_bytes: if hops == 1 { 8192 } else { 12288 },
-            witness_bytes: plan.costs.witness_bytes as usize,
-        }),
-    )?;
+    require_current(node, quote.plan.origin, &prepared.observed_inputs)?;
+    Ok((ready, prepared, intent))
+}
+
+fn preflight_single_path(
+    node: &mut Backend,
+    programs: &Programs,
+    pools: &[Pool],
+    trader: &Wallet,
+    assets: &[packed::Script; 2],
+    market: &Market,
+    split: SplitSearch,
+) -> Result<serde_json::Value> {
+    let [currency_in, currency_out] = split.currencies;
+    let result = discover(
+        market.origin,
+        &market.snapshots,
+        Search {
+            currency_in,
+            currency_out,
+            trade: split.trade,
+            maximum_hops: 2,
+            maximum_examined: 256,
+            costs: split.costs,
+            fee_units_per_shannon: split.fee_units_per_shannon,
+        },
+    )
+    .map_err(|error| anyhow::anyhow!("single-path search {error:?}"))?;
+    let route = result.best.context("no single path meets the same limits as the split")?;
+    let costs = SHARED_COSTS.accumulate(route.costs, split.costs).context("single route and wallet costs exceed limits")?;
+    let plan = RoutePlan { costs, ..RoutePlan::from(&route) };
+    let quote = BuildQuote { plan, inputs: &market.inputs(plan)?, trade: split.trade };
+    let settlement = Settlement { quote, label: "single-path-matched-preflight", maximum_bytes: 16_384 };
+    let (ready, prepared, intent) = prepare_route(node, programs, pools, trader, assets, settlement)?;
+    intent.verify_candidate(&prepared.transaction, &prepared.observed_inputs)?;
+    let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    let acceptance = CkbSdkAcceptance::new(&node.rpc);
+    let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
+    settlement.budget().check(&signed, dry.aggregate_cycles)?;
+    let pool = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
+    ensure!(pool.tx_pool_cycles <= settlement.budget().cycles, "single-path alternative exceeded its cycle bound");
+    let [input, output] = plan.amounts;
+    Ok(json!({"input":input.to_string(),"output":output.to_string(),"cycles":pool.tx_pool_cycles,
+        "fee_shannons":pool.fee_shannons,"occupied_shannons":ready.occupied_shannons,
+        "transaction":prefixed(signed.data().as_slice()),"transaction_bytes":signed.data().as_slice().len(),
+        "witness_bytes":signed.witnesses().into_iter().map(|value| value.raw_data().len()).sum::<usize>(),
+        "raw_transaction_hash":prefixed(signed.hash().as_slice()),"formal_bundle":prepared.report,"signed_dry_run":dry,
+        "pool_admission":pool,"submitted":false}))
+}
+
+fn settle(
+    node: &mut Backend,
+    programs: &Programs,
+    pools: &mut [Pool],
+    trader: &mut Wallet,
+    assets: &[packed::Script; 2],
+    settlement: Settlement<'_>,
+) -> Result<serde_json::Value> {
+    let Settlement { quote, label, .. } = settlement;
+    let BuildQuote { plan, trade, .. } = quote;
+    let [spent, received] = plan.amounts.map(u128::from);
+    let before = [protocol::value(node, &trader.a)?, protocol::value(node, &trader.b)?];
+    let (ready, prepared, intent) = prepare_route(node, programs, pools, trader, assets, settlement)?;
+    let (mode, debit, credit) = trade_limits(trade);
+    let unused_input = debit - spent;
+    let points = checked_operation_with_budget(node, programs, &prepared, intent, label, Some(settlement.budget()))?;
     ensure!(trader.funding()? == ready.funding, "split committed with a different funding Cell");
     let wallet_base = ready.legs.len() * 3;
     for (slot, (index, leg)) in ready.legs.into_iter().enumerate() {
@@ -209,8 +407,7 @@ pub(super) fn execute(
     for leg in plan.paths.iter().flatten() {
         ensure!(pools[pool_index(pools, leg)?].points[0] != leg.predecessor, "split reused a spent predecessor");
     }
-    let record = node.records.last_mut().context("missing split-route commitment")?;
-    record["split_route"] = json!({
+    Ok(json!({
         "mode":mode,
         "reference_block":{"hash":prefixed(&plan.origin.tip),"height":plan.origin.height,"confirmed":plan.origin.confirmed},
         "paths":plan.paths.iter().map(|path| path.iter().map(|leg| json!({
@@ -221,12 +418,9 @@ pub(super) fn execute(
         "input_cap":debit.to_string(),"output_floor":credit.to_string(),
         "actual_input":spent.to_string(),"actual_output":received.to_string(),"unspent_input_cap":unused_input.to_string(),
         "fee_shannons":plan.costs.fee_shannons,"planned_occupied_shannons":plan.costs.occupied_shannons,
-        "actual_occupied_shannons":ready.occupied_shannons,"best_single_path":single,
-        "candidate_evaluations":result.examined,"sampled_partitions":result.sampled_partitions,"budget_exhausted":result.budget_exhausted,
-        "path_discovery_truncated":result.path_discovery_truncated,"previous_quote_stale":true,
+        "actual_occupied_shannons":ready.occupied_shannons,"previous_quote_stale":true,
         "live_inputs_checked_before_signing":prepared.observed_inputs.len(),
-    });
-    Ok(())
+    }))
 }
 
 fn stale_and_rebuild(
@@ -242,8 +436,9 @@ fn stale_and_rebuild(
     let trade = Trade::ExactOutput { output: OUTPUT, maximum_input: MAXIMUM };
     let market = pool_discovery::observe(node, programs, pools)?;
     let initial = find_split(node, &market, search_for(assets, trade, 1), 1)?.best.context("missing original race quote")?;
-    let inputs = market.inputs(&initial)?;
-    let bound = BuildQuote { plan: &initial, inputs: &inputs, trade };
+    let plan = RoutePlan::from(&initial);
+    let inputs = market.inputs(plan)?;
+    let bound = BuildQuote { plan, inputs: &inputs, trade };
     let funding_count = trader.funding.len();
     let abandoned = build(node, programs, pools, trader, assets, bound)?;
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &abandoned.transaction)?;
@@ -391,7 +586,7 @@ struct Candidate {
 
 #[derive(Clone, Copy)]
 struct BuildQuote<'a> {
-    plan: &'a SplitQuote,
+    plan: RoutePlan<'a>,
     inputs: &'a [ProtocolBundleLiveCellObservation],
     trade: Trade,
 }
@@ -407,16 +602,7 @@ fn build(
     let BuildQuote { plan, inputs: observed, trade } = quote;
     require_current(node, plan.origin, observed)?;
     let endpoints: [[u8; 32]; 2] = assets.each_ref().map(|asset| asset.calc_script_hash().unpack());
-    for path in &plan.paths {
-        ensure!(
-            path.first().context("missing first split leg")?.currencies[0] == endpoints[0]
-                && path.last().context("missing last split leg")?.currencies[1] == endpoints[1]
-                && path
-                    .windows(2)
-                    .all(|pair| pair[0].currencies[1] == pair[1].currencies[0] && pair[0].amounts[1] == pair[1].amounts[0]),
-            "discontinuous split path"
-        );
-    }
+    plan.validate(endpoints, trade).map_err(|error| anyhow::anyhow!("invalid route settlement plan {error:?}"))?;
     let mut inputs = Vec::new();
     let mut outputs = Vec::new();
     let mut witnesses = Vec::new();
@@ -425,6 +611,7 @@ fn build(
     for leg in plan.paths.iter().flatten() {
         let index = pool_index(pools, leg)?;
         let pool = &pools[index];
+        ensure!(pool.points.first() == Some(&leg.predecessor) && leg.tick_root.is_none(), "route leg differs from its observed pool");
         let currencies: [[u8; 32]; 2] = pool.assets.each_ref().map(|asset| asset.calc_script_hash().unpack());
         let reverse = leg.currencies[0] == currencies[1];
         ensure!(leg.currencies == if reverse { [currencies[1], currencies[0]] } else { currencies }, "split leg asset mismatch");
@@ -463,9 +650,19 @@ fn build(
     }
     let funding = trader.funding.last().context("no remaining real funding Cell")?.clone();
     inputs.extend([trader.a.clone(), trader.b.clone(), funding.clone()]);
-    for point in &inputs[observed.len()..] {
-        node.refresh(point)?;
+    let owner = node.owner(trader.key);
+    for (point, asset) in [&trader.a, &trader.b].into_iter().zip(assets) {
+        let (output, _) = node.refresh(point)?;
+        ensure!(
+            output.lock() == owner && output.type_().to_opt().as_ref() == Some(asset),
+            "route wallet Cell has a different owner or asset"
+        );
     }
+    let (payment, data) = node.refresh(&funding)?;
+    ensure!(
+        payment.lock() == owner && payment.type_().to_opt().is_none() && data.is_empty(),
+        "route capacity funding differs from the wallet funding Cell"
+    );
     let remainder = protocol::value(node, &trader.a)?.checked_sub(u128::from(plan.amounts[0])).context("insufficient wallet input")?;
     let proceeds =
         protocol::value(node, &trader.b)?.checked_add(u128::from(plan.amounts[1])).context("wallet output amount overflow")?;
@@ -473,7 +670,8 @@ fn build(
     outputs.push(protocol::token(programs, node, &assets[1], trader.key, proceeds)?);
     let change = outputs.len();
     outputs.push(cell(node.owner(trader.key), None, vec![]));
-    let occupied_shannons = outputs.iter().try_fold(0u64, |sum, cell| Ok::<_, anyhow::Error>(sum + occupied(cell)?))?;
+    let occupied_shannons =
+        outputs.iter().try_fold(0u64, |sum, cell| sum.checked_add(occupied(cell)?).context("route occupied capacity overflow"))?;
     ensure!(occupied_shannons <= plan.costs.occupied_shannons, "output occupied capacity exceeds split quote");
     let transaction = node.build(&inputs, outputs, change, witnesses)?;
     Ok(Candidate { transaction, legs: quotes, occupied_shannons, funding })

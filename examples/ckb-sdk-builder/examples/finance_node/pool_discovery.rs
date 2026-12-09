@@ -6,7 +6,7 @@ use super::{
     cell_index_rpc::sync_node_tip,
     protocol::{self, Pool, Programs},
     quote::PoolState,
-    route_search::{ChainSnapshot, Costs, Identity, IndexedPool, PoolModel, SplitQuote},
+    route_search::{ChainSnapshot, Costs, Identity, IndexedPool, PoolModel, RoutePlan},
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use cellscript::fixed_cell_builder::{fixed_cell_contracts, FixedCellContract};
@@ -21,12 +21,13 @@ pub struct Market {
 }
 
 impl Market {
-    pub fn inputs(&self, quote: &SplitQuote) -> Result<Vec<ProtocolBundleLiveCellObservation>> {
+    pub fn inputs(&self, quote: RoutePlan<'_>) -> Result<Vec<ProtocolBundleLiveCellObservation>> {
         ensure!(quote.origin == self.origin, "quote does not belong to this market observation");
         let mut inputs = Vec::new();
         for leg in quote.paths.iter().flatten() {
+            ensure!(leg.tick_root.is_none(), "concentrated route leg requires its wallet funding and receipt builder");
             let pool = self.inputs.get(&leg.pool).context("missing quoted pool observation")?;
-            ensure!(leg.predecessor == pool[0].out_point && leg.tick_root.is_none(), "quote predecessor differs from observed pool");
+            ensure!(leg.predecessor == pool[0].out_point, "quote predecessor differs from observed pool");
             inputs.extend_from_slice(pool);
         }
         Ok(inputs)
