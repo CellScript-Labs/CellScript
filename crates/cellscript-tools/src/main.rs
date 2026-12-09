@@ -201,6 +201,8 @@ enum Command {
         require_position_fee_quotes: bool,
         #[arg(long)]
         require_price_policy: bool,
+        #[arg(long)]
+        require_price_checkpoints: bool,
     },
     /// Qualify paired node runs for both mixed-pool receipt architectures.
     CheckFinanceRouteAssurance {
@@ -548,6 +550,7 @@ fn main() -> ExitCode {
             cellc,
             require_position_fee_quotes,
             require_price_policy,
+            require_price_checkpoints,
         } => {
             match finance_assurance::tick_recovery::check(
                 &developer_dir,
@@ -555,6 +558,7 @@ fn main() -> ExitCode {
                 &cellc,
                 require_position_fee_quotes,
                 require_price_policy,
+                require_price_checkpoints,
             ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),

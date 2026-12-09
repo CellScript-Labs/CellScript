@@ -507,7 +507,9 @@ Type receipt inventory quotes, and `cellscript-tools check-finance-tick-recovery
 for the concentrated swap and checkpoint fixtures. Add
 `--require-position-fee-quotes` to include the four live Position collections
 in the same paired acceptance and `--require-price-policy` to check the
-historical floor and cap against the signed concentrated swap receipts. Use
+historical floor and cap against the signed concentrated swap receipts.
+`--require-price-checkpoints` includes that price policy check and checks
+the recovered historical prefix through rollback and reinclusion. Use
 `cellscript-tools check-finance-fee-assurance` for the governed fee
 treasury and extension lanes. Pass `--require-live-claims` for the indexed
 collection and adjustment fixtures. These checks require Developer

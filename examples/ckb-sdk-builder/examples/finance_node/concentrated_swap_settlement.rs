@@ -288,9 +288,15 @@ fn check_price_policy(
     route: &Route,
     request: Request,
 ) -> Result<(Amount, Value)> {
-    let history = with_tick_contracts(node, programs, pool, |source, contracts| {
-        Ok(read_concentrated_history(source, &pool.key, contracts.pool, observed.tip, MAX_OBSERVATIONS, &node.rpc)?)
+    let store = crate::history_observation::price_store(node)?;
+    let replay = HistoryReplay { tip: observed.tip, retention: MAX_OBSERVATIONS, fetch_limit: MAX_REPLAY_BLOCKS as u64 };
+    let (history, recovery) = with_tick_contracts(node, programs, pool, |source, contracts| {
+        store.read_concentrated(source, &pool.key, contracts.pool, replay, &node.rpc)
     })?;
+    ensure!(
+        recovery.resumed_from.is_some() && recovery.cache_errors.is_empty(),
+        "wallet price history did not resume a valid checkpoint"
+    );
     let latest = history.samples().back().context("missing concentrated price observation")?;
     let now_millis = history.covered_millis();
     let window_end_millis = if latest.observation.active_liquidity == 0 { latest.observation.time } else { now_millis };
@@ -357,6 +363,7 @@ fn check_price_policy(
             "samples":samples,"latest":sample_json(latest),"now_millis":now_millis,
             "window_millis":[reference.average.start,reference.average.end],"priced_segments":reference.average.segments,
             "mean_active_liquidity":reference.average.active_liquidity,"price_out_per_in_q32":reference.average.price_q32,
-            "discount_bps":policy.max_discount_bps,"bound":bound,"strict_policy_rejected_before_signing":true}),
+            "discount_bps":policy.max_discount_bps,"bound":bound,"strict_policy_rejected_before_signing":true,
+            "checkpoint_recovery":recovery}),
     ))
 }

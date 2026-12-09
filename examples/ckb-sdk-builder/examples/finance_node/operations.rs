@@ -862,6 +862,9 @@ fn rpc_fault_and_reorg(
     let pool_evidence = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
     let durable = client.begin_submission(&pool_evidence, &journal)?;
     let pre_tip = node.node.rpc("get_tip_header", vec![])?;
+    if let Some(source) = &history_source {
+        history_observation::Observation::read(node, source, &pool.points[0])?;
+    }
     let mut index_observation = observe_index.then(|| super::index_observation::IndexObservation::start(node, pool)).transpose()?;
     let live_before = node.live.clone();
     let (proxy, forwarded) = forward_then_drop(&node.node.rpc_url)?;
@@ -934,7 +937,7 @@ fn rpc_fault_and_reorg(
     }
     let histories = if let Some((source, (first, rollback))) = history_source.zip(first_history.zip(rollback_history)) {
         let later = history_observation::Observation::read(node, &source, &successor)?;
-        first.save(node, &rollback, &later)?;
+        first.save(node, &source, &rollback, &later)?;
         Some((first, later))
     } else {
         None

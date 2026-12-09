@@ -73,14 +73,19 @@ pub fn check(
     cellc: &Path,
     require_position_fee_quotes: bool,
     require_price_policy: bool,
+    require_price_checkpoints: bool,
 ) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     let lane = developer["selected_lane"].as_str().context("missing concentrated lane")?;
     ensure!(matches!(lane, "concentrated-pool" | "concentrated-unified"), "expected a concentrated settlement lane");
     let dev_swaps = verify_recovery(&developer)?;
     let arc_swaps = verify_recovery(&architect)?;
-    if require_price_policy {
+    if require_price_policy || require_price_checkpoints {
         price_policy::check(developer_dir, architect_dir, &developer, &architect, dev_swaps, arc_swaps)?;
+    }
+    if require_price_checkpoints {
+        price_policy::check_recovery(&developer, dev_swaps)?;
+        price_policy::check_recovery(&architect, arc_swaps)?;
     }
     for (dev, arc) in dev_swaps.iter().zip(arc_swaps) {
         for field in [

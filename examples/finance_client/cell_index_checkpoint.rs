@@ -156,7 +156,7 @@ impl CellIndex {
     }
 }
 
-fn write_checkpoint(path: &Path, format: &[u8], digest: &[u8], payload: &[u8]) -> Result<()> {
+pub(super) fn write_checkpoint(path: &Path, format: &[u8], digest: &[u8], payload: &[u8]) -> Result<()> {
     ensure!(format.len() + digest.len() + payload.len() <= MAX_BYTES, "Cell index checkpoint exceeds its byte limit");
     let directory = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
@@ -170,14 +170,14 @@ fn write_checkpoint(path: &Path, format: &[u8], digest: &[u8], payload: &[u8]) -
     Ok(())
 }
 
-fn read_checkpoint(path: &Path) -> Result<Vec<u8>> {
+pub(super) fn read_checkpoint(path: &Path) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?.take((MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= MAX_BYTES, "Cell index checkpoint exceeds its byte limit");
     Ok(bytes)
 }
 
-fn split_checkpoint<'a>(bytes: &'a [u8], format: &[u8]) -> Result<(&'a [u8], &'a [u8])> {
+pub(super) fn split_checkpoint<'a>(bytes: &'a [u8], format: &[u8]) -> Result<(&'a [u8], &'a [u8])> {
     bytes.strip_prefix(format).and_then(|bytes| bytes.split_at_checked(32)).context("unknown or truncated Cell index checkpoint")
 }
 

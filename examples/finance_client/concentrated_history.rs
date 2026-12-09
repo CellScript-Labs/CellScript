@@ -5,16 +5,22 @@ use super::{
     concentrated_pool::{script_hash, PoolKey},
     concentrated_positions::{CENTER_TICK, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
     concentrated_swaps::Direction,
-    pool_history::{read_at_node, replay_states, HistoryWindow, Market, NodeHistoryError, PoolHistoryError, PoolSource, TimedBlock},
+    pool_history::{
+        out_point_serde, read_at_node, replay_price_states, HistoryReplay, HistoryWindow, Market, NodeHistoryError, PoolHistoryError,
+        PoolSource, PriceSnapshot, ReplayAnchor, TimedBlock, MAX_REPLAY_BLOCKS,
+    },
     price_history::{Coverage, Observation, PriceHistory, PriceQuote},
 };
 use cellscript::fixed_cell_builder::FixedCellContract;
 use ckb_sdk::rpc::CkbRpcClient;
 use ckb_types::packed;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConcentratedSample {
+    #[serde(with = "out_point_serde")]
     pub point: packed::OutPoint,
     pub block: BlockRef,
     pub tick_root: Hash,
@@ -50,12 +56,45 @@ impl ConcentratedHistory {
         retention: usize,
         fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
     ) -> Result<Self, E> {
+        let request = HistoryReplay { tip, retention, fetch_limit: MAX_REPLAY_BLOCKS as u64 };
+        Self::replay_bounded(source, key, layout, request, None, fetch)
+    }
+
+    pub(super) fn replay_bounded<E: From<PoolHistoryError>>(
+        source: &PoolSource,
+        key: &PoolKey,
+        layout: &FixedCellContract,
+        request: HistoryReplay,
+        saved: Option<PriceSnapshot<ConcentratedSample>>,
+        fetch: impl FnMut(u64) -> Result<TimedBlock, E>,
+    ) -> Result<Self, E> {
         let pool_type_hash = script_hash(&source.pool_type);
         let market = Market { network: source.network, pool_type_hash, assets: key.assets.each_ref().map(script_hash) };
+        let HistoryReplay { tip, retention, .. } = request;
         let mut prices = PriceHistory::new(pool_type_hash, retention).map_err(PoolHistoryError::from)?;
         let mut samples = VecDeque::with_capacity(retention);
+        let mut anchor = None;
+        if let Some(saved) = saved {
+            let latest = saved.samples.back().ok_or(PoolHistoryError::InvalidState)?;
+            if saved.samples.len() > retention
+                || saved.market != market
+                || latest.block.height > saved.tip.height
+                || latest.observation.time > saved.through
+            {
+                return Err(PoolHistoryError::InvalidState.into());
+            }
+            let last = ReplayAnchor { tip: saved.tip, state: latest.point.clone(), revision: latest.observation.sequence };
+            anchor = Some((last, saved.through));
+            for sample in saved.samples {
+                if !(MIN_PRICE..=MAX_PRICE).contains(&sample.sqrt_price_q32) {
+                    return Err(PoolHistoryError::InvalidState.into());
+                }
+                prices.append(sample.observation).map_err(PoolHistoryError::from)?;
+                samples.push_back(sample);
+            }
+        }
         let lock_code = source.state_lock.code_hash();
-        let through = replay_states(source, tip, fetch, |state| {
+        let through = replay_price_states(source, request, anchor, fetch, |state| {
             let live = key
                 .inspect_candidate(source.network, &source.pool_type, &lock_code, &state.output, state.data)
                 .ok_or(PoolHistoryError::InvalidState)?;
@@ -94,6 +133,10 @@ impl ConcentratedHistory {
             Ok(())
         })?;
         Ok(Self { market, tip, through, prices, samples })
+    }
+
+    pub(super) fn snapshot(&self) -> PriceSnapshot<ConcentratedSample> {
+        PriceSnapshot { market: self.market, tip: self.tip, through: self.through, samples: self.samples.clone() }
     }
 
     pub fn samples(&self) -> &VecDeque<ConcentratedSample> {

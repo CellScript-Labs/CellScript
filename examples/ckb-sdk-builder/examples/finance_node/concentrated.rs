@@ -16,8 +16,9 @@ use super::{
     },
     concentrated_tick_index::{RangeLiquidityChange, Tick, TickIndex},
     pool_discovery::index_store,
-    pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
+    pool_history::{HistoryReplay, HistoryWindow, PoolHistoryError, PoolSource, MAX_REPLAY_BLOCKS},
     price_history::{HistoryError, MAX_OBSERVATIONS},
+    price_history_cache::PriceHistoryRecovery,
     protocol::{deploy_and_fund, deploy_code, issue_asset, reserve_cell, token_cell, value, Wallet},
     CommitBudget,
 };
@@ -677,16 +678,19 @@ fn observe_donations(
         creation: pool.state.clone(),
         creation_block: pool.creation_block,
     });
-    let observe = |node: &Backend, tip| -> Result<[ConcentratedHistory; 2]> {
+    let observe = |node: &Backend, tip| -> Result<[(ConcentratedHistory, PriceHistoryRecovery); 2]> {
+        let store = crate::history_observation::price_store(node)?;
+        let request = HistoryReplay { tip, retention: MAX_OBSERVATIONS, fetch_limit: MAX_REPLAY_BLOCKS as u64 };
         let histories = sources
             .each_ref()
             .into_iter()
             .zip(pools)
-            .map(|(source, pool)| read_concentrated_history(source, &pool.key, layout, tip, MAX_OBSERVATIONS, &node.rpc))
+            .map(|(source, pool)| store.read_concentrated(source, &pool.key, layout, request, &node.rpc))
             .collect::<Result<Vec<_>, _>>()?;
         histories.try_into().map_err(|_| anyhow::anyhow!("expected two pool histories"))
     };
     let rollback_to = current_tip(node)?;
+    let seeded = observe(node, rollback_to)?;
     let live_before = node.live.clone();
     let [(first_signed, first_admission), (second_signed, second_admission)] = donations;
     let first_outputs = node.complete_submitted(&first_signed, "concentrated-first-idle-donation", first_admission)?;
@@ -712,9 +716,28 @@ fn observe_donations(
     let replacement = observe(node, replacement_tip)?;
     let mut evidence = Vec::new();
     for index in 0..2 {
-        let before = initial[index].samples();
-        let rollback = rewound[index].samples();
-        let after = replacement[index].samples();
+        let (first_history, first_recovery) = &initial[index];
+        let (rollback_history, rollback_recovery) = &rewound[index];
+        let (replacement_history, replacement_recovery) = &replacement[index];
+        let (seed, seed_recovery) = &seeded[index];
+        let clean =
+            read_concentrated_history(&sources[index], &pools[index].key, layout, replacement_tip, MAX_OBSERVATIONS, &node.rpc)?;
+        ensure!(
+            seed_recovery.resumed_from.is_none()
+                && seed_recovery.checkpoint_written
+                && first_recovery.resumed_from == Some(rollback_to)
+                && rollback_recovery.resumed_from == Some(rollback_to)
+                && rollback_recovery.future_checkpoints == 1
+                && replacement_recovery.resumed_from == Some(rollback_to)
+                && replacement_recovery.replaced_checkpoints == 1
+                && seed.samples() == rollback_history.samples()
+                && replacement_history.samples() == clean.samples()
+                && replacement_history.covered_millis() == clean.covered_millis(),
+            "restarted concentrated price history differs from clean recovery"
+        );
+        let before = first_history.samples();
+        let rollback = rollback_history.samples();
+        let after = replacement_history.samples();
         ensure!(before.len() == 2 && rollback.len() == 1 && after.len() == 2, "unexpected pool revision counts");
         ensure!(
             before[0] == rollback[0]
@@ -734,10 +757,10 @@ fn observe_donations(
                 "admitted idle state was decoded as priced liquidity"
             );
         }
-        let initial_window = idle_window(&initial[index])?;
-        let replacement_window = idle_window(&replacement[index])?;
+        let initial_window = idle_window(first_history)?;
+        let replacement_window = idle_window(replacement_history)?;
         for (history, tip, window) in
-            [(&initial[index], initial_tip, initial_window), (&replacement[index], replacement_tip, replacement_window)]
+            [(first_history, initial_tip, initial_window), (replacement_history, replacement_tip, replacement_window)]
         {
             ensure!(
                 matches!(history.quote(tip, window), Err(PoolHistoryError::History(HistoryError::NoLiquidity { .. }))),
@@ -745,13 +768,15 @@ fn observe_donations(
             );
         }
         ensure!(
-            initial[index].quote(replacement_tip, initial_window) == Err(PoolHistoryError::SnapshotChanged),
+            first_history.quote(replacement_tip, initial_window) == Err(PoolHistoryError::SnapshotChanged),
             "pre-rollback history was accepted for the replacement branch"
         );
         evidence.push(json!({"original": sample_json(&before[1]), "rollback":sample_json(&rollback[0]),
             "replacement":sample_json(&after[1]), "first_window_ms":[initial_window.start_millis, initial_window.end_millis],
             "replacement_window_ms":[replacement_window.start_millis,replacement_window.end_millis],
-            "quote_error":"NoLiquidity","original_history_reused_on_replacement":false}));
+            "quote_error":"NoLiquidity","original_history_reused_on_replacement":false,
+            "checkpoint_recovery":{"seed":seed_recovery,"first":first_recovery,"rollback":rollback_recovery,
+                "replacement":replacement_recovery,"clean_samples_match":true}}));
     }
     Ok((
         [first_replacement, second_replacement],

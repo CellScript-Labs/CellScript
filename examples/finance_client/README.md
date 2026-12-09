@@ -87,6 +87,18 @@ sampling gaps and zero-liquidity intervals have distinct outcomes. A query
 uses the caller's explicit coverage watermark and freshness thresholds.
 The BigInt suite compares 820 distinct windows with a per-time-unit model.
 
+[`PriceHistoryStore`](price_history_cache.rs) resumes price history for both
+constant-product and concentrated pools. Open the store with its dedicated
+private writer key and pass a `HistoryReplay` with the selected tip,
+retained observation count and maximum packed blocks to fetch. The store
+binds each saved prefix to the network, exact pool and state Lock, creation
+coordinates, and retained depth. Concentrated prefixes also bind the pool key
+and generated state layout. The store checks the saved anchor against the
+selected node and verifies the packed-block suffix and median-time continuity.
+It keeps eight authenticated checkpoints per scope. A replaced or damaged
+prefix falls back to an older canonical checkpoint, or to a cold replay
+within the caller's budget.
+
 [`pool_history.rs`](pool_history.rs) reconstructs constant-product price
 history from the pool's committed creation OutPoint through a selected CKB
 block. Each revision must spend the previous state and retain the exact Type
@@ -98,9 +110,11 @@ median time applies to the next nonempty interval.
 The SDK weights the Q32 reserve ratio B per A and integer geometric reserve
 depth over a half-open window. The result carries the chain and pool identities,
 the selected tip and the first and last contributing state OutPoints and block
-hashes. It retains up to 256 observations and replays at most 4,096 blocks
-from creation per request, using one block read and one median-time read per
-height, plus genesis and selected tip checks. A different tip requires a new observation.
+hashes. The uncached entry retains up to 256 observations and replays at most
+4,096 blocks from creation. The cached entry uses the caller's block budget,
+including the authenticated anchor, and supports continuation beyond the
+uncached history limit. Replay uses one packed block read and one median-time
+read per height, plus genesis and canonical tip checks.
 Missing blocks, incomplete windows and stale coverage produce explicit
 errors. This query uses the selected node's observations. An on-chain
 consumer would need its own committed history and freshness proof.

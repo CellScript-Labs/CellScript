@@ -1,11 +1,13 @@
 //! Time-weighted estimates from ordered price observations supplied by a caller.
 
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 pub const MAX_OBSERVATIONS: usize = 256;
 const MAX_TICK: i32 = 4096;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Observation {
     pub sequence: u64,
     pub time: u64,

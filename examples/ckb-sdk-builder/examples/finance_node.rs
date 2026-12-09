@@ -101,6 +101,8 @@ mod portfolio;
 mod price_consumer;
 #[path = "../../finance_client/price_history.rs"]
 mod price_history;
+#[path = "../../finance_client/price_history_cache.rs"]
+mod price_history_cache;
 #[path = "finance_node/protocol.rs"]
 mod protocol;
 #[path = "../../finance_client/quote.rs"]
@@ -549,6 +551,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),
         ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),
+        ("finance_client/price_history_cache.rs", include_str!("../../finance_client/price_history_cache.rs")),
         ("finance_client/native_capacity.rs", include_str!("../../finance_client/native_capacity.rs")),
         ("finance_client/liquidity_migration.rs", include_str!("../../finance_client/liquidity_migration.rs")),
         ("finance_node/migration_repeated.rs", include_str!("finance_node/migration_repeated.rs")),

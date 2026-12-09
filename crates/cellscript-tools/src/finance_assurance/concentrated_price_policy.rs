@@ -10,6 +10,53 @@ use std::path::Path;
 const Q32: u128 = 1 << 32;
 const BPS: u128 = 10_000;
 
+pub(super) fn check_recovery(report: &Value, swaps: &[Value]) -> Result<()> {
+    let idle = &report["concentrated_pools"]["price_history"];
+    let [first, second] = idle["pools"].as_array().context("missing restarted price histories")?.as_slice() else {
+        anyhow::bail!("expected price checkpoints for two pools");
+    };
+    let rollback_height = number(idle, "rollback_height")?;
+    for pool in [first, second] {
+        let recovery = &pool["checkpoint_recovery"];
+        let seed = &recovery["seed"];
+        let initial = &recovery["first"];
+        let rollback = &recovery["rollback"];
+        let replacement = &recovery["replacement"];
+        ensure!(
+            seed["resumed_from"].is_null()
+                && seed["checkpoint_written"] == true
+                && initial["resumed_from"] == rollback["resumed_from"]
+                && replacement["resumed_from"] == rollback["resumed_from"]
+                && number(&rollback["resumed_from"], "height")? == rollback_height
+                && number(rollback, "future_checkpoints")? == 1
+                && number(rollback, "fetched_blocks")? == 1
+                && number(replacement, "replaced_checkpoints")? == 1
+                && recovery["clean_samples_match"] == true,
+            "missing verified price history rollback or reinclusion"
+        );
+        for step in [seed, initial, rollback, replacement] {
+            ensure!(cache_healthy(step), "price checkpoint storage reported errors");
+        }
+    }
+    for swap in swaps {
+        let policy = &swap["price_policy"];
+        let step = &policy["checkpoint_recovery"];
+        let height = number(policy, "tip_height")?;
+        let anchor = number(&step["resumed_from"], "height")?;
+        ensure!(
+            cache_healthy(step)
+                && step["checkpoint_written"] == true
+                && height.checked_sub(anchor).and_then(|span| span.checked_add(1)) == step["fetched_blocks"].as_u64(),
+            "wallet price policy did not use a bounded checkpoint suffix"
+        );
+    }
+    Ok(())
+}
+
+fn cache_healthy(recovery: &Value) -> bool {
+    recovery["cache_errors"].as_array().is_some_and(Vec::is_empty)
+}
+
 pub(super) fn check(
     developer_dir: &Path,
     architect_dir: &Path,

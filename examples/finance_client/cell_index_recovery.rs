@@ -21,7 +21,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const RETAINED: usize = 8;
+pub(super) const RETAINED: usize = 8;
 const DIRECTORY_LIMIT: usize = 128;
 
 pub struct CheckpointStore {
@@ -44,25 +44,7 @@ impl CheckpointStore {
     /// The application owns the key location, outside the cache root. Only
     /// the index writer and its restart processes may read or replace that key.
     pub fn open(root: &Path, key_path: &Path) -> Result<Self> {
-        let mut key = [0; 32];
-        if !read_key(key_path, &mut key)? {
-            SystemRandom::new().fill(&mut key).map_err(|_| anyhow!("generate Cell index checkpoint key"))?;
-            let parent = key_path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            let mut file = tempfile::NamedTempFile::new_in(parent)?;
-            file.write_all(&key)?;
-            file.as_file().sync_all()?;
-            match file.persist_noclobber(key_path) {
-                Ok(_) => {
-                    #[cfg(unix)]
-                    File::open(parent)?.sync_all()?;
-                }
-                Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
-                    ensure!(read_key(key_path, &mut key)?, "Cell index key disappeared during creation");
-                }
-                Err(error) => return Err(error).context("persist Cell index checkpoint key"),
-            }
-        }
-        Ok(Self { root: root.into(), key: hmac::Key::new(hmac::HMAC_SHA256, &key) })
+        Ok(Self { root: root.into(), key: load_writer_key(key_path)? })
     }
 
     /// Reconcile the selected chain before returning or saving any cached data.
@@ -146,16 +128,7 @@ impl CheckpointStore {
         let directory = path.parent().context("missing Cell index checkpoint directory")?;
         fs::create_dir_all(directory)?;
         index.seal_checkpoint(&path, &self.key)?;
-        let paths = candidates(directory)?;
-        // Keep the checkpoint just written, including a lower tip after a reorg.
-        for old in paths.into_iter().rev().filter(|old| old != &path).skip(RETAINED - 1) {
-            match fs::remove_file(old) {
-                Ok(()) => {}
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        Ok(())
+        prune(directory, &path)
     }
 
     pub(super) fn checkpoint_path(&self, scope: &CellIndex, block: BlockRef) -> Result<PathBuf> {
@@ -185,11 +158,24 @@ fn checked_tip(client: &CkbRpcClient) -> Result<BlockRef> {
     Ok(BlockRef { hash, height: header.number() })
 }
 
-fn file_name(tip: BlockRef) -> String {
+pub(super) fn prune(directory: &Path, path: &Path) -> Result<()> {
+    let paths = candidates(directory)?;
+    // Keep the checkpoint just written, including a lower tip after a reorg.
+    for old in paths.into_iter().rev().filter(|old| old != path).skip(RETAINED - 1) {
+        match fs::remove_file(old) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn file_name(tip: BlockRef) -> String {
     format!("{:020}-{}.checkpoint", tip.height, hex::encode(tip.hash))
 }
 
-fn candidates(directory: &Path) -> Result<Vec<PathBuf>> {
+pub(super) fn candidates(directory: &Path) -> Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -215,6 +201,28 @@ fn candidates(directory: &Path) -> Result<Vec<PathBuf>> {
     }
     paths.sort_unstable();
     Ok(paths)
+}
+
+pub(super) fn load_writer_key(key_path: &Path) -> Result<hmac::Key> {
+    let mut key = [0; 32];
+    if !read_key(key_path, &mut key)? {
+        SystemRandom::new().fill(&mut key).map_err(|_| anyhow!("generate Cell index checkpoint key"))?;
+        let parent = key_path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(&key)?;
+        file.as_file().sync_all()?;
+        match file.persist_noclobber(key_path) {
+            Ok(_) => {
+                #[cfg(unix)]
+                File::open(parent)?.sync_all()?;
+            }
+            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+                ensure!(read_key(key_path, &mut key)?, "Cell index key disappeared during creation");
+            }
+            Err(error) => return Err(error).context("persist Cell index checkpoint key"),
+        }
+    }
+    Ok(hmac::Key::new(hmac::HMAC_SHA256, &key))
 }
 
 fn read_key(path: &Path, key: &mut [u8; 32]) -> Result<bool> {

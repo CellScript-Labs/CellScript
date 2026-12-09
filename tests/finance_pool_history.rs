@@ -46,7 +46,7 @@ use ckb_types::{
 };
 use concentrated_history::ConcentratedHistory;
 use concentrated_pool::{script_hash, PoolKey};
-use pool_history::{HistoryWindow, PoolHistory, PoolHistoryError, PoolSource, TimedBlock, MAX_REPLAY_BLOCKS};
+use pool_history::{HistoryReplay, HistoryWindow, PoolHistory, PoolHistoryError, PoolSource, TimedBlock, MAX_REPLAY_BLOCKS};
 use price_consumer::{check_a_for_b, check_concentrated, ConcentratedExecution, ConsumerError, ConsumerPolicy, Execution};
 use price_history::HistoryError;
 
@@ -157,8 +157,8 @@ fn transition(
 fn block(parent: Option<&TimedBlock>, median_millis: u64, txs: Vec<TransactionView>) -> TimedBlock {
     let number = parent.map_or(0, |parent| parent.block.number() + 1);
     let parent_hash = parent.map_or_else(packed::Byte32::default, |parent| parent.block.hash());
-    let header =
-        HeaderBuilder::default().number(number).parent_hash(parent_hash).epoch(EpochNumberWithFraction::new(0, number, 10)).build();
+    let epoch = EpochNumberWithFraction::new(number / 10, number % 10, 10);
+    let header = HeaderBuilder::default().number(number).parent_hash(parent_hash).epoch(epoch).build();
     TimedBlock { block: BlockBuilder::default().header(header).transactions(txs).build(), median_millis }
 }
 
@@ -331,6 +331,42 @@ fn replay(source: &PoolSource, blocks: &[&TimedBlock], retention: usize) -> Resu
         let observed = blocks.iter().find(|block| block.block.number() == height).ok_or(PoolHistoryError::BlockRange)?;
         Ok(TimedBlock { block: observed.block.clone(), median_millis: observed.median_millis })
     })
+}
+
+#[test]
+fn price_replay_resumes_three_blocks_in_a_pool_older_than_the_cold_scan_limit() {
+    let fixture = Fixture::new();
+    let mut blocks = vec![fixture.first];
+    let anchor_height = MAX_REPLAY_BLOCKS + 2;
+    let tip_height = anchor_height + 2;
+    let change = transition(&fixture.source, &fixture.configuration, Some(&fixture.source.creation), 1, 12, 33);
+    for height in 1..=tip_height {
+        let transactions = if height == anchor_height + 1 { vec![change.clone()] } else { Vec::new() };
+        blocks.push(block(blocks.last(), 10 + height as u64, transactions));
+    }
+    let anchor = reference(&blocks[anchor_height]);
+    let tip = reference(&blocks[tip_height]);
+    let load = |height| Ok::<_, PoolHistoryError>(blocks[height as usize].clone());
+    assert!(matches!(PoolHistory::replay(&fixture.source, tip, 3, load), Err(PoolHistoryError::BlockRange)));
+    let cold = HistoryReplay { tip: anchor, retention: 3, fetch_limit: (tip_height + 1) as u64 };
+    let initial = PoolHistory::replay_bounded(&fixture.source, cold, None, load).unwrap();
+    let mut visited = Vec::new();
+    let warm = HistoryReplay { tip, retention: 3, fetch_limit: 3 };
+    let resumed = PoolHistory::replay_bounded(&fixture.source, warm, Some(initial.snapshot()), |height| {
+        visited.push(height);
+        load(height)
+    })
+    .unwrap();
+    assert_eq!(visited, [anchor.height, anchor.height + 1, tip.height]);
+    let full = PoolHistory::replay_bounded(&fixture.source, HistoryReplay { tip, ..cold }, None, load).unwrap();
+    assert_eq!(resumed.samples(), full.samples());
+    let quote = |history: &PoolHistory| {
+        history.quote(tip, initial.covered_millis() - 1, full.covered_millis(), full.covered_millis(), 0).unwrap()
+    };
+    assert_eq!(quote(&resumed), quote(&full));
+    let mut bad = initial.snapshot();
+    bad.through += 1;
+    assert!(matches!(PoolHistory::replay_bounded(&fixture.source, warm, Some(bad), load), Err(PoolHistoryError::ClockOrder)));
 }
 
 #[test]

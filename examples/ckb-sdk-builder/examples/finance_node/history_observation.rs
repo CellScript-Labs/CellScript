@@ -3,9 +3,13 @@ use super::{
     bundle,
     cell_index::BlockRef,
     checked_operation_with_budget, operations, original_observation,
-    pool_history::{read_node_history, Market, PoolHistory, PoolHistoryError, PoolPriceQuote, PoolSample, PoolSource},
+    pool_history::{
+        read_node_history, HistoryReplay, Market, PoolHistory, PoolHistoryError, PoolPriceQuote, PoolSample, PoolSource,
+        MAX_REPLAY_BLOCKS,
+    },
     price_consumer::{check_a_for_b, ConsumerError, ConsumerPolicy, Execution},
     price_history::{HistoryError, MAX_OBSERVATIONS},
+    price_history_cache::{PriceHistoryRecovery, PriceHistoryStore},
     protocol::{self, Pool, Programs, Wallet},
     quote,
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
@@ -172,15 +176,21 @@ fn wallet_clock_millis() -> Result<u64> {
 pub struct Observation {
     history: PoolHistory,
     tip: BlockRef,
+    recovery: PriceHistoryRecovery,
+}
+
+pub fn price_store(node: &Backend) -> Result<PriceHistoryStore> {
+    PriceHistoryStore::open(&node.run_dir.join("price-history"), &node.run_dir.join("price-history.key"))
 }
 
 impl Observation {
     pub fn read(node: &Backend, source: &PoolSource, expected_state: &packed::OutPoint) -> Result<Self> {
         let tip = node.rpc.get_tip_header()?;
         let tip = BlockRef { hash: tip.hash.into(), height: tip.inner.number.value() };
-        let history = read_node_history(source, tip, MAX_OBSERVATIONS, &node.rpc)?;
+        let request = HistoryReplay { tip, retention: MAX_OBSERVATIONS, fetch_limit: MAX_REPLAY_BLOCKS as u64 };
+        let (history, recovery) = price_store(node)?.read_pool(source, request, &node.rpc)?;
         ensure!(history.samples().back().is_some_and(|sample| sample.state == *expected_state), "unexpected end of pool history");
-        Ok(Self { history, tip })
+        Ok(Self { history, tip, recovery })
     }
 
     pub fn confirm_orphaned(&self, node: &Backend) -> Result<()> {
@@ -188,9 +198,20 @@ impl Observation {
         Ok(())
     }
 
-    pub fn save(&self, node: &Backend, rollback: &Self, later: &Self) -> Result<()> {
+    pub fn save(&self, node: &Backend, source: &PoolSource, rollback: &Self, later: &Self) -> Result<()> {
         let first = self.quote()?;
         let second = later.quote()?;
+        let clean = read_node_history(source, later.tip, MAX_OBSERVATIONS, &node.rpc)?;
+        ensure!(
+            self.recovery.resumed_from == Some(rollback.tip)
+                && rollback.recovery.resumed_from == Some(rollback.tip)
+                && rollback.recovery.future_checkpoints == 1
+                && later.recovery.resumed_from == Some(rollback.tip)
+                && later.recovery.replaced_checkpoints == 1
+                && later.history.samples() == clean.samples()
+                && later.history.covered_millis() == clean.covered_millis(),
+            "constant-product price restart differs from clean recovery after reinclusion"
+        );
         let original = self.history.samples().back().context("missing first inclusion sample")?;
         let reobserved = later.history.samples().back().context("missing second inclusion sample")?;
         ensure!(
@@ -220,6 +241,7 @@ impl Observation {
             "old_snapshot_rejected":true,
             "node_median_unavailable_for_orphaned_tip":true,
             "independent_weighted_price_matches":true,
+            "checkpoint_recovery":{"first":self.recovery,"rollback":rollback.recovery,"replacement":later.recovery,"clean_samples_match":true},
         });
         fs::write(node.run_dir.join("finance-pool-price-history.json"), serde_json::to_vec_pretty(&report)?)?;
         Ok(())

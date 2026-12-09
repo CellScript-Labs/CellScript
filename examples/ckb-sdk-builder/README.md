@@ -336,7 +336,10 @@ the restored revision, rejects the old snapshot under the new tip, and
 compares each weighted price with an independent calculation over all
 observed reserves. `finance-pool-price-history.json` records the exact
 sample coordinates, window endpoints, fork observations and quotes.
-The reported time window excludes its end instant.
+It also records the reopened checkpoint at inclusion, rollback and
+reinclusion. The fixture compares the recovered samples with clean replay
+and measures packed blocks fetched for each recovery. The reported time
+window excludes its end instant.
 
 The wallet consumer then prices an exact-input A-for-B swap on the replacement
 branch. It supplies a local wall-clock reading and checks the window's age,
@@ -560,12 +563,14 @@ bytes for `concentrated-swap-reinvest` and
 `concentrated-withdraw-swap-reinvest` in the reports.
 [Artifact assurance acceptance](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
-Check automatic tick recovery, historical swap limits and the committed
-Position fee quotes for each receipt architecture after both runs finish.
+Check automatic tick and price history recovery, historical swap limits
+and the committed Position fee quotes after both runs finish.
 The wallet checks one price window for its B-for-A exact-input swap and
 another for the A-for-B exact-output swap. It rejects a stricter historical
 limit before signing and signs the receipt with the admitted floor or cap.
-The paired check recalculates both limits and reads the signed receipt data.
+The paired check recalculates both limits, reads the signed receipt data
+and verifies the checkpoint recovery evidence. The historical comparison
+uses the selected node's confirmed median times.
 The fee fixture covers
 a one-sided partial payout, the rebuilt remainder, a second owner at the
 same ticks and a retired Position after transfer. It checks the quoted
@@ -575,7 +580,7 @@ predecessors and confirmed successors for each collection.
 for lane in concentrated-pool concentrated-unified; do
   cargo run --locked -p cellscript-tools -- check-finance-tick-recovery \
     "target/finance-node/$lane-developer" "target/finance-node/$lane-architect" \
-    --cellc target/debug/cellc --require-position-fee-quotes --require-price-policy || exit
+    --cellc target/debug/cellc --require-position-fee-quotes --require-price-checkpoints || exit
 done
 ```
 
