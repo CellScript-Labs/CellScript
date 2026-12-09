@@ -504,7 +504,9 @@ Position migration and `cellscript-tools check-finance-route-assurance`
 for the split and unified mixed-pool routes. Use
 `cellscript-tools check-finance-inventory-assurance` for direct, child and
 Type receipt inventory quotes, and `cellscript-tools check-finance-tick-recovery`
-for the concentrated swap and checkpoint fixtures. Use
+for the concentrated swap and checkpoint fixtures. Add
+`--require-position-fee-quotes` to include the four live Position collections
+in the same paired acceptance. Use
 `cellscript-tools check-finance-fee-assurance` for the governed fee
 treasury and extension lanes. Pass `--require-live-claims` for the indexed
 collection and adjustment fixtures. These checks require Developer

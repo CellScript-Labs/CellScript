@@ -560,14 +560,17 @@ bytes for `concentrated-swap-reinvest` and
 `concentrated-withdraw-swap-reinvest` in the reports.
 [Artifact assurance acceptance](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
-Check automatic tick recovery for each receipt architecture after both
-runs finish.
+Check automatic tick recovery and the committed Position fee quotes for
+each receipt architecture after both runs finish. The fee fixture covers
+a one-sided partial payout, the rebuilt remainder, a second owner at the
+same ticks and a retired Position after transfer. It checks the quoted
+predecessors and confirmed successors for each collection.
 
 ```bash
 for lane in concentrated-pool concentrated-unified; do
   cargo run --locked -p cellscript-tools -- check-finance-tick-recovery \
     "target/finance-node/$lane-developer" "target/finance-node/$lane-architect" \
-    --cellc target/debug/cellc || exit
+    --cellc target/debug/cellc --require-position-fee-quotes || exit
 done
 ```
 
@@ -1134,7 +1137,10 @@ Run the same command with `--lane signed-position-intent` and a fresh
 `--run-dir`. The lane issues both assets, opens and funds a range, and
 transfers one Position into a scoped mandate. It compares registered and
 detached authorization with identical raw transaction bytes and confirms
-collection after an independent donation moves the pool. It also exercises
+collection after an independent donation moves the pool. Both forms use
+the same authenticated live Position fee quote as the direct owner builder.
+A new quote selects the confirmed successor before the delegate rebuilds
+and signs. It also exercises
 a one-sided fee collection, exact release to the beneficiary, nonce reuse,
 revocation, and owner recovery of the Position and mandate capacity.
 [Position mandate layout](../finance/signed-position-intent/README.md)

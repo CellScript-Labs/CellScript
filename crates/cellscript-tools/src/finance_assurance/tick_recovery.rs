@@ -6,6 +6,12 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
 const TRADES: [&str; 2] = ["concentrated-swap-up-to-empty-range", "concentrated-swap-down-from-empty-range"];
+const COLLECTIONS: [&str; 4] = [
+    "concentrated-partial-fees-second-owner",
+    "concentrated-collect-second-owner",
+    "concentrated-collect-first-owner",
+    "concentrated-recipient-collects-retired-fees",
+];
 
 fn verify_recovery(report: &Value) -> Result<&[Value]> {
     let swaps = report["concentrated_pools"]["first_position"]["shared_range"]["swap_settlement"]
@@ -58,7 +64,7 @@ fn verify_recovery(report: &Value) -> Result<&[Value]> {
     Ok(swaps)
 }
 
-pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result<()> {
+pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_position_fee_quotes: bool) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     let lane = developer["selected_lane"].as_str().context("missing concentrated lane")?;
     ensure!(matches!(lane, "concentrated-pool" | "concentrated-unified"), "expected a concentrated settlement lane");
@@ -83,6 +89,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
         }
     }
     let mut settlements = BTreeMap::new();
+    let mut collections = BTreeMap::new();
     for (developer, architect) in paired_cases(&developer, &architect)? {
         let name = developer["case"].as_str().context("missing concentrated case name")?;
         for field in [
@@ -98,7 +105,8 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
             ensure!(developer[field] == architect[field], "{name}: {field} differs");
         }
         let has_bundle = compare_bundle(developer, architect, name)?;
-        if TRADES.contains(&name) {
+        let is_collection = require_position_fee_quotes && COLLECTIONS.contains(&name);
+        if TRADES.contains(&name) || is_collection {
             ensure!(
                 has_bundle
                     && developer["status"] == "node-committed"
@@ -110,10 +118,47 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
                 let measure = &developer["node_admission"]["tx_pool"][field];
                 ensure!(measure.is_u64() && measure == &architect["node_admission"]["tx_pool"][field], "{name}: {field} differs");
             }
-            ensure!(settlements.insert(name, developer).is_none(), "{name}: duplicate tick recovery trade");
+            ensure!(settlements.insert(name, developer).is_none(), "{name}: duplicate tick recovery settlement");
+        }
+        if is_collection {
+            let left = verify_collection(developer, name)?;
+            let right = verify_collection(architect, name)?;
+            for (key, value) in left.as_object().context("missing Position fee quote")? {
+                if key != "quote_block" {
+                    ensure!(value == &right[key], "{name}: quoted {key} differs across assurance modes");
+                }
+            }
+            ensure!(collections.insert(name, left).is_none(), "{name}: duplicate Position collection quote");
         }
     }
-    ensure!(settlements.len() == TRADES.len(), "missing committed tick recovery trades");
+    ensure!(
+        settlements.len() == TRADES.len() + if require_position_fee_quotes { COLLECTIONS.len() } else { 0 },
+        "missing committed tick recovery settlements"
+    );
+    if require_position_fee_quotes {
+        let partial = collections[COLLECTIONS[0]];
+        let remainder = collections[COLLECTIONS[1]];
+        let other = collections[COLLECTIONS[2]];
+        let retired = collections[COLLECTIONS[3]];
+        ensure!(
+            partial["fees"] == serde_json::json!([50, 0])
+                && partial["remaining"] == serde_json::json!([75, 250])
+                && remainder["position_type"] == partial["position_type"]
+                && remainder["owner"] == partial["owner"]
+                && remainder["predecessors"][3] == partial["position_out_point"]
+                && remainder["available"] == partial["remaining"]
+                && remainder["fraction_q64"] == partial["fraction_q64"]
+                && remainder["remaining"] == serde_json::json!([0, 0])
+                && other["owner"] != partial["owner"]
+                && other["position_type"] != partial["position_type"]
+                && other["range"] == partial["range"]
+                && retired["position_type"] == other["position_type"]
+                && retired["owner"] != other["owner"]
+                && retired["liquidity"] == 0
+                && retired["remaining"] == serde_json::json!([0, 0]),
+            "missing partial, same-range, or retired Position fee continuity"
+        );
+    }
     qualify_pair(
         developer_dir,
         architect_dir,
@@ -123,4 +168,39 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
         cellc,
         DeveloperReplay::Shared,
     )
+}
+
+fn verify_collection<'a>(case: &'a Value, name: &str) -> Result<&'a Value> {
+    let quote = &case["position_fee_quote"];
+    let points = quote["predecessors"].as_array().context("missing Position fee predecessors")?;
+    let successors = quote["successors"].as_array().context("missing Position fee successors")?;
+    let raw = case["raw_transaction_hash"].as_str().context("missing committed Position fee transaction")?;
+    ensure!(points.len() == 4 && successors.len() == 4, "{name}: incomplete Position fee Cell roles");
+    for (slot, (before, after)) in points.iter().zip(successors).enumerate() {
+        let successor = format!("{raw}{}", hex::encode((slot as u32).to_le_bytes()));
+        ensure!(
+            before == &case["inputs"][slot]["out_point"] && after.as_str() == Some(successor.as_str()),
+            "{name}: quote does not bind the committed Position fee Cell role at {slot}"
+        );
+    }
+    for slot in 0..2 {
+        let amount = |field| quote[field][slot].as_u64().context("missing Position fee amount");
+        ensure!(
+            amount("available")?.checked_sub(amount("fees")?) == Some(amount("remaining")?),
+            "{name}: Position fee liability does not reconcile"
+        );
+    }
+    ensure!(
+        quote["owner"].is_string()
+            && quote["root"].is_string()
+            && quote["quote_block"].is_string()
+            && quote["proof_bytes"] == 1026
+            && quote["position_out_point"] == quote["successors"][3]
+            && quote["previous_quote_stale"] == true
+            && quote["overcollection_rejected_before_signing"] == true
+            && quote["resumed_cell_index"] == true
+            && quote["resumed_tick_index"] == true,
+        "{name}: incomplete freshness or verified Position fee quote"
+    );
+    Ok(quote)
 }

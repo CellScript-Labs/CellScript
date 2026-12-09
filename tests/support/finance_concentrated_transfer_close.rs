@@ -12,7 +12,12 @@ fn check_wallet_operation(ledger: &Ledger, tx: &TransactionView, label: &str) {
 
 fn validate_position<'a>(programs: &'a Programs, ledger: &'a Ledger, position: &Position) -> PositionCell<'a> {
     let (output, data) = &ledger.live[&position.point];
-    PositionCell::read(&programs.position.metadata, output, data, &position.script, position.opening.pool).unwrap()
+    let verified = PositionCell::read(&programs.position.metadata, output, data, &position.script, position.opening.pool).unwrap();
+    let (opening, account) = verified.fee_state().unwrap();
+    assert_eq!(opening.boundaries, position.opening.boundaries);
+    assert_eq!(opening.liquidity, position.opening.liquidity);
+    assert_eq!(account, position.account);
+    verified
 }
 
 fn retire_liquidity(fixture: &mut PoolFixture<'_>, position: &mut Position) {

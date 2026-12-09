@@ -264,6 +264,22 @@ at the selected tip. Invalid files and replaced branch checkpoints can
 fall back to an older valid snapshot or a bounded replay from creation.
 The recovery record identifies the selected checkpoint and skipped candidates.
 
+[`PositionFeeDeployment`](concentrated_position_fees.rs) quotes fees for
+one exact concentrated Position Type at a confirmed node tip. Supply the
+admitted pool, the generated layouts and the deployment's tick contracts.
+The reader joins the pool state, its two sibling reserves and the Position
+with the tick snapshot authenticated against that pool's committed root.
+The quote retains all four OutPoints and creation coordinates, the accrued
+whole amounts, fractional Q64 carry and the canonical two-opening proof.
+
+Use `collection` to request a full or partial payout, including a one-sided
+payout. A zero payout can record accrual with no reserve debit. An
+overcollection returns an error. A retired Position uses its carried fees
+even when the underlying ticks have been removed. Recheck all predecessors
+with `freshness` before passing the proof and generated entry witnesses
+to the existing signed builder.
+[Pinned Position fee fixture](../ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
+
 [`share_portfolio.rs`](share_portfolio.rs) reads ordinary constant-product
 LP Cells for an exact pool and owner Lock. A subscription compares complete
 wallet snapshots at selected node tips. A holding carries its exact

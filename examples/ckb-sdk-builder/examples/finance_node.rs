@@ -29,6 +29,8 @@ mod concentrated;
 mod concentrated_history;
 #[path = "../../finance_client/concentrated_pool.rs"]
 mod concentrated_pool;
+#[path = "../../finance_client/concentrated_position_fees.rs"]
+mod concentrated_position_fees;
 #[path = "../../finance_client/concentrated_position_migration.rs"]
 #[allow(dead_code)]
 mod concentrated_position_migration;
@@ -487,6 +489,7 @@ fn application_source_hashes() -> Value {
         ("support/frozen_artifact.rs", include_str!("support/frozen_artifact.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
+        ("finance_node/concentrated_multiple_positions.rs", include_str!("finance_node/concentrated_multiple_positions.rs")),
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
         ("finance_node/fee_treasury.rs", include_str!("finance_node/fee_treasury.rs")),
         ("finance_node/fee_treasury/extension.rs", include_str!("finance_node/fee_treasury/extension.rs")),
@@ -541,6 +544,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
         ("finance_client/cell_index_recovery.rs", include_str!("../../finance_client/cell_index_recovery.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
+        ("finance_client/concentrated_position_fees.rs", include_str!("../../finance_client/concentrated_position_fees.rs")),
         ("finance_client/concentrated_history.rs", include_str!("../../finance_client/concentrated_history.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),

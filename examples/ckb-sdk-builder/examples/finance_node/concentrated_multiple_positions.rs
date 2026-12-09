@@ -1,5 +1,5 @@
 use super::*;
-use crate::{concentrated_pool::PositionCell, CommitBudget};
+use crate::{concentrated_pool::PositionCell, route_quote_rpc::QuoteFreshness, CommitBudget};
 
 #[path = "concentrated_swap_settlement.rs"]
 mod swaps;
@@ -13,6 +13,12 @@ struct Position {
     script: packed::Script,
     account: FeeAccount,
     point: packed::OutPoint,
+}
+
+struct CollectionRequest<'a> {
+    expected: [u128; 2],
+    payout: [u128; 2],
+    label: &'a str,
 }
 
 pub(super) fn observe(
@@ -47,20 +53,46 @@ pub(super) fn observe(
     donate(node, programs, pool, live, first, LATE, "concentrated-with-two-position-owners")?;
     let first_payment = EARLY.map(|amount| 2 * u128::from(amount));
     let second_payment = EARLY.map(u128::from);
-    let second = collect(node, programs, pool, live, peer, &second_position, (second_payment, "concentrated-collect-second-owner"))?;
+    let partial_payment = [50, 0];
+    let (continued, partial) = collect(
+        node,
+        programs,
+        pool,
+        live,
+        peer,
+        &second_position,
+        CollectionRequest { expected: second_payment, payout: partial_payment, label: "concentrated-partial-fees-second-owner" },
+    )?;
+    let remaining = std::array::from_fn(|asset| second_payment[asset] - partial_payment[asset]);
+    let (_, second) = collect(
+        node,
+        programs,
+        pool,
+        live,
+        peer,
+        &continued,
+        CollectionRequest { expected: remaining, payout: remaining, label: "concentrated-collect-second-owner" },
+    )?;
     ensure!(
         node.refresh(&first_position.point)?.0.type_().to_opt() == Some(first_position.script.clone()),
         "collecting the second position changed the first"
     );
-    let first_collection =
-        collect(node, programs, pool, live, first, &first_position, (first_payment, "concentrated-collect-first-owner"))?;
+    let (_, first_collection) = collect(
+        node,
+        programs,
+        pool,
+        live,
+        first,
+        &first_position,
+        CollectionRequest { expected: first_payment, payout: first_payment, label: "concentrated-collect-first-owner" },
+    )?;
     ensure!(live.balances.position_fees == [1; 2], "shared fees did not preserve the earlier rounding residue");
     let remaining_fee_inventory = live.balances.position_fees;
     let shared_active_liquidity = live.balances.liquidity;
     let lifecycle = transfer_and_close(node, programs, pool, live, first, peer)?;
     let swap_settlement = swaps::observe(node, programs, pool, live, first)?;
     Ok(json!({"opening":opening, "early_donation":EARLY, "late_donation":LATE, "active_liquidity":shared_active_liquidity,
-        "first":first_collection, "second":second, "remaining_fee_inventory":remaining_fee_inventory,
+        "first":first_collection, "second":second, "second_partial":partial, "remaining_fee_inventory":remaining_fee_inventory,
         "transfer_and_close":lifecycle,"swap_settlement":swap_settlement}))
 }
 
@@ -94,8 +126,15 @@ fn transfer_and_close(
     ensure!(live.position.liquidity == 0 && live.balances.liquidity == 4000, "withdrawal changed the other owner's liquidity");
     let position =
         Position { opening: live.position, script: live.script.clone(), account: live.account, point: live.cells[3].clone() };
-    let collection =
-        collect(node, programs, pool, live, recipient, &position, (owed, "concentrated-recipient-collects-retired-fees"))?;
+    let (_, collection) = collect(
+        node,
+        programs,
+        pool,
+        live,
+        recipient,
+        &position,
+        CollectionRequest { expected: owed, payout: owed, label: "concentrated-recipient-collects-retired-fees" },
+    )?;
     let (output, data) = node.refresh(&live.cells[3])?;
     let observed = PositionCell::read(&programs.position.metadata, &output, &data, &live.script, live.position.pool)
         .context("unbound position before close")?;
@@ -240,38 +279,68 @@ fn collect(
     live: &mut LivePosition,
     wallet: &mut Wallet,
     position: &Position,
-    (expected, label): ([u128; 2], &str),
-) -> Result<Value> {
-    let prior = live.balances;
-    let [lower, upper] = position.opening.boundaries;
-    let range = TickRange::new(lower, upper, pool.key.spacing).context("invalid shared position bounds")?;
-    let tree = TickIndex::reconstruct(position.opening.pool, prior.root, [lower, upper].into_iter().zip(live.ticks))
-        .map_err(|error| anyhow::anyhow!("shared range collection root: {error:?}"))?;
-    let inside = range
-        .inside_growth(prior.tick, prior.growth, live.ticks[0].growth_outside, live.ticks[1].growth_outside)
-        .context("invalid current inside growth")?;
-    let (paid, account) =
-        position.account.accrue(position.opening.liquidity, inside, prior.growth).context("shared-range accrual")?.quote_collection();
-    ensure!(paid == expected, "owner's fee quote disagrees with the independent share");
-    let [a, b] = std::array::from_fn(|i| prior.position_fees[i].checked_sub(paid[i]));
-    let next = PoolBalances { position_fees: [a.context("A fees")?, b.context("B fees")?], revision: prior.revision + 1, ..prior };
+    request: CollectionRequest<'_>,
+) -> Result<(Position, Value)> {
+    let CollectionRequest { expected, payout, label } = request;
+    let quote = quote_position_fees(node, programs, pool, &position.script)?;
+    let points = quote.predecessors.each_ref().map(|cell| cell.out_point.clone());
+    ensure!(
+        quote.accrued.owed == expected
+            && quote.balances == live.balances
+            && points[..3] == live.cells[..3]
+            && points[3] == position.point
+            && quote.predecessors[3].output.lock() == node.owner(wallet.key)
+            && quote.position.owner == position.opening.owner,
+        "live Position fee quote disagrees with its owner, pool or independently calculated share"
+    );
+    ensure!(quote.collection([expected[0] + 1, 0]).is_err(), "Position quote admitted overcollection");
+    let settlement = quote.collection(payout)?;
+    let next = settlement.pool;
+    let account = settlement.account;
     let mut outputs = pool_cells(programs, pool, next)?;
-    let data = programs.position.data("PositionState", &position.opening.fields_with_fees(account))?;
-    outputs.push(cell(node.owner(wallet.key), Some(position.script.clone()), data));
-    for (asset, quantity) in paid.into_iter().enumerate() {
-        outputs.push(token_cell(&programs.asset, node, &pool.key.assets[asset], wallet.key, quantity)?);
+    let data = programs.position.data("PositionState", &quote.position.fields_with_fees(account))?;
+    outputs.push((quote.predecessors[3].output.clone(), data.into()));
+    for (asset, quantity) in payout.into_iter().enumerate() {
+        let payment = if quantity == 0 {
+            cell(node.owner(wallet.key), None, vec![])
+        } else {
+            token_cell(&programs.asset, node, &pool.key.assets[asset], wallet.key, quantity)?
+        };
+        outputs.push(payment);
     }
-    let mut inputs = live.cells[..3].to_vec();
-    inputs.extend([position.point.clone(), wallet.funding()?]);
-    let proof = tree.position_fee_proof(range);
-    let collected = position_transaction(node, programs, wallet, &inputs, outputs, &proof, (label, 4352, 1280))?;
+    let mut inputs = points.to_vec();
+    inputs.push(wallet.funding()?);
+    ensure!(quote.freshness(&node.rpc)? == QuoteFreshness::Current, "Position fee snapshot changed before signing");
+    let collected = position_transaction(node, programs, wallet, &inputs, outputs, &quote.proof, (label, 4352, 1280))?;
     live.cells[..3].clone_from_slice(&collected[..3]);
     if live.cells[3] == position.point {
         live.cells[3] = collected[3].clone();
         live.account = account;
     }
     live.balances = next;
-    Ok(json!({"owner":prefixed(&position.opening.owner), "position_out_point":prefixed(collected[3].as_slice()), "fees":paid}))
+    let after = quote_position_fees(node, programs, pool, &position.script)?;
+    ensure!(
+        after.accrued == account
+            && after.balances == next
+            && after.predecessors.each_ref().map(|cell| cell.out_point.clone()) == collected[..4]
+            && after.cell_recovery.resumed_from == Some(quote.cell_recovery.selected)
+            && after.tick_recovery.resumed_from == Some(quote.cell_recovery.selected)
+            && matches!(quote.freshness(&node.rpc)?, QuoteFreshness::TipChanged(_)),
+        "Position fee quote did not follow the committed successor or invalidate its predecessor"
+    );
+    let evidence = json!({
+        "owner":prefixed(&position.opening.owner), "position_type":prefixed(&script_hash(&position.script)),
+        "position_out_point":prefixed(collected[3].as_slice()),"fees":payout,"available":expected,"remaining":account.owed,
+        "fraction_q64":account.fraction,"range":quote.position.boundaries,"root":prefixed(&quote.balances.root),
+        "liquidity":quote.position.liquidity,"proof_bytes":quote.proof.len(),
+        "predecessors":quote.predecessors.each_ref().map(|cell|prefixed(cell.out_point.as_slice())),
+        "successors":after.predecessors.each_ref().map(|cell|prefixed(cell.out_point.as_slice())),
+        "quote_block":prefixed(&quote.origin.tip),"quote_height":quote.origin.height,"successor_height":after.origin.height,
+        "resumed_cell_index":after.cell_recovery.resumed_from.is_some(),"resumed_tick_index":after.tick_recovery.resumed_from.is_some(),
+        "previous_quote_stale":true,"overcollection_rejected_before_signing":true,
+    });
+    node.records.last_mut().context("missing committed Position fee collection")?["position_fee_quote"] = evidence.clone();
+    Ok((Position { opening: quote.position, script: position.script.clone(), account, point: collected[3].clone() }, evidence))
 }
 
 pub(super) fn position_transaction(

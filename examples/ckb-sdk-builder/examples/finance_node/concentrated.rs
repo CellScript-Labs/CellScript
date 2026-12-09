@@ -5,6 +5,7 @@ use super::{
     cell_index_rpc::sync_node_tip,
     concentrated_history::{read_concentrated_history, ConcentratedHistory, ConcentratedSample},
     concentrated_pool::{script_hash, PoolBalances, PoolKey, PositionOpening, SettlementDeployment, KEY_BYTES, STATE_BYTES},
+    concentrated_position_fees::{PositionFeeCache, PositionFeeDeployment, PositionFeeQuote},
     concentrated_positions::{quote_donation, quote_principal, FeeAccount, FundingChange, TickRange, MAX_PRICE, MIN_PRICE},
     concentrated_range_settlement::{prepare_funding, PositionFunding},
     concentrated_swaps::{self as range, Amount, Direction, Request, Snapshot, Stop},
@@ -14,6 +15,7 @@ use super::{
         TickCheckpoint, TickContracts, TickSnapshot,
     },
     concentrated_tick_index::{RangeLiquidityChange, Tick, TickIndex},
+    pool_discovery::index_store,
     pool_history::{HistoryWindow, PoolHistoryError, PoolSource},
     price_history::{HistoryError, MAX_OBSERVATIONS},
     protocol::{deploy_and_fund, deploy_code, issue_asset, reserve_cell, token_cell, value, Wallet},
@@ -1010,6 +1012,30 @@ fn observe_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef
 fn observe_cached_ticks(node: &Backend, programs: &Programs, pool: &Pool, tip: BlockRef) -> Result<CachedTickSnapshot> {
     with_tick_contracts(node, programs, pool, |source, contracts| {
         Ok(read_ticks_cached(source, &pool.key, contracts, tip, COLD_REPLAY, &tick_cache_root(node), &node.rpc)?)
+    })
+}
+
+fn quote_position_fees(node: &Backend, programs: &Programs, pool: &Pool, position: &packed::Script) -> Result<PositionFeeQuote> {
+    let reserve_layout =
+        fixed_cell_contracts(&programs.reserve.metadata)?.remove("ReserveData").context("missing Position fee reserve layout")?;
+    let cells = index_store(&node.run_dir)?;
+    let tick_directory = node.run_dir.join("position-fee-ticks");
+    let cache = PositionFeeCache {
+        cells: &cells,
+        tick_directory: &tick_directory,
+        rollback_depth: 64,
+        cell_fetch_limit: 4096,
+        tick_replay: COLD_REPLAY,
+    };
+    with_tick_contracts(node, programs, pool, |source, contracts| {
+        PositionFeeDeployment {
+            pool: source,
+            key: &pool.key,
+            ticks: contracts,
+            position_metadata: &programs.position.metadata,
+            reserve_layout: &reserve_layout,
+        }
+        .discover(&node.rpc, &cache, position)
     })
 }
 

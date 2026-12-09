@@ -6,6 +6,7 @@ mod client;
 use super::super::{
     backend::{CELL_CAPACITY, FEE},
     protocol::deploy_code_and_fund,
+    route_quote_rpc::QuoteFreshness,
     signed_intent::{bytes_record, checked_signature, pinned_verifier, VERIFIER_NAME},
 };
 use super::*;
@@ -158,6 +159,7 @@ struct Collection {
     payout: [u128; 2],
     account: FeeAccount,
     balances: PoolBalances,
+    quote: PositionFeeQuote,
 }
 
 impl Collection {
@@ -171,28 +173,22 @@ impl Collection {
         funding: &packed::OutPoint,
         delegate: u8,
     ) -> Result<Self> {
-        let current = position.balances;
-        let boundaries = position.position.boundaries;
-        let range = TickRange::new(boundaries[0], boundaries[1], pool.key.spacing).context("invalid delegated range")?;
-        let index = TickIndex::reconstruct(position.position.pool, current.root, boundaries.into_iter().zip(position.ticks))
-            .map_err(|error| anyhow::anyhow!("delegated position tick root: {error:?}"))?;
-        let inside = range
-            .inside_growth(current.tick, current.growth, position.ticks[0].growth_outside, position.ticks[1].growth_outside)
-            .context("invalid delegated inside-growth quote")?;
-        let (payout, account) = position
-            .account
-            .accrue(position.position.liquidity, inside, current.growth)
-            .context("invalid delegated position fee quote")?
-            .quote_collection();
-        let balances = PoolBalances {
-            position_fees: [current.position_fees[0] - payout[0], current.position_fees[1] - payout[1]],
-            revision: current.revision + 1,
-            ..current
-        };
+        let quote = quote_position_fees(node, programs, pool, &position.script)?;
+        let points = quote.predecessors.each_ref().map(|cell| cell.out_point.clone());
+        ensure!(
+            points == position.cells.as_slice()
+                && quote.predecessors[3].output.lock() == intent.script(&mandate.domain.instance)
+                && quote.balances == position.balances,
+            "delegated Position fee quote disagrees with the committed custody scope"
+        );
+        let payout = quote.accrued.owed;
+        let collection = quote.collection(payout)?;
+        let account = collection.account;
+        let balances = collection.pool;
         let mut outputs = pool_cells(programs, pool, balances)?;
-        let position_output = node.live[&position.cells[3]].0.clone();
+        let position_output = quote.predecessors[3].output.clone();
         let lock = position_output.lock();
-        outputs.push((position_output, programs.position.data("PositionState", &position.position.fields_with_fees(account))?.into()));
+        outputs.push((position_output, programs.position.data("PositionState", &quote.position.fields_with_fees(account))?.into()));
         for (index, amount) in payout.into_iter().enumerate() {
             let (output, data) = if amount == 0 {
                 cell(lock.clone(), None, vec![])
@@ -204,11 +200,10 @@ impl Collection {
         let next = mandate.data(intent, mandate.nonce + 1, [0; 32], true)?;
         outputs.push((node.live[&mandate.state].0.clone(), next.into()));
         outputs.push(cell(node.owner(delegate), None, vec![]));
-        let inputs = [vec![mandate.state.clone()], position.cells.clone(), vec![funding.clone()]].concat();
+        let inputs = [vec![mandate.state.clone()], points.to_vec(), vec![funding.clone()]].concat();
         let coordinates = [Arg::U64(1), Arg::U64(0)];
-        let proof = index.position_fee_proof(range);
         let pool_witness =
-            programs.pool.witness(&coordinates)?.as_builder().output_type(Some(Bytes::copy_from_slice(&proof)).pack()).build();
+            programs.pool.witness(&coordinates)?.as_builder().output_type(Some(Bytes::copy_from_slice(&quote.proof)).pack()).build();
         let tx = node.build_with_header_deps(
             &inputs,
             outputs,
@@ -222,7 +217,7 @@ impl Collection {
             ],
             &[mandate.domain.genesis.pack()],
         )?;
-        Ok(Self { tx, payout, account, balances })
+        Ok(Self { tx, payout, account, balances, quote })
     }
 
     fn confirm(
@@ -411,6 +406,10 @@ pub(crate) fn run(
     node.records.push(json!({"case":"matched-position-collection-authorizations","status":"both-node-tx-pool-accepted",
         "payout":quote.payout,"registered":bytes_record(&registered, first_admission),"detached":bytes_record(&detached, second_admission)}));
     donate(node, programs, &pool, &mut holder, &mut position, [3, 3])?;
+    ensure!(
+        matches!(quote.quote.freshness(&node.rpc)?, QuoteFreshness::TipChanged(_)),
+        "delegated Position quote accepted a committed pool spend"
+    );
     let stale = node.submit_stale_original(&detached)?;
     node.records.push(json!({"case":"original-position-collection-is-stale","status":"stale-input-rejected","observation":stale}));
     let rebuilt = Collection::build(node, programs, &pool, &position, &mandate, &intent, &fee, delegate)?;

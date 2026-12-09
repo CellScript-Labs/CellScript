@@ -112,6 +112,28 @@ impl<'a> PositionCell<'a> {
         Some(Self { metadata, output, fields })
     }
 
+    pub fn fee_state(&self) -> Option<(PositionOpening, FeeAccount)> {
+        fn bytes<const N: usize>(fields: &BTreeMap<String, &[u8]>, name: &str) -> Option<[u8; N]> {
+            (*fields.get(name)?).try_into().ok()
+        }
+        let fields = &self.fields;
+        let word = |name| Some(u64::from_le_bytes(bytes(fields, name)?));
+        let wide = |name| Some(u128::from_le_bytes(bytes(fields, name)?));
+        Some((
+            PositionOpening {
+                pool: bytes(fields, "pool")?,
+                owner: bytes(fields, "owner")?,
+                boundaries: [word("lower")?, word("upper")?],
+                liquidity: wide("liquidity")?.try_into().ok()?,
+            },
+            FeeAccount {
+                checkpoint: [wide("checkpoint_a")?, wide("checkpoint_b")?],
+                owed: [wide("owed_a")?, wide("owed_b")?],
+                fraction: [word("fraction_a")?, word("fraction_b")?],
+            },
+        ))
+    }
+
     pub fn transfer(&self, recipient: packed::Script) -> Option<(packed::CellOutput, Bytes)> {
         let owner = script_hash(&recipient);
         if self.fields.get("owner")? == &owner.as_slice() {
