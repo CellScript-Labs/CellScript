@@ -60,11 +60,28 @@ construction as the signed CKB-VM fixtures.
 ```sh
 cargo build --locked -p cellscript --bin cellc
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_fee_deployment -- \
-  target/governed-fee-deployment target/debug/cellc "$CKB_CHAIN_ID" "$CKB_GENESIS_HASH" \
+  target/governed-fee-developer target/debug/cellc "$CKB_CHAIN_ID" "$CKB_GENESIS_HASH" \
   "$GOVERNOR_LOCK_HASH" "$BENEFICIARY_LOCK_HASH" 2500 state-type
-target/debug/cellc verify-artifact target/governed-fee-deployment/artifacts/fee-pool.elf \
-  --production --verify-sources --expect-target-profile ckb
 ```
+
+The default Developer export captures the locked source closure and writes
+each ELF, its runtime ABI metadata and its frozen context. Every report
+records the selected entry and assurance. Architect exports add independent
+machine checking and both evidence sidecars. The commands below export to
+a fresh directory and compare both modes with the same `cellc`.
+
+```sh
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_fee_deployment -- \
+  target/governed-fee-architect target/debug/cellc "$CKB_CHAIN_ID" "$CKB_GENESIS_HASH" \
+  "$GOVERNOR_LOCK_HASH" "$BENEFICIARY_LOCK_HASH" 2500 state-type --artifact-assurance independent
+cargo run --locked -p cellscript-tools -- check-finance-fee-export \
+  target/governed-fee-developer target/governed-fee-architect --cellc target/debug/cellc
+```
+
+The comparison requires identical ELF bytes, entry metadata and frozen
+contexts, zero Developer sidecars and both Architect sidecars for every ELF.
+It recompiles every Developer entry with its frozen lock and runs standalone
+production verification with source checks on every Architect ELF.
 
 For the child route, use `child:7` when the deployment's swap transaction
 places the callback at zero-based CellDep index 7. Choose the index that
@@ -81,10 +98,9 @@ and records the authority, limits and both code hashes in `deployment.json`.
 The swap builder uses `constant_product_extension_settlement` to encode the
 signed debit cap and adjustment. [Extension settlement](../finance/extension-fees/README.md)
 
-The directory contains the package snapshots, a `Cell.lock` for each
-executable package, checked ELFs with metadata, lowering records and source
-maps, and the frozen source contexts. `deployment.json` records the role hashes, route,
-and code identities after all artifacts have been written. The command
+The directory contains package snapshots, a `Cell.lock` for each executable
+package, and the selected artifact outputs. `deployment.json` records the role
+hashes, route and code identities after all artifacts have been written. The command
 requires an unused output directory and exports local files. An actual chain
 deployment assigns OutPoints by submitting transactions. [Vault and fee rules](../finance/protocol-fees/README.md)
 
@@ -115,8 +131,8 @@ artifact, metadata, SDK ABI and deployment identities before materializing
 the transaction. Compiled mode omits lowering and source-map sidecars.
 Its ProtocolBundle inputs and reports are written at the run root alongside
 the `packages/` and `artifacts/` directories. Run
-`cellc protocol bundle check --artifact-assurance compiled <input>` there to
-replay admission from the locked source snapshot. The SDK uses the trusted
+`cellc protocol bundle replay <input>` there to replay admission from
+the locked source snapshot. The SDK uses the trusted
 local admission digest when materializing a compiled report.
 
 Run the same command with `--artifact-assurance independent` and a fresh
@@ -729,8 +745,19 @@ routes. [Protocol fee rules](../finance/protocol-fees/README.md)
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
   --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned-ckb-binary \
   --cellc target/debug/cellc --lane fee-extension \
-  --run-dir target/finance-node/fee-extension
+  --run-dir target/finance-node/fee-extension-developer
+cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+  --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned-ckb-binary \
+  --cellc target/debug/cellc --lane fee-extension --artifact-assurance independent \
+  --run-dir target/finance-node/fee-extension-architect
+cargo run --locked -p cellscript-tools -- check-finance-fee-assurance \
+  target/finance-node/fee-extension-developer target/finance-node/fee-extension-architect \
+  --cellc target/debug/cellc
 ```
+
+The paired check compares signed bytes, fees, cycles, committed effects and
+verifier rejection results. It replays Developer ProtocolBundles from frozen
+sources and independently verifies every Architect ELF with its source files.
 
 Both fee routes deploy the same extension state and vault artifacts and
 give the extension authority its own wallet. Each route prefunds both vaults,

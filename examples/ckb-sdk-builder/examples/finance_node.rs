@@ -51,6 +51,8 @@ mod fee_deployment;
 mod fee_tiers;
 #[path = "finance_node/fee_treasury.rs"]
 mod fee_treasury;
+#[path = "support/frozen_artifact.rs"]
+mod frozen_artifact;
 #[path = "finance_node/history_observation.rs"]
 mod history_observation;
 #[path = "finance_node/index_observation.rs"]
@@ -478,6 +480,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/claim_cells.rs", include_str!("../../finance_client/claim_cells.rs")),
         ("finance_node.rs", include_str!("finance_node.rs")),
         ("finance_node/backend.rs", include_str!("finance_node/backend.rs")),
+        ("support/frozen_artifact.rs", include_str!("support/frozen_artifact.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),

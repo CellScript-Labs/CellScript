@@ -146,10 +146,7 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
             bail!("ambiguous compiled code identity");
         }
         let program = matching[0];
-        let context_bytes = match &program.module {
-            ProgramModule::Compiled(module) => module.context_bytes()?,
-            ProgramModule::Independent(module) => module.context_bytes()?,
-        };
+        let context_bytes = program.module.context_bytes()?;
         let context: Value = serde_json::from_slice(&context_bytes)?;
         let package_id = context["modules"][&program.metadata.module]["package"].as_str().context("missing package ID")?;
         let package = &context["packages"][package_id];

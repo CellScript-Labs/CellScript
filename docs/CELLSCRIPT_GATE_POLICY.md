@@ -504,10 +504,14 @@ Position migration and `cellscript-tools check-finance-route-assurance`
 for the split and unified mixed-pool routes. Use
 `cellscript-tools check-finance-inventory-assurance` for direct, child and
 Type receipt inventory quotes, and `cellscript-tools check-finance-tick-recovery`
-for the concentrated swap and checkpoint fixtures. These checks require Developer
+for the concentrated swap and checkpoint fixtures. Use
+`cellscript-tools check-finance-fee-assurance` for the two governed fee
+extension routes. These checks require Developer
 frozen-source replay and Architect independent production verification
 of the exact deployed ELFs, with source verification. Run these checks
 for changes to the corresponding settlements or shared admission paths.
+`cellscript-tools check-finance-fee-export` applies the same two artifact
+admission requirements to offline governed fee exports.
 [Finance integration acceptance](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
 `ci` and `backend` invalidate cost reports before running the complete compiler

@@ -1,15 +1,17 @@
-//! Export an offline checked finance deployment bundle for either fee route.
+//! Export an offline finance deployment bundle for either fee route.
 
-#[expect(dead_code, reason = "the checked exporter intentionally uses only the independent variant of the shared fee binding")]
 #[path = "../../finance_client/fee_deployment.rs"]
 mod fee_deployment;
+#[path = "support/frozen_artifact.rs"]
+mod frozen_artifact;
 
 use anyhow::{bail, ensure, Context, Result};
 use camino::Utf8Path;
-use cellscript::package::frozen_interface::{compile_module, EntrySelection, FrozenPackageModule};
+use cellscript::package::frozen_interface::EntrySelection;
 use cellscript::package::{CkbEnvironment, PackageManager};
-use cellscript::{ckb_blake2b256, CompileOptions};
-use fee_deployment::{ExtensionTerms, FeeDeployment, RateRoute, TreasuryTerms, MAX_EXTENSION_AMOUNT};
+use cellscript::{ckb_blake2b256, ArtifactAssurance};
+use fee_deployment::{ExtensionTerms, FeeDeployment, FeeProgram, RateRoute, TreasuryTerms, MAX_EXTENSION_AMOUNT};
+use frozen_artifact::FrozenArtifact;
 use serde_json::{json, Value};
 use std::{
     env, fs,
@@ -19,7 +21,7 @@ use std::{
 
 const USAGE: &str = "finance_fee_deployment <new-output-dir> <cellc> <chain-id> <genesis-hash> \
     <governor-lock-hash> <beneficiary-lock-hash> <protocol-share-bps> <state-type|child:cell-dep-index> \
-    [<extension-authority-lock-hash> <maximum-charge> <maximum-rebate>]";
+    [<extension-authority-lock-hash> <maximum-charge> <maximum-rebate>] [--artifact-assurance compiled|independent]";
 
 #[derive(Clone, Copy)]
 enum Route {
@@ -36,6 +38,7 @@ struct Extension {
 struct Options {
     output: PathBuf,
     cellc: PathBuf,
+    assurance: ArtifactAssurance,
     env: CkbEnvironment,
     genesis: [u8; 32],
     governor: [u8; 32],
@@ -53,11 +56,24 @@ fn hash(value: &str, field: &str) -> Result<[u8; 32]> {
 }
 
 fn opts() -> Result<Option<Options>> {
-    let args = env::args().skip(1).collect::<Vec<_>>();
+    let mut args = env::args().skip(1).collect::<Vec<_>>();
     if args.as_slice() == ["--help"] {
         println!("{USAGE}");
         return Ok(None);
     }
+    let assurance = match args.iter().position(|arg| arg == "--artifact-assurance") {
+        None => ArtifactAssurance::Compiled,
+        Some(index) => {
+            let mode = match args.get(index + 1).map(String::as_str) {
+                Some("compiled") => ArtifactAssurance::Compiled,
+                Some("independent") => ArtifactAssurance::Independent,
+                _ => bail!("--artifact-assurance expects compiled or independent"),
+            };
+            args.drain(index..=index + 1);
+            ensure!(!args.iter().any(|arg| arg == "--artifact-assurance"), "select artifact assurance once");
+            mode
+        }
+    };
     let [output, cellc, chain, genesis, governor, beneficiary, share, route, extension @ ..] = args.as_slice() else {
         bail!("{USAGE}");
     };
@@ -85,6 +101,7 @@ fn opts() -> Result<Option<Options>> {
     Ok(Some(Options {
         output: output.into(),
         cellc: fs::canonicalize(cellc).context("locate the chosen cellc executable")?,
+        assurance,
         env: CkbEnvironment { chain_id: chain.clone(), genesis_hash: format!("0x{}", hex::encode(genesis)) },
         genesis,
         governor: hash(governor, "governor Lock hash")?,
@@ -124,11 +141,19 @@ fn snapshot(package: &Path, target: &Path, environment: &CkbEnvironment) -> Resu
 struct Export<'a> {
     cellc: &'a Path,
     output: &'a Path,
+    assurance: ArtifactAssurance,
     artifacts: serde_json::Map<String, Value>,
 }
 
+fn fee_program(module: &FrozenArtifact) -> FeeProgram<'_> {
+    match module {
+        FrozenArtifact::Compiled(module) => FeeProgram::Compiled(module),
+        FrozenArtifact::Independent(module) => FeeProgram::Independent(module),
+    }
+}
+
 impl Export<'_> {
-    fn freeze(&mut self, package: &str, selection: EntrySelection, name: &str) -> Result<FrozenPackageModule> {
+    fn freeze(&mut self, package: &str, selection: EntrySelection, name: &str) -> Result<FrozenArtifact> {
         let root = self.output.join("packages/finance").join(package);
         let lock = root.join("Cell.lock");
         if !lock.exists() {
@@ -137,28 +162,30 @@ impl Export<'_> {
             ensure!(result.status.success(), "lock {package}: {}", String::from_utf8_lossy(&result.stderr));
         }
         let locked = fs::read(&lock)?;
-        let module = compile_module(
+        let (kind, entry) = match &selection {
+            EntrySelection::Action(name) => ("action", name),
+            EntrySelection::Lock(name) => ("lock", name),
+            EntrySelection::Artifact(name) => ("artifact", name),
+            EntrySelection::Default => bail!("fee deployment requires a named entry"),
+        };
+        let entry = json!({"kind":kind,"name":entry});
+        let module = FrozenArtifact::compile(
             Utf8Path::from_path(&root).context("package path must be UTF-8")?,
             "dev",
-            CompileOptions::default(),
             selection,
+            self.assurance,
         )
         .with_context(|| format!("freeze {package} as {name}"))?;
         ensure!(fs::read(&lock)? == locked, "compilation changed {package}/Cell.lock");
-        let [elf, metadata, lowering, source_map] = module.bundle();
-        for (suffix, bytes) in
-            [("elf", elf), ("elf.meta.json", metadata), ("elf.lowering.json", lowering), ("elf.sourcemap.json", source_map)]
-        {
-            fs::write(self.output.join("artifacts").join(format!("{name}.{suffix}")), bytes)?;
-        }
-        fs::write(self.output.join("artifacts").join(format!("{name}.context.json")), module.context_bytes()?)?;
+        module.write(&self.output.join("artifacts"), name)?;
         self.artifacts.insert(
             name.into(),
             json!({
                 "package": format!("packages/finance/{package}"),
                 "elf": format!("artifacts/{name}.elf"),
-                "ckb_code_hash": format!("0x{}", hex::encode(ckb_blake2b256(elf))),
-                "context_id": module.context_identity(),
+                "entry": entry,
+                "ckb_code_hash": format!("0x{}", hex::encode(ckb_blake2b256(module.code()))),
+                "context_id": fee_program(&module).context_identity(),
             }),
         );
         Ok(module)
@@ -177,7 +204,8 @@ fn main() -> Result<()> {
     }
     snapshot(&root.join("finance_math"), &packages.join("finance_math"), &options.env)?;
 
-    let mut export = Export { cellc: &options.cellc, output: &options.output, artifacts: serde_json::Map::new() };
+    let mut export =
+        Export { cellc: &options.cellc, output: &options.output, assurance: options.assurance, artifacts: serde_json::Map::new() };
     let mut source = "module finance_deployment;\n".to_owned();
     for (package, entry) in [
         ("asset", EntrySelection::Action("verify".into())),
@@ -186,7 +214,7 @@ fn main() -> Result<()> {
         ("minimum", EntrySelection::Lock("verify".into())),
     ] {
         let module = export.freeze(package, entry, package)?;
-        let literal = fee_deployment::hash_literal(ckb_blake2b256(module.bundle()[0]));
+        let literal = fee_deployment::hash_literal(ckb_blake2b256(module.code()));
         source.push_str(&format!("public fn {package}_code_hash() -> Hash {{ return {literal}; }}\n"));
     }
     let network = fee_deployment::hash_literal(options.genesis);
@@ -211,15 +239,15 @@ fn main() -> Result<()> {
     let deployment = FeeDeployment {
         rate: match &callback {
             Some((callback, index)) => {
-                RateRoute::Child { policy: (&policy).into(), callback: callback.into(), cell_dep_index: *index }
+                RateRoute::Child { policy: fee_program(&policy), callback: fee_program(callback), cell_dep_index: *index }
             }
-            None => RateRoute::StateType { policy: (&policy).into() },
+            None => RateRoute::StateType { policy: fee_program(&policy) },
         },
-        hold: (&hold).into(),
+        hold: fee_program(&hold),
         governor: options.governor,
         treasury: Some(TreasuryTerms {
-            state: (&state).into(),
-            vault: (&vault).into(),
+            state: fee_program(&state),
+            vault: fee_program(&vault),
             beneficiary: options.beneficiary,
             share_bps: options.share_bps,
         }),
@@ -233,8 +261,8 @@ fn main() -> Result<()> {
             &pool,
             "dev",
             Some(&ExtensionTerms {
-                state: (&state).into(),
-                vault: (&vault).into(),
+                state: fee_program(&state),
+                vault: fee_program(&vault),
                 authority: extension.authority,
                 maximum_charge: extension.maximum_charge,
                 maximum_rebate: extension.maximum_rebate,
@@ -247,6 +275,7 @@ fn main() -> Result<()> {
 
     let mut report = json!({
         "schema": "cellscript-finance-fee-build-v1",
+        "artifact_assurance": options.assurance,
         "environment": options.env,
         "pool_artifact": fee_deployment::ARTIFACT,
         "pool_lock_entry": fee_deployment::LOCK_ENTRY,

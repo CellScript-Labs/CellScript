@@ -1,10 +1,11 @@
+pub(super) use super::frozen_artifact::FrozenArtifact as ProgramModule;
 use anyhow::{bail, Context, Result};
 use camino::Utf8Path;
 use cellscript::{
-    package::frozen_interface::{compile_module, compile_ordinary_module, EntrySelection, FrozenCompiledModule, FrozenPackageModule},
+    package::frozen_interface::EntrySelection,
     package::{CkbEnvironment, PackageManager},
     protocol_bundle::ProtocolBundleVerifier,
-    ArtifactAssurance, CompileMetadata, CompileOptions, EntryWitnessArg,
+    ArtifactAssurance, CompileMetadata, EntryWitnessArg,
 };
 use cellscript_ckb_adapter::{build_action_transaction, CellOutputWithData, ResolvedActionTx};
 use cellscript_tools::ckb_devnet::{always_success_dep, CkbDevnet};
@@ -76,11 +77,6 @@ pub(super) fn pin_environment(root: &Path, chain: &str, genesis: &str) -> Result
     Ok(())
 }
 
-pub enum ProgramModule {
-    Compiled(Box<FrozenCompiledModule>),
-    Independent(Box<FrozenPackageModule>),
-}
-
 pub struct Program {
     pub name: String,
     pub module: ProgramModule,
@@ -118,35 +114,11 @@ impl Program {
         }
         let lock = fs::read(root.join("Cell.lock"))?;
         let package = Utf8Path::from_path(root).context("non-UTF8 package path")?;
-        let module = match backend.artifact_assurance {
-            ArtifactAssurance::Compiled => {
-                ProgramModule::Compiled(Box::new(compile_ordinary_module(package, "dev", CompileOptions::default(), selection)?))
-            }
-            ArtifactAssurance::Independent => {
-                ProgramModule::Independent(Box::new(compile_module(package, "dev", CompileOptions::default(), selection)?))
-            }
-        };
+        let module = ProgramModule::compile(package, "dev", selection, backend.artifact_assurance)?;
         if fs::read(root.join("Cell.lock"))? != lock {
             bail!("compilation mutated the package lock");
         }
-        fs::create_dir_all(artifacts)?;
-        let metadata = match &module {
-            ProgramModule::Compiled(compiled) => {
-                fs::write(artifacts.join(format!("{name}.elf")), compiled.artifact())?;
-                fs::write(artifacts.join(format!("{name}.elf.meta.json")), serde_json::to_vec(compiled.metadata())?)?;
-                fs::write(artifacts.join(format!("{name}.context.json")), compiled.context_bytes()?)?;
-                compiled.metadata().clone()
-            }
-            ProgramModule::Independent(checked) => {
-                for (suffix, bytes) in
-                    ["elf", "elf.meta.json", "elf.lowering.json", "elf.sourcemap.json"].into_iter().zip(checked.bundle())
-                {
-                    fs::write(artifacts.join(format!("{name}.{suffix}")), bytes)?;
-                }
-                fs::write(artifacts.join(format!("{name}.context.json")), checked.context_bytes()?)?;
-                serde_json::from_slice(checked.bundle()[1])?
-            }
-        };
+        let metadata = module.write(artifacts, name)?;
         let generated = Command::new(cellc)
             .args(["gen-builder", "--metadata"])
             .arg(artifacts.join(format!("{name}.elf.meta.json")))
@@ -168,10 +140,7 @@ impl Program {
         })
     }
     pub fn code(&self) -> &[u8] {
-        match &self.module {
-            ProgramModule::Compiled(compiled) => compiled.artifact(),
-            ProgramModule::Independent(checked) => checked.bundle()[0],
-        }
+        self.module.code()
     }
     pub fn script(&self, args: &[u8]) -> packed::Script {
         packed::Script::new_builder()

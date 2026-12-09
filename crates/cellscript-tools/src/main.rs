@@ -168,6 +168,20 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify matching offline fee exports with source replay and independent artifact checking.
+    CheckFinanceFeeExport {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
+    /// Qualify paired Developer and Architect governed fee extension node runs.
+    CheckFinanceFeeAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify paired Developer and Architect inventory quote node runs.
     CheckFinanceInventoryAssurance {
         developer_dir: PathBuf,
@@ -500,6 +514,18 @@ fn main() -> ExitCode {
         },
         Command::CheckFinanceMigrationAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::check_migration(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceFeeExport { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::fee_export::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceFeeAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::fee_node::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

@@ -9,6 +9,12 @@ starts at the published DeFi roadmap revision
 criteria exercise both the Developer default and explicit Architect
 admission. [Paired acceptance criteria](DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
+The governed fee exporter and the pinned node application use a common
+frozen-artifact implementation for both modes. The exporter records the
+selected entry, source context and assurance so the offline acceptance
+command can replay Developer output and verify Architect output separately.
+[Governed fee export commands](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment)
+
 ## Version-pinned upstream practices
 
 | System and pin | Implementation and transferable practice |

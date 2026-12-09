@@ -26,7 +26,7 @@ impl<'a> From<&'a FrozenPackageModule> for FeeProgram<'a> {
 }
 
 impl FeeProgram<'_> {
-    fn context_identity(&self) -> &str {
+    pub(super) fn context_identity(&self) -> &str {
         match self {
             Self::Compiled(module) => module.context_identity(),
             Self::Independent(module) => module.context_identity(),

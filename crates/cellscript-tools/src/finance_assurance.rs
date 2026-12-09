@@ -12,6 +12,8 @@ use serde_json::Value;
 
 use crate::crypto::{ckb_blake2b256, hex0x};
 
+pub mod fee_export;
+pub mod fee_node;
 pub mod inventory;
 pub mod mixed_routes;
 pub mod tick_recovery;
@@ -106,6 +108,8 @@ fn execution_observation(mut value: Value) -> Value {
                     key.as_str(),
                     "timings_ms"
                         | "elapsed_ms"
+                        | "commit_observation_ms"
+                        | "dry_run_ms"
                         | "block_hash"
                         | "block_number"
                         | "formal_bundle"
@@ -206,8 +210,7 @@ fn run_cellc(command: &mut Command) -> Result<Value> {
     serde_json::from_slice(&output.stdout).with_context(|| format!("parse output of {command:?}"))
 }
 
-fn artifact_inventory(directory: &Path, report: &Value, independent: bool) -> Result<BTreeSet<String>> {
-    let declared = report["protocol_elf_hashes"].as_object().context("missing ELF inventory")?;
+fn artifact_inventory(directory: &Path, declared: &serde_json::Map<String, Value>, independent: bool) -> Result<BTreeSet<String>> {
     let mut elfs = BTreeSet::new();
     let mut sidecars = BTreeSet::new();
     let mut expected_sidecars = BTreeSet::new();
@@ -327,8 +330,10 @@ fn qualify_pair(
 ) -> Result<()> {
     let developer_artifacts = developer_dir.join("artifacts");
     let architect_artifacts = architect_dir.join("artifacts");
-    let elfs = artifact_inventory(&developer_artifacts, developer, false)?;
-    ensure!(elfs == artifact_inventory(&architect_artifacts, architect, true)?, "paired ELF inventories differ");
+    let developer_hashes = developer["protocol_elf_hashes"].as_object().context("missing Developer ELF inventory")?;
+    let architect_hashes = architect["protocol_elf_hashes"].as_object().context("missing Architect ELF inventory")?;
+    let elfs = artifact_inventory(&developer_artifacts, developer_hashes, false)?;
+    ensure!(elfs == artifact_inventory(&architect_artifacts, architect_hashes, true)?, "paired ELF inventories differ");
     let cellc = cellc.canonicalize()?;
     ensure!(
         developer["compiler_binary_hash"] == hex0x(&ckb_blake2b256(&fs::read(&cellc)?)?),
@@ -341,26 +346,29 @@ fn qualify_pair(
     replay_developer(developer_dir, settlements, &cellc, replay)?;
     for name in &elfs {
         let artifact = architect_artifacts.join(name);
-        let report = run_cellc(Command::new(&cellc).arg("verify-artifact").arg(&artifact).args([
-            "--production",
-            "--verify-sources",
-            "--json",
-        ]))?;
-        let expected = architect["protocol_elf_hashes"][name.trim_end_matches(".elf")].as_str().unwrap_or_default();
-        ensure!(
-            report["status"] == "ok"
-                && report["sources_verified"] == true
-                && report["policy_verified"] == true
-                && report["artifact_hash"].as_str() == expected.strip_prefix("0x")
-                && verified(&report["checker_report"]),
-            "{name}: incomplete standalone production verification"
-        );
+        let expected = architect_hashes[name.trim_end_matches(".elf")].as_str().context("missing Architect ELF hash")?;
+        verify_architect_elf(&cellc, &artifact, expected)?;
     }
     println!(
         "{} passed paired node admission, {} Developer frozen-source replays, and production verification of {} Architect ELFs",
         developer["selected_lane"].as_str().context("missing lane")?,
         settlements.len(),
         elfs.len()
+    );
+    Ok(())
+}
+
+fn verify_architect_elf(cellc: &Path, artifact: &Path, expected: &str) -> Result<()> {
+    let report =
+        run_cellc(Command::new(cellc).arg("verify-artifact").arg(artifact).args(["--production", "--verify-sources", "--json"]))?;
+    ensure!(
+        report["status"] == "ok"
+            && report["sources_verified"] == true
+            && report["policy_verified"] == true
+            && report["artifact_hash"].as_str() == expected.strip_prefix("0x")
+            && verified(&report["checker_report"]),
+        "{}: incomplete standalone production verification",
+        artifact.display()
     );
     Ok(())
 }

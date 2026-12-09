@@ -700,6 +700,9 @@ pub(super) fn run(
     lane: Lane,
 ) -> Result<()> {
     let mut programs = Programs::compile(root, &node.run_dir, cellc, node, false)?;
+    for program in programs.all() {
+        protocol_elf_hashes.insert(program.name.clone(), prefixed(&blake2b_256(program.code())));
+    }
     let base_deps = node.deps.clone();
     let mut confirmed = None;
     for route in [Route::Child, Route::StateType] {

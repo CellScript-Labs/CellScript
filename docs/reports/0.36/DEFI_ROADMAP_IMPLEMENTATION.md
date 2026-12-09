@@ -40,7 +40,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. The [signed claim mandate](#scoped-signed-claim-redemption) confirms delegated typed-asset redemption in CKB-VM and on the pinned private node. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. [Claim-funded native swaps](#claim-funded-native-pool-swaps) exercise all four direction and amount combinations in signed CKB-VM transactions and commit them on the pinned private node. Explicit pool storage expansion or closure remains open. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
-| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports checked code for both. Concentrated-pool integration remains open. |
+| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports both routes in Developer and Architect modes. Concentrated-pool integration remains open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. Shared LP issuance and changes to extension permissions for this deployment remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. On-chain committed observation pages and an external on-chain consumer remain open. |
@@ -3377,15 +3377,14 @@ ELFs and signed transactions with the shared builder.
 
 ## Developer and Architect acceptance
 
-The finance SDK node runner defaults to `compiled`. It freezes the local
-package and its locked source closure, generates the ELF and ABI metadata,
-and binds the candidate to those exact bytes, its deployment and the
-generated builder. The roadmap's lightweight Developer workflow uses this
-source admission by default. The separate Architect workflow runs the
-independent checker and preserves both sidecars. Compiled reports carry source
-admission and no independent receipt. The Rust adapter requires the digest
-from trusted local admission before it can materialize that report. The
-generated TypeScript client selects the mode from its builder identity.
+The finance SDK node runner and offline governed-fee exporter default to
+`compiled`. Both freeze the package and its locked source closure and
+generate the same executable and ABI metadata as the Architect path.
+The node runner admits the exact executable, deployment and generated
+builder together. Its compiled ProtocolBundle report carries source
+admission. The Rust adapter requires the digest from trusted local
+admission before it can materialize the report. The generated TypeScript
+client selects the mode from its builder identity.
 
 Use `--artifact-assurance independent` for the Architect run. This builds
 the same programs, emits the lowering and source-map evidence and uses the
@@ -3403,12 +3402,31 @@ path needs matching Developer and Architect node runs for the affected
 settlements. Treat this as a required integration check. Run the
 Developer fixture without an assurance flag. Its artifacts must have
 frozen-source admission, zero independent sidecars and no independent
-receipts. The general-purpose `cellc protocol bundle check` command
-defaults to independent admission. Replay the recorded Developer input
-with `--artifact-assurance compiled`. The Architect run explicitly selects
+receipts. Replay the recorded Developer inputs with `cellc protocol bundle
+replay`. The general-purpose `cellc protocol bundle check` command defaults
+to independent admission and also accepts an explicit
+`--artifact-assurance compiled`. The Architect run explicitly selects
 `independent`. Check the lowering and source-map sidecars, require
 independent receipts for every authored artifact in each ProtocolBundle,
 and independently verify the deployed ELFs against their frozen sources.
+
+For governed-fee exports, run `cellscript-tools check-finance-fee-export`
+on the Developer and Architect output directories with the matching
+`cellc`. The check requires identical code, ABI, deployment parameters
+and frozen contexts, recompiles each Developer entry with its frozen lock
+and independently verifies each Architect ELF with its source files.
+Cover the state Type and exact child routes with the same fee authority,
+beneficiary, extension limits and chain.
+[Governed fee export commands](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment)
+
+For signed governed-fee extension transactions, run
+`cellscript-tools check-finance-fee-assurance` on the two pinned-node
+`fee-extension` runs. The check requires both callback routes, identical
+signed bytes, fees, cycles, confirmed effects and verifier rejections
+within each route. It also replays the Developer ProtocolBundles and
+verifies every Architect ELF. The fee lane records the complete build
+inventory, including base artifacts that the fixture does not deploy.
+[Signed fee extension acceptance command](../../../examples/ckb-sdk-builder/README.md#extension-charges-and-rebates-on-the-pinned-node)
 
 For the concentrated Position migration lanes, use
 `cellscript-tools check-finance-migration-assurance` on the two run
@@ -3451,6 +3469,28 @@ results with those same requirements. Their deployment identities can
 differ when they use different code. Independent deployment commitments
 and any production assurance policy remain explicit acceptance inputs.
 
+### Governed fee export acceptance
+
+The paired exports used the pinned private chain's genesis with matching
+governor, beneficiary, protocol share and extension limits within each pair.
+The Developer replay reproduced each ELF byte for byte from its locked
+source and matched the entry and Cell codec metadata. The Architect checks
+verified each complete machine bundle against its exported sources.
+
+| Route | Developer frozen-source replays | Architect production-verified ELFs | Architect sidecar bytes |
+| --- | ---: | ---: | ---: |
+| State Type with protocol treasury | 9 | 9 | 8,291,832 |
+| State Type with extension treasury | 11 | 11 | 10,374,762 |
+| Exact child with extension treasury | 12 | 12 | 10,642,942 |
+
+The acceptance command rejected a Developer export containing an unexpected
+source map. The production verifier rejected a Developer ELF whose ordinary
+source and artifact bindings passed. The assurance split and inventory fix
+are SDK and acceptance-tool changes. The compiler, grammar, resolver and
+lockfile required no changes for these pairs.
+
+### Paired node acceptance
+
 The recorded integration comparisons used CKB 0.207.0 at
 `f7fa4436737756f97a24e254f22c13a36316ecea`, matching pinned SDK and
 compiler binaries within each pair, and fresh nodes with the same genesis. Signed transaction
@@ -3470,6 +3510,16 @@ to their respective disposable node runs.
 | Concentrated settlement, one receipt Type | 43 | 0 | 0 | 6 | 12,088,523 |
 | Dual-mandate batch intent | 20 | 10 | 1 | 8 | 8,073,999 |
 | Fee extension, both callback routes | 32 | 12 | 0 | 17 | 20,691,921 |
+| Fee extension, paired gate with complete artifact inventory | 32 | 12 | 0 | 17 | 22,328,110 |
+
+The fee extension gate compared both modes on 32 commits, 12 signed
+verifier rejections and 18 matched observations. It replayed 22 Developer
+ProtocolBundles covering 152 authored Script-group admissions and checked
+all 17 Architect ELFs with the standalone production verifier and their
+frozen sources. The Developer report SHA-256 is
+`946748a010c462dacb94d26e310ade5a69573c8aebc91ececcf251e4e84fc9d2`.
+The Architect report SHA-256 is
+`d5e61d53b8dfa219c12b3eb43ea94d6d28c2bb3399c8b2b6acff284d2e114afe`.
 
 Every bundled artifact in the Developer runs had source admission and
 all runs emitted zero independent sidecars. The Architect runs
