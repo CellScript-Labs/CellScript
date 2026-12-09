@@ -162,6 +162,7 @@ struct Options {
     concentrated: bool,
     unified_range_receipt: bool,
     concentrated_migration: Option<concentrated::MigrationLane>,
+    mixed_pool_route: bool,
     split_route: bool,
     fee_tiers: bool,
     fee_treasury: Option<fee_treasury::Lane>,
@@ -212,6 +213,7 @@ impl Options {
             concentrated: false,
             unified_range_receipt: false,
             concentrated_migration: None,
+            mixed_pool_route: false,
             split_route: false,
             fee_tiers: false,
             fee_treasury: None,
@@ -261,7 +263,7 @@ impl Options {
                 "--lane" => {
                     value.operations = next == "operations";
                     value.concentrated = matches!(next.as_str(), "concentrated-pool" | "concentrated-unified");
-                    value.unified_range_receipt = next == "concentrated-unified";
+                    value.unified_range_receipt = matches!(next.as_str(), "concentrated-unified" | "mixed-pool-route-unified");
                     value.concentrated_migration = match next.as_str() {
                         "concentrated-position-migration" => Some(concentrated::MigrationLane::Skip),
                         "concentrated-position-migration-split" => Some(concentrated::MigrationLane::Split),
@@ -269,6 +271,7 @@ impl Options {
                         _ => None,
                     };
                     value.split_route = next == "split-route";
+                    value.mixed_pool_route = matches!(next.as_str(), "mixed-pool-route" | "mixed-pool-route-unified");
                     value.fee_tiers = next == "fee-tiers";
                     value.fee_treasury = match next.as_str() {
                         "fee-treasury" => Some(fee_treasury::Lane::Protocol),
@@ -292,8 +295,8 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, authorized-pool-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "mixed-pool-route" | "mixed-pool-route-unified" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, authorized-pool-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -316,6 +319,7 @@ impl Options {
             || value.concentrated
             || value.concentrated_migration.is_some()
             || value.split_route
+            || value.mixed_pool_route
             || value.fee_tiers
             || value.fee_treasury.is_some()
             || value.inventory
@@ -380,7 +384,7 @@ impl Options {
     }
 
     fn lane(&self) -> &'static str {
-        if self.unified_range_receipt {
+        if self.concentrated && self.unified_range_receipt {
             "concentrated-unified"
         } else if let Some(lane) = self.concentrated_migration {
             lane.name()
@@ -412,6 +416,12 @@ impl Options {
             "lp-portfolio"
         } else if self.split_route {
             "split-route"
+        } else if self.mixed_pool_route {
+            if self.unified_range_receipt {
+                "mixed-pool-route-unified"
+            } else {
+                "mixed-pool-route"
+            }
         } else if self.fee_tiers {
             "fee-tiers"
         } else if let Some(lane) = self.fee_treasury {
@@ -507,6 +517,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/signed_claim_intent.rs", include_str!("../../finance_client/signed_claim_intent.rs")),
         ("finance_node/concentrated_position_intent.rs", include_str!("finance_node/concentrated_position_intent.rs")),
         ("finance_node/concentrated_position_migration.rs", include_str!("finance_node/concentrated_position_migration.rs")),
+        ("finance_node/mixed_pool_route.rs", include_str!("finance_node/mixed_pool_route.rs")),
         ("finance_client/concentrated_position_migration.rs", include_str!("../../finance_client/concentrated_position_migration.rs")),
         ("finance_client/signed_position_intent.rs", include_str!("../../finance_client/signed_position_intent.rs")),
         ("finance_client/signed_intent.rs", include_str!("../../finance_client/signed_intent.rs")),
@@ -926,6 +937,15 @@ fn execute(options: &Options) -> Result<()> {
         }
         if let Some(lane) = options.concentrated_migration {
             return concentrated::run_position_migration(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
+        }
+        if options.mixed_pool_route {
+            return concentrated::run_mixed_pool_route(
+                &mut node,
+                &options.root,
+                &options.cellc,
+                &mut protocol_elf_hashes,
+                options.unified_range_receipt,
+            );
         }
         if options.concentrated {
             let programs = concentrated::Programs::compile(&node, &options.root, &options.cellc, options.unified_range_receipt)?;

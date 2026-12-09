@@ -595,6 +595,28 @@ caller-supplied conversion for ranking. The
 [client documentation](../finance_client/README.md) describes the bounded
 search.
 
+### Mixed constant-product and concentrated routes
+
+Run the finance node with `--lane mixed-pool-route` and a fresh run
+directory. The `mixed-pool-route-unified` lane selects the unified
+concentrated deployment. The Developer runner defaults to locked-source
+admission. Add `--artifact-assurance independent` to check the Architect
+products with the same node and compiler.
+
+The fixture builds a single two-leg route across a constant-product pool
+and a concentrated pool in both directions and amount modes. It reads the
+pool and reserve predecessors from the pinned node and rebuilds the
+concentrated tick index from confirmed history. The trader supplies a live
+intermediate asset Cell. The concentrated receipt checks its own gross
+funding and payout. The complete transaction returns the original
+intermediate balance to the holder. The transaction builder refuses the
+unfunded route before signing and accepts the routed trade through the
+public ProtocolBundle, standard SDK signing and pinned-node preflight.
+
+The mixed trade's bounds are 12,000,000 cycles, 12,288 transaction bytes,
+4,096 witness bytes and 500,000,000,000 shannons of occupied output
+capacity. The transaction fee is 100,000,000 shannons.
+
 ### Fixed pool fee tiers
 
 ```bash

@@ -161,8 +161,11 @@ pool Cells. The fixture executes direct splits, a direct leg alongside a
 two-hop path and two pool-disjoint two-hop paths. It also commits a separate
 single-path quote. Each settlement is one holder-signed transaction with a
 single funding change output and exact remaining asset balances.
-Concentrated and extension-aware materialization have separate funding and
-receipt requirements.
+The [mixed-model fixture](../ckb-sdk-builder/README.md#mixed-constant-product-and-concentrated-routes)
+composes one constant-product leg and one concentrated leg in either order.
+The concentrated leg uses the authenticated tick history, a live wallet
+funding Cell and its original receipt. The SDK reconciles the holder's
+unchanged intermediate balance across both legs.
 
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and
@@ -327,7 +330,10 @@ transaction to the immutable user intent. The ordinary Type/Lock groups enforce
 their own pricing, custody, supply and recipient rules against that transaction.
 
 `recovery.rs` checks actual resolved owner assets, recipients, net debits, fees
-and capacity against the immutable intent. `journal.rs` records a durable
+and capacity against the immutable intent. A caller can also bind the
+creation of a typed non-asset owner Cell with `with_exact_owner_output`.
+The intent requires its exact output, capacity and data and checks that
+the owner receives it once. `journal.rs` records a durable
 operation identity and exact unsigned/signed transaction bytes. Resuming an
 operation whose submission began permits observation of the original hash;
 it does not create another payment. The [recovery contract](../../docs/CELLSCRIPT_FINANCE_RECOVERY.md)

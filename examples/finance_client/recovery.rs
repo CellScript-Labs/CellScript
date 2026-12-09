@@ -43,10 +43,18 @@ pub struct FinanceIntent {
     recipient: Script,
     debits: Vec<AssetAmountBound>,
     credits: Vec<AssetAmountBound>,
+    exact_owner_outputs: Vec<ExactOwnerOutput>,
     subjects: Vec<RecoverySubject>,
     maximum_fee_shannons: u64,
     maximum_capacity_debit_shannons: u64,
     maximum_occupied_capacity_shannons: u64,
+}
+
+#[derive(Debug, Clone)]
+struct ExactOwnerOutput {
+    cell: CellOutput,
+    type_script: Script,
+    data_hash: [u8; 32],
 }
 
 pub struct FinanceIntentParameters {
@@ -97,11 +105,26 @@ impl FinanceIntent {
             recipient: parameters.recipient,
             debits: parameters.debits,
             credits: parameters.credits,
+            exact_owner_outputs: Vec::new(),
             subjects: parameters.subjects,
             maximum_fee_shannons: parameters.maximum_fee_shannons,
             maximum_capacity_debit_shannons: parameters.maximum_capacity_debit_shannons,
             maximum_occupied_capacity_shannons: parameters.maximum_occupied_capacity_shannons,
         })
+    }
+
+    /// Bind a typed, non-asset Cell that the operation must create for its
+    /// owner. Its complete output and data contribute to the local intent.
+    pub fn with_exact_owner_output(mut self, cell: CellOutput, data: &[u8]) -> Result<Self> {
+        let type_script = cell.type_().to_opt().ok_or_else(|| anyhow::anyhow!("exact owner output requires a Type Script"))?;
+        if cell.lock() != self.owner
+            || self.debits.iter().chain(&self.credits).any(|bound| bound.asset == type_script)
+            || self.exact_owner_outputs.iter().any(|expected| expected.type_script == type_script)
+        {
+            bail!("exact owner output must have the intent owner and a distinct non-asset Type Script");
+        }
+        self.exact_owner_outputs.push(ExactOwnerOutput { cell, type_script, data_hash: blake2b_256(data) });
+        Ok(self)
     }
 
     /// A local intent commitment, not a transaction serializer or signature.
@@ -143,6 +166,14 @@ impl FinanceIntent {
         bytes.extend_from_slice(&self.maximum_fee_shannons.to_le_bytes());
         bytes.extend_from_slice(&self.maximum_capacity_debit_shannons.to_le_bytes());
         bytes.extend_from_slice(&self.maximum_occupied_capacity_shannons.to_le_bytes());
+        if !self.exact_owner_outputs.is_empty() {
+            bytes.extend_from_slice(b"exact-owner-outputs-v1\0");
+            bytes.extend_from_slice(&(self.exact_owner_outputs.len() as u64).to_le_bytes());
+            for output in &self.exact_owner_outputs {
+                append(&mut bytes, output.cell.as_slice());
+                bytes.extend_from_slice(&output.data_hash);
+            }
+        }
         RecoveryIntent::new(
             chain_id,
             genesis_hash,
@@ -175,6 +206,16 @@ impl FinanceIntent {
             .zip(transaction.outputs_data())
             .map(|(output, data)| (output, data.raw_data()))
             .collect::<Vec<_>>();
+        for expected in &self.exact_owner_outputs {
+            let mut actual = after
+                .iter()
+                .filter(|(output, _)| output.lock() == self.owner && output.type_().to_opt().as_ref() == Some(&expected.type_script));
+            if actual.next().is_none_or(|(cell, data)| *cell != expected.cell || blake2b_256(data) != expected.data_hash)
+                || actual.next().is_some()
+            {
+                bail!("financial candidate must create the exact owner output once");
+            }
+        }
         for (output, data) in &after {
             if output.lock() != self.owner {
                 continue;
@@ -182,6 +223,9 @@ impl FinanceIntent {
             let Some(asset) = output.type_().to_opt() else {
                 continue;
             };
+            if self.exact_owner_outputs.iter().any(|expected| expected.type_script == asset) {
+                continue;
+            }
             let bound = self
                 .debits
                 .iter()
@@ -349,5 +393,87 @@ impl FinanceRecovery {
     }
     pub fn cancel(&mut self) -> Result<()> {
         self.recovery.cancel()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ckb_types::{core::TransactionBuilder, packed};
+
+    #[test]
+    fn exact_owner_output_preserves_the_asset_admission_checks() {
+        let script = |value: u8| Script::new_builder().code_hash([value; 32].pack()).build();
+        let owner = script(1);
+        let asset = script(2);
+        let receipt = script(3);
+        let cell = |type_script: &Script, capacity: u64| {
+            CellOutput::new_builder().lock(owner.clone()).type_(Some(type_script.clone()).pack()).capacity(capacity).build()
+        };
+        let previous = packed::OutPoint::new([42; 32].pack(), 0);
+        let input = ProtocolBundleLiveCellObservation {
+            out_point: previous.clone(),
+            output: cell(&asset, 300),
+            data: Bytes::copy_from_slice(&100u128.to_le_bytes()),
+        };
+        let asset_output = cell(&asset, 199);
+        let receipt_output = cell(&receipt, 100);
+        let receipt_data = Bytes::from_static(b"exact non-asset receipt");
+        let transaction = TransactionBuilder::default()
+            .input(packed::CellInput::new_builder().previous_output(previous).build())
+            .outputs([asset_output.clone(), receipt_output.clone()])
+            .outputs_data([Bytes::copy_from_slice(&99u128.to_le_bytes()).pack(), receipt_data.pack()])
+            .build();
+        let ordinary = FinanceIntent::new(FinanceIntentParameters {
+            operation_id: H256::from([9; 32]),
+            operation: "receipt-output".into(),
+            owner: owner.clone(),
+            recipient: owner.clone(),
+            debits: vec![AssetAmountBound { asset: asset.clone(), encoding: AmountEncoding::U128Le, amount: 1 }],
+            credits: Vec::new(),
+            subjects: vec![RecoverySubject::Type(asset)],
+            maximum_fee_shannons: 1,
+            maximum_capacity_debit_shannons: 1,
+            maximum_occupied_capacity_shannons: 300,
+        })
+        .unwrap();
+        let inputs = [input];
+        assert!(ordinary.verify_candidate(&transaction, &inputs).is_err());
+        let intent = ordinary.clone().with_exact_owner_output(receipt_output.clone(), &receipt_data).unwrap();
+        intent.verify_candidate(&transaction, &inputs).unwrap();
+        assert_ne!(
+            ordinary.recovery_intent("test".into(), H256::from([1; 32])).unwrap().binding_hash(),
+            intent.recovery_intent("test".into(), H256::from([1; 32])).unwrap().binding_hash(),
+        );
+
+        let substituted = transaction
+            .as_advanced_builder()
+            .set_outputs_data(vec![
+                Bytes::copy_from_slice(&99u128.to_le_bytes()).pack(),
+                Bytes::from_static(b"another receipt").pack(),
+            ])
+            .build();
+        assert!(intent.verify_candidate(&substituted, &inputs).is_err());
+        let changed_capacity = receipt_output.clone().as_builder().capacity(101u64).build();
+        let substituted = transaction.as_advanced_builder().set_outputs(vec![asset_output.clone(), changed_capacity]).build();
+        assert!(intent.verify_candidate(&substituted, &inputs).is_err());
+        let missing = transaction
+            .as_advanced_builder()
+            .set_outputs(vec![asset_output.clone()])
+            .set_outputs_data(vec![Bytes::copy_from_slice(&99u128.to_le_bytes()).pack()])
+            .build();
+        assert!(intent.verify_candidate(&missing, &inputs).is_err());
+        let twice = transaction.as_advanced_builder().output(receipt_output.clone()).output_data(receipt_data.pack()).build();
+        assert!(intent.verify_candidate(&twice, &inputs).is_err());
+        let consumed_receipt = ProtocolBundleLiveCellObservation {
+            out_point: packed::OutPoint::new([43; 32].pack(), 0),
+            output: receipt_output,
+            data: receipt_data,
+        };
+        let spend = transaction
+            .as_advanced_builder()
+            .input(packed::CellInput::new_builder().previous_output(consumed_receipt.out_point.clone()).build())
+            .build();
+        assert!(intent.verify_candidate(&spend, &[inputs[0].clone(), consumed_receipt]).is_err());
     }
 }

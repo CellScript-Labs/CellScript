@@ -1,5 +1,5 @@
 use super::{
-    backend::{cell, copy_package, prefixed, Backend, Cell, Program},
+    backend::{cell, copy_package, pin_environment, prefixed, Backend, Cell, Program},
     bundle,
     cell_index::{BlockRef, CellIndex, Filter},
     cell_index_rpc::sync_node_tip,
@@ -29,8 +29,11 @@ use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*, H256};
 use serde_json::{json, Value};
 use std::{fs, path::Path, rc::Rc};
 
+#[path = "mixed_pool_route.rs"]
+mod mixed_pool_route;
 #[path = "concentrated_multiple_positions.rs"]
 mod multiple_positions;
+pub(super) use mixed_pool_route::run as run_mixed_pool_route;
 #[path = "concentrated_position_migration.rs"]
 mod position_migration;
 pub(super) use position_migration::{run as run_position_migration, MigrationLane};
@@ -82,6 +85,12 @@ impl Programs {
         shared: Option<&Self>,
     ) -> Result<Self> {
         let artifacts = node.run_dir.join("artifacts");
+        let position_package = if migration_entry.is_some() { "concentrated-migration-position" } else { "concentrated-position" };
+        // A package compiled as an entry can also be a dependency of
+        // another entry. Fix all entry manifests before locking either.
+        for name in ["asset", "reserve", "concentrated-state-lock", position_package, "concentrated-swap", "concentrated-pool"] {
+            pin_environment(&finance.join(name), &node.chain, &node.genesis)?;
+        }
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let (asset, reserve, state_lock, swap, funding) = if let Some(shared) = shared {
             (shared.asset.clone(), shared.reserve.clone(), shared.state_lock.clone(), shared.swap.clone(), shared.funding.clone())
@@ -115,14 +124,14 @@ impl Programs {
         };
         let position = match migration_entry {
             Some(entry) => Program::compile_entry(
-                &finance.join("concentrated-migration-position"),
+                &finance.join(position_package),
                 &format!("concentrated-migration-{entry}-position"),
                 EntrySelection::Action(entry.into()),
                 cellc,
                 node,
                 &artifacts,
             )?,
-            None => compile("concentrated-position", true)?,
+            None => compile(position_package, true)?,
         };
         let position_bytes = if migration_entry.is_some() { 160 * 1024 } else { 104 * 1024 };
         ensure!(position.code().len() <= position_bytes, "concentrated position exceeds its ELF budget");
