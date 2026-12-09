@@ -734,6 +734,15 @@ Each executes a signed rate update, both swap directions in both amount
 modes, an LP deposit and two redemptions, and partial and final collection.
 It checks the committed reserve, wallet and vault Cells through `get_live_cell`.
 It also reads the original pool and FeeState OutPoints after each collection.
+The collection builder uses the live protocol balance from the fee claim
+index and rechecks it before signing. Each receipt records the indexed
+predecessor, payout and indexed successor. The SDK rejects a wrong claimant
+or an overdraw before building a signed collection.
+
+Repeat the command with `--artifact-assurance independent` and a separate
+run directory. Pass both directories to `check-finance-fee-assurance`
+with `--require-live-claims` to check the indexed vault provenance and
+both payments under the paired acceptance rules.
 
 Signed negative candidates reach the actual verifiers during dry runs. The
 checks cover an otherwise valid swap priced at an unauthorized rate, a
@@ -756,7 +765,7 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
   --run-dir target/finance-node/fee-extension-architect
 cargo run --locked -p cellscript-tools -- check-finance-fee-assurance \
   target/finance-node/fee-extension-developer target/finance-node/fee-extension-architect \
-  --cellc target/debug/cellc
+  --cellc target/debug/cellc --require-live-claims
 ```
 
 The paired check compares signed bytes, fees, cycles, committed effects and
@@ -771,6 +780,9 @@ fixture also opens and fully redeems an LP holding while the extension and
 protocol vaults retain their original OutPoints. The extension authority
 withdraws only its own liability. The node reads back the unchanged pool,
 FeeState and protocol vault OutPoints after that withdrawal.
+The extension adjustment quote checks the current vault balance and its
+admitted limits. The indexed withdrawal checks the owner and both siblings
+and verifies that the protocol claim retains its own balance and OutPoints.
 
 Signed dry runs reach the deployed scripts with a wrong approval Lock, a
 one-shannon vault deficit, a debit one unit above the signed cap, a reused

@@ -47,6 +47,8 @@ mod concentrated_tick_history;
 #[path = "../../finance_client/concentrated_tick_index.rs"]
 #[allow(dead_code)]
 mod concentrated_tick_index;
+#[path = "../../finance_client/fee_claims.rs"]
+mod fee_claims;
 #[path = "../../finance_client/fee_deployment.rs"]
 mod fee_deployment;
 #[path = "finance_node/fee_tiers.rs"]
@@ -488,6 +490,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
         ("finance_node/fee_treasury.rs", include_str!("finance_node/fee_treasury.rs")),
         ("finance_node/fee_treasury/extension.rs", include_str!("finance_node/fee_treasury/extension.rs")),
+        ("finance_client/fee_claims.rs", include_str!("../../finance_client/fee_claims.rs")),
         ("finance_client/fee_deployment.rs", include_str!("../../finance_client/fee_deployment.rs")),
         ("finance_client/swap_fees.rs", include_str!("../../finance_client/swap_fees.rs")),
         ("finance_node/history_observation.rs", include_str!("finance_node/history_observation.rs")),

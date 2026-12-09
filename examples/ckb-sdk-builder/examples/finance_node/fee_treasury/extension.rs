@@ -3,17 +3,20 @@
 use super::super::{
     backend::{cell, Backend, Cell, Program},
     bundle::submit_checked_with_budget,
+    fee_claims::{FeeClaim, FeeClaimTerms},
     fee_deployment::ExtensionTerms,
     native_capacity::{AmountMode, LiquidityChange},
     native_pool::{self, wallet_output, wallet_principal, Pool},
     protocol::{self, Programs as FinancePrograms},
     quote::Direction,
-    swap_fees::{constant_product_extension_settlement, ExtensionAdjustment},
+    route_quote_rpc::QuoteFreshness,
+    swap_fees::ExtensionAdjustment,
     CommitBudget,
 };
 use super::{
-    empty_token_vault, fee_program, initialise, move_capacity, native_vault, observe_trade, occupied, retain, trade_candidate,
-    update_rate, Custody as ProtocolCustody, FeePrograms, Trade, TradeCandidate, Wallet, CKB,
+    discover_claim, empty_token_vault, fee_program, initialise, move_capacity, native_vault, observe_trade, occupied, retain,
+    trade_candidate, update_rate, ClaimObservation, Custody as ProtocolCustody, FeePrograms, Trade, TradeCandidate, Wallet, CKB,
+    SHARE_BPS,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::runtime_errors::CellScriptRuntimeError;
@@ -209,6 +212,7 @@ fn receipt(tx: &TradeCandidate, node: &Backend, pool: &Pool, custody: &Custody, 
 
 struct SwapExtension<'a> {
     custody: &'a Custody,
+    claim: &'a FeeClaim,
     programs: &'a Programs,
     approval: &'a packed::OutPoint,
     adjustment: ExtensionAdjustment,
@@ -221,8 +225,7 @@ impl SwapExtension<'_> {
         let gross = tx.settled_amounts[0];
         let charge = if let ExtensionAdjustment::Charge(amount) = self.adjustment { amount } else { 0 };
         let cap = gross + charge;
-        let settlement = constant_product_extension_settlement(gross, cap, self.adjustment)
-            .map_err(|error| anyhow::anyhow!("extension debit: {error:?}"))?;
+        let (amounts, settlement) = self.claim.quote_adjustment(self.direction, gross, cap, self.adjustment)?;
         let sold = usize::from(self.direction == Direction::BForA);
         let additional_debit = settlement.upfront_debit - gross;
         tx.wallet_balances[sold] =
@@ -232,10 +235,7 @@ impl SwapExtension<'_> {
         } else {
             protocol::token_cell(&finance.asset, node, &pool.cells.token, self.trader, tx.wallet_balances[1])?
         };
-        let mut next = self.custody.balance;
-        next.amounts[sold] =
-            (next.amounts[sold] + additional_debit).checked_sub(settlement.rebate).context("unfunded extension rebate")?;
-        next.transcript = receipt(tx, node, pool, self.custody, &settlement.witness)?;
+        let next = Balance { amounts, transcript: receipt(tx, node, pool, self.custody, &settlement.witness)? };
         tx.inputs.extend(self.custody.points.clone());
         tx.inputs.push(self.approval.clone());
         tx.outputs.extend(self.custody.outputs(node, self.programs, pool, &next)?);
@@ -334,12 +334,61 @@ struct Lifecycle<'a> {
 }
 
 impl Lifecycle<'_> {
+    fn discover(&self, node: &Backend) -> Result<ClaimObservation> {
+        let terms = self.programs.terms(node);
+        let terms = FeeClaimTerms::Extension {
+            authority: terms.authority,
+            maximum_charge: terms.maximum_charge,
+            maximum_rebate: terms.maximum_rebate,
+        };
+        let observation = discover_claim(
+            node,
+            &self.pool,
+            &self.finance.pool,
+            &self.modules.hold,
+            [&self.programs.state, &self.programs.vault],
+            terms,
+        )?;
+        ensure!(
+            observation.claim.treasury.each_ref().map(|cell| cell.out_point.clone()) == self.extension.points
+                && observation.claim.amounts == self.extension.balance.amounts
+                && observation.claim.transcript == self.extension.balance.transcript,
+            "indexed extension fee state differs from the independent fixture"
+        );
+        Ok(observation)
+    }
+
+    fn protocol_claim(&self, node: &Backend) -> Result<ClaimObservation> {
+        let terms = FeeClaimTerms::Protocol {
+            beneficiary: node.owner(self.beneficiary.key).calc_script_hash().unpack(),
+            share_bps: SHARE_BPS,
+        };
+        discover_claim(node, &self.pool, &self.finance.pool, &self.modules.hold, [&self.modules.state, &self.modules.vault], terms)
+    }
+
     fn manage(&mut self, node: &mut Backend, amounts: [u128; 2], withdrawing: bool) -> Result<()> {
+        let before = self.discover(node)?;
+        let payout = withdrawing
+            .then(|| {
+                let available = before.claim.amounts;
+                let payout = [
+                    available[0].checked_sub(amounts[0]).context("extension withdrawal increases the native vault")?,
+                    available[1].checked_sub(amounts[1]).context("extension withdrawal increases the token vault")?,
+                ];
+                ensure!(
+                    before.claim.after_payout(&node.owner(self.authority.key), payout)? == amounts
+                        && before.claim.after_payout(&node.owner(self.beneficiary.key), payout).is_err(),
+                    "extension fee quote did not bind the exact authority"
+                );
+                Ok::<_, anyhow::Error>(payout)
+            })
+            .transpose()?;
+        let protocol_before = withdrawing.then(|| self.protocol_claim(node)).transpose()?;
         let (wallet, outputs) =
             management_candidate(node, self.finance, self.programs, &self.pool, &self.extension, &self.authority, amounts)?;
         let funding = self.authority.funding()?;
         let mut inputs = vec![funding];
-        inputs.extend(self.extension.points.clone());
+        inputs.extend(before.claim.treasury.each_ref().map(|cell| cell.out_point.clone()));
         inputs.extend([self.authority.a.clone(), self.authority.b.clone()]);
         let tx = node.build(&inputs, outputs.clone(), 5, vec![])?;
         if withdrawing {
@@ -353,8 +402,29 @@ impl Lifecycle<'_> {
             )?;
         }
         let label = if withdrawing { "fee-extension-withdraw-owned-liability" } else { "fee-extension-prefund-independent-vaults" };
+        ensure!(before.claim.freshness(&node.rpc)? == QuoteFreshness::Current, "extension fee claim changed before signing");
         let out = submit_checked_with_budget(node, &self.modules.installed(self.finance), &tx, label, &BUDGET)?;
         self.extension.advance(&out, Balance { amounts, ..self.extension.balance });
+        let after = self.discover(node)?;
+        ensure!(
+            matches!(before.claim.freshness(&node.rpc)?, QuoteFreshness::TipChanged(_))
+                && before.claim.pool.out_point == after.claim.pool.out_point,
+            "extension management did not retain the pool or invalidate the previous claim"
+        );
+        let protocol = protocol_before
+            .map(|prior| {
+                let next = self.protocol_claim(node)?;
+                ensure!(
+                    prior.claim.treasury == next.claim.treasury
+                        && prior.claim.amounts == next.claim.amounts
+                        && next.claim.amounts == self.protocol.treasury.balance,
+                    "extension withdrawal changed the protocol fee claim"
+                );
+                Ok::<_, anyhow::Error>(json!({"before":prior.evidence,"after":next.evidence}))
+            })
+            .transpose()?;
+        node.records.last_mut().context("missing extension management receipt")?["fee_claim"] =
+            json!({"before":before.evidence,"after":after.evidence,"paid":payout,"protocol":protocol,"previous_quote_stale":true});
         self.authority.a = out[3].clone();
         self.authority.b = out[4].clone();
         ensure!(wallet_balances(node, &self.authority)? == wallet, "confirmed extension management wallet differs");
@@ -366,6 +436,7 @@ impl Lifecycle<'_> {
     }
 
     fn swap(&mut self, node: &mut Backend, trade: Trade, adjustment: ExtensionAdjustment, expected: [u128; 2]) -> Result<()> {
+        let indexed = self.discover(node)?;
         let bps = self.protocol.policy.rates[usize::from(matches!(trade.mode, AmountMode::ExactOutput { .. }))];
         let funding = self.trader.funding()?;
         let mut candidate =
@@ -375,6 +446,7 @@ impl Lifecycle<'_> {
         let approval = self.authority.funding()?;
         let binder = SwapExtension {
             custody: &self.extension,
+            claim: &indexed.claim,
             programs: self.programs,
             approval: &approval,
             adjustment,
@@ -426,10 +498,11 @@ impl Lifecycle<'_> {
                 CellScriptRuntimeError::AssertionFailed.code() as i64,
             )?;
         }
+        ensure!(indexed.claim.freshness(&node.rpc)? == QuoteFreshness::Current, "extension adjustment backing changed before signing");
         let out = submit_checked_with_budget(node, &self.modules.installed(self.finance), &tx, trade.label, &BUDGET)?;
         let record = node.records.last_mut().context("missing extension swap receipt")?;
         record["extension_settlement"] = json!({"gross":gross,"received":received,"protocol_cut":protocol_cut,
-            "wallet_balances":candidate.wallet_balances,"vault_balances":balance.amounts});
+            "wallet_balances":candidate.wallet_balances,"vault_balances":balance.amounts,"fee_claim":indexed.evidence});
         observe_trade(node, self.modules, &mut self.pool, &mut self.protocol, &mut self.trader, &out, candidate)?;
         self.extension.advance(&out[10..], balance);
         self.extension.observe(node, self.modules, self.programs, &self.pool)

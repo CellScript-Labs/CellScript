@@ -2,16 +2,22 @@
 
 use super::{
     backend::{cell, copy_package, pin_environment, prefixed, Backend, Cell, Program, ProgramModule},
+    fee_claims::{FeeClaim, FeeClaimDeployment, FeeClaimTerms},
     fee_deployment::{FeeDeployment, FeeProgram, RateRoute, TreasuryTerms, LOCK_ENTRY},
     native_capacity::{quote_native_swap, AmountMode, LiquidityChange},
     native_pool::{self, submit_checked, wallet_output, wallet_principal, Pool, CKB},
     native_pool_cells::native_output,
+    pool_discovery::index_store,
     protocol::{self, Programs, Wallet},
     quote::{Direction, PoolState},
+    route_quote_rpc::QuoteFreshness,
     swap_fees::split_constant_product_fee,
 };
 use anyhow::{ensure, Context, Result};
-use cellscript::{package::frozen_interface::EntrySelection, runtime_errors::CellScriptRuntimeError, EntryWitnessArg as Arg};
+use cellscript::{
+    fixed_cell_builder::fixed_cell_contracts, package::frozen_interface::EntrySelection, runtime_errors::CellScriptRuntimeError,
+    EntryWitnessArg as Arg,
+};
 use ckb_hash::blake2b_256;
 use ckb_types::{
     bytes::Bytes,
@@ -20,7 +26,7 @@ use ckb_types::{
     prelude::*,
 };
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 const SHARE_BPS: u64 = 2_500;
@@ -266,6 +272,55 @@ impl Custody {
         );
         Ok(())
     }
+}
+
+struct ClaimObservation {
+    claim: FeeClaim,
+    evidence: Value,
+}
+
+fn discover_claim(
+    node: &Backend,
+    pool: &Pool,
+    controller: &Program,
+    hold: &Program,
+    state_and_vault: [&Program; 2],
+    terms: FeeClaimTerms,
+) -> Result<ClaimObservation> {
+    let [state, vault] = state_and_vault;
+    let state_type = state.script(pool.cells.identity.calc_script_hash().as_slice());
+    let vault_lock = vault.script(state_type.calc_script_hash().as_slice());
+    let pool_layout = fixed_cell_contracts(&controller.metadata)?.remove("PoolState").context("missing pool claim layout")?;
+    let schema = match terms {
+        FeeClaimTerms::Protocol { .. } => "ProtocolState",
+        FeeClaimTerms::Extension { .. } => "ExtensionState",
+    };
+    let state_layout = fixed_cell_contracts(&state.metadata)?.remove(schema).context("missing treasury claim layout")?;
+    let deployment = FeeClaimDeployment {
+        pool_type: &pool.cells.identity,
+        pool_lock: &pool.cells.controller,
+        assets: [None, Some(&pool.cells.token)],
+        state_type: &state_type,
+        state_lock: &hold.script(&[]),
+        vault_lock: &vault_lock,
+        pool_layout: &pool_layout,
+        state_layout: &state_layout,
+        terms,
+    };
+    let (claim, recovery) = deployment.discover(&index_store(&node.run_dir)?, &node.rpc, node.network_domain, 64, 4096)?;
+    let cell = |cell: &super::cell_index::IndexedCell| {
+        json!({"out_point":prefixed(cell.out_point.as_slice()),"block_hash":prefixed(&cell.created_in.hash),
+            "block_number":cell.created_in.height,"capacity":u64::from(cell.output.capacity())})
+    };
+    let evidence = json!({
+        "kind":schema,"genesis":prefixed(&claim.genesis),"block_hash":prefixed(&claim.tip.hash),"block_number":claim.tip.height,
+        "pool":cell(&claim.pool),"state":cell(&claim.treasury[0]),
+        "vaults":[cell(&claim.treasury[1]),cell(&claim.treasury[2])],
+        "assets":claim.assets.map(|asset|prefixed(&asset)),"amounts":claim.amounts,
+        "occupied_shannons":claim.occupied_shannons,"transcript":prefixed(&claim.transcript),
+        "claimant":prefixed(&claim.terms.claimant()),"fetched_blocks":recovery.fetched_blocks,"resumed":recovery.resumed_from.is_some(),
+    });
+    Ok(ClaimObservation { claim, evidence })
 }
 
 fn initialise(
@@ -591,13 +646,20 @@ fn collect(
     beneficiary: &mut Wallet,
     governor: &mut Wallet,
 ) -> Result<[u128; 2]> {
-    let accrued = custody.treasury.balance;
+    let claimant = node.owner(beneficiary.key);
+    let terms = FeeClaimTerms::Protocol { beneficiary: claimant.calc_script_hash().unpack(), share_bps: SHARE_BPS };
+    let state_and_vault = [&modules.state, &modules.vault];
+    let mut before = discover_claim(node, pool, &programs.pool, &modules.hold, state_and_vault, terms)?;
+    let accrued = before.claim.amounts;
+    ensure!(accrued == custody.treasury.balance, "indexed protocol fees differ from the independent fixture");
     let first = [10_000, 1];
-    let final_payout = [accrued[0] - first[0], accrued[1] - first[1]];
+    let final_payout = before.claim.after_payout(&claimant, first)?;
     let mut paid = [0; 2];
     for (index, payout) in [first, final_payout].into_iter().enumerate() {
         let mut treasury = custody.treasury.clone();
-        treasury.balance = [treasury.balance[0] - payout[0], treasury.balance[1] - payout[1]];
+        treasury.balance = before.claim.after_payout(&claimant, payout)?;
+        let predecessors = before.claim.treasury.each_ref().map(|cell| cell.out_point.clone());
+        ensure!(predecessors == custody.vaults, "indexed protocol fee inputs differ from the fixture");
         let mut outputs = custody.outputs(node, modules, pool, &treasury)?.to_vec();
         outputs.extend([
             wallet_output(node, beneficiary.key, payout[0])?,
@@ -605,9 +667,14 @@ fn collect(
             cell(node.owner(beneficiary.key), None, vec![]),
         ]);
         let mut inputs = vec![beneficiary.funding()?];
-        inputs.extend(custody.vaults.clone());
+        inputs.extend(predecessors);
         let tx = node.build(&inputs, outputs.clone(), 5, vec![])?;
         if index == 0 {
+            ensure!(
+                before.claim.after_payout(&node.owner(governor.key), payout).is_err()
+                    && before.claim.after_payout(&claimant, [accrued[0] + 1, 0]).is_err(),
+                "fee claim accepted a wrong owner or an overdraw"
+            );
             inputs[0] = governor.funding()?;
             let wrong = node.build(&inputs, outputs, 5, vec![])?;
             node.reject(
@@ -624,7 +691,19 @@ fn collect(
             )?;
         }
         let case = if index == 0 { "fee-treasury-partial-collection" } else { "fee-treasury-final-collection" };
+        ensure!(before.claim.freshness(&node.rpc)? == QuoteFreshness::Current, "protocol fee claim changed before signing");
         let out = submit_checked(node, &modules.installed(programs), &tx, case)?;
+        let after = discover_claim(node, pool, &programs.pool, &modules.hold, state_and_vault, terms)?;
+        ensure!(
+            after.claim.amounts == treasury.balance
+                && after.claim.treasury.each_ref().map(|cell| cell.out_point.clone()) == out[..3]
+                && after.claim.pool.out_point == before.claim.pool.out_point
+                && matches!(before.claim.freshness(&node.rpc)?, QuoteFreshness::TipChanged(_)),
+            "protocol fee claim did not follow the committed collection"
+        );
+        node.records.last_mut().context("missing protocol fee collection receipt")?["fee_claim"] =
+            json!({"before":before.evidence,"after":after.evidence,"paid":payout,"previous_quote_stale":true});
+        before = after;
         for point in pool.points.iter().chain(std::iter::once(&custody.policy_point)) {
             node.refresh(point)?;
         }

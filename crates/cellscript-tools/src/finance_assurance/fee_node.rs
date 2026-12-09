@@ -1,13 +1,19 @@
-//! Compare signed governed extension settlements under both assurance modes.
+//! Compare signed governed fee settlements under both assurance modes.
 
 use super::{compare_bundle, execution_observation, load_pair, paired_cases, qualify_pair, DeveloperReplay};
 use anyhow::{bail, ensure, Context, Result};
+use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
-pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result<()> {
+pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_live_claims: bool) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
-    ensure!(developer["selected_lane"] == "fee-extension", "expected the governed fee-extension lane");
+    let extension = match developer["selected_lane"].as_str() {
+        Some("fee-extension") => true,
+        Some("fee-treasury") => false,
+        _ => bail!("expected a governed fee lane"),
+    };
     let mut route_coverage = BTreeMap::<&str, (usize, usize, usize)>::new();
+    let mut claim_ledgers = BTreeMap::<&str, BTreeMap<&str, Value>>::new();
     let mut settlements = Vec::new();
     for (developer, architect) in paired_cases(&developer, &architect)? {
         let name = developer["case"].as_str().context("missing fee-extension case name")?;
@@ -17,6 +23,12 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
             "{route}/{name}: signed bytes or node observations differ"
         );
         let has_bundle = compare_bundle(developer, architect, name)?;
+        if require_live_claims && let Some(ledger) = validate_claim_case(developer, name).with_context(|| format!("{route}/{name}"))? {
+            ensure!(
+                claim_ledgers.entry(route).or_default().insert(name, ledger).is_none(),
+                "duplicate indexed fee claim in {route}/{name}"
+            );
+        }
         let (committed, rejected, bundled) = route_coverage.entry(route).or_default();
         match developer["status"].as_str() {
             Some("node-committed") => {
@@ -46,9 +58,115 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
             _ => bail!("{route}/{name}: unexpected case status"),
         }
     }
+    let expected = if extension { (16, 6, 11) } else { (15, 5, 11) };
     ensure!(
-        route_coverage == BTreeMap::from([("child", (16, 6, 11)), ("state-type", (16, 6, 11))]),
+        route_coverage == BTreeMap::from([("child", expected), ("state-type", expected)]),
         "incomplete fee route coverage (committed, rejected, bundled): {route_coverage:?}"
     );
+    if require_live_claims {
+        let child = claim_ledgers.get("child").context("missing child-route fee claims")?;
+        ensure!(
+            child.len() == if extension { 7 } else { 2 } && Some(child) == claim_ledgers.get("state-type"),
+            "fee claims differ across callback routes or the indexed ledger is incomplete"
+        );
+    }
     qualify_pair(developer_dir, architect_dir, &developer, &architect, &settlements, cellc, DeveloperReplay::Shared)
+}
+
+fn validate_claim_case(case: &Value, name: &str) -> Result<Option<Value>> {
+    let kind = match name {
+        "fee-treasury-partial-collection" | "fee-treasury-final-collection" => "ProtocolState",
+        "fee-extension-prefund-independent-vaults" | "fee-extension-withdraw-owned-liability" => "ExtensionState",
+        _ if case["extension_settlement"].is_object() => {
+            let snapshot = &case["extension_settlement"]["fee_claim"];
+            let before = validate_snapshot(snapshot, "ExtensionState")?;
+            validate_inputs(snapshot, case, 10)?;
+            let trade = &case["extension_settlement"];
+            return Ok(Some(json!({
+                "before":before,"after":amounts(&trade["vault_balances"])?, "wallet":amounts(&trade["wallet_balances"])?,
+                "gross":trade["gross"],"received":trade["received"],"protocol_cut":trade["protocol_cut"],
+            })));
+        }
+        _ => return Ok(None),
+    };
+    let evidence = &case["fee_claim"];
+    let before = &evidence["before"];
+    let after = &evidence["after"];
+    let opening = validate_snapshot(before, kind)?;
+    let closing = validate_snapshot(after, kind)?;
+    validate_inputs(before, case, 1)?;
+    let hash = case["raw_transaction_hash"].as_str().context("missing committed fee transaction hash")?;
+    for (index, observed) in points(after).into_iter().enumerate() {
+        let expected = format!("{hash}{}", hex::encode((index as u32).to_le_bytes()));
+        ensure!(observed.as_str() == Some(expected.as_str()), "fee claim successor mismatch");
+    }
+    ensure!(
+        evidence["previous_quote_stale"] == true
+            && after["resumed"] == true
+            && after["fetched_blocks"].as_u64().is_some_and(|amount| amount > 0)
+            && before["pool"] == after["pool"]
+            && before["assets"] == after["assets"]
+            && before["claimant"] == after["claimant"],
+        "missing fee claim continuity or stale-quote evidence"
+    );
+    if name == "fee-extension-prefund-independent-vaults" {
+        ensure!(evidence["paid"].is_null() && opening == [0, 0] && closing == [200_000, 10], "extension prefunding differs");
+        return Ok(Some(json!({"before":opening,"after":closing,"paid":null})));
+    }
+    let paid = amounts(&evidence["paid"])?;
+    ensure!(
+        paid != [0, 0] && (0..2).all(|slot| opening[slot].checked_sub(paid[slot]) == Some(closing[slot])),
+        "payout did not reduce each liability exactly"
+    );
+    if name == "fee-extension-withdraw-owned-liability" {
+        let prior = &evidence["protocol"]["before"];
+        let next = &evidence["protocol"]["after"];
+        ensure!(
+            validate_snapshot(prior, "ProtocolState")? == validate_snapshot(next, "ProtocolState")?
+                && points(prior) == points(next)
+                && prior["claimant"] == next["claimant"]
+                && prior["claimant"] != before["claimant"]
+                && closing == [0, 0],
+            "extension withdrawal changed the protocol's independent claim"
+        );
+    }
+    if name == "fee-treasury-final-collection" {
+        ensure!(closing == [0, 0], "final protocol collection left a claim");
+    }
+    Ok(Some(json!({"before":opening,"after":closing,"paid":paid})))
+}
+
+fn amounts(value: &Value) -> Result<[u64; 2]> {
+    let values = value.as_array().context("missing two fee amounts")?;
+    ensure!(values.len() == 2, "expected two fee amounts");
+    Ok([values[0].as_u64().context("invalid native fee amount")?, values[1].as_u64().context("invalid token fee amount")?])
+}
+
+fn points(snapshot: &Value) -> [&Value; 3] {
+    [&snapshot["state"]["out_point"], &snapshot["vaults"][0]["out_point"], &snapshot["vaults"][1]["out_point"]]
+}
+
+fn validate_inputs(snapshot: &Value, case: &Value, base: usize) -> Result<()> {
+    for (offset, point) in points(snapshot).into_iter().enumerate() {
+        ensure!(point == &case["inputs"][base + offset]["out_point"], "fee claim did not authorize the exact input");
+    }
+    Ok(())
+}
+
+fn validate_snapshot(snapshot: &Value, kind: &str) -> Result<[u64; 2]> {
+    let balances = amounts(&snapshot["amounts"])?;
+    let occupied = amounts(&snapshot["occupied_shannons"])?;
+    let native = snapshot["vaults"][0]["capacity"].as_u64().context("missing native fee vault capacity")?;
+    ensure!(
+        snapshot["kind"] == kind
+            && snapshot["assets"][0] == format!("0x{:064x}", 0)
+            && snapshot["assets"][1].as_str().is_some_and(|asset| asset != format!("0x{:064x}", 0))
+            && snapshot["claimant"].is_string()
+            && snapshot["block_number"].is_u64()
+            && native.checked_sub(occupied[0]) == Some(balances[0])
+            && snapshot["vaults"][1]["capacity"].as_u64().is_some_and(|capacity| capacity >= occupied[1])
+            && points(snapshot).iter().all(|point| point.as_str().is_some_and(|id| id.len() == 74)),
+        "invalid scoped fee claim or vault backing"
+    );
+    Ok(balances)
 }

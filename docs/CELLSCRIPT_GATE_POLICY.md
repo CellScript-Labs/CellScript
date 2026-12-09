@@ -505,8 +505,9 @@ for the split and unified mixed-pool routes. Use
 `cellscript-tools check-finance-inventory-assurance` for direct, child and
 Type receipt inventory quotes, and `cellscript-tools check-finance-tick-recovery`
 for the concentrated swap and checkpoint fixtures. Use
-`cellscript-tools check-finance-fee-assurance` for the two governed fee
-extension routes. These checks require Developer
+`cellscript-tools check-finance-fee-assurance` for the governed fee
+treasury and extension lanes. Pass `--require-live-claims` for the indexed
+collection and adjustment fixtures. These checks require Developer
 frozen-source replay and Architect independent production verification
 of the exact deployed ELFs, with source verification. Run these checks
 for changes to the corresponding settlements or shared admission paths.

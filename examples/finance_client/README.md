@@ -238,6 +238,23 @@ and compares the pool state, reserves and LP Cells against a clean replay.
 The split-route fixture uses the same store to discover the live pool
 successor after a competing swap.
 
+[`FeeClaimDeployment`](fee_claims.rs) discovers the live protocol or
+extension treasury for an admitted pool. Supply the exact pool, state and
+vault Scripts, ordered asset identities, recipient and fee terms, and the
+fixed layouts from the selected compiler metadata. The query returns the
+selected block, pool and state OutPoints, both sibling vaults and their
+creation blocks, fee amounts, occupied capacity and the committed transcript.
+Native liability is backed by shannons above occupied capacity. A typed
+vault binds the full asset Script and its exact amount.
+
+Use `after_payout` to check the exact claimant Lock and requested payout
+against the discovered balances. Extension swaps use `quote_adjustment`
+to check the deployment's charge and rebate limits, the live sold-asset
+vault and the user's gross debit cap. Call `freshness` before signing to
+recheck the tip and actual predecessor bytes. The existing transaction
+builder supplies funding and outputs under the deployed collection rules.
+[Pinned-node fee fixtures](../ckb-sdk-builder/README.md#governed-protocol-fees-on-the-pinned-node)
+
 For concentrated tick state, call `concentrated_tick_history::cache::read_ticks_cached`
 with a reusable cache root and a `ReplayLimits` budget. The [tick cache](concentrated_tick_cache.rs)
 selects checkpoints by canonical tip within the exact network and pool

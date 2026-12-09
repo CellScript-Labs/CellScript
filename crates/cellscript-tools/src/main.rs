@@ -181,6 +181,8 @@ enum Command {
         architect_dir: PathBuf,
         #[arg(long)]
         cellc: PathBuf,
+        #[arg(long)]
+        require_live_claims: bool,
     },
     /// Qualify paired Developer and Architect inventory quote node runs.
     CheckFinanceInventoryAssurance {
@@ -524,8 +526,8 @@ fn main() -> ExitCode {
                 Err(error) => failure(error),
             }
         }
-        Command::CheckFinanceFeeAssurance { developer_dir, architect_dir, cellc } => {
-            match finance_assurance::fee_node::check(&developer_dir, &architect_dir, &cellc) {
+        Command::CheckFinanceFeeAssurance { developer_dir, architect_dir, cellc, require_live_claims } => {
+            match finance_assurance::fee_node::check(&developer_dir, &architect_dir, &cellc, require_live_claims) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }
