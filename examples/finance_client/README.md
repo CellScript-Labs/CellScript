@@ -169,6 +169,16 @@ settles two such paths with separate funding Cells for the two receipts.
 Both builders reconcile the holder's intermediate balance and verify the
 confirmed pool successors.
 
+The [inventory route snapshot](inventory_route.rs) admits the linear
+inventory profile as a standalone quote. It decodes the book and
+configuration with the controller's metadata and checks the live
+principal, fee, rebate and authority Cells. Quote amounts carry the
+gross debit and purchased output. The pricing record also carries the
+unused budget, fees, rebate and exact policy coordinates. Ranking uses
+the rebate when calculating the net debit after admission under the
+original gross cap. The inventory controller has fourteen fixed input
+roles, so these quotes require standalone settlement.
+
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and
 data with the node's transaction-pool view. It rechecks the tip after the

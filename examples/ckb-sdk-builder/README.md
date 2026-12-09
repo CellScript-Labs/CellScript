@@ -752,6 +752,24 @@ trade from the prior confirmed inventory book and sibling vaults. The
 upstream SDK signs the trader and extension authority independently.
 The report records the signed bytes, code Cells, pool admission and
 confirmation, and the balances read from the live successor Cells.
+It also records the confirmed quote tip, exact configuration and rebate
+vault, authority input and executable dependencies. The fixture rejects
+out-of-cap charges, a rebate without sufficient backing, and a quote
+whose book has been spent.
+
+Run the fixture again in a fresh directory with
+`--artifact-assurance independent`. Use the same pinned compiler for both
+runs and for the paired check.
+
+```bash
+cargo run --locked -p cellscript-tools -- check-finance-inventory-assurance \
+  target/finance-node/inventory-settlement target/finance-node/inventory-architect \
+  --cellc target/debug/cellc
+```
+
+The check replays the Developer quotes from frozen source and verifies
+each Architect ELF independently against its source. It compares the
+actual settlement across direct, child and receipt delivery.
 [Inventory settlement contract](../finance/inventory-settlement/README.md)
 
 Use `--lane inventory-liquidity` and a fresh `--run-dir` for the opt-in

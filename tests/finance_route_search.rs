@@ -7,11 +7,17 @@ mod concentrated_swaps;
 #[path = "../examples/finance_client/concentrated_tick_index.rs"]
 #[allow(dead_code)]
 mod concentrated_tick_index;
+#[path = "../examples/finance_client/inventory_curve.rs"]
+#[allow(dead_code)]
+mod inventory_curve;
 #[path = "../examples/finance_client/quote.rs"]
 #[allow(dead_code)]
 mod quote;
 #[path = "../examples/finance_client/route_search.rs"]
 mod route_search;
+#[path = "../examples/finance_client/swap_fees.rs"]
+#[allow(dead_code)]
+mod swap_fees;
 
 use ckb_types::{packed, prelude::*};
 use quote::{Direction, PoolState};
@@ -358,4 +364,109 @@ fn bounds_hold_and_equal_scores_are_deterministic() {
 
     let unavailable = IndexedPool { model: PoolModel::Unavailable(Unavailable::IncompletePoolState), ..portfolios[0].clone() };
     assert_eq!(discover(CHAIN, &[unavailable], wanted).unwrap().unavailable, [([12; 32], Unavailable::IncompletePoolState)]);
+}
+
+#[test]
+fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
+    use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
+    use ckb_types::bytes::Bytes;
+    use route_search::inventory::{InventoryDeployment, InventorySnapshot};
+    use swap_fees::ExtensionAdjustment;
+
+    let controller = [31; 32];
+    let asset = [32; 32];
+    let custody = [33; 32];
+    let signer = [34; 32];
+    let script = |code: [u8; 32], args: [u8; 32]| {
+        packed::Script::new_builder().code_hash(code.pack()).hash_type(4u8).args(Bytes::copy_from_slice(&args).pack()).build()
+    };
+    let book_type = script(controller, [1; 32]);
+    let pool: [u8; 32] = book_type.calc_script_hash().unpack();
+    let pool_lock = script(custody, pool);
+    let signer_lock = |id| {
+        packed::Script::new_builder().code_hash(signer.pack()).hash_type(4u8).args(Bytes::copy_from_slice(&[id; 20]).pack()).build()
+    };
+    let wallet = signer_lock(2);
+    let authority = signer_lock(3);
+    let assets = [script(asset, [1; 32]), script(asset, [2; 32])];
+    let [a, b]: [[u8; 32]; 2] = assets.each_ref().map(|asset| asset.calc_script_hash().unpack());
+    let cell = |slot: u32, lock: packed::Script, ty: Option<packed::Script>, data: Vec<u8>| ProtocolBundleLiveCellObservation {
+        out_point: packed::OutPoint::new([40; 32].pack(), slot),
+        output: packed::CellOutput::new_builder().capacity(100_000_000_000u64).lock(lock).type_(ty.pack()).build(),
+        data: Bytes::from(data),
+    };
+    let book = [100u64, 2, 1, 10, 65, 90, 300, 2500, 0].into_iter().flat_map(u64::to_le_bytes).collect();
+    let mut cells = vec![cell(0, pool_lock.clone(), Some(book_type), book)];
+    for (pair, amounts) in [[65u128, 90], [1000, 1000], [0, 0], [0, 0], [5, 2]].into_iter().enumerate() {
+        for (side, amount) in amounts.into_iter().enumerate() {
+            let lock = if pair == 1 { wallet.clone() } else { pool_lock.clone() };
+            cells.push(cell(cells.len() as u32, lock, Some(assets[side].clone()), amount.to_le_bytes().to_vec()));
+        }
+    }
+    let mut config = [a, b].concat();
+    config.extend_from_slice(authority.calc_script_hash().as_slice());
+    config.extend([3u64, 8, 4].into_iter().flat_map(u64::to_le_bytes));
+    cells.push(cell(11, pool_lock, None, config));
+    cells.push(cell(12, authority, None, vec![]));
+    cells.push(cell(13, wallet, None, vec![]));
+    let cells: [ProtocolBundleLiveCellObservation; 14] = cells.try_into().unwrap();
+    let mut metadata = cellscript::compile_metadata(
+        r#"
+        module inventory_quote_fixture;
+
+        public resource InventoryBook has store {
+            inventory: u64, first_price: u64, increment: u64, units_sold: u64, reserve_a: u64,
+            inventory_b: u64, rate_bps: u64, protocol_share_bps: u64, revision: u64,
+        }
+        public resource InventoryConfig has store {
+            asset_a: Hash, asset_b: Hash, authority: Hash, permissions: u64, maximum_charge: u64, maximum_rebate: u64,
+        }
+        "#,
+        cellscript::edition::CURRENT_EDITION,
+        None,
+    )
+    .unwrap();
+    let deployment = InventoryDeployment { controller, custody, asset, signer, callback: Some([35; 32]) };
+    assert!(InventorySnapshot::inspect(CHAIN, &cells, deployment, &metadata)
+        .unwrap_err()
+        .to_string()
+        .contains("different controller artifact"));
+    metadata.artifact_hash = Some(hex::encode(controller));
+    let observed = InventorySnapshot::inspect(CHAIN, &cells, deployment, &metadata).unwrap();
+    let costs = Costs { fee_shannons: 1, occupied_shannons: 100, witness_bytes: 50, cycles: 100_000 };
+    let inventory = observed.indexed_pool(ExtensionAdjustment::Rebate(4), costs);
+    let cp = fixed_pool(14, [a, b], 8750, 1);
+    let search = Search { currency_in: a, currency_out: b, ..request(Trade::ExactOutput { output: 2, maximum_input: 26 }) };
+    let chosen = discover(CHAIN, &[cp.clone(), inventory.clone()], search).unwrap().best.unwrap();
+    assert_eq!((chosen.legs[0].pool, chosen.amounts), (pool, [26, 2]));
+    let pricing = chosen.legs[0].inventory.as_ref().unwrap();
+    assert_eq!(pricing.quote.fees.wallet_delta().unwrap(), -22);
+    assert_eq!(pricing.configuration, cells[11].out_point);
+    assert_eq!(pricing.authority, cells[12].out_point);
+    assert_eq!(pricing.extension_vault, cells[9].out_point);
+    assert_eq!(pricing.callback, deployment.callback);
+    assert_eq!(RoutePlan::from(&chosen).validate([a, b], search.trade), Ok(()));
+
+    let capped = Search { trade: Trade::ExactOutput { output: 2, maximum_input: 25 }, ..search };
+    let chosen = discover(CHAIN, &[cp.clone(), inventory.clone()], capped).unwrap().best.unwrap();
+    assert_eq!((chosen.legs[0].pool, chosen.amounts), (cp.identity, [23, 2]));
+    let exact_in = Search { trade: Trade::ExactInput { gross: 28, minimum_output: 2 }, ..search };
+    let chosen = discover(CHAIN, &[observed.indexed_pool(ExtensionAdjustment::None, costs)], exact_in).unwrap().best.unwrap();
+    assert_eq!(chosen.amounts, [26, 2]);
+    assert_eq!(RoutePlan::from(&chosen).validate([a, b], exact_in.trade), Ok(()));
+    assert!(discover(CHAIN, &[inventory.clone(), fixed_pool(15, [b, C], 400000, 1)], Search { currency_out: C, ..search })
+        .unwrap()
+        .best
+        .is_none());
+    let split = SplitSearch { currencies: [a, b], ..split_request(search.trade) };
+    let unsupported = discover_direct_split(CHAIN, &[inventory.clone(), fixed_pool(16, [a, b], 8750, 1)], split).unwrap();
+    assert!(unsupported.best.is_none());
+    assert_eq!(unsupported.unavailable, [(pool, Unavailable::StandaloneSettlementRequired)]);
+
+    let stale = ChainSnapshot { tip: [42; 32], ..CHAIN };
+    assert_eq!(discover(stale, &[inventory], search).unwrap().unavailable, [(pool, Unavailable::IncompleteExtensionState)]);
+    let mut wrong = cells.clone();
+    wrong[11].out_point = packed::OutPoint::new([45; 32].pack(), 11);
+    assert!(InventorySnapshot::inspect(CHAIN, &wrong, deployment, &metadata).unwrap_err().to_string().contains("sibling"));
+    assert!(observed.quote(b, search.trade, ExtensionAdjustment::Rebate(3)).unwrap_err().to_string().contains("backing"));
 }

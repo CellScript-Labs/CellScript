@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::crypto::{ckb_blake2b256, hex0x};
 
+pub mod inventory;
 pub mod mixed_routes;
 
 const RUN_IDENTITY_FIELDS: &[&str] = &[

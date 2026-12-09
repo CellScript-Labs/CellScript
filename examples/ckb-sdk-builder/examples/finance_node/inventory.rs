@@ -2,17 +2,24 @@
 //! artifacts used by the signed VM comparison.
 
 use super::{
-    backend::{cell, copy_package, prefixed, Backend, Cell, Program},
-    bundle::submit_checked_with_budget,
+    backend::{cell, copy_package, pin_environment, prefixed, Backend, Cell, Program, FEE},
+    bundle::{self, submit_checked_with_budget},
     concentrated_swaps::{Amount, Direction},
     inventory_curve::{Curve, CurveQuote, CurveSnapshot, FeeTerms},
     inventory_deployment::{write_controller, DeploymentCode, LiquidityDeployment, QuoteDelivery},
     protocol::{deploy_and_fund, issue_asset, token_cell, value},
+    route_quote_rpc::{observe_freshness, QuoteFreshness},
+    route_search::{
+        discover,
+        inventory::{InventoryDeployment, InventorySnapshot},
+        ChainSnapshot, Costs, RoutePlan, Search, Trade as RouteTrade, Unavailable,
+    },
     swap_fees::{ExtensionAdjustment, FeeMode, Schedule},
     CommitBudget,
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use cellscript::{package::frozen_interface::EntrySelection, runtime_errors::CellScriptRuntimeError, EntryWitnessArg as Arg};
+use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
 use ckb_hash::blake2b_256 as hash;
 use ckb_types::{
     bytes::Bytes,
@@ -193,6 +200,14 @@ impl Trade {
         curve.quote(state, direction, amount, terms).map_err(|error| anyhow!("inventory quote: {error:?}"))
     }
 
+    fn route_trade(self) -> RouteTrade {
+        if matches!(self.mode, 1 | 2) {
+            RouteTrade::ExactInput { gross: self.specified, minimum_output: self.limit }
+        } else {
+            RouteTrade::ExactOutput { output: self.specified, maximum_input: self.limit }
+        }
+    }
+
     fn witness(self, controller: &Program, expected: [u8; 32]) -> Result<packed::WitnessArgs> {
         let (charge, rebate) = match self.extension {
             ExtensionAdjustment::None => (0, 0),
@@ -303,6 +318,59 @@ fn genesis(node: &mut Backend, programs: &Programs, asset: &Program, custody: &P
 struct Candidate {
     transaction: TransactionView,
     balances: [u128; 10],
+    observed: Option<ObservedInventory>,
+}
+
+struct ObservedInventory {
+    origin: ChainSnapshot,
+    inputs: Vec<ProtocolBundleLiveCellObservation>,
+    code: Vec<ProtocolBundleLiveCellObservation>,
+    snapshot: InventorySnapshot,
+}
+
+impl ObservedInventory {
+    fn observe(node: &mut Backend, programs: &Programs, asset: &Program, custody: &Program, pool: &Pool) -> Result<Self> {
+        let origin = inventory_origin(node)?;
+        let mut read = |point: &packed::OutPoint| -> Result<_> {
+            let (output, data) = node.refresh(point)?;
+            Ok(ProtocolBundleLiveCellObservation { out_point: point.clone(), output, data })
+        };
+        let inputs = pool.points.iter().map(&mut read).collect::<Result<Vec<_>>>()?;
+        let mut code = Vec::new();
+        // Resolve the same dependencies that will enter the authored ProtocolBundle.
+        for program in programs.installed(asset, custody) {
+            let point = node.code_points.get(&program.name).with_context(|| format!("missing {} deployment", program.name))?.clone();
+            ensure!(
+                node.deps.iter().any(|dep| dep.out_point() == point),
+                "inventory profile executable is outside the selected dependencies"
+            );
+            let (output, data) = node.refresh(&point)?;
+            ensure!(data.as_ref() == program.code(), "inventory dependency bytes differ from the admitted executable");
+            code.push(ProtocolBundleLiveCellObservation { out_point: point, output, data });
+        }
+        let deployment = InventoryDeployment {
+            controller: hash(programs.controller.code()),
+            custody: hash(custody.code()),
+            asset: hash(asset.code()),
+            signer: node.secp_code.as_slice().try_into()?,
+            callback: programs.callback.as_ref().map(|program| hash(program.code())),
+        };
+        let roles = inputs.as_slice().try_into().map_err(|_| anyhow!("expected fourteen inventory spending inputs"))?;
+        let snapshot = InventorySnapshot::inspect(origin, roles, deployment, &programs.controller.metadata)?;
+        let observed = Self { origin, inputs, code, snapshot };
+        ensure!(observed.freshness(node)? == QuoteFreshness::Current, "inventory inputs or deployment changed during observation");
+        Ok(observed)
+    }
+
+    fn freshness(&self, node: &Backend) -> Result<QuoteFreshness> {
+        let cells = self.inputs.iter().chain(&self.code).cloned().collect::<Vec<_>>();
+        Ok(observe_freshness(&node.rpc, self.origin, &cells)?)
+    }
+}
+
+fn inventory_origin(node: &Backend) -> Result<ChainSnapshot> {
+    let tip = node.rpc.get_tip_header()?;
+    Ok(ChainSnapshot { genesis: node.network_domain, tip: tip.hash.into(), height: tip.inner.number.value(), confirmed: true })
 }
 
 struct Settlement {
@@ -386,7 +454,7 @@ fn build_candidate(
         outputs.push((output.as_builder().capacity(occupied.as_u64()).build(), bytes));
     }
     let transaction = node.build(&pool.points, outputs, 13, witnesses)?;
-    Ok(Candidate { transaction, balances: quote.balances })
+    Ok(Candidate { transaction, balances: quote.balances, observed: None })
 }
 
 fn redirect(tx: &TransactionView, from: usize, to: usize, asset: &Program) -> Result<TransactionView> {
@@ -433,14 +501,68 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
         ),
         (Trade { mode: 11, specified: 39, limit: 4, extension: ExtensionAdjustment::None }, [17, 170, 83, 2, 39, 3, 0, 1, 0, 1]),
     ] {
-        for point in &pool.points {
-            node.refresh(point)?;
-        }
+        let state = ObservedInventory::observe(node, programs, asset, custody, &pool)?;
+        let costs = Costs {
+            fee_shannons: FEE,
+            occupied_shannons: 1_200_000_000_000,
+            witness_bytes: BUDGET.witness_bytes as u64,
+            cycles: BUDGET.cycles,
+        };
+        let indexed = state.snapshot.indexed_pool(trade.extension, costs);
+        let [currency_in, currency_out] =
+            if trade.sold() == 0 { indexed.currencies } else { [indexed.currencies[1], indexed.currencies[0]] };
+        let request = Search {
+            currency_in,
+            currency_out,
+            trade: trade.route_trade(),
+            maximum_hops: 4,
+            maximum_examined: 16,
+            costs,
+            fee_units_per_shannon: (0, 1),
+        };
+        let selected = node.measure_quote("inventory-linear-curve-route", || {
+            discover(state.origin, std::slice::from_ref(&indexed), request)
+                .map_err(|reason| anyhow!("inventory route search {reason:?}"))
+        })?;
+        let route_quote = selected.best.context("no eligible inventory route")?;
+        RoutePlan::from(&route_quote)
+            .validate([currency_in, currency_out], request.trade)
+            .map_err(|reason| anyhow!("inventory route plan {reason:?}"))?;
+        let leg = &route_quote.legs[0];
+        ensure!(leg.predecessor == pool.points[0], "inventory route selected a different book");
+        let pricing = leg.inventory.as_ref().context("missing authenticated inventory price")?;
+        let quote = pricing.quote;
         let curve = pool.curve;
-        let quote = node.measure_quote("inventory-linear-curve", || trade.quote(curve, pool.state))?;
         ensure!(quote_fields(quote)? == expected, "independent inventory oracle differs");
+        let mut checks = Vec::new();
+        if trade.mode == 1 {
+            let mut mismatched = indexed;
+            mismatched.predecessor = pool.points[11].clone();
+            let invalid =
+                discover(state.origin, &[mismatched], request).map_err(|reason| anyhow!("inventory route search {reason:?}"))?;
+            ensure!(
+                invalid.best.is_none() && invalid.unavailable == [(leg.pool, Unavailable::IncompleteExtensionState)],
+                "inventory router used economics from a different predecessor"
+            );
+            checks.push("mismatched-predecessor-rejected");
+        }
+        if trade.mode == 2 || trade.mode == 10 {
+            let (adjustment, expected, check) = if trade.mode == 2 {
+                (ExtensionAdjustment::Rebate(3), "backing", "rebate-without-backing-rejected")
+            } else {
+                (ExtensionAdjustment::Charge(9), "permissions or cap", "charge-above-policy-cap-rejected")
+            };
+            let error = state
+                .snapshot
+                .quote(currency_in, request.trade, adjustment)
+                .err()
+                .context("inventory quoted an unauthorized adjustment")?;
+            ensure!(error.to_string().contains(expected), "inventory refused the quote for a different reason {error:#}");
+            checks.push(check);
+        }
         let label = format!("inventory-live-{}-mode-{}", route.name(), trade.mode);
-        let proposed = candidate(node, programs, asset, &pool, trade, quote)?;
+        let mut proposed = candidate(node, programs, asset, &pool, trade, quote)?;
+        proposed.observed = Some(state);
         let bought = 1 - trade.sold();
         node.reject(
             &redirect(&proposed.transaction, 1 + bought, 3 + bought, asset)?,
@@ -466,6 +588,28 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
             node.reject_one_of(&capped.transaction, &allowed, &format!("{label}-reject-debit-cap"), ASSERTION)?;
         }
         let actual = confirm(node, &installed, &mut pool, &proposed, (curve, quote.next, expected), &label)?;
+        let state = proposed.observed.as_ref().context("missing submitted inventory observation")?;
+        ensure!(matches!(state.freshness(node)?, QuoteFreshness::TipChanged(_)), "older inventory quote did not become stale");
+        let stale = observe_freshness(&node.rpc, inventory_origin(node)?, &state.inputs)?;
+        ensure!(
+            stale == QuoteFreshness::InputUnavailable(leg.predecessor.clone()),
+            "reusing the spent inventory book was not rejected"
+        );
+        checks.push("spent-quote-rejected");
+        let record = node.records.last_mut().context("missing committed inventory route")?;
+        record["inventory_route"] = json!({
+            "delivery":route.name(),"revision":pool.revision,
+            "reference":{"genesis":prefixed(&state.origin.genesis),"tip":prefixed(&state.origin.tip),"height":state.origin.height,
+                "confirmed":state.origin.confirmed},
+            "currencies":leg.currencies.map(|id| prefixed(&id)),"book":prefixed(leg.predecessor.as_slice()),
+            "configuration":prefixed(pricing.configuration.as_slice()), "authority":prefixed(pricing.authority.as_slice()),
+            "extension_vault":prefixed(pricing.extension_vault.as_slice()),
+            "controller":prefixed(&pricing.controller),"callback":pricing.callback.map(|hash|prefixed(&hash)),
+            "executables":state.code.iter().map(|cell| json!({"out_point":prefixed(cell.out_point.as_slice()),"hash":prefixed(&hash(&cell.data))})).collect::<Vec<_>>(),
+            "amounts":leg.amounts,"fee_bps":quote.fees.effective_bps,
+            "gross_debit":quote.fees.gross_debit,"wallet_delta":quote.fees.wallet_delta().map_err(|error| anyhow!("inventory wallet delta: {error:?}"))?,
+            "limit":trade.limit,"specified":trade.specified,"checks":checks,
+        });
         observed.push(actual);
     }
     ensure!(
@@ -484,7 +628,24 @@ fn confirm(
     label: &str,
 ) -> Result<[u128; 10]> {
     let (curve, next, quote) = successor;
-    let points = submit_checked_with_budget(node, installed, &candidate.transaction, label, &BUDGET)?;
+    let points = if let Some(observed) = &candidate.observed {
+        let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, &candidate.transaction)?;
+        ensure!(
+            prepared.observed_inputs.len() == observed.inputs.len()
+                && prepared
+                    .observed_inputs
+                    .iter()
+                    .zip(&observed.inputs)
+                    .all(|(actual, expected)| actual.out_point == expected.out_point
+                        && actual.output == expected.output
+                        && actual.data == expected.data),
+            "inventory builder resolved inputs outside the admitted quote"
+        );
+        ensure!(observed.freshness(node)? == QuoteFreshness::Current, "inventory quote changed before signing");
+        bundle::submit_prepared_with_budget(node, installed, prepared, label, &BUDGET)?
+    } else {
+        submit_checked_with_budget(node, installed, &candidate.transaction, label, &BUDGET)?
+    };
     let mut actual = [0; 10];
     for (amount, index) in actual.iter_mut().zip(ASSET_SLOTS) {
         node.refresh(&points[index])?;
@@ -514,6 +675,11 @@ pub(super) fn run(
         copy_package(&repository.join("examples/finance").join(package), &root.join(package))?;
     }
     copy_package(&repository.join("examples/finance_math"), &node.run_dir.join("packages/finance_math"))?;
+    // Direct quotation also locks the hook library. Pin its environment
+    // before the child and receipt variants compile it as an executable.
+    for package in ["inventory-settlement", "inventory-hook", "asset"] {
+        pin_environment(&root.join(package), &node.chain, &node.genesis)?;
+    }
     let artifacts = node.run_dir.join("artifacts");
     let custody = Program::compile_entry(
         &root.join("inventory-settlement"),

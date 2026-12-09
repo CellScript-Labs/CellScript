@@ -501,7 +501,9 @@ Use `release` for any production or external live/devnet claim.
 The finance acceptance checks take paired private-node run directories.
 Use `cellscript-tools check-finance-migration-assurance` for concentrated
 Position migration and `cellscript-tools check-finance-route-assurance`
-for the split and unified mixed-pool routes. Both require Developer
+for the split and unified mixed-pool routes. Use
+`cellscript-tools check-finance-inventory-assurance` for direct, child and
+Type receipt inventory quotes. These checks require Developer
 frozen-source replay and Architect independent production verification
 of the exact deployed ELFs, with source verification. Run these checks
 for changes to the corresponding settlements or shared admission paths.

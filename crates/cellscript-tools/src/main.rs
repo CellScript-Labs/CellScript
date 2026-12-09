@@ -168,6 +168,13 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify paired Developer and Architect inventory quote node runs.
+    CheckFinanceInventoryAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify paired node runs for both mixed-pool receipt architectures.
     CheckFinanceRouteAssurance {
         #[arg(long)]
@@ -486,6 +493,12 @@ fn main() -> ExitCode {
         },
         Command::CheckFinanceMigrationAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::check_migration(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceInventoryAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::inventory::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

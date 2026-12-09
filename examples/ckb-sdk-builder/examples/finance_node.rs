@@ -490,6 +490,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/inventory.rs", include_str!("finance_node/inventory.rs")),
         ("finance_node/inventory_liquidity.rs", include_str!("finance_node/inventory_liquidity.rs")),
         ("finance_client/inventory_curve.rs", include_str!("../../finance_client/inventory_curve.rs")),
+        ("finance_client/inventory_route.rs", include_str!("../../finance_client/inventory_route.rs")),
         ("finance_client/inventory_deployment.rs", include_str!("../../finance_client/inventory_deployment.rs")),
         (
             "finance/inventory-settlement/controller-template.cell",

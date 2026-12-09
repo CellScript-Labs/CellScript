@@ -331,6 +331,16 @@ pub(super) fn submit_checked_with_budget(
     budget: &CommitBudget,
 ) -> Result<Vec<packed::OutPoint>> {
     let prepared = prepare(&node.run_dir.join("artifacts"), installed, node, tx)?;
+    submit_prepared_with_budget(node, installed, prepared, label, budget)
+}
+
+pub(super) fn submit_prepared_with_budget(
+    node: &mut Backend,
+    installed: &[&Program],
+    prepared: Prepared,
+    label: &str,
+    budget: &CommitBudget,
+) -> Result<Vec<packed::OutPoint>> {
     let (signed, signing) = prepared.sign(installed, node)?;
     let capacity = capacity_report(&signed, &prepared.observed_inputs)
         .map_err(|error| anyhow::anyhow!("signed transaction capacity: {error:?}"))?;
