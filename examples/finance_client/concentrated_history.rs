@@ -4,6 +4,7 @@ use super::{
     cell_index::{BlockRef, Hash},
     concentrated_pool::{script_hash, PoolKey},
     concentrated_positions::{CENTER_TICK, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
+    concentrated_swaps::Direction,
     pool_history::{read_at_node, replay_states, HistoryWindow, Market, NodeHistoryError, PoolHistoryError, PoolSource, TimedBlock},
     price_history::{Coverage, Observation, PriceHistory, PriceQuote},
 };
@@ -26,6 +27,7 @@ pub struct ConcentratedSample {
 pub struct ConcentratedQuote {
     pub market: Market,
     pub tip: BlockRef,
+    pub direction: Direction,
     pub average: PriceQuote,
     pub first: ConcentratedSample,
     pub last: ConcentratedSample,
@@ -102,11 +104,26 @@ impl ConcentratedHistory {
         self.through
     }
 
+    pub fn market(&self) -> Market {
+        self.market
+    }
+
     pub fn quote(&self, tip: BlockRef, window: HistoryWindow) -> Result<ConcentratedQuote, PoolHistoryError> {
+        self.quote_direction(tip, window, Direction::AToB)
+    }
+
+    pub fn quote_direction(
+        &self,
+        tip: BlockRef,
+        window: HistoryWindow,
+        direction: Direction,
+    ) -> Result<ConcentratedQuote, PoolHistoryError> {
         if tip != self.tip {
             return Err(PoolHistoryError::SnapshotChanged);
         }
-        let average = self.prices.quote(
+        let first_sequence = self.samples.front().ok_or(super::price_history::HistoryError::InsufficientHistory)?.observation.sequence;
+        let sample_at = |sample: Observation| &self.samples[(sample.sequence - first_sequence) as usize];
+        let average = self.prices.quote_with_price(
             window.start_millis,
             window.end_millis,
             Coverage {
@@ -116,11 +133,14 @@ impl ConcentratedHistory {
                 max_age: window.max_tip_lag_millis,
                 max_sample_gap: window.max_sample_gap_millis,
             },
+            |sample| match direction {
+                Direction::AToB => sample.price_q32,
+                Direction::BToA => ((1u128 << 96) / sample_at(sample).sqrt_price_q32.pow(2)) as u64,
+            },
         )?;
-        let first_sequence = self.samples[0].observation.sequence;
-        let first = self.samples[(average.first.sequence - first_sequence) as usize].clone();
-        let last = self.samples[(average.last.sequence - first_sequence) as usize].clone();
-        Ok(ConcentratedQuote { market: self.market, tip, average, first, last })
+        let first = sample_at(average.first).clone();
+        let last = sample_at(average.last).clone();
+        Ok(ConcentratedQuote { market: self.market, tip, direction, average, first, last })
     }
 }
 

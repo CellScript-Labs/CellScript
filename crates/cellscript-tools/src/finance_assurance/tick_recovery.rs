@@ -5,6 +5,9 @@ use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
 
+#[path = "concentrated_price_policy.rs"]
+mod price_policy;
+
 const TRADES: [&str; 2] = ["concentrated-swap-up-to-empty-range", "concentrated-swap-down-from-empty-range"];
 const COLLECTIONS: [&str; 4] = [
     "concentrated-partial-fees-second-owner",
@@ -64,12 +67,21 @@ fn verify_recovery(report: &Value) -> Result<&[Value]> {
     Ok(swaps)
 }
 
-pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_position_fee_quotes: bool) -> Result<()> {
+pub fn check(
+    developer_dir: &Path,
+    architect_dir: &Path,
+    cellc: &Path,
+    require_position_fee_quotes: bool,
+    require_price_policy: bool,
+) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     let lane = developer["selected_lane"].as_str().context("missing concentrated lane")?;
     ensure!(matches!(lane, "concentrated-pool" | "concentrated-unified"), "expected a concentrated settlement lane");
     let dev_swaps = verify_recovery(&developer)?;
     let arc_swaps = verify_recovery(&architect)?;
+    if require_price_policy {
+        price_policy::check(developer_dir, architect_dir, &developer, &architect, dev_swaps, arc_swaps)?;
+    }
     for (dev, arc) in dev_swaps.iter().zip(arc_swaps) {
         for field in [
             "case",

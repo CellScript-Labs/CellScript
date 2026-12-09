@@ -127,6 +127,17 @@ minimum output is \(\lceil x p (10000-d)/(2^{32}10000)\rceil\). The window
 and depth thresholds express a wallet policy. A sufficiently capitalized
 trader can still influence the sampled price.
 
+For concentrated pools, `check_concentrated` prices a confirmed exact-input
+or exact-output quote using its current pool OutPoint, tick root and ordered
+asset pair. The reverse quote integrates the reciprocal of each encoded
+square-root price squared in Q32. The quote retains chain and sample
+provenance and checks the window's minimum mean active liquidity. The
+wallet uses the returned `Amount` to raise the minimum output or lower the
+maximum input in the existing swap receipt. Check the selected tip and
+resolve the live inputs before signing. An advanced tip requires a fresh
+history and swap quote.
+[Paired node fixture](../ckb-sdk-builder/README.md#comparing-the-range-receipt-types)
+
 [`route_search.rs`](route_search.rs) searches simple currency paths across
 supplied snapshots of constant-product and concentrated pools. The search
 accepts up to 256 pools, four hops and a caller-specified exploration budget

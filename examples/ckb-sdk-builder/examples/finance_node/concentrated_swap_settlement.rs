@@ -3,8 +3,9 @@ use crate::{
     backend::FEE,
     concentrated_settlement::{prepare_swap, receipt_fields, receipt_script, swap_witnesses, SwapWitness, STEPS},
     concentrated_tick_history::cache::{store_tick_checkpoint, TickCheckpointRejection},
-    pool_history::NodeHistoryError,
-    route_search::{discover, ChainSnapshot, Costs, IndexedPool, PoolModel, Search, Trade},
+    pool_history::{Market, NodeHistoryError},
+    price_consumer::{check_concentrated, ConcentratedExecution, ConsumerError, ConsumerPolicy, Execution},
+    route_search::{discover, ChainSnapshot, Costs, IndexedPool, PoolModel, Route, Search, Trade},
 };
 
 use ckb_types::core::Capacity;
@@ -62,7 +63,10 @@ fn settle(
     ensure!(before.state == live.cells[0] && before.balances == live.balances, "{label} replayed a different pool predecessor");
     let hash = script_hash(&pool.identity);
     let source_asset = usize::from(request.direction == Direction::BToA);
-    let quoted = quote_from_confirmed_index(pool, &before, request, source_asset)?;
+    let route = quote_from_confirmed_index(pool, &before, request, source_asset)?;
+    let quoted = route.amounts;
+    let (amount, price_policy) = check_price_policy(node, programs, pool, &before, &route, request)?;
+    let request = Request { amount, ..request };
     let plan = prepare_swap(hash, before.balances, before.index, request).with_context(|| format!("{label} swap quote"))?;
     ensure!([plan.input, plan.output] == quoted, "{label} route and settlement quotes differ");
     ensure!(plan.crossings == [live.position.boundaries[1]], "{label} did not cross the live upper tick");
@@ -96,6 +100,7 @@ fn settle(
     let witnesses = swap_witnesses([leg], inputs.len(), outputs.len())
         .map_err(|error| anyhow::anyhow!("concentrated swap witness layout: {error:?}"))?;
     let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
+    ensure!(current_tip(node)? == before.tip, "{label} price observation changed before signing");
     let before_reorg = (request.direction == Direction::AToB).then(|| node.live.clone());
     let (signed, admission) = submit_with_limits(node, programs, &tx, 7500, ROUTE_COSTS.witness_bytes as usize)?;
     let points = node.complete_submitted(&signed, label, admission)?;
@@ -219,12 +224,12 @@ fn settle(
         "tick":live.balances.tick, "active_liquidity":live.balances.liquidity,
         "proof_bytes":plan.proof.len(), "tick_root":prefixed(&live.balances.root), "replay_tip":prefixed(&after.tip.hash),
         "replayed_state":prefixed(after.state.as_slice()), "initialized_ticks":after.index.swap_ticks().len(), "cold_replay_windows":cold_windows,
-        "route_quote_amounts":quoted, "occupied_shannons":occupied_shannons,
+        "route_quote_amounts":quoted, "price_policy":price_policy, "occupied_shannons":occupied_shannons,
         "checkpoint_recovery":recovery,"successor_checkpoint_recovery":successor_recovery,
         "reorganization":reorganization, "receipt_capacity_refund":prefixed(refund_point.as_slice())}))
 }
 
-fn quote_from_confirmed_index(pool: &Pool, observed: &TickSnapshot, request: Request, source_asset: usize) -> Result<[u64; 2]> {
+fn quote_from_confirmed_index(pool: &Pool, observed: &TickSnapshot, request: Request, source_asset: usize) -> Result<Route> {
     let identity = script_hash(&pool.identity);
     let currencies = pool.key.assets.each_ref().map(script_hash);
     let balances = observed.balances;
@@ -272,5 +277,86 @@ fn quote_from_confirmed_index(pool: &Pool, observed: &TickSnapshot, request: Req
         "route quote did not retain its confirmed pool coordinates"
     );
     ensure!(route.origin == origin, "route quote did not retain its confirmed tip");
-    Ok(route.amounts)
+    Ok(route)
+}
+
+fn check_price_policy(
+    node: &Backend,
+    programs: &Programs,
+    pool: &Pool,
+    observed: &TickSnapshot,
+    route: &Route,
+    request: Request,
+) -> Result<(Amount, Value)> {
+    let history = with_tick_contracts(node, programs, pool, |source, contracts| {
+        Ok(read_concentrated_history(source, &pool.key, contracts.pool, observed.tip, MAX_OBSERVATIONS, &node.rpc)?)
+    })?;
+    let latest = history.samples().back().context("missing concentrated price observation")?;
+    let now_millis = history.covered_millis();
+    let window_end_millis = if latest.observation.active_liquidity == 0 { latest.observation.time } else { now_millis };
+    let active = history
+        .samples()
+        .iter()
+        .rev()
+        .find(|sample| sample.observation.time < window_end_millis && sample.observation.active_liquidity > 0)
+        .context("missing funded observation before the price window end")?;
+    let policy = ConsumerPolicy {
+        lookback_millis: (window_end_millis - active.observation.time).min(5_000),
+        max_window_age_millis: 60_000,
+        max_tip_lag_millis: 0,
+        max_sample_gap_millis: 180_000,
+        min_segments: 1,
+        min_mean_depth: 1,
+        max_discount_bps: 2_500,
+    };
+    let leg = &route.legs[0];
+    let trade = ConcentratedExecution {
+        execution: Execution {
+            market: Market {
+                network: route.origin.genesis,
+                pool_type_hash: leg.pool,
+                assets: pool.key.assets.each_ref().map(script_hash),
+            },
+            predecessor: &leg.predecessor,
+            tip: observed.tip,
+            now_millis,
+            window_end_millis,
+            input: u128::from(route.amounts[0]),
+            quoted_output: u128::from(route.amounts[1]),
+        },
+        currencies: leg.currencies,
+        tick_root: leg.tick_root.context("swap quote has no tick root")?,
+        amount: request.amount,
+    };
+    let checked =
+        check_concentrated(&history, policy, trade).map_err(|error| anyhow::anyhow!("concentrated price policy: {error:?}"))?;
+    ensure!(checked.reference.direction == request.direction, "concentrated price quote direction differs from the swap");
+    ensure!(
+        matches!(
+            check_concentrated(&history, ConsumerPolicy { max_discount_bps: 0, ..policy }, trade),
+            Err(ConsumerError::OutputBelowFloor { .. })
+        ),
+        "strict historical price limit admitted the candidate"
+    );
+    let reference = checked.reference;
+    let samples = history
+        .samples()
+        .iter()
+        .filter(|sample| (reference.average.first.sequence..=reference.average.last.sequence).contains(&sample.observation.sequence))
+        .map(sample_json)
+        .collect::<Vec<_>>();
+    let bound = match checked.amount {
+        Amount::ExactInput { minimum_output, .. } => json!({"minimum_output": minimum_output}),
+        Amount::ExactOutput { maximum_input, .. } => json!({"maximum_input": maximum_input}),
+    };
+    Ok((
+        checked.amount,
+        json!({"direction":format!("{:?}", reference.direction),"currencies":trade.currencies.map(|asset| prefixed(&asset)),
+            "predecessor":prefixed(leg.predecessor.as_slice()),"tick_root":prefixed(&trade.tick_root),
+            "tip":prefixed(&reference.tip.hash),"tip_height":reference.tip.height,
+            "samples":samples,"latest":sample_json(latest),"now_millis":now_millis,
+            "window_millis":[reference.average.start,reference.average.end],"priced_segments":reference.average.segments,
+            "mean_active_liquidity":reference.average.active_liquidity,"price_out_per_in_q32":reference.average.price_q32,
+            "discount_bps":policy.max_discount_bps,"bound":bound,"strict_policy_rejected_before_signing":true}),
+    ))
 }

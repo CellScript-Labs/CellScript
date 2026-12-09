@@ -47,7 +47,7 @@ use ckb_types::{
 use concentrated_history::ConcentratedHistory;
 use concentrated_pool::{script_hash, PoolKey};
 use pool_history::{HistoryWindow, PoolHistory, PoolHistoryError, PoolSource, TimedBlock, MAX_REPLAY_BLOCKS};
-use price_consumer::{check_a_for_b, ConsumerError, ConsumerPolicy, Execution};
+use price_consumer::{check_a_for_b, check_concentrated, ConcentratedExecution, ConsumerError, ConsumerPolicy, Execution};
 use price_history::HistoryError;
 
 #[path = "support/finance_concentrated_tick_history.rs"]
@@ -255,6 +255,60 @@ fn concentrated_history_weights_squared_prices_signed_ticks_and_active_liquidity
     assert_eq!(quote.first.fee_growth_q64, [1 << 80, 1 << 84]);
     assert_eq!(quote.last.fee_growth_q64, [2 << 80, 2 << 84]);
     assert_eq!(quote.last.point, last_point);
+    use concentrated_swaps::{Amount, Direction};
+    let reverse = verified.quote_direction(reference(&tip), window, Direction::BToA).unwrap();
+    let reciprocal = |index| (1u128 << 96) / concentrated_swaps::price_at_tick(index).unwrap().pow(2);
+    assert_eq!(u128::from(reverse.average.price_q32), (reciprocal(4036) * 3 + reciprocal(4156) * 7) / 10);
+    assert_ne!(u128::from(reverse.average.price_q32), (1u128 << 64) / u128::from(quote.average.price_q32));
+    let policy = ConsumerPolicy {
+        lookback_millis: 10,
+        max_window_age_millis: 3,
+        max_tip_lag_millis: 0,
+        max_sample_gap_millis: 7,
+        min_segments: 2,
+        min_mean_depth: 83,
+        max_discount_bps: 500,
+    };
+    let mut trade = ConcentratedExecution {
+        execution: Execution {
+            market: quote.market,
+            predecessor: &last_point,
+            tip: reference(&tip),
+            now_millis: 20,
+            window_end_millis: 20,
+            input: 100,
+            quoted_output: 100,
+        },
+        currencies: [quote.market.assets[1], quote.market.assets[0]],
+        tick_root: [2; 32],
+        amount: Amount::ExactInput { gross: 120, minimum_output: 10 },
+    };
+    let floor = (100u128 * u128::from(reverse.average.price_q32) * 9_500).div_ceil((1u128 << 32) * 10_000) as u64;
+    assert_eq!(check_concentrated(&verified, policy, trade).unwrap().amount, Amount::ExactInput { gross: 120, minimum_output: floor });
+    trade.amount = Amount::ExactOutput { output: 100, maximum_input: 120 };
+    let cap = (100u128 * (1u128 << 32) * 10_000 / (u128::from(reverse.average.price_q32) * 9_500)) as u64;
+    assert_eq!(check_concentrated(&verified, policy, trade).unwrap().amount, Amount::ExactOutput { output: 100, maximum_input: cap });
+    assert_eq!(
+        check_concentrated(&verified, policy, ConcentratedExecution { tick_root: [1; 32], ..trade }),
+        Err(ConsumerError::WrongTickRoot)
+    );
+    let wrong = |execution| ConcentratedExecution { execution, ..trade };
+    assert_eq!(
+        check_concentrated(&verified, policy, wrong(Execution { predecessor: &source.creation, ..trade.execution })),
+        Err(ConsumerError::WrongPredecessor)
+    );
+    assert_eq!(
+        check_concentrated(&verified, policy, wrong(Execution { tip: reference(&b2), ..trade.execution })),
+        Err(ConsumerError::History(PoolHistoryError::SnapshotChanged))
+    );
+    assert_eq!(
+        check_concentrated(&verified, policy, wrong(Execution { now_millis: 24, ..trade.execution })),
+        Err(ConsumerError::WindowExpired)
+    );
+    assert_eq!(
+        check_concentrated(&verified, policy, wrong(Execution { input: u128::from(cap + 1), ..trade.execution })),
+        Err(ConsumerError::OutputBelowFloor { minimum: 101, quoted: 100 })
+    );
     assert_eq!(verified.samples().len(), 3);
     assert_eq!(verified.covered_millis(), 20);
     assert_eq!(

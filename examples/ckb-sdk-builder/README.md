@@ -560,8 +560,13 @@ bytes for `concentrated-swap-reinvest` and
 `concentrated-withdraw-swap-reinvest` in the reports.
 [Artifact assurance acceptance](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
-Check automatic tick recovery and the committed Position fee quotes for
-each receipt architecture after both runs finish. The fee fixture covers
+Check automatic tick recovery, historical swap limits and the committed
+Position fee quotes for each receipt architecture after both runs finish.
+The wallet checks one price window for its B-for-A exact-input swap and
+another for the A-for-B exact-output swap. It rejects a stricter historical
+limit before signing and signs the receipt with the admitted floor or cap.
+The paired check recalculates both limits and reads the signed receipt data.
+The fee fixture covers
 a one-sided partial payout, the rebuilt remainder, a second owner at the
 same ticks and a retired Position after transfer. It checks the quoted
 predecessors and confirmed successors for each collection.
@@ -570,7 +575,7 @@ predecessors and confirmed successors for each collection.
 for lane in concentrated-pool concentrated-unified; do
   cargo run --locked -p cellscript-tools -- check-finance-tick-recovery \
     "target/finance-node/$lane-developer" "target/finance-node/$lane-architect" \
-    --cellc target/debug/cellc --require-position-fee-quotes || exit
+    --cellc target/debug/cellc --require-position-fee-quotes --require-price-policy || exit
 done
 ```
 

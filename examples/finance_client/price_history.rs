@@ -89,6 +89,16 @@ impl PriceHistory {
     /// Quotes use a half-open window. Only the last sample at a given time
     /// contributes to the interval that follows that time.
     pub fn quote(&self, start: u64, end: u64, coverage: Coverage) -> Result<PriceQuote, HistoryError> {
+        self.quote_with_price(start, end, coverage, |sample| sample.price_q32)
+    }
+
+    pub(super) fn quote_with_price(
+        &self,
+        start: u64,
+        end: u64,
+        coverage: Coverage,
+        price_at: impl Fn(Observation) -> u64,
+    ) -> Result<PriceQuote, HistoryError> {
         if start >= end {
             return Err(HistoryError::Window);
         }
@@ -127,7 +137,7 @@ impl PriceHistory {
                 return Err(HistoryError::NoLiquidity { sequence: sample.sequence });
             }
             let duration = until - sample.time.max(start);
-            price += u128::from(sample.price_q32) * u128::from(duration);
+            price += u128::from(price_at(sample)) * u128::from(duration);
             tick += i128::from(sample.tick) * i128::from(duration);
             liquidity += u128::from(sample.active_liquidity) * u128::from(duration);
             last = sample;

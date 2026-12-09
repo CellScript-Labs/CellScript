@@ -199,6 +199,8 @@ enum Command {
         cellc: PathBuf,
         #[arg(long)]
         require_position_fee_quotes: bool,
+        #[arg(long)]
+        require_price_policy: bool,
     },
     /// Qualify paired node runs for both mixed-pool receipt architectures.
     CheckFinanceRouteAssurance {
@@ -540,8 +542,20 @@ fn main() -> ExitCode {
                 Err(error) => failure(error),
             }
         }
-        Command::CheckFinanceTickRecovery { developer_dir, architect_dir, cellc, require_position_fee_quotes } => {
-            match finance_assurance::tick_recovery::check(&developer_dir, &architect_dir, &cellc, require_position_fee_quotes) {
+        Command::CheckFinanceTickRecovery {
+            developer_dir,
+            architect_dir,
+            cellc,
+            require_position_fee_quotes,
+            require_price_policy,
+        } => {
+            match finance_assurance::tick_recovery::check(
+                &developer_dir,
+                &architect_dir,
+                &cellc,
+                require_position_fee_quotes,
+                require_price_policy,
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }
