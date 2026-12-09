@@ -18,6 +18,7 @@ use crate::schema_metadata_validation::validate_remapped_source_units_on_disk;
 use crate::{default_metadata_path_for_artifact, validate_artifact_metadata, validate_source_units_on_disk, CompileMetadata};
 use camino::Utf8Path;
 use colored::Colorize;
+use std::path::PathBuf;
 
 impl CommandExecutor {
     pub(super) fn verify_artifact(args: VerifyArtifactArgs) -> Result<()> {
@@ -312,5 +313,25 @@ impl CommandExecutor {
         } else {
             outcome.emit(args.json)
         }
+    }
+
+    pub(super) fn protocol_bundle_replay(manifests: &[PathBuf], json: bool) -> Result<()> {
+        let mut replay = crate::protocol_bundle::CompiledProtocolBundleReplay::default();
+        let mut reports = Vec::with_capacity(manifests.len());
+        let mut human_lines = Vec::with_capacity(manifests.len());
+        for manifest in manifests {
+            let report = replay.check_file(manifest)?;
+            if report.status != "ok" {
+                return Err(crate::error::CompileError::without_span(format!(
+                    "ProtocolBundle '{}' has {} unresolved conflict(s)",
+                    manifest.display(),
+                    report.conflicts.len()
+                ))
+                .with_details(serde_json::to_value(&report)?));
+            }
+            human_lines.push(format!("{} {}", manifest.display(), report.bundle_hash));
+            reports.push(report);
+        }
+        CommandOutcome { machine: serde_json::to_value(&reports)?, human_lines }.emit(json)
     }
 }

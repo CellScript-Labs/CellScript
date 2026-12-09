@@ -546,6 +546,14 @@ impl CliParser {
                         output: check.get_one::<String>("output").map(PathBuf::from),
                         json: json_output(check),
                     }),
+                    Some(("replay", replay)) => Command::ProtocolBundleReplay {
+                        manifests: replay
+                            .get_many::<String>("manifests")
+                            .expect("required ProtocolBundle manifests")
+                            .map(PathBuf::from)
+                            .collect(),
+                        json: json_output(replay),
+                    },
                     _ => unreachable!(),
                 },
                 _ => unreachable!(),

@@ -3255,9 +3255,48 @@ second reuses the machine report for each shared artifact. The receipt
 choice determines on-chain execution costs. The verifier reuse affects
 local admission time.
 
-The optional Developer CLI replay rebuilds the locked source selected by
-each authored group. The live SDK already retains the frozen build and
-reuses it across transactions. A compiler or package-tooling optimization
-for CLI replay would need to bind shared work to the complete source and
-lock closure, selected environment and entry, while preserving each
-group's artifact, ABI and transaction checks.
+### Replaying multiple Developer transactions from locked sources
+
+The live SDK already retains a frozen build within each node run. The
+Developer CLI now shares successful compilations between groups and
+between transaction manifests in one `protocol bundle replay` invocation.
+The key includes the canonical package path, environment and exact entry.
+On reuse, the compiler captures the complete source and lock closure and
+compares it to the frozen context and package-owner paths of the build.
+Each group still validates its own artifact, ABI, builder and deployment.
+The command returns the existing compiled reports in input order.
+[Replay command](../../CELLSCRIPT_PROTOCOL_BUNDLE.md#developer-admission-from-locked-source)
+
+The skip, split and unified fixtures used 12, 14 and 13 authored groups
+per transaction, respectively. Each transaction selected five builds
+already needed by another group. Sharing work within a single manifest
+removed those builds. The small repeated scripts contributed little to
+the wall time of a large transaction. Sharing work across the partial
+migration and full exit also reuses the larger unique compilations.
+This is a package compiler and CLI improvement. The receipt architecture,
+grammar, lockfile format and resolution policies keep their current rules.
+
+These measurements use the same captured partial-migration and full-exit
+manifests from the preceding node runs. The baseline is the sum of two
+`protocol bundle check --artifact-assurance compiled` invocations at
+`60345dbde`. The new column is the median of two `protocol bundle replay`
+invocations that each take both inputs. The builds used the unoptimized
+Rust profile on one Ryzen 9 7950X3D host, with the processes for each lane
+pinned to cores that share the same last-level cache. All six reports
+matched their archived Developer reports, including the admission digests.
+
+| Position migration lane | Separate replay processes (s) | One replay process (s) |
+| --- | ---: | ---: |
+| Skip | 84.87 | 44.10 |
+| Split receipts | 198.26 | 102.15 |
+| Unified receipt | 150.23 | 79.48 |
+
+A fresh split-receipt node pair committed 16 identical signed transactions
+under both assurance modes, with matching fees, cycles, four verifier
+rejections and one stale-input rejection. The Architect's ten ELFs passed
+standalone production checking with source verification. The new command
+also reproduced both of the fresh Developer settlement reports. It
+rejected a substituted artifact claim in the second manifest after a valid
+first manifest. The Developer and Architect node report SHA-256 hashes are
+`509b8e14524fa71b9a16144351efdf388e9e59484d9b4cfe601efa0c8cf463c1`
+and `da06971459851267242d3ac0a53f9f878d6f07d6bf8b6cdc0408ead80714b4de`.

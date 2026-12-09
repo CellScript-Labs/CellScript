@@ -37,7 +37,7 @@ pub use resolved_catalog::{resolve_code_catalog_source, ResolvedCodeCatalog};
 mod sources;
 pub use sources::{freeze_package_sources, resolve_source_catalog, FrozenPackageSources, ResolvedSourceCatalog};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntrySelection {
     Default,
     Action(String),
@@ -75,6 +75,7 @@ pub struct FrozenCompiledModule {
     context: Context,
     context_id: String,
     compiled: CompileResult,
+    package_paths: BTreeMap<Utf8PathBuf, String>,
 }
 
 impl FrozenCompiledModule {
@@ -92,6 +93,14 @@ impl FrozenCompiledModule {
 
     pub fn metadata(&self) -> &CompileMetadata {
         &self.compiled.metadata
+    }
+
+    pub(crate) fn matches_current_source(&self, root: &Utf8Path, environment: &str) -> Result<bool> {
+        let root = frozen_source_root(root)?;
+        let resolution = frozen_source_resolution(environment);
+        let (current, package_paths) =
+            super::with_resolution_options(resolution.clone(), || capture(&root, environment, &resolution))?;
+        Ok(self.context == current && self.package_paths == package_paths)
     }
 
     pub fn deployment_network(&self) -> (&str, &str) {
@@ -188,7 +197,7 @@ pub fn compile_module(
         ));
     }
     options.source_contracts = true;
-    let FrozenCompiledModule { context, context_id, compiled } = compile_frozen_source(root, environment, options, selection)?;
+    let FrozenCompiledModule { context, context_id, compiled, .. } = compile_frozen_source(root, environment, options, selection)?;
     let bundle = [
         compiled.artifact_bytes,
         serde_json::to_vec(&compiled.metadata)?,
@@ -232,19 +241,8 @@ fn compile_frozen_source(
     }
     options.target = Some("riscv64-elf".into());
     crate::validate_compile_options(&options)?;
-    let root = crate::canonical_utf8_path(root)?;
-    if !root.is_dir() {
-        return Err(invalid("frozen interface input must be a package directory"));
-    }
-    if super::active_lockfile_override(root.as_std_path())?.is_some() {
-        return Err(invalid("frozen interface context cannot use a planned lockfile override"));
-    }
-    let resolution = ResolutionOptions {
-        scope: DependencyScope::Runtime,
-        environment: Some(environment.into()),
-        offline: true,
-        ..ResolutionOptions::default()
-    };
+    let root = frozen_source_root(root)?;
+    let resolution = frozen_source_resolution(environment);
     super::with_resolution_options(resolution.clone(), || {
         let (before, paths) = capture(&root, environment, &resolution)?;
         let manifest = PackageManager::new(root.as_std_path()).read_manifest()?;
@@ -324,8 +322,28 @@ fn compile_frozen_source(
             return Err(invalid("frozen module source context exceeds 4 MiB"));
         }
         let context_id = canonical_hash("cellscript-frozen-module-source-context-id-v1", &before).map_err(checker_error)?;
-        Ok(FrozenCompiledModule { context: before, context_id, compiled })
+        Ok(FrozenCompiledModule { context: before, context_id, compiled, package_paths: paths })
     })
+}
+
+fn frozen_source_root(root: &Utf8Path) -> Result<Utf8PathBuf> {
+    let root = crate::canonical_utf8_path(root)?;
+    if !root.is_dir() {
+        return Err(invalid("frozen interface input must be a package directory"));
+    }
+    if super::active_lockfile_override(root.as_std_path())?.is_some() {
+        return Err(invalid("frozen interface context cannot use a planned lockfile override"));
+    }
+    Ok(root)
+}
+
+fn frozen_source_resolution(environment: &str) -> ResolutionOptions {
+    ResolutionOptions {
+        scope: DependencyScope::Runtime,
+        environment: Some(environment.into()),
+        offline: true,
+        ..ResolutionOptions::default()
+    }
 }
 
 fn capture(root: &Utf8Path, environment: &str, resolution: &ResolutionOptions) -> Result<(Context, BTreeMap<Utf8PathBuf, String>)> {

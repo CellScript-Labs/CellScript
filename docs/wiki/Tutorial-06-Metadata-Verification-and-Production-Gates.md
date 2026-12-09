@@ -295,6 +295,22 @@ separate, and keeps `semantic_equivalence_claimed = false`. It does not prove
 that a concrete CKB transaction has been built, deployed, dry-run, indexed, or
 measured.
 
+### Replay Developer ProtocolBundles
+
+Keep the captured manifests, frozen packages, locks and built artifacts
+in the run directory. Replay the transactions with the same compiler
+used to build the artifacts.
+
+```bash
+cellc protocol bundle replay partial.protocol-input.json exit.protocol-input.json --json
+```
+
+The reports are ordered by input. Replay recaptures the locked source
+closure before reusing a compilation and checks the deployment and
+transaction of each bundle. The Architect workflow uses independent
+artifact admission, with a lowering record and source map.
+[ProtocolBundle assurance](../CELLSCRIPT_PROTOCOL_BUNDLE.md#developer-admission-from-locked-source)
+
 ## Check Before Build
 
 Use check mode for CI and local feedback:

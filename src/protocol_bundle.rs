@@ -31,6 +31,8 @@ pub use open_handles::{
 #[cfg(not(feature = "wasm"))]
 mod compiled;
 mod selection;
+#[cfg(feature = "cli")]
+pub(crate) use compiled::CompiledProtocolBundleReplay;
 #[cfg(not(feature = "wasm"))]
 pub use compiled::{check_compiled_protocol_bundle, check_compiled_protocol_bundle_file};
 pub(crate) use selection::builder_contracts as builder_role_contracts;

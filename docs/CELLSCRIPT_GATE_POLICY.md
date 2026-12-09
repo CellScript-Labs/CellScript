@@ -1169,6 +1169,12 @@ in [CellScript ProtocolBundle v1](CELLSCRIPT_PROTOCOL_BUNDLE.md). Focused bundle
 tests do not replace `dev`; runtime-adapter, CKB-VM, and chain evidence remain
 outside the current command.
 
+`cellc protocol bundle replay` reproduces one or more Developer bundles
+from locked local sources. Each report checks the bundle's entry,
+deployment, builder and transaction claims. Architect and production
+checks use the independent admission route.
+[Developer CLI replay](CELLSCRIPT_PROTOCOL_BUNDLE.md#developer-admission-from-locked-source)
+
 On the 0.32 development branch, `--open-admission OPEN_JSON` additionally
 recompiles frozen source packages, independently checks every admitted Script/verifier
 member and compares the complete supplied transaction with the bundle skeleton.

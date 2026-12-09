@@ -1,6 +1,25 @@
 // CLI protocol behavior; included in the original cli integration target.
 
 #[test]
+fn protocol_bundle_replay_requires_manifests_and_reports_source_input_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("malformed.protocol-input.json");
+    std::fs::write(&manifest, "{}").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cellc"))
+        .args(["protocol", "bundle", "replay", "--json"])
+        .arg(&manifest)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report.to_string().contains("failed to parse compiled ProtocolBundle"), "{report}");
+
+    let empty = Command::new(env!("CARGO_BIN_EXE_cellc")).args(["protocol", "bundle", "replay"]).output().unwrap();
+    assert!(!empty.status.success());
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("BUNDLE_JSON"));
+}
+
+#[test]
 fn cellc_audit_bundle_embeds_protocol_graph() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("pool.cell");

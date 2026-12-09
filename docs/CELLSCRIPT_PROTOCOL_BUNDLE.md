@@ -57,6 +57,18 @@ path accepts direct CKB data-hash Lock and Type groups and reports source
 admission without independent receipts or sidecars. Rust materialization
 requires the admission digest from the trusted local report.
 
+Use `cellc protocol bundle replay first.json second.json --json` to replay
+several source-admitted transactions from the same frozen run directory.
+The command returns the existing compiled report for each manifest in
+argument order. It accepts up to 64 manifests and retains up to 64 local
+builds for that invocation. Groups selecting the same canonical package,
+environment and entry can share its compiled output. Each reuse recaptures
+the lock, package owners and complete source closure. Each group checks
+its own ELF, metadata, entry, deployment and builder files before
+transaction validation. The replay performs no lock writes or network
+resolution. A single `check --artifact-assurance compiled` invocation
+also shares the compiled output across groups in its manifest.
+
 Explicit `--artifact-assurance independent` selects the independent
 route described by the input contract below. Exact and open handles,
 closed roles and Type-hash deployment-line admission use that route.

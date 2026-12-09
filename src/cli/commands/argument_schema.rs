@@ -924,6 +924,11 @@ impl CliParser {
                                             .value_name("REPORT_JSON")
                                             .help("Write the resolved bundle, conflicts, and evidence template"),
                                     ),
+                            )
+                            .subcommand(
+                                ClapCommand::new("replay")
+                                    .about("Replay ProtocolBundles from their locked local source packages")
+                                    .arg(Arg::new("manifests").value_name("BUNDLE_JSON").required(true).num_args(1..=64)),
                             ),
                     ),
             )

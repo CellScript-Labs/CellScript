@@ -132,6 +132,10 @@ pub enum Command {
     VerifyReceipt(VerifyReceiptArgs),
     VerifyArtifact(VerifyArtifactArgs),
     ProtocolBundleCheck(ProtocolBundleCheckArgs),
+    ProtocolBundleReplay {
+        manifests: Vec<PathBuf>,
+        json: bool,
+    },
     Run(RunArgs),
     Artifact(ArtifactArgs),
     Publish(PublishArgs),
@@ -1033,6 +1037,7 @@ impl CommandExecutor {
             Command::VerifyReceipt(args) => Self::verify_receipt(args),
             Command::VerifyArtifact(args) => Self::verify_artifact(args),
             Command::ProtocolBundleCheck(args) => Self::protocol_bundle_check(args),
+            Command::ProtocolBundleReplay { manifests, json } => Self::protocol_bundle_replay(&manifests, json),
             Command::Run(args) => Self::run(args),
             Command::Artifact(args) => super::artifact::execute(args),
             Command::Publish(args) => Self::publish(args),
