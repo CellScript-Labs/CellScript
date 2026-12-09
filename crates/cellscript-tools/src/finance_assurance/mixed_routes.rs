@@ -2,18 +2,48 @@
 
 use super::{compare_bundle, load_pair, paired_cases, qualify_pair, DeveloperReplay, RUN_IDENTITY_FIELDS};
 use anyhow::{ensure, Context, Result};
-use serde_json::Value;
-use std::{collections::BTreeMap, path::Path};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
-const SPLIT_LANE: &str = "mixed-pool-route";
-const UNIFIED_LANE: &str = "mixed-pool-route-unified";
-const ROUTE_CASES: &[&str] = &[
-    "mixed-route-forward-exact-input",
-    "mixed-route-forward-exact-output",
-    "mixed-route-reverse-exact-input",
-    "mixed-route-reverse-exact-output",
+struct Fixture {
+    lanes: [&'static str; 2],
+    settlement: &'static str,
+    cases: &'static [&'static str],
+    rejected: &'static str,
+    paths: usize,
+}
+
+const FIXTURES: [Fixture; 2] = [
+    Fixture {
+        lanes: ["mixed-pool-route", "mixed-pool-route-unified"],
+        settlement: "mixed_route",
+        cases: &[
+            "mixed-route-forward-exact-input",
+            "mixed-route-forward-exact-output",
+            "mixed-route-reverse-exact-input",
+            "mixed-route-reverse-exact-output",
+        ],
+        rejected: "mixed-route-missing-intermediate-funding",
+        paths: 1,
+    },
+    Fixture {
+        lanes: ["mixed-pool-split-route", "mixed-pool-split-route-unified"],
+        settlement: "mixed_split_route",
+        cases: &[
+            "mixed-split-forward-exact-input",
+            "mixed-split-forward-exact-output",
+            "mixed-split-reverse-exact-input",
+            "mixed-split-reverse-exact-output",
+            "mixed-split-beyond-single-pool-liquidity",
+        ],
+        rejected: "mixed-split-repeated-funding-input",
+        paths: 2,
+    },
 ];
-const MISSING_FUNDING: &str = "mixed-route-missing-intermediate-funding";
+
 const SETTLEMENT_FIELDS: &[&str] = &[
     "amounts",
     "maximum_input",
@@ -21,15 +51,63 @@ const SETTLEMENT_FIELDS: &[&str] = &[
     "wallet_before",
     "wallet_after",
     "intermediate_required",
-    "crossings",
-    "constant_product_successor",
-    "concentrated_successor",
     "fresh_input_count",
     "fee_shannons",
 ];
+const PATH_SETTLEMENT_FIELDS: &[&str] = &["crossings", "constant_product_successor", "concentrated_successor"];
 const NODE_MEASUREMENTS: &[&str] = &["aggregate_dry_run_cycles", "tx_pool_cycles", "tx_pool_accepted", "fee_shannons"];
 
-fn compare_node_cases<'a>(developer: &'a Value, architect: &Value) -> Result<BTreeMap<&'a str, &'a Value>> {
+impl Fixture {
+    fn paths<'a>(&self, route: &'a Value) -> Result<&'a [Value]> {
+        if self.paths == 1 {
+            return Ok(std::slice::from_ref(route));
+        }
+        let paths = route["paths"].as_array().context("missing split paths")?;
+        ensure!(paths.len() == self.paths, "expected {} distinct settlement paths", self.paths);
+        Ok(paths)
+    }
+}
+
+fn validate_paths(route: &Value, paths: &[Value], live_inputs: &BTreeSet<&str>) -> Result<()> {
+    let mut pools = BTreeSet::new();
+    let mut predecessors = BTreeSet::new();
+    let mut funding = BTreeSet::new();
+    let mut amounts = [0u64; 3];
+    for path in paths {
+        let legs = path["legs"].as_array().context("missing route legs")?;
+        let [first, second] = legs.as_slice() else {
+            anyhow::bail!("expected two legs per mixed route");
+        };
+        ensure!(
+            first["currencies"][1].is_string()
+                && first["currencies"][1] == second["currencies"][0]
+                && first["amounts"][1] == second["amounts"][0],
+            "route legs disagree on the intermediate asset"
+        );
+        ensure!(legs.iter().filter(|leg| leg["tick_root"].is_string()).count() == 1, "path needs exactly one concentrated leg");
+        for leg in legs {
+            ensure!(pools.insert(leg["pool"].as_str().context("missing pool identity")?), "reused pool in route");
+            let predecessor = leg["predecessor"].as_str().context("missing pool predecessor")?;
+            ensure!(live_inputs.contains(predecessor), "pool predecessor is outside the live input set");
+            ensure!(predecessors.insert(predecessor), "reused pool predecessor in route");
+        }
+        let payment = path["range_funding"]["out_point"].as_str().context("missing wallet funding outpoint")?;
+        ensure!(live_inputs.contains(payment), "wallet funding is outside the live input set");
+        ensure!(funding.insert(payment), "reused wallet funding in route");
+        for (sum, amount) in amounts.iter_mut().zip([&first["amounts"][0], &first["amounts"][1], &second["amounts"][1]]) {
+            let amount = amount.as_u64().filter(|amount| *amount > 0).context("missing positive route amount")?;
+            *sum = sum.checked_add(amount).context("combined route amount exceeds u64")?;
+        }
+    }
+    ensure!(funding.is_disjoint(&predecessors), "wallet funding aliases a pool predecessor");
+    ensure!(
+        route["amounts"] == json!([amounts[0], amounts[2]]) && route["intermediate_required"] == amounts[1],
+        "combined route amounts differ from their legs"
+    );
+    Ok(())
+}
+
+fn compare_node_cases<'a>(fixture: &Fixture, developer: &'a Value, architect: &Value) -> Result<BTreeMap<&'a str, &'a Value>> {
     let mut routes = BTreeMap::new();
     let mut rejected = false;
     for (developer, architect) in paired_cases(developer, architect)? {
@@ -53,7 +131,7 @@ fn compare_node_cases<'a>(developer: &'a Value, architect: &Value) -> Result<BTr
         for field in NODE_MEASUREMENTS {
             ensure!(pool[*field] == architect_pool[*field], "{name}: node {field} differs");
         }
-        if name == MISSING_FUNDING {
+        if name == fixture.rejected {
             ensure!(
                 !rejected
                     && developer["status"] == "builder-rejected"
@@ -72,9 +150,9 @@ fn compare_node_cases<'a>(developer: &'a Value, architect: &Value) -> Result<BTr
                 && architect["commitment"]["status"] == "committed",
             "{name}: missing committed node transaction"
         );
-        let route = &developer["mixed_route"];
-        let architect_route = &architect["mixed_route"];
-        if ROUTE_CASES.contains(&name) {
+        let route = &developer[fixture.settlement];
+        let architect_route = &architect[fixture.settlement];
+        if fixture.cases.contains(&name) {
             ensure!(
                 has_bundle
                     && pool["tx_pool_accepted"] == true
@@ -86,8 +164,35 @@ fn compare_node_cases<'a>(developer: &'a Value, architect: &Value) -> Result<BTr
                     && developer["witness_bytes"].as_u64().is_some_and(|bytes| bytes > 0),
                 "{name}: incomplete signed settlement evidence"
             );
-            for field in SETTLEMENT_FIELDS.iter().copied().chain(["legs", "range_funding", "tick_successor"]) {
-                ensure!(!route[field].is_null() && route[field] == architect_route[field], "{name}: {field} differs");
+            for field in SETTLEMENT_FIELDS {
+                ensure!(!route[*field].is_null() && route[*field] == architect_route[*field], "{name}: {field} differs");
+            }
+            let paths = fixture.paths(route)?;
+            for (developer, architect) in paths.iter().zip(fixture.paths(architect_route)?) {
+                for field in PATH_SETTLEMENT_FIELDS.iter().copied().chain(["legs", "range_funding", "tick_successor"]) {
+                    ensure!(!developer[field].is_null() && developer[field] == architect[field], "{name}: path {field} differs");
+                }
+            }
+            let inputs = developer["inputs"].as_array().context("missing observed live input set")?;
+            let out_points = inputs
+                .iter()
+                .map(|input| input["out_point"].as_str().context("missing live input outpoint"))
+                .collect::<Result<BTreeSet<_>>>()?;
+            ensure!(out_points.len() == inputs.len() && route["fresh_input_count"] == inputs.len(), "{name}: live input set differs");
+            validate_paths(route, paths, &out_points).with_context(|| name.to_owned())?;
+            if fixture.paths == 2 {
+                let search = &route["search"];
+                ensure!(
+                    search == &architect_route["search"]
+                        && search["examined"].as_u64().is_some_and(|count| count > 0)
+                        && search["sampled_partitions"] == false
+                        && search["budget_exhausted"] == false
+                        && search["path_discovery_truncated"] == false,
+                    "{name}: split route search evidence differs or is incomplete"
+                );
+                if name == "mixed-split-beyond-single-pool-liquidity" {
+                    ensure!(search.get("best_single_amounts") == Some(&Value::Null), "{name}: single route unexpectedly available");
+                }
             }
             ensure!(
                 route["intermediate_required"].as_u64().is_some_and(|amount| amount > 0)
@@ -100,14 +205,40 @@ fn compare_node_cases<'a>(developer: &'a Value, architect: &Value) -> Result<BTr
             ensure!(route.is_null() && architect_route.is_null(), "{name}: unexpected mixed settlement");
         }
     }
-    ensure!(routes.len() == ROUTE_CASES.len() && rejected, "incomplete mixed settlements or missing-funding rejection");
+    ensure!(routes.len() == fixture.cases.len() && rejected, "incomplete mixed settlements or missing-funding rejection");
     Ok(routes)
 }
 
-fn compare_architectures(split: &Value, unified: &Value, name: &str) -> Result<()> {
-    let split = &split["mixed_route"];
-    let unified = &unified["mixed_route"];
+fn compare_architectures(fixture: &Fixture, split: &Value, unified: &Value, name: &str) -> Result<()> {
+    let split = &split[fixture.settlement];
+    let unified = &unified[fixture.settlement];
     for field in SETTLEMENT_FIELDS {
+        ensure!(split[*field] == unified[*field], "{name}: {field} differs across receipt architectures");
+    }
+    if fixture.paths == 2 {
+        let economics = |route| -> Result<_> {
+            let mut paths = Vec::new();
+            for path in fixture.paths(route)? {
+                let legs = path["legs"].as_array().context("missing route legs")?;
+                let legs = legs.iter().map(|leg| json!([leg["currencies"], leg["amounts"]])).collect::<Vec<_>>();
+                paths.push(json!([
+                    legs,
+                    path["range_funding"]["asset"],
+                    path["range_funding"]["gross_input"],
+                    path["crossings"],
+                    path["constant_product_successor"],
+                    path["concentrated_successor"],
+                ]));
+            }
+            // The two paths can exchange order across deployments.
+            paths.sort_by_cached_key(Value::to_string);
+            Ok(paths)
+        };
+        ensure!(split["search"] == unified["search"], "{name}: split search differs across receipt architectures");
+        ensure!(economics(split)? == economics(unified)?, "{name}: path economics differ across receipt architectures");
+        return Ok(());
+    }
+    for field in PATH_SETTLEMENT_FIELDS {
         ensure!(split[*field] == unified[*field], "{name}: {field} differs across receipt architectures");
     }
     for field in ["asset", "gross_input", "value"] {
@@ -140,25 +271,26 @@ pub fn check(
 ) -> Result<()> {
     let (split_developer, split_architect) = load_pair(split_developer_dir, split_architect_dir)?;
     let (unified_developer, unified_architect) = load_pair(unified_developer_dir, unified_architect_dir)?;
-    ensure!(
-        split_developer["selected_lane"] == SPLIT_LANE && unified_developer["selected_lane"] == UNIFIED_LANE,
-        "expected split and unified mixed-pool runs"
-    );
+    let fixture = FIXTURES
+        .iter()
+        .find(|fixture| split_developer["selected_lane"] == fixture.lanes[0] && unified_developer["selected_lane"] == fixture.lanes[1])
+        .context("expected split and unified mixed-pool runs for the same route fixture")?;
+    let [split_lane, unified_lane] = fixture.lanes;
     for field in RUN_IDENTITY_FIELDS {
         ensure!(split_developer[*field] == unified_developer[*field], "mixed-pool deployments differ in {field}");
     }
     let mut profile = unified_developer["profile_parameters"].clone();
     ensure!(
-        split_developer["profile_parameters"]["lane"] == SPLIT_LANE && profile["lane"] == UNIFIED_LANE,
+        split_developer["profile_parameters"]["lane"] == split_lane && profile["lane"] == unified_lane,
         "mixed-pool deployment fixture lanes differ from their reported lanes"
     );
-    profile["lane"] = Value::String(SPLIT_LANE.to_owned());
+    profile["lane"] = Value::String(split_lane.to_owned());
     ensure!(split_developer["profile_parameters"] == profile, "mixed-pool deployment fixture parameters differ");
 
-    let split = compare_node_cases(&split_developer, &split_architect)?;
-    let unified = compare_node_cases(&unified_developer, &unified_architect)?;
-    for name in ROUTE_CASES.iter().copied() {
-        compare_architectures(split[name], unified[name], name)?;
+    let split = compare_node_cases(fixture, &split_developer, &split_architect)?;
+    let unified = compare_node_cases(fixture, &unified_developer, &unified_architect)?;
+    for name in fixture.cases.iter().copied() {
+        compare_architectures(fixture, split[name], unified[name], name)?;
     }
     qualify_pair(
         split_developer_dir,
@@ -178,6 +310,41 @@ pub fn check(
         cellc,
         DeveloperReplay::Shared,
     )?;
-    println!("split and unified mixed routes matched authenticated settlement for all {} cases", ROUTE_CASES.len());
+    println!("split and unified mixed routes matched authenticated settlement for all {} cases", fixture.cases.len());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_route_requires_disjoint_pools_and_distinct_wallet_inputs() {
+        let path = |pool, predecessor, funding| {
+            json!({
+                "legs": [
+                    {"pool": pool, "predecessor":predecessor, "currencies":["a","m"], "amounts":[11,10]},
+                    {"pool": format!("{pool}-range"), "predecessor":format!("{predecessor}-range"),
+                        "tick_root":"root", "currencies":["m","z"], "amounts":[10,8]},
+                ],
+                "range_funding":{"out_point":funding}
+            })
+        };
+        let route = json!({"amounts":[22,16], "intermediate_required":20});
+        let live_inputs = BTreeSet::from(["state-1", "state-1-range", "state-2", "state-2-range", "wallet-1", "wallet-2"]);
+        let first = path("pool-1", "state-1", "wallet-1");
+        let mut paths = [first, path("pool-2", "state-2", "wallet-2")];
+        validate_paths(&route, &paths, &live_inputs).unwrap();
+        for (pointer, repeated, expected) in [
+            ("/range_funding/out_point", "wallet-1", "reused wallet funding"),
+            ("/legs/0/pool", "pool-1", "reused pool in route"),
+            ("/legs/0/predecessor", "state-1", "reused pool predecessor"),
+            ("/range_funding/out_point", "missing", "wallet funding is outside the live input set"),
+        ] {
+            let prior = paths[1].pointer_mut(pointer).unwrap().take();
+            *paths[1].pointer_mut(pointer).unwrap() = json!(repeated);
+            assert!(validate_paths(&route, &paths, &live_inputs).unwrap_err().to_string().contains(expected));
+            *paths[1].pointer_mut(pointer).unwrap() = prior;
+        }
+    }
 }

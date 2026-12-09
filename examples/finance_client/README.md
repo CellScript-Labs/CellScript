@@ -164,8 +164,10 @@ single funding change output and exact remaining asset balances.
 The [mixed-model fixture](../ckb-sdk-builder/README.md#mixed-constant-product-and-concentrated-routes)
 composes one constant-product leg and one concentrated leg in either order.
 The concentrated leg uses the authenticated tick history, a live wallet
-funding Cell and its original receipt. The SDK reconciles the holder's
-unchanged intermediate balance across both legs.
+funding Cell and its original receipt. The [mixed split fixture](../ckb-sdk-builder/README.md#split-paths-through-constant-product-and-concentrated-pools)
+settles two such paths with separate funding Cells for the two receipts.
+Both builders reconcile the holder's intermediate balance and verify the
+confirmed pool successors.
 
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and

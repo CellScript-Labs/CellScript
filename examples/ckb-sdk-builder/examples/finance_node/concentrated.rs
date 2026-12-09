@@ -33,7 +33,7 @@ use std::{fs, path::Path, rc::Rc};
 mod mixed_pool_route;
 #[path = "concentrated_multiple_positions.rs"]
 mod multiple_positions;
-pub(super) use mixed_pool_route::run as run_mixed_pool_route;
+pub(super) use mixed_pool_route::{run as run_mixed_pool_route, MixedRouteLane};
 #[path = "concentrated_position_migration.rs"]
 mod position_migration;
 pub(super) use position_migration::{run as run_position_migration, MigrationLane};

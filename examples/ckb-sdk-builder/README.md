@@ -633,6 +633,29 @@ The mixed trade's bounds are 12,000,000 cycles, 12,288 transaction bytes,
 4,096 witness bytes and 500,000,000,000 shannons of occupied output
 capacity. The transaction fee is 100,000,000 shannons.
 
+### Split paths through constant-product and concentrated pools
+
+Use `--lane mixed-pool-split-route` for two pool-disjoint paths. Each path
+uses one constant-product pool and one concentrated pool. The
+`mixed-pool-split-route-unified` lane uses the unified receipt deployment.
+Run each lane in its own directory in Developer mode and again with
+`--artifact-assurance independent`. Pass those four directories to
+`check-finance-route-assurance` using the same arguments as for the single
+route.
+
+The planner quotes all four pool predecessors against one confirmed tip.
+It searches a bounded set of disjoint paths and amount partitions, and
+records the best single-path quote for the same trade and snapshot. The
+builder assigns a distinct live wallet funding Cell to each concentrated
+receipt. The fixture rejects a portfolio containing enough intermediate
+value in one Cell when the two receipts need separate inputs. One signed
+transaction settles all four pools and returns the initial intermediate
+wallet balance.
+
+The split trade's bounds are 22,000,000 cycles, 24,576 transaction bytes,
+8,192 witness bytes and 1,000,000,000,000 shannons of occupied output
+capacity. Both paths share the 100,000,000-shannon transaction fee.
+
 ### Fixed pool fee tiers
 
 ```bash
