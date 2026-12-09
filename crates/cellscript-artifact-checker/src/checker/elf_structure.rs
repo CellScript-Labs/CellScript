@@ -393,6 +393,13 @@ pub(super) fn header_dep_syscall_contract(owner_entry: &str) -> Option<HeaderDep
             buffer_bytes: 208,
             result_stack_offset: None,
         }),
+        "runtime:__ckb_cell_creation_header_hash" => Some(HeaderDepSyscallContract {
+            name: "ckb-cell-creation-header-hash-v1",
+            syscall_number: 2072,
+            field_id: None,
+            buffer_bytes: 208,
+            result_stack_offset: None,
+        }),
         "runtime:__ckb_header_dep_timestamp_millis" => Some(HeaderDepSyscallContract {
             name: "ckb-header-dep-timestamp-millis-v1",
             syscall_number: 2072,
@@ -411,14 +418,16 @@ pub(super) fn validate_header_dep_syscall_site(
     block: &LoweringBlock,
 ) -> Result<(), CheckerError> {
     let Some(expected) = header_dep_syscall_contract(&block.owner_entry) else {
-        if site.contract.starts_with("ckb-header-dep-") {
+        if site.contract.starts_with("ckb-header-dep-") || site.contract == "ckb-cell-creation-header-hash-v1" {
             return Err(header_dep_machine_error(site, "a HeaderDep syscall contract is attached to the wrong runtime helper"));
         }
         return Ok(());
     };
+    let creation = block.owner_entry == crate::nested_machine::CREATION_HEADER_HASH_OWNER;
+    let source = if creation { "SourceView/source=Input|GroupInput|CellDep" } else { "HeaderDepView/source=HeaderDep" };
     if site.syscall_number != Some(expected.syscall_number)
         || site.contract != expected.name
-        || site.source_domain != "HeaderDepView/source=HeaderDep"
+        || site.source_domain != source
         || site.index_domain != "u32-source-view"
         || !site.return_code_checked
         || site.buffer_limit_bytes != expected.buffer_bytes
@@ -426,7 +435,7 @@ pub(super) fn validate_header_dep_syscall_site(
         return Err(header_dep_machine_error(site, "the declared HeaderDep syscall contract differs from its helper"));
     }
 
-    if block.owner_entry == crate::nested_machine::HEADER_HASH_OWNER {
+    if creation || block.owner_entry == crate::nested_machine::HEADER_HASH_OWNER {
         return Ok(());
     }
 

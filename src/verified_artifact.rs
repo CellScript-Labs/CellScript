@@ -303,6 +303,11 @@ pub(crate) fn build_verified_artifact_boundary(
                     "ckb-header-dep-hash-v1",
                     crate::ckb_abi::header::SERIALIZED_SIZE as u32,
                 )),
+                "runtime:__ckb_cell_creation_header_hash" => Some((
+                    crate::ckb_abi::syscall::LOAD_HEADER,
+                    "ckb-cell-creation-header-hash-v1",
+                    crate::ckb_abi::header::SERIALIZED_SIZE as u32,
+                )),
                 "runtime:__ckb_header_dep_timestamp_millis" => {
                     Some((crate::ckb_abi::syscall::LOAD_HEADER, "ckb-header-dep-timestamp-millis-v1", 208))
                 }
@@ -313,7 +318,12 @@ pub(crate) fn build_verified_artifact_boundary(
                     (
                         Some(syscall_number),
                         contract.to_string(),
-                        "HeaderDepView/source=HeaderDep".to_string(),
+                        if contract == "ckb-cell-creation-header-hash-v1" {
+                            "SourceView/source=Input|GroupInput|CellDep"
+                        } else {
+                            "HeaderDepView/source=HeaderDep"
+                        }
+                        .to_string(),
                         "u32-source-view".to_string(),
                         buffer_limit_bytes,
                     )

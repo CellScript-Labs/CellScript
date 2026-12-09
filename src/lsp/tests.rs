@@ -895,9 +895,12 @@ fn test_fixed_cell_data_view_editor_contract() {
     let input = server.member_completions(uri, "InputView<Token>");
     assert!(input.iter().any(|field| field.label == "data"));
     assert!(input.iter().any(|field| field.label == "out_point"));
+    assert!(input.iter().any(|field| field.label == "creation_header_hash"));
+    assert!(server.member_completions(uri, "CellDepView").iter().any(|field| field.label == "creation_header_hash"));
     let output = server.member_completions(uri, "OutputView<Token>");
     assert!(output.iter().any(|field| field.label == "output_index"));
     assert!(!output.iter().any(|field| field.label == "out_point"));
+    assert!(!output.iter().any(|field| field.label == "creation_header_hash"));
     let data = server.member_completions(uri, "CellDataView<Token>");
     assert_eq!(data.iter().map(|field| field.label.as_str()).collect::<Vec<_>>(), ["id", "amount", "owner", "large", "bytes"]);
     let source = include_str!("../../examples/language/ckb/typed_cell_data.cell");

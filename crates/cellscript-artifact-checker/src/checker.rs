@@ -739,6 +739,7 @@ fn validate_runtime_access_provenance_metadata(
         }
     }
     validate_header_dep_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
+    validate_creation_header_runtime_accesses(&module_accesses, &typed_handles, typed_semantics)?;
     validate_script_hash_runtime_accesses(&module_accesses, typed_semantics)?;
     validate_sighash_zero_lock_domains(metadata, &module_accesses, typed_semantics)?;
     Ok(witness_reads)
@@ -1219,6 +1220,69 @@ fn validate_header_dep_runtime_accesses(
     Ok(())
 }
 
+fn validate_creation_header_runtime_accesses(
+    accesses: &[RuntimeAccess],
+    handles: &[RuntimeTransactionViewHandle],
+    typed_semantics: &TypedSemanticRecord,
+) -> Result<(), CheckerError> {
+    let accesses = accesses.iter().filter(|access| access.operation == "cell-creation-header-hash").collect::<Vec<_>>();
+    let calls = typed_semantics
+        .entries
+        .iter()
+        .flat_map(|entry| &entry.blocks)
+        .flat_map(|block| &block.operations)
+        .filter(|operation| {
+            operation
+                .call
+                .as_ref()
+                .is_some_and(|call| call.contract == "versioned-runtime-helper" && call.target == "__ckb_cell_creation_header_hash")
+        })
+        .collect::<Vec<_>>();
+    let admitted_view = |ty: &str| ty == "CellDepView" || ty.starts_with("InputView<");
+    if accesses.len() != calls.len()
+        || calls.iter().any(|operation| {
+            let call = operation.call.as_ref().expect("filtered typed call");
+            call.return_type != "hash"
+                || !matches!(operation.operands.as_slice(), [view]
+            if admitted_view(&view.ty) && call.params == [view.ty.as_str()])
+        })
+    {
+        return Err(metadata_binding_error("creation header accesses do not match typed cell-view hash calls"));
+    }
+    for access in accesses {
+        let provenance = &access.provenance;
+        let source = provenance.source.resolved_source.as_str();
+        let range = &provenance.range;
+        let admitted_source = |ty: &str| match source {
+            "Input" | "GroupInput" => ty.starts_with("InputView<"),
+            "CellDep" => ty == "CellDepView",
+            "SourceView" => admitted_view(ty),
+            _ => false,
+        };
+        if access.source != "Input/GroupInput/CellDep"
+            || access.syscall != "LOAD_HEADER"
+            || access.binding != "creation_header_hash"
+            || provenance.source.origin != "inherited-source-view"
+            || !matches!(provenance.index.kind.as_str(), "static" | "dynamic")
+            || provenance.index.max_inclusive != Some(u64::from(u32::MAX))
+            || range.kind != "fixed-width"
+            || range.offset.kind != "not-applicable"
+            || range.length.kind != "static"
+            || range.length.value != Some(208)
+            || range.length.max_inclusive != Some(208)
+            || !handles.iter().any(|handle| {
+                admitted_source(&handle.handle_type)
+                    && handle.source == source
+                    && provenance.source.binding.as_deref() == Some(handle.binding.as_str())
+                    && provenance.index == handle.provenance.index
+            })
+        {
+            return Err(metadata_binding_error("creation header access has no canonical typed cell source and exact header extent"));
+        }
+    }
+    Ok(())
+}
+
 fn validate_script_hash_runtime_accesses(
     accesses: &[RuntimeAccess],
     typed_semantics: &TypedSemanticRecord,
@@ -1505,6 +1569,7 @@ fn known_runtime_source(source: &str) -> bool {
             | "SourceView"
             | "Input/Output"
             | "Input/GroupInput"
+            | "Input/GroupInput/CellDep"
             | "Input/HeaderDep"
             | "GroupInput/GroupOutput"
             | "CurrentScript"
@@ -1574,7 +1639,7 @@ fn runtime_syscall_allows_source(syscall: &str, source: &str) -> bool {
         "LOAD_CELL_DATA" => {
             matches!(source, "Input" | "Output" | "GroupInput" | "GroupOutput" | "SourceView" | "GroupInput/GroupOutput")
         }
-        "LOAD_HEADER" => matches!(source, "HeaderDep" | "Input/GroupInput" | "Input/HeaderDep"),
+        "LOAD_HEADER" => matches!(source, "HeaderDep" | "Input/GroupInput" | "Input/HeaderDep" | "Input/GroupInput/CellDep"),
         "LOAD_HEADER_BY_FIELD" => source == "HeaderDep",
         "LOAD_INPUT_BY_FIELD" => matches!(source, "GroupInput" | "SourceView" | "Input/GroupInput"),
         "LOAD_SCRIPT" | "LOAD_SCRIPT_HASH" => source == "CurrentScript",

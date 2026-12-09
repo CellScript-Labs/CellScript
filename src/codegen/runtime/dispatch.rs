@@ -7,8 +7,10 @@ impl CodeGenerator {
         if referenced_helpers.contains("__ckb_require_instance_script_participant_from_args") {
             self.emit_runtime_instance_participant(enabled);
         }
-        if referenced_helpers.contains("__ckb_header_dep_hash") {
-            self.emit_runtime_header_dep_hash(enabled);
+        for (helper, creation) in [("__ckb_header_dep_hash", false), ("__ckb_cell_creation_header_hash", true)] {
+            if referenced_helpers.contains(helper) {
+                self.emit_runtime_header_hash(helper, creation, enabled);
+            }
         }
         use runtime_contract::IpcHelper as Ipc;
         for &helper in Ipc::ALL {
@@ -749,6 +751,7 @@ impl CodeGenerator {
                     | "__ckb_hash_blake2b_var"
                     | "__ckb_hash_blake2b_packed"
                     | "__ckb_header_dep_hash"
+                    | "__ckb_cell_creation_header_hash"
                     | "__ckb_script_hash"
                     | "__ckb_cell_data_blake2b_span"
                     | "__ckb_witness_blake2b_span"
@@ -796,6 +799,7 @@ impl CodeGenerator {
         if referenced_helpers.contains("__ckb_hash_blake2b_var")
             || referenced_helpers.contains("__ckb_script_hash")
             || referenced_helpers.contains("__ckb_header_dep_hash")
+            || referenced_helpers.contains("__ckb_cell_creation_header_hash")
             || referenced_helpers.contains("__ckb_hash_data_packed")
             || referenced_helpers.contains("__ckb_hash_blake2b_packed")
             || referenced_helpers.contains("__ckb_require_cell_lock_exact_handle")

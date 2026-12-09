@@ -709,6 +709,12 @@ pub(super) fn body_ckb_runtime_features(
                     features.insert("ckb-header-hash".to_string());
                 }
                 ir::IrInstruction::Call { func, .. }
+                    if func.runtime_helper()
+                        == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellCreationHeaderHash) =>
+                {
+                    features.insert("ckb-cell-creation-header-hash".to_string());
+                }
+                ir::IrInstruction::Call { func, .. }
                     if func.runtime_helper() == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbInputSince) =>
                 {
                     features.insert("ckb-input-since".to_string());

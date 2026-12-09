@@ -352,6 +352,7 @@ helpers! {
         CkbHeaderDepEpochLength => ("__ckb_header_dep_epoch_length", ScalarOrAbort, RuntimeAvailability::Implemented),
         CkbHeaderDepBlockNumber => ("__ckb_header_dep_block_number", ScalarOrAbort, RuntimeAvailability::Implemented),
         CkbHeaderDepHash => ("__ckb_header_dep_hash", BufferStatusA0, RuntimeAvailability::Implemented),
+        CkbCellCreationHeaderHash => ("__ckb_cell_creation_header_hash", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbHeaderDepTimestampMillis => ("__ckb_header_dep_timestamp_millis", ScalarOrAbort, RuntimeAvailability::Implemented),
         CellscriptCurrentScriptRoleAt => ("__cellscript_current_script_role_at", ScalarStatusA1, RuntimeAvailability::Implemented),
         CellscriptRequireCellMembership => ("__cellscript_require_cell_membership", ReturnedStatusA0, RuntimeAvailability::Implemented),

@@ -25,6 +25,10 @@ fn header_operation(operation: &crate::TypedSemanticOperation) -> bool {
     helper(operation) == Some(RuntimeHelper::CkbHeaderDepHash)
 }
 
+fn creation_header_operation(operation: &crate::TypedSemanticOperation) -> bool {
+    helper(operation) == Some(RuntimeHelper::CkbCellCreationHeaderHash)
+}
+
 fn helper(operation: &crate::TypedSemanticOperation) -> Option<RuntimeHelper> {
     operation
         .call
@@ -39,7 +43,7 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
     let targets = record
         .entries
         .iter()
-        .filter(|entry| matches!(entry.id.as_str(), SCRIPT | MEMORY | header_hash::OWNER))
+        .filter(|entry| matches!(entry.id.as_str(), SCRIPT | MEMORY | header_hash::OWNER | header_hash::CREATION_OWNER))
         .filter_map(|entry| record.blocks.iter().find(|block| block.id == entry.entry_block).map(|block| block.range.start))
         .collect::<BTreeSet<_>>();
     let mut callers = record
@@ -47,11 +51,12 @@ pub(super) fn callers(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> BTree
         .entries
         .iter()
         .filter(|entry| {
-            entry
-                .blocks
-                .iter()
-                .flat_map(|block| &block.operations)
-                .any(|operation| script_operation(operation) || memory_operation(operation) || header_operation(operation))
+            entry.blocks.iter().flat_map(|block| &block.operations).any(|operation| {
+                script_operation(operation)
+                    || memory_operation(operation)
+                    || header_operation(operation)
+                    || creation_header_operation(operation)
+            })
         })
         .map(|entry| entry.id.clone())
         .collect::<BTreeSet<_>>();
@@ -78,6 +83,7 @@ pub(super) fn calls(
         SCRIPT => script_operation,
         MEMORY => memory_operation,
         header_hash::OWNER => header_operation,
+        header_hash::CREATION_OWNER => creation_header_operation,
         _ => return Err(invalid("unknown hash call inventory")),
     };
     let expected_count = record
@@ -109,7 +115,7 @@ pub(super) fn calls(
             current.insert(block.owner_entry.as_str(), id);
         }
         for &address in addresses.range(block.range.start..block.range.end) {
-            if owner == header_hash::OWNER {
+            if matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER) {
                 let position = elf
                     .instructions
                     .binary_search_by_key(&address, |instruction| instruction.address)
@@ -122,7 +128,7 @@ pub(super) fn calls(
             if typed.contains(block.owner_entry.as_str()) {
                 let id = *current.get(block.owner_entry.as_str()).ok_or_else(|| invalid("hash call has no typed body block"))?;
                 actual.entry((&block.owner_entry, id)).or_default().push(address);
-            } else if owner == header_hash::OWNER {
+            } else if matches!(owner, header_hash::OWNER | header_hash::CREATION_OWNER) {
                 return Err(invalid("header hash call has no typed owner"));
             }
         }

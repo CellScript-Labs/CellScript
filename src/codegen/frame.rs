@@ -409,6 +409,15 @@ impl CodeGenerator {
                 // its local buffer before any helper can consume the span.
                 self.local_schema_value_widths.insert(dest.id, width);
             }
+            if let IrInstruction::Index { dest, arr: IrOperand::Var(array), .. } = instruction
+                && let Some((width, _)) = self.fixed_record_array_layout(&array.ty)
+                && self.fixed_result_width(&dest.ty) == Some(width)
+                && fixed_byte_locals.get(&dest.id) == Some(&width)
+            {
+                // A successful fixed record array index copies the complete
+                // element into the caller's local buffer.
+                self.local_schema_value_widths.insert(dest.id, width);
+            }
             if let IrInstruction::AllocatedValue(op) = instruction
                 && let Some(dest) = &op.dest
                 && let Some(width) = self.fixed_result_width(&dest.ty)
@@ -758,6 +767,7 @@ impl CodeGenerator {
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellTypeHash
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellDataHashField
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbHeaderDepHash
+                                    | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellCreationHeaderHash
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellDataBytes32
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellLockCodeHash
                                     | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbCellTypeCodeHash

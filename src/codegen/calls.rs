@@ -402,6 +402,7 @@ impl CodeGenerator {
                 self.emit_runtime_input_out_point_tx_hash_call(dest, helper, args)
             }
             RuntimeHelper::CkbHeaderDepHash
+            | RuntimeHelper::CkbCellCreationHeaderHash
             | RuntimeHelper::CkbCellDataHashField
             | RuntimeHelper::CkbCellLockArgs32
             | RuntimeHelper::CkbCellLockCodeHash
@@ -1316,7 +1317,7 @@ impl CodeGenerator {
         self.emit_schema_size_store("t0", size_offset);
         self.emit_operand_to_register("a0", &args[0]);
         self.emit_sp_addi("a1", buffer_offset);
-        if helper != RuntimeHelper::CkbHeaderDepHash {
+        if !matches!(helper, RuntimeHelper::CkbHeaderDepHash | RuntimeHelper::CkbCellCreationHeaderHash) {
             self.emit_sp_addi("a2", size_offset);
         }
         self.emit(format!("call {}", func));

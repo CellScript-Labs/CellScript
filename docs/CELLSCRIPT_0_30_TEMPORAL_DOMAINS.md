@@ -120,6 +120,14 @@ exact returned length, then reads RawHeader `number` at byte offset 16 or
 RFC0017 timestamp-Since payloads are seconds, so `TimestampMillis` cannot be
 compared to either timestamp-Since domain without an explicit conversion path.
 
+To bind a historical block number or timestamp to a resolved Cell, compare
+`input.creation_header_hash` or `dep.creation_header_hash` with the selected
+`header.hash` before consuming the other header fields. Include the Cell's
+actual creation header among the transaction HeaderDeps. The comparison
+authenticates the full packed Header, including fields outside the DAO
+record. Its time is the creation block's raw timestamp. A wallet deadline
+uses a separate clock.
+
 The conversion calls survive typed IR and typed-semantics records as named
 runtime operations. The machine ABI carries every implemented temporal value
 as one 64-bit scalar, including across CellScript helper calls. The standalone

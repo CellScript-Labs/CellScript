@@ -1,0 +1,154 @@
+module finance_price_observation;
+
+use finance_concentrated_position::PoolState;
+
+private const POOL_BYTES: u64 = 504;
+
+private const PAGE_BYTES: u64 = 416;
+
+private const MAX_U64: u64 = 18446744073709551615;
+
+private const Q32: u128 = 4294967296;
+
+public struct Observation has fixed, serializable {
+    revision: u64,
+    block_number: u64,
+    timestamp_millis: u64,
+    price_q32: u64,
+    tick_index: u64,
+    active_liquidity: u64,
+    cumulative_price: u128,
+    cumulative_tick_index: u128,
+    cumulative_liquidity: u128,
+    active_millis: u64,
+}
+
+public resource Page has store {
+    pool: Hash,
+    state_lock: Hash,
+    head_header: Hash,
+    count: u64,
+    samples: [Observation; 3],
+}
+
+private struct Origin has fixed, serializable {
+    first_since: u64,
+    first_tx: Hash,
+    first_index: u32,
+    page_output: u64,
+    pool: Hash,
+}
+
+private fn equal_sample(left: Observation, right: Observation) -> bool {
+    return ckb::hash_data_packed(left) == ckb::hash_data_packed(right);
+}
+
+private fn with_interval(current: Observation, prior: Observation) -> Observation {
+    let elapsed = current.timestamp_millis - prior.timestamp_millis;
+    let active = if prior.active_liquidity > 0 {
+        elapsed
+    } else {
+        0
+    };
+    return new Observation {
+        revision: current.revision,
+        block_number: current.block_number,
+        timestamp_millis: current.timestamp_millis,
+        price_q32: current.price_q32,
+        tick_index: current.tick_index,
+        active_liquidity: current.active_liquidity,
+        cumulative_price: prior.cumulative_price + (prior.price_q32 as u128) * (active as u128),
+        cumulative_tick_index: prior.cumulative_tick_index + (prior.tick_index as u128) * (active as u128),
+        cumulative_liquidity: prior.cumulative_liquidity + (prior.active_liquidity as u128) * (active as u128),
+        active_millis: prior.active_millis + active,
+    };
+}
+
+public action verify_page(witness pool_input: u64, witness pool_output: u64, witness page_input: u64,
+witness page_output: u64, witness header_index: u64) {
+    let pool_in_view = source::input(pool_input);
+    let pool_out_view = source::output(pool_output);
+    let page_out_view = source::output(page_output);
+    let page_type = ckb::current_script_hash();
+    let pool_type = ckb::cell_type_hash(pool_in_view);
+    let pool_lock = ckb::cell_lock_hash(pool_in_view);
+    require pool_type != page_type;
+    require ckb::cell_count(source::group_output(0)) == 1;
+    ckb::require_cell_type_hash(page_out_view, page_type);
+    ckb::require_cell_type_hash(pool_out_view, pool_type);
+    ckb::require_cell_lock_hash(pool_out_view, pool_lock);
+    require ckb::cell_data_size(pool_in_view) == POOL_BYTES;
+    require ckb::cell_data_size(pool_out_view) == POOL_BYTES;
+    require ckb::cell_data_size(page_out_view) == PAGE_BYTES;
+    let pool = ckb::input::<PoolState>(pool_input);
+    let pool_after = ckb::output::<PoolState>(pool_output);
+    let page = ckb::output::<Page>(page_output).data;
+    let header = ckb::header_dep(header_index);
+    let header_hash = header.hash;
+    require page.pool == pool_type;
+    require page.state_lock == pool_lock;
+    require page.head_header == header_hash;
+    require pool.creation_header_hash == header_hash;
+    require pool.data.version == 2;
+    require pool.data.revision < MAX_U64;
+    require pool_after.data.revision == pool.data.revision + 1;
+    let sqrt = pool.data.sqrt_price;
+    require sqrt >= 2851554886;
+    require sqrt <= 6469012454;
+    require pool.data.active_liquidity <= 1000000000000;
+    require pool.data.tick_index <= 8192;
+    let current = new Observation {
+        revision: pool.data.revision,
+        block_number: ckb::block_number_to_u64(header.block_number),
+        timestamp_millis: ckb::timestamp_millis_to_u64(header.timestamp),
+        price_q32: ((sqrt * sqrt) / Q32) as u64,
+        tick_index: pool.data.tick_index,
+        active_liquidity: pool.data.active_liquidity as u64,
+        cumulative_price: 0,
+        cumulative_tick_index: 0,
+        cumulative_liquidity: 0,
+        active_millis: 0,
+    };
+    let inputs = ckb::cell_count(source::group_input(0));
+    if inputs == 0 {
+        let seed = source::input(0);
+        let identity = ckb::hash_data_packed(new Origin {
+            first_since: ckb::input_since_at(seed),
+            first_tx: ckb::input_out_point_tx_hash(seed),
+            first_index: ckb::input_out_point_index(seed),
+            page_output: page_output,
+            pool: pool_type,
+        });
+        ckb::require_cell_type_args32(page_out_view, identity.0);
+        require page.count == 1;
+        require equal_sample(page.samples[0], current);
+        require equal_sample(page.samples[1], current);
+        require equal_sample(page.samples[2], current);
+    } else {
+        require inputs == 1;
+        let page_in_view = source::input(page_input);
+        ckb::require_cell_type_hash(page_in_view, page_type);
+        ckb::require_cell_lock_hash(page_out_view, ckb::cell_lock_hash(page_in_view));
+        require ckb::cell_capacity(page_out_view) == ckb::cell_capacity(page_in_view);
+        require ckb::cell_data_size(page_in_view) == PAGE_BYTES;
+        let prior = ckb::input::<Page>(page_input).data;
+        require prior.pool == pool_type;
+        require prior.state_lock == pool_lock;
+        require prior.count >= 1;
+        require prior.count <= 3;
+        let count = if prior.count < 3 {
+            prior.count + 1
+        } else {
+            3
+        };
+        require page.count == count;
+        let head = prior.samples[2];
+        require current.block_number >= head.block_number;
+        require current.timestamp_millis >= head.timestamp_millis;
+        require head.revision < MAX_U64;
+        require current.revision == head.revision + 1;
+        require equal_sample(page.samples[0], prior.samples[1]);
+        require equal_sample(page.samples[1], head);
+        require equal_sample(page.samples[2], with_interval(current, head));
+    }
+}

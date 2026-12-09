@@ -1,0 +1,56 @@
+# Concentrated pool observation page
+
+An optional Type Script maintains a page of up to three observations for
+one exact concentrated pool Type and state Lock. Each update co-spends a
+pool state and observes the header that created that state. Wallets can
+continue to transact through the usual pool entry points.
+
+The first observed transition binds the page Type arguments to the first
+input OutPoint, its since field, the page output index and the pool
+identity. The page preserves its Type, Lock, capacity and
+market identity on continuation. Its 416-byte data holds the last
+creation header hash, count and three fixed-size samples. New pages
+initialize every slot with the same sample. Appends shift the two newer
+slots and fill the head. A query can select the populated slots using
+the count.
+
+Each append requires the next pool revision and the signed transaction
+must also pass the pool and reserve scripts. If an intervening revision
+omits the observation, the existing page cannot bridge the gap. A new
+page can start a new observation sequence. Consumers must select the
+exact page Type hash for the sequence and market they accept.
+
+The time domain is the raw historical CKB block timestamp in milliseconds.
+Block number and timestamp must be nondecreasing. At identical timestamps
+the newest observation governs the following interval. During each
+elapsed interval with positive prior liquidity, the page accumulates
+Q32 price, tick index, liquidity and active milliseconds. Tick indices
+use the pool midpoint of 4,096. A consumer can detect a zero-liquidity
+gap by comparing active time with the total window duration. It can
+derive the time-weighted B-per-A price from two authenticated endpoints.
+
+The page captures B per A. The signed tick mean comes from the biased
+tick integral and its interval duration. The page retains the latest
+three observations and the base pool's ordinary spending rules. This
+profile has no page retirement entry. Chain-current freshness and a
+separate on-chain consumer remain open.
+
+The signed CKB-VM fixture attaches pages to real pool donations under
+both range receipt architectures. It exercises a repeated timestamp,
+positive-liquidity integration, page rollover, an unrelated HeaderDep,
+a changed integral and a skipped pool revision.
+
+```bash
+cargo test --locked -p cellscript --test finance_concentrated_pool observation_page_rolls_verified_samples
+cargo test --locked -p cellscript --test finance_concentrated_pool observation_page_pairs_frozen_developer
+```
+
+From this package, select Developer frozen-source admission or explicit
+Architect production verification after locking the source closure.
+
+```bash
+cellc lock
+cellc build --frozen --artifact page --deny-fail-closed --artifact-assurance compiled
+cellc build --frozen --artifact page --production --artifact-assurance independent
+cellc verify-artifact build/main.elf --production --verify-sources
+```

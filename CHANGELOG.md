@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Typed input and CellDep views expose `creation_header_hash` for the
+cell's confirmed creation header. The independent checker validates the
+source tag, packed Header extent, digest and caller output buffer.
+Ordinary calls receiving a copied fixed-record array element now
+receive its exact ABI extent. Artifact cache generation v338 refreshes
+the affected compile products.
+
 Length-prefixed fixed-record witnesses require their declared byte width
 before entering the action. The independent checker verifies that guard
 and the pointer and length received by fixed hash borrowers. The

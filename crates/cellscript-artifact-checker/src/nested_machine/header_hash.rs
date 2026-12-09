@@ -1,11 +1,12 @@
-//! Exact packed HeaderDep read and CKB Blake2b-256 output contract.
+//! Exact packed header reads and CKB Blake2b-256 output contracts.
 use super::*;
 use crate::cell_selection::machine::cursor::Cursor;
 
 pub(crate) const OWNER: &str = "runtime:__ckb_header_dep_hash";
+pub(crate) const CREATION_OWNER: &str = "runtime:__ckb_cell_creation_header_hash";
 
-pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
-    let (start, end) = streaming_hashes::extent(record, elf, OWNER)?;
+pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str) -> Result<(), CheckerError> {
+    let (start, end) = streaming_hashes::extent(record, elf, owner)?;
     let (digest, _) = streaming_hashes::extent(record, elf, memory_hashes::MEMORY)?;
     let abort = record
         .entries
@@ -31,8 +32,20 @@ pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Resu
     cursor.stack_store(1, 16)?;
     cursor.stack_store(11, 8)?;
     cursor.immediate(0x13, 5, 5, 10, 32)?;
-    cursor.constant(7, 4)?;
-    cursor.branch(1, 5, 7, invalid_source)?;
+    if owner == CREATION_OWNER {
+        let source_ready = cursor.label();
+        cursor.constant(7, 1)?;
+        cursor.branch(0, 5, 7, source_ready)?;
+        cursor.constant(7, 3)?;
+        cursor.branch(0, 5, 7, source_ready)?;
+        cursor.constant(7, 5)?;
+        cursor.branch(1, 5, 7, invalid_source)?;
+        cursor.constant(7, 0x0100_0000_0000_0001)?;
+        cursor.bind(source_ready)?;
+    } else {
+        cursor.constant(7, 4)?;
+        cursor.branch(1, 5, 7, invalid_source)?;
+    }
     cursor.immediate(0x13, 1, 13, 10, 32)?;
     cursor.immediate(0x13, 5, 13, 13, 32)?;
     cursor.constant(5, 208)?;

@@ -142,9 +142,9 @@ impl CodeGenerator {
         self.emit_process_failure(CellScriptRuntimeError::CkbSourceViewInvalid);
     }
 
-    pub(super) fn emit_runtime_header_dep_hash(&mut self, enabled: bool) {
-        self.emit_global("__ckb_header_dep_hash");
-        self.emit_label("__ckb_header_dep_hash");
+    pub(super) fn emit_runtime_header_hash(&mut self, symbol: &str, creation: bool, enabled: bool) {
+        self.emit_global(symbol);
+        self.emit_label(symbol);
         if !enabled {
             self.emit_process_failure(CellScriptRuntimeError::ConsumeInvalidOperand);
             return;
@@ -163,10 +163,22 @@ impl CodeGenerator {
         self.emit_stack_adjustment(-(FRAME_SIZE as i64));
         self.emit_stack_store("ra", RETURN_OFFSET);
         self.emit_stack_store("a1", OUTPUT_OFFSET);
-        // Only the HeaderDep tag is admissible. The low word is its index.
         self.emit("srli t0, a0, 32");
-        self.emit(format!("li t2, {}", abi.source_header_dep));
-        self.emit(format!("bne t0, t2, {invalid}"));
+        if creation {
+            // Local view tags for ordinary sources equal their syscall values.
+            let source_ready = self.fresh_label("creation_header_source_ready");
+            self.emit(format!("li t2, {}", ckb_abi::source::INPUT));
+            self.emit(format!("beq t0, t2, {source_ready}"));
+            self.emit(format!("li t2, {}", ckb_abi::source::CELL_DEP));
+            self.emit(format!("beq t0, t2, {source_ready}"));
+            self.emit(format!("li t2, {}", ckb_abi::source_view::GROUP_INPUT));
+            self.emit(format!("bne t0, t2, {invalid}"));
+            self.emit(format!("li t2, {}", abi.source_group_input));
+            self.emit_label(&source_ready);
+        } else {
+            self.emit(format!("li t2, {}", abi.source_header_dep));
+            self.emit(format!("bne t0, t2, {invalid}"));
+        }
         self.emit("slli a3, a0, 32");
         self.emit("srli a3, a3, 32");
         self.emit(format!("li t0, {}", ckb_abi::header::SERIALIZED_SIZE));

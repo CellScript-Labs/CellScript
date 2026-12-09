@@ -887,6 +887,7 @@ fn is_known_ckb_runtime_source(source: &str) -> bool {
             | "SourceView"
             | "Input/Output"
             | "Input/GroupInput"
+            | "Input/GroupInput/CellDep"
             | "Input/HeaderDep"
             | "GroupInput/GroupOutput"
             | "CurrentScript"
@@ -954,7 +955,7 @@ fn ckb_runtime_syscall_allows_source(syscall: &str, source: &str) -> bool {
         "LOAD_CELL_DATA" => {
             matches!(source, "Input" | "Output" | "GroupInput" | "GroupOutput" | "SourceView" | "GroupInput/GroupOutput")
         }
-        "LOAD_HEADER" => matches!(source, "HeaderDep" | "Input/GroupInput" | "Input/HeaderDep"),
+        "LOAD_HEADER" => matches!(source, "HeaderDep" | "Input/GroupInput" | "Input/HeaderDep" | "Input/GroupInput/CellDep"),
         "LOAD_HEADER_BY_FIELD" => source == "HeaderDep",
         "LOAD_INPUT_BY_FIELD" => matches!(source, "GroupInput" | "SourceView" | "Input/GroupInput"),
         "LOAD_SCRIPT" | "LOAD_SCRIPT_HASH" => source == "CurrentScript",

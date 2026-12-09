@@ -467,7 +467,8 @@ impl LspServer {
                     insert_text: Some(field.into()),
                 });
             }
-            let fields: &[&str] = if type_name.starts_with("InputView<") { &["out_point", "since"] } else { &["output_index"] };
+            let fields: &[&str] =
+                if type_name.starts_with("InputView<") { &["out_point", "since", "creation_header_hash"] } else { &["output_index"] };
             for field in fields {
                 items.push(CompletionItem {
                     label: (*field).into(),
@@ -483,6 +484,15 @@ impl LspServer {
 
         // Built-in namespace methods.
         match type_name {
+            "CellDepView" => {
+                items.push(CompletionItem {
+                    label: "creation_header_hash".into(),
+                    kind: CompletionItemKind::Field,
+                    detail: Some("CellDepView.creation_header_hash".into()),
+                    documentation: None,
+                    insert_text: Some("creation_header_hash".into()),
+                });
+            }
             "HeaderDepView" => {
                 for field in ["epoch_number", "epoch_start_block_number", "epoch_length", "block_number", "timestamp", "hash"] {
                     items.push(CompletionItem {

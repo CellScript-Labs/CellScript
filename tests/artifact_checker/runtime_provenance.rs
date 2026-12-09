@@ -642,6 +642,7 @@ action inspect(witness index: u64, witness expected: Hash) -> u64 {
     require ckb::header_dep(index).hash == expected;
     return 0;
 }
+
 "#,
             CompileOptions {
                 edition: CURRENT_EDITION,
@@ -676,4 +677,60 @@ action inspect(witness index: u64, witness expected: Hash) -> u64 {
         changed.replace_machine_word(address, instruction.word ^ (1 << 20));
         assert!(changed.check().is_err(), "rebound mutation passed: {mutation}");
     }
+}
+
+#[test]
+fn checker_binds_cell_creation_header_sources_and_exact_hash_extent() {
+    let fixture = Fixture::from_result(
+        compile(
+            r#"
+module creation_header_hash_machine;
+resource Token has store { amount: u64, }
+action inspect(witness input_index: u64, witness dep_index: u64, witness header_index: u64) -> u64 {
+    let input = ckb::input::<Token>(input_index);
+    let dep = ckb::cell_dep(dep_index);
+    let header = ckb::header_dep(header_index);
+    require input.creation_header_hash == header.hash;
+    require dep.creation_header_hash == header.hash;
+    return 0;
+}
+"#,
+            CompileOptions {
+                edition: CURRENT_EDITION,
+                target: Some("riscv64-elf".to_string()),
+                target_profile: Some("ckb".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    fixture.check().unwrap();
+    let site = fixture
+        .record
+        .syscall_sites
+        .iter()
+        .find(|site| site.contract == "ckb-cell-creation-header-hash-v1")
+        .expect("cell creation header LOAD_HEADER");
+    let decoded = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+    for delta in [-32_i64, -12, 4, 20, 28, 32] {
+        let address = site.address.checked_add_signed(delta).unwrap();
+        let instruction = decoded.instructions.iter().find(|instruction| instruction.address == address).unwrap();
+        let mut changed = fixture.clone();
+        changed.replace_machine_word(address, instruction.word ^ (1 << 20));
+        assert!(changed.check().is_err(), "rebound creation header mutation passed at {delta}");
+    }
+
+    let mut changed = fixture;
+    for pointer in ["/runtime/ckb_runtime_accesses", "/actions/0/ckb_runtime_accesses"] {
+        let accesses = changed.metadata.pointer_mut(pointer).and_then(Value::as_array_mut).unwrap();
+        let access = accesses
+            .iter_mut()
+            .find(|access| {
+                access["operation"] == "cell-creation-header-hash" && access["provenance"]["source"]["resolved_source"] == "Input"
+            })
+            .unwrap();
+        access["provenance"]["source"]["resolved_source"] = Value::String("CellDep".into());
+    }
+    changed.rebind_sidecars();
+    assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
 }

@@ -604,6 +604,83 @@ action inspect(witness index: u64, witness expected: Hash) -> u64 {
 }
 
 #[test]
+fn cell_creation_header_hash_binds_input_group_and_dependency_to_exact_packed_headers() {
+    use ckb_testtool::{
+        builtin::ALWAYS_SUCCESS,
+        ckb_types::core::{EpochNumberWithFraction, HeaderBuilder, ScriptHashType, TransactionBuilder},
+        context::Context,
+    };
+
+    let result = compile(
+        r#"
+module runtime_views::creation_header;
+resource Token has store { amount: u64, }
+action inspect() -> u64 {
+    let input = ckb::input::<Token>(1);
+    let group = ckb::group_input::<Token>(0);
+    let dep = ckb::cell_dep(0);
+    let input_header = ckb::header_dep(0);
+    let dep_header = ckb::header_dep(1);
+    require input.creation_header_hash == input_header.hash;
+    require group.creation_header_hash == input_header.hash;
+    require dep.creation_header_hash == dep_header.hash;
+    return 0;
+}
+"#,
+    );
+    let accesses = result
+        .metadata
+        .runtime
+        .ckb_runtime_accesses
+        .iter()
+        .filter(|access| access.operation == "cell-creation-header-hash")
+        .collect::<Vec<_>>();
+    assert_eq!(accesses.len(), 3);
+    for source in ["Input", "GroupInput", "CellDep"] {
+        assert!(accesses
+            .iter()
+            .any(|access| access.provenance.source.resolved_source == source && access.provenance.range.length.value == Some(208)));
+    }
+    let mut context = Context::default();
+    let code = context.deploy_cell(Bytes::copy_from_slice(strip_vm_abi_trailer(&result.artifact_bytes)));
+    let success = context.deploy_cell(ALWAYS_SUCCESS.clone());
+    let lock = context.build_script(&success, Bytes::new()).unwrap();
+    let script = context.build_script_with_hash_type(&code, ScriptHashType::Data2, Bytes::new()).unwrap();
+    let capacity = 100_000_000_000u64;
+    let plain = packed::CellOutput::new_builder().capacity(capacity).lock(lock).build();
+    let typed = plain.clone().as_builder().type_(Some(script).pack()).build();
+    let unrelated = context.create_cell(plain.clone(), Bytes::new());
+    let input = context.create_cell(typed.clone(), Bytes::new());
+    let dep = context.create_cell(plain, Bytes::new());
+    let header = |number, timestamp| {
+        HeaderBuilder::default().number(number).timestamp(timestamp).epoch(EpochNumberWithFraction::new(1, 0, 10)).build()
+    };
+    let a = header(90u64, 1_700_000_000_000u64);
+    let b = header(91u64, 1_700_000_000_001u64);
+    context.insert_header(a.clone());
+    context.insert_header(b.clone());
+    context.link_cell_with_block(input.clone(), a.hash(), 0);
+    context.link_cell_with_block(unrelated.clone(), b.hash(), 0);
+    context.link_cell_with_block(dep.clone(), b.hash(), 1);
+    let fixture = |headers: Vec<packed::Byte32>| {
+        TransactionBuilder::default()
+            .inputs([unrelated.clone(), input.clone()].map(|point| packed::CellInput::new_builder().previous_output(point).build()))
+            .output(typed.clone())
+            .output_data(Bytes::new().pack())
+            .cell_dep(packed::CellDep::new_builder().out_point(dep.clone()).build())
+            .header_deps(headers)
+            .build()
+    };
+    let valid = context.complete_tx(fixture(vec![a.hash(), b.hash()]));
+    context.verify_tx(&valid, 10_000_000).unwrap();
+    for (headers, code) in [(vec![b.hash(), a.hash()], 5), (vec![b.hash()], 45)] {
+        let transaction = context.complete_tx(fixture(headers));
+        let rejected = format!("{:?}", context.verify_tx(&transaction, 10_000_000).unwrap_err());
+        assert!(rejected.contains(&format!("error code {code}")) || rejected.contains(&format!("error code: {code}")), "{rejected}");
+    }
+}
+
+#[test]
 fn typed_cell_input_and_header_views_execute_and_fail_closed() {
     let result = compile(SOURCE);
     let dep_data = Bytes::from_static(b"cellscript-0.30-runtime-view");

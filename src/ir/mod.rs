@@ -2242,6 +2242,9 @@ fn typed_view_property_runtime_helper(ty: &IrType, field: &str) -> Option<(&'sta
         (ContextView::Input(_), "since") => {
             Some(("__ckb_input_since_at", "typed_view_since", IrType::Named("EncodedSince".to_string())))
         }
+        (ContextView::Input(_) | ContextView::CellDep, "creation_header_hash") => {
+            Some(("__ckb_cell_creation_header_hash", "typed_view_creation_header_hash", IrType::Hash))
+        }
         (ContextView::Input(_) | ContextView::Output(_) | ContextView::CellDep, "lock_hash") => {
             Some(("__ckb_cell_lock_hash", "typed_view_lock_hash", IrType::Named(CKB_SCRIPT_HASH_TYPE.to_string())))
         }

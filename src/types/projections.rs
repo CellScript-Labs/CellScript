@@ -105,9 +105,10 @@ impl TypeChecker<'_> {
                 }
                 "out_point" if input => Ok(Type::Named(CKB_OUT_POINT_TYPE.to_string())),
                 "since" if input => Ok(Type::Named(CKB_ENCODED_SINCE_TYPE.to_string())),
+                "creation_header_hash" if !output => Ok(Type::Hash),
                 _ => Err(CompileError::new(format!(
                     "unknown transaction-view field '{}'; expected capacity, occupied_capacity, unoccupied_capacity, data_size, data_hash, lock_hash, type_hash, lock, type_script{}",
-                    field, if input { ", out_point, or since" } else if output { ", or output_index" } else { "" }
+                    field, if input { ", out_point, since, or creation_header_hash" } else if output { ", or output_index" } else { ", or creation_header_hash" }
                 ), span)),
             };
         }

@@ -44,6 +44,18 @@ impl Program {
     }
 
     pub fn compile_entry_with_genesis(root: &Path, name: &str, action: bool, entry: &'static str, genesis: [u8; 32]) -> Self {
+        let selection = if action { EntrySelection::Action(entry.into()) } else { EntrySelection::Lock(entry.into()) };
+        Self::compile_selection(root, name, action, entry, genesis, selection)
+    }
+
+    pub(crate) fn compile_selection(
+        root: &Path,
+        name: &str,
+        action: bool,
+        entry: &'static str,
+        genesis: [u8; 32],
+        selection: EntrySelection,
+    ) -> Self {
         let manifest = root.join("Cell.toml");
         let mut text = std::fs::read_to_string(&manifest).unwrap();
         if !text.contains("[environments.dev]") {
@@ -66,7 +78,7 @@ impl Program {
             Utf8Path::from_path(root).unwrap(),
             "dev",
             CompileOptions { diagnostics: CompilerDiagnostics::default(), ..Default::default() },
-            if action { EntrySelection::Action(entry.into()) } else { EntrySelection::Lock(entry.into()) },
+            selection,
         )
         .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert_eq!(std::fs::read(root.join("Cell.lock")).unwrap(), lock, "compilation must not repin");

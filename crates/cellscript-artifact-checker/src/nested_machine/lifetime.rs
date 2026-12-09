@@ -337,6 +337,7 @@ pub(super) fn validate(
         returning_syscalls: BTreeMap::new(),
     };
     memory_hashes::calls(record, elf, header_hash::OWNER)?;
+    memory_hashes::calls(record, elf, header_hash::CREATION_OWNER)?;
     let hash_callers = memory_hashes::callers(record, elf);
     let bounded_witness_callers = proof.bounded_witness_calls.values().map(|call| call.owner.clone()).collect::<BTreeSet<_>>();
     for owner in seeds
@@ -1217,7 +1218,7 @@ impl Proof<'_> {
                             }
                             let buffer = write(state.registers[11], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
-                        } else if callee == header_hash::OWNER {
+                        } else if matches!(callee.as_str(), header_hash::OWNER | header_hash::CREATION_OWNER) {
                             let buffer = write(state.registers[11], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
                         } else if context_hashes::syscall(&callee).is_some() {
