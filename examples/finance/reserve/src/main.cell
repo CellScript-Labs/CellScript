@@ -7,7 +7,7 @@ public lock verify() {
     check_reserve()
 }
 
-private fn check_reserve() -> bool {
+public fn check_reserve() -> bool {
     if (ckb::cell_count(source::group_input(0)) != 1) {
         return false;
     }

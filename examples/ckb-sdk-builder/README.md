@@ -441,36 +441,47 @@ bundles and independently verifies the Architect ELF inventory with sources.
 
 ### Native pool retirement
 
-The `native-pool-retirement` fixture opens a new pool with an immutable
-retirement owner. It redeems every public LP share before testing the
-drain and state deposit refund. The drain uses four plain funding Cells
-under the same owner Lock. The node rejects premature retirement, a
-foreign funding Cell, an inconsistent fee and redirected refunds.
+The retirement fixtures open a new pool with an immutable retirement
+owner. They redeem every public LP share before testing closure. The
+two-stage fixture uses three plain funding Cells for the drain and one
+for the state deposit refund. The atomic fixture uses the same four
+fragments in one transaction. The node rejects premature retirement, a
+foreign funding Cell, an inconsistent fee and redirected refunds in
+both layouts.
 
 The harness truncates the disposable chain before the drain, checks the
 original pool, reserve, minimum-share and funding Cells byte for byte, and
-submits both original signed transactions into different blocks. The
-paired checker reconstructs principal, occupied capacity and fees from
-the signed bytes and resolved inputs. It replays the frozen Developer
-bundles and independently verifies the Architect ELF inventory.
+submits the original signed retirement transactions into different
+blocks. The checker reconstructs principal, occupied capacity and fees
+from the signed bytes and resolved inputs. It replays the frozen
+Developer bundles and independently verifies the Architect ELFs for
+both designs. It compares pre-fee wallet outcomes and pins the same
+node, genesis, application and compiler for the comparison.
 
 ```bash
-for mode in developer architect; do
-  assurance=()
-  if [ "$mode" = architect ]; then
-    assurance=(--artifact-assurance independent)
-  fi
-  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
-    --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
-    --cellc target/debug/cellc --lane native-pool-retirement \
-    --run-dir "target/native-retirement-$mode" "${assurance[@]}" || exit
+for lane in native-pool-retirement native-pool-atomic-retirement; do
+  for mode in developer architect; do
+    assurance=()
+    if [ "$mode" = architect ]; then
+      assurance=(--artifact-assurance independent)
+    fi
+    cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+      --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+      --cellc target/debug/cellc --lane "$lane" \
+      --run-dir "target/$lane-$mode" "${assurance[@]}" || exit
+  done
 done
 
-cargo run --locked -p cellscript-tools -- check-finance-native-retirement-assurance \
-  target/native-retirement-developer target/native-retirement-architect --cellc target/debug/cellc
+cargo run --locked -p cellscript-tools -- check-finance-native-retirement-architectures \
+  --staged-developer target/native-pool-retirement-developer \
+  --staged-architect target/native-pool-retirement-architect \
+  --atomic-developer target/native-pool-atomic-retirement-developer \
+  --atomic-architect target/native-pool-atomic-retirement-architect \
+  --cellc target/debug/cellc
 ```
 
-[Retirement policy and signed VM fixture](../finance/native-pool-retirement/README.md)
+[Two-stage policy](../finance/native-pool-retirement/README.md) ·
+[Atomic policy and signed VM fixture](../finance/native-pool-atomic-retirement/README.md)
 
 ### Fully backed claim fixture
 

@@ -3,7 +3,7 @@ use super::{
     quote,
 };
 use anyhow::{Context, Result};
-use cellscript::EntryWitnessArg as Arg;
+use cellscript::{package::frozen_interface::EntrySelection, EntryWitnessArg as Arg};
 use ckb_types::{bytes::Bytes, packed, prelude::*};
 use std::{fs, path::Path};
 
@@ -24,9 +24,9 @@ impl Programs {
         Self::compile_profile(root, run, cellc, backend, include_orders, None)
     }
 
-    pub(super) fn compile_retirable_native(root: &Path, cellc: &Path, backend: &Backend, owner: u8) -> Result<Self> {
+    pub(super) fn compile_retirable_native(root: &Path, cellc: &Path, backend: &Backend, owner: u8, atomic: bool) -> Result<Self> {
         let authority = backend.owner(owner).calc_script_hash().unpack();
-        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, Some(authority))
+        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, Some((authority, atomic)))
     }
 
     fn compile_profile(
@@ -35,7 +35,7 @@ impl Programs {
         cellc: &Path,
         backend: &Backend,
         include_orders: bool,
-        retirement_authority: Option<[u8; 32]>,
+        retirement: Option<([u8; 32], bool)>,
     ) -> Result<Self> {
         let packages = run.join("packages");
         copy_package(&root.join("examples/finance"), &packages.join("finance"))?;
@@ -45,18 +45,42 @@ impl Programs {
             Program::compile(&packages.join("finance").join(name), name, action, cellc, backend, &artifacts)
                 .with_context(|| format!("compile the {name} package for the private node"))
         };
-        let asset = compile("asset", true)?;
-        let reserve = compile("reserve", false)?;
-        let lp = compile("lp", true)?;
-        let minimum = if let Some(authority) = retirement_authority {
+        if let Some((authority, _)) = retirement {
             let literal = authority.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
             fs::write(
                 packages.join("finance/retirement-authority/src/lib.cell"),
                 format!("module finance_retirement_authority;\npublic fn retirement_owner() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
             )?;
-            compile("retirable-minimum", false)?
+        }
+        let asset = compile("asset", true)?;
+        let atomic = retirement.is_some_and(|(_, atomic)| atomic);
+        let [reserve, lp, minimum] = if atomic {
+            let policy = packages.join("finance/atomic-retirement-policy");
+            [
+                Program::compile_entry(
+                    &policy,
+                    "atomic-reserve",
+                    EntrySelection::Lock("verify_reserve".into()),
+                    cellc,
+                    backend,
+                    &artifacts,
+                )?,
+                Program::compile_entry(&policy, "atomic-lp", EntrySelection::Action("verify_lp".into()), cellc, backend, &artifacts)?,
+                Program::compile_entry(
+                    &policy,
+                    "atomic-minimum",
+                    EntrySelection::Lock("verify_minimum".into()),
+                    cellc,
+                    backend,
+                    &artifacts,
+                )?,
+            ]
         } else {
-            compile("minimum", false)?
+            [
+                compile("reserve", false)?,
+                compile("lp", true)?,
+                compile(if retirement.is_some() { "retirable-minimum" } else { "minimum" }, false)?,
+            ]
         };
         let escrow = compile("escrow", false)?;
         let mut configuration = vec![
@@ -94,7 +118,14 @@ impl Programs {
         } else {
             None
         };
-        let pool = compile(if retirement_authority.is_some() { "native-pool-retirement" } else { "pool" }, false)?;
+        let pool = compile(
+            match retirement {
+                None => "pool",
+                Some((_, false)) => "native-pool-retirement",
+                Some((_, true)) => "native-pool-atomic-retirement",
+            },
+            false,
+        )?;
         let order = include_orders.then(|| compile("order", false)).transpose()?;
         let route = compile("route", false)?;
         let settlement = include_orders.then(|| compile("settlement", false)).transpose()?;

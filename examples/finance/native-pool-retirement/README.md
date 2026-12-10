@@ -32,10 +32,10 @@ release later using the still-live marker.
 The reserve Lock and LP Type each require one authentic pool successor.
 The marker lets those existing Scripts validate the drain and the full
 LP supply delta. The release spends only the marker and owner funding.
-A one-transaction design would need reserve and LP Scripts that
-independently authorize an absent successor. Any comparison must enforce
-the same redemption threshold, custody identities, recipient, asset
-conservation and fee funding before comparing cycles, fees or latency.
+The [atomic deployment](../native-pool-atomic-retirement/README.md)
+uses dedicated reserve and LP entries that authorize retirement with
+zero successors. Both deployments enforce the same redemption
+threshold, custody identities, recipient, asset conservation and fee funding.
 
 ## Reproduce
 

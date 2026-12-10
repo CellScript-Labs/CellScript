@@ -1,0 +1,14 @@
+[package]
+cellscript_version = ">=0.33.0-alpha.2"
+edition = "2027"
+name = "finance_native_pool_atomic_retirement"
+version = "0.1.0"
+entry = "src/main.cell"
+
+[dependencies]
+finance_pool = { path = "../pool" }
+finance_native_pool_retirement = { path = "../native-pool-retirement" }
+
+[build]
+target = "riscv64-elf"
+target_profile = "ckb"

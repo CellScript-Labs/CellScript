@@ -10,7 +10,7 @@ public action verify() -> u64 {
     return 0;
 }
 
-private fn check_shares() -> bool {
+public fn check_shares() -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let group_inputs = ckb::cell_count(source::group_input(0));

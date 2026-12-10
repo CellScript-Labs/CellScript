@@ -1,0 +1,16 @@
+module finance_native_pool_atomic_retirement;
+
+use finance_pool::WitnessAmounts;
+
+use finance_native_pool_retirement::verify_profile;
+
+public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash) {
+    return verify_profile(mode, input_base, output_base, new WitnessAmounts {
+        a_max,
+        b_max,
+        shares,
+        min_a,
+        min_b
+    }, owner, true);
+}

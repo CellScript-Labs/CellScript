@@ -219,6 +219,19 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Compare both native-pool retirement designs under matched node conditions.
+    CheckFinanceNativeRetirementArchitectures {
+        #[arg(long)]
+        staged_developer: PathBuf,
+        #[arg(long)]
+        staged_architect: PathBuf,
+        #[arg(long)]
+        atomic_developer: PathBuf,
+        #[arg(long)]
+        atomic_architect: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify authenticated observation pages on both receipt architectures.
     CheckFinanceObservationAssurance {
         #[arg(long)]
@@ -605,6 +618,24 @@ fn main() -> ExitCode {
         }
         Command::CheckFinanceNativeRetirementAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::native_pool_retirement::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceNativeRetirementArchitectures {
+            staged_developer,
+            staged_architect,
+            atomic_developer,
+            atomic_architect,
+            cellc,
+        } => {
+            match finance_assurance::native_pool_retirement::compare(
+                &staged_developer,
+                &staged_architect,
+                &atomic_developer,
+                &atomic_architect,
+                &cellc,
+            ) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

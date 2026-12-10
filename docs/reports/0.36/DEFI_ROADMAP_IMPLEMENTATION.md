@@ -38,7 +38,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Both node swaps build their proofs from the confirmed tick history. The [single mixed route](#mixed-constant-product-and-concentrated-routes) and [two disjoint paths](#split-paths-through-constant-product-and-concentrated-pools) use the existing prefunded receipt entry. |
 | [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. The same-pool receipt checks ordered wallet debits and credits, including use of the first swap's proceeds. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. Claim-funded constant-product swaps also commit on the private node. Delegated payment, mixed claim-funded batches and general multi-owner net settlement remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. The [signed claim mandate](#scoped-signed-claim-redemption) confirms delegated typed-asset redemption in CKB-VM and on the pinned private node. |
-| [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. [Claim-funded native swaps](#claim-funded-native-pool-swaps) exercise all four direction and amount combinations in signed CKB-VM transactions and commit them on the pinned private node. [Owner-funded storage](#owner-funded-native-pool-storage) grows, contracts and closes an auxiliary pool page with exact refunds. An opt-in [core retirement deployment](#native-pool-retirement) burns its minimum LP and refunds deposits on the pinned node, including re-inclusion after rollback. |
+| [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. [Claim-funded native swaps](#claim-funded-native-pool-swaps) exercise all four direction and amount combinations in signed CKB-VM transactions and commit them on the pinned private node. [Owner-funded storage](#owner-funded-native-pool-storage) grows, contracts and closes an auxiliary pool page with exact refunds. The two [core retirement deployments](#native-pool-retirement) burn their minimum LP and refund deposits on the pinned node, including re-inclusion after rollback and a matched architecture comparison. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports both routes in Developer and Architect modes. Concentrated-pool integration remains open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. Shared LP issuance and changes to extension permissions for this deployment remain open. |
@@ -2940,55 +2940,73 @@ fees. Both actions verify capacity and recipient against actual Cells.
 
 | Signed transaction | CKB-VM cycles | Transaction bytes | Network fee in shannons |
 | --- | ---: | ---: | ---: |
-| Drain and burn minimum LP | 2,985,518 | 1,741 | 100,000,000 |
-| Release the state deposit | 2,728,624 | 789 | 100,000,000 |
+| Two-stage drain and burn minimum LP | 2,976,819 | 1,741 | 100,000,000 |
+| Two-stage release of the state deposit | 2,720,130 | 789 | 100,000,000 |
+| Atomic retirement | 3,024,967 | 1,339 | 100,000,000 |
 
-The complete-transaction VM rejected premature retirement, a missing
-authentic reserve or minimum Cell, foreign funding, an incorrect fee
-and redirected payouts. The frozen Developer build and explicit
-Architect admission produced identical executables for both new Locks.
-Only the Architect path emitted and independently checked the lowering
-record, source map and compiler/source bindings. The legacy pool ELF
-also matched byte for byte after exposing its ordinary validator for
-reuse. The retirement implementation uses the existing grammar, package
-resolver, witness format and exact Script checks.
+The complete-transaction VM rejected nine candidates per design,
+including premature retirement, an unrelated native reserve with
+identical bytes under the same Lock, foreign funding, an incorrect fee
+and redirected payouts. Both designs split, transfer and recombine a
+public position of exactly 1,000 shares before the final redemption.
+The frozen Developer and explicit Architect builds produced identical
+executables for each entry. The Architect independently checked its
+lowering record, source map and source bindings. The retirement
+implementation uses the existing grammar, package resolver, witness
+format and exact Script checks.
 
-The two transactions reuse the existing reserve and LP validators.
+The two transactions reuse the original reserve and LP validators.
 Both require an authentic successor while consuming their Cells.
-An atomic deletion would require a distinct reserve and LP policy
-that proves retirement with zero successors under the same rules.
-Measurement of an atomic implementation remains open.
+The atomic deployment uses dedicated reserve, LP and minimum-share
+entries to admit zero successors under the same custody rules. All
+four atomic entries are selected at deployment. Direct builds of the
+ordinary reserve and LP entries produced byte-identical ELFs after
+exposing their validators for reuse.
 
-#### Paired private-node evidence
+The first two-stage private-node qualification used four fragments for
+the drain and a fifth for the release. Its recovery restored nine
+original inputs after truncation.
 
-Both runs use the same pinned CKB binary, genesis, compiler, application
-sources and seven package ELFs. The node deploys the five used in the
-retirement transactions. The drain uses four plain funding
-Cells. It refunds the owner after reserving 142 CKB of occupied capacity
-for the token payout. It releases the 185 CKB of native reserve storage
-alongside the 316,228-shannon residual principal. The
-release separately returns the 1,000 CKB state marker deposit. The owner
-pays exactly 100,000,000 shannons per transaction.
+#### Matched private-node comparison
 
-| Committed transaction | Node cycles | Transaction bytes | Witness bytes |
-| --- | ---: | ---: | ---: |
-| Drain and burn minimum LP | 2,993,217 | 1,914 | 345 |
-| Release the state deposit | 2,710,493 | 826 | 249 |
+Four runs fix the CKB binary, genesis, compiler, host application sources,
+initial reserves, public-share redemption and the four owner funding
+fragments. The staged design spends three fragments in its drain and
+one in its release. The atomic design spends all four together. Both
+return the same pre-fee value to the same owner. The drain accounts for
+185 CKB of native reserve occupancy, 316,228 shannons of native
+principal and four token base units. The token payout occupies 142 CKB.
+Both designs return the 1,000 CKB state deposit upon completed retirement.
 
-The node rejected six signed candidates through the designated pool Lock
-before submission. Each run restored nine exact inputs after truncation
-to the pre-drain tip. Re-inclusion of the original signed bytes generated
-the same output OutPoints in different blocks. The paired checker
-recomputes the custody and funding equations, replays four frozen
-Developer construction bundles and independently verifies seven
-Architect artifacts with their source bindings.
+| Committed path | Node cycles | Transaction bytes | Witness bytes | Network fee in shannons |
+| --- | ---: | ---: | ---: | ---: |
+| Two-stage drain | 3,011,513 | 1,846 | 329 | 100,000,000 |
+| Two-stage release | 2,727,267 | 826 | 249 | 100,000,000 |
+| Two-stage total | 5,738,780 | 2,672 | 578 | 200,000,000 |
+| Atomic retirement | 3,037,742 | 1,444 | 345 | 100,000,000 |
 
-| Evidence | SHA-256 of the node report |
-| --- | --- |
-| Developer | `0118cb5348c7d0eb2192b5dddbf46963de45537626cb9c1b961a0a05294f8f0f` |
-| Architect | `1f4fcaa2cd0cfdb5f5d229ef1e1b5b0bf506cb5f20c23202716a8d0804e85711` |
+Atomic retirement saves 2,701,038 cycles, 1,228 transaction bytes and one
+fee over the completed path in this fixture. It requires deploying the
+new reserve and LP code and avoids leaving an intermediate pool Cell.
+The two-stage design reuses the ordinary reserve and LP programs and
+allows the owner to recover the state deposit later. The different
+successor rules are contract and deployment choices. Both layouts use
+the same compiler, grammar, resolver and generated witness contract.
 
-[Retirement package](../../../examples/finance/native-pool-retirement/README.md) ·
+Each run rejects six signed candidates and restores eight exact
+pre-retirement inputs after rollback. The original signed bytes commit
+again in different blocks and generate the same output OutPoints.
+The comparison replays four frozen Developer bundles for the two-stage
+design and three for the atomic design. Each Architect run independently
+verifies seven package artifacts and their source bindings.
+
+| Design | Developer report SHA-256 | Architect report SHA-256 |
+| --- | --- | --- |
+| Two-stage | `4c133a1a44cb026fbf3c4184da3a6921ee87eb9227b6caa51ee33df2ff0e4159` | `bac6efbbe2f824d055790575e31d019e2ea323ac5826eac143d9932662ad65e1` |
+| Atomic | `1e7ded086c5da8aecd6e07bf4e23a92c976bc3f0687c03a2d42445069f2200d5` | `456369d5cbe366b3dc904b1a853be4e9280ca4bf79ea83b0ac5a214931c944d6` |
+
+[Two-stage package](../../../examples/finance/native-pool-retirement/README.md) ·
+[Atomic package](../../../examples/finance/native-pool-atomic-retirement/README.md) ·
 [Paired node commands](../../../examples/ckb-sdk-builder/README.md#native-pool-retirement)
 
 ### Native protocol custody and wallet liquidity

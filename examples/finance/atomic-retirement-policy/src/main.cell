@@ -1,0 +1,132 @@
+module finance_atomic_retirement_policy;
+
+use finance_layouts::{
+    PoolState,
+    ReserveData,
+    ShareData
+};
+
+use finance_lp::check_shares;
+
+use finance_reserve::check_reserve;
+
+use finance_retirement_authority::retirement_owner;
+
+private const MINIMUM_LP: u128 = 1000;
+// An absent successor is valid only in a co-spend with the same authentic
+// controller and pool instance. The controller verifies the entire payout.
+public lock verify_reserve() {
+    if (ckb::cell_count(source::output(0)) != 2) || (ckb::cell_count(source::group_input(0)) != 1) {
+        return check_reserve();
+    }
+    let reserve = source::group_input(0);
+    if ckb::cell_data_size(reserve) != 112 {
+        return false;
+    }
+    let data = ckb::group_input::<ReserveData>(0).data;
+    if contains_pool_successor(data.pool) {
+        return check_reserve();
+    }
+    if !retiring_pool(data.pool) {
+        return false;
+    }
+    let state = source::input(0);
+    let prior = ckb::input::<PoolState>(0).data;
+    let native = data.asset == Hash::zero();
+    let offset = if native {
+        1
+    } else {
+        2
+    };
+    let selected = source::input(offset);
+    let amount = if native {
+        prior.reserve_a
+    } else {
+        prior.reserve_b
+    };
+    let predecessor_index = ckb::input_out_point_index(state) as u64;
+    if (predecessor_index > 4294967293) || (data.amount != amount) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(state, data.controller);
+    ckb::require_cell_lock_hash(selected, ckb::cell_lock_hash(reserve));
+    ckb::require_cell_lock_args32(reserve, ckb::cell_data_blake2b_span(reserve, 16, 96).0);
+    ckb::require_input_out_point(selected, ckb::input_out_point_tx_hash(state), predecessor_index + offset);
+    if native {
+        return !ckb::cell_has_type(reserve) && (ckb::cell_capacity(reserve) as u128 == ckb::cell_occupied_capacity(reserve) as u128 + amount);
+    }
+    ckb::require_cell_type_hash(reserve, prior.asset_b);
+    return data.asset == prior.asset_b;
+}
+
+public action verify_lp() -> u64 {
+    if is_atomic_lp_burn() {
+        require check_minimum();
+    } else {
+        require check_shares();
+    }
+    return 0;
+}
+
+public lock verify_minimum() {
+    return is_minimum_burn() && check_minimum();
+}
+
+private fn contains_pool_successor(pool: Hash) -> bool {
+    let first = source::output(0);
+    let second = source::output(1);
+    return (ckb::cell_has_type(first) && (ckb::cell_type_hash(first) == pool)) || (ckb::cell_has_type(second) && (ckb::cell_type_hash(second) == pool));
+}
+
+private fn retiring_pool(pool: Hash) -> bool {
+    let state = source::input(0);
+    if (ckb::cell_count(source::input(0)) < 5) || (ckb::cell_count(source::input(0)) > 8) || (ckb::cell_data_size(state) != 264) || contains_pool_successor(pool) {
+        return false;
+    }
+    let prior = ckb::input::<PoolState>(0).data;
+    let type_id = Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
+    ckb::require_cell_type_script_hash_type(state, type_id, 1);
+    ckb::require_cell_type_hash(state, pool);
+    ckb::require_cell_lock_args32(state, ckb::cell_data_blake2b_span(state, 0, 208).0);
+    return (prior.pool == pool) && (prior.asset_a == Hash::zero()) && (prior.asset_b != Hash::zero()) && (prior.total_lp == MINIMUM_LP) && (prior.reserve_a > 0) && (prior.reserve_b > 0);
+}
+
+private fn is_minimum_burn() -> bool {
+    if (ckb::cell_count(source::output(0)) != 2) || (ckb::cell_count(source::group_input(0)) != 1) || (ckb::cell_data_size(source::group_input(0)) != 80) {
+        return false;
+    }
+    let shares = ckb::group_input::<ShareData>(0).data;
+    return shares.amount == MINIMUM_LP;
+}
+
+private fn is_atomic_lp_burn() -> bool {
+    if (ckb::cell_count(source::group_output(0)) != 0) || !is_minimum_burn() {
+        return false;
+    }
+    let shares = ckb::group_input::<ShareData>(0).data;
+    return !contains_pool_successor(shares.pool);
+}
+
+private fn check_minimum() -> bool {
+    let owner = retirement_owner();
+    let current = source::group_input(0);
+    let shares = ckb::group_input::<ShareData>(0).data;
+    if (owner == Hash::zero()) || !retiring_pool(shares.pool) {
+        return false;
+    }
+    let state = source::input(0);
+    let minimum = source::input(3);
+    let funding = source::input(4);
+    let prior = ckb::input::<PoolState>(0).data;
+    if ckb::cell_has_type(funding) || (ckb::cell_data_size(funding) != 0) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(funding, owner);
+    ckb::require_cell_lock_script_hash_type(state, shares.pool_code, 4);
+    ckb::require_cell_lock_hash(current, prior.minimum_lock);
+    ckb::require_cell_lock_hash(minimum, prior.minimum_lock);
+    ckb::require_cell_type_hash(current, prior.lp);
+    ckb::require_cell_type_hash(minimum, prior.lp);
+    ckb::require_cell_type_args32(current, ckb::cell_data_blake2b_span(current, 16, 64).0);
+    return true;
+}
