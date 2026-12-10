@@ -1414,6 +1414,28 @@ uses the same signing, CellDep resolution and node preflight in both
 modes.
 [Policy record and deployment order](../finance/README.md#authorized-migration-between-deployed-pool-policies)
 
+### Check-only pool lifecycle hooks
+
+Run `--lane hook-lifecycle-type` and `--lane hook-lifecycle-child` with the
+pinned node. Each route commits the same initialization, add, remove,
+donate and four swap operations. Use Developer defaults for one run and
+`--artifact-assurance independent` for the paired Architect run. The
+deployment builder writes the pinned callback identities and the complete
+transaction still executes their required Script groups.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-hook-lifecycle \
+  target/hook-type-developer target/hook-type-architect \
+  target/hook-child-developer target/hook-child-architect \
+  --cellc target/debug/cellc
+```
+
+The comparison decodes the signed pool and Hook predecessors, verifies the
+ordered phase commitments and reconciles wallet and reserve balances.
+It replays Developer admissions from frozen sources and independently
+verifies the deployed Architect ELFs.
+
 ### Atomic concentrated Position migration
 
 ```bash

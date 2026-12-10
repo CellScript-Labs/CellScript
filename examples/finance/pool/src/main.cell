@@ -1016,7 +1016,7 @@ next: PoolBalances, amounts: WitnessAmounts, owner: Hash,) -> bool {
     owner);
 }
 
-private fn check_pool_lifecycle(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
+public fn check_pool_lifecycle(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts,
 owner: Hash, allow_donation: bool,) -> bool {
     return check_pool_execution(mode, input_base, output_base, amounts, owner, allow_donation, SwapFee::Fixed);
 }

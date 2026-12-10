@@ -202,6 +202,15 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Compare pinned check-only lifecycle settlements through a state Type or exact children.
+    CompareFinanceHookLifecycle {
+        type_developer: PathBuf,
+        type_architect: PathBuf,
+        child_developer: PathBuf,
+        child_architect: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Compare partitioned and complete curve replay for the signed multi-pool batch.
     CompareFinanceOrderedBatchArchitectures {
         partitioned_developer: PathBuf,
@@ -651,6 +660,18 @@ fn main() -> ExitCode {
         },
         Command::CompareFinanceConcentratedExtension { type_developer, type_architect, child_developer, child_architect, cellc } => {
             match finance_assurance::fee_node::compare_concentrated_extension(
+                &type_developer,
+                &type_architect,
+                &child_developer,
+                &child_architect,
+                &cellc,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CompareFinanceHookLifecycle { type_developer, type_architect, child_developer, child_architect, cellc } => {
+            match finance_assurance::hook_lifecycle::compare(
                 &type_developer,
                 &type_architect,
                 &child_developer,

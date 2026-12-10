@@ -17,6 +17,7 @@ pub mod credit_forfeiture;
 pub mod delegated_settlement;
 pub mod fee_export;
 pub mod fee_node;
+pub mod hook_lifecycle;
 pub mod inventory;
 pub mod mixed_routes;
 pub mod multi_pool_settlement;

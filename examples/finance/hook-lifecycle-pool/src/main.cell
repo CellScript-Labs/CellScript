@@ -1,0 +1,55 @@
+module finance_hook_lifecycle_pool;
+
+use finance_pool::{WitnessAmounts, check_pool_lifecycle};
+use finance_hook_lifecycle::lifecycle_selector;
+use finance_hook_lifecycle_deployment::{STATE_CODE, HOLD_LOCK, BEFORE_CODE, AFTER_CODE, BEFORE_DEP, AFTER_DEP};
+
+private fn require_hook(mode: u64, input_base: u64, output_base: u64) -> bool {
+    let expected_base = if mode == 0 { 1 } else { 0 };
+    let outputs = ckb::cell_count(source::output(0));
+    let state_code = Hash::from_bytes(STATE_CODE);
+    if (output_base != 0) || (input_base != expected_base) || (outputs <= 1) || (state_code == Hash::zero()) {
+        return false;
+    }
+    let next = source::output(outputs - 1);
+    ckb::require_cell_type_script_hash_type(next, state_code, 4);
+    ckb::require_cell_type_args32(next, ckb::cell_type_hash(source::output(0)).0);
+    if mode == 0 {
+        let hold_lock = Hash::from_bytes(HOLD_LOCK);
+        if hold_lock == Hash::zero() {
+            return false;
+        }
+        ckb::require_cell_lock_hash(next, hold_lock);
+    } else {
+        let inputs = ckb::cell_count(source::input(0));
+        if inputs <= 1 {
+            return false;
+        }
+        ckb::require_cell_type_hash(source::input(inputs - 1), ckb::cell_type_hash(next));
+    }
+    return true;
+}
+
+public lock verify_child(witness mode: u64, witness input_base: u64, witness output_base: u64,
+witness a_max: u128, witness b_max: u128, witness shares: u128, witness min_a: u128,
+witness min_b: u128, witness owner: Hash) {
+    let before = lifecycle_selector(mode, false);
+    require before != 0;
+    require require_hook(mode, input_base, output_base);
+    require ckb::trusted_spawn_read_cell_dep_u64(BEFORE_DEP, Hash::from_bytes(BEFORE_CODE)) == before;
+    require check_pool_lifecycle(mode, input_base, output_base, new WitnessAmounts {
+        a_max, b_max, shares, min_a, min_b
+    }, owner, true);
+    require ckb::trusted_spawn_read_cell_dep_u64(AFTER_DEP, Hash::from_bytes(AFTER_CODE)) == lifecycle_selector(mode, true);
+    return true;
+}
+
+public lock verify_receipt(witness mode: u64, witness input_base: u64, witness output_base: u64,
+witness a_max: u128, witness b_max: u128, witness shares: u128, witness min_a: u128,
+witness min_b: u128, witness owner: Hash) {
+    require lifecycle_selector(mode, false) != 0;
+    require require_hook(mode, input_base, output_base);
+    return check_pool_lifecycle(mode, input_base, output_base, new WitnessAmounts {
+        a_max, b_max, shares, min_a, min_b
+    }, owner, true);
+}

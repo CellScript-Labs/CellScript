@@ -1,76 +1,18 @@
 //! Complete signed comparisons of the ten check-only lifecycle callbacks.
 
-use super::finance_hook_comparison::{attach_genesis, attach_transition, change_state_data, hash_literal, hook_data, trusted};
+use super::finance_hook_comparison::{attach_genesis, attach_transition, change_state_data, hook_data};
 use super::*;
-use cellscript::package::PackageManager;
 use ckb_testtool::ckb_types::core::Capacity;
 
+#[path = "../../examples/finance_client/hook_lifecycle_deployment.rs"]
+mod hook_lifecycle_deployment;
+
 fn configure_pool(programs: &mut Programs, children: Option<&[Program; 2]>, state: &Program, hold: &Program) {
-    let root = programs._directory.path().join("finance/pool");
-    let manifest_path = root.join("Cell.toml");
-    let manifest = std::fs::read_to_string(&manifest_path).unwrap();
-    let manifest =
-        manifest.replacen("[dependencies]\n", "[dependencies]\nfinance_hook_lifecycle = { path = \"../hook-lifecycle\" }\n", 1);
-    std::fs::write(&manifest_path, manifest).unwrap();
-    let manager = PackageManager::new(&root);
-    let mut manifest = manager.read_manifest().unwrap();
-    let phases = if let Some(children) = children {
-        let declarations = children.iter().zip(["before_lifecycle", "after_lifecycle"]).map(|(child, phase)| {
-            let mut verifier = trusted(child, phase);
-            verifier.name = phase.into();
-            verifier.scope = "lock:verify_lifecycle".into();
-            verifier.applicability = "check-only callback for the authenticated fixed-role Pool Lock operation".into();
-            verifier.guarantees = vec![format!("returns the checked {phase} selector or zero")];
-            verifier
-        });
-        let bindings = declarations.collect::<Vec<_>>();
-        let calls = bindings
-            .iter()
-            .enumerate()
-            .map(|(i, binding)| {
-                let hash = hash_literal(&hex::decode(&binding.code_hash).unwrap());
-                let after = i == 1;
-                format!("require ckb::trusted_spawn_read_cell_dep_u64({}, {hash}) == lifecycle_selector(mode, {after});", 7 + i)
-            })
-            .collect::<Vec<_>>();
-        manifest.deploy.ckb.get_or_insert_with(Default::default).trusted_external_verifiers = bindings;
-        (calls[0].clone(), calls[1].clone())
-    } else {
-        (String::new(), String::new())
-    };
-    manager.write_manifest(&manifest).unwrap();
-    let source = root.join("src/main.cell");
-    let content = std::fs::read_to_string(&source)
-        .unwrap()
-        .replace("module finance_pool;", "module finance_pool;\nuse finance_hook_lifecycle::lifecycle_selector;");
-    let entry = "    check_pool_lifecycle(mode, input_base, output_base, amounts, owner, true)\n}";
-    let state_hash = hash_literal(&ckb_blake(state.code()));
-    let hold_hash = hash_literal(hold.script(&[]).calc_script_hash().as_slice());
-    let guarded = format!(
-        "    require lifecycle_selector(mode, false) != 0;\n\
-        let expected_base = if mode == 0 {{ 1 }} else {{ 0 }};\n\
-        require (output_base == 0) && (input_base == expected_base);\n\
-        let outputs = ckb::cell_count(source::output(0));\n\
-        require outputs > 1;\n\
-        let next = source::output(outputs - 1);\n\
-        ckb::require_cell_type_script_hash_type(next, {state_hash}, 4);\n\
-        ckb::require_cell_type_args32(next, ckb::cell_type_hash(source::output(0)).0);\n\
-        if mode == 0 {{\n\
-            ckb::require_cell_lock_hash(next, {hold_hash});\n\
-        }} else {{\n\
-            let inputs = ckb::cell_count(source::input(0));\n\
-            require inputs > 1;\n\
-            ckb::require_cell_type_hash(source::input(inputs - 1), ckb::cell_type_hash(next));\n\
-        }}\n\
-        {}\n\
-        require check_pool_lifecycle(mode, input_base, output_base, amounts, owner, true);\n\
-        {}\n\
-        return true;\n}}",
-        phases.0, phases.1
-    );
-    assert_eq!(content.matches(entry).count(), 1);
-    std::fs::write(source, content.replace(entry, &guarded)).unwrap();
-    programs.pool = Program::compile_entry(&root, "lifecycle-pool", false, "verify_lifecycle");
+    let root = programs._directory.path().join("finance");
+    let pins = children.map(|children| std::array::from_fn(|index| (7 + index as u64, ckb_blake(children[index].code()))));
+    let entry =
+        hook_lifecycle_deployment::pin(&root, ckb_blake(state.code()), hold.script(&[]).calc_script_hash().unpack(), pins).unwrap();
+    programs.pool = Program::compile_entry(&root.join("hook-lifecycle-pool"), "lifecycle-pool", false, entry);
 }
 
 fn ckb_blake(bytes: &[u8]) -> [u8; 32] {

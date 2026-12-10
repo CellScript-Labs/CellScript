@@ -40,7 +40,15 @@ callbacks in that group and uses the pinned Type as evidence to the Pool
 Lock. Each path checks the logical before and after order against the same
 transaction. [Child package](../hook-child/Cell.toml) · [State Type package](../hook-state/Cell.toml)
 
-The pool's `verify_lifecycle` entry admits a signed donation that transfers
+The tracked lifecycle Pool Lock uses `verify_child` or `verify_receipt`.
+Both call the same pool transition function. The deployment builder writes
+the exact state Type and holding Lock pins to the deployment package. The
+child route also binds both callback code hashes, their CellDep coordinates
+and their exact manifest declarations.
+[Lifecycle Pool Lock](../hook-lifecycle-pool/src/main.cell) ·
+[Deployment pins](../hook-lifecycle-deployment/src/lib.cell)
+
+The lifecycle pool admits a signed donation that transfers
 wallet assets into the existing reserves and keeps LP supply unchanged. Its
 reserve lineage, owner checks and wallet refund logic come from the same
 pool policy as the other operations. The ordinary `verify` entry retains its
@@ -49,3 +57,12 @@ existing mode boundary.
 ```sh
 cargo test --locked -p cellscript --test finance_protocol all_check_only_lifecycle_phases_execute_in_both_deployments -- --nocapture
 ```
+
+
+Run the pinned node lanes `hook-lifecycle-child` and `hook-lifecycle-type` to
+exercise initialization, addition, removal, four swap modes and donation.
+Each lane dry-runs signed cases with an omitted Hook Cell and a reversed
+phase commitment. The missing Cell rejects in the pool Lock. The reversed
+commitment rejects in the exact state Type. The node uses real standard
+wallet signatures and the same Pool Lock witness as the VM fixture.
+[Node commands](../../ckb-sdk-builder/README.md#check-only-pool-lifecycle-hooks)
