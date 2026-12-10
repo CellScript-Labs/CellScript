@@ -2882,13 +2882,47 @@ The Developer node report SHA-256 is
 The Architect node report SHA-256 is
 `6e7e4434b352c599d77c74c4dc10099e34ee5d0bad4df7d956aa201cf30f2f5c`.
 
-Fixed one- and two-item snapshot arrays use the existing source grammar,
-verified layouts, generated ABI and path dependencies. Typed Cell views
-currently admit fixed record arrays but reject a direct field of one named
-fixed record. General support for the latter would need matching layout,
-projection, generated codec and independent checker coverage. The page's
-ordered record list uses the admitted array representation. This profile
-requires no compiler or package resolver changes.
+#### Named fixed fields under the same storage policy
+
+The initial storage package represented its snapshot records as arrays
+of length one or two. A direct named field failed at typed Cell view
+admission even though its record had a fixed packed layout. The compiler
+now admits that layout for a direct member, copies exactly its packed
+bytes into owned storage, and carries the nominal extent through the
+ordinary helper ABI. The standalone checker independently reconstructs
+the field width and verifies the checked load and copy. The Rust and
+generated TypeScript codecs use the same metadata contract. Cell storage
+and ordered snapshot rules remain explicit in the contract source.
+
+The same compiler and pinned node ran the original array layout from
+`1d2193eed` and the direct `first` and `latest` fields. Both layouts
+preserve the 72-byte and 112-byte page encodings, the owner, the exact fee,
+and both pool reserves
+and LP supply. Both produce the same rejection codes for a foreign
+sponsor, a history replacement and a redirected refund. Both restore the
+same consumed inputs after rolling back closure and reinclude the original
+signed transaction. Within each layout the Developer and Architect runs
+produce identical signed transactions. Across layouts the separately
+deployed storage Types have different code identities.
+
+| Operation | Array fields (cycles) | Named fields (cycles) | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Open with four funding fragments | 1,719,404 | 1,720,995 | 1,290 | 269 |
+| Expand | 1,719,474 | 1,707,385 | 1,194 | 237 |
+| Contract | 1,686,060 | 1,708,889 | 1,117 | 237 |
+| Close | 1,700,876 | 1,690,361 | 851 | 237 |
+
+The storage ELF dropped from 24,280 to 22,352 bytes. The four operations
+spent 1,816 more aggregate cycles with named fields. The named profile
+expresses the two snapshot roles separately in source and in the SDK.
+Both profiles retain the separate owner-funded storage architecture.
+The source grammar and package resolver use their current contracts.
+
+| Layout | Developer node report SHA-256 | Architect node report SHA-256 |
+| --- | --- | --- |
+| Arrays | `f5941f961ac5e6834e0cc83d24c004fd8dcaac9cfcf6e00d81345e4c121d80dc` | `4d16f86cdb858c356951ab4810ef3ee02ab4fd45bab2fd0400e0628f01baef80` |
+| Named fields | `f0417797f3ffe3f9e9173b04d9b9ef5e1d81c9808cb81759413446cbfbba094c` | `435c5225fcf0d1058821fdc5dd874b3f7371bab18990f306b0921bb4cf6f0b56` |
+
 [Storage package](../../../examples/finance/native-pool-storage/README.md) ·
 [Paired node commands](../../../examples/ckb-sdk-builder/README.md#native-pool-storage-capacity)
 

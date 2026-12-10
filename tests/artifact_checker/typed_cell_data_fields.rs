@@ -513,3 +513,32 @@ fn fixed_record_cell_data_checker_binds_stride_and_copied_bytes() {
         }
     }
 }
+
+#[test]
+fn fixed_named_cell_data_checker_binds_the_record_copy() {
+    let valid = Fixture::from_source(
+        r#"
+module direct_fixed_cell_copy;
+struct Row has fixed, serializable { owner: Hash, amount: u128, }
+resource Page has store { tag: u8, head: Row, }
+action inspect(witness owner: Hash) {
+    let row = ckb::cell_dep_data::<Page>(0).head;
+    require row.owner == owner;
+    require row.amount > 0;
+}
+"#,
+    );
+    assert_bounded_admitted(&valid);
+    let (start, label) = valid.record.blocks.iter().find_map(|block| {
+        block.exact_role_labels.iter().find(|label| label.starts_with(".Lexact_role_data_") && !label.ends_with("_done"))
+            .map(|label| (block.range.start, label))
+    }).unwrap();
+    let end = valid.record.blocks.iter().find(|block| block.exact_role_labels.contains(&format!("{label}_done"))).unwrap().range.start;
+    let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+    let copied_byte = elf.instructions.iter().find(|instruction| {
+        (start..end).contains(&instruction.address) && instruction.word & 0x000f_ffff == 0x0001_4283
+    }).expect("unaligned record bytes are copied from the checked Cell buffer");
+    let mut changed = valid.clone();
+    changed.replace_machine_word(copied_byte.address, copied_byte.word ^ (1 << 20));
+    assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+}

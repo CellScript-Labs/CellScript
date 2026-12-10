@@ -397,6 +397,16 @@ impl CodeGenerator {
                 self.local_schema_value_widths.insert(dest.id, width);
             }
             if let IrInstruction::FieldAccess { dest, obj: IrOperand::Var(parent), field } = instruction
+                && let Some(schema) = crate::cell_data_view::ir_schema(&parent.ty)
+                && let Some(layout) = self.type_layouts.get(schema).and_then(|fields| fields.get(field))
+                && let Some(width) = self.fixed_cell_record_width(&layout.ty)
+                && crate::ir::resolved_types_equal(&layout.ty, &dest.ty, &self.nominal_identities)
+                && fixed_byte_locals.get(&dest.id) == Some(&width)
+            {
+                // A checked Cell field read copies the record into its owned buffer.
+                self.local_schema_value_widths.insert(dest.id, width);
+            }
+            if let IrInstruction::FieldAccess { dest, obj: IrOperand::Var(parent), field } = instruction
                 && let Some(parent_width) = self.fixed_result_width(&parent.ty)
                 && let Some(width) = self.fixed_result_width(&dest.ty)
                 && fixed_byte_locals.get(&dest.id) == Some(&width)

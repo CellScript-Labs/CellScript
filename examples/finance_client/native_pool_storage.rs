@@ -56,17 +56,17 @@ impl StorageBinding {
         snapshots: &[StorageSnapshot],
     ) -> Result<(packed::CellOutput, Bytes)> {
         ensure!(owner.calc_script_hash().as_slice() == self.owner, "page Lock differs from its owner");
-        let schema = match snapshots {
-            [_] => "Page",
-            [first, latest] if first.revision < latest.revision => "ExpandedPage",
+        let (schema, first, latest) = match snapshots {
+            [latest] => ("Page", None, latest.bytes()),
+            [first, latest] if first.revision < latest.revision => ("ExpandedPage", Some(first.bytes()), latest.bytes()),
             _ => anyhow::bail!("page requires one snapshot or two ordered snapshots"),
         };
-        let records = snapshots
-            .iter()
-            .flat_map(|snapshot| snapshot.revision.to_le_bytes().into_iter().chain(snapshot.data_hash))
-            .collect::<Vec<_>>();
         let digest = ckb_blake2b256(&self.bytes());
-        let fields = [("binding".into(), digest.as_slice()), ("snapshots".into(), records.as_slice())].into_iter().collect();
+        let mut fields =
+            std::collections::BTreeMap::from([("binding".into(), digest.as_slice()), ("latest".into(), latest.as_slice())]);
+        if let Some(first) = &first {
+            fields.insert("first".into(), first.as_slice());
+        }
         let data = encode_fixed_cell_data(metadata, schema, &fields)?;
         let output = packed::CellOutput::new_builder().lock(owner).type_(Some(page_type).pack()).build();
         let occupied = output.occupied_capacity(Capacity::bytes(data.len())?)?.as_u64();
@@ -83,6 +83,13 @@ pub struct StorageSnapshot {
 impl StorageSnapshot {
     pub fn new(revision: u64, data: &[u8]) -> Self {
         Self { revision, data_hash: ckb_blake2b256(data) }
+    }
+
+    fn bytes(self) -> [u8; 40] {
+        let mut bytes = [0; 40];
+        bytes[..8].copy_from_slice(&self.revision.to_le_bytes());
+        bytes[8..].copy_from_slice(&self.data_hash);
+        bytes
     }
 }
 

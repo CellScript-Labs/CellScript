@@ -3,15 +3,19 @@ use super::*;
 impl TypeChecker<'_> {
     pub(super) fn fixed_record_array_width(&self, ty: &Type) -> Option<usize> {
         let Type::Array(element, count) = ty else { return None };
-        let Type::Named(name) = element.as_ref() else { return None };
-        let record_width = if let Some(fields) = self.nested_record_fields.get(name) {
-            fixed_record_width(fields.iter().map(|(_, ty)| ty))?
+        self.fixed_named_record_width(element)?.checked_mul(*count).filter(|width| (1..=512).contains(width))
+    }
+
+    fn fixed_named_record_width(&self, ty: &Type) -> Option<usize> {
+        let Type::Named(name) = ty else { return None };
+        let width = if let Some(fields) = self.nested_record_fields.get(name) {
+            fixed_record_width(fields.iter().map(|(_, ty)| ty))
         } else {
             let (resolver, module) = self.resolver.zip(self.current_module.as_deref())?;
             let TypeDef::Struct(record) = resolver.resolve_type(module, name)? else { return None };
-            fixed_record_width(record.fields.iter().map(|field| &field.ty))?
+            fixed_record_width(record.fields.iter().map(|field| &field.ty))
         };
-        record_width.checked_mul(*count).filter(|width| (1..=512).contains(width))
+        width.filter(|width| (1..=512).contains(width))
     }
 
     /// Source aliases are spellings of one defining Cell declaration, not new
@@ -68,7 +72,10 @@ impl TypeChecker<'_> {
             })
             .ok_or_else(|| CompileError::new("Cell data view requires a resolved Cell schema", span))?;
         let bytes = fields.values().try_fold(0usize, |total, ty| {
-            let width = crate::nested_values::fixed_field_width(ty).map(usize::from).or_else(|| self.fixed_record_array_width(ty))?;
+            let width = crate::nested_values::fixed_field_width(ty)
+                .map(usize::from)
+                .or_else(|| self.fixed_named_record_width(ty))
+                .or_else(|| self.fixed_record_array_width(ty))?;
             total.checked_add(width)
         });
         if dependency {

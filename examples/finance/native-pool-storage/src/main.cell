@@ -31,12 +31,13 @@ public struct Snapshot has fixed, serializable {
 
 public resource Page has store {
     binding: Hash,
-    snapshots: [Snapshot; 1],
+    latest: Snapshot,
 }
 
 public resource ExpandedPage has store {
     binding: Hash,
-    snapshots: [Snapshot; 2],
+    first: Snapshot,
+    latest: Snapshot,
 }
 
 private struct Origin has fixed, serializable {
@@ -118,8 +119,7 @@ public action verify(witness operation: u64, witness pool_index: u64, witness fe
         let storage = ckb::cell_occupied_capacity(page);
         require next.binding == binding_hash;
         require ckb::cell_capacity(page) == storage;
-        let snapshots = next.snapshots;
-        require snapshot_matches(pool_index, binding, snapshots[0]);
+        require snapshot_matches(pool_index, binding, next.latest);
         require wallet_capacity(0, 1, binding.owner, fee, 0, storage);
         return;
     }
@@ -148,24 +148,22 @@ public action verify(witness operation: u64, witness pool_index: u64, witness fe
     if operation == EXPAND {
         require old_size == PAGE_BYTES;
         require new_size == EXPANDED_BYTES;
-        let previous = ckb::input::<Page>(0).data.snapshots;
+        let previous = ckb::input::<Page>(0).data.latest;
         let next = ckb::output::<ExpandedPage>(0).data;
         require next.binding == binding_hash;
-        let snapshots = next.snapshots;
-        let latest = snapshots[1];
-        require ckb::hash_data_packed(snapshots[0]) == ckb::hash_data_packed(previous[0]);
-        require latest.revision > previous[0].revision;
+        let latest = next.latest;
+        require ckb::hash_data_packed(next.first) == ckb::hash_data_packed(previous);
+        require latest.revision > previous.revision;
         require snapshot_matches(pool_index, binding, latest);
     } else {
         require operation == CONTRACT;
         require pool_index == 0;
         require old_size == EXPANDED_BYTES;
         require new_size == PAGE_BYTES;
-        let previous = ckb::input::<ExpandedPage>(0).data.snapshots;
+        let previous = ckb::input::<ExpandedPage>(0).data.latest;
         let next = ckb::output::<Page>(0).data;
         require next.binding == binding_hash;
-        let snapshots = next.snapshots;
-        require ckb::hash_data_packed(snapshots[0]) == ckb::hash_data_packed(previous[1]);
+        require ckb::hash_data_packed(next.latest) == ckb::hash_data_packed(previous);
     }
     require wallet_capacity(1, 1, binding.owner, fee, old_storage, new_storage);
 }

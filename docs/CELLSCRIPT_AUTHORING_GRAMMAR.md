@@ -634,7 +634,11 @@ observes a transaction input. Use a Script hash check when the foreign Cell
 must have a particular identity. `ckb::cell_dep_data::<State>(index)` uses
 the resolved CellDep index and an exact fixed Cell schema of 1–512 bytes.
 The resulting `CellDepDataView<State>` supports local aliases and
-field reads. Use `ckb::cell_dep(index)` for the dependency's Script
+field reads. Fixed Input, Output and CellDep views can read a directly
+embedded named record when its fields satisfy the same packed layout
+rules as a fixed record array element. The record is copied into an owned
+value and the complete Cell must match the declared extent. Use
+`ckb::cell_dep(index)` for the dependency's Script
 identity or creation header. Another Script can verify the same funding Cell in the same
 transaction. [CKB Script group execution](https://docs.nervos.org/docs/tech-explanation/script-group-exe)
 

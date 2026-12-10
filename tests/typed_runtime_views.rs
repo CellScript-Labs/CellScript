@@ -734,6 +734,68 @@ action inspect(witness dep_index: u64) -> u64 {
 }
 
 #[test]
+fn fixed_named_cell_fields_match_single_element_arrays_in_all_transaction_views() {
+    let source = r#"
+module runtime_views::fixed_record_fields;
+struct Tag has fixed, serializable { revision: u8, }
+struct Sample has fixed, serializable { height: u64, price: u128, }
+resource Checkpoint has store { prefix: u8, tag: Tag, sample: Sample, suffix: u8, }
+fn read_price(sample: Sample) -> u128 {
+    if sample.height != 101 {
+        return 0;
+    }
+    return sample.price;
+}
+action inspect(witness dep_index: u64) -> u64 {
+    let tag = ckb::input::<Checkpoint>(0).data.tag;
+    let head = ckb::cell_dep_data::<Checkpoint>(dep_index).sample;
+    let tail = ckb::output::<Checkpoint>(0).data.sample;
+    let expected_head: u128 = 18446744073709551623;
+    let expected_tail: u128 = 18446744073709551624;
+    require tag.revision == 9;
+    require read_price(head) == expected_head;
+    require read_price(tail) == expected_tail;
+    return 0;
+}
+"#;
+    let array_source = source
+        .replace("tag: Tag, sample: Sample", "tag: [Tag; 1], sample: [Sample; 1]")
+        .replace(".data.tag;", ".data.tag[0];")
+        .replace(".sample;", ".sample[0];");
+    let sample = |price: u128| [101u64.to_le_bytes().as_slice(), price.to_le_bytes().as_slice()].concat();
+    let input = [b"\x12\x09".as_slice(), &sample(1), b"\x34".as_slice()].concat();
+    let dep = [b"\x12\x03".as_slice(), &sample(18446744073709551623), b"\x34".as_slice()].concat();
+    let output = [b"\x12\x02".as_slice(), &sample(18446744073709551624), b"\x34".as_slice()].concat();
+    for implementation in [source, &array_source] {
+        let result = compile(implementation);
+        let contracts = cellscript::fixed_cell_builder::fixed_cell_contracts(&result.metadata).unwrap();
+        let contract = &contracts["Checkpoint"];
+        assert_eq!(contract.encoded_bytes, 27);
+        assert_eq!(contract.fields.iter().map(|field| field.width).collect::<Vec<_>>(), [1, 1, 24, 1]);
+        let fields =
+            [("prefix".into(), &dep[..1]), ("tag".into(), &dep[1..2]), ("sample".into(), &dep[2..26]), ("suffix".into(), &dep[26..])]
+                .into_iter()
+                .collect();
+        assert_eq!(cellscript::fixed_cell_builder::encode_fixed_cell_data(&result.metadata, "Checkpoint", &fields).unwrap(), dep);
+        assert_eq!(contract.decode_fields(&dep).unwrap()["sample"], &dep[2..26]);
+
+        let witness = result.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::U64(0)]).unwrap();
+        let witness = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(witness)).pack()).build().as_bytes();
+        let run = |input: &[u8], dep: &[u8], output: &[u8]| {
+            let mut fixture = fixture(Bytes::copy_from_slice(dep), witness.clone());
+            fixture.inputs[0].data = Bytes::copy_from_slice(input);
+            fixture.outputs[0].data = Bytes::copy_from_slice(output);
+            execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture).exit_code
+        };
+        assert_eq!(run(&input, &dep, &output), 0);
+        assert_ne!(run(&input, &output, &dep), 0);
+        assert_ne!(run(&input, &dep[..26], &output), 0);
+        assert_ne!(run(&input[..26], &dep, &output), 0);
+        assert_ne!(run(&input, &dep, &output[..26]), 0);
+    }
+}
+
+#[test]
 fn fixed_cell_dep_data_rejects_non_cell_and_oversize_schemas_even_without_reads() {
     let program = |declaration: &str| {
         format!("module dep_data_schema;\n{declaration}\naction inspect() {{ let data = ckb::cell_dep_data::<Token>(0); }}")
@@ -742,6 +804,10 @@ fn fixed_cell_dep_data_rejects_non_cell_and_oversize_schemas_even_without_reads(
     assert!(wrong_kind.to_string().contains("is not a cell-backed"));
     let large = compile_failure(&program("resource Token has store { a: [u8; 256], b: [u8; 256], c: u8, }"));
     assert!(large.to_string().contains("fixed 1–512 byte Cell schema"));
+    let records_over_limit = compile_failure(&program(
+        "struct Part has fixed, serializable { bytes: [u8; 256], }\nresource Token has store { first: Part, second: Part, tail: u8, }",
+    ));
+    assert!(records_over_limit.to_string().contains("fixed 1–512 byte Cell schema"));
 }
 
 #[test]

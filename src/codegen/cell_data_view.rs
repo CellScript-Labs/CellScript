@@ -2,14 +2,21 @@
 use super::*;
 
 impl CodeGenerator {
+    pub(super) fn fixed_cell_record_width(&self, ty: &IrType) -> Option<usize> {
+        let IrType::Named(name) = ty else { return None };
+        self.fixed_cell_record_width_by_name(name)
+    }
+
+    fn fixed_cell_record_width_by_name(&self, name: &str) -> Option<usize> {
+        if self.cell_type_names.contains(name) || self.enum_layouts.contains_key(name) {
+            return None;
+        }
+        let width = crate::cell_data_view::ir_fixed_record_width(self.type_layouts.get(name)?.values().map(|field| &field.ty))?;
+        ((1..=512).contains(&width) && self.type_fixed_sizes.get(name) == Some(&width)).then_some(width)
+    }
+
     pub(super) fn fixed_record_array_layout(&self, ty: &IrType) -> Option<(usize, usize)> {
-        crate::cell_data_view::ir_fixed_record_array_layout(ty, |name| {
-            if self.cell_type_names.contains(name) || self.enum_layouts.contains_key(name) {
-                return None;
-            }
-            let width = crate::cell_data_view::ir_fixed_record_width(self.type_layouts.get(name)?.values().map(|field| &field.ty))?;
-            (self.type_fixed_sizes.get(name) == Some(&width)).then_some(width)
-        })
+        crate::cell_data_view::ir_fixed_record_array_layout(ty, |name| self.fixed_cell_record_width_by_name(name))
     }
 
     pub(super) fn emit_cell_data_view_field(&mut self, dest: &IrVar, obj: &IrOperand, field: &str) -> Result<bool> {
@@ -40,10 +47,11 @@ impl CodeGenerator {
             .copied()
             .filter(|width| (1..=512).contains(width))
             .ok_or_else(|| CompileError::without_span("Cell data view requires a fixed 1–512 byte schema"))?;
-        let records = self.fixed_record_array_layout(&layout.ty);
+        let records =
+            self.fixed_cell_record_width(&layout.ty).or_else(|| self.fixed_record_array_layout(&layout.ty).map(|(_, bytes)| bytes));
         let width = layout_fixed_byte_width(&layout)
             .or_else(|| layout_fixed_scalar_width(&layout))
-            .or_else(|| records.map(|(_, bytes)| bytes))
+            .or(records)
             .filter(|width| *width > 0 && layout.offset.checked_add(*width).is_some_and(|end| end <= total))
             .ok_or_else(|| CompileError::without_span("Cell data field exceeds its fixed schema"))?;
         let size = self.runtime_scratch_size_offset();

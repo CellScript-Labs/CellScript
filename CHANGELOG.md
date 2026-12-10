@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Fixed typed Cell views accept directly embedded named records with the
+same packed field contract as fixed record arrays. Reads copy the record
+into owned storage and the independent checker reconstructs its exact
+extent. The Rust and generated TypeScript Cell codecs expose the same
+named fields. Artifact cache generation v341 refreshes the affected output.
+
 Frozen Developer source checks and TypeScript SDK generation can use
 compiled assurance through `cellc check --frozen` and
 `cellc gen-builder --frozen`. Both commands accept an explicit Architect

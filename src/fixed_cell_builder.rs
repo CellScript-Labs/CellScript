@@ -63,7 +63,11 @@ fn width(ty: &str) -> Option<u32> {
 fn record_array_width(ty: &str, definitions: &BTreeMap<&str, &TypeMetadata>) -> Option<u32> {
     let (item, count) = ty.strip_prefix('[')?.strip_suffix(']')?.rsplit_once(';')?;
     let count = count.trim().parse::<u32>().ok()?;
-    let item = definitions.get(item.trim())?;
+    count.checked_mul(record_width(item.trim(), definitions)?).filter(|bytes| (1..=512).contains(bytes))
+}
+
+fn record_width(ty: &str, definitions: &BTreeMap<&str, &TypeMetadata>) -> Option<u32> {
+    let item = definitions.get(ty)?;
     let record = item
         .molecule_schema
         .as_ref()
@@ -78,7 +82,7 @@ fn record_array_width(ty: &str, definitions: &BTreeMap<&str, &TypeMetadata>) -> 
     if item.encoded_size != Some(stride as usize) || record.fixed_size != stride as usize {
         return None;
     }
-    count.checked_mul(stride).filter(|bytes| (1..=512).contains(bytes))
+    (1..=512).contains(&stride).then_some(stride)
 }
 
 /// Unsupported aggregate/enum/dynamic fields have no contract. They cannot
@@ -97,7 +101,9 @@ pub fn fixed_cell_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<Strin
         let Some(widths) = definition
             .fields
             .iter()
-            .map(|field| width(&field.ty).or_else(|| record_array_width(&field.ty, &records)))
+            .map(|field| {
+                width(&field.ty).or_else(|| record_width(&field.ty, &records)).or_else(|| record_array_width(&field.ty, &records))
+            })
             .collect::<Option<Vec<_>>>()
         else {
             continue;

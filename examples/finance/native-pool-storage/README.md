@@ -30,7 +30,9 @@ shannons. It also checks the actual change Cell occupancy. Page capacity
 always equals occupied capacity. This keeps trade principal, claim backing,
 LP inventory and network fee funding separate. The SDK uses the generated
 fixed-data codec and computes occupied capacity from the actual Scripts and
-data bytes. [CKB Cell layout](https://docs.nervos.org/docs/tech-explanation/cell)
+data bytes. The compact page contains one named `latest` record. The
+expanded page contains the named `first` and `latest` records in that
+order. Each snapshot occupies exactly 40 packed bytes. [CKB Cell layout](https://docs.nervos.org/docs/tech-explanation/cell)
 
 ## Deployment boundary
 

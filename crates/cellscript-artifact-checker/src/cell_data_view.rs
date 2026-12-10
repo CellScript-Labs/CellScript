@@ -47,7 +47,9 @@ pub(crate) fn validate_types(typed: &crate::TypedSemanticRecord) -> Result<(), c
 
 pub(crate) fn fixed_cell_width(schema: &str, types: &BTreeMap<&str, &TypedSemanticType>) -> Option<u32> {
     let ty = types.get(schema).filter(|ty| matches!(ty.kind.as_str(), "resource" | "shared" | "receipt"))?;
-    let width = packed_width(ty, |ty| primitive_width(ty).or_else(|| record_array_layout(ty, types).map(|(_, _, bytes)| bytes)))?;
+    let width = packed_width(ty, |ty| {
+        primitive_width(ty).or_else(|| record_width(ty, types)).or_else(|| record_array_layout(ty, types).map(|(_, _, bytes)| bytes))
+    })?;
     (1..=512).contains(&width).then_some(width)
 }
 
@@ -98,11 +100,15 @@ fn primitive_width(ty: &str) -> Option<u32> {
 
 pub(crate) fn record_array_layout(ty: &str, types: &BTreeMap<&str, &TypedSemanticType>) -> Option<(u32, u32, u32)> {
     let (name, count) = ty.trim().strip_prefix('[')?.strip_suffix(']')?.rsplit_once(';')?;
-    let record = types.get(name.trim()).filter(|record| record.kind == "struct")?;
     let count = count.trim().parse::<u32>().ok()?;
-    let width = packed_width(record, primitive_width)?;
+    let width = record_width(name.trim(), types)?;
     let bytes = count.checked_mul(width)?;
     (1..=512).contains(&bytes).then_some((count, width, bytes))
+}
+
+pub(crate) fn record_width(ty: &str, types: &BTreeMap<&str, &TypedSemanticType>) -> Option<u32> {
+    let record = types.get(ty).filter(|record| record.kind == "struct")?;
+    packed_width(record, primitive_width).filter(|width| (1..=512).contains(width))
 }
 
 fn packed_width(ty: &TypedSemanticType, field_width: impl Fn(&str) -> Option<u32>) -> Option<u32> {

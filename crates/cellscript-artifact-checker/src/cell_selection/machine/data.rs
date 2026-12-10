@@ -99,7 +99,8 @@ pub(super) fn validate(
     }
     effect.writes.push((size, 8 + total));
     let types = record.typed_semantics.types.iter().map(|ty| (ty.name.as_str(), ty)).collect();
-    let records = crate::cell_data_view::record_array_layout(&field.ty, &types).is_some();
+    let records = crate::cell_data_view::record_width(&field.ty, &types).is_some()
+        || crate::cell_data_view::record_array_layout(&field.ty, &types).is_some();
     if width > 8 || records {
         let end = output.checked_add(width).ok_or_else(|| invalid("Cell data result overflows"))?;
         if output < scalar_end || end > size {
@@ -159,7 +160,7 @@ pub(super) fn validate(
     if width > 8 || records {
         let words = if word_load { width / 8 } else { 0 };
         if words > 0 && !output.is_multiple_of(8) {
-            return Err(invalid("fixed record array storage is not aligned"));
+            return Err(invalid("fixed Cell field storage is not aligned"));
         }
         for word in 0..words {
             c.stack_load(5, buffer + field.offset + word * 8)?;
