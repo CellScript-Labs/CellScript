@@ -49,7 +49,7 @@ impl ValueReplay {
             self.next_step += 1;
             if let InlineOperation::InlineCall { target, arguments } = &step.operation {
                 return ReplayProgress::Invoke(InlineInvocation {
-                    plan: generator.inline_helpers.0[target].clone(),
+                    plan: generator.inline_helpers.plans[target].clone(),
                     arguments: arguments.iter().map(bind).collect(),
                     owned_arguments: Vec::new(),
                 });
@@ -133,7 +133,7 @@ impl IrGenerator<'_> {
                     if let Some(target) = forward.replay_target() {
                         let arguments = forward.arguments.iter().map(|argument| argument.bind(&invocation.arguments)).collect();
                         let owned_arguments = forward.forwarded_owners(invocation.arguments.len(), &invocation.owned_arguments);
-                        invocation = InlineInvocation { plan: self.inline_helpers.0[target].clone(), arguments, owned_arguments };
+                        invocation = InlineInvocation { plan: self.inline_helpers.plans[target].clone(), arguments, owned_arguments };
                         continue;
                     }
                     let block = self.block_mut(blocks, *active);

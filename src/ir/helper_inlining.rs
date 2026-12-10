@@ -16,14 +16,19 @@ use control_flow::InlineControlFlow;
 use lexical_borrow::InlineBorrows;
 use replay::InlineInvocation;
 
-// A body used once can move into its caller without duplicating its code.
-// Budget copies across multiple sites. Replay uses a heap continuation stack.
+// Replay uses a heap continuation stack. Moving a body into a single
+// caller still changes its frame and storage allocation. Bound that growth
+// when planning a selected artifact independently of the rest of its module.
+const MAX_SCOPED_SINGLE_USE_STEPS: usize = 96;
 const MAX_DUPLICATED_STEPS: usize = 16;
 const MAX_TRANSACTION_VIEW_STEPS: usize = 32;
 const MIN_WIDE_CHAIN_BODY_STEPS: usize = 7;
 
 #[derive(Clone, Default)]
-pub(super) struct InlineHelpers(HashMap<String, Arc<InlineHelper>>);
+pub(super) struct InlineHelpers {
+    plans: HashMap<String, Arc<InlineHelper>>,
+    callers: Option<Arc<HashSet<String>>>,
+}
 
 pub(super) enum InlineArgument {
     Value(IrOperand),
@@ -179,7 +184,8 @@ enum CallInlining {
 }
 
 impl InlineHelpers {
-    pub(super) fn collect(source: &IrModule, inline_owned_arenas: bool) -> Self {
+    pub(super) fn collect(source: &IrModule, selected_callers: Option<HashSet<String>>, inline_owned_arenas: bool) -> Self {
+        let single_use_limit = if selected_callers.is_some() { MAX_SCOPED_SINGLE_USE_STEPS } else { usize::MAX };
         let records = source
             .items
             .iter()
@@ -266,11 +272,11 @@ impl InlineHelpers {
             }
         }
         let compact_scalar_limits = control_flow::shared_scalar_limits(source, &functions, &call_counts, &planning_order);
-        let mut plans = Self::default();
+        let mut plans = Self { callers: selected_callers.map(Arc::new), ..Self::default() };
         for name in planning_order {
             let limit = match call_counts.get(name).copied().unwrap_or_default() {
                 0 => 0,
-                1 => usize::MAX,
+                1 => single_use_limit,
                 sites => (MAX_DUPLICATED_STEPS / sites).max(compact_scalar_limits.get(name).copied().unwrap_or_default()),
             };
             if let Some(mut plan) = plans.plan(functions[name], &values, &allocated_owners, limit, inline_owned_arenas) {
@@ -279,19 +285,23 @@ impl InlineHelpers {
                     && matches!(plan.body, InlineBody::ControlFlow(_))
                     && plan.cost.steps >= MIN_WIDE_CHAIN_BODY_STEPS
                     && plan.parameters.iter().all(scalar);
-                plans.0.insert(name.to_string(), Arc::new(plan));
+                plans.plans.insert(name.to_string(), Arc::new(plan));
             }
         }
         plans
     }
 
+    pub(super) fn applies_to(&self, name: Option<&str>) -> bool {
+        self.callers.as_ref().is_none_or(|callers| name.is_some_and(|name| callers.contains(name)))
+    }
+
     pub(super) fn repeated_wide_parameters(&self, name: &str) -> Option<&[IrType]> {
-        let plan = self.0.get(name)?;
+        let plan = self.plans.get(name)?;
         plan.shared_wide_chain.then_some(plan.parameters.as_slice())
     }
 
     fn call_plan(&self, target: &str, result: &IrType, args: &[IrOperand]) -> Option<&InlineHelper> {
-        let plan = self.0.get(target)?;
+        let plan = self.plans.get(target)?;
         (*result == plan.result
             && args.len() == plan.parameters.len()
             && args.iter().zip(&plan.parameters).all(|(argument, ty)| argument.ty() == *ty))
@@ -526,7 +536,7 @@ impl InlineHelpers {
         let (target, parameter_types, terminal, has_result) = match callee {
             Some(InlineHelper { body: InlineBody::Forward(forward), .. }) => {
                 arguments = forward.arguments.iter().map(|argument| argument.substitute(&arguments)).collect();
-                let terminal = forward.replay_target().map(|target| self.0[target].as_ref());
+                let terminal = forward.replay_target().map(|target| self.plans[target].as_ref());
                 (forward.target.clone(), forward.parameter_types.clone(), terminal, forward.has_result)
             }
             terminal => (func.clone(), args.iter().map(IrOperand::ty).collect(), terminal, dest.is_some()),
@@ -565,12 +575,12 @@ impl InlineHelpers {
     }
 
     pub(super) fn prune(&self, module: &mut IrModule, fused: &HashSet<String>) {
-        if (self.0.is_empty() && fused.is_empty())
+        if (self.plans.is_empty() && fused.is_empty())
             || !module.items.iter().any(|item| matches!(item, IrItem::Action(_) | IrItem::Lock(_)))
         {
             return;
         }
-        let can_erase = |name: &str| self.0.contains_key(name) || fused.contains(name);
+        let can_erase = |name: &str| self.plans.contains_key(name) || fused.contains(name);
         let validity_calls = validity_call_targets(module);
         let mut pending = validity_calls.iter().map(String::as_str).collect::<Vec<_>>();
         let mut functions = HashMap::new();
@@ -716,8 +726,12 @@ fn value_type(ty: &IrType, records: &HashSet<&str>) -> bool {
 }
 
 impl IrGenerator<'_> {
+    pub(super) fn active_inline_helpers(&self) -> Option<&InlineHelpers> {
+        self.replay_inline_helpers.then_some(&self.inline_helpers)
+    }
+
     pub(super) fn forwarding_discards_scalar_argument(&self, function: &str, index: usize) -> bool {
-        self.inline_helpers.0.get(function).is_some_and(|plan| {
+        self.active_inline_helpers().and_then(|helpers| helpers.plans.get(function)).is_some_and(|plan| {
             scalar_or_unit(&plan.result)
                 && plan.parameters.iter().all(scalar)
                 && match &plan.body {
@@ -740,7 +754,7 @@ impl IrGenerator<'_> {
         vars: &HashMap<String, IrVar>,
         later_arguments_can_write: bool,
     ) -> Option<InlineArgument> {
-        let plan = self.inline_helpers.0.get(function)?;
+        let plan = self.active_inline_helpers()?.plans.get(function)?;
         let IrType::Ref(inner) = plan.parameters.get(index)? else { return None };
         let Expr::Unary(unary) = argument else { return None };
         let (UnaryOp::Ref, Expr::Identifier(name)) = (unary.op, unary.expr.as_ref()) else { return None };
@@ -793,7 +807,7 @@ impl IrGenerator<'_> {
         active: BlockId,
         blocks: &mut Vec<IrBlock>,
     ) -> Option<LoweredExpr> {
-        let helper = self.inline_helpers.0.get(function)?.clone();
+        let helper = self.active_inline_helpers()?.plans.get(function)?.clone();
         if &helper.result != result
             || helper.parameters.len() != args.len()
             || helper.parameters.iter().zip(args).any(|(ty, argument)| *ty != argument.ty())

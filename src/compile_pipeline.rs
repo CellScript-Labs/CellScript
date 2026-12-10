@@ -92,7 +92,7 @@ fn prepare_compile_ir_with_arena_inlining(
     let replay_helpers =
         options.diagnostics.enabled(OptimizationPass::Inlining) && options.diagnostics.enabled(OptimizationPass::DeadCode);
     let ir = if replay_helpers {
-        ir::generate_optimized(lowering_ast, resolver, &source_ir, options.diagnostics, inline_owned_arenas)?
+        ir::generate_optimized(lowering_ast, resolver, &source_ir, entry_scope, options.diagnostics, inline_owned_arenas)?
     } else if optimized_ast.is_some() {
         generate_ir(lowering_ast)?
     } else {

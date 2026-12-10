@@ -1450,6 +1450,7 @@ pub struct IrGenerator<'a> {
     external_function_return_types: HashMap<String, Option<IrType>>,
     call_target_labels: HashMap<String, String>,
     inline_helpers: helper_inlining::InlineHelpers,
+    replay_inline_helpers: bool,
     lowering_lock_entry: bool,
     source_bindings: Vec<IrSourceBinding>,
     borrow_regions: Vec<IrBorrowRegion>,
@@ -1726,6 +1727,7 @@ impl<'scope> IrGenerator<'scope> {
             external_function_return_types: HashMap::new(),
             call_target_labels: HashMap::new(),
             inline_helpers: Default::default(),
+            replay_inline_helpers: false,
             lowering_lock_entry: false,
             source_bindings: Vec::new(),
             borrow_regions: Vec::new(),
@@ -1965,6 +1967,7 @@ impl<'scope> IrGenerator<'scope> {
             }
         }
         for item in &ast.items {
+            self.replay_inline_helpers = self.inline_helpers.applies_to(item.name());
             match item {
                 Item::BoundPolicy(def) => self.record_error("named policy bounds must resolve before IR lowering", def.span()),
                 Item::Resource(r) => {
@@ -2742,9 +2745,13 @@ pub(crate) fn generate_optimized(
     ast: &Module,
     resolver: Option<(&ModuleResolver, &str)>,
     source: &IrModule,
+    scope: Option<&crate::CompileEntryScope>,
     diagnostics: crate::CompilerDiagnostics,
     inline_owned_arenas: bool,
 ) -> Result<IrModule> {
+    let projected = scope.map(|scope| crate::entry_scope::project_for_helper_replay(source, scope)).transpose()?.flatten();
+    let callers = projected.as_ref().map(ir_callable_names);
+    let source = projected.as_ref().unwrap_or(source);
     let helpers = if diagnostics.enabled(crate::OptimizationPass::ExactCellEquality)
         || diagnostics.enabled(crate::OptimizationPass::SourceByteEquality)
     {
@@ -2752,9 +2759,9 @@ pub(crate) fn generate_optimized(
         // their specialized runtime operations when replay erases the frame.
         let mut planning = source.clone();
         optimize_runtime_operations(&mut planning, diagnostics);
-        helper_inlining::InlineHelpers::collect(&planning, inline_owned_arenas)
+        helper_inlining::InlineHelpers::collect(&planning, callers, inline_owned_arenas)
     } else {
-        helper_inlining::InlineHelpers::collect(source, inline_owned_arenas)
+        helper_inlining::InlineHelpers::collect(source, callers, inline_owned_arenas)
     };
     let mut ir = match resolver {
         Some((resolver, module_name)) => {
@@ -2767,7 +2774,7 @@ pub(crate) fn generate_optimized(
             generator.lower_diagnostics(ast).map_err(collapse_ir_errors)?
         }
     };
-    let fused = helper_inlining::fuse_checked_adjustments(&mut ir);
+    let fused = helper_inlining::fuse_checked_adjustments(&mut ir, &helpers);
     helpers.prune(&mut ir, &fused);
     crate::effects::populate(&mut ir)?;
     Ok(ir)

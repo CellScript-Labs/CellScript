@@ -90,6 +90,58 @@ fn sparse_block_table_checks_the_same_blocks_and_exact_wire_identity() {
 }
 
 #[test]
+fn sparse_optional_block_table_preserves_checked_blocks_and_exact_wire_identity() {
+    use cellscript_artifact_checker::{canonical_bytes, check_bundle, parse_lowering_record};
+
+    let mut fixture = Fixture::new();
+    let original = fixture.record.blocks.to_vec();
+    let without_binding = original.iter().position(|block| block.lowering_block_id.is_none()).unwrap();
+    fixture.record.blocks.use_sparse_encoding();
+    let sparse = canonical_bytes(&fixture.record).unwrap();
+    fixture.record.blocks.use_sparse_optional_encoding();
+    let compact = canonical_bytes(&fixture.record).unwrap();
+    assert!(compact.len() < sparse.len());
+    let budgets = CheckerBudgets::default();
+    assert_eq!(parse_lowering_record(&compact, &budgets).unwrap().blocks.as_slice(), original);
+
+    let check = |fixture: &Fixture, bytes: &[u8]| {
+        check_bundle(
+            &fixture.artifact,
+            &serde_json::to_vec(&fixture.metadata).unwrap(),
+            bytes,
+            &canonical_bytes(&fixture.source_map).unwrap(),
+            &budgets,
+        )
+    };
+    assert_eq!(check(&fixture, &compact).unwrap_err().code, CheckerRejectionCode::V2410MetadataBindingMismatch);
+    fixture.rebind_sidecars();
+    check(&fixture, &compact).unwrap();
+
+    let mut expanded: Value = serde_json::from_slice(&compact).unwrap();
+    let block = &mut expanded["blocks"]["omit_empty_fields_v2"][without_binding];
+    assert!(block.get("lowering_block_id").is_none());
+    block["lowering_block_id"] = Value::Null;
+    assert_eq!(
+        parse_lowering_record(&serde_json::to_vec(&expanded).unwrap(), &budgets).unwrap_err().code,
+        CheckerRejectionCode::V2402NonCanonicalJson,
+    );
+
+    let mut malformed: Value = serde_json::from_slice(&compact).unwrap();
+    malformed["blocks"]["omit_empty_fields_v2"][without_binding].as_object_mut().unwrap().remove("reachable");
+    assert_eq!(
+        parse_lowering_record(&serde_json::to_vec(&malformed).unwrap(), &budgets).unwrap_err().code,
+        CheckerRejectionCode::V2401MalformedJson,
+    );
+
+    fixture.record.blocks[0].byte_digest = "00".repeat(32);
+    fixture.rebind_sidecars();
+    assert_eq!(
+        check(&fixture, &canonical_bytes(&fixture.record).unwrap()).unwrap_err().code,
+        CheckerRejectionCode::V2415BlockDigestMismatch,
+    );
+}
+
+#[test]
 fn exact_handle_contract_cannot_be_reclassified_after_hash_rebinding() {
     let fixture = Fixture::from_result(
         compile(

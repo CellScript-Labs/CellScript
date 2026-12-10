@@ -288,7 +288,7 @@ impl<'a> Amounts<'a> {
     }
 }
 
-pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<String> {
+pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule, helpers: &InlineHelpers) -> HashSet<String> {
     let programs = module
         .items
         .iter()
@@ -298,8 +298,18 @@ pub(in crate::ir) fn fuse_checked_adjustments(module: &mut IrModule) -> HashSet<
         })
         .collect::<HashMap<_, _>>();
     let mut fused_helpers = HashSet::new();
-    let called = module.items.iter().filter_map(callable_body).flat_map(call_targets).map(str::to_owned).collect::<HashSet<_>>();
+    let called = module
+        .items
+        .iter()
+        .filter(|item| helpers.applies_to(ir_item_callable_name(item)))
+        .filter_map(callable_body)
+        .flat_map(call_targets)
+        .map(str::to_owned)
+        .collect::<HashSet<_>>();
     for item in &mut module.items {
+        if !helpers.applies_to(ir_item_callable_name(item)) {
+            continue;
+        }
         let (body, params, witness_entry_only) = match item {
             IrItem::Function(function) => (&mut function.body, &function.params, false),
             IrItem::Action(action) => (&mut action.body, &action.params, !called.contains(&action.name)),

@@ -157,6 +157,34 @@ fn observation_page_pairs_frozen_developer_and_independent_architect_admission()
 }
 
 #[test]
+fn observation_cospend_elf_is_independent_of_other_entries() {
+    let snapshot = Programs::source_snapshot();
+    let package = snapshot.path().join("finance/price-observation");
+    let build = || {
+        for args in
+            [&["lock"][..], &["build", "--frozen", "--deny-fail-closed", "--artifact", "page", "--artifact-assurance", "compiled"]]
+        {
+            let output = Command::new(env!("CARGO_BIN_EXE_cellc")).current_dir(&package).args(args).output().unwrap();
+            assert!(output.status.success(), "cellc {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        }
+        fs::read(package.join("build/main.elf")).unwrap()
+    };
+    let paired = build();
+    let manifest = package.join("Cell.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let (section, other_artifact) = original.split_once("\n[[artifacts]]\nname = \"read-only-page\"").unwrap();
+    let (_, build_config) = other_artifact.split_once("\n[build]").unwrap();
+    fs::write(&manifest, format!("{section}\n[build]{build_config}")).unwrap();
+    let source = package.join("src/main.cell");
+    let original = fs::read_to_string(&source).unwrap();
+    let (selected, _) = original.split_once("\npublic action verify_read_only_page(").unwrap();
+    fs::write(&source, selected).unwrap();
+    let isolated = build();
+
+    assert!(paired == isolated, "another publisher changed the co-spend ELF from {} to {} bytes", isolated.len(), paired.len(),);
+}
+
+#[test]
 fn observation_page_rolls_verified_samples_beside_both_receipt_architectures() {
     let mut paired = Vec::new();
     for unified in [false, true] {

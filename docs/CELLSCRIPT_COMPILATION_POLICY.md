@@ -20,9 +20,14 @@ standard compiler strategy also erases eligible ordinary function calls using
 their validated, concrete IR. It can replay checked arithmetic, booleans,
 fixed arrays, tuples, records, enums, and nested control flow.
 Generic specializations and functions linked from other modules and packages
-use their resolved bodies. A helper with one static call site can move into its
-caller regardless of its body length. The compiler budgets duplicated bodies
-and uses an explicit continuation stack to inline acyclic call chains. The
+use their resolved bodies. For an explicitly selected action, Lock, or named
+artifact, the compiler counts call sites within the selected callable closure.
+Tagged artifacts include all variants and common checks. A single-use helper
+in that closure may replay up to 96 typed steps, including the cost of nested
+replay. This bounds changes to caller frame and value storage. The compiler
+budgets duplicated bodies and uses an explicit continuation stack to replay
+acyclic call chains. Whole-module source validation precedes replay. Physical
+Cell bindings are resolved and checked against the resulting bodies. The
 public interface records source declarations, and the checked artifact records
 the emitted bodies.
 A shared scalar helper with a branch, loop or nested helper can replay at each

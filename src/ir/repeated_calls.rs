@@ -75,7 +75,7 @@ impl IrGenerator<'_> {
             return None;
         }
         let target = self.lower_call_target_name(first.target);
-        let signature = self.inline_helpers.repeated_wide_parameters(&target)?;
+        let signature = self.active_inline_helpers()?.repeated_wide_parameters(&target)?;
         if self.borrow_regions.iter().any(|region| region.end_block.is_none())
             || first.call.args.len() != signature.len()
             || vars.contains_key(first.name)

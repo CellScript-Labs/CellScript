@@ -549,6 +549,15 @@ arrays before the usual block, graph, stack, and ELF checks. The wire identity
 binds the sparse encoding and the same byte and block budgets apply to it.
 Legacy block arrays keep their original field requirements and canonical bytes.
 
+If the record still exceeds budget, `blocks` can use
+`{"omit_empty_fields_v2":[...]}`. This also omits null
+`lowering_block_id`, `typed_block_hash` and `machine_label` fields.
+The decoder restores these as absent optional bindings. Populated labels,
+typed-block bindings, byte digests, ranges and reachability remain in the
+record. Both sparse forms keep exact canonical wire binding and pass the
+same machine checks and verifier budgets. Pair the v2 producer with a
+checker that supports this encoding.
+
 When the nominal catalog would exceed 128 callable declarations, its producer
 omits the actions and locks of dependency modules. Those entries are verified
 with their own artifacts. The current module retains every local entry and the

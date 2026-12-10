@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+Helper replay and its checked-arithmetic fusion use the reachable
+callable closure of an explicitly selected action, Lock or named
+artifact. Tagged artifacts include every variant and common check.
+The scoped single-use replay cap limits caller-frame growth.
+Full source validation precedes replay, and physical bindings are
+checked after lowering. Large lowering records can additionally omit
+absent optional block bindings under a versioned sparse encoding. The
+checker restores the same typed records under its existing budgets.
+Artifact cache generation v340 refreshes the affected compile products.
+
 `ckb::cell_dep_data::<T>(index)` reads the fixed fields of a CellDep
 through an immutable local view. The standalone checker binds the
 dependency coordinate, fixed schema extent and checked load. The

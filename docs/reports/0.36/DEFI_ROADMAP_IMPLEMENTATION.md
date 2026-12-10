@@ -1461,14 +1461,65 @@ measurement covers the separate publication transaction. Each measured
 transaction pays 100,000,000 shannons. The read-only publisher leaves the
 pool and reserves available as inputs to the next transaction.
 
-The inliner currently counts calls before selecting the artifact closure.
-Adding the read-only entry retained the now-shared `with_interval` helper
-in the co-spend ELF. The same compiler builds the original co-spend-only
-package to its original 34,064-byte ELF. Selecting co-spend in the
-two-entry package yields 33,680 bytes. The read-only ELF is 33,176 bytes.
-These sizes record the compiler's project-wide inlining decision.
-Scoping that decision to the selected artifact remains a compiler
-optimization opportunity.
+With compiler cache generation v339, adding the read-only entry
+changed the co-spend ELF from 34,064 to 33,680 bytes because the inliner
+counted both callers of `with_interval`. The regression builds both
+source closures with their own frozen locks and compares exact co-spend
+ELF bytes. Generation v340 plans replay and checked-arithmetic fusion
+from the selected callable closure. For tagged dispatch, the closure
+includes every variant and common check. Full-module source validation
+precedes replay, and physical Cell binding validation follows replay.
+This compiler fix makes the publication comparison independent of
+the additional entry's effect on the inlining budget. With the two
+publishers present, the co-spend ELF again has 34,064 bytes and CKB
+data hash `c60da2f1d0743f35bf82a98a9e0fd8f3a6679c5d487b17b7c18dbcb9e62f3295`.
+The read-only ELF has 33,496 bytes and CKB data hash
+`0ba5647fc41d3d154c4193d90e95093c4e9040d4caa4b98c7e0732a25904d622`.
+
+Uncapped scoped replay moved an additional branch-heavy helper into
+the Position entry and exceeded its existing 106,496-byte ELF ceiling.
+The same frozen one-receipt deployment was built with each candidate
+using compiled assurance and the fail-closed gate. The cap counts typed
+replay steps at single-use sites, including nested replay.
+
+| Replay policy | Position bytes | Swap receipt bytes | Pool bytes |
+| --- | ---: | ---: | ---: |
+| v339 module-wide | 100,568 | 230,864 | 127,608 |
+| Scoped, uncapped | 106,824 | 241,552 | 127,608 |
+| Scoped, 160 steps | 104,416 | 220,520 | 127,200 |
+| Scoped, 192 steps | 99,376 | 220,520 | 127,200 |
+| Scoped, 96 steps | 97,912 | 219,768 | 128,224 |
+
+The 96-step candidate has the smallest combined size in this fixture.
+It preserves the co-spend identity and keeps both the Position and Pool
+under their existing per-ELF ceilings. The escrow ELF remains 30,272
+bytes in all five builds. The cap is an internal compiler policy.
+The finance sources, grammar and frozen package closure use the
+same ABI and validation rules.
+
+The smaller one-receipt Swap ELF exposed a separate verifier limit.
+Its sparse v1 lowering record occupied 4,273,132 bytes, so checked
+module projection rejected it under the 4,194,304-byte file ceiling.
+The new sparse block encoding reduces it to 4,012,398 bytes.
+The comparison holds the 219,768-byte ELF fixed and restores all
+5,464 blocks field for field. The remaining lowering fields also
+match exactly. The verifier keeps its existing byte and work ceilings.
+[Verified artifact boundary](../../CELLSCRIPT_VERIFIED_ARTIFACT_BOUNDARY.md)
+
+The v340 private-node run repeats the publisher and escrow transactions
+with both receipt architectures. Maximum signed-node estimates and
+serialized sizes are shown below. Both publisher paths retain the same
+observations and the escrow uses the same 12,000 ms quote window.
+Every mode records 21 commits and 15 rejected signed candidates per
+architecture. The paired check matches all signed cases and ELF bytes,
+replays 34 Developer ProtocolBundles from frozen source with no
+independent sidecars and independently verifies 19 Architect ELFs
+against their frozen sources.
+
+| Receipt architecture | Co-spend cycles and bytes | Read-only cycles and bytes | Escrow release cycles and bytes | Refund cycles and bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Two receipt Types | 2,145,699 / 3,691 | 1,752,929 / 1,586 | 1,756,392 / 1,442 | 1,668,685 / 1,304 |
+| One receipt Type | 2,159,085 / 3,654 | 1,766,208 / 1,549 | 1,772,644 / 1,405 | 1,685,476 / 1,267 |
 
 [Observation package](../../../examples/finance/price-observation/README.md)
 

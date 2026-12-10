@@ -216,20 +216,31 @@ pub(crate) fn validate_declarations(declarations: &[ArtifactDeclaration]) -> Res
     Ok(())
 }
 
-/// Keep exactly the union of exported action and common-check dependencies.
-/// Existing single-entry scoping remains the authority for each closure; its
-/// retained actions are dependencies, never additional dispatch variants.
 pub(crate) fn scope_ir_to_artifact(ir: &IrModule, declaration: &ArtifactDeclaration) -> Result<IrModule> {
     let declaration = declaration.canonicalized()?;
-    if let Some(name) = &declaration.entry {
-        if matches!(declaration.context, ArtifactContext::LockGroup {}) {
-            let mut scoped = crate::scope_ir_to_entry(ir, &CompileEntryScope::Lock(name.clone()))?;
-            crate::ir::bind_single_lock_entry(&mut scoped, &declaration)?;
-            return Ok(scoped);
+    let mut scoped = project_ir_to_artifact(ir, &declaration)?;
+    match (&declaration.context, declaration.dispatch) {
+        (ArtifactContext::LockGroup {}, _) => crate::ir::bind_single_lock_entry(&mut scoped, &declaration)?,
+        (ArtifactContext::TypeGroup {}, ArtifactDispatch::SingleEntry) => {
+            crate::ir::bind_single_entry_cells(&mut scoped, &declaration)?;
         }
-        let mut scoped = crate::scope_ir_to_entry(ir, &CompileEntryScope::Action(name.clone()))?;
-        crate::ir::bind_single_entry_cells(&mut scoped, &declaration)?;
-        return Ok(scoped);
+        (ArtifactContext::TypeGroup {}, ArtifactDispatch::PolicyWitnessV1) => {
+            crate::ir::bind_artifact_policy(&mut scoped, &declaration)?;
+            scoped.entry_selection = crate::ir::IrEntrySelection::Artifact(declaration);
+        }
+    }
+    Ok(scoped)
+}
+
+/// Select the callable and layout closure of a validated declaration.
+/// Physical roles are bound after replay against the resulting action bodies.
+pub(crate) fn project_ir_to_artifact(ir: &IrModule, declaration: &ArtifactDeclaration) -> Result<IrModule> {
+    if let Some(name) = &declaration.entry {
+        let scope = match declaration.context {
+            ArtifactContext::LockGroup {} => CompileEntryScope::Lock(name.clone()),
+            ArtifactContext::TypeGroup {} => CompileEntryScope::Action(name.clone()),
+        };
+        return crate::scope_ir_to_entry(ir, &scope);
     }
     let mut retained = BTreeSet::new();
     let mut external_types = BTreeSet::new();
@@ -278,8 +289,6 @@ pub(crate) fn scope_ir_to_artifact(ir: &IrModule, declaration: &ArtifactDeclarat
     scoped.external_callable_abis.retain(|item| external_callables.contains(&item.name));
     scoped.enum_layouts.retain(|name, _| enum_names.contains(name));
     scoped.enum_fixed_sizes.retain(|name, _| enum_names.contains(name));
-    crate::ir::bind_artifact_policy(&mut scoped, &declaration)?;
-    scoped.entry_selection = crate::ir::IrEntrySelection::Artifact(declaration);
     Ok(scoped)
 }
 

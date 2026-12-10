@@ -249,6 +249,18 @@ pub(super) fn select_compile_entry(ir: ir::IrModule, scope: Option<&CompileEntry
     }
 }
 
+pub(super) fn project_for_helper_replay(ir: &ir::IrModule, scope: &CompileEntryScope) -> Result<Option<ir::IrModule>> {
+    match scope {
+        CompileEntryScope::Artifact(declaration) => {
+            declaration.validate()?;
+            artifact::project_ir_to_artifact(ir, declaration).map(Some)
+        }
+        CompileEntryScope::Action(_) | CompileEntryScope::Lock(_) => scope_ir_to_entry(ir, scope).map(Some),
+        // The fungible adapter synthesizes its entry after ordinary AST lowering.
+        CompileEntryScope::FungibleTypeGroupV1 | CompileEntryScope::FungibleTypeGroupV1For(_) => Ok(None),
+    }
+}
+
 pub(super) fn scope_ir_to_entry(ir: &ir::IrModule, scope: &CompileEntryScope) -> Result<ir::IrModule> {
     match scope {
         CompileEntryScope::Artifact(declaration) => return artifact::scope_ir_to_artifact(ir, declaration),

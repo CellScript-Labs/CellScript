@@ -785,7 +785,7 @@ impl ControlFlowReplay {
                         if plan.expanded_calls.contains(&(original.id, index)) =>
                     {
                         let call = InlineInvocation {
-                            plan: generator.inline_helpers.0[target].clone(),
+                            plan: generator.inline_helpers.plans[target].clone(),
                             arguments: args.iter().map(bind).collect(),
                             owned_arguments: Vec::new(),
                         };
