@@ -379,17 +379,30 @@ impl CkbDevnet {
     }
 
     pub fn generate_block(&self) -> Result<Value> {
-        let Some(interval) = self.block_interval_millis else {
-            return self.rpc("generate_block", vec![]);
-        };
-        self.wait_tx_pool_tip("fixed-interval block")?;
+        self.wait_tx_pool_tip("fixture block")?;
         let tip = self.rpc("get_tip_header", vec![])?;
-        let mut template = self.rpc("get_block_template", vec![])?;
-        anyhow::ensure!(template["parent_hash"] == tip["hash"], "template is not based on the fixture tip");
-        let parent: ckb_jsonrpc_types::Timestamp = serde_json::from_value(tip["timestamp"].clone())?;
-        let timestamp = parent.value().checked_add(interval.get()).context("fixture timestamp overflow")?;
-        template["current_time"] = json!(format!("0x{timestamp:x}"));
-        self.rpc("generate_block_with_template", vec![template])
+        let mut template = self.block_template_at_tip(tip_header_hash(&tip)?)?;
+        if let Some(interval) = self.block_interval_millis {
+            let parent: ckb_jsonrpc_types::Timestamp = serde_json::from_value(tip["timestamp"].clone())?;
+            let timestamp = parent.value().checked_add(interval.get()).context("fixture timestamp overflow")?;
+            template["current_time"] = json!(format!("0x{timestamp:x}"));
+        }
+        let mined = self.rpc("generate_block_with_template", vec![template])?;
+        // Give the next mining request an observed main-chain predecessor.
+        let hash = mined.as_str().context("generate_block_with_template returned no hash")?;
+        self.get_block(hash)?;
+        Ok(mined)
+    }
+
+    fn block_template_at_tip(&self, tip: &str) -> Result<Value> {
+        for _ in 0..80 {
+            let template = self.rpc("get_block_template", vec![])?;
+            if template["parent_hash"] == tip {
+                return Ok(template);
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        bail!("block assembler did not provide a template for fixture tip {tip}")
     }
 
     pub fn get_block_by_number(&self, number: u64) -> Result<Value> {

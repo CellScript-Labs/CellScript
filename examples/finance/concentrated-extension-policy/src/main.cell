@@ -114,3 +114,83 @@ public action quote_child() -> u64 {
     require close(fd) == 0;
     return 0;
 }
+
+// The first 120 bytes are the two-owner swap header. The fee policy
+// terms occupy 120..152, followed by the pair tag and both adjustments.
+public const EXTENSION_PAIR_HEADER: u64 = 224;
+public const EXTENSION_PAIR_TAPE: u64 = 17280;
+private const EXTENSION_PAIR_MAGIC: u64 = 0x0000315249415043;
+
+public struct ExtensionPairQuote has fixed, serializable {
+    accepted: bool,
+    balance_a: u64,
+    balance_b: u64,
+    first_upfront: u64,
+    first_rebate: u64,
+    second_upfront: u64,
+    second_rebate: u64,
+}
+
+public fn extension_pair_shape() -> bool {
+    return (ckb::cell_count(source::input(0)) == 11) && (ckb::cell_count(source::output(0)) == 12);
+}
+
+public fn extension_pair_order(second: bool) -> ExtensionOrder {
+    let proof = witness::bounded_output_type(source::input(12), EXTENSION_PAIR_TAPE);
+    let offset = if second { 192 } else { 160 };
+    return new ExtensionOrder {
+        valid: (proof.size > EXTENSION_PAIR_HEADER) && (witness::u64_le(proof, 152) == EXTENSION_PAIR_MAGIC),
+        kind: witness::u64_le(proof, offset),
+        amount: witness::u64_le(proof, offset + 8),
+        maximum_wallet_debit: witness::u64_le(proof, offset + 16),
+        gross: witness::u64_le(proof, offset + 24),
+    };
+}
+
+private fn rejected_pair() -> ExtensionPairQuote {
+    return new ExtensionPairQuote {
+        accepted: false, balance_a: 0, balance_b: 0, first_upfront: 0, first_rebate: 0,
+        second_upfront: 0, second_rebate: 0,
+    };
+}
+
+public fn live_extension_pair_quote() -> ExtensionPairQuote {
+    if !extension_pair_shape() || (ckb::cell_data_size(source::input(7)) != 280) ||
+        (ckb::cell_data_size(source::output(3)) != 104) {
+        return rejected_pair();
+    }
+    let mode = ckb::cell_data_u64_le(source::output(3), 64);
+    let proof = witness::bounded_output_type(source::input(12), EXTENSION_PAIR_TAPE);
+    if (proof.size <= EXTENSION_PAIR_HEADER) || (mode < 60) || (mode > 63) {
+        return rejected_pair();
+    }
+    let second_mode = witness::u64_le(proof, 16);
+    let prior = ckb::input::<ExtensionVault>(7).data;
+    if (second_mode > 3) || (prior.balance_a > MAX_AMOUNT as u128) || (prior.balance_b > MAX_AMOUNT as u128) {
+        return rejected_pair();
+    }
+    let first_a = mode % 2 == 0;
+    let second_a = second_mode % 2 == 0;
+    let first = extension_quote(extension_pair_order(false), (if first_a { prior.balance_a } else { prior.balance_b }) as u64,
+        prior.maximum_charge, prior.maximum_rebate);
+    let a = if first_a { first.next_balance } else { prior.balance_a as u64 };
+    let b = if first_a { prior.balance_b as u64 } else { first.next_balance };
+    let second = extension_quote(extension_pair_order(true), if second_a { a } else { b }, prior.maximum_charge, prior.maximum_rebate);
+    return new ExtensionPairQuote {
+        accepted: first.accepted && second.accepted,
+        balance_a: if second_a { second.next_balance } else { a },
+        balance_b: if second_a { b } else { second.next_balance },
+        first_upfront: first.upfront,
+        first_rebate: first.rebate,
+        second_upfront: second.upfront,
+        second_rebate: second.rebate,
+    };
+}
+
+public action quote_pair_child() -> u64 {
+    let quote = live_extension_pair_quote();
+    let fd = inherited_fd(0);
+    require pipe_write_packed(fd, quote) == 0;
+    require close(fd) == 0;
+    return 0;
+}

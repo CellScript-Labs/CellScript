@@ -27,6 +27,8 @@ mod claim_cells;
 mod claim_swap_plan;
 #[path = "finance_node/concentrated.rs"]
 mod concentrated;
+#[path = "../../finance_client/concentrated_extension_pair.rs"]
+mod concentrated_extension_pair;
 #[path = "../../finance_client/concentrated_history.rs"]
 mod concentrated_history;
 #[path = "../../finance_client/concentrated_pool.rs"]
@@ -186,6 +188,8 @@ enum ConcentratedWalletSettlement {
     ExtensionChild,
     ClaimExtensionType,
     ClaimExtensionChild,
+    ExtensionPairType,
+    ExtensionPairChild,
 }
 
 impl ConcentratedWalletSettlement {
@@ -203,6 +207,8 @@ impl ConcentratedWalletSettlement {
             Self::ExtensionChild => "concentrated-extension-child",
             Self::ClaimExtensionType => "concentrated-claim-extension-type",
             Self::ClaimExtensionChild => "concentrated-claim-extension-child",
+            Self::ExtensionPairType => "concentrated-extension-pair-type",
+            Self::ExtensionPairChild => "concentrated-extension-pair-child",
         }
     }
 
@@ -217,6 +223,7 @@ impl ConcentratedWalletSettlement {
             Self::IndependentTreasury | Self::IndependentTreasuryClaims => "verify_external_treasury",
             Self::ExtensionType | Self::ExtensionChild => "verify_treasury_extension",
             Self::ClaimExtensionType | Self::ClaimExtensionChild => "verify_claim_extension",
+            Self::ExtensionPairType | Self::ExtensionPairChild => "verify_extension_pair",
         }
     }
 
@@ -373,6 +380,8 @@ impl Options {
                         "concentrated-extension-child" => Some(ConcentratedWalletSettlement::ExtensionChild),
                         "concentrated-claim-extension-type" => Some(ConcentratedWalletSettlement::ClaimExtensionType),
                         "concentrated-claim-extension-child" => Some(ConcentratedWalletSettlement::ClaimExtensionChild),
+                        "concentrated-extension-pair-type" => Some(ConcentratedWalletSettlement::ExtensionPairType),
+                        "concentrated-extension-pair-child" => Some(ConcentratedWalletSettlement::ExtensionPairChild),
                         _ => None,
                     };
                     value.concentrated = value.price_observation
@@ -691,6 +700,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index_recovery.rs", include_str!("../../finance_client/cell_index_recovery.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
         ("finance_client/concentrated_position_fees.rs", include_str!("../../finance_client/concentrated_position_fees.rs")),
+        ("finance_client/concentrated_extension_pair.rs", include_str!("../../finance_client/concentrated_extension_pair.rs")),
         ("finance_client/concentrated_history.rs", include_str!("../../finance_client/concentrated_history.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),
@@ -713,6 +723,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_two_owner.rs", include_str!("finance_node/concentrated_two_owner.rs")),
         ("finance_node/concentrated_claim_batch.rs", include_str!("finance_node/concentrated_claim_batch.rs")),
         ("finance_node/concentrated_extension_claims.rs", include_str!("finance_node/concentrated_extension_claims.rs")),
+        ("finance_node/concentrated_extension_pair.rs", include_str!("finance_node/concentrated_extension_pair.rs")),
         ("finance_node/concentrated_governed_fees.rs", include_str!("finance_node/concentrated_governed_fees.rs")),
         ("finance_node/concentrated_extension.rs", include_str!("finance_node/concentrated_extension.rs")),
         ("finance_node/concentrated_fee_claims.rs", include_str!("finance_node/concentrated_fee_claims.rs")),
@@ -1053,6 +1064,8 @@ fn execute(options: &Options) -> Result<()> {
                     | ConcentratedWalletSettlement::ExtensionChild
                     | ConcentratedWalletSettlement::ClaimExtensionType
                     | ConcentratedWalletSettlement::ClaimExtensionChild
+                    | ConcentratedWalletSettlement::ExtensionPairType
+                    | ConcentratedWalletSettlement::ExtensionPairChild
             )
         )
     {
@@ -1161,7 +1174,11 @@ fn execute(options: &Options) -> Result<()> {
                 options.concentrated_wallet_settlement.is_some_and(ConcentratedWalletSettlement::collects_claims),
                 matches!(
                     options.concentrated_wallet_settlement,
-                    Some(ConcentratedWalletSettlement::ExtensionChild | ConcentratedWalletSettlement::ClaimExtensionChild)
+                    Some(
+                        ConcentratedWalletSettlement::ExtensionChild
+                            | ConcentratedWalletSettlement::ClaimExtensionChild
+                            | ConcentratedWalletSettlement::ExtensionPairChild
+                    )
                 ),
             )?;
             for program in programs.all() {
@@ -1182,6 +1199,8 @@ fn execute(options: &Options) -> Result<()> {
                         | ConcentratedWalletSettlement::ExtensionChild
                         | ConcentratedWalletSettlement::ClaimExtensionType
                         | ConcentratedWalletSettlement::ClaimExtensionChild
+                        | ConcentratedWalletSettlement::ExtensionPairType
+                        | ConcentratedWalletSettlement::ExtensionPairChild
                 )
             ) {
                 eprintln!("[finance-node] executing governed fees in one concentrated pool");

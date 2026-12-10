@@ -71,6 +71,7 @@ fn witness_bound_constants_resolve_in_their_defining_module() {
          action inspect() {{
              let field = witness::bounded_output_type(source::input(0), {bound});
              require field.size == 8;
+             require field.size < {bound};
          }}"
         )
     };

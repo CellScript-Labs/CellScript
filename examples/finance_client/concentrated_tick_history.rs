@@ -2,6 +2,7 @@
 
 use super::{
     cell_index::BlockRef,
+    concentrated_extension_pair as extension_pair,
     concentrated_pool::{script_hash, Digest, PoolBalances, PoolFeePolicy, PoolKey, PositionOpening, SettlementDeployment},
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
     concentrated_range_settlement::{replay_range_funding, RangeTape},
@@ -436,6 +437,15 @@ fn advance(
                 && prepare_protocol_collection(prior.balances, [specified, limit])? == balances)
                 .then_some(prior.index);
         }
+        if (60..=63).contains(&mode) {
+            if !treasury || state_output != 0 || state.input_index? != 0 {
+                return None;
+            }
+            let proof = witness_output(tx, 12)??;
+            let transcript = extension_pair::Proof::parse(&proof)?;
+            let first = request_from_order(mode % 4, specified, limit, price_limit, transcript.first_bps)?;
+            return advance_extension_pair(prior, balances, contracts, key, tx, &output.lock(), first, &proof, transcript);
+        }
         let extension = (52..=59).contains(&mode);
         let claim_extension = (56..=59).contains(&mode);
         if mode > 59 || (44..48).contains(&mode) || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
@@ -689,6 +699,65 @@ fn check_wallet_outputs(
             output.type_().to_opt().as_ref() == Some(&assets[asset]) && data.raw_data().as_ref() == amounts[asset].to_le_bytes()
         }
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn advance_extension_pair(
+    prior: TickSnapshot,
+    balances: PoolBalances,
+    contracts: &TickContracts<'_>,
+    key: &PoolKey,
+    tx: &TransactionView,
+    first_owner: &packed::Script,
+    first: super::concentrated_swaps::Request,
+    proof: &[u8],
+    transcript: extension_pair::Proof<'_>,
+) -> Option<TickIndex> {
+    let code = contracts.extension_code.as_ref()?;
+    let second = transcript.orders.second;
+    let second_owner = tx.outputs().get(6)?.lock();
+    let vault = tx.outputs().get(8)?.type_().to_opt()?;
+    let data = tx.outputs_data().get(8)?.raw_data();
+    let pool = script_hash(&tx.outputs().get(0)?.type_().to_opt()?);
+    if tx.inputs().len() != 11
+        || tx.outputs().len() != 12
+        || *first_owner == second_owner
+        || first.fee_bps > key.fee
+        || second.fee_bps > key.fee
+        || !matches_script(&vault, code, &pool)
+        || data.len() != 280
+        || data[..32] != pool
+        || data[32..64] != key.network
+        || data[64..96] != script_hash(&key.assets[0])
+        || data[96..128] != script_hash(&key.assets[1])
+    {
+        return None;
+    }
+    let word = |offset| Some(u64::from_le_bytes(data.get(offset..offset + 8)?.try_into().ok()?));
+    let wide = |offset| Some(u128::from_le_bytes(data.get(offset..offset + 16)?.try_into().ok()?));
+    let vault_balances = [wide(248)?, wide(264)?];
+    let terms = extension_pair::Terms {
+        revision: transcript.revision,
+        share_bps: transcript.share_bps,
+        opening_vault: transcript.vault_opening(vault_balances, first)?,
+        charge_cap: u128::from(word(224)?),
+        rebate_cap: u128::from(word(232)?),
+    };
+    let openings = [transcript.orders.opening, transcript.orders.second_opening?];
+    let [(first_adjustment, first_cap), (second_adjustment, second_cap)] = transcript.adjustments;
+    let orders = [
+        extension_pair::Order { request: first, opening: openings[0], maximum_debit: first_cap, adjustment: first_adjustment },
+        extension_pair::Order { request: second, opening: openings[1], maximum_debit: second_cap, adjustment: second_adjustment },
+    ];
+    let plan = extension_pair::prepare(pool, prior.balances, prior.index, orders, terms)?;
+    let expected = extension_pair::Proof::parse(&plan.proof)?;
+    (plan.successor == balances
+        && plan.vault == vault_balances
+        && plan.proof[..extension_pair::HEADER_BYTES] == proof[..extension_pair::HEADER_BYTES]
+        && transcript.orders.tapes.into_iter().zip(expected.orders.tapes).all(|(actual, expected)| same_swap_proof(actual, expected))
+        && check_wallet_outputs(tx, 4, first_owner, &key.assets, plan.wallets[0])
+        && check_wallet_outputs(tx, 6, &second_owner, &key.assets, plan.wallets[1]))
+    .then_some(plan.index)
 }
 
 fn check_extension_output(

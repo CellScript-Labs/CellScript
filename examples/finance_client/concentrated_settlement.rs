@@ -230,6 +230,15 @@ impl<'a> PairProof<'a> {
             FORFEIT_PAIR_HEADER_BYTES => FORFEIT_PAIR_HEADER_BYTES,
             _ => return None,
         };
+        Self::parse_with_header(
+            proof,
+            fee_bps,
+            header_size,
+            matches!(header_size, TWO_OWNER_PAIR_HEADER_BYTES | DELEGATED_PAIR_HEADER_BYTES | FORFEIT_PAIR_HEADER_BYTES),
+        )
+    }
+
+    pub(super) fn parse_with_header(proof: &'a [u8], fee_bps: u64, header_size: usize, two_owners: bool) -> Option<Self> {
         let (header, steps) = proof.split_at_checked(header_size)?;
         let word = |offset| Some(u64::from_le_bytes(header.get(offset..offset + size_of::<u64>())?.try_into().ok()?));
         let wide = |offset| Some(u128::from_le_bytes(header.get(offset..offset + size_of::<u128>())?.try_into().ok()?));
@@ -238,7 +247,7 @@ impl<'a> PairProof<'a> {
             return None;
         }
         let (first, second) = steps.split_at_checked(first_steps * STEP_BYTES)?;
-        if second.is_empty() || second.len() > STEPS * STEP_BYTES {
+        if second.is_empty() || second.len() > STEPS * STEP_BYTES || !second.len().is_multiple_of(STEP_BYTES) {
             return None;
         }
         let mut donations = [[0; 2]; 3];
@@ -275,10 +284,7 @@ impl<'a> PairProof<'a> {
             first_tick: word(8)?,
             second: request_from_order(word(16)?, word(24)?, word(32)?, wide(40)?, fee_bps)?,
             opening: [wide(56)?, wide(72)?],
-            second_opening: if matches!(
-                header_size,
-                TWO_OWNER_PAIR_HEADER_BYTES | DELEGATED_PAIR_HEADER_BYTES | FORFEIT_PAIR_HEADER_BYTES
-            ) {
+            second_opening: if two_owners {
                 Some([wide(PAIR_HEADER_BYTES)?, wide(PAIR_HEADER_BYTES + size_of::<u128>())?])
             } else {
                 None
@@ -437,16 +443,14 @@ fn prepare_order_pair(
         SettlementTerms::Independent => PAIR_HEADER_BYTES,
     };
     let mut proof = Vec::with_capacity(header_size + first.proof.len() + second.proof.len());
-    proof.extend((first.proof.len() as u64 / STEP_BYTES as u64).to_le_bytes());
-    proof.extend(first_state.tick.to_le_bytes());
-    proof.extend(mode.to_le_bytes());
-    proof.extend(specified.to_le_bytes());
-    proof.extend(limit.to_le_bytes());
-    proof.extend(second_request.price_limit.to_le_bytes());
-    proof.extend(opening[0].to_le_bytes());
-    proof.extend(opening[1].to_le_bytes());
-    if let Some(second_opening) = second_opening {
-        proof.extend(second_opening.into_iter().flat_map(u128::to_le_bytes));
+    encode_pair_opening(
+        &mut proof,
+        (&first.proof, first_state.tick),
+        (mode, specified, limit, second_request.price_limit),
+        opening,
+        second_opening,
+    );
+    if second_opening.is_some() {
         match terms {
             SettlementTerms::Independent => {}
             SettlementTerms::Delegated(payment) => proof.extend(payment.to_le_bytes()),
@@ -468,6 +472,25 @@ fn prepare_order_pair(
         proof,
         index: second.index,
     })
+}
+
+pub(super) fn encode_pair_opening(
+    proof: &mut Vec<u8>,
+    (first_steps, first_tick): (&[u8], u64),
+    (mode, specified, limit, price): (u64, u64, u64, u128),
+    opening: [u128; 2],
+    second_opening: Option<[u128; 2]>,
+) {
+    proof.extend((first_steps.len() as u64 / STEP_BYTES as u64).to_le_bytes());
+    proof.extend(first_tick.to_le_bytes());
+    proof.extend(mode.to_le_bytes());
+    proof.extend(specified.to_le_bytes());
+    proof.extend(limit.to_le_bytes());
+    proof.extend(price.to_le_bytes());
+    proof.extend(opening.into_iter().flat_map(u128::to_le_bytes));
+    if let Some(opening) = second_opening {
+        proof.extend(opening.into_iter().flat_map(u128::to_le_bytes));
+    }
 }
 
 fn apply_donation(mut state: PoolBalances, mut wallet: [u128; 2], amounts: [u64; 2]) -> Option<(PoolBalances, [u128; 2])> {

@@ -12,6 +12,8 @@ use super::LoweringBlock;
 
 #[path = "block_table/compact.rs"]
 mod compact;
+#[path = "block_table/indexed.rs"]
+mod indexed;
 
 const INVENTORIES: [&str; 4] = ["stack_slots", "scratch_register_avoid", "capabilities", "proof_ids"];
 const OPTIONAL_FIELDS: [&str; 3] = ["lowering_block_id", "typed_block_hash", "machine_label"];
@@ -22,6 +24,7 @@ enum Encoding {
     SparseInventories,
     SparseOptionalFields,
     Compact,
+    IndexedScopes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +48,10 @@ impl LoweringBlocks {
 
     pub fn use_compact_encoding(&mut self) {
         self.encoding = Encoding::Compact;
+    }
+
+    pub fn use_indexed_scope_encoding(&mut self) {
+        self.encoding = Encoding::IndexedScopes;
     }
 }
 
@@ -132,6 +139,10 @@ impl Serialize for LoweringBlocks {
                 table.serialize_entry("compact_blocks_v1", &CompactRows(&self.blocks))?;
                 return table.end();
             }
+            Encoding::IndexedScopes => {
+                table.serialize_entry("indexed_scopes_v1", &indexed::TableRef(&self.blocks))?;
+                return table.end();
+            }
         };
         table.serialize_entry(
             key,
@@ -194,12 +205,15 @@ impl<'de> Deserialize<'de> for LoweringBlocks {
                     OptionalFields(#[serde(deserialize_with = "read_sparse_rows")] Vec<LoweringBlock>),
                     #[serde(rename = "compact_blocks_v1")]
                     Compact(Vec<compact::OwnedBlock>),
+                    #[serde(rename = "indexed_scopes_v1")]
+                    Indexed(#[serde(deserialize_with = "indexed::deserialize")] Vec<LoweringBlock>),
                 }
 
                 let (blocks, encoding) = match Sparse::deserialize(MapAccessDeserializer::new(&mut map))? {
                     Sparse::Inventories(blocks) => (blocks, Encoding::SparseInventories),
                     Sparse::OptionalFields(blocks) => (blocks, Encoding::SparseOptionalFields),
                     Sparse::Compact(rows) => (rows.into_iter().map(|row| row.0).collect(), Encoding::Compact),
+                    Sparse::Indexed(blocks) => (blocks, Encoding::IndexedScopes),
                 };
                 if map.next_key::<serde::de::IgnoredAny>()?.is_some() {
                     return Err(serde::de::Error::custom("expected one sparse lowering block encoding"));

@@ -13,6 +13,8 @@ use ckb_types::{packed, prelude::*};
 mod claims;
 #[path = "range_extension_node.rs"]
 mod extension;
+#[path = "range_extension_pair_node.rs"]
+mod pair;
 #[path = "range_fee_vault_node.rs"]
 mod vault;
 
@@ -444,6 +446,9 @@ fn collection(case: &Value, previous: &Value, policy: &Policy, ledger: Option<&m
 
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
     let lane = developer["selected_lane"].as_str().context("missing concentrated fee lane")?;
+    if matches!(lane, "concentrated-extension-pair-type" | "concentrated-extension-pair-child") {
+        return pair::check(developer_dir, architect_dir, developer, architect, cellc);
+    }
     let external = matches!(lane, "concentrated-independent-treasury" | "concentrated-independent-claims");
     let pays_claims = matches!(lane, "concentrated-protocol-claims" | "concentrated-independent-claims");
 
@@ -798,6 +803,9 @@ fn measurements(case: &Value) -> Result<[u64; 5]> {
 }
 
 pub(super) fn compare_extension(type_route: &Value, child_route: &Value) -> Result<()> {
+    if type_route["selected_lane"] == "concentrated-extension-pair-type" {
+        return pair::compare(type_route, child_route);
+    }
     let claim = type_route["selected_lane"] == "concentrated-claim-extension-type";
     for field in crate::finance_assurance::RUN_IDENTITY_FIELDS {
         ensure!(type_route[*field] == child_route[*field], "extension routes use different {field}");

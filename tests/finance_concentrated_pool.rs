@@ -4,6 +4,9 @@
 #[path = "../examples/finance_client/cell_index.rs"]
 #[allow(dead_code)]
 mod cell_index;
+#[path = "../examples/finance_client/concentrated_extension_pair.rs"]
+#[allow(dead_code)]
+mod concentrated_extension_pair;
 #[path = "../examples/finance_client/concentrated_pool.rs"]
 mod concentrated_pool;
 #[path = "../examples/finance_client/concentrated_position_migration.rs"]
@@ -41,6 +44,12 @@ mod position_migration;
 #[path = "../examples/finance_client/price_history.rs"]
 #[allow(dead_code)]
 mod price_history;
+#[path = "../examples/finance_client/quote.rs"]
+#[allow(dead_code)]
+mod quote;
+#[path = "../examples/finance_client/swap_fees.rs"]
+#[allow(dead_code)]
+mod swap_fees;
 
 use cellscript::{ckb_blake2b256, EntryWitnessArg as Arg};
 use ckb_testtool::ckb_types::{

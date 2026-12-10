@@ -774,6 +774,15 @@ signed orders and check the Claim ticket successor, its actual backing
 reserve and the separately paid rebate. The same comparison command accepts
 the four Claim-funded run directories.
 
+Use `--lane concentrated-extension-pair-type` and
+`--lane concentrated-extension-pair-child` in the same comparison command
+for signed two-owner batches. The fixture uses opposite directions in its
+first batch and repeats the same sold asset in the second batch. The
+second batch checks that an earlier charge backs the subsequent rebate
+and rejects placing that rebate before the charge. The comparison reconciles
+both wallets, the live pool and vault reserves, and the LP and protocol
+liabilities.
+
 ### Concentrated pool node fixture
 
 ```bash

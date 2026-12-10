@@ -166,7 +166,8 @@ impl Programs {
             | "verify_treasury_claims"
             | "verify_external_treasury"
             | "verify_treasury_extension"
-            | "verify_claim_extension"),
+            | "verify_claim_extension"
+            | "verify_extension_pair"),
         ) = swap_entry
         {
             let policy_entry = if entry == "verify_governed" { "verify" } else { "verify_treasury" };
@@ -203,7 +204,7 @@ impl Programs {
             };
             if claim_extension {
                 pin_policy(None)?;
-                extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child)?);
+                extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child, false)?);
             }
             if swap_entry == "verify_claim_funding" || selection.fee_claims || claim_extension {
                 super::backed_claims::pin_claim_deployment(finance, node, &asset, &reserve, &state_lock, None)?;
@@ -250,8 +251,14 @@ impl Programs {
                 )?;
                 fee_vault = Some(vault);
             }
-            if swap_entry == "verify_treasury_extension" {
-                extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child)?);
+            if matches!(swap_entry, "verify_treasury_extension" | "verify_extension_pair") {
+                extension = Some(extension::Deployment::compile(
+                    node,
+                    finance,
+                    cellc,
+                    selection.extension_child,
+                    swap_entry == "verify_extension_pair",
+                )?);
             }
             let swap = Rc::new(Program::compile_entry(
                 &finance.join("concentrated-swap"),
@@ -307,7 +314,7 @@ impl Programs {
             migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
         let pool_entry = match swap_entry {
             Some("verify_treasury_claims") => "verify_treasury",
-            Some("verify_claim_extension") => "verify_treasury_extension",
+            Some("verify_claim_extension" | "verify_extension_pair") => "verify_treasury_extension",
             Some(entry) if fee_policy.is_some() => entry,
             _ => "verify",
         };

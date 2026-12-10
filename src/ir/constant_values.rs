@@ -1,11 +1,24 @@
 use super::{BlockId, IrBlock, IrConst, IrGenerator, IrInstruction, IrOperand, IrType, IrVar, LoweredExpr};
 use crate::ast::Expr;
 use crate::error::Span;
-use std::collections::HashMap;
+use crate::resolve::ConstantDef;
+use std::collections::{HashMap, HashSet};
 
 impl IrGenerator<'_> {
     pub(super) fn lower_constant(&mut self, name: &str, span: Span, block: &mut IrBlock) -> Option<IrOperand> {
-        let constant = self.constants.get(name)?.clone();
+        let (mut owner, mut constant) = self.constant_definition(&self.module.name, name)?;
+        let mut active = HashSet::new();
+        while let Expr::Identifier(path) = &constant.value {
+            if !active.insert((owner.clone(), constant.name.clone())) {
+                self.record_error(format!("cyclic constant reference to '{owner}::{}'", constant.name), span);
+                return None;
+            }
+            let Some(resolved) = self.constant_definition(&owner, path) else {
+                self.record_error(format!("constant '{owner}::{}' references an unresolved constant '{path}'", constant.name), span);
+                return None;
+            };
+            (owner, constant) = resolved;
+        }
         let expected_ty = self.convert_type(&constant.ty);
         match constant.value {
             Expr::Integer(n) => Self::integer_const_for_expected_type(n, &expected_ty)
@@ -27,6 +40,19 @@ impl IrGenerator<'_> {
                 None
             }),
         }
+    }
+
+    fn constant_definition(&self, scope: &str, name: &str) -> Option<(String, ConstantDef)> {
+        if scope == self.module.name {
+            let local = name.strip_prefix(scope).and_then(|suffix| suffix.strip_prefix("::")).unwrap_or(name);
+            if let Some(definition) = self.constants.get(local) {
+                return Some((
+                    scope.to_string(),
+                    ConstantDef { name: definition.name.clone(), ty: definition.ty.clone(), value: definition.value.clone() },
+                ));
+            }
+        }
+        self.nested_resolver?.resolve_constant_with_module(scope, name)
     }
 
     pub(super) fn lower_zero_value(&self, name: &str) -> Option<IrOperand> {

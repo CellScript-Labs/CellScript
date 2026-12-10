@@ -60,6 +60,39 @@ vault. Both vaults reconcile their own live reserve Cells. The signed cap
 applies before the rebate, and the receipt independently prices the curve
 and accounts for LP and protocol fees.
 
+### Two-owner ordered swaps
+
+The pair deployment spends the pool and extension vault once. Each owner
+provides their own two wallet Cells and signs the whole ordered proof.
+The receipt applies the first order to the live tick root and the second
+to the authenticated intermediate curve state. It authenticates each
+operation's fee rate against the same policy revision. It closes both
+wallets separately and assigns protocol fees and LP accrual to their own
+accounts.
+
+| Slots | Inputs | Outputs |
+| --- | --- | --- |
+| 0 through 2 | Pool and its two reserves | Continuing pool and reserves |
+| 3 | First owner's A wallet | Swap Receipt Type |
+| 4 | First owner's B wallet | First owner's A wallet |
+| 5 | Second owner's A wallet | First owner's B wallet |
+| 6 | Second owner's B wallet | Second owner's A wallet |
+| 7 | Extension vault under its authority Lock | Second owner's B wallet |
+| 8 | Extension reserve A | Continuing extension vault |
+| 9 | Extension reserve B | Continuing extension reserve A |
+| 10 | First owner's native capacity funding | Continuing extension reserve B |
+| 11 | | First owner's native capacity change |
+
+Each leg must cover its own signed upfront debit. The actual change keeps
+the sold Cell's capacity and the same owner Lock. The extension quote applies
+the two adjustments in order to each sold-asset reserve. Earlier charges
+can fund a later rebate in the same batch. Both orders use a single real
+predecessor and a single physical successor for each reserve. The vault
+checks all intermediate extension balances and the final signed wallet
+payments. The direct Type and the exact child compute the same pair quote.
+The child's 49-byte reply contains acceptance, two ending reserve balances,
+and the upfront debit and rebate for each order.
+
 ### Extension reserve management
 
 The extension vault also admits signed funding and withdrawal transactions

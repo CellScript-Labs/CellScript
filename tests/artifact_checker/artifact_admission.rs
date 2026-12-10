@@ -680,3 +680,78 @@ fn named_data_shapes_retain_independent_codec_bounds_and_source_checks() {
         assert_bounded_admitted(&valid);
     }
 }
+
+#[test]
+fn indexed_block_scopes_restore_exact_rows_and_reject_invalid_tables() {
+    use cellscript_artifact_checker::{canonical_bytes, check_bundle, parse_lowering_record};
+
+    let mut fixture = Fixture::new();
+    let expected = fixture.record.blocks.to_vec();
+    let budgets = CheckerBudgets::default();
+    fixture.record.blocks.use_indexed_scope_encoding();
+    fixture.rebind_sidecars();
+    let indexed = canonical_bytes(&fixture.record).unwrap();
+    assert_eq!(parse_lowering_record(&indexed, &budgets).unwrap().blocks.as_slice(), expected);
+    check_bundle(
+        &fixture.artifact,
+        &serde_json::to_vec(&fixture.metadata).unwrap(),
+        &indexed,
+        &canonical_bytes(&fixture.source_map).unwrap(),
+        &budgets,
+    )
+    .unwrap();
+
+    let canonical: Value = serde_json::from_slice(&indexed).unwrap();
+    let assert_bad_table = |edit: fn(&mut Value)| {
+        let mut changed = canonical.clone();
+        edit(&mut changed["blocks"]["indexed_scopes_v1"]);
+        assert_eq!(
+            parse_lowering_record(&serde_json::to_vec(&changed).unwrap(), &budgets).unwrap_err().code,
+            CheckerRejectionCode::V2401MalformedJson,
+        );
+    };
+    assert_bad_table(|table| table["rows"][0]["o"] = serde_json::json!(u64::MAX));
+    assert_bad_table(|table| table["rows"][0]["f"] = serde_json::json!(0));
+    assert_bad_table(|table| {
+        let duplicate = table["scopes"][0].clone();
+        table["scopes"].as_array_mut().unwrap().insert(0, duplicate);
+    });
+    assert_bad_table(|table| {
+        let name = "x".repeat(1024 * 1024);
+        table["scopes"] = serde_json::json!([[name, 0, 0]]);
+        let mut row = table["rows"][0].clone();
+        row["o"] = serde_json::json!(0);
+        table["rows"] = serde_json::json!(vec![row; 5]);
+    });
+
+    let frame = fixture.record.blocks[0].frame_size_bytes;
+    fixture.record.blocks[0].frame_size_bytes = frame + 16;
+    fixture.rebind_sidecars();
+    assert_eq!(
+        check_bundle(
+            &fixture.artifact,
+            &serde_json::to_vec(&fixture.metadata).unwrap(),
+            &canonical_bytes(&fixture.record).unwrap(),
+            &canonical_bytes(&fixture.source_map).unwrap(),
+            &budgets,
+        )
+        .unwrap_err()
+        .code,
+        CheckerRejectionCode::V2407AbiOrStackInvalid,
+    );
+    fixture.record.blocks[0].frame_size_bytes = frame;
+    fixture.record.blocks[0].byte_digest = "00".repeat(32);
+    fixture.rebind_sidecars();
+    assert_eq!(
+        check_bundle(
+            &fixture.artifact,
+            &serde_json::to_vec(&fixture.metadata).unwrap(),
+            &canonical_bytes(&fixture.record).unwrap(),
+            &canonical_bytes(&fixture.source_map).unwrap(),
+            &budgets,
+        )
+        .unwrap_err()
+        .code,
+        CheckerRejectionCode::V2415BlockDigestMismatch,
+    );
+}

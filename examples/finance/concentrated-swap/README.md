@@ -380,3 +380,12 @@ and treasury accounting as a wallet-funded extension swap. In Claim-funded
 modes 56 through 59 it binds the exact Claim and extension deployments to
 the signed upfront debit, bought asset and Claim holder.
 [Reserve movements and transaction coordinates](../concentrated-extension/README.md#claim-funded-swaps)
+
+
+## Ordered two-owner extension settlement
+
+`verify_extension_pair` admits modes 60 through 63. One pool successor
+records two authenticated curve transitions. Each order uses its own
+amount and price limits, scoped policy rate and signed aggregate debit cap.
+The receipt binds both separate wallet balances and the exact extension vault.
+[Settlement layout and reserve rules](../concentrated-extension/README.md#two-owner-ordered-swaps)

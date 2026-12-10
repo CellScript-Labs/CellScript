@@ -7,11 +7,11 @@ const LIMIT: u128 = 1_000_000_000_000;
 type Cell = (packed::CellOutput, Vec<u8>);
 
 pub(super) struct Ledger {
-    pool: packed::Byte32,
+    pub(super) pool: packed::Byte32,
     tip: [packed::OutPoint; 3],
     cells: [Cell; 3],
-    assets: [packed::Script; 2],
-    balance: [u128; 2],
+    pub(super) assets: [packed::Script; 2],
+    pub(super) balance: [u128; 2],
 }
 
 impl Ledger {
@@ -173,6 +173,57 @@ impl Ledger {
         }
         self.advance(&raw, inputs, (vault_input, vault_output), closing)?;
         Ok((gross, observation))
+    }
+
+    pub(super) fn pair(
+        &mut self,
+        tx: &packed::Transaction,
+        inputs: &[Cell],
+        sold: [usize; 2],
+        proof: &[u8],
+    ) -> Result<([u128; 2], [u128; 2])> {
+        let raw = tx.raw();
+        let pool_before = raw.inputs().get(0).context("missing pair Pool input")?.previous_output();
+        let receipt = output(&raw, 3)?.0.type_().to_opt().context("missing pair receipt")?;
+        let receipt_args = ckb_blake2b256(&[self.pool.as_slice(), pool_before.as_slice()].concat())?;
+        let vault = &self.cells[0].1;
+        ensure!(
+            inputs[0].0.type_().to_opt().is_some_and(|script| script.calc_script_hash() == self.pool)
+                && receipt.code_hash().as_slice() == &vault[192..224]
+                && receipt.hash_type().as_slice() == [4]
+                && receipt.args().raw_data().as_ref() == receipt_args
+                && proof.get(152..160) == Some(b"CPAIR1\0\0"),
+            "pair receipt is outside the extension vault scope"
+        );
+        coordinates(tx, 7, 7, 8)?;
+        signature(tx, 7)?;
+        let mut close = self.balance;
+        let mut upfront = [0; 2];
+        let mut rebate = [0; 2];
+        for (order, asset) in sold.into_iter().enumerate() {
+            let offset = 160 + 32 * order;
+            let amount = u128::from(word(proof, offset + 8)?);
+            let maximum = u128::from(word(proof, offset + 16)?);
+            let gross = u128::from(word(proof, offset + 24)?);
+            let (charge, refund) = match word(proof, offset)? {
+                0 if amount == 0 => (0, 0),
+                1 if amount > 0 && amount <= u128::from(word(vault, 224)?) => (amount, 0),
+                2 if amount > 0 && amount <= u128::from(word(vault, 232)?) => (0, amount),
+                _ => anyhow::bail!("invalid signed pair extension adjustment"),
+            };
+            close[asset] = close[asset]
+                .checked_add(charge)
+                .and_then(|balance| balance.checked_sub(refund))
+                .context("pair rebate lacks prefunding at its position in the order")?;
+            upfront[order] = gross.checked_add(charge).context("pair debit overflow")?;
+            rebate[order] = refund;
+            ensure!(
+                gross > 0 && upfront[order] <= maximum && maximum <= LIMIT && close[asset] <= LIMIT,
+                "pair extension exceeds the signed debit or reserve limit"
+            );
+        }
+        self.advance(&raw, inputs, (7, 8), close)?;
+        Ok((upfront, rebate))
     }
 
     fn advance(

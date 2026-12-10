@@ -5,7 +5,7 @@ use crate::swap_fees::{constant_product_extension_settlement, ExtensionAdjustmen
 use cellscript::package::{CkbTrustedExternalVerifierConfig, PackageManager};
 
 pub(super) const MAXIMUM_CHARGE: u64 = 10;
-const MAXIMUM_REBATE: u64 = 12;
+pub(super) const MAXIMUM_REBATE: u64 = 12;
 
 pub(super) struct Deployment {
     pub(super) vault: Program,
@@ -13,19 +13,19 @@ pub(super) struct Deployment {
 }
 
 impl Deployment {
-    pub(super) fn compile(node: &Backend, finance: &Path, cellc: &Path, child: bool) -> Result<Self> {
+    pub(super) fn compile(node: &Backend, finance: &Path, cellc: &Path, child: bool, pair: bool) -> Result<Self> {
         let artifacts = node.run_dir.join("artifacts");
         let root = finance.join("concentrated-extension");
         let child = if child {
             let child = Program::compile_entry(
                 &finance.join("concentrated-extension-policy"),
                 "concentrated-extension-child",
-                EntrySelection::Action("quote_child".into()),
+                EntrySelection::Action(if pair { "quote_pair_child" } else { "quote_child" }.into()),
                 cellc,
                 node,
                 &artifacts,
             )?;
-            bind_child(&root, &child, node.deps.len())?;
+            bind_child(&root, &child, node.deps.len(), pair)?;
             Some(child)
         } else {
             None
@@ -33,7 +33,15 @@ impl Deployment {
         let vault = Program::compile_entry(
             &root,
             "concentrated-extension",
-            EntrySelection::Action(if child.is_some() { "verify_child" } else { "verify" }.into()),
+            EntrySelection::Action(
+                match (pair, child.is_some()) {
+                    (true, true) => "verify_pair_child",
+                    (true, false) => "verify_pair",
+                    (false, true) => "verify_child",
+                    (false, false) => "verify",
+                }
+                .into(),
+            ),
             cellc,
             node,
             &artifacts,
@@ -52,7 +60,12 @@ fn literal(hash: [u8; 32]) -> String {
     format!("Hash::from_bytes(b\"{bytes}\")")
 }
 
-fn bind_child(root: &Path, child: &Program, index: usize) -> Result<()> {
+fn bind_child(root: &Path, child: &Program, index: usize, pair: bool) -> Result<()> {
+    let (entry, transition, settled, result_bytes) = if pair {
+        ("verify_pair_child", "valid_pair_transition", "settled_pair_quote()", 49)
+    } else {
+        ("verify_child", "valid_transition", "settled_quote(vault_input == 6)", 25)
+    };
     let hash = ckb_hash::blake2b_256(child.code());
     let manager = PackageManager::new(root);
     let mut manifest = manager.read_manifest()?;
@@ -60,12 +73,12 @@ fn bind_child(root: &Path, child: &Program, index: usize) -> Result<()> {
         proof_policy: None,
         schema: "cellscript-trusted-external-verifier-v1".into(),
         name: "concentrated-extension-quote".into(),
-        scope: "action:verify_child".into(),
+        scope: format!("action:{entry}"),
         operation: "spawn-wait".into(),
-        adapter: "bytes-output-v1:25".into(),
+        adapter: format!("bytes-output-v1:{result_bytes}"),
         code_hash: hex::encode(hash),
         hash_type: "data".into(),
-        source_identity: "finance_concentrated_extension_policy::quote_child".into(),
+        source_identity: format!("finance_concentrated_extension_policy::{}", child.entry),
         applicability: "fixed-role concentrated swaps with independently backed adjustments".into(),
         trust_basis: "exact frozen CellScript Action and verified source closure".into(),
         guarantees: vec!["returns the packed adjustment for the live sold-asset reserve and signed terms".into()],
@@ -75,12 +88,12 @@ fn bind_child(root: &Path, child: &Program, index: usize) -> Result<()> {
     let mut text = fs::read_to_string(&source)?;
     let code = literal(hash);
     text.push_str(&format!(
-        "\npublic action verify_child(witness vault_input: u64, witness vault_output: u64) {{\n\
-         \x20   require valid_transition(vault_input, vault_output);\n\
+        "\npublic action {entry}(witness vault_input: u64, witness vault_output: u64) {{\n\
+         \x20   require {transition}(vault_input, vault_output);\n\
          \x20   if vault_input != 0 {{\n\
-         \x20       let expected = settled_quote(vault_input == 6);\n\
+         \x20       let expected = {settled};\n\
          \x20       require expected.accepted;\n\
-         \x20       let computed = ckb::trusted_spawn_read_cell_dep_bytes({index}, {code}, 25);\n\
+         \x20       let computed = ckb::trusted_spawn_read_cell_dep_bytes({index}, {code}, {result_bytes});\n\
          \x20       require ckb::hash_data_packed(computed) == ckb::hash_data_packed(expected);\n\
          \x20   }}\n}}\n",
     ));
@@ -263,7 +276,7 @@ pub(super) fn seed_wallet(
     pool: &Pool,
     trader: &mut Wallet,
     trader_assets: &mut [packed::OutPoint; 2],
-    recipient: u8,
+    (recipient, label): (u8, &str),
     budget: &CommitBudget,
 ) -> Result<[packed::OutPoint; 2]> {
     const SEED: u128 = 200;
@@ -280,7 +293,7 @@ pub(super) fn seed_wallet(
     outputs.push(cell(node.owner(trader.key), None, vec![]));
     let tx = node.build(&inputs, outputs, 4, vec![])?;
     let (signed, admission) = submit_programs(node, &programs.all(), &tx, budget)?;
-    let points = node.complete_submitted(&signed, "range-extension-seed-wallet", admission)?;
+    let points = node.complete_submitted(&signed, label, admission)?;
     *trader_assets = [points[0].clone(), points[2].clone()];
     Ok([points[1].clone(), points[3].clone()])
 }

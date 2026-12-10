@@ -22,6 +22,8 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_l
                 | "concentrated-extension-child"
                 | "concentrated-claim-extension-type"
                 | "concentrated-claim-extension-child"
+                | "concentrated-extension-pair-type"
+                | "concentrated-extension-pair-child"
         )
     ) {
         ensure!(
@@ -136,6 +138,7 @@ pub fn compare_concentrated_extension(
             (type_route["selected_lane"].as_str(), child_route["selected_lane"].as_str()),
             (Some("concentrated-extension-type"), Some("concentrated-extension-child"))
                 | (Some("concentrated-claim-extension-type"), Some("concentrated-claim-extension-child"))
+                | (Some("concentrated-extension-pair-type"), Some("concentrated-extension-pair-child"))
         ),
         "expected the Type and child extension lanes"
     );

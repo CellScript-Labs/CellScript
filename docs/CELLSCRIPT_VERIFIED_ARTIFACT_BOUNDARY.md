@@ -563,9 +563,19 @@ For larger v16 records, the producer can use
 pairs and fixed 32-byte digests encoded as unpadded base64url. Each row
 restores the same block before verification. Its exact canonical bytes
 are bound by the source map and verified bundle identity. All record,
-graph and machine checks keep their existing limits. Independent
-emission returns `V2400` if the record is still over budget after
-compaction. Build output also uses compact JSON for independently
+graph and machine checks keep their existing limits.
+
+The next fallback uses `indexed_scopes_v1`. Its ordered scope table holds
+each distinct owner, frame size and outgoing-argument size once. Rows use
+indices to restore those three fields and retain the remaining compact
+block fields. The parser checks the indices, excludes unused or duplicate
+scopes and bounds the total restored owner bytes by the default record
+byte budget. The verifier checks the restored scope and frame exactly as
+with the earlier encodings. Independent emission returns `V2400` when the
+record still exceeds the byte budget. Bundles with indexed scopes require
+a checker that supports this wire form.
+
+Build output also uses compact JSON for independently
 verified metadata when indentation alone would exceed the checked
 interface file limit. This changes the metadata file representation and
 preserves its JSON values. Bundles with compact blocks require a checker

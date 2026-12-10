@@ -1,7 +1,7 @@
 module finance_concentrated_swap;
 
 use finance_concentrated_extension_deployment::extension_vault_code_hash;
-use finance_concentrated_extension_policy::{extension_order, extension_shape, extension_debits};
+use finance_concentrated_extension_policy::{extension_order, extension_shape, extension_debits, extension_pair_order, extension_pair_shape, EXTENSION_PAIR_HEADER, EXTENSION_PAIR_TAPE};
 use finance_claims::{ClaimData, ClaimVault};
 use finance_concentrated_claim_deployment::range_claim_code_hash;
 
@@ -257,6 +257,19 @@ public action verify_claim_extension(witness input_index: u64, witness output_in
     }
 }
 
+public action verify_extension_pair(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if inputs == 0 {
+        require outputs == 1;
+        require ckb::cell_data_size(source::group_output(0)) == 104;
+        require valid_swap(input_index, output_index, false, false, 63);
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
 public action verify_external_treasury(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
@@ -320,7 +333,7 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
         return false;
     }
     if ((maximum_mode == 39) && (mode < 36)) || ((maximum_mode == 44) && (mode < 40)) || ((maximum_mode == 51) && (mode < 48)) ||
-        ((maximum_mode >= 55) && (mode != 44) && (mode < 52)) {
+        ((maximum_mode >= 55) && (mode != 44) && (mode < (if maximum_mode == 63 { 60 } else { 52 }))) {
         return false;
     }
     let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
@@ -644,8 +657,13 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let governed = mode >= 36;
     let treasury = mode >= 40;
     let external_treasury = (mode >= 48) && (mode <= 51);
-    let extension = mode >= 52;
-    if extension {
+    let pair_extension = mode >= 60;
+    let extension = (mode >= 52) && !pair_extension;
+    if pair_extension {
+        if (input_index != 0) || (output_index != 0) || !extension_pair_shape() || !authenticate_pair_vault(pool) {
+            return false;
+        }
+    } else if extension {
         let claim_extension = mode >= 56;
         if !extension_shape(claim_extension) ||
             (if claim_extension { (input_index != 3) || (output_index != 4) } else { (input_index != 0) || (output_index != 0) }) {
@@ -653,8 +671,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
         }
     }
     let migrating = mixed && (mode >= 20);
-    let paired = (mode >= 4) && (!mixed) && (!claim_funded) && (!governed);
-    let separate_owners = (mode >= 16) && (!migrating) && (!claim_funded) && (!governed);
+    let paired = pair_extension || ((mode >= 4) && (!mixed) && (!claim_funded) && (!governed));
+    let separate_owners = pair_extension || ((mode >= 16) && (!migrating) && (!claim_funded) && (!governed));
     let donating = (mode >= 8) && (mode <= 11);
     let mut a_to_b = (mode % 2) == 0;
     let mut exact_input = mode % 4 < 2;
@@ -698,7 +716,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     };
     let proof_index = cell_witnesses + output_index;
     let source_view = source::input(proof_index);
-    let tape = witness::bounded_output_type(source_view, MAX_TAPE_BYTES);
+    let tape = witness::bounded_output_type(source_view, EXTENSION_PAIR_TAPE);
     let raw = witness::bounded_raw(source_view, 65536);
     if ((raw.size < tape.size) || (mixed && (tape.size <= RANGE_HEADER_BYTES))) {
         return false;
@@ -723,6 +741,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
         FORFEIT_PAIR_HEADER_BYTES
     } else if delegated {
         DELEGATED_PAIR_HEADER_BYTES
+    } else if pair_extension {
+        EXTENSION_PAIR_HEADER
     } else if separate_owners {
         TWO_OWNER_PAIR_HEADER_BYTES
     } else if paired {
@@ -746,12 +766,13 @@ mode: u64, mixed: bool, unified: bool) -> bool {
         if (previous.fee_mode != expected_fee_mode) || (previous.hook_permissions != 1) {
             return false;
         }
-        let revision = witness::u64_le(source_view, beginning);
-        let quoted = witness::u64_le(source_view, beginning + 8);
+        let policy_offset = beginning + (if pair_extension { TWO_OWNER_PAIR_HEADER_BYTES } else { 0 });
+        let revision = witness::u64_le(source_view, policy_offset);
+        let quoted = witness::u64_le(source_view, policy_offset + 8);
         if treasury {
             let decision = authenticated_treasury(previous.hook, fee_policy_code_hash(), previous.network, fee_bps, !exact_input);
             if !decision.accepted || (decision.revision != revision) || (decision.bps != quoted) ||
-                (decision.share_bps != witness::u64_le(source_view, beginning + 16)) {
+                (decision.share_bps != witness::u64_le(source_view, policy_offset + (if pair_extension { 24 } else { 16 }))) {
                 return false;
             }
             fee_bps = decision.bps;
@@ -819,6 +840,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let mut principal_b = previous.principal_b;
     let mut fees_a = previous.position_fees_a;
     let mut fees_b = previous.position_fees_b;
+    let mut protocol_a = 0 as u128;
+    let mut protocol_b = 0 as u128;
     let retained_a = previous.protocol_fees_a + previous.extension_fees_a + previous.claim_backing_a + previous.idle_surplus_a;
     let retained_b = previous.protocol_fees_b + previous.extension_fees_b + previous.claim_backing_b + previous.idle_surplus_b;
     let mut waived_a = 0 as u128;
@@ -1030,25 +1053,41 @@ mode: u64, mixed: bool, unified: bool) -> bool {
                     && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout, claim_funded || (mode >= 56), protocol, external_treasury, extension)
                     && (!external_treasury || check_protocol_deposit(input_index, output_index, pool, protocol_vault_code_hash(), a_to_b, protocol));
             }
-            let fee = gross - net;
-            if (a_to_b) {
-                if ((wallet_a < gross) || (principal_b < payout)) {
+            let mut upfront = gross;
+            let mut rebate = 0 as u128;
+            if pair_extension {
+                let order = extension_pair_order(final_order);
+                if !order.valid || (order.gross as u128 != gross) {
                     return false;
                 }
-                wallet_a = wallet_a - gross;
+                let (debit, refund) = extension_debits(order);
+                if (debit > MAX_AMOUNT) || (debit > order.maximum_wallet_debit as u128) || (refund as u128 > MAX_AMOUNT) {
+                    return false;
+                }
+                upfront = debit;
+                rebate = refund as u128;
+            }
+            let fee = gross - net - protocol;
+            if (a_to_b) {
+                if ((wallet_a < upfront) || (principal_b < payout)) {
+                    return false;
+                }
+                wallet_a = wallet_a - upfront + rebate;
                 wallet_b = wallet_b + payout;
                 principal_a = principal_a + net;
                 principal_b = principal_b - payout;
                 fees_a = fees_a + fee;
+                protocol_a = protocol_a + protocol;
             } else {
-                if ((wallet_b < gross) || (principal_a < payout)) {
+                if ((wallet_b < upfront) || (principal_a < payout)) {
                     return false;
                 }
-                wallet_b = wallet_b - gross;
+                wallet_b = wallet_b - upfront + rebate;
                 wallet_a = wallet_a + payout;
                 principal_b = principal_b + net;
                 principal_a = principal_a - payout;
                 fees_b = fees_b + fee;
+                protocol_b = protocol_b + protocol;
             }
             if (donating) {
                 let donation = beginning + PAIR_HEADER_BYTES + (if final_order { 32 } else { 16 });
@@ -1077,7 +1116,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
                     waived_a = waived_a + waived;
                 }
             }
-            if ((principal_a + fees_a + retained_a + waived_a > MAX_AMOUNT) || (principal_b + fees_b + retained_b + waived_b > MAX_AMOUNT)) {
+            if ((principal_a + fees_a + retained_a + waived_a + protocol_a > MAX_AMOUNT) ||
+                (principal_b + fees_b + retained_b + waived_b + protocol_b > MAX_AMOUNT)) {
                 return false;
             }
             if (final_order) {
@@ -1110,6 +1150,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
                     successor.principal_b == principal_b,
                     successor.position_fees_a == fees_a,
                     successor.position_fees_b == fees_b,
+                    successor.protocol_fees_a == previous.protocol_fees_a + protocol_a,
+                    successor.protocol_fees_b == previous.protocol_fees_b + protocol_b,
                     (!forfeiting) || ((successor.idle_surplus_a == previous.idle_surplus_a + waived_a)
                         && (successor.idle_surplus_b == previous.idle_surplus_b + waived_b)),
                     pair_output(wallet_output_index, wallet_owner, previous.asset_a, wallet_a),
@@ -1145,9 +1187,9 @@ mode: u64, mixed: bool, unified: bool) -> bool {
                 {
                     return false;
                 }
-                if delegated || forfeiting {
+                if delegated || forfeiting || pair_extension {
                     // Both wallet Lock groups authorize the trailing settlement terms.
-                    let sighash_all = Hash::from_bytes(b"\x70\x9f\x3f\xda\x12\xf5\x61\xcf\xac\xf9\x22\x73\xc5\x7a\x98\xfe\xde\x18\x8a\x3f\x1a\x59\xb1\xf8\x88\xd1\x13\xf9\xcc\xe0\x86\x49");
+                    let sighash_all = standard_signing_code();
                     ckb::require_cell_lock_script_hash_type(source::input(input_index + 3), sighash_all,
                     4);
                     ckb::require_cell_lock_script_hash_type(source::input(second_input), sighash_all,
@@ -1172,6 +1214,14 @@ mode: u64, mixed: bool, unified: bool) -> bool {
             }
             a_to_b = (next_mode % 2) == 0;
             exact_input = next_mode < 2;
+            if pair_extension {
+                let decision = authenticated_treasury(previous.hook, fee_policy_code_hash(), previous.network, previous.fee_bps, !exact_input);
+                if !decision.accepted || (decision.revision != witness::u64_le(source_view, beginning + 120)) ||
+                    (decision.bps != witness::u64_le(source_view, beginning + 136)) || (decision.share_bps as u128 != share_bps) {
+                    return false;
+                }
+                fee_bps = decision.bps;
+            }
             remaining = witness::u64_le(source_view, beginning + 24) as u128;
             limit = witness::u64_le(source_view, beginning + 32) as u128;
             price_limit = read_u128(proof_index, beginning + 40);
@@ -1181,12 +1231,25 @@ mode: u64, mixed: bool, unified: bool) -> bool {
             order_tick = successor.tick_index;
             order_end = slots;
             gross = 0;
+            protocol = 0;
             net = 0;
             payout = 0;
             stopped = false;
         }
     }
     return false;
+}
+
+private fn authenticate_pair_vault(pool: Hash) -> bool {
+    let vault = source::input(7);
+    let code = extension_vault_code_hash();
+    if code == Hash::zero() {
+        return false;
+    }
+    ckb::require_cell_type_script_hash_type(vault, code, 4);
+    ckb::require_cell_type_args32(vault, pool.0);
+    ckb::require_cell_type_hash(source::output(8), ckb::cell_type_hash(vault));
+    return true;
 }
 
 private fn check_successor(index: u64, price: u128, tick: u64, liquidity: u128, root: Hash, growth_a: u128, growth_b: u128) -> bool {

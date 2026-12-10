@@ -15,6 +15,9 @@ use crate::{
 
 use crate::swap_fees::ExtensionAdjustment;
 
+#[path = "concentrated_extension_pair.rs"]
+mod extension_pair;
+
 const CEILING: u64 = 900;
 const BUDGET: CommitBudget = CommitBudget { cycles: 6_000_000, transaction_bytes: 8192, witness_bytes: 4096 };
 
@@ -443,6 +446,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let treasury = (policy_program.entry == "verify_treasury")
         .then(|| TreasuryTerms { share_bps: 7500, beneficiary: script_hash(&node.owner(beneficiary)) });
     let claim_extension = programs.swap.entry == "verify_claim_extension";
+    let pair_extension = programs.swap.entry == "verify_extension_pair";
     let beneficiary_funding = match (treasury.is_some(), programs.claims.is_some() && !claim_extension) {
         (true, true) => 10,
         (true, false) => 4,
@@ -537,10 +541,29 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let mut extension_wallet = None;
     if let Some(owner) = extension_owner {
         let mut signer = extension_signer;
-        let mut holdings = extension::seed_wallet(node, programs, &pool, &mut trader.wallet, &mut trader.assets, owner, &BUDGET)?;
+        let mut holdings = extension::seed_wallet(
+            node,
+            programs,
+            &pool,
+            &mut trader.wallet,
+            &mut trader.assets,
+            (owner, "range-extension-seed-wallet"),
+            &BUDGET,
+        )?;
         let mut vault = extension::Vault::connect(node, programs, &pool, owner)?;
-        let prefund = vault.manage(node, programs, &mut signer, &mut holdings, [8, 40], &BUDGET)?;
+        let prefund = vault.manage(node, programs, &mut signer, &mut holdings, [8, if pair_extension { 0 } else { 40 }], &BUDGET)?;
         trader.extension = Some(vault);
+        if pair_extension {
+            let participants = extension_pair::Participants {
+                first: &mut trader,
+                second: &mut issuer,
+                governor: &mut governor,
+                beneficiary: &mut beneficiary,
+                authority: signer,
+                authority_holdings: holdings,
+            };
+            return extension_pair::run(node, programs, &pool, &mut policy, participants, prefund);
+        }
         extension_wallet = Some((signer, holdings, prefund));
     }
     if claim_extension {
