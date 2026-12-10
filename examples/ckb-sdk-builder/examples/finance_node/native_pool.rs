@@ -1,5 +1,7 @@
 //! Signed native CKB/token pool transactions on the pinned disposable node.
 
+#[path = "native_pool_retirement.rs"]
+pub(super) mod retirement;
 #[path = "native_pool_storage.rs"]
 pub(super) mod storage;
 

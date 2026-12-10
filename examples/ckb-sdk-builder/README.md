@@ -439,6 +439,39 @@ signed transactions and their inputs. It also replays the frozen Developer
 bundles and independently verifies the Architect ELF inventory with sources.
 [Storage policy and capacity budget](../finance/native-pool-storage/README.md)
 
+### Native pool retirement
+
+The `native-pool-retirement` fixture opens a new pool with an immutable
+retirement owner. It redeems every public LP share before testing the
+drain and state deposit refund. The drain uses four plain funding Cells
+under the same owner Lock. The node rejects premature retirement, a
+foreign funding Cell, an inconsistent fee and redirected refunds.
+
+The harness truncates the disposable chain before the drain, checks the
+original pool, reserve, minimum-share and funding Cells byte for byte, and
+submits both original signed transactions into different blocks. The
+paired checker reconstructs principal, occupied capacity and fees from
+the signed bytes and resolved inputs. It replays the frozen Developer
+bundles and independently verifies the Architect ELF inventory.
+
+```bash
+for mode in developer architect; do
+  assurance=()
+  if [ "$mode" = architect ]; then
+    assurance=(--artifact-assurance independent)
+  fi
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+    --cellc target/debug/cellc --lane native-pool-retirement \
+    --run-dir "target/native-retirement-$mode" "${assurance[@]}" || exit
+done
+
+cargo run --locked -p cellscript-tools -- check-finance-native-retirement-assurance \
+  target/native-retirement-developer target/native-retirement-architect --cellc target/debug/cellc
+```
+
+[Retirement policy and signed VM fixture](../finance/native-pool-retirement/README.md)
+
 ### Fully backed claim fixture
 
 The `--lane backed-claims` fixture freezes the claim deployment to the

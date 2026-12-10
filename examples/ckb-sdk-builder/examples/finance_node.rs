@@ -187,6 +187,7 @@ struct Options {
     inventory_liquidity: bool,
     native_settlement: bool,
     native_pool: bool,
+    native_pool_retirement: bool,
     native_pool_storage: bool,
     backed_claims: bool,
     claim_swap_batch: bool,
@@ -242,6 +243,7 @@ impl Options {
             inventory_liquidity: false,
             native_settlement: false,
             native_pool: false,
+            native_pool_retirement: false,
             native_pool_storage: false,
             backed_claims: false,
             claim_swap_batch: false,
@@ -309,6 +311,7 @@ impl Options {
                     value.inventory = next == "inventory-settlement" || value.inventory_liquidity;
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
+                    value.native_pool_retirement = next == "native-pool-retirement";
                     value.native_pool_storage = next == "native-pool-storage";
                     value.claim_swap_batch = next == "claim-swap-batch";
                     value.backed_claims = next == "backed-claims" || value.claim_swap_batch;
@@ -326,8 +329,8 @@ impl Options {
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "claim-swap-batch" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
-                        _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, native-pool-storage, backed-claims, claim-swap-batch, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage || value.native_pool_retirement => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, native-pool-retirement, native-pool-storage, backed-claims, claim-swap-batch, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -356,6 +359,7 @@ impl Options {
             || value.inventory
             || value.native_settlement
             || value.native_pool
+            || value.native_pool_retirement
             || value.native_pool_storage
             || value.backed_claims
             || value.policy_migration
@@ -432,6 +436,8 @@ impl Options {
             "native-settlement"
         } else if self.native_pool {
             "native-pool"
+        } else if self.native_pool_retirement {
+            "native-pool-retirement"
         } else if self.native_pool_storage {
             "native-pool-storage"
         } else if self.claim_swap_batch {
@@ -551,6 +557,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/migration_policy.rs", include_str!("finance_node/migration_policy.rs")),
         ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
         ("finance_node/native_pool.rs", include_str!("finance_node/native_pool.rs")),
+        ("finance_node/native_pool_retirement.rs", include_str!("finance_node/native_pool_retirement.rs")),
         ("finance_node/native_pool_storage.rs", include_str!("finance_node/native_pool_storage.rs")),
         ("finance_client/native_pool.rs", include_str!("../../finance_client/native_pool.rs")),
         ("finance_client/native_pool_storage.rs", include_str!("../../finance_client/native_pool_storage.rs")),
@@ -942,7 +949,12 @@ fn execute(options: &Options) -> Result<()> {
         options.artifact_assurance,
     )?;
     node.c4 = options.c4;
-    if options.price_observation || options.claim_swap_batch || options.wallet_deadlines || options.native_pool_storage {
+    if options.price_observation
+        || options.claim_swap_batch
+        || options.wallet_deadlines
+        || options.native_pool_storage
+        || options.native_pool_retirement
+    {
         node.node.set_block_interval(std::num::NonZeroU64::new(1000).unwrap());
     }
     let result = (|| -> Result<()> {
@@ -973,6 +985,9 @@ fn execute(options: &Options) -> Result<()> {
         }
         if options.native_pool_storage {
             return native_pool::storage::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes);
+        }
+        if options.native_pool_retirement {
+            return native_pool::retirement::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes);
         }
         if options.signed_claim_intent {
             let verifier = options.bip340_elf.as_deref().context("missing pinned BIP340 ELF")?;

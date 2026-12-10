@@ -50,3 +50,8 @@ the Architect independently verifies the exact frozen sources and that
 the Developer build emits the executable without checker sidecars. The
 transaction archive records execution cycles, fees, witnesses and
 resolved inputs in `target/finance-protocol-evidence/native-pool-retirement`.
+
+The pinned private-node fixture also submits both transitions, rolls
+them back to their live predecessors, and reuses the same signed
+transactions for re-inclusion.
+[Paired node commands](../../ckb-sdk-builder/README.md#native-pool-retirement)

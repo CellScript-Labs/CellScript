@@ -212,6 +212,13 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify native-pool retirement on paired Developer and Architect node runs.
+    CheckFinanceNativeRetirementAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify authenticated observation pages on both receipt architectures.
     CheckFinanceObservationAssurance {
         #[arg(long)]
@@ -592,6 +599,12 @@ fn main() -> ExitCode {
         }
         Command::CheckFinanceNativeStorageAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::native_pool_storage::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceNativeRetirementAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::native_pool_retirement::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

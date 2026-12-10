@@ -17,6 +17,7 @@ pub mod fee_export;
 pub mod fee_node;
 pub mod inventory;
 pub mod mixed_routes;
+pub mod native_pool_retirement;
 pub mod native_pool_storage;
 pub mod price_observation;
 pub mod tick_recovery;
