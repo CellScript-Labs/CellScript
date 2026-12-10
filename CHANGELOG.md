@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+Independent cache admission binds the complete physical frame of
+scalar forwarding Actions, including passed literals, the Boolean
+assertion and its failure edge. This admits a compact Action layout
+with the same memory and control-flow obligations as a forwarding
+Lock. Artifact cache generation v345 refreshes the verified output.
+
+Optimized source jumps that share a machine address retain all of
+their branch markers while using the aggregate lifecycle marker budget.
+The executable marker limit and typed successor checks still apply.
+Artifact cache generation v344 refreshes the affected compile products.
+
 Selected-entry range propagation can use an exact argument as the bound
 in an unsigned comparison across a helper call. Artifact cache generation
 v343 refreshes the affected output.

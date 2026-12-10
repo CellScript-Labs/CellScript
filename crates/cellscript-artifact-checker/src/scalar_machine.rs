@@ -49,7 +49,7 @@ fn scalar(ty: &str) -> bool {
     matches!(ty, "bool" | "u8" | "u16" | "u32" | "i32" | "u64")
 }
 
-fn literal(value: &TypedSemanticConstant) -> Result<u64, CheckerError> {
+pub(crate) fn literal(value: &TypedSemanticConstant) -> Result<u64, CheckerError> {
     match value {
         TypedSemanticConstant::Bool(value) => Ok(u64::from(*value)),
         TypedSemanticConstant::U8(value)

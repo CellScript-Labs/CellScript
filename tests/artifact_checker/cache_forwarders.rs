@@ -189,3 +189,29 @@ fn cache_forwarders_reject_rebound_parameter_result_frame_and_call_mutations() {
         assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
     }
 }
+
+#[test]
+fn cache_forwarders_bind_action_parameters_literal_and_assertion() {
+    let action = SOURCE
+        .replace("public lock verify", "public action verify")
+        .replace("expected: u64, offset: u64) -> bool", "expected: u64, offset: u64, alternate: bool) -> bool")
+        .replace("return (revision(index)", "return !alternate && (revision(index)")
+        .replace("check(index, expected, offset)", "require check(index, expected, offset, false);");
+    for diagnostics in ordinary_call_variants() {
+        let valid = Fixture::from_result(compile_forwarder(&action, diagnostics));
+        let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+        let entry = valid.record.entries.iter().find(|entry| entry.kind == cellscript_artifact_checker::EntryKind::Action).unwrap();
+        let owned = |pc| valid.record.blocks.iter().any(|block| block.owner_entry == entry.id && block.range.contains(pc));
+        let words = elf.instructions.iter().filter(|word| owned(word.address)).collect::<Vec<_>>();
+        let cache = words.iter().find(|word| word.word & 0x000fffff == (2 << 15 | 27 << 7 | 0x13)).unwrap();
+        assert_eq!((cache.word as i32) >> 20, 24);
+        let literal = words.iter().find(|word| word.word == 13 << 7 | 0x13).unwrap();
+        let mut switched = valid.clone();
+        switched.replace_machine_word(literal.address, literal.word | 1 << 20);
+        assert_code(&switched, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+        let branch = words.iter().find(|word| word.word & 0x01fff07f == (5 << 15 | 0x63)).unwrap();
+        let mut inverted = valid.clone();
+        inverted.replace_machine_word(branch.address, branch.word ^ (1 << 12));
+        assert_code(&inverted, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+}

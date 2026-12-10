@@ -1,4 +1,4 @@
-# Independent cache ownership for scalar forwarding Locks
+# Independent cache ownership for scalar forwarding entries
 
 [Issue #101](https://github.com/CellScript-Labs/CellScript/issues/101) records a
 general artifact-admission mismatch. A Lock with three scalar parameters can
@@ -9,12 +9,15 @@ bytes. An exact-read cache starting at byte 24 is valid in that layout.
 
 The checker retains its conservative identity-derived boundary for ordinary
 bodies. When that boundary reports a cache overlap, a separate finite machine
-contract can establish the physical layout for a scalar forwarding Lock:
+contract can establish the physical layout for a scalar forwarding Lock or
+an Action that asserts the result of a scalar call:
 
 - One through eight immutable scalar parameters, with no reference or outgoing
-  stack arguments, and one typed block containing a single ordinary helper
-  call followed by returning that call's Boolean result. The call forwards
-  each declared parameter in declaration order.
+  stack arguments. The call forwards each declared parameter in order.
+  A Lock returns the helper's Boolean result. A unit Action takes its
+  parameters from the witness and can supply trailing scalar literals.
+  Its typed continuation either returns successfully or aborts with
+  the assertion failure code.
 - The complete actual prologue, owned frame, RA/FP stores, cache initialization,
   cache register save and retained pointer, and every parameter spill are
   decoded. Parameter slots must be distinct private eight-byte regions entirely
@@ -22,7 +25,8 @@ contract can establish the physical layout for a scalar forwarding Lock:
 - Every outgoing parameter load must read its corresponding proven spill. The
   actual relocated call must enter the declared helper's prologue. Its result
   store must also stay before the cache. An optional reload reads exactly that
-  freshly written result slot.
+  freshly written result slot. The Action's literal arguments must be
+  initialized with their authenticated values in the remaining ABI registers.
 - The Boolean predicate, false-result process abort, success status and complete
   cache/RA/FP/frame restoration are decoded through the final return. Both the
   ordinary and hot-cache headers have their complete save/restore contract.
@@ -45,7 +49,8 @@ helpers. The owning regression executes real Lock groups using public entry
 witness encoding, including a renamed eight-parameter entry and the hot-cache
 header. Mutations rebind artifact, block and sidecar identities before checking
 parameter loads/stores, result storage, frame adjustments, actual call targets
-and partial entry.
+and partial entry. The Action case also checks the literal argument and the
+sense and destination of the Boolean assertion branch.
 
 The focused command is `cargo test --locked -p cellscript --test artifact_checker
 cache_forwarders -- --nocapture`. This focused evidence is separate from

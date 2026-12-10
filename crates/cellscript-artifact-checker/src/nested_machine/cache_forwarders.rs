@@ -1,9 +1,72 @@
-//! Complete physical-slot proof for a scalar forwarding Lock with an owned
-//! exact-read cache. Source identities are not physical offsets when the
-//! scalar allocator reuses a dead parameter slot for the returned predicate.
-//! This deliberately finite grammar checks every instruction and read/write;
-//! other bodies retain the conservative source-identity boundary.
+//! Complete physical-slot proof for scalar forwarding entries with an owned
+//! exact-read cache. The allocator can reuse a dead parameter slot for the
+//! Boolean result. Check the full machine body and its failure boundary
+//! before accepting a cache below the conservative source identity bound.
 use super::*;
+use crate::{EntryKind, TypedSemanticBlock, TypedSemanticEntry, TypedSemanticOperand, TypedSemanticOperation};
+
+enum Exit<'a> {
+    Lock(&'a TypedSemanticOperation),
+    Action { condition: &'a TypedSemanticOperation, success: u32, failure: u32 },
+}
+
+impl<'a> Exit<'a> {
+    fn result(&self) -> &'a TypedSemanticOperand {
+        match self {
+            Self::Lock(operation) | Self::Action { condition: operation, .. } => &operation.operands[0],
+        }
+    }
+}
+
+fn typed_forwarder(entry: &TypedSemanticEntry, kind: EntryKind) -> Result<(&TypedSemanticBlock, Exit<'_>), CheckerError> {
+    let [body, tail @ ..] = entry.blocks.as_slice() else {
+        return Err(invalid("cache forwarder has no typed body"));
+    };
+    let [_, result] = body.operations.as_slice() else {
+        return Err(invalid("cache forwarder has extra typed operations"));
+    };
+    if body.runtime_error.is_some() || !result.destinations.is_empty() || result.operands.len() != 1 {
+        return Err(invalid("cache forwarder has an invalid result"));
+    }
+    if kind == EntryKind::Lock
+        && entry.kind == "lock"
+        && entry.return_type == "bool"
+        && tail.is_empty()
+        && result.opcode == "return"
+        && body.terminator == "return"
+        && body.successors.is_empty()
+    {
+        return Ok((body, Exit::Lock(result)));
+    }
+    if kind == EntryKind::Action
+        && entry.kind == "action"
+        && entry.return_type == "unit"
+        && tail.len() == 2
+        && entry.params.iter().all(|param| param.source == "witness")
+        && result.opcode == "branch-condition"
+        && body.terminator == "branch"
+        && let [yes, no] = body.successors.as_slice()
+        && yes != no
+    {
+        let success = tail.iter().find(|block| block.id == *yes);
+        let failure = tail.iter().find(|block| block.id == *no);
+        if let (Some(success), Some(failure)) = (success, failure)
+            && success.terminator == "return"
+            && success.runtime_error.is_none()
+            && success.successors.is_empty()
+            && matches!(success.operations.as_slice(), [ret] if ret.opcode == "return" && ret.operands.is_empty() && ret.destinations.is_empty())
+            && failure.terminator == "verifier-failure"
+            && failure.successors.is_empty()
+            && failure.runtime_error.as_ref().is_some_and(|error| error.code == 5 && error.name == "assertion-failed")
+            && matches!(failure.operations.as_slice(), [fail] if fail.opcode == "verifier-failure" && fail.destinations.is_empty()
+                && matches!(fail.operands.as_slice(), [operand] if operand.local.is_none() && operand.ty == "u64"
+                    && operand.constant.as_ref().and_then(|value| crate::scalar_machine::literal(value).ok()) == Some(5)))
+        {
+            return Ok((body, Exit::Action { condition: result, success: *yes, failure: *no }));
+        }
+    }
+    Err(invalid("cache overlap lacks a complete scalar forwarding entry profile"))
+}
 
 pub(super) fn validate(
     record: &VerifiedLoweringRecord,
@@ -23,47 +86,39 @@ pub(super) fn validate(
     let entry =
         record.entries.iter().find(|entry| entry.id == owner).ok_or_else(|| invalid("cache forwarder has no machine entry"))?;
     let scalar = |ty: &str| matches!(ty, "bool" | "u8" | "u16" | "u32" | "i32" | "u64");
-    if typed.kind != "lock"
-        || entry.kind != crate::EntryKind::Lock
-        || typed.return_type != "bool"
-        || typed.params.is_empty()
+    if typed.params.is_empty()
         || typed.params.len() > 8
         || typed.params.iter().any(|param| !scalar(&param.ty) || param.reference || param.mutable)
-        || typed.blocks.len() != 1
-        || typed.blocks[0].operations.len() != 2
-        || !typed.blocks[0].successors.is_empty()
-        || typed.blocks[0].terminator != "return"
         || entry.outgoing_argument_bytes != 0
         || entry.fixed_result_abi.is_some()
         || !entry.fixed_result_calls.is_empty()
     {
-        return Err(invalid("cache overlap lacks the complete scalar forwarding Lock profile"));
+        return Err(invalid("cache overlap lacks a bounded scalar forwarding ABI"));
     }
-    let operations = &typed.blocks[0].operations;
-    let call = &operations[0];
-    let returned = &operations[1];
+    let (body, exit) = typed_forwarder(typed, entry.kind)?;
+    let call = &body.operations[0];
+    let returned = exit.result();
     let target = call.call.as_ref().ok_or_else(|| invalid("cache forwarder has no typed call"))?;
     let destination = call.destinations.first().copied().ok_or_else(|| invalid("cache forwarder has no result"))?;
     if call.opcode != "call"
         || call.destinations.len() != 1
         || target.contract != "typed-local"
         || target.return_type != "bool"
-        || target.params != typed.params.iter().map(|param| param.ty.clone()).collect::<Vec<_>>()
-        || call.operands.len() != typed.params.len()
+        || call.operands.len() > 8
+        || call.operands.len() < typed.params.len()
+        || (matches!(exit, Exit::Lock(_)) && call.operands.len() != typed.params.len())
+        || !target.params.iter().map(String::as_str).eq(call.operands.iter().map(|operand| operand.ty.as_str()))
         || call
             .operands
             .iter()
             .zip(&typed.params)
             .any(|(operand, param)| operand.local != Some(param.binding_id) || operand.ty != param.ty || operand.constant.is_some())
-        || returned.opcode != "return"
-        || !returned.destinations.is_empty()
-        || returned.operands.len() != 1
-        || returned.operands[0].local != Some(destination)
-        || returned.operands[0].ty != "bool"
-        || returned.operands[0].constant.is_some()
+        || returned.local != Some(destination)
+        || returned.ty != "bool"
+        || returned.constant.is_some()
         || !typed.locals.iter().any(|local| local.id == destination && local.ty == "bool")
     {
-        return Err(invalid("cache forwarder does not return its sole scalar call result"));
+        return Err(invalid("cache forwarder does not bind its sole scalar call and result"));
     }
     let callee = record
         .entries
@@ -108,15 +163,24 @@ pub(super) fn validate(
         }
         slots.push(offset);
     }
-    if !record
-        .blocks
-        .iter()
-        .any(|block| block.owner_entry == owner && block.lowering_block_id == Some(typed.blocks[0].id) && block.range.start == c.pc)
-    {
+    let starts_here = |block_id, pc| {
+        record
+            .blocks
+            .iter()
+            .any(|block| block.owner_entry == owner && block.lowering_block_id == Some(block_id) && block.range.start == pc)
+    };
+    if !starts_here(body.id, c.pc) {
         return Err(invalid("cache forwarder body bypasses its parameter spills"));
     }
     for (index, &offset) in slots.iter().enumerate() {
         slot(&mut c, 10 + index as u32, offset, true)?;
+    }
+    for (index, operand) in call.operands.iter().enumerate().skip(slots.len()) {
+        if operand.local.is_some() || !scalar(&operand.ty) {
+            return Err(invalid("cache forwarder has a nonliteral trailing argument"));
+        }
+        let value = operand.constant.as_ref().ok_or_else(|| invalid("cache forwarder argument has no value"))?;
+        c.constant(10 + index as u32, crate::scalar_machine::literal(value)?)?;
     }
     if !crate::checker::is_auipc(c.word()?, 1)
         || !crate::checker::is_jalr_call(c.word()?)
@@ -125,20 +189,44 @@ pub(super) fn validate(
         return Err(invalid("cache forwarder call target or register ABI changed"));
     }
     let result_slot = scalar_store(&mut c, 10, base)?;
-    // Store/load forwarding may retain a0. The diagnostic strategy reloads
-    // that same freshly written physical slot; no other read is admitted.
-    if c.words.get(&c.pc).is_some_and(|word| crate::checker::is_ld(*word, 10, 2, result_slot as i32)) {
-        slot(&mut c, 10, result_slot, true)?;
-    }
-    c.branch(1, 10, 0, Label::Ready)?;
-    c.constant(10, 5)?;
-    if Some(c.jump()?) != abort {
-        return Err(invalid("cache forwarder false predicate does not abort"));
-    }
-    c.label(Label::Ready);
-    c.constant(10, 0)?;
-    if c.jump()? != c.pc {
-        return Err(invalid("cache forwarder success bypasses its epilogue"));
+    match exit {
+        Exit::Lock(_) => {
+            // Store/load forwarding can retain a0 in the Lock guard.
+            if c.words.get(&c.pc).is_some_and(|word| crate::checker::is_ld(*word, 10, 2, result_slot as i32)) {
+                slot(&mut c, 10, result_slot, true)?;
+            }
+            c.branch(1, 10, 0, Label::Ready)?;
+            c.constant(10, 5)?;
+            if Some(c.jump()?) != abort {
+                return Err(invalid("cache forwarder false predicate does not abort"));
+            }
+            c.label(Label::Ready);
+            c.constant(10, 0)?;
+            if c.jump()? != c.pc {
+                return Err(invalid("cache forwarder success bypasses its epilogue"));
+            }
+        }
+        Exit::Action { success, failure, .. } => {
+            if c.words.get(&c.pc).is_some_and(|word| crate::checker::is_ld(*word, 5, 2, result_slot as i32)) {
+                slot(&mut c, 5, result_slot, true)?;
+            } else {
+                c.addi(5, 10, 0)?;
+            }
+            c.branch(0, 5, 0, Label::Invalid)?;
+            if !starts_here(success, c.pc) {
+                return Err(invalid("cache forwarder does not fall through to its typed success"));
+            }
+            c.constant(10, 0)?;
+            let epilogue = c.jump()?;
+            c.label(Label::Invalid);
+            if !starts_here(failure, c.pc) {
+                return Err(invalid("cache forwarder lacks its typed assertion failure"));
+            }
+            c.constant(10, 5)?;
+            if Some(c.jump()?) != abort || c.pc != epilogue {
+                return Err(invalid("cache forwarder misroutes failure or success"));
+            }
+        }
     }
     if cache.hot {
         for (index, register) in [26, 25, 24, 23, 22, 21].into_iter().enumerate().rev() {
