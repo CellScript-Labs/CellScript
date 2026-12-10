@@ -2638,15 +2638,64 @@ signed trailing proof continue to use their established formats.
 
 ### Unified observation record budget
 
-The complete price observation fixture fails at checked-module projection
-for `concentrated-swap` when it selects `verify_unified`. The same V2400
-failure occurs at the parent of the matched treasury change and at the
-treasury revision. A frozen standalone build emitted a 269,976-byte
-ELF and a 5,033,985-byte lowering record. The standalone production
-checker rejected the record against its existing 4,194,304-byte limit.
-The checked artifact path for the unified observation fixture remains
-open. Its machine checks and projection must pass under the same
-limits as the accepted fixtures.
+The price observation fixture reached the checked-module projection
+limit when it selected `verify_unified` for `concentrated-swap`.
+Both the parent of the matched treasury change and the treasury revision
+returned V2400. With the same frozen package closure, a standalone
+independent build emitted a 269,976-byte ELF and a 5,033,985-byte
+lowering record. Standalone production verification rejected the record
+against its 4,194,304-byte limit.
+
+The encoding comparison held the ELF and all decoded record fields
+fixed. Short keys alone used 4,336,199 bytes. Fixed-position rows used
+4,393,768 bytes. Short keys with full 32-byte digests in base64url used
+4,161,458 bytes. Encoding address spans as pairs left more headroom. A prototype
+that also numbered block IDs measured 4,019,008 bytes on this record.
+The compact table keeps the original block IDs as text and supports
+their full existing domain. The implemented table measured 4,064,539 bytes, a reduction of
+969,446 bytes. All 7,067 decoded blocks and every other lowering field
+matched the baseline. Earlier wire forms remain readable. The compiler
+uses the new table after its existing fallbacks and reports V2400 if
+the encoded record exceeds the same byte limit.
+
+The ELF rebuilt byte for byte with
+`cellc build --frozen --entry-action verify_unified --artifact-assurance
+independent --source-contracts --deny-fail-closed`. Independent
+`verify-artifact --production --verify-sources` accepted the new bundle.
+The emitted metadata compacted from 5,892,982 to 2,982,622 bytes, so
+`interface-diff --checked` could consume the same files within its
+existing limits. The VM fixture passed for both receipt architectures.
+The compiler cache uses generation v346. The CellScript source, ABI,
+package resolver, ELF code and Script authorization rules are shared
+with the baseline.
+
+The unchanged unified ELF exposed another limit in the node fixture.
+The initial code-and-wallet bootstrap transaction measured 540,226
+bytes in the block serialization. The pinned CKB transaction pool
+admitted up to 512,000 bytes. The SDK now measures signed bootstrap
+candidates and commits the longest prefix that fits each time. Each
+additional part spends the preceding change and preserves the original
+logical ordering of the code and wallet outputs. The fixture registers
+the exact code Cells once deployment completes. This is a deployment
+tooling correction, with the same observation and escrow Script rules.
+The unified lane deployed in two parts of 269,161 and 272,190 bytes
+in block serialization. The split lane's original signed transaction
+identities and byte sizes stayed identical.
+[CKB pool size check](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/tx-pool/src/util.rs#L56-L74)
+
+The fresh pinned-node runs committed 21 cases per split mode and 22 per
+unified mode. The unified setup added one deployment transaction. Each
+run rejected 15 signed candidates. The split and unified Architect
+Swap lowering records occupied 3,944,055 and 4,051,349 bytes. The paired
+check replayed 17 Developer bundles from frozen sources in each
+architecture and independently qualified 10 split and 9 unified
+Architect ELFs. Both architectures committed the same price
+observations and external escrow quotes.
+
+| Receipt architecture | Developer node report SHA-256 | Architect node report SHA-256 |
+| --- | --- | --- |
+| Split | `9aa6cb121266533d13c1bc710dc4239dd9e4f7dea43fd2d9e0da66de1308c97c` | `2b9a152931bf77d404b7ca2df7e16e52da5d8286f9f2395f3c754a17d7305819` |
+| Unified | `c4899f730a91d49433fefc73d40a6229e146c2e37c974f3de98ef6ad9d1ebc41` | `b2fff807abf507b1625e1420437d04f1a264c3b5e34592f03f995b41a4212a49` |
 
 ### Tagged dispatch for a linked range quote
 

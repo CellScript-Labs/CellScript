@@ -2677,7 +2677,17 @@ impl CompileResult {
             })?;
         }
 
-        let json = serde_json::to_vec_pretty(&self.metadata).map_err(|e| {
+        let serialize = || {
+            let pretty = serde_json::to_vec_pretty(&self.metadata)?;
+            if self.metadata.verified_artifact.state == VerifiedArtifactState::Emitted
+                && pretty.len() > cellscript_artifact_checker::interface::MAX_PROJECTION_FILE_BYTES
+            {
+                serde_json::to_vec(&self.metadata)
+            } else {
+                Ok(pretty)
+            }
+        };
+        let json = serialize().map_err(|e| {
             CompileError::new(format!("failed to serialize metadata: {}", e), error::Span::default())
                 .with_category(error::CompileErrorCategory::Internal)
                 .with_source(e)

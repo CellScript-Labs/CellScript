@@ -359,6 +359,7 @@ dependencies = [
 name = "cellscript-artifact-checker"
 version = "0.33.0-alpha.2"
 dependencies = [
+ "base64 0.22.1",
  "blake2b_simd",
  "clap",
  "serde",

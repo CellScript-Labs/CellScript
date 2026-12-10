@@ -1,10 +1,15 @@
 use super::{
-    backend::{cell, copy_package, Backend, Cell, Program, CELL_CAPACITY},
+    backend::{cell, copy_package, Backend, Cell, Program, CELL_CAPACITY, FEE},
     quote,
 };
 use anyhow::{Context, Result};
 use cellscript::{package::frozen_interface::EntrySelection, EntryWitnessArg as Arg};
-use ckb_types::{bytes::Bytes, packed, prelude::*};
+use ckb_types::{
+    bytes::Bytes,
+    core::{tx_pool::TRANSACTION_SIZE_LIMIT, TransactionView},
+    packed,
+    prelude::*,
+};
 use std::{fs, path::Path};
 
 pub struct Programs {
@@ -217,18 +222,36 @@ pub(super) fn deploy_code_and_fund<const N: usize>(
         }
         (key, first..outputs.len())
     });
-    outputs.push(cell(backend.owner(primary), None, vec![]));
-    let minimum = outputs.iter().map(|cell| u64::from(cell.0.capacity())).sum::<u64>() + super::backend::FEE;
-    let funds = backend.node.collect_spendable(minimum)?;
-    let mut inputs = vec![];
-    for value in funds["cells"].as_array().context("mined bootstrap cells missing")? {
-        let point = super::backend::point(value)?;
-        backend.refresh(&point)?;
-        inputs.push(point);
+    let change = cell(backend.owner(primary), None, vec![]);
+    let mut points = Vec::with_capacity(outputs.len());
+    let mut inputs = Vec::new();
+    let mut part = 1;
+    loop {
+        let remaining = &outputs[points.len()..];
+        let fixed = remaining.iter().try_fold(FEE + CELL_CAPACITY, |total, cell| {
+            total.checked_add(u64::from(cell.0.capacity())).context("bootstrap capacity overflow")
+        })?;
+        let funded = inputs.iter().try_fold(0u64, |total, point| {
+            let cell = backend.live.get(point).context("missing bootstrap change Cell")?;
+            total.checked_add(u64::from(cell.0.capacity())).context("bootstrap input capacity overflow")
+        })?;
+        let funds = backend.node.collect_spendable(fixed.saturating_sub(funded))?;
+        for value in funds["cells"].as_array().context("mined bootstrap cells missing")? {
+            let point = super::backend::point(value)?;
+            backend.refresh(&point)?;
+            inputs.push(point);
+        }
+
+        let (count, tx) = size_bounded_deployment(backend, &inputs, remaining, &change)?;
+        let label = if part == 1 { name.to_owned() } else { format!("{name}-part-{part}") };
+        let committed = backend.commit(&tx, &label)?;
+        points.extend_from_slice(&committed[..count]);
+        if points.len() == outputs.len() {
+            break;
+        }
+        inputs = vec![committed[count].clone()];
+        part += 1;
     }
-    let change = outputs.len() - 1;
-    let tx = backend.build(&inputs, outputs, change, vec![])?;
-    let points = backend.commit(&tx, name)?;
     for (index, (name, _)) in programs.iter().enumerate() {
         backend.code_points.insert((*name).to_owned(), points[index].clone());
         backend.deps.push(packed::CellDep::new_builder().out_point(points[index].clone()).build());
@@ -240,6 +263,41 @@ pub(super) fn deploy_code_and_fund<const N: usize>(
         b: packed::OutPoint::default(),
         lp: None,
     }))
+}
+
+fn size_bounded_deployment(
+    backend: &Backend,
+    inputs: &[packed::OutPoint],
+    outputs: &[Cell],
+    change: &Cell,
+) -> Result<(usize, TransactionView)> {
+    let build = |count: usize| -> Result<TransactionView> {
+        let mut batch = outputs[..count].to_vec();
+        batch.push(change.clone());
+        backend.sign(&backend.build(inputs, batch, count, vec![])?)
+    };
+    let fits = |tx: &TransactionView| tx.data().serialized_size_in_block() as u64 <= TRANSACTION_SIZE_LIMIT;
+    let complete = build(outputs.len())?;
+    if fits(&complete) {
+        return Ok((outputs.len(), complete));
+    }
+
+    // Input Locks and signature widths are fixed across these candidates.
+    // Appending an output can only increase the signed transaction size.
+    let mut lower = 0;
+    let mut upper = outputs.len();
+    let mut longest = None;
+    while upper - lower > 1 {
+        let count = lower.midpoint(upper);
+        let candidate = build(count)?;
+        if fits(&candidate) {
+            lower = count;
+            longest = Some((count, candidate));
+        } else {
+            upper = count;
+        }
+    }
+    longest.context("one bootstrap output exceeds the pinned CKB transaction pool size limit")
 }
 
 pub fn token(programs: &Programs, backend: &Backend, asset: &packed::Script, key: u8, value: u128) -> Result<Cell> {

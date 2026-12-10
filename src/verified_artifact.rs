@@ -397,6 +397,18 @@ pub(crate) fn build_verified_artifact_boundary(
         record.blocks.use_sparse_optional_encoding();
         record_bytes = canonical_bytes(&record).map_err(|error| boundary_error(error.to_string()))?;
     }
+    if record_bytes.len() as u64 > budgets.record_bytes {
+        record.blocks.use_compact_encoding();
+        record_bytes = canonical_bytes(&record).map_err(|error| boundary_error(error.to_string()))?;
+    }
+    if record_bytes.len() as u64 > budgets.record_bytes {
+        return Err(CompileError::without_span(format!(
+            "lowering record bytes {} exceed the independent verification budget {}",
+            record_bytes.len(),
+            budgets.record_bytes
+        ))
+        .with_code(cellscript_artifact_checker::CheckerRejectionCode::V2400BudgetExceeded));
+    }
     let record_hash = domain_hash_bytes(LOWERING_RECORD_SCHEMA, &record_bytes);
 
     let source_path = stable_entry_source_path(metadata);

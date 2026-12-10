@@ -558,6 +558,19 @@ record. Both sparse forms keep exact canonical wire binding and pass the
 same machine checks and verifier budgets. Pair the v2 producer with a
 checker that supports this encoding.
 
+For larger v16 records, the producer can use
+`{"compact_blocks_v1":[...]}`. This form uses short field names, address
+pairs and fixed 32-byte digests encoded as unpadded base64url. Each row
+restores the same block before verification. Its exact canonical bytes
+are bound by the source map and verified bundle identity. All record,
+graph and machine checks keep their existing limits. Independent
+emission returns `V2400` if the record is still over budget after
+compaction. Build output also uses compact JSON for independently
+verified metadata when indentation alone would exceed the checked
+interface file limit. This changes the metadata file representation and
+preserves its JSON values. Bundles with compact blocks require a checker
+that supports this wire form.
+
 When the nominal catalog would exceed 128 callable declarations, its producer
 omits the actions and locks of dependency modules. Those entries are verified
 with their own artifacts. The current module retains every local entry and the

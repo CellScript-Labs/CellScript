@@ -10,6 +10,9 @@ use serde_json::Value;
 
 use super::LoweringBlock;
 
+#[path = "block_table/compact.rs"]
+mod compact;
+
 const INVENTORIES: [&str; 4] = ["stack_slots", "scratch_register_avoid", "capabilities", "proof_ids"];
 const OPTIONAL_FIELDS: [&str; 3] = ["lowering_block_id", "typed_block_hash", "machine_label"];
 
@@ -18,6 +21,7 @@ enum Encoding {
     Dense,
     SparseInventories,
     SparseOptionalFields,
+    Compact,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +41,10 @@ impl LoweringBlocks {
 
     pub fn use_sparse_optional_encoding(&mut self) {
         self.encoding = Encoding::SparseOptionalFields;
+    }
+
+    pub fn use_compact_encoding(&mut self) {
+        self.encoding = Encoding::Compact;
     }
 }
 
@@ -100,12 +108,31 @@ impl Serialize for SparseRows<'_> {
 
 impl Serialize for LoweringBlocks {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.encoding == Encoding::Dense {
+            return self.blocks.serialize(serializer);
+        }
+        struct CompactRows<'a>(&'a [LoweringBlock]);
+
+        impl Serialize for CompactRows<'_> {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut rows = serializer.serialize_seq(Some(self.0.len()))?;
+                for block in self.0 {
+                    rows.serialize_element(&compact::BlockRef(block))?;
+                }
+                rows.end()
+            }
+        }
+
+        let mut table = serializer.serialize_map(Some(1))?;
         let key = match self.encoding {
-            Encoding::Dense => return self.blocks.serialize(serializer),
+            Encoding::Dense => unreachable!("dense block arrays are serialized before the table"),
             Encoding::SparseInventories => "omit_empty_inventories_v1",
             Encoding::SparseOptionalFields => "omit_empty_fields_v2",
+            Encoding::Compact => {
+                table.serialize_entry("compact_blocks_v1", &CompactRows(&self.blocks))?;
+                return table.end();
+            }
         };
-        let mut table = serializer.serialize_map(Some(1))?;
         table.serialize_entry(
             key,
             &SparseRows { blocks: &self.blocks, omit_null_fields: self.encoding == Encoding::SparseOptionalFields },
@@ -165,11 +192,14 @@ impl<'de> Deserialize<'de> for LoweringBlocks {
                     Inventories(#[serde(deserialize_with = "read_sparse_rows")] Vec<LoweringBlock>),
                     #[serde(rename = "omit_empty_fields_v2")]
                     OptionalFields(#[serde(deserialize_with = "read_sparse_rows")] Vec<LoweringBlock>),
+                    #[serde(rename = "compact_blocks_v1")]
+                    Compact(Vec<compact::OwnedBlock>),
                 }
 
                 let (blocks, encoding) = match Sparse::deserialize(MapAccessDeserializer::new(&mut map))? {
                     Sparse::Inventories(blocks) => (blocks, Encoding::SparseInventories),
                     Sparse::OptionalFields(blocks) => (blocks, Encoding::SparseOptionalFields),
+                    Sparse::Compact(rows) => (rows.into_iter().map(|row| row.0).collect(), Encoding::Compact),
                 };
                 if map.next_key::<serde::de::IgnoredAny>()?.is_some() {
                     return Err(serde::de::Error::custom("expected one sparse lowering block encoding"));
