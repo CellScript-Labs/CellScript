@@ -447,7 +447,10 @@ fn collection(case: &Value, previous: &Value, policy: &Policy, ledger: Option<&m
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
     let lane = developer["selected_lane"].as_str().context("missing concentrated fee lane")?;
     if matches!(lane, "concentrated-extension-pair-type" | "concentrated-extension-pair-child") {
-        return pair::check(developer_dir, architect_dir, developer, architect, cellc);
+        return pair::check(developer_dir, architect_dir, developer, architect, cellc, false);
+    }
+    if matches!(lane, "concentrated-mixed-extension-type" | "concentrated-mixed-extension-child") {
+        return pair::check(developer_dir, architect_dir, developer, architect, cellc, true);
     }
     let external = matches!(lane, "concentrated-independent-treasury" | "concentrated-independent-claims");
     let pays_claims = matches!(lane, "concentrated-protocol-claims" | "concentrated-independent-claims");
@@ -804,7 +807,10 @@ fn measurements(case: &Value) -> Result<[u64; 5]> {
 
 pub(super) fn compare_extension(type_route: &Value, child_route: &Value) -> Result<()> {
     if type_route["selected_lane"] == "concentrated-extension-pair-type" {
-        return pair::compare(type_route, child_route);
+        return pair::compare(type_route, child_route, false);
+    }
+    if type_route["selected_lane"] == "concentrated-mixed-extension-type" {
+        return pair::compare(type_route, child_route, true);
     }
     let claim = type_route["selected_lane"] == "concentrated-claim-extension-type";
     for field in crate::finance_assurance::RUN_IDENTITY_FIELDS {

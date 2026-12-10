@@ -2,6 +2,7 @@ module finance_concentrated_swap;
 
 use finance_concentrated_extension_deployment::extension_vault_code_hash;
 use finance_concentrated_extension_policy::{extension_order, extension_shape, extension_debits, extension_pair_order, extension_pair_shape, EXTENSION_PAIR_HEADER, EXTENSION_PAIR_TAPE};
+use finance_concentrated_extension_policy::{extension_mixed_pair_mode, extension_mixed_pair_order, extension_mixed_pair_shape, EXTENSION_MIXED_PAIR_TAPE_INDEX};
 use finance_claims::{ClaimData, ClaimVault};
 use finance_concentrated_claim_deployment::range_claim_code_hash;
 
@@ -270,6 +271,42 @@ public action verify_extension_pair(witness input_index: u64, witness output_ind
     }
 }
 
+public action verify_mixed_extension_pair(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if inputs == 0 {
+        require outputs == 1;
+        let receipt = source::group_output(0);
+        require ckb::cell_data_size(receipt) == 104;
+        if ckb::cell_data_u64_le(receipt, 64) == 44 {
+            require valid_mixed_pair_collection(input_index, output_index);
+        } else {
+            require (input_index == 3) && (output_index == 4) && valid_mixed_extension_pair();
+        }
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
+private fn valid_mixed_pair_collection(input_index: u64, output_index: u64) -> bool {
+    if ((input_index > 27) || (output_index > 26)) {
+        return false;
+    }
+    let receipt_index = output_index + 3;
+    if (ckb::cell_data_size(source::input(input_index)) != 504) ||
+        (ckb::cell_data_size(source::output(output_index)) != 504) ||
+        (ckb::cell_data_size(source::output(receipt_index)) != 104) {
+        return false;
+    }
+    let receipt = ckb::output::<SwapReceipt>(receipt_index).data;
+    if (receipt.mode != 44) {
+        return false;
+    }
+    bind_swap_receipt(input_index, output_index, receipt_index, receipt.pool, receipt.owner);
+    return valid_protocol_collection(input_index, output_index, receipt.owner);
+}
+
 public action verify_external_treasury(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
@@ -338,16 +375,7 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
     }
     let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
     let owner = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 32));
-    ckb::require_cell_type_hash(receipt_view, ckb::current_script_hash());
-    ckb::require_cell_type_hash(before, pool);
-    ckb::require_cell_type_hash(after, pool);
-    ckb::require_cell_lock_hash(receipt_view, owner);
-    let identity = ckb::hash_data_packed(new ReceiptOrigin {
-        pool: pool,
-        previous_tx: ckb::input_out_point_tx_hash(before),
-        previous_index: ckb::input_out_point_index(before),
-    });
-    ckb::require_cell_type_args32(receipt_view, identity.0);
+    let identity = bind_swap_receipt(input_index, output_index, receipt_index, pool, owner);
     if (mixed) {
         if (unified) {
             let deployment = Hash::from_bytes(ckb::cell_data_bytes32(before, 96));
@@ -362,6 +390,23 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
         return valid_protocol_collection(input_index, output_index, owner);
     }
     return check_execution(input_index, output_index, receipt_index, pool, owner, mode, mixed, unified);
+}
+
+private fn bind_swap_receipt(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> Hash {
+    let before = source::input(input_index);
+    let after = source::output(output_index);
+    let receipt = source::output(receipt_index);
+    ckb::require_cell_type_hash(receipt, ckb::current_script_hash());
+    ckb::require_cell_type_hash(before, pool);
+    ckb::require_cell_type_hash(after, pool);
+    ckb::require_cell_lock_hash(receipt, owner);
+    let identity = ckb::hash_data_packed(new ReceiptOrigin {
+        pool: pool,
+        previous_tx: ckb::input_out_point_tx_hash(before),
+        previous_index: ckb::input_out_point_index(before),
+    });
+    ckb::require_cell_type_args32(receipt, identity.0);
+    return identity;
 }
 
 private fn range_swap_mode(mode: u64) -> bool {
@@ -649,6 +694,210 @@ private fn check_funding_transcript(input_index: u64, output_index: u64, pool: H
     return valid_transcript_funding(proof_index, beginning, input_index, pool, price, tick, active, root, growth_a, growth_b);
 }
 
+private struct CurveState has fixed {
+    price: u128,
+    tick: u64,
+    liquidity: u128,
+    root: Hash,
+    growth_a: u128,
+    growth_b: u128,
+}
+
+private struct CurveOrder has fixed {
+    a_to_b: bool,
+    exact_input: bool,
+    specified: u128,
+    limit: u128,
+    price_limit: u128,
+    fee_bps: u64,
+    share_bps: u128,
+    closing_tick: u64,
+}
+
+private struct CurveExecution has fixed {
+    accepted: bool,
+    price: u128,
+    tick: u64,
+    liquidity: u128,
+    root: Hash,
+    growth_a: u128,
+    growth_b: u128,
+    gross: u128,
+    net: u128,
+    payout: u128,
+    protocol: u128,
+}
+
+private fn verify_curve_order(pool: Hash, initial: CurveState, order: CurveOrder, proof_index: u64,
+offset_start: u64, steps: u64) -> CurveExecution {
+    let rejected = new CurveExecution {
+        accepted: false,
+        price: initial.price,
+        tick: initial.tick,
+        liquidity: initial.liquidity,
+        root: initial.root,
+        growth_a: initial.growth_a,
+        growth_b: initial.growth_b,
+        gross: 0 as u128,
+        net: 0 as u128,
+        payout: 0 as u128,
+        protocol: 0 as u128,
+    };
+    if (steps == 0) || (steps > 8) {
+        return rejected;
+    }
+    let a_to_b = order.a_to_b;
+    let exact_input = order.exact_input;
+    let price_limit = order.price_limit;
+    let limit = order.limit;
+    let fee_bps = order.fee_bps;
+    let share_bps = order.share_bps;
+    let order_tick = order.closing_tick;
+    let source_view = source::input(proof_index);
+    let mut price = initial.price;
+    let mut tick = initial.tick;
+    let mut liquidity = initial.liquidity;
+    let mut root = initial.root;
+    let mut growth_a = initial.growth_a;
+    let mut growth_b = initial.growth_b;
+    let mut remaining = order.specified;
+    let mut gross = 0 as u128;
+    let mut net = 0 as u128;
+    let mut payout = 0 as u128;
+    let mut protocol = 0 as u128;
+    let mut stopped = false;
+    for slot in 0..8 {
+        if (slot >= steps) {
+            break;
+        }
+        if (stopped || (remaining == 0) || (price == price_limit)) {
+            return rejected;
+        }
+        let offset = offset_start + slot * STEP_BYTES;
+        let boundary = witness::u64_le(source_view, offset);
+        if ((witness::byte(source_view, offset + 40) > 1) || (witness::byte(source_view, offset + 553) > 1)) {
+            return rejected;
+        }
+        let pivot = read_tick(proof_index, offset + 8);
+        let has_boundary = boundary != NO_TICK;
+        let mut boundary_price = price_limit;
+        let mut target = price_limit;
+        let candidate = read_tick(proof_index, offset + 521);
+        if (has_boundary) {
+            if (!check_witness_swap_boundary(pool, root, tick, pivot, proof_index, offset + 73, boundary,
+            candidate, offset + 586, !a_to_b)) {
+                return rejected;
+            }
+            let quote = sqrt_price_at_tick(boundary);
+            if (!quote.accepted) {
+                return rejected;
+            }
+            boundary_price = quote.value;
+            if ((a_to_b && (boundary_price > target)) || ((!a_to_b) && (boundary_price < target))) {
+                target = boundary_price;
+            }
+        } else if (!check_witness_swap_exhaustion(pool, root, tick, pivot, proof_index, offset + 73,
+        !a_to_b)) {
+            return rejected;
+        }
+        if (liquidity == 0) {
+            if ((!has_boundary) || (boundary_price != price)) {
+                return rejected;
+            }
+        } else {
+            let step = swap_step(price, target, liquidity, remaining, fee_bps, a_to_b, exact_input);
+            let input = step.net_in + step.fee;
+            let consumed = if exact_input {
+                input
+            } else {
+                step.amount_out
+            };
+            if ((!step.accepted) || (consumed > remaining)) {
+                return rejected;
+            }
+            remaining = remaining - consumed;
+            gross = gross + input;
+            net = net + step.net_in;
+            payout = payout + step.amount_out;
+            price = step.price;
+            let cut = step.fee * share_bps / (10000 as u128);
+            protocol = protocol + cut;
+            let growth = ((step.fee - cut) * Q64) / liquidity;
+            if (a_to_b) {
+                growth_a = growth_a + growth;
+            } else {
+                growth_b = growth_b + growth;
+            }
+        }
+        let next_root = Hash::from_bytes(witness::bytes32(source_view, offset + 1034));
+        let mut crossed = false;
+        if (has_boundary && (price == boundary_price)) {
+            let updated = if candidate.negative == a_to_b {
+                liquidity + candidate.net
+            } else {
+                if (candidate.net > liquidity) {
+                    return rejected;
+                }
+                liquidity - candidate.net
+            };
+            if (updated > MAX_AMOUNT) {
+                return rejected;
+            }
+            // Descending arrives on the right side. Update the boundary only
+            // if the order can move at least one price unit into its left side.
+            crossed = (!a_to_b) || ((price > price_limit) && can_move_left(price, updated, remaining,
+            fee_bps, exact_input));
+            if (crossed) {
+                if (!check_witness_swap_crossing(pool, boundary, candidate, proof_index, offset + 586,
+                growth_a, growth_b, next_root)) {
+                    return rejected;
+                }
+                liquidity = updated;
+                tick = if a_to_b {
+                    boundary - 1
+                } else {
+                    boundary
+                };
+                root = next_root;
+                stopped = liquidity == 0;
+            }
+        }
+        if (!crossed) {
+            if ((next_root != root) || (!price_in_tick(price, order_tick))) {
+                return rejected;
+            }
+            tick = order_tick;
+            stopped = true;
+        }
+    }
+    if or {
+        gross == 0,
+        gross > MAX_AMOUNT,
+        payout == 0,
+        payout > MAX_AMOUNT,
+        (!stopped) && (remaining != 0) && (price != price_limit),
+        exact_input && (payout < limit),
+        (!exact_input) && ((remaining != 0) || (gross > limit)),
+        tick != order_tick,
+    }
+    {
+        return rejected;
+    }
+    return new CurveExecution {
+        accepted: true,
+        price: price,
+        tick: tick,
+        liquidity: liquidity,
+        root: root,
+        growth_a: growth_a,
+        growth_b: growth_b,
+        gross: gross,
+        net: net,
+        payout: payout,
+        protocol: protocol,
+    };
+}
+
 private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash,
 mode: u64, mixed: bool, unified: bool) -> bool {
     let delegated = (mode >= 24) && (mode <= 27);
@@ -660,7 +909,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let pair_extension = mode >= 60;
     let extension = (mode >= 52) && !pair_extension;
     if pair_extension {
-        if (input_index != 0) || (output_index != 0) || !extension_pair_shape() || !authenticate_pair_vault(pool) {
+        if (input_index != 0) || (output_index != 0) || !extension_pair_shape() || !authenticate_pair_vault(pool, 7, 8) {
             return false;
         }
     } else if extension {
@@ -852,11 +1101,6 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let mut root = previous.tick_root;
     let mut growth_a = previous.fee_growth_a;
     let mut growth_b = previous.fee_growth_b;
-    let mut gross = 0 as u128;
-    let mut protocol = 0 as u128;
-    let mut net = 0 as u128;
-    let mut payout = 0 as u128;
-    let mut stopped = false;
     if (mixed) {
         let position_in = source::input(input_index + 3);
         let position_out = source::output(output_index + 3);
@@ -930,325 +1174,391 @@ mode: u64, mixed: bool, unified: bool) -> bool {
         growth_a = a.growth;
         growth_b = b.growth;
     }
-    for slot in 0..16 {
-        if (slot >= slots) {
-            break;
-        }
-        if (stopped || (remaining == 0) || (price == price_limit)) {
+    let mut order_start = 0;
+    for _order_index in 0..2 {
+        let initial = new CurveState {
+            price: price,
+            tick: tick,
+            liquidity: liquidity,
+            root: root,
+            growth_a: growth_a,
+            growth_b: growth_b,
+        };
+        let curve_order = new CurveOrder {
+            a_to_b: a_to_b,
+            exact_input: exact_input,
+            specified: remaining,
+            limit: limit,
+            price_limit: price_limit,
+            fee_bps: fee_bps,
+            share_bps: share_bps,
+            closing_tick: order_tick,
+        };
+        let execution = verify_curve_order(pool, initial, curve_order, proof_index,
+            beginning + header_bytes + order_start * STEP_BYTES, order_end - order_start);
+        if !execution.accepted {
             return false;
         }
-        let offset = beginning + header_bytes + slot * STEP_BYTES;
-        let boundary = witness::u64_le(source_view, offset);
-        if ((witness::byte(source_view, offset + 40) > 1) || (witness::byte(source_view, offset + 553) > 1)) {
-            return false;
+        price = execution.price;
+        tick = execution.tick;
+        liquidity = execution.liquidity;
+        root = execution.root;
+        growth_a = execution.growth_a;
+        growth_b = execution.growth_b;
+        let gross = execution.gross;
+        let net = execution.net;
+        let payout = execution.payout;
+        let protocol = execution.protocol;
+        let final_order = order_end == slots;
+        if ((!paired) && (!mixed)) {
+            return check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b)
+                && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout, claim_funded || (mode >= 56), protocol, external_treasury, extension)
+                && (!external_treasury || check_protocol_deposit(input_index, output_index, pool, protocol_vault_code_hash(), a_to_b, protocol));
         }
-        let pivot = read_tick(proof_index, offset + 8);
-        let has_boundary = boundary != NO_TICK;
-        let mut boundary_price = price_limit;
-        let mut target = price_limit;
-        let candidate = read_tick(proof_index, offset + 521);
-        if (has_boundary) {
-            if (!check_witness_swap_boundary(pool, root, tick, pivot, proof_index, offset + 73, boundary,
-            candidate, offset + 586, !a_to_b)) {
+        let mut upfront = gross;
+        let mut rebate = 0 as u128;
+        if pair_extension {
+            let order = extension_pair_order(final_order);
+            if !order.valid || (order.gross as u128 != gross) {
                 return false;
             }
-            let quote = sqrt_price_at_tick(boundary);
-            if (!quote.accepted) {
+            let (debit, refund) = extension_debits(order);
+            if (debit > MAX_AMOUNT) || (debit > order.maximum_wallet_debit as u128) || (refund as u128 > MAX_AMOUNT) {
                 return false;
             }
-            boundary_price = quote.value;
-            if ((a_to_b && (boundary_price > target)) || ((!a_to_b) && (boundary_price < target))) {
-                target = boundary_price;
-            }
-        } else if (!check_witness_swap_exhaustion(pool, root, tick, pivot, proof_index, offset + 73,
-        !a_to_b)) {
-            return false;
+            upfront = debit;
+            rebate = refund as u128;
         }
-        if (liquidity == 0) {
-            if ((!has_boundary) || (boundary_price != price)) {
+        let fee = gross - net - protocol;
+        if (a_to_b) {
+            if ((wallet_a < upfront) || (principal_b < payout)) {
                 return false;
             }
+            wallet_a = wallet_a - upfront + rebate;
+            wallet_b = wallet_b + payout;
+            principal_a = principal_a + net;
+            principal_b = principal_b - payout;
+            fees_a = fees_a + fee;
+            protocol_a = protocol_a + protocol;
         } else {
-            let step = swap_step(price, target, liquidity, remaining, fee_bps, a_to_b, exact_input);
-            let input = step.net_in + step.fee;
-            let consumed = if exact_input {
-                input
-            } else {
-                step.amount_out
-            };
-            if ((!step.accepted) || (consumed > remaining)) {
+            if ((wallet_b < upfront) || (principal_a < payout)) {
                 return false;
             }
-            remaining = remaining - consumed;
-            gross = gross + input;
-            net = net + step.net_in;
-            payout = payout + step.amount_out;
-            price = step.price;
-            let cut = step.fee * share_bps / (10000 as u128);
-            protocol = protocol + cut;
-            let growth = ((step.fee - cut) * Q64) / liquidity;
-            if (a_to_b) {
-                growth_a = growth_a + growth;
+            wallet_b = wallet_b - upfront + rebate;
+            wallet_a = wallet_a + payout;
+            principal_b = principal_b + net;
+            principal_a = principal_a - payout;
+            fees_b = fees_b + fee;
+            protocol_b = protocol_b + protocol;
+        }
+        if (donating) {
+            let donation = beginning + PAIR_HEADER_BYTES + (if final_order { 32 } else { 16 });
+            let a = donate(liquidity, root, witness::u64_le(source_view, donation) as u128, wallet_a, fees_a, growth_a);
+            let b = donate(liquidity, root, witness::u64_le(source_view, donation + 8) as u128, wallet_b, fees_b, growth_b);
+            if ((!a.accepted) || (!b.accepted)) {
+                return false;
+            }
+            wallet_a = a.wallet;
+            wallet_b = b.wallet;
+            fees_a = a.fees;
+            fees_b = b.fees;
+            growth_a = a.growth;
+            growth_b = b.growth;
+        }
+        if forfeiting {
+            let waived = if final_order { waive_second } else { waive_first };
+            if waived > payout {
+                return false;
+            }
+            if a_to_b {
+                wallet_b = wallet_b - waived;
+                waived_b = waived_b + waived;
             } else {
-                growth_b = growth_b + growth;
+                wallet_a = wallet_a - waived;
+                waived_a = waived_a + waived;
             }
         }
-        let next_root = Hash::from_bytes(witness::bytes32(source_view, offset + 1034));
-        let mut crossed = false;
-        if (has_boundary && (price == boundary_price)) {
-            let updated = if candidate.negative == a_to_b {
-                liquidity + candidate.net
-            } else {
-                if (candidate.net > liquidity) {
-                    return false;
-                }
-                liquidity - candidate.net
-            };
-            if (updated > MAX_AMOUNT) {
+        if ((principal_a + fees_a + retained_a + waived_a + protocol_a > MAX_AMOUNT) ||
+            (principal_b + fees_b + retained_b + waived_b + protocol_b > MAX_AMOUNT)) {
+            return false;
+        }
+        if (final_order) {
+            if delegated && (payment > gross) {
                 return false;
             }
-            // Descending arrives on the right side. Update the boundary only
-            // if the order can move at least one price unit into its left side.
-            crossed = (!a_to_b) || ((price > price_limit) && can_move_left(price, updated, remaining,
-            fee_bps, exact_input));
-            if (crossed) {
-                if (!check_witness_swap_crossing(pool, boundary, candidate, proof_index, offset + 586,
-                growth_a, growth_b, next_root)) {
-                    return false;
-                }
-                liquidity = updated;
-                tick = if a_to_b {
-                    boundary - 1
-                } else {
-                    boundary
+            if (mixed) {
+                let record = read_funding(proof_index, deposit_offset);
+                return and {
+                    wallet_a >= record.principal_a,
+                    wallet_b >= record.principal_b,
+                    price == read_u128(proof_index, beginning + 88),
+                    liquidity == read_u128(proof_index, beginning + 104),
+                    root == Hash::from_bytes(witness::bytes32(tape, 120)),
+                    growth_a == read_u128(proof_index, beginning + 152),
+                    growth_b == read_u128(proof_index, beginning + 168),
+                    check_successor(output_index, price, tick, record.active, record.root, growth_a, growth_b),
+                    ckb::cell_data_blake2b_span(source::output(output_index + 3), 80, 96) == ckb::hash_data_packed(read_funding_balance(proof_index, deposit_offset)),
+                    successor.principal_a == principal_a + record.principal_a,
+                    successor.principal_b == principal_b + record.principal_b,
+                    successor.position_fees_a == fees_a,
+                    successor.position_fees_b == fees_b,
+                    pair_output(range_wallet, owner, previous.asset_a, wallet_a - record.principal_a),
+                    pair_output(range_wallet + 1, owner, previous.asset_b, wallet_b - record.principal_b),
                 };
-                root = next_root;
-                stopped = liquidity == 0;
             }
+            return and {
+                check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b),
+                successor.principal_a == principal_a,
+                successor.principal_b == principal_b,
+                successor.position_fees_a == fees_a,
+                successor.position_fees_b == fees_b,
+                successor.protocol_fees_a == previous.protocol_fees_a + protocol_a,
+                successor.protocol_fees_b == previous.protocol_fees_b + protocol_b,
+                (!forfeiting) || ((successor.idle_surplus_a == previous.idle_surplus_a + waived_a)
+                    && (successor.idle_surplus_b == previous.idle_surplus_b + waived_b)),
+                pair_output(wallet_output_index, wallet_owner, previous.asset_a, wallet_a),
+                pair_output(wallet_output_index + 1, wallet_owner, previous.asset_b, wallet_b),
+            };
         }
-        if (!crossed) {
-            if ((next_root != root) || (!price_in_tick(price, order_tick))) {
+        if (separate_owners) {
+            if delegated {
+                if payment > payout {
+                    return false;
+                }
+                if a_to_b {
+                    wallet_b = wallet_b - payment;
+                } else {
+                    wallet_a = wallet_a - payment;
+                }
+            }
+            if ((!pair_output(wallet_output_index, wallet_owner, previous.asset_a, wallet_a)) || (!pair_output(wallet_output_index + 1,
+            wallet_owner, previous.asset_b, wallet_b))) {
                 return false;
             }
-            tick = order_tick;
-            stopped = true;
-        }
-        if (slot + 1 == order_end) {
+            let second_input = input_index + 5;
+            let second_owner = ckb::cell_lock_hash(source::input(second_input));
+            wallet_a = read_u128(proof_index, beginning + PAIR_HEADER_BYTES);
+            wallet_b = read_u128(proof_index, beginning + PAIR_HEADER_BYTES + 16);
             if or {
-                gross == 0,
-                gross > MAX_AMOUNT,
-                payout == 0,
-                payout > MAX_AMOUNT,
-                (!stopped) && (remaining != 0) && (price != price_limit),
-                exact_input && (payout < limit),
-                (!exact_input) && ((remaining != 0) || (gross > limit)),
-                tick != order_tick,
+                second_owner == owner,
+                wallet_a > MAX_AMOUNT,
+                wallet_b > MAX_AMOUNT,
+                !pair_input(second_input, second_owner, previous.asset_a, wallet_a),
+                !pair_input(second_input + 1, second_owner, previous.asset_b, wallet_b),
             }
             {
                 return false;
             }
-            let final_order = slot + 1 == slots;
-            if ((!paired) && (!mixed)) {
-                return check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b)
-                    && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout, claim_funded || (mode >= 56), protocol, external_treasury, extension)
-                    && (!external_treasury || check_protocol_deposit(input_index, output_index, pool, protocol_vault_code_hash(), a_to_b, protocol));
+            if delegated || forfeiting || pair_extension {
+                // Both wallet Lock groups authorize the trailing settlement terms.
+                let sighash_all = standard_signing_code();
+                ckb::require_cell_lock_script_hash_type(source::input(input_index + 3), sighash_all,
+                4);
+                ckb::require_cell_lock_script_hash_type(source::input(second_input), sighash_all,
+                4);
             }
-            let mut upfront = gross;
-            let mut rebate = 0 as u128;
-            if pair_extension {
-                let order = extension_pair_order(final_order);
-                if !order.valid || (order.gross as u128 != gross) {
-                    return false;
-                }
-                let (debit, refund) = extension_debits(order);
-                if (debit > MAX_AMOUNT) || (debit > order.maximum_wallet_debit as u128) || (refund as u128 > MAX_AMOUNT) {
-                    return false;
-                }
-                upfront = debit;
-                rebate = refund as u128;
-            }
-            let fee = gross - net - protocol;
-            if (a_to_b) {
-                if ((wallet_a < upfront) || (principal_b < payout)) {
-                    return false;
-                }
-                wallet_a = wallet_a - upfront + rebate;
-                wallet_b = wallet_b + payout;
-                principal_a = principal_a + net;
-                principal_b = principal_b - payout;
-                fees_a = fees_a + fee;
-                protocol_a = protocol_a + protocol;
-            } else {
-                if ((wallet_b < upfront) || (principal_a < payout)) {
-                    return false;
-                }
-                wallet_b = wallet_b - upfront + rebate;
-                wallet_a = wallet_a + payout;
-                principal_b = principal_b + net;
-                principal_a = principal_a - payout;
-                fees_b = fees_b + fee;
-                protocol_b = protocol_b + protocol;
-            }
-            if (donating) {
-                let donation = beginning + PAIR_HEADER_BYTES + (if final_order { 32 } else { 16 });
-                let a = donate(liquidity, root, witness::u64_le(source_view, donation) as u128, wallet_a, fees_a, growth_a);
-                let b = donate(liquidity, root, witness::u64_le(source_view, donation + 8) as u128, wallet_b, fees_b, growth_b);
-                if ((!a.accepted) || (!b.accepted)) {
-                    return false;
-                }
-                wallet_a = a.wallet;
-                wallet_b = b.wallet;
-                fees_a = a.fees;
-                fees_b = b.fees;
-                growth_a = a.growth;
-                growth_b = b.growth;
-            }
-            if forfeiting {
-                let waived = if final_order { waive_second } else { waive_first };
-                if waived > payout {
-                    return false;
-                }
+            if delegated {
                 if a_to_b {
-                    wallet_b = wallet_b - waived;
-                    waived_b = waived_b + waived;
+                    wallet_b = wallet_b + payment;
                 } else {
-                    wallet_a = wallet_a - waived;
-                    waived_a = waived_a + waived;
+                    wallet_a = wallet_a + payment;
                 }
-            }
-            if ((principal_a + fees_a + retained_a + waived_a + protocol_a > MAX_AMOUNT) ||
-                (principal_b + fees_b + retained_b + waived_b + protocol_b > MAX_AMOUNT)) {
-                return false;
-            }
-            if (final_order) {
-                if delegated && (payment > gross) {
+                if (wallet_a > MAX_AMOUNT) || (wallet_b > MAX_AMOUNT) {
                     return false;
                 }
-                if (mixed) {
-                    let record = read_funding(proof_index, deposit_offset);
-                    return and {
-                        wallet_a >= record.principal_a,
-                        wallet_b >= record.principal_b,
-                        price == read_u128(proof_index, beginning + 88),
-                        liquidity == read_u128(proof_index, beginning + 104),
-                        root == Hash::from_bytes(witness::bytes32(tape, 120)),
-                        growth_a == read_u128(proof_index, beginning + 152),
-                        growth_b == read_u128(proof_index, beginning + 168),
-                        check_successor(output_index, price, tick, record.active, record.root, growth_a, growth_b),
-                        ckb::cell_data_blake2b_span(source::output(output_index + 3), 80, 96) == ckb::hash_data_packed(read_funding_balance(proof_index, deposit_offset)),
-                        successor.principal_a == principal_a + record.principal_a,
-                        successor.principal_b == principal_b + record.principal_b,
-                        successor.position_fees_a == fees_a,
-                        successor.position_fees_b == fees_b,
-                        pair_output(range_wallet, owner, previous.asset_a, wallet_a - record.principal_a),
-                        pair_output(range_wallet + 1, owner, previous.asset_b, wallet_b - record.principal_b),
-                    };
-                }
-                return and {
-                    check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b),
-                    successor.principal_a == principal_a,
-                    successor.principal_b == principal_b,
-                    successor.position_fees_a == fees_a,
-                    successor.position_fees_b == fees_b,
-                    successor.protocol_fees_a == previous.protocol_fees_a + protocol_a,
-                    successor.protocol_fees_b == previous.protocol_fees_b + protocol_b,
-                    (!forfeiting) || ((successor.idle_surplus_a == previous.idle_surplus_a + waived_a)
-                        && (successor.idle_surplus_b == previous.idle_surplus_b + waived_b)),
-                    pair_output(wallet_output_index, wallet_owner, previous.asset_a, wallet_a),
-                    pair_output(wallet_output_index + 1, wallet_owner, previous.asset_b, wallet_b),
-                };
             }
-            if (separate_owners) {
-                if delegated {
-                    if payment > payout {
-                        return false;
-                    }
-                    if a_to_b {
-                        wallet_b = wallet_b - payment;
-                    } else {
-                        wallet_a = wallet_a - payment;
-                    }
-                }
-                if ((!pair_output(wallet_output_index, wallet_owner, previous.asset_a, wallet_a)) || (!pair_output(wallet_output_index + 1,
-                wallet_owner, previous.asset_b, wallet_b))) {
-                    return false;
-                }
-                let second_input = input_index + 5;
-                let second_owner = ckb::cell_lock_hash(source::input(second_input));
-                wallet_a = read_u128(proof_index, beginning + PAIR_HEADER_BYTES);
-                wallet_b = read_u128(proof_index, beginning + PAIR_HEADER_BYTES + 16);
-                if or {
-                    second_owner == owner,
-                    wallet_a > MAX_AMOUNT,
-                    wallet_b > MAX_AMOUNT,
-                    !pair_input(second_input, second_owner, previous.asset_a, wallet_a),
-                    !pair_input(second_input + 1, second_owner, previous.asset_b, wallet_b),
-                }
-                {
-                    return false;
-                }
-                if delegated || forfeiting || pair_extension {
-                    // Both wallet Lock groups authorize the trailing settlement terms.
-                    let sighash_all = standard_signing_code();
-                    ckb::require_cell_lock_script_hash_type(source::input(input_index + 3), sighash_all,
-                    4);
-                    ckb::require_cell_lock_script_hash_type(source::input(second_input), sighash_all,
-                    4);
-                }
-                if delegated {
-                    if a_to_b {
-                        wallet_b = wallet_b + payment;
-                    } else {
-                        wallet_a = wallet_a + payment;
-                    }
-                    if (wallet_a > MAX_AMOUNT) || (wallet_b > MAX_AMOUNT) {
-                        return false;
-                    }
-                }
-                wallet_owner = second_owner;
-                wallet_output_index = output_index + 6;
-            }
-            let next_mode = witness::u64_le(source_view, beginning + 16);
-            if (next_mode > 3) || (delegated && (((next_mode % 2) == 0) == a_to_b)) {
-                return false;
-            }
-            a_to_b = (next_mode % 2) == 0;
-            exact_input = next_mode < 2;
-            if pair_extension {
-                let decision = authenticated_treasury(previous.hook, fee_policy_code_hash(), previous.network, previous.fee_bps, !exact_input);
-                if !decision.accepted || (decision.revision != witness::u64_le(source_view, beginning + 120)) ||
-                    (decision.bps != witness::u64_le(source_view, beginning + 136)) || (decision.share_bps as u128 != share_bps) {
-                    return false;
-                }
-                fee_bps = decision.bps;
-            }
-            remaining = witness::u64_le(source_view, beginning + 24) as u128;
-            limit = witness::u64_le(source_view, beginning + 32) as u128;
-            price_limit = read_u128(proof_index, beginning + 40);
-            if (!valid_order(price, price_limit, remaining, limit, a_to_b)) {
-                return false;
-            }
-            order_tick = successor.tick_index;
-            order_end = slots;
-            gross = 0;
-            protocol = 0;
-            net = 0;
-            payout = 0;
-            stopped = false;
+            wallet_owner = second_owner;
+            wallet_output_index = output_index + 6;
         }
+        let next_mode = witness::u64_le(source_view, beginning + 16);
+        if (next_mode > 3) || (delegated && (((next_mode % 2) == 0) == a_to_b)) {
+            return false;
+        }
+        a_to_b = (next_mode % 2) == 0;
+        exact_input = next_mode < 2;
+        if pair_extension {
+            let decision = authenticated_treasury(previous.hook, fee_policy_code_hash(), previous.network, previous.fee_bps, !exact_input);
+            if !decision.accepted || (decision.revision != witness::u64_le(source_view, beginning + 120)) ||
+                (decision.bps != witness::u64_le(source_view, beginning + 136)) || (decision.share_bps as u128 != share_bps) {
+                return false;
+            }
+            fee_bps = decision.bps;
+        }
+        remaining = witness::u64_le(source_view, beginning + 24) as u128;
+        limit = witness::u64_le(source_view, beginning + 32) as u128;
+        price_limit = read_u128(proof_index, beginning + 40);
+        if (!valid_order(price, price_limit, remaining, limit, a_to_b)) {
+            return false;
+        }
+        order_tick = successor.tick_index;
+        order_start = order_end;
+        order_end = slots;
     }
     return false;
 }
 
-private fn authenticate_pair_vault(pool: Hash) -> bool {
-    let vault = source::input(7);
+private fn valid_mixed_extension_pair() -> bool {
+    if !extension_mixed_pair_shape() ||
+        (ckb::cell_data_size(source::input(3)) != 504) ||
+        (ckb::cell_data_size(source::output(4)) != 504) ||
+        (ckb::cell_data_size(source::output(7)) != 104) ||
+        (ckb::cell_data_size(source::input(2)) != 16) {
+        return false;
+    }
+    let receipt = ckb::output::<SwapReceipt>(7).data;
+    let previous = ckb::input::<PoolState>(3).data;
+    let successor = ckb::output::<PoolState>(4).data;
+    let claim_first = receipt.mode >= 68;
+    let claim_owner = ckb::cell_lock_hash(source::input(2));
+    let wallet_owner = ckb::cell_lock_hash(source::input(6));
+    if !extension_mixed_pair_mode(receipt.mode) ||
+        (claim_owner == wallet_owner) ||
+        (receipt.owner != (if claim_first { claim_owner } else { wallet_owner })) ||
+        (previous.fee_mode != 2) || (previous.hook_permissions != 1) ||
+        !same_accounting_scope(3, 4, false, true) ||
+        !authenticate_pair_vault(receipt.pool, 8, 11) {
+        return false;
+    }
+    bind_swap_receipt(3, 4, 7, receipt.pool, receipt.owner);
+    let sighash_all = standard_signing_code();
+    ckb::require_cell_lock_script_hash_type(source::input(2), sighash_all, 4);
+    ckb::require_cell_lock_script_hash_type(source::input(6), sighash_all, 4);
+
+    let tape_index = EXTENSION_MIXED_PAIR_TAPE_INDEX;
+    let source_view = source::input(tape_index);
+    let proof = witness::bounded_output_type(source_view, EXTENSION_PAIR_TAPE);
+    let raw = witness::bounded_raw(source_view, 65536);
+    if (raw.size < proof.size) || (proof.size <= EXTENSION_PAIR_HEADER) {
+        return false;
+    }
+    let records = proof.size - EXTENSION_PAIR_HEADER;
+    let first_steps = witness::u64_le(proof, 0);
+    let slots = records / STEP_BYTES;
+    let second_mode = witness::u64_le(proof, 16);
+    if (records % STEP_BYTES != 0) || (first_steps == 0) || (first_steps > 8) ||
+        (slots <= first_steps) || (slots - first_steps > 8) || (second_mode > 3) {
+        return false;
+    }
+    let revision = witness::u64_le(proof, 120);
+    let share = witness::u64_le(proof, 144);
+    let base = raw.size - proof.size + EXTENSION_PAIR_HEADER;
+    let retained_a = previous.extension_fees_a + previous.claim_backing_a + previous.idle_surplus_a;
+    let retained_b = previous.extension_fees_b + previous.claim_backing_b + previous.idle_surplus_b;
+    let mut principal_a = previous.principal_a;
+    let mut principal_b = previous.principal_b;
+    let mut fees_a = previous.position_fees_a;
+    let mut fees_b = previous.position_fees_b;
+    let mut protocol_a = previous.protocol_fees_a;
+    let mut protocol_b = previous.protocol_fees_b;
+    let mut curve = new CurveState {
+        price: previous.sqrt_price, tick: previous.tick_index, liquidity: previous.active_liquidity,
+        root: previous.tick_root, growth_a: previous.fee_growth_a, growth_b: previous.fee_growth_b,
+    };
+    for index in 0..2 {
+        let second = index == 1;
+        let mode = if second { second_mode } else { receipt.mode % 4 };
+        let a_to_b = mode % 2 == 0;
+        let exact_input = mode < 2;
+        let specified = (if second { witness::u64_le(proof, 24) } else { receipt.specified }) as u128;
+        let limit = (if second { witness::u64_le(proof, 32) } else { receipt.limit }) as u128;
+        let price_limit = if second { read_u128(tape_index, raw.size - proof.size + 40) } else { receipt.price_limit };
+        let rate = authenticated_treasury(previous.hook, fee_policy_code_hash(), previous.network, previous.fee_bps, !exact_input);
+        if !rate.accepted || (rate.revision != revision) ||
+            (rate.share_bps != share) || (rate.bps != witness::u64_le(proof, 128 + 8 * index)) ||
+            !valid_order(curve.price, price_limit, specified, limit, a_to_b) {
+            return false;
+        }
+        let order = new CurveOrder {
+            a_to_b: a_to_b, exact_input: exact_input, specified: specified, limit: limit, price_limit: price_limit,
+            fee_bps: rate.bps, share_bps: share as u128,
+            closing_tick: if second { successor.tick_index } else { witness::u64_le(proof, 8) },
+        };
+        let execution = verify_curve_order(receipt.pool, curve, order, tape_index,
+            base + (if second { first_steps * STEP_BYTES } else { 0 }),
+            (if second { slots - first_steps } else { first_steps }));
+        if !execution.accepted || !mixed_extension_payment(second, claim_first != second, a_to_b,
+            claim_owner, wallet_owner, previous.asset_a, previous.asset_b, execution.gross, execution.payout) {
+            return false;
+        }
+        let fee = execution.gross - execution.net - execution.protocol;
+        if a_to_b {
+            if principal_b < execution.payout {
+                return false;
+            }
+            principal_a = principal_a + execution.net;
+            principal_b = principal_b - execution.payout;
+            fees_a = fees_a + fee;
+            protocol_a = protocol_a + execution.protocol;
+        } else {
+            if principal_a < execution.payout {
+                return false;
+            }
+            principal_a = principal_a - execution.payout;
+            principal_b = principal_b + execution.net;
+            fees_b = fees_b + fee;
+            protocol_b = protocol_b + execution.protocol;
+        }
+        if (principal_a + fees_a + protocol_a + retained_a > MAX_AMOUNT) ||
+            (principal_b + fees_b + protocol_b + retained_b > MAX_AMOUNT) {
+            return false;
+        }
+        curve = new CurveState {
+            price: execution.price, tick: execution.tick, liquidity: execution.liquidity,
+            root: execution.root, growth_a: execution.growth_a, growth_b: execution.growth_b,
+        };
+    }
+    return check_successor(4, curve.price, curve.tick, curve.liquidity, curve.root, curve.growth_a, curve.growth_b) &&
+        (successor.principal_a == principal_a) && (successor.principal_b == principal_b) &&
+        (successor.position_fees_a == fees_a) && (successor.position_fees_b == fees_b) &&
+        (successor.protocol_fees_a == protocol_a) && (successor.protocol_fees_b == protocol_b);
+}
+
+private fn mixed_extension_payment(second: bool, claim: bool, a_to_b: bool, claim_owner: Hash, wallet_owner: Hash,
+asset_a: Hash, asset_b: Hash, gross: u128, payout: u128) -> bool {
+    let terms = extension_mixed_pair_order(second);
+    let (upfront, rebate) = extension_debits(terms);
+    if !terms.valid || (terms.gross as u128 != gross) || (upfront > terms.maximum_wallet_debit as u128) ||
+        (upfront > MAX_AMOUNT) || (rebate as u128 > MAX_AMOUNT) {
+        return false;
+    }
+    let proof = source::input(EXTENSION_MIXED_PAIR_TAPE_INDEX);
+    let raw = witness::bounded_raw(proof, 65536);
+    let payload = witness::bounded_output_type(proof, EXTENSION_PAIR_TAPE);
+    let opening = raw.size - payload.size + (if second { 88 } else { 56 });
+    let amount_a = read_u128(EXTENSION_MIXED_PAIR_TAPE_INDEX, opening);
+    let amount_b = read_u128(EXTENSION_MIXED_PAIR_TAPE_INDEX, opening + 16);
+    if (amount_a > MAX_AMOUNT) || (amount_b > MAX_AMOUNT) {
+        return false;
+    }
+    let sold_amount = if a_to_b { amount_a } else { amount_b };
+    let bought_amount = if a_to_b { amount_b } else { amount_a };
+    let sold = if a_to_b { asset_a } else { asset_b };
+    let bought = if a_to_b { asset_b } else { asset_a };
+    if claim {
+        return (bought_amount == 0) && (sold_amount == ckb::input::<ClaimData>(2).data.amount) &&
+            check_claim_payment(3, 4, claim_owner, sold, bought, upfront, payout);
+    }
+    if (sold_amount < upfront) || !pair_input(6, wallet_owner, asset_a, amount_a) ||
+        !pair_input(7, wallet_owner, asset_b, amount_b) {
+        return false;
+    }
+    let change = sold_amount - upfront + rebate as u128;
+    let received = bought_amount + payout;
+    let sold_slot = if a_to_b { 8 } else { 9 };
+    let bought_slot = if a_to_b { 9 } else { 8 };
+    return pair_output(sold_slot, wallet_owner, sold, change) &&
+        pair_output(bought_slot, wallet_owner, bought, received);
+}
+
+private fn authenticate_pair_vault(pool: Hash, input_index: u64, output_index: u64) -> bool {
+    let vault = source::input(input_index);
     let code = extension_vault_code_hash();
     if code == Hash::zero() {
         return false;
     }
     ckb::require_cell_type_script_hash_type(vault, code, 4);
     ckb::require_cell_type_args32(vault, pool.0);
-    ckb::require_cell_type_hash(source::output(8), ckb::cell_type_hash(vault));
+    ckb::require_cell_type_hash(source::output(output_index), ckb::cell_type_hash(vault));
     return true;
 }
 

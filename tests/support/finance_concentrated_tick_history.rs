@@ -174,6 +174,7 @@ fn replays_funding_and_crossing_witnesses_at_nonzero_coordinates_across_replacem
         position_code: [4; 32].pack(),
         receipt_code: [5; 32].pack(),
         fee_claim_code: None,
+        range_claim_code: None,
         extension_code: None,
         range_receipts: None,
     };
@@ -268,6 +269,7 @@ fn resumes_nonempty_on_disk_checkpoint_past_the_genesis_replay_limit() {
         position_code: [4; 32].pack(),
         receipt_code: [5; 32].pack(),
         fee_claim_code: None,
+        range_claim_code: None,
         extension_code: None,
         range_receipts: None,
     };
@@ -421,6 +423,7 @@ fn governed_history_replays_the_applied_rate_within_the_pool_ceiling() {
         position_code: [4; 32].pack(),
         receipt_code: [5; 32].pack(),
         fee_claim_code: None,
+        range_claim_code: None,
         extension_code: None,
         range_receipts: None,
     };

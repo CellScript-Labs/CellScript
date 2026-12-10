@@ -29,6 +29,27 @@ pub struct Order {
     pub adjustment: ExtensionAdjustment,
 }
 
+#[derive(Clone, Copy)]
+pub enum ClaimOrder {
+    First,
+    Second,
+}
+
+impl ClaimOrder {
+    pub fn index(self) -> usize {
+        match self {
+            Self::First => 0,
+            Self::Second => 1,
+        }
+    }
+}
+
+pub struct ClaimClosing {
+    pub ticket: u128,
+    pub backing: u128,
+    pub rebate: u128,
+}
+
 pub struct Execution {
     pub successor: PoolBalances,
     pub wallets: [[u128; 2]; 2],
@@ -37,6 +58,7 @@ pub struct Execution {
     pub protocol: [u128; 2],
     pub lp: [u128; 2],
     pub adjustments: [ExtensionSettlement; 2],
+    pub claim: Option<ClaimClosing>,
     pub proof: Vec<u8>,
     pub index: TickIndex,
 }
@@ -47,6 +69,7 @@ pub struct Proof<'a> {
     pub first_bps: u64,
     pub share_bps: u64,
     pub adjustments: [(ExtensionAdjustment, u128); 2],
+    pub gross: [u64; 2],
 }
 
 impl<'a> Proof<'a> {
@@ -71,6 +94,7 @@ impl<'a> Proof<'a> {
             first_bps: word(128)?,
             share_bps: word(144)?,
             adjustments: [adjustment(160)?, adjustment(192)?],
+            gross: [word(184)?, word(216)?],
         })
     }
 
@@ -91,12 +115,51 @@ impl<'a> Proof<'a> {
 }
 
 pub fn fields(pool: Digest, owner: Digest, first: Request) -> [(&'static str, Vec<u8>); 6] {
+    pair_fields(pool, owner, first, 60)
+}
+
+pub fn mixed_fields(pool: Digest, owner: Digest, first: Request, claim: ClaimOrder) -> [(&'static str, Vec<u8>); 6] {
+    pair_fields(
+        pool,
+        owner,
+        first,
+        match claim {
+            ClaimOrder::First => 68,
+            ClaimOrder::Second => 64,
+        },
+    )
+}
+
+fn pair_fields(pool: Digest, owner: Digest, first: Request, base: u64) -> [(&'static str, Vec<u8>); 6] {
     let mut fields = receipt_fields(pool, owner, first);
-    fields[2].1 = (order_words(first).0 + 60).to_le_bytes().to_vec();
+    fields[2].1 = (order_words(first).0 + base).to_le_bytes().to_vec();
     fields
 }
 
 pub fn prepare(pool: Digest, initial: PoolBalances, index: TickIndex, orders: [Order; 2], terms: Terms) -> Option<Execution> {
+    prepare_pair(pool, initial, index, orders, terms, None)
+}
+
+pub fn prepare_mixed(
+    pool: Digest,
+    initial: PoolBalances,
+    index: TickIndex,
+    orders: [Order; 2],
+    terms: Terms,
+    claim: ClaimOrder,
+    backing: u128,
+) -> Option<Execution> {
+    prepare_pair(pool, initial, index, orders, terms, Some((claim, backing)))
+}
+
+fn prepare_pair(
+    pool: Digest,
+    initial: PoolBalances,
+    index: TickIndex,
+    orders: [Order; 2],
+    terms: Terms,
+    claim: Option<(ClaimOrder, u128)>,
+) -> Option<Execution> {
     let [first, second] = orders;
     let [first_request, second_request] = orders.map(|order| order.request);
     let limit = u128::from(MAX_AMOUNT);
@@ -107,7 +170,8 @@ pub fn prepare(pool: Digest, initial: PoolBalances, index: TickIndex, orders: [O
     let intermediate = PoolBalances { revision: initial.revision, ..first_swap.successor };
     let second_swap = prepare_treasury_swap(pool, intermediate, first_swap.index, second_request, terms.share_bps, false)?;
     let mut vault = terms.opening_vault;
-    let mut settle = |order: Order, gross: u64, payout: u64| {
+    let mut closing_claim = None;
+    let mut settle = |position: usize, order: Order, gross: u64, payout: u64| {
         let sold = usize::from(order.request.direction == Direction::BToA);
         let settlement = constant_product_extension_settlement(u128::from(gross), order.maximum_debit, order.adjustment).ok()?;
         vault[sold] = match order.adjustment {
@@ -120,12 +184,25 @@ pub fn prepare(pool: Digest, initial: PoolBalances, index: TickIndex, orders: [O
         if wallet.into_iter().any(|value| value > limit) {
             return None;
         }
-        wallet[sold] = wallet[sold].checked_sub(settlement.upfront_debit)?.checked_add(settlement.rebate)?;
+        let residual = wallet[sold].checked_sub(settlement.upfront_debit)?;
+        if let Some((_, backing)) = claim.filter(|(claim, _)| claim.index() == position) {
+            if wallet[1 - sold] != 0 || wallet[sold] > backing || backing > limit {
+                return None;
+            }
+            closing_claim = Some(ClaimClosing {
+                ticket: residual,
+                backing: backing.checked_sub(settlement.upfront_debit)?,
+                rebate: settlement.rebate,
+            });
+            wallet[sold] = 0;
+        } else {
+            wallet[sold] = residual.checked_add(settlement.rebate)?;
+        }
         wallet[1 - sold] = wallet[1 - sold].checked_add(u128::from(payout))?;
         (vault[sold] <= limit && wallet.into_iter().all(|value| value <= limit)).then_some((wallet, settlement))
     };
-    let (first_wallet, first_adjustment) = settle(first, first_swap.input, first_swap.output)?;
-    let (second_wallet, second_adjustment) = settle(second, second_swap.input, second_swap.output)?;
+    let (first_wallet, first_adjustment) = settle(0, first, first_swap.input, first_swap.output)?;
+    let (second_wallet, second_adjustment) = settle(1, second, second_swap.input, second_swap.output)?;
     let mut proof = Vec::with_capacity(HEADER_BYTES + first_swap.proof.len() + second_swap.proof.len());
     let (mode, specified, bound) = order_words(second_request);
     encode_pair_opening(
@@ -160,6 +237,7 @@ pub fn prepare(pool: Digest, initial: PoolBalances, index: TickIndex, orders: [O
         protocol: [first_swap.protocol_fee, second_swap.protocol_fee],
         lp,
         adjustments: [first_adjustment, second_adjustment],
+        claim: closing_claim,
         proof,
         index: second_swap.index,
     })

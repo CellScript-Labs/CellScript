@@ -157,7 +157,7 @@ impl Ledger {
         let mut observation = json!({"asset":sold,"opening":opening,"closing":closing,"upfront_debit":upfront,"rebate":rebate});
         if let Some(ledger) = claim {
             ensure!(inputs[1].0.type_().to_opt().as_ref() == Some(&self.assets[sold]), "Claim backed by the wrong sold asset");
-            observation["claim"] = ledger.spend_extension(tx, inputs, sold, upfront, rebate)?;
+            observation["claim"] = ledger.spend_extension(tx, inputs, sold, upfront, rebate, false)?;
         } else {
             let wallet = reserve_amount(&inputs[holder].1)?;
             let refund = reserve_amount(&output(&raw, 5)?.1)?;
@@ -181,22 +181,23 @@ impl Ledger {
         inputs: &[Cell],
         sold: [usize; 2],
         proof: &[u8],
+        (pool_input, receipt_output, vault_input, vault_output): (usize, usize, usize, usize),
     ) -> Result<([u128; 2], [u128; 2])> {
         let raw = tx.raw();
-        let pool_before = raw.inputs().get(0).context("missing pair Pool input")?.previous_output();
-        let receipt = output(&raw, 3)?.0.type_().to_opt().context("missing pair receipt")?;
+        let pool_before = raw.inputs().get(pool_input).context("missing pair Pool input")?.previous_output();
+        let receipt = output(&raw, receipt_output)?.0.type_().to_opt().context("missing pair receipt")?;
         let receipt_args = ckb_blake2b256(&[self.pool.as_slice(), pool_before.as_slice()].concat())?;
         let vault = &self.cells[0].1;
         ensure!(
-            inputs[0].0.type_().to_opt().is_some_and(|script| script.calc_script_hash() == self.pool)
+            inputs[pool_input].0.type_().to_opt().is_some_and(|script| script.calc_script_hash() == self.pool)
                 && receipt.code_hash().as_slice() == &vault[192..224]
                 && receipt.hash_type().as_slice() == [4]
                 && receipt.args().raw_data().as_ref() == receipt_args
                 && proof.get(152..160) == Some(b"CPAIR1\0\0"),
             "pair receipt is outside the extension vault scope"
         );
-        coordinates(tx, 7, 7, 8)?;
-        signature(tx, 7)?;
+        coordinates(tx, vault_input, vault_input as u64, vault_output as u64)?;
+        signature(tx, vault_input)?;
         let mut close = self.balance;
         let mut upfront = [0; 2];
         let mut rebate = [0; 2];
@@ -222,7 +223,7 @@ impl Ledger {
                 "pair extension exceeds the signed debit or reserve limit"
             );
         }
-        self.advance(&raw, inputs, (7, 8), close)?;
+        self.advance(&raw, inputs, (vault_input, vault_output), close)?;
         Ok((upfront, rebate))
     }
 
@@ -288,7 +289,7 @@ fn signature(tx: &packed::Transaction, index: usize) -> Result<()> {
     Ok(())
 }
 
-fn coordinates(tx: &packed::Transaction, slot: usize, input: u64, output: u64) -> Result<()> {
+pub(super) fn coordinates(tx: &packed::Transaction, slot: usize, input: u64, output: u64) -> Result<()> {
     let payload = witness_args(tx, slot)?.input_type().to_opt().context("missing extension entry")?.raw_data();
     ensure!(
         payload.len() == 24 && &payload[..8] == b"CSARGv1\0" && word(&payload, 8)? == input && word(&payload, 16)? == output,

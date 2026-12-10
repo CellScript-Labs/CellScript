@@ -90,6 +90,36 @@ can fund a later rebate in the same batch. Both orders use a single real
 predecessor and a single physical successor for each reserve. The vault
 checks all intermediate extension balances and the final signed wallet
 payments. The direct Type and the exact child compute the same pair quote.
+
+### Ordered Claim and wallet swaps
+
+The mixed receipt accepts one Claim holder and one wallet owner. The
+receipt mode identifies which order uses the Claim. The same bounded curve
+checker applies both orders and authenticates the price, tick and pool
+liquidity carried into the second order. Each order signs its own amount,
+price and upfront debit limits.
+
+| Slots | Inputs | Outputs |
+| --- | --- | --- |
+| 0 and 1 | Claim vault and backing reserve | Continuing Claim vault and backing reserve |
+| 2 | Holder's Claim ticket | Asset purchased by the Claim holder |
+| 3 | Pool | Remaining Claim or returned ticket capacity |
+| 4 and 5 | Pool reserves A and B | Continuing pool and reserve A |
+| 6 | Wallet A | Continuing pool reserve B |
+| 7 | Wallet B | Swap Receipt Type |
+| 8 and 9 | Extension vault and reserve A | Continuing wallets A and B |
+| 10 | Extension reserve B | Claim holder's rebate or a plain Cell for zero |
+| 11 | Wallet owner's capacity funding | Continuing extension vault |
+| 12 and 13 | | Continuing extension reserves A and B |
+| 14 | | Wallet owner's capacity change |
+
+The Claim ticket and its reserve lose the curve gross plus any charge.
+The Claim rebate is a separate payment in the sold asset. The wallet
+owner funds the full upfront debit and receives any rebate in wallet
+change. The extension vault processes the two adjustments in signed
+order and checks the actual reserve successors. The direct Type computes
+the packed quote within its custody transition. The child deployment
+authenticates the exact 49-byte quote against the same transition.
 The child's 49-byte reply contains acceptance, two ending reserve balances,
 and the upfront debit and rebate for each order.
 

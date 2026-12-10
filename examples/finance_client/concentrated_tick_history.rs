@@ -10,6 +10,7 @@ use super::{
         prepare_delegated_pair, prepare_forfeiture_pair, prepare_protocol_collection, prepare_swap, prepare_swap_pair,
         prepare_treasury_swap, prepare_two_owner_swaps, receipt_script, request_from_order, PairProof, STEP_BYTES,
     },
+    concentrated_swaps::Direction,
     concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
     pool_history::{
         checked_block, read_at_node, replay_states_from, NodeHistoryError, PoolHistoryError, PoolSource, ReplayAnchor,
@@ -36,13 +37,14 @@ pub struct TickContracts<'a> {
     pub position_code: packed::Byte32,
     pub receipt_code: packed::Byte32,
     pub fee_claim_code: Option<packed::Byte32>,
+    pub range_claim_code: Option<packed::Byte32>,
     pub extension_code: Option<packed::Byte32>,
     pub range_receipts: Option<RangeReceiptContracts<'a>>,
 }
 
 #[derive(Clone)]
 pub struct RangeReceiptContracts<'a> {
-    pub swap: &'a FixedCellContract,
+    pub swap: Option<&'a FixedCellContract>,
     pub funding: Option<FundingReceiptContract<'a>>,
 }
 
@@ -437,14 +439,20 @@ fn advance(
                 && prepare_protocol_collection(prior.balances, [specified, limit])? == balances)
                 .then_some(prior.index);
         }
-        if (60..=63).contains(&mode) {
-            if !treasury || state_output != 0 || state.input_index? != 0 {
+        if (60..=71).contains(&mode) {
+            let claim = match mode {
+                60..=63 => None,
+                64..=67 => Some(extension_pair::ClaimOrder::Second),
+                _ => Some(extension_pair::ClaimOrder::First),
+            };
+            let (pool_input, pool_output, tape_index) = if claim.is_some() { (3, 4, 19) } else { (0, 0, 12) };
+            if !treasury || state_output != pool_output || state.input_index? != pool_input {
                 return None;
             }
-            let proof = witness_output(tx, 12)??;
+            let proof = witness_output(tx, tape_index)??;
             let transcript = extension_pair::Proof::parse(&proof)?;
             let first = request_from_order(mode % 4, specified, limit, price_limit, transcript.first_bps)?;
-            return advance_extension_pair(prior, balances, contracts, key, tx, &output.lock(), first, &proof, transcript);
+            return advance_extension_pair(prior, balances, contracts, key, tx, &output.lock(), first, &proof, transcript, claim);
         }
         let extension = (52..=59).contains(&mode);
         let claim_extension = (56..=59).contains(&mode);
@@ -616,7 +624,7 @@ fn advance_range_swap(
         return None;
     }
     let swap_data = data(4)?;
-    let swap = range.swap.decode_fields(&swap_data).ok()?;
+    let swap = range.swap?.decode_fields(&swap_data).ok()?;
     let swap_code = field::<32>(&swap, "swap_code")?;
     let funding_base = field::<32>(&swap, "funding_base")?;
     if field::<32>(&swap, "pool")? != pool
@@ -687,18 +695,20 @@ fn check_wallet_outputs(
     assets: &[packed::Script; 2],
     amounts: [u128; 2],
 ) -> bool {
-    (0..2).all(|asset| {
-        let Some(output) = tx.outputs().get(index + asset) else { return false };
-        let Some(data) = tx.outputs_data().get(index + asset) else { return false };
-        if output.lock() != *owner {
-            return false;
-        }
-        if amounts[asset] == 0 {
-            output.type_().is_none() && data.raw_data().is_empty()
-        } else {
-            output.type_().to_opt().as_ref() == Some(&assets[asset]) && data.raw_data().as_ref() == amounts[asset].to_le_bytes()
-        }
-    })
+    (0..2).all(|asset| wallet_asset_output(tx, index + asset, owner, &assets[asset], amounts[asset]))
+}
+
+fn wallet_asset_output(tx: &TransactionView, index: usize, owner: &packed::Script, asset: &packed::Script, amount: u128) -> bool {
+    let Some(output) = tx.outputs().get(index) else { return false };
+    let Some(data) = tx.outputs_data().get(index) else { return false };
+    if output.lock() != *owner {
+        return false;
+    }
+    if amount == 0 {
+        output.type_().is_none() && data.raw_data().is_empty()
+    } else {
+        output.type_().to_opt().as_ref() == Some(asset) && data.raw_data().as_ref() == amount.to_le_bytes()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -712,16 +722,16 @@ fn advance_extension_pair(
     first: super::concentrated_swaps::Request,
     proof: &[u8],
     transcript: extension_pair::Proof<'_>,
+    claim: Option<extension_pair::ClaimOrder>,
 ) -> Option<TickIndex> {
     let code = contracts.extension_code.as_ref()?;
     let second = transcript.orders.second;
-    let second_owner = tx.outputs().get(6)?.lock();
-    let vault = tx.outputs().get(8)?.type_().to_opt()?;
-    let data = tx.outputs_data().get(8)?.raw_data();
-    let pool = script_hash(&tx.outputs().get(0)?.type_().to_opt()?);
-    if tx.inputs().len() != 11
-        || tx.outputs().len() != 12
-        || *first_owner == second_owner
+    let (inputs, outputs, pool_slot, vault_slot) = if claim.is_some() { (12, 15, 4, 11) } else { (11, 12, 0, 8) };
+    let vault = tx.outputs().get(vault_slot)?.type_().to_opt()?;
+    let data = tx.outputs_data().get(vault_slot)?.raw_data();
+    let pool = script_hash(&tx.outputs().get(pool_slot)?.type_().to_opt()?);
+    if tx.inputs().len() != inputs
+        || tx.outputs().len() != outputs
         || first.fee_bps > key.fee
         || second.fee_bps > key.fee
         || !matches_script(&vault, code, &pool)
@@ -749,15 +759,89 @@ fn advance_extension_pair(
         extension_pair::Order { request: first, opening: openings[0], maximum_debit: first_cap, adjustment: first_adjustment },
         extension_pair::Order { request: second, opening: openings[1], maximum_debit: second_cap, adjustment: second_adjustment },
     ];
-    let plan = extension_pair::prepare(pool, prior.balances, prior.index, orders, terms)?;
+    let (plan, paid) = if let Some(claim) = claim {
+        let claim_slot = claim.index();
+        let wallet_slot = 1 - claim_slot;
+        let owner = tx.outputs().get(2)?.lock();
+        let wallet_owner = tx.outputs().get(8)?.lock();
+        if owner == wallet_owner || first_owner != (if claim_slot == 0 { &owner } else { &wallet_owner }) {
+            return None;
+        }
+        let sold = usize::from(orders[claim_slot].request.direction == Direction::BToA);
+        let (adjustment, cap) = transcript.adjustments[claim_slot];
+        let debit = super::swap_fees::constant_product_extension_settlement(u128::from(transcript.gross[claim_slot]), cap, adjustment)
+            .ok()?
+            .upfront_debit;
+        let claim_data = tx.outputs_data().get(0)?.raw_data();
+        let closing_backing = u128::from_le_bytes(claim_data.get(64..80)?.try_into().ok()?);
+        let backing = closing_backing.checked_add(debit)?;
+        let plan = extension_pair::prepare_mixed(pool, prior.balances, prior.index, orders, terms, claim, backing)?;
+        let closing = plan.claim.as_ref()?;
+        let paid = check_wallet_outputs(tx, 8, &wallet_owner, &key.assets, plan.wallets[wallet_slot])
+            && wallet_asset_output(tx, 2, &owner, &key.assets[1 - sold], plan.wallets[claim_slot][1 - sold])
+            && wallet_asset_output(tx, 10, &owner, &key.assets[sold], closing.rebate)
+            && check_mixed_claim_output(tx, contracts, key, closing, &owner, sold).is_some();
+        (plan, paid)
+    } else {
+        let second_owner = tx.outputs().get(6)?.lock();
+        let plan = extension_pair::prepare(pool, prior.balances, prior.index, orders, terms)?;
+        let paid = *first_owner != second_owner
+            && check_wallet_outputs(tx, 4, first_owner, &key.assets, plan.wallets[0])
+            && check_wallet_outputs(tx, 6, &second_owner, &key.assets, plan.wallets[1]);
+        (plan, paid)
+    };
     let expected = extension_pair::Proof::parse(&plan.proof)?;
     (plan.successor == balances
         && plan.vault == vault_balances
         && plan.proof[..extension_pair::HEADER_BYTES] == proof[..extension_pair::HEADER_BYTES]
         && transcript.orders.tapes.into_iter().zip(expected.orders.tapes).all(|(actual, expected)| same_swap_proof(actual, expected))
-        && check_wallet_outputs(tx, 4, first_owner, &key.assets, plan.wallets[0])
-        && check_wallet_outputs(tx, 6, &second_owner, &key.assets, plan.wallets[1]))
-    .then_some(plan.index)
+        && paid)
+        .then_some(plan.index)
+}
+
+fn check_mixed_claim_output(
+    tx: &TransactionView,
+    contracts: &TickContracts<'_>,
+    key: &PoolKey,
+    closing: &extension_pair::ClaimClosing,
+    owner: &packed::Script,
+    sold: usize,
+) -> Option<()> {
+    let code = contracts.range_claim_code.as_ref()?;
+    let vault = tx.outputs().get(0)?;
+    let vault_type = vault.type_().to_opt()?;
+    let vault_hash = script_hash(&vault_type);
+    let reserve = tx.outputs().get(1)?;
+    let state = tx.outputs_data().get(0)?.raw_data();
+    let backing = tx.outputs_data().get(1)?.raw_data();
+    let change = tx.outputs().get(3)?;
+    let change_data = tx.outputs_data().get(3)?.raw_data();
+    let asset = &key.assets[sold];
+    let state_code = tx.outputs().get(4)?.lock().code_hash();
+    if vault_type.code_hash() != *code
+        || vault_type.hash_type().as_slice() != [4]
+        || !matches_script(&vault.lock(), &state_code, &vault_hash)
+        || state.len() != 88
+        || state[..32] != key.network
+        || state[32..64] != script_hash(asset)
+        || state[64..80] != closing.backing.to_le_bytes()
+        || backing.len() != 112
+        || backing[..16] != closing.backing.to_le_bytes()
+        || backing[16..48] != vault_hash
+        || backing[48..80] != script_hash(&vault.lock())
+        || backing[80..112] != script_hash(asset)
+        || reserve.type_().to_opt().as_ref() != Some(asset)
+        || !matches_script(&reserve.lock(), &contracts.reserve_code, &ckb_blake2b256(&backing[16..]))
+        || change.lock() != *owner
+    {
+        return None;
+    }
+    (if closing.ticket == 0 {
+        change.type_().is_none() && change_data.is_empty()
+    } else {
+        matches_script(&change.type_().to_opt()?, code, &vault_hash) && change_data.as_ref() == closing.ticket.to_le_bytes()
+    })
+    .then_some(())
 }
 
 fn check_extension_output(

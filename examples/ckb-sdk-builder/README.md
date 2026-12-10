@@ -783,6 +783,15 @@ and rejects placing that rebate before the charge. The comparison reconciles
 both wallets, the live pool and vault reserves, and the LP and protocol
 liabilities.
 
+Use `--lane concentrated-mixed-extension-type` and
+`--lane concentrated-mixed-extension-child` with the same comparison
+command for ordered Claim and wallet settlement. One batch places the
+wallet order first and redeems the Claim ticket in full. The other
+places the Claim order first, retains part of its backing and uses its
+charge to fund a later wallet rebate. The comparison replays the signed
+Claim debit, the separate Claim payout and rebate, and the physical
+pool and extension reserve successors.
+
 ### Concentrated pool node fixture
 
 ```bash

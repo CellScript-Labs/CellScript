@@ -5,6 +5,8 @@ use super::*;
 const SEED_SECOND: &str = "range-extension-seed-second-trader";
 const OPPOSITE: &str = "range-extension-pair-opposite";
 const ORDERED: &str = "range-extension-pair-ordered-backing";
+const WALLET_FIRST: &str = "range-mixed-extension-wallet-first";
+const CLAIM_FIRST: &str = "range-mixed-extension-claim-first";
 const HEADER: usize = 224;
 const STEP: usize = 1066;
 const LIMIT: u128 = 1_000_000_000_000;
@@ -18,8 +20,17 @@ const REJECTIONS: [(&str, &[&str], i64); 6] = [
     ("range-treasury-rejects-excess-collection", &["concentrated-swap"], 5),
 ];
 
-fn tape(tx: &packed::Transaction) -> Result<ckb_types::bytes::Bytes> {
-    let proof = witness_args(tx, 12)?.output_type().to_opt().context("missing two-owner extension proof")?.raw_data();
+const MIXED_REJECTIONS: [(&str, &[&str], i64); 6] = [
+    ("range-mixed-extension-rejects-claim-cap", &["concentrated-swap", "concentrated-extension"], 5),
+    ("range-mixed-extension-rejects-diverted-rebate", &["concentrated-extension"], 47),
+    ("range-mixed-extension-rejects-second-rate", &["concentrated-swap", "concentrated-extension"], 5),
+    ("range-mixed-extension-rejects-early-rebate", &["concentrated-extension"], 5),
+    ("range-fee-rejects-governor-change", &["concentrated-fee-policy"], 47),
+    ("range-treasury-rejects-excess-collection", &["concentrated-swap"], 5),
+];
+
+fn tape(tx: &packed::Transaction, index: usize) -> Result<ckb_types::bytes::Bytes> {
+    let proof = witness_args(tx, index)?.output_type().to_opt().context("missing two-owner extension proof")?.raw_data();
     ensure!(proof.len() > HEADER && (proof.len() - HEADER).is_multiple_of(STEP), "invalid pair witness extent");
     let first_steps = usize::try_from(word(&proof, 0)?)?;
     let slots = (proof.len() - HEADER) / STEP;
@@ -67,7 +78,7 @@ fn trade(
             && owner_a != owner_b,
         "pair receipt failed to bind two distinct owner scopes"
     );
-    let proof = tape(&tx)?;
+    let proof = tape(&tx, 12)?;
     let modes = [word(&command, 64)?, word(&proof, 16)?];
     ensure!((60..=63).contains(&modes[0]) && modes[1] <= 3, "unexpected pair mode");
     let sold = modes.map(|mode| usize::from(!mode.is_multiple_of(2)));
@@ -80,7 +91,7 @@ fn trade(
         "each order must use its authenticated rate and common treasury revision"
     );
     let opening_vault = ledger.balance;
-    let (upfront, rebates) = ledger.pair(&tx, &inputs, sold, &proof)?;
+    let (upfront, rebates) = ledger.pair(&tx, &inputs, sold, &proof, (0, 3, 7, 8))?;
     let mut opening_wallets = [[0; 2]; 2];
     let mut closing_wallets = [[0; 2]; 2];
     let mut amounts = [[0; 2]; 2];
@@ -139,12 +150,173 @@ fn trade(
         );
         amounts[order] = [debit, payment];
     }
-    let prior = &inputs[0].1;
-    let next = tx_data(0)?;
+    let root = pool_accounting(&raw, &inputs, (0, 0), &ledger.assets, sold, amounts, &proof, report)?;
+    Ok(json!({"revision":policy.revision,"rates":rates,"amounts":amounts,"upfront":upfront,"rebates":rebates,
+        "opening_wallets":opening_wallets,"closing_wallets":closing_wallets,"opening_vault":opening_vault,
+        "closing_vault":ledger.balance,"protocol":report["protocol"],"lp_fee":report["lp_fee"],"tick_root":root}))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn mixed_trade(
+    case: &Value,
+    pool_predecessor: (&Value, usize),
+    wallet_predecessor: (&Value, [usize; 2]),
+    policy: &Policy,
+    ledger: &mut extension::Ledger,
+    claims: &mut claims::Ledger,
+    report: &Value,
+    claim_slot: usize,
+) -> Result<Value> {
+    let tx = signed(case)?;
+    let raw = tx.raw();
+    require_policy(&raw, policy)?;
+    ensure!(raw.inputs().len() == 12 && raw.outputs().len() == 15 && raw.outputs_data().len() == 15, "unexpected mixed pair layout");
+    let previous = signed(pool_predecessor.0)?.raw();
+    let wallet = signed(wallet_predecessor.0)?.raw();
+    let inputs = resolved_inputs(case, &raw)?;
+    for (offset, (transaction, slot)) in (pool_predecessor.1..pool_predecessor.1 + 3)
+        .map(|slot| (&previous, slot))
+        .chain(wallet_predecessor.1.into_iter().map(|slot| (&wallet, slot)))
+        .enumerate()
+    {
+        let (output, data) = &inputs[3 + offset];
+        ensure!(
+            raw.inputs().get(3 + offset).context("missing mixed input")?.previous_output()
+                == packed::OutPoint::new(transaction.calc_tx_hash(), slot as u32)
+                && transaction.outputs().get(slot).as_ref() == Some(output)
+                && transaction.outputs_data().get(slot).is_some_and(|bytes| bytes.raw_data().as_ref() == data),
+            "mixed batch used a different live pool or wallet predecessor"
+        );
+    }
+    let [claim_owner, wallet_owner] = [inputs[2].0.lock(), inputs[6].0.lock()];
+    let first_owner = if claim_slot == 0 { &claim_owner } else { &wallet_owner };
+    let tx_data = |index| -> Result<_> { Ok(raw.outputs_data().get(index).context("missing mixed pair output data")?.raw_data()) };
+    let command = tx_data(7)?;
+    let receipt = raw.outputs().get(7).context("missing mixed pair receipt")?;
+    ensure!(
+        command.len() == 104
+            && command[..32] == *ledger.pool.as_slice()
+            && command[32..64] == *first_owner.calc_script_hash().as_slice()
+            && receipt.lock() == *first_owner
+            && wallet_owner != claim_owner,
+        "mixed receipt did not bind the signed first order's owner"
+    );
+    for (slot, owner) in [(2, &claim_owner), (6, &wallet_owner)] {
+        ensure!(
+            owner.hash_type().as_slice() == [4]
+                && hex0x(owner.code_hash().as_slice()) == SIGNING_CODE
+                && witness_args(&tx, slot)?.lock().to_opt().is_some_and(|signature| signature.raw_data().len() == 65),
+            "mixed order lacks its own standard signing group"
+        );
+    }
+    extension::coordinates(&tx, 3, 3, 4)?;
+    extension::coordinates(&tx, 7, 3, 4)?;
+    let proof = tape(&tx, 19)?;
+    let modes = [word(&command, 64)?, word(&proof, 16)?];
+    let first_modes = if claim_slot == 0 { 68..=71 } else { 64..=67 };
+    ensure!(first_modes.contains(&modes[0]) && modes[1] <= 3, "mixed receipt changed funding order");
+    let sold = modes.map(|mode| usize::from(!mode.is_multiple_of(2)));
+    let rates = [word(&proof, 128)?, word(&proof, 136)?];
+    let treasury = policy.treasury.context("missing mixed pair treasury terms")?;
+    ensure!(
+        word(&proof, 120)? == policy.revision
+            && word(&proof, 144)? == treasury.share
+            && rates == modes.map(|mode| policy.rates[usize::from(mode % 4 >= 2)]),
+        "mixed pair used an incorrect live rate"
+    );
+    let opening_vault = ledger.balance;
+    let (upfront, rebates) = ledger.pair(&tx, &inputs, sold, &proof, (3, 7, 8, 11))?;
+    let claim_paid = claims.spend_extension(&tx, &inputs, sold[claim_slot], upfront[claim_slot], rebates[claim_slot], true)?;
+    let ticket = reserve_amount(&inputs[2].1)?;
+    let claim_opening_offset = if claim_slot == 0 { 56 } else { 88 };
+    ensure!(
+        reserve_amount(&proof[claim_opening_offset + 16 * sold[claim_slot]..])? == ticket
+            && reserve_amount(&proof[claim_opening_offset + 16 * (1 - sold[claim_slot])..])? == 0,
+        "signed Claim opening differs from the backed ticket"
+    );
+    let payout = raw.outputs().get(2).context("missing Claim purchase")?;
+    ensure!(
+        payout.lock() == claim_owner
+            && payout.type_().to_opt().as_ref() == Some(&ledger.assets[1 - sold[claim_slot]])
+            && tx_data(2)?.len() == 16,
+        "Claim purchase was diverted or paid in the wrong asset"
+    );
+    let claim_payout = reserve_amount(&tx_data(2)?)?;
+    let order = 1 - claim_slot;
+    let wallet_opening_offset = if order == 0 { 56 } else { 88 };
+    let mut opening = [0; 2];
+    let mut closing = [0; 2];
+    for (asset, script) in ledger.assets.iter().enumerate() {
+        let (input, input_data) = &inputs[6 + asset];
+        let output = raw.outputs().get(8 + asset).context("missing mixed wallet output")?;
+        let data = tx_data(8 + asset)?;
+        let amount = |cell: &packed::CellOutput, data: &[u8]| -> Result<u128> {
+            if cell.type_().is_none() && data.is_empty() {
+                return Ok(0);
+            }
+            ensure!(cell.type_().to_opt().as_ref() == Some(script) && data.len() == 16, "incorrect mixed wallet asset");
+            reserve_amount(data)
+        };
+        opening[asset] = amount(input, input_data)?;
+        closing[asset] = amount(&output, &data)?;
+        ensure!(
+            opening[asset] <= LIMIT
+                && closing[asset] <= LIMIT
+                && opening[asset] == reserve_amount(&proof[wallet_opening_offset + 16 * asset..])?
+                && input.lock() == wallet_owner
+                && output.lock() == wallet_owner
+                && (asset != sold[order] || (input.type_().is_some() && input.capacity() == output.capacity())),
+            "mixed order changed a signed wallet opening, owner or sold capacity"
+        );
+    }
+    ensure!(
+        opening[sold[order]].checked_sub(upfront[order]).and_then(|v| v.checked_add(rebates[order])) == Some(closing[sold[order]]),
+        "mixed wallet did not fund its own upfront debit and receive its rebate"
+    );
+    let wallet_payout = closing[1 - sold[order]].checked_sub(opening[1 - sold[order]]).context("wallet purchased balance fell")?;
+    let mut amounts = [[0; 2]; 2];
+    amounts[claim_slot][1] = claim_payout;
+    amounts[order][1] = wallet_payout;
+    for (index, row) in amounts.iter_mut().enumerate() {
+        row[0] = u128::from(word(&proof, 184 + 32 * index)?);
+        let [gross, payout] = *row;
+        let (specified, limit) =
+            if index == 0 { (word(&command, 72)?, word(&command, 80)?) } else { (word(&proof, 24)?, word(&proof, 32)?) };
+        let (specified, limit) = (u128::from(specified), u128::from(limit));
+        ensure!(
+            payout > 0
+                && payout <= LIMIT
+                && if modes[index] % 4 < 2 { gross <= specified && payout >= limit } else { payout == specified && gross <= limit },
+            "mixed order exceeded a signed curve limit"
+        );
+    }
+    let root = pool_accounting(&raw, &inputs, (3, 4), &ledger.assets, sold, amounts, &proof, report)?;
+    Ok(json!({"revision":policy.revision,"claim_order":claim_slot,"rates":rates,"amounts":amounts,
+        "upfront":upfront,"rebates":rebates,"opening_wallet":opening,"closing_wallet":closing,
+        "opening_claim":[claim_paid["opening"],claim_paid["backing_opening"]],
+        "closing_claim":[claim_paid["closing"],claim_paid["backing_closing"]],
+        "claim_payout":claim_payout,"claim_rebate":rebates[claim_slot],"opening_vault":opening_vault,
+        "closing_vault":ledger.balance,"protocol":report["protocol"],"lp_fee":report["lp_fee"],"tick_root":root}))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pool_accounting(
+    raw: &packed::RawTransaction,
+    inputs: &[(packed::CellOutput, Vec<u8>)],
+    (pool_input, pool_output): (usize, usize),
+    assets: &[packed::Script; 2],
+    sold: [usize; 2],
+    amounts: [[u128; 2]; 2],
+    proof: &[u8],
+    report: &Value,
+) -> Result<String> {
+    let tx_data = |index| -> Result<_> { Ok(raw.outputs_data().get(index).context("missing pair output data")?.raw_data()) };
+    let prior = &inputs[pool_input].1;
+    let next = tx_data(pool_output)?;
     ensure!(
         prior.len() == 504
             && next.len() == 504
-            && raw.outputs().get(0).as_ref() == Some(&inputs[0].0)
+            && raw.outputs().get(pool_output).as_ref() == Some(&inputs[pool_input].0)
             && prior[..200] == next[..200]
             && prior[368..432] == next[368..432]
             && prior[464..496] == next[464..496]
@@ -156,22 +328,26 @@ fn trade(
     let protocols_close = protocols(&next)?;
     let mut protocol = [0; 2];
     let mut lp_total = [0; 2];
-    for (asset, script) in ledger.assets.iter().enumerate() {
-        let reserve = tx_data(1 + asset)?;
-        let start = &inputs[1 + asset];
+    for (asset, script) in assets.iter().enumerate() {
+        let reserve = tx_data(pool_output + 1 + asset)?;
+        let start = &inputs[pool_input + 1 + asset];
         let prefix = |data: &[u8], offset| reserve_amount(&data[offset + 16 * asset..]);
         let curve_in: u128 = sold.iter().zip(&amounts).filter(|(side, _)| **side == asset).map(|(_, amounts)| amounts[0]).sum();
         let curve_payout: u128 = sold.iter().zip(&amounts).filter(|(side, _)| **side != asset).map(|(_, amounts)| amounts[1]).sum();
+        let reserve_closing =
+            sold.iter().zip(&amounts).try_fold(reserve_amount(&start.1)?, |balance, (&side, &[gross, payout])| {
+                let closing = if side == asset { balance.checked_add(gross) } else { balance.checked_sub(payout) };
+                closing.filter(|amount| *amount <= LIMIT).context("pair exceeded a reserve bound before settlement")
+            })?;
         protocol[asset] = protocols_close[asset].checked_sub(protocols_open[asset]).context("pair protocol inventory fell")?;
         lp_total[asset] = prefix(&next, 304)?.checked_sub(prefix(prior, 304)?).context("pair LP fee inventory fell")?;
         ensure!(
             reserve.len() == 112
                 && start.1.len() == 112
                 && reserve[16..] == start.1[16..]
-                && raw.outputs().get(1 + asset).as_ref() == Some(&start.0)
+                && raw.outputs().get(pool_output + 1 + asset).as_ref() == Some(&start.0)
                 && start.0.type_().to_opt().as_ref() == Some(script)
-                && reserve_amount(&start.1)?.checked_add(curve_in).and_then(|value| value.checked_sub(curve_payout))
-                    == Some(reserve_amount(&reserve)?)
+                && reserve_closing == reserve_amount(&reserve)?
                 && prefix(prior, 272)?
                     .checked_add(curve_in)
                     .and_then(|v| v.checked_sub(curve_payout + lp_total[asset] + protocol[asset]))
@@ -192,12 +368,17 @@ fn trade(
         totals("protocol")? == protocol && totals("lp_fee")? == lp_total,
         "per-order LP and protocol credits differ from actual liability growth"
     );
-    Ok(json!({"revision":policy.revision,"rates":rates,"amounts":amounts,"upfront":upfront,"rebates":rebates,
-        "opening_wallets":opening_wallets,"closing_wallets":closing_wallets,"opening_vault":opening_vault,
-        "closing_vault":ledger.balance,"protocol":report["protocol"],"lp_fee":report["lp_fee"],"tick_root":hex0x(&next[240..272])}))
+    Ok(hex0x(&next[240..272]))
 }
 
-pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
+pub(super) fn check(
+    developer_dir: &Path,
+    architect_dir: &Path,
+    developer: &Value,
+    architect: &Value,
+    cellc: &Path,
+    mixed: bool,
+) -> Result<()> {
     let mut cases = BTreeMap::new();
     let mut replay = Vec::new();
     for (dev, arch) in paired_cases(developer, architect)? {
@@ -212,7 +393,12 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
             replay.push(dev);
         }
     }
-    for (name, programs, exit) in REJECTIONS {
+    let count = |status| cases.values().filter(|case| case["status"] == status).count();
+    ensure!(
+        count("node-committed") == if mixed { 20 } else { 16 } && count("node-dry-run-rejected") == 6,
+        "incomplete paired settlement coverage"
+    );
+    for (name, programs, exit) in if mixed { MIXED_REJECTIONS } else { REJECTIONS } {
         let rejected = cases.get(name).with_context(|| format!("missing {name}"))?;
         let reason = rejected["observation"]["reason"].as_str().context("missing actual pair rejection reason")?.to_ascii_lowercase();
         let hashes: Vec<_> = programs.iter().map(|program| &developer["protocol_elf_hashes"][*program]).collect();
@@ -241,28 +427,77 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     let mut ledger = extension::Ledger::open(committed(GENESIS)?, &initial, codes)?;
     let opening = committed(PREFUND)?;
     let prefund = ledger.manage(opening, committed("range-extension-seed-wallet")?, [1, 3], [8, 0])?;
-    let quotes = &developer["concentrated_pools"]["extension_pairs"];
-    let first = trade(
-        committed(OPPOSITE)?,
-        committed("range-fee-adjacent-position")?,
-        (committed(SEED_SECOND)?, [0, 2, 1, 3]),
-        &initial,
-        &mut ledger,
-        &quotes[0],
-    )?;
-    let second =
-        trade(committed(ORDERED)?, committed(OPPOSITE)?, (committed(OPPOSITE)?, [4, 5, 6, 7]), &updated, &mut ledger, &quotes[1])?;
+    let (field, last, first, second) = if mixed {
+        let field = "mixed_extension_pairs";
+        let quotes = &developer["concentrated_pools"][field];
+        let seed = committed("range-extension-seed-claim-holder")?;
+        let seed_tx = signed(seed)?.raw();
+        let claim_openings = [committed("range-extension-open-claim-a")?, committed("range-extension-open-claim-b")?];
+        for (opening, slot) in claim_openings.into_iter().zip([1, 3]) {
+            let raw = signed(opening)?.raw();
+            let inputs = resolved_inputs(opening, &raw)?;
+            ensure!(
+                raw.inputs().get(0).context("missing Claim opening input")?.previous_output()
+                    == packed::OutPoint::new(seed_tx.calc_tx_hash(), slot)
+                    && seed_tx.outputs().get(slot as usize).as_ref() == Some(&inputs[0].0)
+                    && seed_tx.outputs_data().get(slot as usize).is_some_and(|data| data.raw_data().as_ref() == inputs[0].1),
+                "Claim opening did not spend the signed holder funding"
+            );
+        }
+        let mut claims = claims::Ledger::open(claim_openings, committed(GENESIS)?, &initial, codes, true)?;
+        claims.fund_extension(committed("range-extension-fund-claim-a")?, 0, 28, claim_openings[0])?;
+        claims.fund_extension(committed("range-extension-fund-claim-b")?, 1, 40, claim_openings[1])?;
+        let first = mixed_trade(
+            committed(WALLET_FIRST)?,
+            (committed("range-fee-adjacent-position")?, 0),
+            (seed, [0, 2]),
+            &initial,
+            &mut ledger,
+            &mut claims,
+            &quotes[0],
+            1,
+        )?;
+        let second = mixed_trade(
+            committed(CLAIM_FIRST)?,
+            (committed(WALLET_FIRST)?, 4),
+            (committed(WALLET_FIRST)?, [8, 9]),
+            &updated,
+            &mut ledger,
+            &mut claims,
+            &quotes[1],
+            0,
+        )?;
+        ensure!(
+            first["closing_claim"] == json!([0, 0]) && second["closing_claim"] == json!([11, 11]),
+            "mixed qualification must exercise both a full capacity refund and a continuing Claim"
+        );
+        (field, CLAIM_FIRST, first, second)
+    } else {
+        let field = "extension_pairs";
+        let quotes = &developer["concentrated_pools"][field];
+        let first = trade(
+            committed(OPPOSITE)?,
+            committed("range-fee-adjacent-position")?,
+            (committed(SEED_SECOND)?, [0, 2, 1, 3]),
+            &initial,
+            &mut ledger,
+            &quotes[0],
+        )?;
+        let second =
+            trade(committed(ORDERED)?, committed(OPPOSITE)?, (committed(OPPOSITE)?, [4, 5, 6, 7]), &updated, &mut ledger, &quotes[1])?;
+        (field, ORDERED, first, second)
+    };
     ensure!(
         second["rebates"][1].as_u64().context("missing ordered rebate")?
             > second["opening_vault"][1].as_u64().context("missing B opening backing")?,
         "ordered rebate did not depend on the first charge"
     );
     let withdrawal = ledger.manage(committed(WITHDRAW)?, opening, [3, 4], [0; 2])?;
-    let collected = collection(committed(FINAL_COLLECTION)?, committed(ORDERED)?, &updated, None)?;
+    let collected = collection(committed(FINAL_COLLECTION)?, committed(last)?, &updated, None)?;
     for report in [developer, architect] {
         let observed = &report["concentrated_pools"];
         ensure!(
-            observed["extension_pairs"] == json!([first, second])
+            observed[field] == json!([first, second])
                 && observed["extension_management"] == json!([prefund, withdrawal])
                 && observed["protocol_collections"] == json!([collected]),
             "reported pair accounting differs from actual signed settlements"
@@ -271,7 +506,7 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     qualify_pair(developer_dir, architect_dir, developer, architect, &replay, cellc, DeveloperReplay::Shared)
 }
 
-pub(super) fn compare(type_route: &Value, child: &Value) -> Result<()> {
+pub(super) fn compare(type_route: &Value, child: &Value, mixed: bool) -> Result<()> {
     for field in crate::finance_assurance::RUN_IDENTITY_FIELDS {
         ensure!(type_route[*field] == child[*field], "pair routes use different {field}");
     }
@@ -281,7 +516,9 @@ pub(super) fn compare(type_route: &Value, child: &Value) -> Result<()> {
             "pair routes use different {program} artifacts"
         );
     }
-    for (field, normalize_tick) in [("extension_pairs", true), ("extension_management", false), ("protocol_collections", true)] {
+    let (trade_field, first, last) =
+        if mixed { ("mixed_extension_pairs", WALLET_FIRST, CLAIM_FIRST) } else { ("extension_pairs", OPPOSITE, ORDERED) };
+    for (field, normalize_tick) in [(trade_field, true), ("extension_management", false), ("protocol_collections", true)] {
         let rows = |report: &Value| -> Result<Vec<_>> {
             let rows = report["concentrated_pools"][field].as_array().context("missing extension pair ledger")?;
             rows.iter()
@@ -297,27 +534,43 @@ pub(super) fn compare(type_route: &Value, child: &Value) -> Result<()> {
         ensure!(rows(type_route)? == rows(child)?, "pair architectures settled different {field}");
     }
     println!("case\tType (cycles, tx bytes, witness bytes, inputs, outputs)\tchild (same units)");
-    for name in [GENESIS, PREFUND, OPPOSITE, ORDERED, WITHDRAW, FINAL_COLLECTION] {
+    for name in [GENESIS, PREFUND, first, last, WITHDRAW, FINAL_COLLECTION] {
         let a = case(type_route, name)?;
         let b = case(child, name)?;
-        if matches!(name, OPPOSITE | ORDERED) {
+        if name == first || name == last {
             let [a, b] = [signed(a)?, signed(b)?];
             let read = |raw: &packed::RawTransaction, index| -> Result<_> {
                 Ok(raw.outputs_data().get(index).context("missing matched pair output data")?.raw_data())
             };
             let [a_raw, b_raw] = [a.raw(), b.raw()];
-            let [a_state, b_state] = [read(&a_raw, 0)?, read(&b_raw, 0)?];
+            let (state, receipt, tape_slot) = if mixed { (4, 7, 19) } else { (0, 3, 12) };
+            let [a_state, b_state] = [read(&a_raw, state)?, read(&b_raw, state)?];
             ensure!(
-                tape(&a)?[..HEADER] == tape(&b)?[..HEADER]
+                tape(&a, tape_slot)?[..HEADER] == tape(&b, tape_slot)?[..HEADER]
                     && a_state[200..240] == b_state[200..240]
                     && a_state[272..] == b_state[272..]
-                    && read(&a_raw, 3)?[64..] == read(&b_raw, 3)?[64..],
+                    && read(&a_raw, receipt)?[64..] == read(&b_raw, receipt)?[64..],
                 "{name}: architectures used different signed terms, price, principal or LP accounting"
             );
-            for slot in 4..8 {
+            let wallet_outputs = if mixed { [2, 8, 9, 10] } else { [4, 5, 6, 7] };
+            for slot in wallet_outputs {
                 ensure!(
                     a_raw.outputs().get(slot) == b_raw.outputs().get(slot) && read(&a_raw, slot)? == read(&b_raw, slot)?,
                     "{name}: architecture changed an actual wallet output"
+                );
+            }
+            if mixed {
+                let [a_ticket, b_ticket] = [
+                    a_raw.outputs().get(3).context("missing Type route Claim residual")?,
+                    b_raw.outputs().get(3).context("missing child route Claim residual")?,
+                ];
+                ensure!(
+                    a_ticket.lock() == b_ticket.lock()
+                        && a_ticket.capacity() == b_ticket.capacity()
+                        && read(&a_raw, 3)? == read(&b_raw, 3)?
+                        && read(&a_raw, 0)? == read(&b_raw, 0)?
+                        && read(&a_raw, 1)?[..16] == read(&b_raw, 1)?[..16],
+                    "{name}: architectures changed Claim reserves or the holder's residual and capacity"
                 );
             }
         }

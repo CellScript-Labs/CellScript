@@ -446,8 +446,9 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let treasury = (policy_program.entry == "verify_treasury")
         .then(|| TreasuryTerms { share_bps: 7500, beneficiary: script_hash(&node.owner(beneficiary)) });
     let claim_extension = programs.swap.entry == "verify_claim_extension";
+    let mixed_extension = programs.swap.entry == "verify_mixed_extension_pair";
     let pair_extension = programs.swap.entry == "verify_extension_pair";
-    let beneficiary_funding = match (treasury.is_some(), programs.claims.is_some() && !claim_extension) {
+    let beneficiary_funding = match (treasury.is_some(), programs.claims.is_some() && !claim_extension && !mixed_extension) {
         (true, true) => 10,
         (true, false) => 4,
         (false, _) => 0,
@@ -468,7 +469,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
                     14
                 },
             ),
-            (issuer, 3),
+            (issuer, if mixed_extension { 6 } else { 3 }),
             (governor, 5),
             (beneficiary, beneficiary_funding),
             (extension_owner.unwrap_or(beneficiary), if extension_owner.is_some() { 3 } else { 0 }),
@@ -551,9 +552,16 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             &BUDGET,
         )?;
         let mut vault = extension::Vault::connect(node, programs, &pool, owner)?;
-        let prefund = vault.manage(node, programs, &mut signer, &mut holdings, [8, if pair_extension { 0 } else { 40 }], &BUDGET)?;
+        let prefund = vault.manage(
+            node,
+            programs,
+            &mut signer,
+            &mut holdings,
+            [8, if pair_extension || mixed_extension { 0 } else { 40 }],
+            &BUDGET,
+        )?;
         trader.extension = Some(vault);
-        if pair_extension {
+        if pair_extension || mixed_extension {
             let participants = extension_pair::Participants {
                 first: &mut trader,
                 second: &mut issuer,
@@ -562,7 +570,11 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
                 authority: signer,
                 authority_holdings: holdings,
             };
-            return extension_pair::run(node, programs, &pool, &mut policy, participants, prefund);
+            return if mixed_extension {
+                extension_pair::run_mixed(node, programs, &pool, &mut policy, participants, prefund)
+            } else {
+                extension_pair::run(node, programs, &pool, &mut policy, participants, prefund)
+            };
         }
         extension_wallet = Some((signer, holdings, prefund));
     }

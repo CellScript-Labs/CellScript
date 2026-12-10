@@ -87,17 +87,20 @@ impl Ledger {
         asset: usize,
         upfront: u128,
         rebate: u128,
+        mixed: bool,
     ) -> Result<Value> {
         let raw = tx.raw();
         let index = self.tickets.iter().position(|ticket| ticket.asset == asset).context("missing live Claim for swap")?;
         let ticket = self.tickets.remove(index).context("missing Claim ticket")?;
         let owner = ticket.cell.0.lock();
+        let (fee, refund) = if mixed { (11, 10) } else { (9, 8) };
+        let fee_owner = if mixed { inputs[6].0.lock() } else { owner.clone() };
         ensure!(
             raw.inputs().get(2).context("missing spent Claim")?.previous_output() == ticket.point
                 && inputs[2] == ticket.cell
-                && inputs[9].0.lock() == owner
-                && inputs[9].0.type_().is_none()
-                && inputs[9].1.is_empty()
+                && inputs[fee].0.lock() == fee_owner
+                && inputs[fee].0.type_().is_none()
+                && inputs[fee].1.is_empty()
                 && signed_by(tx, 2)?,
             "extension swap spent a different Claim or lacked its holder signature"
         );
@@ -109,7 +112,7 @@ impl Ledger {
         let backing_opening = vault.supply;
         let backing_closing = backing_opening.checked_sub(upfront).context("extension debit exceeds real Claim backing")?;
         let remaining = output_cell(&raw, 3)?;
-        let returned = output_cell(&raw, 8)?;
+        let returned = output_cell(&raw, refund)?;
         ensure!(
             remaining.0.lock() == owner
                 && remaining.0.capacity() == ticket.cell.0.capacity()

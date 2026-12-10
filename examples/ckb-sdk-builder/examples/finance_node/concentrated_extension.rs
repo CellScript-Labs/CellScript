@@ -12,20 +12,48 @@ pub(super) struct Deployment {
     pub(super) child: Option<Program>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum SettlementShape {
+    Single,
+    WalletPair,
+    MixedPair,
+}
+
+impl SettlementShape {
+    fn child_entry(self) -> &'static str {
+        match self {
+            Self::Single => "quote_child",
+            Self::WalletPair => "quote_pair_child",
+            Self::MixedPair => "quote_mixed_pair_child",
+        }
+    }
+
+    fn type_entry(self, child: bool) -> &'static str {
+        match (self, child) {
+            (Self::Single, false) => "verify",
+            (Self::Single, true) => "verify_child",
+            (Self::WalletPair, false) => "verify_pair",
+            (Self::WalletPair, true) => "verify_pair_child",
+            (Self::MixedPair, false) => "verify_mixed_pair",
+            (Self::MixedPair, true) => "verify_mixed_pair_child",
+        }
+    }
+}
+
 impl Deployment {
-    pub(super) fn compile(node: &Backend, finance: &Path, cellc: &Path, child: bool, pair: bool) -> Result<Self> {
+    pub(super) fn compile(node: &Backend, finance: &Path, cellc: &Path, child: bool, shape: SettlementShape) -> Result<Self> {
         let artifacts = node.run_dir.join("artifacts");
         let root = finance.join("concentrated-extension");
         let child = if child {
             let child = Program::compile_entry(
                 &finance.join("concentrated-extension-policy"),
                 "concentrated-extension-child",
-                EntrySelection::Action(if pair { "quote_pair_child" } else { "quote_child" }.into()),
+                EntrySelection::Action(shape.child_entry().into()),
                 cellc,
                 node,
                 &artifacts,
             )?;
-            bind_child(&root, &child, node.deps.len(), pair)?;
+            bind_child(&root, &child, node.deps.len(), shape)?;
             Some(child)
         } else {
             None
@@ -33,15 +61,7 @@ impl Deployment {
         let vault = Program::compile_entry(
             &root,
             "concentrated-extension",
-            EntrySelection::Action(
-                match (pair, child.is_some()) {
-                    (true, true) => "verify_pair_child",
-                    (true, false) => "verify_pair",
-                    (false, true) => "verify_child",
-                    (false, false) => "verify",
-                }
-                .into(),
-            ),
+            EntrySelection::Action(shape.type_entry(child.is_some()).into()),
             cellc,
             node,
             &artifacts,
@@ -60,11 +80,12 @@ fn literal(hash: [u8; 32]) -> String {
     format!("Hash::from_bytes(b\"{bytes}\")")
 }
 
-fn bind_child(root: &Path, child: &Program, index: usize, pair: bool) -> Result<()> {
-    let (entry, transition, settled, result_bytes) = if pair {
-        ("verify_pair_child", "valid_pair_transition", "settled_pair_quote()", 49)
-    } else {
-        ("verify_child", "valid_transition", "settled_quote(vault_input == 6)", 25)
+fn bind_child(root: &Path, child: &Program, index: usize, shape: SettlementShape) -> Result<()> {
+    let entry = shape.type_entry(true);
+    let (transition, settled, result_bytes) = match shape {
+        SettlementShape::Single => ("valid_transition", "settled_quote(vault_input == 6)", 25),
+        SettlementShape::WalletPair => ("valid_pair_transition", "settled_pair_quote()", 49),
+        SettlementShape::MixedPair => ("valid_mixed_pair_transition", "settled_mixed_pair_quote()", 49),
     };
     let hash = ckb_hash::blake2b_256(child.code());
     let manager = PackageManager::new(root);

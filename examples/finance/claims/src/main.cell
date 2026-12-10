@@ -4,6 +4,7 @@ use finance_claim_deployment::{network_domain, asset_code_hash, reserve_code_has
 use finance_concentrated_position::PoolState as RangePoolState;
 use finance_concentrated_extension_deployment::extension_vault_code_hash;
 use finance_concentrated_extension_policy::{extension_order, extension_debits, extension_shape, extension_mode};
+use finance_concentrated_extension_policy::{extension_mixed_pair_mode, extension_mixed_pair_order, extension_mixed_pair_shape, EXTENSION_MIXED_PAIR_TAPE_INDEX, EXTENSION_PAIR_TAPE};
 use finance_concentrated_fee_policy::standard_signing_code;
 use finance_layouts::{AssetData, PoolState, ReserveData, ShareData};
 
@@ -46,6 +47,10 @@ public action verify_range(witness vault_input: u64, witness vault_output: u64) 
 
 public action verify_range_extension(witness vault_input: u64, witness vault_output: u64) {
     require valid_transition(vault_input, vault_output, 2, false);
+}
+
+public action verify_range_extension_pair(witness vault_input: u64, witness vault_output: u64) {
+    require valid_transition(vault_input, vault_output, 3, false);
 }
 
 // The source selector applies to deposits in the opted-in Claim deployment.
@@ -429,6 +434,8 @@ private fn valid_release(input_index: u64, output_index: u64, removed: u128, vau
         ckb::require_cell_lock_script_hash_type(ticket, standard_signing_code(), 4);
         let paid = if (range == 2) && (input_index == 2) && (output_index == 2) && extension_shape(true) {
             valid_extension_payment(owner, asset, removed)
+        } else if (range == 3) && (input_index == 2) && (output_index == 2) && extension_mixed_pair_shape() {
+            valid_mixed_extension_payment(owner, asset, removed)
         } else {
             valid_range_payment(input_index + 1, output_index, owner, asset, removed)
         };
@@ -439,6 +446,95 @@ private fn valid_release(input_index: u64, output_index: u64, removed: u128, vau
         return false;
     }
     return valid_claim_change(output_index + 1, owner, claim_type, old_amount - removed, ckb::cell_capacity(ticket));
+}
+
+private fn valid_mixed_extension_payment(owner: Hash, asset: Hash, removed: u128) -> bool {
+    let before = source::input(3);
+    let receipt = source::output(7);
+    let extension = source::input(8);
+    let code = extension_vault_code_hash();
+    if (code == Hash::zero()) || (ckb::cell_data_size(receipt) != 104) || !valid_range_scope(3, 4) {
+        return false;
+    }
+    let pool = ckb::cell_type_hash(before);
+    ckb::require_cell_type_script_hash_type(extension, code, 4);
+    ckb::require_cell_type_args32(extension, pool.0);
+    ckb::require_cell_type_hash(source::output(11), ckb::cell_type_hash(extension));
+    let mode = ckb::cell_data_u64_le(receipt, 64);
+    let tape = witness::bounded_output_type(source::input(EXTENSION_MIXED_PAIR_TAPE_INDEX), EXTENSION_PAIR_TAPE);
+    let second_mode = witness::u64_le(tape, 16);
+    let claim_first = mode >= 68;
+    let key = ckb::input::<RangePoolState>(3).data;
+    let claim_sells_a = (if claim_first { mode } else { second_mode }) % 2 == 0;
+    let wallet_sells_a = (if claim_first { second_mode } else { mode }) % 2 == 0;
+    let wallet_owner = ckb::cell_lock_hash(source::input(6));
+    if !extension_mixed_pair_mode(mode) || (second_mode > 3) || (owner == wallet_owner) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) != pool) ||
+        (asset != (if claim_sells_a { key.asset_a } else { key.asset_b })) {
+        return false;
+    }
+    let claim_order = extension_mixed_pair_order(!claim_first);
+    let wallet_order = extension_mixed_pair_order(claim_first);
+    let (upfront, _) = extension_debits(claim_order);
+    if !claim_order.valid || !wallet_order.valid || (upfront != removed) ||
+        (claim_order.gross == 0) || (wallet_order.gross == 0) ||
+        (claim_order.gross as u128 > MAX_AMOUNT) || (wallet_order.gross as u128 > MAX_AMOUNT) {
+        return false;
+    }
+    let claim_payout = swap_payment_amount(2, if claim_sells_a { key.asset_b } else { key.asset_a });
+    ckb::require_cell_lock_hash(source::output(2), owner);
+    let wallet_payout = mixed_wallet_payout(wallet_owner, if wallet_sells_a { key.asset_b } else { key.asset_a },
+        if wallet_sells_a { 1 } else { 0 });
+    if (claim_payout == 0) || (claim_payout > MAX_AMOUNT) || (wallet_payout == 0) {
+        return false;
+    }
+    let first_sells_a = mode % 2 == 0;
+    let second_sells_a = second_mode % 2 == 0;
+    let first_gross = (if claim_first { claim_order.gross } else { wallet_order.gross }) as u128;
+    let second_gross = (if claim_first { wallet_order.gross } else { claim_order.gross }) as u128;
+    let first_payout = if claim_first { claim_payout } else { wallet_payout };
+    let second_payout = if claim_first { wallet_payout } else { claim_payout };
+    return mixed_range_reserve(1, key.asset_a, first_sells_a, second_sells_a, first_gross, first_payout, second_gross, second_payout) &&
+        mixed_range_reserve(2, key.asset_b, !first_sells_a, !second_sells_a, first_gross, first_payout, second_gross, second_payout);
+}
+
+private fn mixed_wallet_payout(owner: Hash, asset: Hash, side: u64) -> u128 {
+    let input_index = 6 + side;
+    let output_index = 8 + side;
+    let before = source::input(input_index);
+    let after = source::output(output_index);
+    ckb::require_cell_lock_hash(before, owner);
+    ckb::require_cell_lock_hash(after, owner);
+    let mut opening = 0 as u128;
+    if ckb::cell_has_type(before) {
+        if (ckb::cell_data_size(before) != 16) {
+            return 0;
+        }
+        ckb::require_cell_type_hash(before, asset);
+        opening = ckb::input::<AssetData>(input_index).data.amount;
+    } else if ckb::cell_data_size(before) != 0 {
+        return 0;
+    }
+    let closing = swap_payment_amount(output_index, asset);
+    return if (closing > opening) && (closing <= MAX_AMOUNT) { closing - opening } else { 0 };
+}
+
+private fn mixed_range_reserve(offset: u64, asset: Hash, first_sells: bool, second_sells: bool, first_gross: u128,
+first_payout: u128, second_gross: u128, second_payout: u128) -> bool {
+    if (ckb::cell_data_size(source::input(3 + offset)) != RESERVE_BYTES) {
+        return false;
+    }
+    let opening = ckb::input::<ReserveData>(3 + offset).data.amount;
+    if !range_reserve(3, offset, asset, opening) || (!first_sells && (first_payout > opening)) {
+        return false;
+    }
+    let midpoint = if first_sells { opening + first_gross } else { opening - first_payout };
+    if (midpoint > MAX_AMOUNT) || (!second_sells && (second_payout > midpoint)) {
+        return false;
+    }
+    let closing = if second_sells { midpoint + second_gross } else { midpoint - second_payout };
+    let pool = source::input(3);
+    return (closing <= MAX_AMOUNT) && reserve_output(4 + offset, closing, ckb::cell_type_hash(pool), ckb::cell_lock_hash(pool), asset);
 }
 
 private fn valid_extension_payment(owner: Hash, asset: Hash, removed: u128) -> bool {
@@ -481,11 +577,7 @@ private fn range_reserve(pool_input: u64, offset: u64, asset: Hash, expected: u1
         && (data.asset == asset) && (data.amount == expected);
 }
 
-private fn valid_range_payment(pool_input: u64, payment_index: u64, owner: Hash, sold_asset: Hash, sold: u128) -> bool {
-    let pool_output = payment_index + 2;
-    if (pool_input + 2 >= ckb::cell_count(source::input(0))) || (pool_output + 2 >= ckb::cell_count(source::output(0))) {
-        return false;
-    }
+private fn valid_range_scope(pool_input: u64, pool_output: u64) -> bool {
     let before = source::input(pool_input);
     let after = source::output(pool_output);
     if (ckb::cell_data_size(before) != 504) || (ckb::cell_data_size(after) != 504) || (!ckb::cell_has_type(before)) {
@@ -501,9 +593,21 @@ private fn valid_range_payment(pool_input: u64, payment_index: u64, owner: Hash,
         return false;
     }
     let key = ckb::input::<RangePoolState>(pool_input).data;
-    if (key.network != network_domain()) || (key.asset_a == key.asset_b)
-        || (key.asset_a == Hash::zero()) || (key.asset_b == Hash::zero())
-        || ((sold_asset != key.asset_a) && (sold_asset != key.asset_b)) {
+    return (key.network == network_domain()) && (key.asset_a != key.asset_b) &&
+        (key.asset_a != Hash::zero()) && (key.asset_b != Hash::zero());
+}
+
+private fn valid_range_payment(pool_input: u64, payment_index: u64, owner: Hash, sold_asset: Hash, sold: u128) -> bool {
+    let pool_output = payment_index + 2;
+    if (pool_input + 2 >= ckb::cell_count(source::input(0))) || (pool_output + 2 >= ckb::cell_count(source::output(0))) ||
+        !valid_range_scope(pool_input, pool_output) {
+        return false;
+    }
+    let before = source::input(pool_input);
+    let pool = ckb::cell_type_hash(before);
+    let controller = ckb::cell_lock_hash(before);
+    let key = ckb::input::<RangePoolState>(pool_input).data;
+    if (sold_asset != key.asset_a) && (sold_asset != key.asset_b) {
         return false;
     }
     let a_to_b = sold_asset == key.asset_a;

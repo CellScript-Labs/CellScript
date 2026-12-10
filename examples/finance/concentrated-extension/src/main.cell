@@ -1,6 +1,7 @@
 module finance_concentrated_extension;
 
 use finance_concentrated_extension_policy::{ExtensionVault, ExtensionQuote, extension_order, live_extension_quote, extension_shape, extension_mode, extension_debits, ExtensionPairQuote, extension_pair_shape, extension_pair_order, live_extension_pair_quote, EXTENSION_PAIR_TAPE};
+use finance_concentrated_extension_policy::{extension_mixed_pair_mode, extension_mixed_pair_order, extension_mixed_pair_shape, live_extension_mixed_pair_quote, EXTENSION_MIXED_PAIR_TAPE_INDEX};
 use finance_concentrated_fee_deployment::fee_policy_code_hash;
 use finance_concentrated_fee_policy::{authenticated_treasury, standard_signing_code, treasury_governor};
 use finance_concentrated_position::PoolState;
@@ -54,6 +55,15 @@ public action verify_pair(witness vault_input: u64, witness vault_output: u64) {
     }
 }
 
+public action verify_mixed_pair(witness vault_input: u64, witness vault_output: u64) {
+    require valid_mixed_pair_transition(vault_input, vault_output);
+    if vault_input == 8 {
+        let expected = settled_mixed_pair_quote();
+        let computed = live_extension_mixed_pair_quote();
+        require expected.accepted && computed.accepted && (ckb::hash_data_packed(expected) == ckb::hash_data_packed(computed));
+    }
+}
+
 // The deployment generator adds the exact child entry here when selected.
 
 private fn valid_transition(input_index: u64, output_index: u64) -> bool {
@@ -83,6 +93,16 @@ private fn valid_pair_transition(input_index: u64, output_index: u64) -> bool {
     return extension_pair_shape() && (output_index == 8) &&
         (ckb::cell_count(source::group_input(0)) == 1) && (ckb::cell_count(source::group_output(0)) == 1) &&
         continuation(7, 8) && authenticated_receipt(0, 0, 3, 7);
+}
+
+private fn valid_mixed_pair_transition(input_index: u64, output_index: u64) -> bool {
+    if input_index != 8 {
+        return ((input_index == 0) && ((output_index == 0) || (output_index == 5))) &&
+            valid_transition(input_index, output_index);
+    }
+    return extension_mixed_pair_shape() && (output_index == 11) &&
+        (ckb::cell_count(source::group_input(0)) == 1) && (ckb::cell_count(source::group_output(0)) == 1) &&
+        continuation(8, 11) && authenticated_receipt(3, 4, 7, 8);
 }
 
 private fn opening() -> bool {
@@ -249,8 +269,39 @@ private fn settled_pair_quote() -> ExtensionPairQuote {
     return new ExtensionPairQuote {
         accepted: first.valid && second.valid && (first_mode >= 60) && (first_mode <= 63) && (second_mode <= 3) &&
             (next.balance_a <= MAX_AMOUNT) && (next.balance_b <= MAX_AMOUNT) &&
-            pair_wallet_payment(3, first_mode % 2, next.asset_a, next.asset_b, first_upfront, first_rebate as u128) &&
-            pair_wallet_payment(5, second_mode % 2, next.asset_a, next.asset_b, second_upfront, second_rebate as u128),
+            pair_wallet_payment(3, 4, first_mode % 2, next.asset_a, next.asset_b, first_upfront, first_rebate as u128) &&
+            pair_wallet_payment(5, 6, second_mode % 2, next.asset_a, next.asset_b, second_upfront, second_rebate as u128),
+        balance_a: next.balance_a as u64,
+        balance_b: next.balance_b as u64,
+        first_upfront: first_upfront as u64,
+        first_rebate: first_rebate,
+        second_upfront: second_upfront as u64,
+        second_rebate: second_rebate,
+    };
+}
+
+private fn settled_mixed_pair_quote() -> ExtensionPairQuote {
+    let first = extension_mixed_pair_order(false);
+    let second = extension_mixed_pair_order(true);
+    let proof = witness::bounded_output_type(source::input(EXTENSION_MIXED_PAIR_TAPE_INDEX), EXTENSION_PAIR_TAPE);
+    let first_mode = ckb::cell_data_u64_le(source::output(7), 64);
+    let second_mode = witness::u64_le(proof, 16);
+    let next = ckb::output::<ExtensionVault>(11).data;
+    let (first_upfront, first_rebate) = extension_debits(first);
+    let (second_upfront, second_rebate) = extension_debits(second);
+    let claim_first = first_mode >= 68;
+    let claim_mode = if claim_first { first_mode } else { second_mode };
+    let wallet_mode = if claim_first { second_mode } else { first_mode };
+    let asset = if claim_mode % 2 == 0 { next.asset_a } else { next.asset_b };
+    let claim_upfront = if claim_first { first_upfront } else { second_upfront };
+    let claim_rebate = if claim_first { first_rebate } else { second_rebate };
+    let wallet_upfront = if claim_first { second_upfront } else { first_upfront };
+    let wallet_rebate = if claim_first { second_rebate } else { first_rebate };
+    return new ExtensionPairQuote {
+        accepted: first.valid && second.valid && extension_mixed_pair_mode(first_mode) && (second_mode <= 3) &&
+            (next.balance_a <= MAX_AMOUNT) && (next.balance_b <= MAX_AMOUNT) &&
+            claim_payment(asset, claim_upfront, claim_rebate as u128, 10) &&
+            pair_wallet_payment(6, 8, wallet_mode % 2, next.asset_a, next.asset_b, wallet_upfront, wallet_rebate as u128),
         balance_a: next.balance_a as u64,
         balance_b: next.balance_b as u64,
         first_upfront: first_upfront as u64,
@@ -262,9 +313,9 @@ private fn settled_pair_quote() -> ExtensionPairQuote {
 
 // Each owner has a dedicated sold-asset input and change output. The
 // receipt binds purchased assets to the same wallets and verifies the curve.
-private fn pair_wallet_payment(first: u64, sold: u64, asset_a: Hash, asset_b: Hash, upfront: u128, rebate: u128) -> bool {
-    let input = source::input(first + sold);
-    let output = source::output(first + sold + 1);
+private fn pair_wallet_payment(input_base: u64, output_base: u64, sold: u64, asset_a: Hash, asset_b: Hash, upfront: u128, rebate: u128) -> bool {
+    let input = source::input(input_base + sold);
+    let output = source::output(output_base + sold);
     if (ckb::cell_data_size(input) != 16) || (upfront > MAX_AMOUNT) || (rebate > MAX_AMOUNT) ||
         (ckb::cell_capacity(input) != ckb::cell_capacity(output)) {
         return false;
@@ -273,7 +324,7 @@ private fn pair_wallet_payment(first: u64, sold: u64, asset_a: Hash, asset_b: Ha
     ckb::require_cell_lock_hash(output, ckb::cell_lock_hash(input));
     let asset = if sold == 0 { asset_a } else { asset_b };
     ckb::require_cell_type_hash(input, asset);
-    let amount = ckb::input::<AssetData>(first + sold).data.amount;
+    let amount = ckb::input::<AssetData>(input_base + sold).data.amount;
     if (amount > MAX_AMOUNT) || (amount < upfront) || (amount - upfront + rebate > MAX_AMOUNT) {
         return false;
     }
@@ -282,7 +333,7 @@ private fn pair_wallet_payment(first: u64, sold: u64, asset_a: Hash, asset_b: Ha
         return !ckb::cell_has_type(output) && (ckb::cell_data_size(output) == 0);
     }
     ckb::require_cell_type_hash(output, asset);
-    return (ckb::cell_data_size(output) == 16) && (ckb::output::<AssetData>(first + sold + 1).data.amount == change);
+    return (ckb::cell_data_size(output) == 16) && (ckb::output::<AssetData>(output_base + sold).data.amount == change);
 }
 
 private fn settled_quote(claims: bool) -> ExtensionQuote {
@@ -293,7 +344,7 @@ private fn settled_quote(claims: bool) -> ExtensionQuote {
     let (upfront, rebate) = extension_debits(order);
     let matched = if claims {
         let asset = if mode % 2 == 0 { next.asset_a } else { next.asset_b };
-        claim_payment(asset, upfront, rebate as u128)
+        claim_payment(asset, upfront, rebate as u128, 8)
     } else {
         let spent = ckb::input::<AssetData>(3).data.amount;
         let returned = ckb::output::<AssetData>(5).data.amount;
@@ -307,11 +358,11 @@ private fn settled_quote(claims: bool) -> ExtensionQuote {
     };
 }
 
-private fn claim_payment(asset: Hash, upfront: u128, rebate: u128) -> bool {
+private fn claim_payment(asset: Hash, upfront: u128, rebate: u128, rebate_index: u64) -> bool {
     let before = source::input(1);
     let after = source::output(1);
     let ticket = source::input(2);
-    let refund = source::output(8);
+    let refund = source::output(rebate_index);
     if (ckb::cell_data_size(before) != 112) || (ckb::cell_data_size(after) != 112) || (ckb::cell_data_size(ticket) != 16) {
         return false;
     }
@@ -327,5 +378,5 @@ private fn claim_payment(asset: Hash, upfront: u128, rebate: u128) -> bool {
         return !ckb::cell_has_type(refund) && (ckb::cell_data_size(refund) == 0);
     }
     ckb::require_cell_type_hash(refund, asset);
-    return (ckb::cell_data_size(refund) == 16) && (ckb::output::<AssetData>(8).data.amount == rebate);
+    return (ckb::cell_data_size(refund) == 16) && (ckb::output::<AssetData>(rebate_index).data.amount == rebate);
 }

@@ -167,7 +167,8 @@ impl Programs {
             | "verify_external_treasury"
             | "verify_treasury_extension"
             | "verify_claim_extension"
-            | "verify_extension_pair"),
+            | "verify_extension_pair"
+            | "verify_mixed_extension_pair"),
         ) = swap_entry
         {
             let policy_entry = if entry == "verify_governed" { "verify" } else { "verify_treasury" };
@@ -189,7 +190,12 @@ impl Programs {
             let reserve = Rc::new(compile("reserve", false)?);
             let state_lock = Rc::new(compile("concentrated-state-lock", false)?);
             let swap_entry = swap_entry.unwrap_or(if unified { "verify_unified" } else { "verify" });
-            let claim_extension = swap_entry == "verify_claim_extension";
+            let claim_extension = matches!(swap_entry, "verify_claim_extension" | "verify_mixed_extension_pair");
+            let extension_shape = match swap_entry {
+                "verify_mixed_extension_pair" => extension::SettlementShape::MixedPair,
+                "verify_extension_pair" => extension::SettlementShape::WalletPair,
+                _ => extension::SettlementShape::Single,
+            };
             let pin_policy = |fee_claim: Option<&Program>| -> Result<()> {
                 if let Some(policy) = &fee_policy {
                     let mut bindings = String::from("module finance_concentrated_fee_deployment;\n");
@@ -204,7 +210,7 @@ impl Programs {
             };
             if claim_extension {
                 pin_policy(None)?;
-                extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child, false)?);
+                extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child, extension_shape)?);
             }
             if swap_entry == "verify_claim_funding" || selection.fee_claims || claim_extension {
                 super::backed_claims::pin_claim_deployment(finance, node, &asset, &reserve, &state_lock, None)?;
@@ -214,6 +220,8 @@ impl Programs {
                     EntrySelection::Action(
                         if selection.fee_claims {
                             "verify_reserve_deposit"
+                        } else if swap_entry == "verify_mixed_extension_pair" {
+                            "verify_range_extension_pair"
                         } else if claim_extension {
                             "verify_range_extension"
                         } else {
@@ -252,13 +260,7 @@ impl Programs {
                 fee_vault = Some(vault);
             }
             if matches!(swap_entry, "verify_treasury_extension" | "verify_extension_pair") {
-                extension = Some(extension::Deployment::compile(
-                    node,
-                    finance,
-                    cellc,
-                    selection.extension_child,
-                    swap_entry == "verify_extension_pair",
-                )?);
+                extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child, extension_shape)?);
             }
             let swap = Rc::new(Program::compile_entry(
                 &finance.join("concentrated-swap"),
@@ -314,7 +316,7 @@ impl Programs {
             migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
         let pool_entry = match swap_entry {
             Some("verify_treasury_claims") => "verify_treasury",
-            Some("verify_claim_extension" | "verify_extension_pair") => "verify_treasury_extension",
+            Some("verify_claim_extension" | "verify_extension_pair" | "verify_mixed_extension_pair") => "verify_treasury_extension",
             Some(entry) if fee_policy.is_some() => entry,
             _ => "verify",
         };
@@ -1322,6 +1324,7 @@ fn with_tick_contracts<T>(
         fixed_cell_contracts(&program.metadata)?.remove(name).with_context(|| format!("missing {name} layout"))
     };
     let funding_layout = programs.funding.as_ref().map(|program| layout(program, "RangeFundingReceipt")).transpose()?;
+    let range_swap_layout = fixed_cell_contracts(&programs.swap.metadata)?.remove("RangeSwapReceipt");
     let contracts = TickContracts {
         pool: &layout(&programs.pool, "PoolState")?,
         position: &layout(&programs.position, "PositionState")?,
@@ -1334,9 +1337,14 @@ fn with_tick_contracts<T>(
             .as_ref()
             .filter(|program| program.entry == "verify_reserve_deposit")
             .map(|program| program.script(&[]).code_hash()),
+        range_claim_code: programs
+            .claims
+            .as_ref()
+            .filter(|program| program.entry == "verify_range_extension_pair")
+            .map(|program| program.script(&[]).code_hash()),
         extension_code: programs.extension.as_ref().map(|deployment| deployment.vault.script(&[]).code_hash()),
         range_receipts: Some(RangeReceiptContracts {
-            swap: &layout(&programs.swap, "RangeSwapReceipt")?,
+            swap: range_swap_layout.as_ref(),
             funding: programs
                 .funding
                 .as_ref()

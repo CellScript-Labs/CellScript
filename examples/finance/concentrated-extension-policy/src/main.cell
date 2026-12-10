@@ -119,6 +119,7 @@ public action quote_child() -> u64 {
 // terms occupy 120..152, followed by the pair tag and both adjustments.
 public const EXTENSION_PAIR_HEADER: u64 = 224;
 public const EXTENSION_PAIR_TAPE: u64 = 17280;
+public const EXTENSION_MIXED_PAIR_TAPE_INDEX: u64 = 19;
 private const EXTENSION_PAIR_MAGIC: u64 = 0x0000315249415043;
 
 public struct ExtensionPairQuote has fixed, serializable {
@@ -135,8 +136,24 @@ public fn extension_pair_shape() -> bool {
     return (ckb::cell_count(source::input(0)) == 11) && (ckb::cell_count(source::output(0)) == 12);
 }
 
+public fn extension_mixed_pair_shape() -> bool {
+    return (ckb::cell_count(source::input(0)) == 12) && (ckb::cell_count(source::output(0)) == 15);
+}
+
+public fn extension_mixed_pair_mode(mode: u64) -> bool {
+    return (mode >= 64) && (mode <= 71);
+}
+
 public fn extension_pair_order(second: bool) -> ExtensionOrder {
-    let proof = witness::bounded_output_type(source::input(12), EXTENSION_PAIR_TAPE);
+    return read_pair_order(12, second);
+}
+
+public fn extension_mixed_pair_order(second: bool) -> ExtensionOrder {
+    return read_pair_order(EXTENSION_MIXED_PAIR_TAPE_INDEX, second);
+}
+
+private fn read_pair_order(index: u64, second: bool) -> ExtensionOrder {
+    let proof = witness::bounded_output_type(source::input(index), EXTENSION_PAIR_TAPE);
     let offset = if second { 192 } else { 160 };
     return new ExtensionOrder {
         valid: (proof.size > EXTENSION_PAIR_HEADER) && (witness::u64_le(proof, 152) == EXTENSION_PAIR_MAGIC),
@@ -155,27 +172,42 @@ private fn rejected_pair() -> ExtensionPairQuote {
 }
 
 public fn live_extension_pair_quote() -> ExtensionPairQuote {
-    if !extension_pair_shape() || (ckb::cell_data_size(source::input(7)) != 280) ||
-        (ckb::cell_data_size(source::output(3)) != 104) {
+    if !extension_pair_shape() {
         return rejected_pair();
     }
-    let mode = ckb::cell_data_u64_le(source::output(3), 64);
-    let proof = witness::bounded_output_type(source::input(12), EXTENSION_PAIR_TAPE);
-    if (proof.size <= EXTENSION_PAIR_HEADER) || (mode < 60) || (mode > 63) {
+    return live_pair_quote(7, 3, 12, false);
+}
+
+public fn live_extension_mixed_pair_quote() -> ExtensionPairQuote {
+    if !extension_mixed_pair_shape() {
+        return rejected_pair();
+    }
+    return live_pair_quote(8, 7, EXTENSION_MIXED_PAIR_TAPE_INDEX, true);
+}
+
+private fn live_pair_quote(vault: u64, receipt: u64, tape: u64, mixed: bool) -> ExtensionPairQuote {
+    if (ckb::cell_data_size(source::input(vault)) != 280) ||
+        (ckb::cell_data_size(source::output(receipt)) != 104) {
+        return rejected_pair();
+    }
+    let mode = ckb::cell_data_u64_le(source::output(receipt), 64);
+    let proof = witness::bounded_output_type(source::input(tape), EXTENSION_PAIR_TAPE);
+    if (proof.size <= EXTENSION_PAIR_HEADER) ||
+        !(if mixed { extension_mixed_pair_mode(mode) } else { (mode >= 60) && (mode <= 63) }) {
         return rejected_pair();
     }
     let second_mode = witness::u64_le(proof, 16);
-    let prior = ckb::input::<ExtensionVault>(7).data;
+    let prior = ckb::input::<ExtensionVault>(vault).data;
     if (second_mode > 3) || (prior.balance_a > MAX_AMOUNT as u128) || (prior.balance_b > MAX_AMOUNT as u128) {
         return rejected_pair();
     }
     let first_a = mode % 2 == 0;
     let second_a = second_mode % 2 == 0;
-    let first = extension_quote(extension_pair_order(false), (if first_a { prior.balance_a } else { prior.balance_b }) as u64,
+    let first = extension_quote(read_pair_order(tape, false), (if first_a { prior.balance_a } else { prior.balance_b }) as u64,
         prior.maximum_charge, prior.maximum_rebate);
     let a = if first_a { first.next_balance } else { prior.balance_a as u64 };
     let b = if first_a { prior.balance_b as u64 } else { first.next_balance };
-    let second = extension_quote(extension_pair_order(true), if second_a { a } else { b }, prior.maximum_charge, prior.maximum_rebate);
+    let second = extension_quote(read_pair_order(tape, true), if second_a { a } else { b }, prior.maximum_charge, prior.maximum_rebate);
     return new ExtensionPairQuote {
         accepted: first.accepted && second.accepted,
         balance_a: if second_a { second.next_balance } else { a },
@@ -189,6 +221,14 @@ public fn live_extension_pair_quote() -> ExtensionPairQuote {
 
 public action quote_pair_child() -> u64 {
     let quote = live_extension_pair_quote();
+    let fd = inherited_fd(0);
+    require pipe_write_packed(fd, quote) == 0;
+    require close(fd) == 0;
+    return 0;
+}
+
+public action quote_mixed_pair_child() -> u64 {
+    let quote = live_extension_mixed_pair_quote();
     let fd = inherited_fd(0);
     require pipe_write_packed(fd, quote) == 0;
     require close(fd) == 0;
