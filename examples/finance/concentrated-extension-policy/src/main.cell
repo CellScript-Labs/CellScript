@@ -34,8 +34,10 @@ public struct ExtensionQuote has fixed, serializable {
     rebate: u64,
 }
 
-public fn extension_order() -> ExtensionOrder {
-    let proof = witness::bounded_output_type(source::input(10), MAX_TAPE_BYTES);
+public fn extension_order(claims: bool) -> ExtensionOrder {
+    // Tapes follow all Cell witness slots at the current pool output offset.
+    let index = if claims { 17 } else { 10 };
+    let proof = witness::bounded_output_type(source::input(index), MAX_TAPE_BYTES);
     return new ExtensionOrder {
         valid: (proof.size > 64) && (witness::u64_le(proof, 24) == EXTENSION_MAGIC),
         kind: witness::u64_le(proof, 32),
@@ -70,25 +72,43 @@ public fn extension_quote(order: ExtensionOrder, opening: u64, maximum_charge: u
     return rejected_quote();
 }
 
-public fn live_extension_quote() -> ExtensionQuote {
-    if (ckb::cell_count(source::input(0)) != 8) || (ckb::cell_count(source::output(0)) != 10) ||
-        (ckb::cell_data_size(source::input(5)) != 280) || (ckb::cell_data_size(source::output(3)) != 104) {
+public fn extension_shape(claims: bool) -> bool {
+    let inputs = ckb::cell_count(source::input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    return (if claims { (inputs == 10) && (outputs == 13) } else { (inputs == 8) && (outputs == 10) });
+}
+
+public fn extension_mode(mode: u64, claims: bool) -> bool {
+    return (if claims { (mode >= 56) && (mode <= 59) } else { (mode >= 52) && (mode <= 55) });
+}
+
+public fn extension_debits(order: ExtensionOrder) -> (u128, u64) {
+    let charge = if order.kind == 1 { order.amount } else { 0 };
+    let rebate = if order.kind == 2 { order.amount } else { 0 };
+    return (order.gross as u128 + charge as u128, rebate);
+}
+
+public fn live_extension_quote(claims: bool) -> ExtensionQuote {
+    let vault = if claims { 6 } else { 5 };
+    let receipt = source::output(if claims { 7 } else { 3 });
+    if !extension_shape(claims) || (ckb::cell_data_size(source::input(vault)) != 280) ||
+        (ckb::cell_data_size(receipt) != 104) {
         return rejected_quote();
     }
-    let mode = ckb::cell_data_u64_le(source::output(3), 64);
-    if (mode < 52) || (mode > 55) {
+    let mode = ckb::cell_data_u64_le(receipt, 64);
+    if !extension_mode(mode, claims) {
         return rejected_quote();
     }
-    let prior = ckb::input::<ExtensionVault>(5).data;
+    let prior = ckb::input::<ExtensionVault>(vault).data;
     let opening = if mode % 2 == 0 { prior.balance_a } else { prior.balance_b };
     if opening > MAX_AMOUNT as u128 {
         return rejected_quote();
     }
-    return extension_quote(extension_order(), opening as u64, prior.maximum_charge, prior.maximum_rebate);
+    return extension_quote(extension_order(claims), opening as u64, prior.maximum_charge, prior.maximum_rebate);
 }
 
 public action quote_child() -> u64 {
-    let quote = live_extension_quote();
+    let quote = live_extension_quote(extension_shape(true));
     let fd = inherited_fd(0);
     require pipe_write_packed(fd, quote) == 0;
     require close(fd) == 0;

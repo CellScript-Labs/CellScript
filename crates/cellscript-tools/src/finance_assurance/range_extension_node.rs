@@ -108,27 +108,35 @@ impl Ledger {
         Ok(json!({"opening":opening,"closing":closing,"wallet":wallet}))
     }
 
-    pub(super) fn trade(&mut self, tx: &packed::Transaction, inputs: &[Cell], sold: usize, proof: &[u8]) -> Result<(u128, Value)> {
+    pub(super) fn trade(
+        &mut self,
+        tx: &packed::Transaction,
+        inputs: &[Cell],
+        sold: usize,
+        proof: &[u8],
+        claim: Option<&mut claims::Ledger>,
+    ) -> Result<(u128, Value)> {
         let raw = tx.raw();
-        let pool_type = inputs[0].0.type_().to_opt().context("extension spent an untyped pool")?;
-        let receipt = output(&raw, 3)?.0.type_().to_opt().context("extension receipt missing")?;
+        let (pool, receipt_slot, holder, vault_input, vault_output) = if claim.is_some() { (3, 7, 2, 6, 9) } else { (0, 3, 3, 5, 6) };
+        let pool_type = inputs[pool].0.type_().to_opt().context("extension spent an untyped pool")?;
+        let receipt = output(&raw, receipt_slot)?.0.type_().to_opt().context("extension receipt missing")?;
         let vault = &self.cells[0].1;
-        let pool_input = raw.inputs().get(0).context("missing extension pool predecessor")?.previous_output();
+        let pool_input = raw.inputs().get(pool).context("missing extension pool predecessor")?.previous_output();
         let receipt_args = ckb_blake2b256(&[self.pool.as_slice(), pool_input.as_slice()].concat())?;
         ensure!(
             pool_type.calc_script_hash() == self.pool
                 && receipt.code_hash().as_slice() == &vault[192..224]
                 && receipt.hash_type().as_slice() == [4]
                 && receipt.args().raw_data().as_ref() == receipt_args
-                && inputs[3].0.lock() != self.cells[0].0.lock()
-                && inputs[3].0.lock().hash_type().as_slice() == [4]
-                && hex0x(inputs[3].0.lock().code_hash().as_slice()) == SIGNING_CODE
+                && inputs[holder].0.lock() != self.cells[0].0.lock()
+                && inputs[holder].0.lock().hash_type().as_slice() == [4]
+                && hex0x(inputs[holder].0.lock().code_hash().as_slice()) == SIGNING_CODE
                 && proof.get(24..32) == Some(b"CSEXT1\0\0"),
             "extension adjustment is outside the signed pool, trader or receipt scope"
         );
-        signature(tx, 3)?;
-        signature(tx, 5)?;
-        coordinates(tx, 5, 5, 6)?;
+        signature(tx, holder)?;
+        signature(tx, vault_input)?;
+        coordinates(tx, vault_input, vault_input as u64, vault_output as u64)?;
         let gross = u128::from(word(proof, 56)?);
         let amount = u128::from(word(proof, 40)?);
         let cap = u128::from(word(proof, 48)?);
@@ -145,25 +153,26 @@ impl Ledger {
             .and_then(|value| value.checked_sub(rebate))
             .context("extension rebate exceeded the prior physical reserve")?;
         let upfront = gross.checked_add(charge).context("extension charge overflow")?;
-        let wallet = reserve_amount(&inputs[3].1)?;
-        let refund = reserve_amount(&output(&raw, 5)?.1)?;
-        ensure!(
-            gross > 0
-                && upfront <= cap
-                && cap <= LIMIT
-                && closing[sold] <= LIMIT
-                && wallet <= LIMIT
-                && refund <= LIMIT
-                && wallet.checked_sub(upfront).and_then(|amount| amount.checked_add(rebate)) == Some(refund)
-                && inputs[3].0.type_().to_opt().as_ref() == Some(&self.assets[sold]),
-            "extension settlement violates the signed upfront cap or pays the wrong refund"
-        );
-        self.advance(&raw, inputs, (5, 6), closing)?;
-        Ok((
-            gross,
-            json!({"asset":sold,"opening":opening,"closing":closing,"upfront_debit":upfront,"rebate":rebate,
-            "wallet_opening":wallet,"wallet_closing":refund}),
-        ))
+        ensure!(gross > 0 && upfront <= cap && cap <= LIMIT && closing[sold] <= LIMIT, "extension exceeds the signed upfront cap");
+        let mut observation = json!({"asset":sold,"opening":opening,"closing":closing,"upfront_debit":upfront,"rebate":rebate});
+        if let Some(ledger) = claim {
+            ensure!(inputs[1].0.type_().to_opt().as_ref() == Some(&self.assets[sold]), "Claim backed by the wrong sold asset");
+            observation["claim"] = ledger.spend_extension(tx, inputs, sold, upfront, rebate)?;
+        } else {
+            let wallet = reserve_amount(&inputs[holder].1)?;
+            let refund = reserve_amount(&output(&raw, 5)?.1)?;
+            ensure!(
+                wallet <= LIMIT
+                    && refund <= LIMIT
+                    && wallet.checked_sub(upfront).and_then(|amount| amount.checked_add(rebate)) == Some(refund)
+                    && inputs[holder].0.type_().to_opt().as_ref() == Some(&self.assets[sold]),
+                "extension paid the wrong wallet refund"
+            );
+            observation["wallet_opening"] = json!(wallet);
+            observation["wallet_closing"] = json!(refund);
+        }
+        self.advance(&raw, inputs, (vault_input, vault_output), closing)?;
+        Ok((gross, observation))
     }
 
     fn advance(

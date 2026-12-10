@@ -140,6 +140,7 @@ struct Trader {
     state: packed::OutPoint,
     vault: Option<fee_vault::Vault>,
     extension: Option<extension::Vault>,
+    claims: Option<[extension_claims::Funding; 2]>,
 }
 
 #[derive(Clone, Copy)]
@@ -205,36 +206,54 @@ impl Trader {
         let owner = node.owner(self.wallet.key);
         let bought = usize::from(request.direction == Direction::AToB);
         let sold = 1 - bought;
-        let funds = value(node, &self.assets[sold])?;
-        let mut outputs = pool_cells(programs, pool, plan.successor)?;
+        let claim = self.claims.as_ref().map(|claims| &claims[sold]);
+        let claim_funding = claim.is_some();
+        let (state_input, state_output, vault_input, vault_output) = if claim_funding { (3, 4, 6, 9) } else { (0, 0, 5, 6) };
+        let funding = claim.map_or(&self.assets[sold], |claim| &claim.ticket);
+        let funds = value(node, funding)?;
+        let extension_trade = self
+            .extension
+            .as_ref()
+            .map(|vault| vault.prepare(sold, funds, u128::from(plan.input), terms.maximum_wallet_debit, terms.adjustment))
+            .transpose()?;
+        let rebate = extension_trade.as_ref().map_or(0, |trade| trade.settlement.rebate);
+        let debit = extension_trade.as_ref().map_or(u128::from(plan.input), |trade| trade.settlement.upfront_debit);
+        let refund = funds.checked_sub(debit).context("insufficient governed funding")?;
+        let mut inputs = Vec::new();
+        let mut outputs = Vec::new();
+        let payout = token_cell(&programs.asset, node, &pool.key.assets[bought], self.wallet.key, u128::from(plan.output))?;
+        if let Some(claim) = claim {
+            inputs.extend(claim.inputs());
+            let [state, reserve, remaining] = claim.successor(node, programs, self.wallet.key, debit)?;
+            outputs.extend([state, reserve, payout.clone(), remaining]);
+        }
+        inputs.extend([self.state.clone(), reserve_sibling(&self.state, 1)?, reserve_sibling(&self.state, 2)?]);
+        if !claim_funding {
+            inputs.push(funding.clone());
+            inputs.push(self.wallet.funding()?);
+        }
+        outputs.extend(pool_cells(programs, pool, plan.successor)?);
         let receipt = receipt_script(identity, &self.state, programs.swap.script(&[]).code_hash());
         let order = if self.extension.is_some() {
-            extension_receipt_fields(identity, script_hash(&owner), request)
+            extension_receipt_fields(identity, script_hash(&owner), request, claim_funding)
         } else if policy.treasury.is_some() {
             treasury_receipt_fields(identity, script_hash(&owner), request, external)
         } else {
             governed_receipt_fields(identity, script_hash(&owner), request)
         };
         outputs.push(cell(owner.clone(), Some(receipt), programs.swap.data("SwapReceipt", &order)?));
-        outputs.push(token_cell(&programs.asset, node, &pool.key.assets[bought], self.wallet.key, u128::from(plan.output))?);
-        let extension_trade = self
-            .extension
-            .as_ref()
-            .map(|vault| vault.prepare(sold, funds, u128::from(plan.input), terms.maximum_wallet_debit, terms.adjustment))
-            .transpose()?;
-        let refund = match &extension_trade {
-            Some(trade) => trade.refund,
-            None => funds.checked_sub(u128::from(plan.input)).context("insufficient governed funding")?,
-        };
-        outputs.push(token_cell(&programs.asset, node, &pool.key.assets[sold], self.wallet.key, refund)?);
-        let coords = [Arg::U64(0), Arg::U64(0)];
-        let mut inputs = vec![
-            self.state.clone(),
-            packed::OutPoint::new(self.state.tx_hash(), 1u32),
-            packed::OutPoint::new(self.state.tx_hash(), 2u32),
-            self.assets[sold].clone(),
-            self.wallet.funding()?,
-        ];
+        if !claim_funding {
+            outputs.push(payout);
+            let wallet_change = extension_trade.as_ref().map_or(refund, |trade| trade.refund);
+            outputs.push(token_cell(&programs.asset, node, &pool.key.assets[sold], self.wallet.key, wallet_change)?);
+        } else {
+            outputs.push(if rebate == 0 {
+                cell(owner.clone(), None, vec![])
+            } else {
+                token_cell(&programs.asset, node, &pool.key.assets[sold], self.wallet.key, rebate)?
+            });
+        }
+        let coords = [Arg::U64(state_input as u64), Arg::U64(state_output as u64)];
         let mut vault_deposit = None;
         if let Some(vault) = self.vault.as_ref().filter(|_| plan.protocol_fee != 0) {
             let mut balances = vault.balances;
@@ -247,6 +266,9 @@ impl Trader {
             inputs.extend_from_slice(&vault.points);
             outputs.extend(vault.successor(node, programs, trade.balances)?);
         }
+        if claim_funding {
+            inputs.push(self.wallet.funding()?);
+        }
         let expected = outputs.clone();
         outputs.push(cell(owner, None, vec![]));
         let build = |node: &Backend, revision, adjustment: Option<[u8; 32]>| -> Result<_> {
@@ -258,8 +280,8 @@ impl Trader {
                 governed_swap_proof(revision, request.fee_bps, &plan.proof)
             };
             let entries = SwapWitness {
-                state_input: 0,
-                state_output: 0,
+                state_input,
+                state_output,
                 pool_entry: programs.pool.witness(&coords)?,
                 receipt_entry: programs.swap.witness(&coords)?,
                 range_entries: None,
@@ -271,7 +293,12 @@ impl Trader {
                 witnesses[5] = fee_vault::witness(fee_vault::program(programs)?, 5, 6, 0, 0, [0; 2])?;
             }
             if extension_trade.is_some() {
-                witnesses[5] = extension::witness(programs, 5, 6)?;
+                witnesses[vault_input] = extension::witness(programs, vault_input as u64, vault_output as u64)?;
+            }
+            if claim_funding {
+                let claims = extension_claims::terms(programs)?.witness(&[(0, 0, 0), (2, 0, 0)])?;
+                witnesses[0] = claims[0].clone();
+                witnesses[2] = claims[2].clone();
             }
             node.build(&inputs, outputs.clone(), expected.len(), witnesses)
         };
@@ -306,11 +333,18 @@ impl Trader {
                 let mut data = candidate.outputs_data().into_iter().collect::<Vec<_>>();
                 let mut balances = trade.balances;
                 balances[sold] += difference;
-                for (slot, cell) in data[6..9].iter_mut().zip(vault.successor(node, programs, balances)?) {
+                for (slot, cell) in data[vault_output..vault_output + 3].iter_mut().zip(vault.successor(node, programs, balances)?) {
                     *slot = cell.1.pack();
                 }
-                let reduced = refund.checked_sub(difference).context("excess charge exceeds fixture wallet")?;
-                data[5] = Bytes::from(reduced.to_le_bytes().to_vec()).pack();
+                if let Some(claim) = claim {
+                    let [state, reserve, ticket] = claim.successor(node, programs, self.wallet.key, debit + difference)?;
+                    for (index, cell) in [(0, state), (1, reserve), (3, ticket)] {
+                        data[index] = cell.1.pack();
+                    }
+                } else {
+                    let reduced = refund.checked_sub(difference).context("excess charge exceeds fixture wallet")?;
+                    data[5] = Bytes::from(reduced.to_le_bytes().to_vec()).pack();
+                }
                 node.reject(
                     &candidate.as_advanced_builder().set_outputs_data(data).build(),
                     verifier,
@@ -322,6 +356,16 @@ impl Trader {
                 let amount = u64::try_from(vault.balances[sold])? + 1;
                 unfunded[16..24].copy_from_slice(&amount.to_le_bytes());
                 node.reject(&variant(node, unfunded)?, verifier, "range-extension-rejects-unfunded-rebate", 5)?;
+                if claim_funding {
+                    let mut diverted = tx.outputs().into_iter().collect::<Vec<_>>();
+                    diverted[8] = diverted[8].clone().as_builder().lock(node.owner(node.key_labels[2])).build();
+                    node.reject(
+                        &tx.as_advanced_builder().set_outputs(diverted).build(),
+                        verifier,
+                        "range-extension-rejects-diverted-claim-rebate",
+                        47,
+                    )?;
+                }
             } else if terms.adjustment == ExtensionAdjustment::None {
                 let mut noncanonical = command;
                 noncanonical[16..24].copy_from_slice(&1u64.to_le_bytes());
@@ -338,8 +382,16 @@ impl Trader {
         for (point, output) in points.iter().zip(expected) {
             ensure!(node.refresh(point)? == output, "governed swap final Cell differs from the signed quote");
         }
-        self.state = points[0].clone();
-        self.assets[sold] = points[5].clone();
+        self.state = points[state_output].clone();
+        let claim_balances = if let Some(claims) = &mut self.claims {
+            let claim = &mut claims[sold];
+            let opening = claim.backing();
+            claim.confirm(node, &points, debit)?;
+            Some((opening, claim.backing()))
+        } else {
+            self.assets[sold] = points[5].clone();
+            None
+        };
         let replay = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
         ensure!(
             replay.state == self.state && replay.balances == plan.successor,
@@ -370,10 +422,16 @@ impl Trader {
         }
         if let Some((vault, extension_trade)) = self.extension.as_mut().zip(extension_trade) {
             let opening = vault.balances;
-            vault.advance(node, programs, &points[6..9], extension_trade.balances)?;
-            trade["extension"] = json!({"asset":sold,"opening":opening,"closing":vault.balances,
-                "upfront_debit":extension_trade.settlement.upfront_debit,"rebate":extension_trade.settlement.rebate,
-                "wallet_opening":funds,"wallet_closing":refund});
+            vault.advance(node, programs, &points[vault_output..vault_output + 3], extension_trade.balances)?;
+            trade["extension"] =
+                json!({"asset":sold,"opening":opening,"closing":vault.balances,"upfront_debit":debit,"rebate":rebate});
+            if let Some((backing_opening, backing_closing)) = claim_balances {
+                trade["extension"]["claim"] = json!({"opening":funds,"closing":refund,"backing_opening":backing_opening,
+                    "backing_closing":backing_closing});
+            } else {
+                trade["extension"]["wallet_opening"] = json!(funds);
+                trade["extension"]["wallet_closing"] = json!(extension_trade.refund);
+            }
         }
         Ok(trade)
     }
@@ -384,7 +442,8 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let [trader, issuer, governor, beneficiary, ..] = node.key_labels[..] else { anyhow::bail!("missing fixture signers") };
     let treasury = (policy_program.entry == "verify_treasury")
         .then(|| TreasuryTerms { share_bps: 7500, beneficiary: script_hash(&node.owner(beneficiary)) });
-    let beneficiary_funding = match (treasury.is_some(), programs.claims.is_some()) {
+    let claim_extension = programs.swap.entry == "verify_claim_extension";
+    let beneficiary_funding = match (treasury.is_some(), programs.claims.is_some() && !claim_extension) {
         (true, true) => 10,
         (true, false) => 4,
         (false, _) => 0,
@@ -395,7 +454,16 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         node,
         &programs.all(),
         [
-            (trader, if extension_owner.is_some() { 18 } else { 14 }),
+            (
+                trader,
+                if claim_extension {
+                    22
+                } else if extension_owner.is_some() {
+                    18
+                } else {
+                    14
+                },
+            ),
             (issuer, 3),
             (governor, 5),
             (beneficiary, beneficiary_funding),
@@ -458,8 +526,14 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         .as_ref()
         .map(|_| fee_vault::origin(node, programs, &pool.key, &pool.identity, &policy.dependency())?.connect(node, programs, &pool))
         .transpose()?;
-    let mut trader =
-        Trader { wallet: trader, assets: [points[4].clone(), points[5].clone()], state: points[0].clone(), vault, extension: None };
+    let mut trader = Trader {
+        wallet: trader,
+        assets: [points[4].clone(), points[5].clone()],
+        state: points[0].clone(),
+        vault,
+        extension: None,
+        claims: None,
+    };
     let mut extension_wallet = None;
     if let Some(owner) = extension_owner {
         let mut signer = extension_signer;
@@ -468,6 +542,13 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         let prefund = vault.manage(node, programs, &mut signer, &mut holdings, [8, 40], &BUDGET)?;
         trader.extension = Some(vault);
         extension_wallet = Some((signer, holdings, prefund));
+    }
+    if claim_extension {
+        let [asset_a, asset_b] = &mut trader.assets;
+        trader.claims = Some([
+            extension_claims::Funding::open(node, programs, &pool.key.assets[0], asset_a, &mut trader.wallet, (103, "a"), &BUDGET)?,
+            extension_claims::Funding::open(node, programs, &pool.key.assets[1], asset_b, &mut trader.wallet, (150, "b"), &BUDGET)?,
+        ]);
     }
     let request = |direction, amount, tick| Request {
         direction,
@@ -583,6 +664,11 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     Ok(report)
 }
 
+fn reserve_sibling(state: &packed::OutPoint, offset: u32) -> Result<packed::OutPoint> {
+    let index = u32::from(state.index()).checked_add(offset).context("invalid pool reserve index")?;
+    Ok(packed::OutPoint::new(state.tx_hash(), index))
+}
+
 fn collect(
     node: &mut Backend,
     programs: &Programs,
@@ -612,12 +698,7 @@ fn collect(
         packed::WitnessArgs::default(),
         programs.swap.witness(&coords)?,
     ];
-    let mut inputs = vec![
-        state.clone(),
-        packed::OutPoint::new(state.tx_hash(), 1u32),
-        packed::OutPoint::new(state.tx_hash(), 2u32),
-        beneficiary.funding()?,
-    ];
+    let mut inputs = vec![state.clone(), reserve_sibling(state, 1)?, reserve_sibling(state, 2)?, beneficiary.funding()?];
     let deposit = if let Some(claims) = claims.as_deref() {
         Some(claims.append_deposit(node, beneficiary.key, amounts, (&mut inputs, &mut outputs, &mut witnesses))?)
     } else {

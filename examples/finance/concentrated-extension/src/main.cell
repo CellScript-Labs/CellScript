@@ -1,6 +1,6 @@
 module finance_concentrated_extension;
 
-use finance_concentrated_extension_policy::{ExtensionVault, ExtensionQuote, extension_order, live_extension_quote};
+use finance_concentrated_extension_policy::{ExtensionVault, ExtensionQuote, extension_order, live_extension_quote, extension_shape, extension_mode, extension_debits};
 use finance_concentrated_fee_deployment::fee_policy_code_hash;
 use finance_concentrated_fee_policy::{authenticated_treasury, standard_signing_code, treasury_governor};
 use finance_concentrated_position::PoolState;
@@ -37,9 +37,10 @@ private struct SettlementCodes has fixed, serializable {
 
 public action verify(witness vault_input: u64, witness vault_output: u64) {
     require valid_transition(vault_input, vault_output);
-    if vault_input == 5 {
-        let expected = settled_quote();
-        let computed = live_extension_quote();
+    if vault_input != 0 {
+        let claims = vault_input == 6;
+        let expected = settled_quote(claims);
+        let computed = live_extension_quote(claims);
         require expected.accepted && computed.accepted && (ckb::hash_data_packed(expected) == ckb::hash_data_packed(computed));
     }
 }
@@ -59,8 +60,10 @@ private fn valid_transition(input_index: u64, output_index: u64) -> bool {
     if (input_index == 0) && (output_index == 0) && (inputs == 6) && (outputs == 6) {
         return continuation(0, 0) && management();
     }
-    return (input_index == 5) && (output_index == 6) && (inputs == 8) && (outputs == 10) &&
-        continuation(5, 6) && trade_receipt();
+    let claims = input_index == 6;
+    return extension_shape(claims) &&
+        (if claims { output_index == 9 } else { (input_index == 5) && (output_index == 6) }) &&
+        continuation(input_index, output_index) && trade_receipt(input_index, output_index, claims);
 }
 
 private fn opening() -> bool {
@@ -184,11 +187,11 @@ private fn wallet_leg(index: u64, authority: Hash, asset: Hash, prior: u128, nex
     return (spent <= MAX_AMOUNT) && (returned <= MAX_AMOUNT) && (spent + prior == returned + next);
 }
 
-private fn trade_receipt() -> bool {
-    let before = source::input(0);
-    let after = source::output(0);
-    let receipt = source::output(3);
-    let prior = ckb::input::<ExtensionVault>(5).data;
+private fn trade_receipt(vault_input: u64, vault_output: u64, claims: bool) -> bool {
+    let before = source::input(if claims { 3 } else { 0 });
+    let after = source::output(if claims { 4 } else { 0 });
+    let receipt = source::output(if claims { 7 } else { 3 });
+    let prior = ckb::input::<ExtensionVault>(vault_input).data;
     if (ckb::cell_data_size(before) != 504) || (ckb::cell_data_size(after) != 504) || (ckb::cell_data_size(receipt) != 104) {
         return false;
     }
@@ -200,27 +203,53 @@ private fn trade_receipt() -> bool {
     });
     ckb::require_cell_type_args32(receipt, origin.0);
     let mode = ckb::cell_data_u64_le(receipt, 64);
-    let next = ckb::output::<ExtensionVault>(6).data;
-    return (mode >= 52) && (mode <= 55) &&
+    let next = ckb::output::<ExtensionVault>(vault_output).data;
+    return extension_mode(mode, claims) &&
         (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) == prior.pool) &&
         (if mode % 2 == 0 { prior.balance_b == next.balance_b } else { prior.balance_a == next.balance_a });
 }
 
-private fn settled_quote() -> ExtensionQuote {
-    let mode = ckb::cell_data_u64_le(source::output(3), 64);
-    let order = extension_order();
-    let next = ckb::output::<ExtensionVault>(6).data;
+private fn settled_quote(claims: bool) -> ExtensionQuote {
+    let mode = ckb::cell_data_u64_le(source::output(if claims { 7 } else { 3 }), 64);
+    let order = extension_order(claims);
+    let next = ckb::output::<ExtensionVault>(if claims { 9 } else { 6 }).data;
     let balance = if mode % 2 == 0 { next.balance_a } else { next.balance_b };
-    let spent = ckb::input::<AssetData>(3).data.amount;
-    let returned = ckb::output::<AssetData>(5).data.amount;
-    let charge = if order.kind == 1 { order.amount } else { 0 };
-    let rebate = if order.kind == 2 { order.amount } else { 0 };
-    let upfront = order.gross as u128 + charge as u128;
+    let (upfront, rebate) = extension_debits(order);
+    let matched = if claims {
+        let asset = if mode % 2 == 0 { next.asset_a } else { next.asset_b };
+        claim_payment(asset, upfront, rebate as u128)
+    } else {
+        let spent = ckb::input::<AssetData>(3).data.amount;
+        let returned = ckb::output::<AssetData>(5).data.amount;
+        (spent <= MAX_AMOUNT) && (returned <= MAX_AMOUNT) && (upfront <= spent) && (spent + rebate as u128 == returned + upfront)
+    };
     return new ExtensionQuote {
-        accepted: order.valid && (balance <= MAX_AMOUNT) && (spent <= MAX_AMOUNT) && (returned <= MAX_AMOUNT) &&
-            (upfront <= spent) && (upfront <= MAX_AMOUNT) && (spent + rebate as u128 == returned + upfront),
+        accepted: order.valid && (balance <= MAX_AMOUNT) && (upfront <= MAX_AMOUNT) && matched,
         next_balance: balance as u64,
         upfront: upfront as u64,
         rebate: rebate,
     };
+}
+
+private fn claim_payment(asset: Hash, upfront: u128, rebate: u128) -> bool {
+    let before = source::input(1);
+    let after = source::output(1);
+    let ticket = source::input(2);
+    let refund = source::output(8);
+    if (ckb::cell_data_size(before) != 112) || (ckb::cell_data_size(after) != 112) || (ckb::cell_data_size(ticket) != 16) {
+        return false;
+    }
+    ckb::require_cell_type_hash(before, asset);
+    ckb::require_cell_type_hash(after, asset);
+    ckb::require_cell_lock_hash(refund, ckb::cell_lock_hash(ticket));
+    let opening = ckb::input::<ReserveData>(1).data.amount;
+    let closing = ckb::output::<ReserveData>(1).data.amount;
+    if (opening > MAX_AMOUNT) || (opening < upfront) || (closing != opening - upfront) {
+        return false;
+    }
+    if rebate == 0 {
+        return !ckb::cell_has_type(refund) && (ckb::cell_data_size(refund) == 0);
+    }
+    ckb::require_cell_type_hash(refund, asset);
+    return (ckb::cell_data_size(refund) == 16) && (ckb::output::<AssetData>(8).data.amount == rebate);
 }

@@ -184,6 +184,8 @@ enum ConcentratedWalletSettlement {
     IndependentTreasuryClaims,
     ExtensionType,
     ExtensionChild,
+    ClaimExtensionType,
+    ClaimExtensionChild,
 }
 
 impl ConcentratedWalletSettlement {
@@ -199,6 +201,8 @@ impl ConcentratedWalletSettlement {
             Self::IndependentTreasuryClaims => "concentrated-independent-claims",
             Self::ExtensionType => "concentrated-extension-type",
             Self::ExtensionChild => "concentrated-extension-child",
+            Self::ClaimExtensionType => "concentrated-claim-extension-type",
+            Self::ClaimExtensionChild => "concentrated-claim-extension-child",
         }
     }
 
@@ -212,6 +216,7 @@ impl ConcentratedWalletSettlement {
             Self::ProtocolTreasuryClaims => "verify_treasury_claims",
             Self::IndependentTreasury | Self::IndependentTreasuryClaims => "verify_external_treasury",
             Self::ExtensionType | Self::ExtensionChild => "verify_treasury_extension",
+            Self::ClaimExtensionType | Self::ClaimExtensionChild => "verify_claim_extension",
         }
     }
 
@@ -366,6 +371,8 @@ impl Options {
                         "concentrated-independent-claims" => Some(ConcentratedWalletSettlement::IndependentTreasuryClaims),
                         "concentrated-extension-type" => Some(ConcentratedWalletSettlement::ExtensionType),
                         "concentrated-extension-child" => Some(ConcentratedWalletSettlement::ExtensionChild),
+                        "concentrated-claim-extension-type" => Some(ConcentratedWalletSettlement::ClaimExtensionType),
+                        "concentrated-claim-extension-child" => Some(ConcentratedWalletSettlement::ClaimExtensionChild),
                         _ => None,
                     };
                     value.concentrated = value.price_observation
@@ -705,6 +712,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_swap_settlement.rs", include_str!("finance_node/concentrated_swap_settlement.rs")),
         ("finance_node/concentrated_two_owner.rs", include_str!("finance_node/concentrated_two_owner.rs")),
         ("finance_node/concentrated_claim_batch.rs", include_str!("finance_node/concentrated_claim_batch.rs")),
+        ("finance_node/concentrated_extension_claims.rs", include_str!("finance_node/concentrated_extension_claims.rs")),
         ("finance_node/concentrated_governed_fees.rs", include_str!("finance_node/concentrated_governed_fees.rs")),
         ("finance_node/concentrated_extension.rs", include_str!("finance_node/concentrated_extension.rs")),
         ("finance_node/concentrated_fee_claims.rs", include_str!("finance_node/concentrated_fee_claims.rs")),
@@ -1040,7 +1048,12 @@ fn execute(options: &Options) -> Result<()> {
     if options.fee_treasury == Some(fee_treasury::Lane::Extension)
         || matches!(
             options.concentrated_wallet_settlement,
-            Some(ConcentratedWalletSettlement::ExtensionType | ConcentratedWalletSettlement::ExtensionChild)
+            Some(
+                ConcentratedWalletSettlement::ExtensionType
+                    | ConcentratedWalletSettlement::ExtensionChild
+                    | ConcentratedWalletSettlement::ClaimExtensionType
+                    | ConcentratedWalletSettlement::ClaimExtensionChild
+            )
         )
     {
         keys.push(0x68);
@@ -1146,7 +1159,10 @@ fn execute(options: &Options) -> Result<()> {
                 options.unified_range_receipt,
                 swap_entry,
                 options.concentrated_wallet_settlement.is_some_and(ConcentratedWalletSettlement::collects_claims),
-                matches!(options.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::ExtensionChild)),
+                matches!(
+                    options.concentrated_wallet_settlement,
+                    Some(ConcentratedWalletSettlement::ExtensionChild | ConcentratedWalletSettlement::ClaimExtensionChild)
+                ),
             )?;
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
@@ -1164,6 +1180,8 @@ fn execute(options: &Options) -> Result<()> {
                         | ConcentratedWalletSettlement::IndependentTreasuryClaims
                         | ConcentratedWalletSettlement::ExtensionType
                         | ConcentratedWalletSettlement::ExtensionChild
+                        | ConcentratedWalletSettlement::ClaimExtensionType
+                        | ConcentratedWalletSettlement::ClaimExtensionChild
                 )
             ) {
                 eprintln!("[finance-node] executing governed fees in one concentrated pool");

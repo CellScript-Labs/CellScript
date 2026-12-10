@@ -239,3 +239,13 @@ cargo test --locked -p cellscript --test finance_protocol claims_fund_both_direc
 
 The [roadmap report](../../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)
 records signed transaction evidence and the remaining DeFi integrations.
+
+
+## Claim-funded concentrated extension fees
+
+`verify_range_extension` authorizes an adjustment against an exact
+concentrated extension vault. The Claim and backing fall by the signed
+upfront debit. The continuing pool receives the curve gross, and a prefunded
+rebate returns a real asset Cell to the signing Claim holder. A full
+redemption returns the Claim ticket's full capacity.
+[Signed layout and execution routes](../concentrated-extension/README.md#claim-funded-swaps)

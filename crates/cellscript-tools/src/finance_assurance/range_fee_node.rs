@@ -156,27 +156,36 @@ fn trade(
     policy: &Policy,
     expected_mode: u64,
     vault: Option<&mut vault::Vault>,
-    extension: Option<&mut extension::Ledger>,
+    extension: Option<(&mut extension::Ledger, Option<&mut claims::Ledger>)>,
 ) -> Result<Value> {
     let tx = signed(case)?;
     let raw = tx.raw();
     let external = vault.is_some();
     let shape = (raw.inputs().len(), raw.outputs().len());
     let adjusts_fees = extension.is_some();
+    let claims = (56..=59).contains(&expected_mode);
+    let (pool_input, pool_output, holder, receipt_slot, payout_slot, refund_slot) =
+        if claims { (3, 4, 2, 7, 2, 3) } else { (0, 0, 3, 3, 4, 5) };
     ensure!(
-        if adjusts_fees { shape == (8, 10) } else { shape == (5, 7) || (external && shape == (8, 10)) },
+        if claims {
+            shape == (10, 13) && adjusts_fees
+        } else if adjusts_fees {
+            shape == (8, 10)
+        } else {
+            shape == (5, 7) || (external && shape == (8, 10))
+        },
         "unexpected signed trade layout"
     );
     ensure!(raw.outputs().len() == raw.outputs_data().len(), "incomplete signed trade output data");
     require_policy(&raw, policy)?;
     let inputs = resolved_inputs(case, &raw)?;
     let outputs = raw.outputs().into_iter().zip(raw.outputs_data().into_iter().map(|data| data.raw_data())).collect::<Vec<_>>();
-    let (state, before) = &inputs[0];
-    let (successor, after) = &outputs[0];
-    let (funding, balance) = &inputs[3];
-    let (receipt, order) = &outputs[3];
-    let (payout, paid) = &outputs[4];
-    let (refund, change) = &outputs[5];
+    let (state, before) = &inputs[pool_input];
+    let (successor, after) = &outputs[pool_output];
+    let (funding, balance) = &inputs[holder];
+    let (receipt, order) = &outputs[receipt_slot];
+    let (payout, paid) = &outputs[payout_slot];
+    let (refund, change) = &outputs[refund_slot];
     let owner = funding.lock();
     let pool = state.type_().to_opt().context("missing Pool Type")?.calc_script_hash();
     let policy_type = policy.output.type_().to_opt().context("missing authenticated fee policy Type")?;
@@ -208,18 +217,17 @@ fn trade(
             && word(order, 64)? == expected_mode
             && receipt.lock() == owner
             && payout.lock() == owner
-            && *refund == *funding
+            && (claims || (*refund == *funding && change.len() == 16))
             && balance.len() == 16
-            && paid.len() == 16
-            && change.len() == 16,
+            && paid.len() == 16,
         "signed order or wallet binding differs"
     );
     let (sold, exact_output) = (usize::from(!expected_mode.is_multiple_of(2)), expected_mode % 4 >= 2);
     let cap = word(before, 176)?;
     let (specified, limit) = (u128::from(word(order, 72)?), u128::from(word(order, 80)?));
-    let tape = witness_args(&tx, shape.0.max(shape.1))?.output_type().to_opt().context("missing fee tape")?.raw_data();
-    let (gross, adjustment) = if let Some(extension) = extension {
-        let (gross, observation) = extension.trade(&tx, &inputs, sold, &tape)?;
+    let tape = witness_args(&tx, shape.0.max(shape.1) + pool_output)?.output_type().to_opt().context("missing fee tape")?.raw_data();
+    let (gross, adjustment) = if let Some((extension, claim)) = extension {
+        let (gross, observation) = extension.trade(&tx, &inputs, sold, &tape, claim)?;
         (gross, Some(observation))
     } else {
         (reserve_amount(balance)?.checked_sub(reserve_amount(change)?).context("wallet balance increased")?, None)
@@ -268,8 +276,8 @@ fn trade(
     );
     for (asset, output) in [refund, payout].into_iter().enumerate() {
         let asset = if asset == 0 { sold } else { 1 - sold };
-        let (prior, contents) = &inputs[1 + asset];
-        let (next, result) = &outputs[1 + asset];
+        let (prior, contents) = &inputs[pool_input + 1 + asset];
+        let (next, result) = &outputs[pool_output + 1 + asset];
         let ty = prior.type_().to_opt().context("untyped pool reserve")?;
         let opening = reserve_amount(contents)?;
         ensure!(
@@ -277,7 +285,7 @@ fn trade(
                 && contents.len() == 112
                 && result.len() == 112
                 && contents[16..] == result[16..]
-                && output.type_().to_opt() == Some(ty.clone())
+                && ((claims && asset == sold) || output.type_().to_opt() == Some(ty.clone()))
                 && ty.calc_script_hash().as_slice() == &before[asset * 32..(asset + 1) * 32]
                 && (if asset == sold { opening.checked_add(pool_credit) } else { opening.checked_sub(amount_out) })
                     == Some(reserve_amount(result)?),
@@ -351,8 +359,10 @@ fn collection(case: &Value, previous: &Value, policy: &Policy, ledger: Option<&m
     }
     require_policy(&raw, policy)?;
     let inputs = resolved_inputs(case, &raw)?;
+    let state_index = u32::from(raw.inputs().get(0).context("missing collection predecessor")?.previous_output().index()) as usize;
     for (index, input) in raw.inputs().into_iter().take(3).enumerate() {
         let (previous, data) = &inputs[index];
+        let index = state_index + index;
         ensure!(
             input.previous_output() == packed::OutPoint::new(predecessor.calc_tx_hash(), index as u32)
                 && predecessor.outputs().get(index).as_ref() == Some(previous)
@@ -378,8 +388,12 @@ fn collection(case: &Value, previous: &Value, policy: &Policy, ledger: Option<&m
     );
     require_beneficiary(&tx, funding, funding_data, treasury)?;
     let receipt_type = receipt.type_().to_opt().context("collection receipt is untyped")?;
-    let receipt_code =
-        predecessor.outputs().get(3).and_then(|output| output.type_().to_opt()).context("missing predecessor receipt")?.code_hash();
+    let receipt_code = predecessor
+        .outputs()
+        .get(state_index + 3)
+        .and_then(|output| output.type_().to_opt())
+        .context("missing predecessor receipt")?
+        .code_hash();
     let previous_pool = raw.inputs().get(0).context("missing collection predecessor")?.previous_output();
     let receipt_args = crate::crypto::ckb_blake2b256(&[pool.as_slice(), previous_pool.as_slice()].concat())?;
     ensure!(
@@ -433,7 +447,8 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     let external = matches!(lane, "concentrated-independent-treasury" | "concentrated-independent-claims");
     let pays_claims = matches!(lane, "concentrated-protocol-claims" | "concentrated-independent-claims");
 
-    let pays_extension = matches!(lane, "concentrated-extension-type" | "concentrated-extension-child");
+    let claim_extension = matches!(lane, "concentrated-claim-extension-type" | "concentrated-claim-extension-child");
+    let pays_extension = claim_extension || matches!(lane, "concentrated-extension-type" | "concentrated-extension-child");
     let treasury = external || pays_claims || pays_extension || lane == "concentrated-protocol-treasury";
     let mut replays = Vec::new();
     let mut cases = BTreeMap::new();
@@ -472,7 +487,9 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         ]
         .into_iter()
         .filter(|_| pays_extension),
-    ) {
+    )
+    .chain(claim_extension.then_some(("range-extension-rejects-diverted-claim-rebate", "concentrated-extension", 47)))
+    {
         let case = cases.get(name).with_context(|| format!("missing {name}"))?;
         let reported = &case["expected_verifiers"];
         let programs = if program == "claims" && reported == &json!([collection_verifier, program]) {
@@ -508,8 +525,18 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         let mut ledger = extension::Ledger::open(committed(GENESIS)?, &first, &developer["protocol_elf_hashes"])?;
         let prefund_case = committed(PREFUND)?;
         let prefund = ledger.manage(prefund_case, committed("range-extension-seed-wallet")?, [1, 3], [8, 40])?;
+        let mut claim = if claim_extension {
+            let openings = [committed("range-extension-open-claim-a")?, committed("range-extension-open-claim-b")?];
+            let mut claim = claims::Ledger::open(openings, committed(GENESIS)?, &first, &developer["protocol_elf_hashes"], true)?;
+            claim.fund_extension(committed("range-extension-fund-claim-a")?, 0, 103, openings[0])?;
+            claim.fund_extension(committed("range-extension-fund-claim-b")?, 1, 150, openings[1])?;
+            Some(claim)
+        } else {
+            None
+        };
         let mut observed = Vec::new();
         let mut previous = committed("range-fee-adjacent-position")?;
+        let mut previous_index = 0;
         for (name, mode, policy) in [
             (INITIAL, 53, &first),
             (OVERRIDE, 54, &updated),
@@ -519,14 +546,23 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         ] {
             let case = committed(name)?;
             let raw = signed(case)?.raw();
-            let previous_hash = signed(previous)?.raw().calc_tx_hash();
-            for (index, input) in raw.inputs().into_iter().take(3).enumerate() {
+            let predecessor = signed(previous)?.raw();
+            let previous_hash = predecessor.calc_tx_hash();
+            let offset = if claim_extension { 3 } else { 0 };
+            let inputs = resolved_inputs(case, &raw)?;
+            for (index, input) in raw.inputs().into_iter().skip(offset).take(3).enumerate() {
                 ensure!(
-                    input.previous_output() == packed::OutPoint::new(previous_hash.clone(), index as u32),
+                    input.previous_output() == packed::OutPoint::new(previous_hash.clone(), (previous_index + index) as u32)
+                        && predecessor.outputs().get(previous_index + index).as_ref() == Some(&inputs[offset + index].0)
+                        && predecessor
+                            .outputs_data()
+                            .get(previous_index + index)
+                            .is_some_and(|data| data.raw_data().as_ref() == inputs[offset + index].1),
                     "{name}: extension swap lost the live pool or reserve predecessor"
                 );
             }
-            observed.push(trade(case, policy, mode, None, Some(&mut ledger))?);
+            observed.push(trade(case, policy, mode + 4 * u64::from(claim_extension), None, Some((&mut ledger, claim.as_mut())))?);
+            previous_index = if claim_extension { 4 } else { 0 };
             previous = case;
         }
         let withdrawal = ledger.manage(committed(WITHDRAW)?, prefund_case, [3, 4], [0; 2])?;
@@ -573,6 +609,7 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
                 committed(GENESIS)?,
                 &updated,
                 &developer["protocol_elf_hashes"],
+                false,
             )?)
         } else {
             None
@@ -761,6 +798,7 @@ fn measurements(case: &Value) -> Result<[u64; 5]> {
 }
 
 pub(super) fn compare_extension(type_route: &Value, child_route: &Value) -> Result<()> {
+    let claim = type_route["selected_lane"] == "concentrated-claim-extension-type";
     for field in crate::finance_assurance::RUN_IDENTITY_FIELDS {
         ensure!(type_route[*field] == child_route[*field], "extension routes use different {field}");
     }
@@ -778,7 +816,7 @@ pub(super) fn compare_extension(type_route: &Value, child_route: &Value) -> Resu
             .filter(|case| case["status"] == "node-committed" && crate::finance_assurance::offline_report(case).is_some())
             .count();
         ensure!(
-            rejected == 10 && committed == 15,
+            rejected == 10 + usize::from(claim) && committed == 15 + 4 * usize::from(claim),
             "incomplete signed extension coverage ({committed} settlements, {rejected} rejections)"
         );
     }
@@ -827,18 +865,19 @@ pub(super) fn compare_extension(type_route: &Value, child_route: &Value) -> Resu
             let output = |raw: &packed::RawTransaction, index| -> Result<_> {
                 Ok(raw.outputs_data().get(index).context("missing extension comparison output")?.raw_data())
             };
-            let a_state = output(&a, 0)?;
-            let b_state = output(&b, 0)?;
+            let (state, receipt, payout, rebate) = if claim { (4, 7, 2, 8) } else { (0, 3, 4, 5) };
+            let a_state = output(&a, state)?;
+            let b_state = output(&b, state)?;
             ensure!(
                 a_state.len() == 504
                     && b_state.len() == 504
                     && a_state[200..240] == b_state[200..240]
                     && a_state[272..] == b_state[272..]
-                    && output(&a, 3)?[64..] == output(&b, 3)?[64..]
-                    && a.outputs().get(4) == b.outputs().get(4)
-                    && a.outputs().get(5) == b.outputs().get(5)
-                    && output(&a, 4)? == output(&b, 4)?
-                    && output(&a, 5)? == output(&b, 5)?,
+                    && output(&a, receipt)?[64..] == output(&b, receipt)?[64..]
+                    && a.outputs().get(payout) == b.outputs().get(payout)
+                    && a.outputs().get(rebate) == b.outputs().get(rebate)
+                    && output(&a, payout)? == output(&b, payout)?
+                    && output(&a, rebate)? == output(&b, rebate)?,
                 "{name}: extension routes changed signed swap limits, LP growth or actual wallet settlement"
             );
         }

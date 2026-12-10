@@ -2,6 +2,8 @@ module finance_claims;
 
 use finance_claim_deployment::{network_domain, asset_code_hash, reserve_code_hash, state_lock_code_hash, swap_pool_code_hash};
 use finance_concentrated_position::PoolState as RangePoolState;
+use finance_concentrated_extension_deployment::extension_vault_code_hash;
+use finance_concentrated_extension_policy::{extension_order, extension_debits, extension_shape, extension_mode};
 use finance_concentrated_fee_policy::standard_signing_code;
 use finance_layouts::{AssetData, PoolState, ReserveData, ShareData};
 
@@ -35,20 +37,24 @@ private struct VaultOrigin has fixed, serializable {
 }
 
 public action verify(witness vault_input: u64, witness vault_output: u64) {
-    require valid_transition(vault_input, vault_output, false, false);
+    require valid_transition(vault_input, vault_output, 0, false);
 }
 
 public action verify_range(witness vault_input: u64, witness vault_output: u64) {
-    require valid_transition(vault_input, vault_output, true, false);
+    require valid_transition(vault_input, vault_output, 1, false);
+}
+
+public action verify_range_extension(witness vault_input: u64, witness vault_output: u64) {
+    require valid_transition(vault_input, vault_output, 2, false);
 }
 
 // The source selector applies to deposits in the opted-in Claim deployment.
 public action verify_reserve_deposit(witness vault_input: u64, witness vault_output: u64, witness from_reserve: u64) {
     require from_reserve <= 1;
-    require valid_transition(vault_input, vault_output, false, from_reserve == 1);
+    require valid_transition(vault_input, vault_output, 0, from_reserve == 1);
 }
 
-private fn valid_transition(vault_input: u64, vault_output: u64, range: bool, from_reserve: bool) -> bool {
+private fn valid_transition(vault_input: u64, vault_output: u64, range: u64, from_reserve: bool) -> bool {
     let input_count = ckb::cell_count(source::input(0));
     let output_count = ckb::cell_count(source::output(0));
     if ((input_count > MAX_CELLS) || (output_count > MAX_CELLS)) {
@@ -74,7 +80,7 @@ private fn valid_transition(vault_input: u64, vault_output: u64, range: bool, fr
 }
 
 private fn valid_vault(vault_input: u64, vault_output: u64, genesis: bool, input_count: u64, output_count: u64,
-range: bool, from_reserve: bool) -> bool {
+range: u64, from_reserve: bool) -> bool {
     let after = source::output(vault_output);
     if ((ckb::cell_data_size(after) != VAULT_BYTES) || (ckb::cell_type_hash_type(after) != 4)) {
         return false;
@@ -392,7 +398,7 @@ private fn valid_deposit(input_index: u64, output_index: u64, added: u128, vault
     return (ckb::cell_data_size(change) == 16) && (ckb::output::<AssetData>(output_index + 1).data.amount == funded - added) && (ckb::cell_capacity(input) == ckb::cell_capacity(change));
 }
 
-private fn valid_release(input_index: u64, output_index: u64, removed: u128, vault: Hash, code: Hash, asset: Hash, outputs: u64, range: bool) -> bool {
+private fn valid_release(input_index: u64, output_index: u64, removed: u128, vault: Hash, code: Hash, asset: Hash, outputs: u64, range: u64) -> bool {
     let ticket = source::input(input_index);
     let payment = source::output(output_index);
     if (ckb::cell_data_size(ticket) != CLAIM_BYTES) {
@@ -419,16 +425,43 @@ private fn valid_release(input_index: u64, output_index: u64, removed: u128, vau
         if ((ckb::cell_data_size(payment) != 16) || (ckb::output::<AssetData>(output_index).data.amount != removed)) {
             return false;
         }
-    } else if range {
-        let sighash_all = Hash::from_bytes(b"\x70\x9f\x3f\xda\x12\xf5\x61\xcf\xac\xf9\x22\x73\xc5\x7a\x98\xfe\xde\x18\x8a\x3f\x1a\x59\xb1\xf8\x88\xd1\x13\xf9\xcc\xe0\x86\x49");
-        ckb::require_cell_lock_script_hash_type(ticket, sighash_all, 4);
-        if !valid_range_payment(input_index + 1, output_index, owner, asset, removed) {
+    } else if range != 0 {
+        ckb::require_cell_lock_script_hash_type(ticket, standard_signing_code(), 4);
+        let paid = if (range == 2) && (input_index == 2) && (output_index == 2) && extension_shape(true) {
+            valid_extension_payment(owner, asset, removed)
+        } else {
+            valid_range_payment(input_index + 1, output_index, owner, asset, removed)
+        };
+        if !paid {
             return false;
         }
     } else if (!valid_swap_payment(input_index + 1, output_index, owner, asset, removed)) {
         return false;
     }
     return valid_claim_change(output_index + 1, owner, claim_type, old_amount - removed, ckb::cell_capacity(ticket));
+}
+
+private fn valid_extension_payment(owner: Hash, asset: Hash, removed: u128) -> bool {
+    let pool = source::input(3);
+    let receipt = source::output(7);
+    let extension = source::input(6);
+    let code = extension_vault_code_hash();
+    if (code == Hash::zero()) || (ckb::cell_data_size(pool) != 504) || (ckb::cell_data_size(receipt) != 104) {
+        return false;
+    }
+    let mode = ckb::cell_data_u64_le(receipt, 64);
+    let state = ckb::input::<RangePoolState>(3).data;
+    if !extension_mode(mode, true) || ((if mode % 2 == 0 { state.asset_a } else { state.asset_b }) != asset) {
+        return false;
+    }
+    let identity = ckb::cell_type_hash(pool);
+    ckb::require_cell_type_script_hash_type(extension, code, 4);
+    ckb::require_cell_type_args32(extension, identity.0);
+    ckb::require_cell_type_hash(source::output(9), ckb::cell_type_hash(extension));
+    let order = extension_order(true);
+    let (upfront, _) = extension_debits(order);
+    return order.valid && (upfront == removed) && (order.gross != 0) &&
+        valid_range_payment(3, 2, owner, asset, order.gross as u128);
 }
 
 private fn range_reserve(pool_input: u64, offset: u64, asset: Hash, expected: u128) -> bool {

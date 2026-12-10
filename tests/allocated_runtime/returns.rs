@@ -278,3 +278,30 @@ action inspect(witness input: u64, witness change: bool, witness signed: i32) ->
         }
     }
 }
+
+#[test]
+fn fixed_tuple_fields_use_the_value_from_the_taken_branch() {
+    let source = r#"module tuple_branch_value;
+struct Amount has fixed, serializable { value: u64 }
+fn pair(amount: Amount, include: bool) -> (u128, u64) {
+    let selected = if include { amount.value } else { 0 };
+    return (18446744073709551617, selected);
+}
+action inspect(witness value: u64, witness include: bool, witness expected: u64) -> u64 {
+    let result = pair(new Amount { value: value }, include);
+    require result.0 == 18446744073709551617;
+    require result.1 == expected;
+    return 0;
+}"#;
+    use cellscript::EntryWitnessArg::{Bool, U64};
+    for diagnostics in [
+        cellscript::CompilerDiagnostics::default().without(cellscript::OptimizationPass::Inlining),
+        cellscript::CompilerDiagnostics::without_optimizations(),
+    ] {
+        let compiled = compile_checked(source, diagnostics);
+        for include in [false, true] {
+            let result = execute_compiled(&compiled, &[U64(29), Bool(include), U64(if include { 29 } else { 0 })]);
+            assert_eq!(result.exit_code, 0, "{diagnostics}/include={include}: {result:?}");
+        }
+    }
+}

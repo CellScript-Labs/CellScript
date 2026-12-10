@@ -91,9 +91,9 @@ pub fn treasury_receipt_fields(pool: Digest, owner: Digest, request: Request, ex
     fields
 }
 
-pub fn extension_receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'static str, Vec<u8>); 6] {
+pub fn extension_receipt_fields(pool: Digest, owner: Digest, request: Request, claims: bool) -> [(&'static str, Vec<u8>); 6] {
     let mut fields = receipt_fields(pool, owner, request);
-    fields[2].1 = (order_words(request).0 + 52).to_le_bytes().to_vec();
+    fields[2].1 = (order_words(request).0 + if claims { 56 } else { 52 }).to_le_bytes().to_vec();
     fields
 }
 

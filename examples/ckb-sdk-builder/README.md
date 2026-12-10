@@ -767,6 +767,13 @@ LP and protocol balances, and reports cycles and signed bytes.
 
 [Application contract and signed layouts](../finance/concentrated-extension/README.md)
 
+For a second comparison with Claim funding, use the same four-run procedure
+with `--lane concentrated-claim-extension-type` and
+`--lane concentrated-claim-extension-child`. Both deployments use the same
+signed orders and check the Claim ticket successor, its actual backing
+reserve and the separately paid rebate. The same comparison command accepts
+the four Claim-funded run directories.
+
 ### Concentrated pool node fixture
 
 ```bash

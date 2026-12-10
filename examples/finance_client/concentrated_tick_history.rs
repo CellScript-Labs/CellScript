@@ -436,8 +436,9 @@ fn advance(
                 && prepare_protocol_collection(prior.balances, [specified, limit])? == balances)
                 .then_some(prior.index);
         }
-        let extension = (52..=55).contains(&mode);
-        if mode > 55 || (44..48).contains(&mode) || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
+        let extension = (52..=59).contains(&mode);
+        let claim_extension = (56..=59).contains(&mode);
+        if mode > 59 || (44..48).contains(&mode) || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
             return None;
         }
         let governed = (36..=39).contains(&mode);
@@ -514,7 +515,10 @@ fn advance(
             return (plan.successor == balances && matches).then_some(plan.index);
         }
         let plan = prepare_treasury_swap(pool, prior.balances, prior.index, request, share_bps, external)?;
-        if extension && (state_output != 0 || check_extension_output(contracts, tx, pool, key, &proof, plan.input).is_none()) {
+        if extension
+            && (state_output != if claim_extension { 4 } else { 0 }
+                || check_extension_output(contracts, tx, pool, key, &proof, plan.input, claim_extension).is_none())
+        {
             return None;
         }
         return (plan.successor == balances && same_swap_proof(tape, &plan.proof)).then_some(plan.index);
@@ -694,12 +698,14 @@ fn check_extension_output(
     key: &PoolKey,
     proof: &[u8],
     gross: u64,
+    claims: bool,
 ) -> Option<()> {
+    let (input_count, output_count, vault_output) = if claims { (10, 13, 9) } else { (8, 10, 6) };
     let code = contracts.extension_code.as_ref()?;
-    let vault = tx.outputs().get(6)?.type_().to_opt()?;
-    let data = tx.outputs_data().get(6)?.raw_data();
-    if tx.inputs().len() != 8
-        || tx.outputs().len() != 10
+    let vault = tx.outputs().get(vault_output)?.type_().to_opt()?;
+    let data = tx.outputs_data().get(vault_output)?.raw_data();
+    if tx.inputs().len() != input_count
+        || tx.outputs().len() != output_count
         || !matches_script(&vault, code, &pool)
         || data.len() != 280
         || data[..32] != pool

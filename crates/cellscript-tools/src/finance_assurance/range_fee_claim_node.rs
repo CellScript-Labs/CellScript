@@ -25,7 +25,7 @@ struct Ticket {
 }
 
 impl Ledger {
-    pub(super) fn open(cases: [&Value; 2], genesis: &Value, policy: &Policy, programs: &Value) -> Result<Self> {
+    pub(super) fn open(cases: [&Value; 2], genesis: &Value, policy: &Policy, programs: &Value, extension: bool) -> Result<Self> {
         let pool = signed(genesis)?.raw();
         let [a, b] =
             [1, 2].map(|index| -> Result<_> { output_cell(&pool, index)?.0.type_().to_opt().context("missing pool reserve asset") });
@@ -34,11 +34,106 @@ impl Ledger {
         let [a, b] = cases
             .into_iter()
             .zip([a, b])
-            .map(|(case, asset)| Vault::open(case, &asset, policy, programs))
+            .map(|(case, asset)| Vault::open(case, &asset, policy, programs, extension))
             .collect::<Result<Vec<_>>>()?
             .try_into()
             .map_err(|_| anyhow::anyhow!("expected two Claim openings"))?;
         Ok(Self { vaults: [a, b], tickets: VecDeque::new() })
+    }
+
+    pub(super) fn fund_extension(&mut self, case: &Value, asset: usize, amount: u128, opening: &Value) -> Result<()> {
+        let tx = signed(case)?;
+        let raw = tx.raw();
+        let origin = signed(opening)?.raw();
+        let inputs = resolved_inputs(case, &raw)?;
+        ensure!(inputs.len() == 4 && raw.outputs().len() == 5, "invalid Claim funding layout");
+        let owner = inputs[2].0.lock();
+        let wallet = output_cell(&raw, 3)?;
+        ensure!(
+            raw.inputs().get(2).context("missing Claim deposit input")?.previous_output() == point(&origin, 2)
+                && inputs[2] == output_cell(&origin, 2)?
+                && inputs[3].0.lock() == owner
+                && inputs[3].0.type_().is_none()
+                && inputs[3].1.is_empty()
+                && signed_by(&tx, 2)?
+                && wallet.0 == inputs[2].0
+                && wallet.1.len() == 16
+                && reserve_amount(&inputs[2].1)?.checked_sub(amount) == Some(reserve_amount(&wallet.1)?),
+            "signed Claim deposit changed owner, asset or wallet balance"
+        );
+        require_coordinates(&tx, 0, 0, 0, None)?;
+        require_coordinates(&tx, 2, 0, 0, None)?;
+        let vault = &mut self.vaults[asset];
+        vault.advance(&raw, &inputs, 0, 0, amount)?;
+        let ticket = output_cell(&raw, 2)?;
+        let parent = vault.cells[0].0.type_().to_opt().context("missing ClaimVault Type")?;
+        let ty = ticket.0.type_().to_opt().context("missing new Claim Type")?;
+        ensure!(
+            ticket.0.lock() == owner
+                && ty.code_hash() == parent.code_hash()
+                && ty.hash_type().as_slice() == [4]
+                && ty.args().raw_data().as_ref() == parent.calc_script_hash().as_slice()
+                && ticket.1 == amount.to_le_bytes(),
+            "incorrectly funded Claim ticket"
+        );
+        self.tickets.push_back(Ticket { asset, point: point(&raw, 2), cell: ticket });
+        Ok(())
+    }
+
+    pub(super) fn spend_extension(
+        &mut self,
+        tx: &packed::Transaction,
+        inputs: &[Cell],
+        asset: usize,
+        upfront: u128,
+        rebate: u128,
+    ) -> Result<Value> {
+        let raw = tx.raw();
+        let index = self.tickets.iter().position(|ticket| ticket.asset == asset).context("missing live Claim for swap")?;
+        let ticket = self.tickets.remove(index).context("missing Claim ticket")?;
+        let owner = ticket.cell.0.lock();
+        ensure!(
+            raw.inputs().get(2).context("missing spent Claim")?.previous_output() == ticket.point
+                && inputs[2] == ticket.cell
+                && inputs[9].0.lock() == owner
+                && inputs[9].0.type_().is_none()
+                && inputs[9].1.is_empty()
+                && signed_by(tx, 2)?,
+            "extension swap spent a different Claim or lacked its holder signature"
+        );
+        require_coordinates(tx, 0, 0, 0, None)?;
+        require_coordinates(tx, 2, 0, 0, None)?;
+        let opening = reserve_amount(&ticket.cell.1)?;
+        let closing = opening.checked_sub(upfront).context("extension debit exceeds Claim")?;
+        let vault = &mut self.vaults[asset];
+        let backing_opening = vault.supply;
+        let backing_closing = backing_opening.checked_sub(upfront).context("extension debit exceeds real Claim backing")?;
+        let remaining = output_cell(&raw, 3)?;
+        let returned = output_cell(&raw, 8)?;
+        ensure!(
+            remaining.0.lock() == owner
+                && remaining.0.capacity() == ticket.cell.0.capacity()
+                && if closing == 0 {
+                    remaining.0.type_().is_none() && remaining.1.is_empty()
+                } else {
+                    remaining.0 == ticket.cell.0 && remaining.1 == closing.to_le_bytes()
+                },
+            "invalid residual Claim or returned capacity"
+        );
+        ensure!(
+            returned.0.lock() == owner
+                && if rebate == 0 {
+                    returned.0.type_().is_none() && returned.1.is_empty()
+                } else {
+                    returned.0.type_() == vault.cells[1].0.type_() && returned.1 == rebate.to_le_bytes()
+                },
+            "Claim holder did not receive the real extension rebate"
+        );
+        vault.advance(&raw, inputs, 0, 0, backing_closing)?;
+        if closing != 0 {
+            self.tickets.push_back(Ticket { asset, point: point(&raw, 3), cell: remaining });
+        }
+        Ok(json!({"opening":opening,"closing":closing,"backing_opening":backing_opening,"backing_closing":backing_closing}))
     }
 
     pub(super) fn deposit(
@@ -64,8 +159,8 @@ impl Ledger {
             let input = 4 + lane * 2;
             let output = first + lane * 2;
             let ticket_index = first + count * 2 + lane;
-            require_coordinates(tx, input, input, output, true)?;
-            require_coordinates(tx, ticket_index, input, output, true)?;
+            require_coordinates(tx, input, input, output, Some(true))?;
+            require_coordinates(tx, ticket_index, input, output, Some(true))?;
             let supply = vault.supply.checked_add(amount).context("fee Claim issuance overflow")?;
             vault.advance(&raw, inputs, input, output, supply)?;
             let ticket = output_cell(&raw, ticket_index)?;
@@ -107,8 +202,8 @@ impl Ledger {
                 && witness_args(&tx, 2)?.lock().to_opt().is_some_and(|lock| lock.raw_data().len() == 65),
             "fee Claim holder did not sign the redemption"
         );
-        require_coordinates(&tx, 0, 0, 0, false)?;
-        require_coordinates(&tx, 2, 0, 0, false)?;
+        require_coordinates(&tx, 0, 0, 0, Some(false))?;
+        require_coordinates(&tx, 2, 0, 0, Some(false))?;
         let payment = output_cell(&raw, 2)?;
         let vault = &mut self.vaults[asset];
         let paid = reserve_amount(&payment.1)?;
@@ -142,29 +237,38 @@ impl Ledger {
 }
 
 impl Vault {
-    fn open(case: &Value, asset: &packed::Script, policy: &Policy, programs: &Value) -> Result<Self> {
+    fn open(case: &Value, asset: &packed::Script, policy: &Policy, programs: &Value, extension: bool) -> Result<Self> {
         let tx = signed(case)?;
         let raw = tx.raw();
         ensure!(raw.inputs().len() == 2 && raw.outputs().len() == 4, "unexpected empty ClaimVault layout");
-        require_coordinates(&tx, 0, 0, 0, false)?;
+        require_coordinates(&tx, 0, 0, 0, (!extension).then_some(false))?;
         let origin = raw.inputs().get(0).context("missing ClaimVault origin")?.previous_output();
         let inputs = resolved_inputs(case, &raw)?;
         let owner = inputs[0].0.lock();
-        let beneficiary = policy.treasury.context("missing treasury beneficiary")?.beneficiary;
+        let retained = usize::from(!extension);
         ensure!(
-            inputs[0].0.type_().is_none()
-                && inputs[0].1.is_empty()
-                && owner.calc_script_hash().as_slice() == beneficiary
-                && hex0x(owner.code_hash().as_slice()) == SIGNING_CODE
-                && owner.hash_type().as_slice() == [4]
-                && witness_args(&tx, 0)?.lock().to_opt().is_some_and(|lock| lock.raw_data().len() == 65),
-            "ClaimVault opening lacks signed beneficiary funding"
+            hex0x(owner.code_hash().as_slice()) == SIGNING_CODE && owner.hash_type().as_slice() == [4] && signed_by(&tx, 0)?,
+            "ClaimVault opening lacks a standard holder signature"
         );
+        if extension {
+            ensure!(
+                inputs[1].0.lock() == owner && inputs[1].0.type_().is_none() && inputs[1].1.is_empty(),
+                "ClaimVault opening lacks holder capacity funding"
+            );
+        } else {
+            let beneficiary = policy.treasury.context("missing treasury beneficiary")?.beneficiary;
+            ensure!(
+                inputs[0].0.type_().is_none()
+                    && inputs[0].1.is_empty()
+                    && owner.calc_script_hash().as_slice() == beneficiary
+                    && signed_by(&tx, 1)?,
+                "ClaimVault opening lacks signed beneficiary funding"
+            );
+        }
         ensure!(
-            inputs[1] == output_cell(&raw, 2)?
-                && inputs[1].0.type_().to_opt().as_ref() == Some(asset)
-                && inputs[1].1.len() == 16
-                && witness_args(&tx, 1)?.lock().to_opt().is_some_and(|lock| lock.raw_data().len() == 65),
+            inputs[retained] == output_cell(&raw, 2)?
+                && inputs[retained].0.type_().to_opt().as_ref() == Some(asset)
+                && inputs[retained].1.len() == 16,
             "ClaimVault opening must preserve the signed wallet asset"
         );
         let cells = [output_cell(&raw, 0)?, output_cell(&raw, 1)?];
@@ -245,15 +349,25 @@ fn matches_script(script: &packed::Script, code: &Value, args: &[u8]) -> bool {
     *code == hex0x(script.code_hash().as_slice()) && script.hash_type().as_slice() == [4] && script.args().raw_data().as_ref() == args
 }
 
-fn require_coordinates(tx: &packed::Transaction, witness: usize, input: usize, output: usize, from_reserve: bool) -> Result<()> {
+fn require_coordinates(
+    tx: &packed::Transaction,
+    witness: usize,
+    input: usize,
+    output: usize,
+    from_reserve: Option<bool>,
+) -> Result<()> {
     let data = witness_args(tx, witness)?.input_type().to_opt().context("missing Claim entry witness")?.raw_data();
     ensure!(
-        data.len() == 32
+        data.len() == if from_reserve.is_some() { 32 } else { 24 }
             && &data[..8] == b"CSARGv1\0"
             && word(&data, 8)? == u64::try_from(input)?
             && word(&data, 16)? == u64::try_from(output)?
-            && word(&data, 24)? == u64::from(from_reserve),
+            && from_reserve.is_none_or(|expected| word(&data, 24).ok() == Some(u64::from(expected))),
         "incorrect fee Claim witness coordinates"
     );
     Ok(())
+}
+
+fn signed_by(tx: &packed::Transaction, index: usize) -> Result<bool> {
+    Ok(witness_args(tx, index)?.lock().to_opt().is_some_and(|lock| lock.raw_data().len() == 65))
 }

@@ -20,6 +20,8 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_l
                 | "concentrated-independent-claims"
                 | "concentrated-extension-type"
                 | "concentrated-extension-child"
+                | "concentrated-claim-extension-type"
+                | "concentrated-claim-extension-child"
         )
     ) {
         ensure!(
@@ -130,7 +132,11 @@ pub fn compare_concentrated_extension(
     let (type_route, type_review) = load_pair(type_developer, type_architect)?;
     let (child_route, child_review) = load_pair(child_developer, child_architect)?;
     ensure!(
-        type_route["selected_lane"] == "concentrated-extension-type" && child_route["selected_lane"] == "concentrated-extension-child",
+        matches!(
+            (type_route["selected_lane"].as_str(), child_route["selected_lane"].as_str()),
+            (Some("concentrated-extension-type"), Some("concentrated-extension-child"))
+                | (Some("concentrated-claim-extension-type"), Some("concentrated-claim-extension-child"))
+        ),
         "expected the Type and child extension lanes"
     );
     range::check(type_developer, type_architect, &type_route, &type_review, cellc)?;

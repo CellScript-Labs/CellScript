@@ -77,8 +77,8 @@ fn bind_child(root: &Path, child: &Program, index: usize) -> Result<()> {
     text.push_str(&format!(
         "\npublic action verify_child(witness vault_input: u64, witness vault_output: u64) {{\n\
          \x20   require valid_transition(vault_input, vault_output);\n\
-         \x20   if vault_input == 5 {{\n\
-         \x20       let expected = settled_quote();\n\
+         \x20   if vault_input != 0 {{\n\
+         \x20       let expected = settled_quote(vault_input == 6);\n\
          \x20       require expected.accepted;\n\
          \x20       let computed = ckb::trusted_spawn_read_cell_dep_bytes({index}, {code}, 25);\n\
          \x20       require ckb::hash_data_packed(computed) == ckb::hash_data_packed(expected);\n\

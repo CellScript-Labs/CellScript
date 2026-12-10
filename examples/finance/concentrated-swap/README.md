@@ -371,3 +371,12 @@ cargo test --locked -p cellscript --test finance_concentrated_pool \
 The pool fixture assembles real signed CKB transactions and independently
 checks the frozen package artifacts. The [implementation record](../../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)
 tracks measured execution and the remaining integration work.
+
+
+## Claim-funded extension settlement
+
+`verify_claim_extension` authenticates the same concentrated curve, LP
+and treasury accounting as a wallet-funded extension swap. In Claim-funded
+modes 56 through 59 it binds the exact Claim and extension deployments to
+the signed upfront debit, bought asset and Claim holder.
+[Reserve movements and transaction coordinates](../concentrated-extension/README.md#claim-funded-swaps)

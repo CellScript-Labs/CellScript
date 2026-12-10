@@ -33,6 +33,35 @@ adjustment uses kind 0 and amount 0.
 | 8 | | Continuing extension reserve B |
 | 9 | | Trader capacity change |
 
+### Claim-funded swaps
+
+The Claim deployment can also fund the full upfront debit from an existing
+reserve-backed ticket. Its reserve falls by G + C, the traded reserve
+receives G, and the extension reserve receives C or pays R. The signing
+holder gets the bought asset and receives any rebate as a separate Cell of
+the sold asset. The remaining Claim represents the unused backing. A full
+redemption returns the exact ticket capacity in a plain Cell.
+
+| Slots | Inputs | Outputs |
+| --- | --- | --- |
+| 0 and 1 | Claim vault and sold-asset backing | Continuing Claim vault and backing |
+| 2 | Holder's Claim ticket | Bought asset under the holder's Lock |
+| 3 | Pool | Remaining Claim or returned ticket capacity |
+| 4 and 5 | Pool reserves A and B | Continuing pool and reserve A |
+| 6 | Extension vault under its authority Lock | Continuing pool reserve B |
+| 7 | Extension reserve A | Swap Receipt Type |
+| 8 | Extension reserve B | Sold-asset rebate or a plain Cell for zero |
+| 9 | Holder capacity funding | Continuing extension vault |
+| 10 and 11 | | Continuing extension reserves A and B |
+| 12 | | Holder capacity change |
+
+The receipt binds the pool, the exact Claim code and the exact extension
+vault. Both vaults reconcile their own live reserve Cells. The signed cap
+applies before the rebate, and the receipt independently prices the curve
+and accounts for LP and protocol fees.
+
+### Extension reserve management
+
 The extension vault also admits signed funding and withdrawal transactions
 that spend the vault, its two reserves, the authority's two asset Cells and
 a capacity input. The successor preserves all five typed Cell identities and
@@ -44,7 +73,7 @@ and its protocol fees stay live.
 
 The Type path evaluates the approved adjustment in the continuing vault
 Type. In the child path the same vault rules verify custody, authorization
-and wallet arithmetic. The vault additionally checks the packed quote returned
+and funding arithmetic. The vault additionally checks the packed quote returned
 by the exact child ELF at the frozen CellDep coordinate. Both invoke the same
 quote function and compare to the actual transition. The child result uses a
 25-byte fixed record with an acceptance flag and three little-endian words.

@@ -2237,6 +2237,11 @@ impl CodeGenerator {
             let mut changed = false;
             for block in &body.blocks {
                 for instruction in &block.instructions {
+                    // The same single-definition rule applies to projections
+                    // discovered after the first pass, including branch joins.
+                    if destination(instruction).is_some_and(|id| reassigned.contains(&id)) {
+                        continue;
+                    }
                     match instruction {
                         // A fixed-value Move owns its copied bytes. Reusing
                         // the source field's decoder would turn a snapshot

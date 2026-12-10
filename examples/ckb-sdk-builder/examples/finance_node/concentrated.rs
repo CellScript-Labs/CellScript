@@ -50,6 +50,8 @@ mod range_settlement;
 pub(super) use price_observation::run as run_price_observation;
 #[path = "concentrated_extension.rs"]
 mod extension;
+#[path = "concentrated_extension_claims.rs"]
+mod extension_claims;
 #[path = "concentrated_fee_claims.rs"]
 mod fee_claims;
 #[path = "concentrated_fee_vault.rs"]
@@ -163,7 +165,8 @@ impl Programs {
             | "verify_treasury"
             | "verify_treasury_claims"
             | "verify_external_treasury"
-            | "verify_treasury_extension"),
+            | "verify_treasury_extension"
+            | "verify_claim_extension"),
         ) = swap_entry
         {
             let policy_entry = if entry == "verify_governed" { "verify" } else { "verify_treasury" };
@@ -185,12 +188,38 @@ impl Programs {
             let reserve = Rc::new(compile("reserve", false)?);
             let state_lock = Rc::new(compile("concentrated-state-lock", false)?);
             let swap_entry = swap_entry.unwrap_or(if unified { "verify_unified" } else { "verify" });
-            if swap_entry == "verify_claim_funding" || selection.fee_claims {
+            let claim_extension = swap_entry == "verify_claim_extension";
+            let pin_policy = |fee_claim: Option<&Program>| -> Result<()> {
+                if let Some(policy) = &fee_policy {
+                    let mut bindings = String::from("module finance_concentrated_fee_deployment;\n");
+                    for (name, program) in [("fee_policy_code_hash", Some(policy)), ("fee_claim_code_hash", fee_claim)] {
+                        let digest = program.map_or([0; 32], |program| ckb_hash::blake2b_256(program.code()));
+                        let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+                        bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+                    }
+                    fs::write(finance.join("concentrated-fee-deployment/src/lib.cell"), bindings)?;
+                }
+                Ok(())
+            };
+            if claim_extension {
+                pin_policy(None)?;
+                extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child)?);
+            }
+            if swap_entry == "verify_claim_funding" || selection.fee_claims || claim_extension {
                 super::backed_claims::pin_claim_deployment(finance, node, &asset, &reserve, &state_lock, None)?;
                 let claim = Program::compile_entry(
                     &finance.join("claims"),
                     "claims",
-                    EntrySelection::Action(if selection.fee_claims { "verify_reserve_deposit" } else { "verify_range" }.into()),
+                    EntrySelection::Action(
+                        if selection.fee_claims {
+                            "verify_reserve_deposit"
+                        } else if claim_extension {
+                            "verify_range_extension"
+                        } else {
+                            "verify_range"
+                        }
+                        .into(),
+                    ),
                     cellc,
                     node,
                     &artifacts,
@@ -201,14 +230,8 @@ impl Programs {
                     format!("module finance_concentrated_claim_deployment;\npublic fn range_claim_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"))?;
                 claims = Some(claim);
             }
-            if let Some(policy) = &fee_policy {
-                let mut bindings = String::from("module finance_concentrated_fee_deployment;\n");
-                for (name, program) in [("fee_policy_code_hash", Some(policy)), ("fee_claim_code_hash", claims.as_ref())] {
-                    let digest = program.map_or([0; 32], |program| ckb_hash::blake2b_256(program.code()));
-                    let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-                    bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
-                }
-                fs::write(finance.join("concentrated-fee-deployment/src/lib.cell"), bindings)?;
+            if !claim_extension {
+                pin_policy(claims.as_ref())?;
             }
             if swap_entry == "verify_external_treasury" {
                 let vault_entry = if selection.fee_claims { "verify_with_claims" } else { "verify" };
@@ -284,6 +307,7 @@ impl Programs {
             migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
         let pool_entry = match swap_entry {
             Some("verify_treasury_claims") => "verify_treasury",
+            Some("verify_claim_extension") => "verify_treasury_extension",
             Some(entry) if fee_policy.is_some() => entry,
             _ => "verify",
         };
