@@ -34,6 +34,7 @@ pub(super) struct CompileTestExpectation {
 impl CompileTestExpectation {
     pub(super) fn check_args(&self) -> CheckArgs {
         CheckArgs {
+            artifact_assurance: None,
             all_targets: false,
             artifact: None,
             target_profile: None,

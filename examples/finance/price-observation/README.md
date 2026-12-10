@@ -59,8 +59,17 @@ Architect production verification after locking the source closure. Use
 
 ```bash
 cellc lock
+cellc check --frozen --artifact read-only-page --deny-fail-closed
 cellc build --frozen --artifact read-only-page --deny-fail-closed --artifact-assurance compiled
+cellc gen-builder --frozen --artifact read-only-page --target typescript --output build/sdk-developer
+```
+
+For Architect acceptance, emit and verify the independent evidence from the
+same frozen package.
+
+```bash
 cellc build --frozen --artifact read-only-page --production --artifact-assurance independent
+cellc gen-builder --metadata build/main.elf.meta.json --target typescript --output build/sdk-architect
 cellc verify-artifact build/main.elf --production --verify-sources
 ```
 

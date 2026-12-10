@@ -499,6 +499,13 @@ admission. See the [artifact boundary](CELLSCRIPT_VERIFIED_ARTIFACT_BOUNDARY.md)
 Use `release` for any production or external live/devnet claim.
 
 The finance acceptance checks take paired private-node run directories.
+The Developer run uses the SDK default and replays its bundles from the
+locked sources. The Architect run explicitly requests independent
+admission and verifies every authored ELF with its source closure. Also
+exercise `check --frozen` and source-only `gen-builder --frozen` on the
+affected named artifacts and compare the executable and ABI identities
+with the Architect build. A requested scenario run must report executed
+cases even when its filter selects no compile-only `.cell` files.
 Use `cellscript-tools check-finance-migration-assurance` for concentrated
 Position migration and `cellscript-tools check-finance-route-assurance`
 for the split and unified mixed-pool routes. Use

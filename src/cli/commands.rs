@@ -311,6 +311,7 @@ pub struct UpdateArgs {
 #[derive(Debug, Default)]
 pub struct CheckArgs {
     pub all_targets: bool,
+    pub artifact_assurance: Option<crate::ArtifactAssurance>,
     pub artifact: Option<String>,
     pub target_profile: Option<String>,
     pub features: Vec<String>,
@@ -623,6 +624,9 @@ pub struct GenBuilderArgs {
     pub input: Option<PathBuf>,
     pub artifact: Option<String>,
     pub metadata: Option<PathBuf>,
+    pub artifact_assurance: Option<crate::ArtifactAssurance>,
+    pub frozen: bool,
+    pub environment: Option<String>,
     pub lockfile: Option<PathBuf>,
     pub deployed: Option<PathBuf>,
     pub deployment_network: Option<String>,

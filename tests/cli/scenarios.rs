@@ -665,6 +665,25 @@ fn bundled_scenario_basics_executes_positive_and_exact_negative_cases_on_both_ba
             && row["steps"][0]["runtime_error"]["name"] == "assertion-failed"
     }));
 
+    // Filtering out all compile-only fixtures must still run matching scenarios.
+    let compiled = cellc_command()
+        .current_dir(&root)
+        .args(["test", "pass.scenario.json", "--frozen", "--backend", "ckb-vm", "--artifact-assurance", "compiled", "--json"])
+        .output()
+        .unwrap();
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    let compiled: serde_json::Value = serde_json::from_slice(&compiled.stdout).unwrap();
+    assert_eq!(compiled["test_files"], 0);
+    assert_eq!(compiled["scenario_runs"], 1);
+    let compiled = &compiled["scenarios"][0];
+    assert_eq!(compiled["artifact_assurance"], "not-requested");
+    assert!(compiled["checker_name"].is_null());
+    let archived = scenarios.iter().find(|row| row["scenario"] == "bundled-positive-entry" && row["backend"] == "ckb-vm").unwrap();
+    assert_eq!(archived["artifact_assurance"], "emitted");
+    assert!(archived["checker_name"].is_string());
+    assert_eq!(compiled["artifact_hash"], archived["artifact_hash"]);
+    assert_eq!(compiled["steps"], archived["steps"]);
+
     let build = Command::new(env!("CARGO_BIN_EXE_cellc"))
         .current_dir(&root)
         .args(["build", "--frozen", "--offline", "--json"])

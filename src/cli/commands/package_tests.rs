@@ -45,7 +45,7 @@ impl CommandExecutor {
             crate::cli::test_runner::TestBackend::parse(backend)?
         };
 
-        if test_inputs.is_empty() {
+        if test_inputs.is_empty() && args.no_run {
             compile_path(
                 ".",
                 CompileOptions {
@@ -68,9 +68,6 @@ impl CommandExecutor {
             human_lines.push("Test compile complete".green().to_string());
             human_lines.push("  Package check: passed".to_string());
             human_lines.push("  Test files: 0".to_string());
-            if !args.no_run {
-                human_lines.push("  Execution: skipped; no CellScript test files were found".to_string());
-            }
             return CommandOutcome {
                 machine: serde_json::json!({
                     "status": "ok",
@@ -80,7 +77,7 @@ impl CommandExecutor {
                     "failed": 0,
                     "fail_fast": args.fail_fast,
                     "no_run": args.no_run,
-                    "execution": if args.no_run { "disabled" } else { "skipped-no-test-files" },
+                    "execution": "disabled",
                     "docs_generated": args.doc,
                     "doc_output": doc_output.as_ref().map(|path| path.display().to_string()),
                     "scenario_files": scenario_inputs.len(),

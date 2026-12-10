@@ -249,6 +249,7 @@ impl CliParser {
                 ClapCommand::new("check")
                     .display_order(20)
                     .about("Type-check and lower the current package without writing artifacts")
+                    .arg(Arg::new("artifact-assurance").long("artifact-assurance").value_parser(["compiled", "independent"]).help("Select compiled checks or independent ELF evidence; non-production frozen checks default to compiled"))
                     .arg(
                         Arg::new("artifact")
                             .long("artifact")
@@ -764,6 +765,9 @@ impl CliParser {
                     .display_order(60)
                     .about("Generate a registry-bound action builder package from CellScript metadata")
                     .arg(Arg::new("input").value_name("INPUT").help("Input .cell file, package directory, or Cell.toml"))
+                    .arg(Arg::new("artifact-assurance").long("artifact-assurance").value_parser(["compiled", "independent"]).conflicts_with("metadata").help("Select source compilation assurance; frozen source-only generation defaults to compiled"))
+                    .arg(Arg::new("frozen").long("frozen").action(ArgAction::SetTrue).conflicts_with("metadata").help("Require an existing Cell.lock and use only local sources"))
+                    .arg(Arg::new("environment").long("environment").value_name("NAME").conflicts_with("metadata").help("Select a locked CKB dependency environment when compiling INPUT"))
                     .arg(Arg::new("artifact").long("artifact").value_name("NAME").help("Select a named source artifact or match a policy declaration in metadata"))
                     .arg(
                         Arg::new("metadata")

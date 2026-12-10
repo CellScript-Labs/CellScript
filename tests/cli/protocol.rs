@@ -1696,6 +1696,72 @@ fn cellc_gen_builder_distinguishes_frozen_finance_graph_and_build_identity() {
 }
 
 #[test]
+fn frozen_finance_authoring_separates_developer_and_architect_assurance() {
+    let fixture = fixtures::examples();
+    let root = fixture.path().join("finance/price-gated-escrow");
+    lock_package(&root);
+    let lock_path = root.join("Cell.lock");
+    let frozen_lock = std::fs::read(&lock_path).unwrap();
+    let run = |args: &[&str]| cellc_command().current_dir(&root).args(args).arg("--json").output().unwrap();
+    let report = |args: &[&str]| {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}: {} {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let artifact = "price-gated-escrow";
+    let developer = report(&["check", "--frozen", "--artifact", artifact, "--deny-fail-closed"]);
+    let architect = report(&["check", "--frozen", "--artifact", artifact, "--deny-fail-closed", "--artifact-assurance", "independent"]);
+    assert_eq!(developer["checked_targets"][0]["artifact_assurance"], "not-requested");
+    assert_eq!(architect["checked_targets"][0]["artifact_assurance"], "emitted");
+    assert_eq!(developer["checked_targets"][0]["constraints"], architect["checked_targets"][0]["constraints"]);
+    let rejected = run(&["check", "--frozen", "--artifact", artifact, "--production", "--artifact-assurance", "compiled"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("production checks require independent artifact assurance"));
+
+    let developer = report(&["gen-builder", "--frozen", "--artifact", artifact, "--target", "typescript", "--output", "developer"]);
+    assert_eq!(developer["artifact_assurance"], "not-requested");
+    assert_eq!(developer["source_lock_frozen"], true);
+    assert_eq!(developer["lockfile_verified"], false);
+    let architect = report(&["gen-builder", "--frozen", "--artifact", artifact, "--target", "typescript", "--output", "architect", "--artifact-assurance", "independent"]);
+    assert_eq!(architect["artifact_assurance"], "emitted");
+    assert_eq!(architect["source_lock_frozen"], true);
+    let read = |directory: &str| {
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(root.join(directory).join("cellscript-builder-manifest.json")).unwrap()).unwrap()
+    };
+    let developer = read("developer");
+    let architect = read("architect");
+    assert_eq!(developer["artifact_assurance"], "compiled");
+    assert!(developer["verified_bundle_id"].is_null());
+    assert!(architect["verified_bundle_id"].is_string());
+    for field in ["artifact_hash", "interface_hash", "runtime_abi_hash", "entry_witness_contract", "actions"] {
+        assert!(!developer[field].is_null(), "missing developer {field}");
+        assert_eq!(developer[field], architect[field], "assurance changed {field}");
+    }
+    let build = report(&["build", "--frozen", "--artifact", artifact, "--deny-fail-closed", "--artifact-assurance", "compiled"]);
+    let elf = build["artifact"].as_str().unwrap();
+    let developer_elf = std::fs::read(elf).unwrap();
+    assert_eq!(developer["artifact_hash"], build["artifact_hash"]);
+    for suffix in ["lowering", "sourcemap"] {
+        assert!(!std::path::Path::new(&format!("{elf}.{suffix}.json")).exists());
+    }
+    let rejected = run(&["verify-artifact", elf, "--production", "--verify-sources"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("built without independent verification evidence"));
+
+    report(&["build", "--frozen", "--artifact", artifact, "--production", "--artifact-assurance", "independent"]);
+    assert_eq!(std::fs::read(elf).unwrap(), developer_elf);
+    let verified = report(&["verify-artifact", elf, "--production", "--verify-sources"]);
+    assert_eq!(verified["structural_verification"], "verified");
+    assert_eq!(verified["sources_verified"], true);
+    assert_eq!(std::fs::read(&lock_path).unwrap(), frozen_lock);
+    std::fs::remove_file(lock_path).unwrap();
+    let rejected = run(&["gen-builder", "--frozen", "--artifact", artifact, "--target", "typescript", "--output", "missing-lock"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("gen-builder --frozen requires Cell.lock"));
+    assert!(!root.join("missing-lock").exists());
+}
+
+#[test]
 fn cellc_gen_builder_lockfile_identity_fails_closed() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

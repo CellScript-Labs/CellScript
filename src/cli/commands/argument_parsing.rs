@@ -126,6 +126,7 @@ impl CliParser {
             Some(("repl", _)) => Command::Repl,
             Some(("check", m)) => Command::Check(CheckArgs {
                 all_targets: m.get_flag("all-targets"),
+                artifact_assurance: artifact_assurance(m),
                 artifact: m.get_one::<String>("artifact").cloned(),
                 target_profile: m.get_one::<String>("target-profile").cloned(),
                 json: json_output(m),
@@ -495,6 +496,9 @@ impl CliParser {
                 input: m.get_one::<String>("input").map(PathBuf::from),
                 artifact: m.get_one::<String>("artifact").cloned(),
                 metadata: m.get_one::<String>("metadata").map(PathBuf::from),
+                artifact_assurance: artifact_assurance(m),
+                frozen: m.get_flag("frozen"),
+                environment: m.get_one::<String>("environment").cloned(),
                 lockfile: m.get_one::<String>("lockfile").map(PathBuf::from),
                 deployed: m.get_one::<String>("deployed").map(PathBuf::from),
                 deployment_network: m.get_one::<String>("deployment-network").cloned(),

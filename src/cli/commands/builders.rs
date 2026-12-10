@@ -8,7 +8,7 @@ use super::{
 };
 use crate::error::{CompileError, Result};
 use crate::{
-    compile_path, ArtifactFormat, CompileMetadata, CompileOptions, ExecutableSurfacePolicy, ENTRY_WITNESS_ABI,
+    compile_path, ArtifactAssurance, ArtifactFormat, CompileMetadata, CompileOptions, ExecutableSurfacePolicy, ENTRY_WITNESS_ABI,
     ENTRY_WITNESS_PLACEMENT_ABI, ENTRY_WITNESS_PLACEMENT_FIELD, ENTRY_WITNESS_PLACEMENT_SOURCE,
 };
 use camino::Utf8Path;
@@ -298,9 +298,22 @@ impl CommandExecutor {
             let input = Utf8Path::from_path(&input_path).ok_or_else(|| {
                 crate::error::CompileError::without_span(format!("path '{}' is not valid UTF-8", input_path.display()))
             })?;
+            if args.frozen {
+                let source = crate::resolve_input_path(input)?;
+                let root = crate::find_package_root(&source)?
+                    .ok_or_else(|| CompileError::without_span("gen-builder --frozen requires a package with Cell.toml"))?;
+                crate::package::Lockfile::read_from_root(root.as_std_path())?
+                    .ok_or_else(|| CompileError::without_span("gen-builder --frozen requires Cell.lock; run cellc lock explicitly"))?;
+            }
             let options = CompileOptions {
                 source_contracts: false,
-                artifact_assurance: crate::ArtifactAssurance::Independent,
+                artifact_assurance: args.artifact_assurance.unwrap_or(
+                    if args.frozen && args.lockfile.is_none() && args.deployed.is_none() {
+                        ArtifactAssurance::Compiled
+                    } else {
+                        ArtifactAssurance::Independent
+                    },
+                ),
                 edition: crate::CURRENT_EDITION,
                 diagnostics: crate::CompilerDiagnostics::default(),
                 output: None,
@@ -309,11 +322,19 @@ impl CommandExecutor {
                 target_profile: args.target_profile.clone().or_else(|| Some("ckb".to_string())),
                 primitive_compat: None,
             };
-            if let Some(name) = args.artifact.as_deref() {
-                crate::compile_path_with_artifact_name(input, options, name, ExecutableSurfacePolicy::DenyFailClosed)?.metadata
-            } else {
-                compile_path(input, options)?.metadata
-            }
+            let resolution = crate::package::ResolutionOptions {
+                offline: args.frozen,
+                environment: args.environment.clone(),
+                ..Default::default()
+            };
+            crate::package::with_resolution_options(resolution, || {
+                if let Some(name) = args.artifact.as_deref() {
+                    crate::compile_path_with_artifact_name(input, options, name, ExecutableSurfacePolicy::DenyFailClosed)
+                } else {
+                    compile_path(input, options)
+                }
+            })?
+            .metadata
         };
 
         if let Some(policy) = &metadata.runtime.policy_artifact {
@@ -356,7 +377,7 @@ impl CommandExecutor {
         };
         let output_dir = args.output.unwrap_or_else(|| PathBuf::from("target").join("cellscript-builder").join("typescript"));
         let package_name = args.package_name.unwrap_or_else(|| default_builder_package_name(&metadata));
-        let summary = write_typescript_builder_package(
+        let mut summary = write_typescript_builder_package(
             &output_dir,
             &package_name,
             &metadata,
@@ -367,6 +388,8 @@ impl CommandExecutor {
             args.lockfile.as_deref(),
             args.deployed.as_deref(),
         )?;
+        summary["artifact_assurance"] = serde_json::json!(metadata.verified_artifact.state);
+        summary["source_lock_frozen"] = serde_json::json!(args.frozen);
 
         CommandOutcome {
             machine: summary,

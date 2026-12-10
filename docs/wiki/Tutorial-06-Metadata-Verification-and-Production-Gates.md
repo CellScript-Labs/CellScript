@@ -320,6 +320,19 @@ cellc check --all-targets --production
 cellc check --target-profile ckb --json
 ```
 
+For ordinary frozen-source development, `cellc check --frozen` uses
+compiled assurance. This checks the same source and lowering rules as
+the independent mode. Select `--artifact-assurance independent` to
+exercise machine checking. Production and primitive compatibility checks
+require independent assurance. The per-target JSON field
+`artifact_assurance` reports whether the requested target emitted evidence.
+`cellc gen-builder --frozen --target typescript` uses the package lock and
+local sources. Source-only generation defaults to compiled assurance, and
+`--metadata` uses the assurance recorded by the originating build.
+The builder summary records `source_lock_frozen` for frozen compilation.
+`lockfile_verified` reports validation against a saved `[package_build]`
+identity supplied separately through `--lockfile`.
+
 Important policy flags:
 
 | Flag | Purpose |

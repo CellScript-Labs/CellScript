@@ -46,10 +46,22 @@ manipulation remain economic assumptions.
 
 ## Build and acceptance
 
+Run `cellc lock` once from the package to pin its source closure. Use the
+resulting `Cell.lock` for both workflows.
+
 ```bash
-cellc lock
+cellc check --frozen --artifact price-gated-escrow --deny-fail-closed
 cellc build --frozen --artifact price-gated-escrow --deny-fail-closed --artifact-assurance compiled
+cellc gen-builder --frozen --artifact price-gated-escrow --target typescript --output build/sdk-developer
+```
+
+The Developer build emits the ELF and its ABI metadata. For Architect
+acceptance, build the same artifact with independent evidence and verify
+the resulting ELF against its frozen sources.
+
+```bash
 cellc build --frozen --artifact price-gated-escrow --production --artifact-assurance independent
+cellc gen-builder --metadata build/main.elf.meta.json --target typescript --output build/sdk-architect
 cellc verify-artifact build/main.elf --production --verify-sources
 ```
 

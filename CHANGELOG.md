@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+Frozen Developer source checks and TypeScript SDK generation can use
+compiled assurance through `cellc check --frozen` and
+`cellc gen-builder --frozen`. Both commands accept an explicit Architect
+assurance selection. Production checks still require independent
+evidence. Package scenario tests now execute when a filter selects only
+scenario manifests.
+
 Helper replay and its checked-arithmetic fusion use the reachable
 callable closure of an explicitly selected action, Lock or named
 artifact. Tagged artifacts include every variant and common check.

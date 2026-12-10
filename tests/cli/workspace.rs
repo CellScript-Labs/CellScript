@@ -250,6 +250,28 @@ action compute() -> u64 {  let v: u64 = 7; return v; }
     let summary: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(summary["status"], "ok");
     assert_eq!(summary["results"][0]["checked_units"].as_array().unwrap().len(), 2);
+    assert_eq!(summary["results"][0]["checked_units"][1]["artifact_assurance"], "emitted");
+
+    let check_frozen = |extra: &[&str]| {
+        cellc_command().current_dir(root).args(["check", "--workspace", "--frozen", "--all-targets", "--json"]).args(extra).output().unwrap()
+    };
+    lock_package(&lib_a);
+    let developer = check_frozen(&[]);
+    assert!(developer.status.success(), "{}", String::from_utf8_lossy(&developer.stdout));
+    let summary: serde_json::Value = serde_json::from_slice(&developer.stdout).unwrap();
+    assert_eq!(summary["results"][0]["checked_units"][1]["artifact_assurance"], "not-requested");
+
+    let manifest_path = lib_a.join("Cell.toml");
+    let manifest = std::fs::read_to_string(&manifest_path).unwrap();
+    std::fs::write(manifest_path, format!("{manifest}\n[policy]\nproduction = true\n")).unwrap();
+    lock_package(&lib_a);
+    let production = check_frozen(&[]);
+    assert!(production.status.success(), "{}", String::from_utf8_lossy(&production.stdout));
+    let summary: serde_json::Value = serde_json::from_slice(&production.stdout).unwrap();
+    assert_eq!(summary["results"][0]["checked_units"][1]["artifact_assurance"], "emitted");
+    let rejected = check_frozen(&["--artifact-assurance", "compiled"]);
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stdout).contains("production checks require independent artifact assurance"));
 }
 
 #[test]

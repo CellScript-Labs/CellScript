@@ -14,6 +14,7 @@ pub(super) fn validate_build_entry_selection(args: &BuildArgs) -> Result<()> {
 pub(super) fn effective_build_check_args(args: &BuildArgs) -> Result<CheckArgs> {
     effective_check_args(CheckArgs {
         all_targets: false,
+        artifact_assurance: args.artifact_assurance,
         artifact: args.artifact.clone(),
         target_profile: args.target_profile.clone(),
         features: args.features.clone(),

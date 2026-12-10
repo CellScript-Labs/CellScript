@@ -4029,23 +4029,26 @@ ELFs and signed transactions with the shared builder.
 
 ## Developer and Architect acceptance
 
-The finance SDK node runner and offline governed-fee exporter default to
-`compiled`. Both freeze the package and its locked source closure and
-generate the same executable and ABI metadata as the Architect path.
-The node runner admits the exact executable, deployment and generated
-builder together. Its compiled ProtocolBundle report carries source
-admission. The Rust adapter requires the digest from trusted local
-admission before it can materialize the report. The generated TypeScript
-client selects the mode from its builder identity.
+Ordinary DeFi development uses locked-source admission for direct data-hash
+Lock and Type groups. Independent artifact admission is an Architect
+acceptance requirement. The Developer workflow completes frozen source
+checks, SDK generation, signing and node execution using the compiled
+artifact and its ABI. The executable policies, hashes, witness layout,
+live Cell resolution and node admission rules apply in both modes.
 
-Use `--artifact-assurance independent` for the Architect run. This builds
-the same programs, emits the lowering and source-map evidence and uses the
-standalone checker when admitting each authored Script group. Production
-ELF verification and the checked-handle, deployment-line and closed-role
-interfaces still require independent evidence. Compiled composition covers
-direct, data-hash CKB Lock and Type groups. An external callback remains
-bound by its existing on-chain verifier identity. Both modes use the same
-role, ABI, dependency, capacity, signing and node-execution rules.
+| Operation | Developer workflow | Architect workflow |
+| --- | --- | --- |
+| Source check | `cellc check --frozen --artifact NAME --deny-fail-closed` | Add `--artifact-assurance independent`, or use `--production` |
+| ELF and metadata | `cellc build --frozen --artifact NAME --deny-fail-closed --artifact-assurance compiled` | `cellc build --frozen --artifact NAME --production --artifact-assurance independent` |
+| TypeScript SDK | `cellc gen-builder --frozen --artifact NAME --target typescript` or generate directly from the selected build's `--metadata` | Add `--artifact-assurance independent` when compiling source, or supply the Architect build's `--metadata` |
+| Scenario runtime | `cellc test --frozen --backend ckb-vm --artifact-assurance compiled` in a package with scenario fixtures | Select `--artifact-assurance independent` to include checker and coverage evidence |
+| Finance app and report replay | Run `finance_node` or `finance_fee_deployment` without an assurance flag. Replay node bundles with `cellc protocol bundle replay`. | Add `--artifact-assurance independent` and check each admitted artifact with `cellc verify-artifact --production --verify-sources` |
+
+The node runner binds the executable, deployment and generated builder
+into the same ProtocolBundle. The Rust adapter requires a digest from
+trusted local source admission to materialize a compiled report. The
+generated TypeScript client selects the mode from its builder identity.
+External callbacks use their deployed verifier identity in both modes.
 
 ### Integration acceptance criteria
 
@@ -4056,13 +4059,38 @@ Developer fixture without an assurance flag and require it to finish
 the full build, SDK materialization, signing and node execution path.
 Its artifacts must have frozen-source admission, zero independent
 sidecars and no independent receipts. Replay the recorded Developer
-inputs with `cellc protocol bundle replay`. The general-purpose
-`cellc protocol bundle check` command defaults
-to independent admission and also accepts an explicit
-`--artifact-assurance compiled`. The Architect run explicitly selects
+inputs with `cellc protocol bundle replay`. Verify the source-only CLI
+path also works with a frozen lock and generates the same ELF identity,
+action schema and witness ABI in both modes. The Architect run explicitly selects
 `independent`. Check the lowering and source-map sidecars, require
 independent receipts for every authored artifact in each ProtocolBundle,
 and independently verify the deployed ELFs against their frozen sources.
+Artifact-only `cellc protocol bundle check` retains its independent default.
+Its explicit compiled mode requires a complete local frozen source recipe.
+Production ELF verification, deployment-line admission, checked handles,
+and closed roles retain their independent evidence requirements.
+
+The current escrow CLI regression runs both source checks and SDK builds
+against the same lock. A separate runtime regression executes a selected
+scenario even when no `.cell` compile-only test matches its filter, comparing
+ELF identity and CKB-VM step results across both assurance modes. These are
+CLI and package tooling corrections. They require no grammar, ABI, lockfile
+format or Script rule changes.
+
+The fresh CKB 0.207.0 observation and escrow runs used both receipt
+architectures. Each mode committed 21 transactions and recorded 15 node
+dry-run rejections per architecture. Within each pair, the check compared
+signed bytes, fees, cycles and Cell data. It replayed 34 Developer bundles
+from their frozen sources and checked 19 Architect ELFs with standalone
+production and source verification. Both generated escrow TypeScript
+packages built with TypeScript 5.9.3 and passed 11 Node tests apiece. The
+bounded output plan test was skipped for each package because this escrow
+exposes no bounded output plan.
+
+| Receipt architecture | Developer node report SHA-256 | Architect node report SHA-256 |
+| --- | --- | --- |
+| Split | `910017ba562adb4b9531cd050f9c4c98008ace94417549fcd4d7f498793fa0a6` | `b2f95f96dd5a28b3e4b17f683a366ad4390234adfbbfe69ba4d057d3789fdb76` |
+| Unified | `bff3337d751b06b8c365edd3d4a2703cffe59b6fc160c917f60f29b6d2d03391` | `b14a6ac293b3c7c0aeb9f0bd87813afde2e3e1ad947d0804aff825f7d2ad9607` |
 
 For governed-fee exports, run `cellscript-tools check-finance-fee-export`
 on the Developer and Architect output directories with the matching

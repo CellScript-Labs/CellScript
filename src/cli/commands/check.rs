@@ -15,10 +15,25 @@ use super::{
     effective_check_args, effective_check_target_profile, metadata_schema_versions_json, CheckArgs, CommandExecutor,
 };
 use crate::error::{CompileError, Result};
-use crate::{compile_path_with_executable_surface_policy, CompileOptions};
+use crate::{compile_path_with_executable_surface_policy, ArtifactAssurance, CompileOptions};
 use camino::Utf8Path;
 use colored::Colorize;
 use std::collections::BTreeSet;
+
+fn check_artifact_assurance(args: &CheckArgs, production: bool) -> Result<ArtifactAssurance> {
+    let assurance = args.artifact_assurance.unwrap_or(if args.frozen && !production && args.primitive_compat.is_none() {
+        ArtifactAssurance::Compiled
+    } else {
+        ArtifactAssurance::Independent
+    });
+    if production && assurance == ArtifactAssurance::Compiled {
+        return Err(CompileError::without_span("production checks require independent artifact assurance"));
+    }
+    if args.primitive_compat.is_some() && assurance == ArtifactAssurance::Compiled {
+        return Err(CompileError::without_span("primitive compatibility checks require independent artifact assurance"));
+    }
+    Ok(assurance)
+}
 
 impl CommandExecutor {
     pub(super) fn check(args: CheckArgs) -> Result<()> {
@@ -37,6 +52,7 @@ impl CommandExecutor {
         }
 
         let args = effective_check_args(args)?;
+        let artifact_assurance = check_artifact_assurance(&args, args.production)?;
         let requested_profile = effective_check_target_profile(&args)?;
         let compile_target_profile = compile_target_profile_for_check(requested_profile);
         let mut checked_targets = Vec::new();
@@ -47,7 +63,7 @@ impl CommandExecutor {
         for target in targets {
             let compile_options = CompileOptions {
                 source_contracts: false,
-                artifact_assurance: crate::ArtifactAssurance::Independent,
+                artifact_assurance,
                 edition: crate::CURRENT_EDITION,
                 diagnostics: crate::CompilerDiagnostics::default(),
                 output: None,
@@ -89,6 +105,7 @@ impl CommandExecutor {
             checked_target_json.push(serde_json::json!({
                 "requested_target": target.unwrap_or("package-default"),
                 "artifact_format": result.artifact_format.display_name(),
+                "artifact_assurance": result.metadata.verified_artifact.state,
                 "target_profile": requested_profile_name,
                 "compiled_target_profile": result.metadata.target_profile.name.as_str(),
                 "target_profile_policy_violations": target_profile_policy_violations,
@@ -199,12 +216,14 @@ impl CommandExecutor {
                 continue;
             }
 
+            let production = args.production || crate::load_manifest(member_dir)?.policy.production;
+            let artifact_assurance = check_artifact_assurance(&args, production)?;
             let mut unit_results = Vec::new();
             let mut member_error = None;
             for target in targets.iter().copied() {
                 let compile_options = CompileOptions {
                     source_contracts: false,
-                    artifact_assurance: crate::ArtifactAssurance::Independent,
+                    artifact_assurance,
                     edition: crate::CURRENT_EDITION,
                     diagnostics: crate::CompilerDiagnostics::default(),
                     output: None,
@@ -248,6 +267,7 @@ impl CommandExecutor {
                 unit_results.push(serde_json::json!({
                     "requested_target": target.unwrap_or("package-default"),
                     "artifact_format": result.artifact_format.display_name(),
+                    "artifact_assurance": result.metadata.verified_artifact.state,
                     "requested_target_profile": requested_profile.name(),
                     "compiled_target_profile": result.metadata.target_profile.name,
                     "cache_hit": result.cache_hit,
