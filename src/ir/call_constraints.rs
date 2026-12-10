@@ -117,11 +117,15 @@ impl Facts {
     }
 
     fn compare(&self, left: &IrOperand, op: BinaryOp, right: &IrOperand) -> Option<Comparison> {
-        if let (IrOperand::Var(local), IrOperand::Const(IrConst::U64(bound))) = (left, right)
+        let Range { first, last } = self.range(right);
+        if let IrOperand::Var(local) = left
             && local.ty == IrType::U64
+            && first == last
             && matches!(op, BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge | BinaryOp::Eq | BinaryOp::Ne)
         {
-            return Some(Comparison { local: local.id, op, bound: *bound });
+            // Store the value used when evaluating this comparison. An
+            // assignment to the right operand cannot change that snapshot.
+            return Some(Comparison { local: local.id, op, bound: first });
         }
         None
     }
@@ -387,4 +391,35 @@ pub(crate) fn specialize_direct_branches(module: &mut IrModule) -> bool {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::IrVar;
+
+    #[test]
+    fn exact_comparison_operand_is_snapshotted_at_evaluation() {
+        let variable = |id, name: &str, ty| IrVar { id, name: name.into(), ty };
+        let value = variable(0, "value", IrType::U64);
+        let maximum = variable(1, "maximum", IrType::U64);
+        let exceeds = variable(2, "exceeds", IrType::Bool);
+        let comparison = IrInstruction::Binary {
+            dest: exceeds.clone(),
+            op: BinaryOp::Gt,
+            left: IrOperand::Var(value.clone()),
+            right: IrOperand::Var(maximum.clone()),
+        };
+        let aliases = HashSet::new();
+        let mut facts = Facts::default();
+        facts.ranges.insert(maximum.id, Range { first: 22, last: 23 });
+        facts.apply(&comparison, &aliases);
+        assert!(facts.comparisons.is_empty());
+
+        facts.ranges.insert(maximum.id, Range::exact(23));
+        facts.apply(&comparison, &aliases);
+        facts.apply(&IrInstruction::LoadConst { dest: maximum, value: IrConst::U64(31) }, &aliases);
+        facts.ranges.insert(value.id, Range::exact(24));
+        assert_eq!(facts.boolean(&IrOperand::Var(exceeds)), Some(true));
+    }
 }

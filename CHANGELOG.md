@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+Selected-entry range propagation can use an exact argument as the bound
+in an unsigned comparison across a helper call. Artifact cache generation
+v343 refreshes the affected output.
+
 Explicit action and Lock builds propagate checked unsigned bounds and
 Boolean constants through direct helper calls. The compiler removes
 unreachable helper blocks when resolved effects and proof bindings are

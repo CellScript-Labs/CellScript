@@ -478,23 +478,23 @@ private fn classify(mode: u64, turn: bool) -> u64 {
     }
     return 0;
 }
-private fn guarded(mode: u64, turn: bool) -> u64 {
-    if mode >= 24 {
+private fn guarded(mode: u64, maximum: u64, turn: bool) -> u64 {
+    if mode > maximum {
         return 7;
     }
     return classify(mode, turn);
 }
 public action selected(witness mode: u64) -> u64 {
     if mode > 23 { return 7; }
-    return guarded(mode, false) + guarded(mode, false);
+    return guarded(mode, 23, false) + guarded(mode, 23, false);
 }
 public action mixed(witness mode: u64) -> u64 {
     if mode > 23 { return 7; }
-    return guarded(mode, false) + guarded(mode, true);
+    return guarded(mode, 23, false) + guarded(mode, 23, true);
 }
 public lock open(witness mode: u64) {
     if mode >= 24 { return false; }
-    guarded(mode, false) == 0 && guarded(mode, false) == 0
+    guarded(mode, 23, false) == 0 && guarded(mode, 23, false) == 0
 }
 "#,
     )
