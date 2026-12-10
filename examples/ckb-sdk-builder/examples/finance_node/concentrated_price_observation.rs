@@ -4,6 +4,9 @@ use cellscript::runtime_errors::CellScriptRuntimeError;
 use ckb_types::core::HeaderView;
 use std::collections::BTreeMap;
 
+#[path = "concentrated_price_escrow.rs"]
+mod escrow;
+
 const AMOUNTS: [u64; 2] = [1, 2];
 const PAGE_OUTPUT: usize = 6;
 const Q32: u128 = 1 << 32;
@@ -218,12 +221,20 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs, cellc: &Path, elfs: &
     };
     let program = compile("price-observation", "page")?;
     let read_only = compile("read-only-price-observation", "read-only-page")?;
+    let escrow_program = Program::compile_entry(
+        &node.run_dir.join("packages/finance/price-gated-escrow"),
+        "price-gated-escrow",
+        EntrySelection::Artifact("price-gated-escrow".into()),
+        cellc,
+        node,
+        &node.run_dir.join("artifacts"),
+    )?;
     let mut deployment = programs.all();
-    for artifact in [&program, &read_only] {
+    for artifact in [&program, &read_only, &escrow_program] {
         elfs.insert(artifact.name.clone(), prefixed(&ckb_hash::blake2b_256(artifact.code())));
         deployment.push(artifact);
     }
-    let [mut owner, mut issuer] = deploy_and_fund(node, &deployment[..6], [(node.key_labels[0], 18), (node.key_labels[1], 2)])?;
+    let [mut owner, mut issuer] = deploy_and_fund(node, &deployment[..6], [(node.key_labels[0], 26), (node.key_labels[1], 2)])?;
     deploy_code(node, &deployment[6..], "observation-page-and-optional-funding-code-deployment")?;
     let pool = genesis(node, programs, &mut owner, &mut issuer, 0, 30, 60)?;
     let initial = [
@@ -304,6 +315,10 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs, cellc: &Path, elfs: &
         observations.push(committed);
         donation.apply(&mut state, &outputs);
     }
+    let page_layout = fixed_cell_contracts(&program.metadata)?.remove("Page").context("missing generated Page layout")?;
+    let test =
+        escrow::EscrowFixture { program: &escrow_program, deployment: &deployment, page_layout: &page_layout, pool_layout: &layout };
+    let (quotes, escrow_waiting) = test.compare(node, &mut owner, &state, [&page, &read_page])?;
     let donation = Donation::prepare(node, programs, &pool, &state, &mut owner)?;
     let (signed, evidence) = submit_programs(node, &deployment, &donation.build(node, None)?, &budget)?;
     let outputs = node.complete_submitted(&signed, "observation-pool-only-transition", evidence)?;
@@ -318,7 +333,9 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs, cellc: &Path, elfs: &
     let funding = owner.funding()?;
     let skip = read_page.read_only_transaction(node, &read_only, &state.cells[0], &funding, &header.hash(), &[header.hash()])?;
     node.reject(&skip, &read_only, "read-only-observation-skipped-revision", assertion)?;
+    let stale = test.observe_stale(node, &mut owner, &state.cells[0], escrow_waiting)?;
     Ok(json!({ "observation_page": observations, "page_type": prefixed(page.script.calc_script_hash().as_slice()),
         "read_only_page": reads, "read_only_page_type": prefixed(read_page.script.calc_script_hash().as_slice()),
-        "pool_type": prefixed(&pool_hash), "remaining_cell": prefixed(page.point.context("missing final page")?.as_slice()) }))
+        "pool_type": prefixed(&pool_hash), "remaining_cell": prefixed(page.point.context("missing final page")?.as_slice()),
+        "price_escrow": { "releases":quotes, "stale_refund":stale } }))
 }

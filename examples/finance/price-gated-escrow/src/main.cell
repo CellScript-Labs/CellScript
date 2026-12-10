@@ -1,0 +1,140 @@
+module finance_price_gated_escrow;
+
+use finance_concentrated_position::PoolState;
+
+use finance_price_observation::Page;
+
+public struct Terms has fixed, serializable {
+    version: u64,
+    page_type: Hash,
+    pool_type: Hash,
+    state_lock: Hash,
+    beneficiary: Hash,
+    min_window_millis: u64,
+    max_window_millis: u64,
+    max_sample_gap_millis: u64,
+    min_end_height: u64,
+    max_pool_lag_millis: u64,
+    min_mean_liquidity: u64,
+    min_price_q32: u64,
+    max_price_q32: u64,
+    refund_height: u64,
+}
+
+public struct Quote has fixed, serializable {
+    start_revision: u64,
+    end_revision: u64,
+    start_millis: u64,
+    end_millis: u64,
+    price_q32: u64,
+    biased_tick: u64,
+    mean_liquidity: u64,
+}
+
+public action verify(witness position: u64, witness operation: u64, witness page_index: u64, witness pool_index: u64,
+witness head_header_index: u64, witness pool_header_index: u64, witness terms: Terms, witness quote: Quote) {
+    let outputs = ckb::cell_count(source::group_output(0));
+    let inputs = ckb::cell_count(source::group_input(0));
+    let own_type = ckb::current_script_hash();
+    let output = source::output(position);
+    let digest = ckb::hash_data_packed(terms);
+    require terms.version == 1;
+    require terms.page_type != terms.pool_type;
+    require terms.min_window_millis > 0;
+    require terms.min_window_millis <= terms.max_window_millis;
+    require terms.max_sample_gap_millis > 0;
+    require terms.max_sample_gap_millis <= terms.max_window_millis;
+    require terms.min_mean_liquidity > 0;
+    require terms.min_price_q32 > 0;
+    require terms.min_price_q32 <= terms.max_price_q32;
+    require terms.refund_height > 0;
+    let refund_since = ckb::since_to_raw(ckb::since_absolute_block(terms.refund_height));
+    if inputs == 0 {
+        require operation == 0;
+        require outputs == 1;
+        ckb::require_cell_type_hash(output, own_type);
+        ckb::require_cell_type_args32(output, digest.0);
+        require ckb::cell_data_size(output) == 0;
+        return;
+    }
+    require inputs == 1;
+    require outputs == 0;
+    let input = source::input(position);
+    ckb::require_cell_type_hash(input, own_type);
+    ckb::require_cell_type_args32(input, digest.0);
+    require ckb::cell_data_size(input) == 0;
+    require !ckb::cell_has_type(output);
+    require ckb::cell_data_size(output) == 0;
+    require ckb::cell_capacity(output) >= ckb::cell_capacity(input);
+    if operation == 1 {
+        require ckb::input_since_at(input) == refund_since;
+        ckb::require_cell_lock_hash(output, ckb::cell_lock_hash(input));
+        return;
+    }
+    require operation == 0;
+    ckb::require_cell_lock_hash(output, terms.beneficiary);
+    ckb::require_cell_type_hash(source::cell_dep(page_index), terms.page_type);
+    ckb::require_cell_type_hash(source::cell_dep(pool_index), terms.pool_type);
+    ckb::require_cell_lock_hash(source::cell_dep(pool_index), terms.state_lock);
+    let page = ckb::cell_dep_data::<Page>(page_index);
+    let pool = ckb::cell_dep_data::<PoolState>(pool_index);
+    let pool_dep = ckb::cell_dep(pool_index);
+    let head_header = ckb::header_dep(head_header_index);
+    let pool_header = ckb::header_dep(pool_header_index);
+    require page.pool == terms.pool_type;
+    require page.state_lock == terms.state_lock;
+    require page.head_header == head_header.hash;
+    require pool_dep.creation_header_hash == pool_header.hash;
+    require pool.version == 2;
+    require page.count >= 2;
+    require page.count <= 3;
+    let rows = page.samples;
+    let head = rows[2];
+    let recent = rows[1];
+    require head.block_number == ckb::block_number_to_u64(head_header.block_number);
+    require head.timestamp_millis == ckb::timestamp_millis_to_u64(head_header.timestamp);
+    require head.block_number >= terms.min_end_height;
+    require ckb::block_number_to_u64(pool_header.block_number) >= head.block_number;
+    let anchor_time = ckb::timestamp_millis_to_u64(pool_header.timestamp);
+    require anchor_time >= head.timestamp_millis;
+    require anchor_time - head.timestamp_millis <= terms.max_pool_lag_millis;
+    require pool.revision >= head.revision;
+    require pool.revision - head.revision <= 1;
+    require head.revision > recent.revision;
+    require head.revision - recent.revision == 1;
+    require head.timestamp_millis >= recent.timestamp_millis;
+    let last_interval = head.timestamp_millis - recent.timestamp_millis;
+    require last_interval <= terms.max_sample_gap_millis;
+    let first = if last_interval >= terms.min_window_millis {
+        recent
+    } else {
+        require page.count == 3;
+        let older = rows[0];
+        require recent.revision > older.revision;
+        require recent.revision - older.revision == 1;
+        require recent.timestamp_millis >= older.timestamp_millis;
+        require recent.timestamp_millis - older.timestamp_millis <= terms.max_sample_gap_millis;
+        older
+    };
+    let elapsed = head.timestamp_millis - first.timestamp_millis;
+    require elapsed >= terms.min_window_millis;
+    require elapsed <= terms.max_window_millis;
+    require head.active_millis >= first.active_millis;
+    require head.active_millis - first.active_millis == elapsed;
+    require head.cumulative_price >= first.cumulative_price;
+    require head.cumulative_tick_index >= first.cumulative_tick_index;
+    require head.cumulative_liquidity >= first.cumulative_liquidity;
+    let price = (head.cumulative_price - first.cumulative_price) / (elapsed as u128);
+    let tick = (head.cumulative_tick_index - first.cumulative_tick_index) / (elapsed as u128);
+    let liquidity = (head.cumulative_liquidity - first.cumulative_liquidity) / (elapsed as u128);
+    require price >= (terms.min_price_q32 as u128);
+    require price <= (terms.max_price_q32 as u128);
+    require liquidity >= (terms.min_mean_liquidity as u128);
+    require quote.start_revision == first.revision;
+    require quote.end_revision == head.revision;
+    require quote.start_millis == first.timestamp_millis;
+    require quote.end_millis == head.timestamp_millis;
+    require (quote.price_q32 as u128) == price;
+    require (quote.biased_tick as u128) == tick;
+    require (quote.mean_liquidity as u128) == liquidity;
+}

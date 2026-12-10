@@ -43,7 +43,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports both routes in Developer and Architect modes. Concentrated-pool integration remains open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. Shared LP issuance and changes to extension permissions for this deployment remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
-| [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. The [concentrated wallet consumer](#historical-price-limits-in-concentrated-wallet-swaps) writes directional price limits into signed swap receipts in both amount modes. The [persistent price reader](#persistent-price-history-for-long-lived-pools) resumes authenticated observations across restart, rollback and reinclusion for both pool models. The [on-chain observation page](#on-chain-concentrated-price-observation-pages) maintains a bounded pool-linked cumulative history. A read-only publisher and external on-chain consumer remain open. |
+| [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. The [concentrated wallet consumer](#historical-price-limits-in-concentrated-wallet-swaps) writes directional price limits into signed swap receipts in both amount modes. The [persistent price reader](#persistent-price-history-for-long-lived-pools) resumes authenticated observations across restart, rollback and reinclusion for both pool models. The [on-chain observation page](#on-chain-concentrated-price-observation-pages) maintains a bounded pool-linked cumulative history. Both publication architectures feed the [external price-gated escrow](#external-price-gated-escrow), which pays a beneficiary from an authenticated window or returns funding through an absolute-block refund. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [live fee quote](#live-concentrated-position-fee-quotes) follows the current Position and reserve Cells into the collection builder. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. The [authorized policy lane](#authorized-migration-between-deployed-pool-policies) settles fixed-fee share migration between distinct export and import ELFs. The [concentrated Position command and permit](#concentrated-position-migration-command-and-permit) quote both live ranges and pass paired CKB-VM admission tests. The [atomic skip branch](#signed-atomic-concentrated-migration-without-a-swap) settles both funding transitions in signed CKB-VM transactions and on the pinned CKB node in both assurance modes. The [selected swap](#selected-destination-swap-in-a-concentrated-position-migration) also settles on the pinned node under both receipt architectures and both assurance modes. Additional command-family routing remains open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
@@ -1470,8 +1470,59 @@ These sizes record the compiler's project-wide inlining decision.
 Scoping that decision to the selected artifact remains a compiler
 optimization opportunity.
 
-The separate external on-chain consumer is still open under issue #73.
 [Observation package](../../../examples/finance/price-observation/README.md)
+
+#### External price-gated escrow
+
+The escrow is a separate Type Script that releases native CKB to an
+exact beneficiary Lock only after verifying the authenticated window.
+The escrow's Type args commit to its 208-byte policy, including the
+exact Page Type, pool Type and state Lock. The transaction spends one
+escrow and pays out at its input's absolute index. This allocates
+distinct payout slots across gates. The owner's ordinary Lock also
+authorizes the spend. An alternative refund pays the original Lock
+under the policy's canonical absolute-block `since`.
+
+The release reads the live Page and live pool as CellDeps. It binds the
+page head to its historical header and the pool to the header that
+created that exact Cell. The requested market may be zero or one
+revision ahead, with a configured historical-time lag. The consumer
+uses the newest retained endpoint that reaches the minimum lookback
+and checks consecutive revisions, per-interval cadence, full active
+coverage, minimum mean liquidity and the price band. The SDK checks
+the exact live OutPoints and canonical headers against a selected
+tip. Its age limit compares the tip's observed raw timestamp with
+the sample head. Both the history and live-pool bounds can still hold
+during a quiet market. Current-tip freshness is a client observation
+that must be rechecked as the tip changes.
+
+The pinned CKB node pays 100,000,000,000 shannons per release through
+each publisher. Both receipt architectures quote revisions 2 through
+4 over 12,000 ms, with price 4,294,967,296 in Q32 B-per-A units,
+biased tick 4,096, and mean active liquidity 7,000. The SDK rejects a
+prior tip, a zero-age wallet policy and a two-revision pool gap. The
+node rejects a wrong quote, an alternate Page Type, redirected capacity,
+a stale market and a refund with the wrong `since` value. It then
+confirms the refund of the same stale escrow.
+
+Each mode and receipt architecture records 21 committed transactions and
+15 rejected signed candidates. The default Developer run emits zero
+independent sidecars and replays 17 ProtocolBundles from frozen source
+per architecture. The explicit Architect run passes standalone production
+and frozen-source verification for all ten ELFs in the two-Type deployment
+and all nine in the one-Type deployment. The signed transactions and
+ELFs match byte for byte within each assurance pair.
+
+| Receipt architecture | Maximum release cycles | Release bytes | Refund cycles | Refund bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Two receipt Types | 1,755,289 | 1,442 | 1,652,948 | 1,304 |
+| One receipt Type | 1,757,073 | 1,405 | 1,712,203 | 1,267 |
+
+Each release and refund uses a 433-byte witness and pays 100,000,000
+shannons in fees. The consumer uses CellScript's existing packed
+record witnesses, fixed CellDep layouts and input-`since` helpers,
+with the current grammar and frozen package resolver.
+[Escrow contract](../../../examples/finance/price-gated-escrow/README.md) · [Paired node reproduction](../../../examples/ckb-sdk-builder/README.md#authenticated-price-observation-pages)
 
 ### Private-node execution and recovery
 
@@ -3853,10 +3904,12 @@ role, ABI, dependency, capacity, signing and node-execution rules.
 A new finance lane or a change to the shared compiler or SDK admission
 path needs matching Developer and Architect node runs for the affected
 settlements. Treat this as a required integration check. Run the
-Developer fixture without an assurance flag. Its artifacts must have
-frozen-source admission, zero independent sidecars and no independent
-receipts. Replay the recorded Developer inputs with `cellc protocol bundle
-replay`. The general-purpose `cellc protocol bundle check` command defaults
+Developer fixture without an assurance flag and require it to finish
+the full build, SDK materialization, signing and node execution path.
+Its artifacts must have frozen-source admission, zero independent
+sidecars and no independent receipts. Replay the recorded Developer
+inputs with `cellc protocol bundle replay`. The general-purpose
+`cellc protocol bundle check` command defaults
 to independent admission and also accepts an explicit
 `--artifact-assurance compiled`. The Architect run explicitly selects
 `independent`. Check the lowering and source-map sidecars, require
@@ -3918,9 +3971,11 @@ For the on-chain price observation page, run
 `cellscript-tools check-finance-observation-assurance` over both
 receipt architectures in both modes. The check binds both sets of four
 pages to the signed outputs, common pool predecessors and HeaderDeps.
-It verifies the intervals, cumulative values and page rejections, replays
-Developer ProtocolBundles, and independently checks each Architect ELF
-with its frozen sources.
+It verifies the intervals, cumulative values and page rejections. It
+also binds the external escrow releases to the actual live Page and
+pool dependencies, their windows and resulting native payments, and
+checks the stale-window refund. It replays Developer ProtocolBundles
+and independently checks each Architect ELF with its frozen sources.
 [Observation page acceptance command](../../../examples/ckb-sdk-builder/README.md#authenticated-price-observation-pages)
 
 For the direct, child and Type receipt inventory deliveries, use

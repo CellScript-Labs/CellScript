@@ -597,6 +597,14 @@ The fixture mines its normal templates at a fixed one-second interval
 so actual HeaderDeps and signed transactions are reproducible within
 each assurance pair.
 
+An external price-gated CKB escrow consumes the windows from both
+publishers. The fixture releases capacity to its configured beneficiary
+and refunds a separate escrow after the pool advances beyond the page's
+accepted revision lag. The SDK checks age against the selected tip.
+The on-chain consumer checks lag against the live pool and verifies the
+refund's absolute-block `since`.
+[Escrow contract and trust assumptions](../finance/price-gated-escrow/README.md)
+
 ```bash
 for lane in concentrated-observation-split concentrated-observation-unified; do
   for mode in developer architect; do

@@ -36,8 +36,10 @@ derive the time-weighted B-per-A price from two authenticated endpoints.
 The page captures B per A. The signed tick mean comes from the biased
 tick integral and its interval duration. The page retains the latest
 three observations and the base pool's ordinary spending rules. This
-profile has no page retirement entry. Chain-current freshness and a
-separate on-chain consumer remain open.
+profile has no page retirement entry. The separate price-gated escrow
+verifies a historical window against the live pool on chain. Its SDK
+also checks the sample's age against a caller-selected node tip.
+See the [price-gated escrow](../price-gated-escrow/README.md).
 
 The signed CKB-VM fixture publishes both pages from the same pool
 predecessor under both range receipt architectures. It compares the

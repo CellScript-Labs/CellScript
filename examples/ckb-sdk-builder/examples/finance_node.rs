@@ -85,6 +85,8 @@ mod native_pool;
 mod native_pool_cells;
 #[path = "finance_node/native_settlement.rs"]
 mod native_settlement;
+#[path = "../../finance_client/observation_quote.rs"]
+mod observation_quote;
 #[path = "finance_node/operations.rs"]
 mod operations;
 #[path = "finance_node/operations_limits.rs"]
@@ -503,6 +505,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
         ("finance_node/concentrated_price_observation.rs", include_str!("finance_node/concentrated_price_observation.rs")),
+        ("finance_node/concentrated_price_escrow.rs", include_str!("finance_node/concentrated_price_escrow.rs")),
         ("finance_node/concentrated_multiple_positions.rs", include_str!("finance_node/concentrated_multiple_positions.rs")),
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
         ("finance_node/fee_treasury.rs", include_str!("finance_node/fee_treasury.rs")),
@@ -562,6 +565,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/concentrated_history.rs", include_str!("../../finance_client/concentrated_history.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),
+        ("finance_client/observation_quote.rs", include_str!("../../finance_client/observation_quote.rs")),
         ("finance_client/price_history.rs", include_str!("../../finance_client/price_history.rs")),
         ("finance_client/price_history_cache.rs", include_str!("../../finance_client/price_history_cache.rs")),
         ("finance_client/native_capacity.rs", include_str!("../../finance_client/native_capacity.rs")),
