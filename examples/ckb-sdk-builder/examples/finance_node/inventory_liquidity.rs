@@ -3,7 +3,7 @@
 use super::*;
 use anyhow::bail;
 
-fn adjustment(node: &Backend, pool: &Pool, trade: Trade) -> Result<Settlement> {
+pub(super) fn adjustment(node: &Backend, pool: &Pool, trade: Trade) -> Result<Settlement> {
     let amount = trade.specified;
     let (stock_in, stock_out) = match trade.mode {
         20 => (amount, 0),

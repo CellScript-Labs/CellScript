@@ -163,4 +163,42 @@ impl Curve {
             terms.schedule.for_required_net(net_input, gross_cap, terms.proposed_bps, terms.extension).map_err(CurveError::Fees)?;
         Ok(CurveQuote { next, output, fees })
     }
+
+    #[allow(dead_code)] // Shared by the staged inventory executor.
+    pub fn quote_with_after_delta(
+        self,
+        state: CurveSnapshot,
+        direction: Direction,
+        amount: Amount,
+        terms: FeeTerms,
+        after: ExtensionAdjustment,
+    ) -> Result<CurveQuote, CurveError> {
+        let (charge, rebate) = match after {
+            ExtensionAdjustment::None => (0, 0),
+            ExtensionAdjustment::Charge(charge) => (charge, 0),
+            ExtensionAdjustment::Rebate(rebate) => (0, rebate),
+        };
+        let bounded_output = |amount: u128, credit: u128, debit: u128| {
+            amount
+                .checked_add(credit)
+                .and_then(|gross| gross.checked_sub(debit))
+                .filter(|&net| (1..=MAX_AMOUNT).contains(&net))
+                .ok_or(CurveError::Domain)
+        };
+        if charge > MAX_AMOUNT || rebate > MAX_AMOUNT {
+            return Err(CurveError::Domain);
+        }
+        let (curve_order, wallet_minimum) = match amount {
+            Amount::ExactInput { gross, minimum_output } => (Amount::ExactInput { gross, minimum_output: 0 }, minimum_output),
+            Amount::ExactOutput { output, maximum_input } => {
+                (Amount::ExactOutput { output: bounded_output(output.into(), charge, rebate)? as u64, maximum_input }, output)
+            }
+        };
+        let mut quote = self.quote(state, direction, curve_order, terms)?;
+        quote.output = bounded_output(quote.output, rebate, charge)?;
+        if quote.output < wallet_minimum.into() {
+            return Err(CurveError::MinimumOutput);
+        }
+        Ok(quote)
+    }
 }

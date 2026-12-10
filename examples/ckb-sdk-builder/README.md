@@ -1414,6 +1414,26 @@ uses the same signing, CellDep resolution and node preflight in both
 modes.
 [Policy record and deployment order](../finance/README.md#authorized-migration-between-deployed-pool-policies)
 
+### Inventory return-delta permissions
+
+Run `--lane inventory-return-deltas` on the pinned node with Developer
+defaults and with `--artifact-assurance independent`. Each run deploys
+the direct, exact child and receipt Type routes and checks identical
+signed ledger outcomes. Both routes with independent callbacks use the
+same pool and vault policy as the direct baseline.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-inventory-assurance \
+  target/inventory-returns-developer target/inventory-returns-architect \
+  --cellc target/debug/cellc
+```
+
+The comparison reconstructs the discrete curve and per-asset postings
+from signed predecessors and successors. It checks the authority and
+wallet entry bindings, exact-result replay, and each rejection for an
+ungranted phase. [Version 2 contract](../finance/inventory-settlement/README.md#version-2-returned-deltas)
+
 ### Check-only pool lifecycle hooks
 
 Run `--lane hook-lifecycle-type` and `--lane hook-lifecycle-child` with the

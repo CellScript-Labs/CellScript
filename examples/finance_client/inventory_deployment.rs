@@ -32,10 +32,28 @@ pub fn write_controller(
     delivery: QuoteDelivery,
     liquidity: Option<LiquidityDeployment>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    write_profile(package, deployment, delivery, liquidity, false)
+}
+
+#[allow(dead_code)] // Used by the return-delta deployment lane.
+pub fn write_return_controller(
+    package: &Path,
+    deployment: DeploymentCode,
+    delivery: QuoteDelivery,
+    liquidity: LiquidityDeployment,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    write_profile(package, deployment, delivery, Some(liquidity), true)
+}
+
+fn write_profile(
+    package: &Path,
+    deployment: DeploymentCode,
+    delivery: QuoteDelivery,
+    liquidity: Option<LiquidityDeployment>,
+    return_deltas: bool,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
     fs::create_dir_all(package.join("src"))?;
-    fs::write(
-        package.join("Cell.toml"),
-        r#"[package]
+    let manifest = r#"[package]
 cellscript_version = ">=0.33.0-alpha.2"
 edition = "2027"
 name = "finance_inventory_settlement_parent"
@@ -49,21 +67,29 @@ finance_inventory_settlement = { path = "../inventory-settlement" }
 [build]
 target = "riscv64-elf"
 target_profile = "ckb"
-"#,
-    )?;
+"#;
+    let manifest = if return_deltas {
+        manifest.replace("[dependencies]", "[dependencies]\nfinance_inventory_curve = { path = \"../inventory-curve\" }")
+    } else {
+        manifest.into()
+    };
+    fs::write(package.join("Cell.toml"), manifest)?;
     let mut bindings = Vec::new();
-    let (swap_import, consumer, outputs) = delivery_source(delivery, false, &mut bindings);
+    let (swap_import, consumer, outputs) = delivery_source(delivery, false, return_deltas, &mut bindings);
     let (imports, adjustment) = if let Some(liquidity) = liquidity {
-        let (import, check, count) = delivery_source(liquidity.delivery, true, &mut bindings);
-        let mut imports = format!("{swap_import}\nuse finance_inventory_settlement::inventory_adjustment_hash;");
+        let (import, check, count) = delivery_source(liquidity.delivery, true, return_deltas, &mut bindings);
+        let adjust = if return_deltas { "inventory_return_adjustment_hash" } else { "inventory_adjustment_hash" };
+        let mut imports = format!("{swap_import}\nuse finance_inventory_settlement::{adjust};");
         if import != swap_import {
             imports.push_str(&format!("\n{import}"));
         }
         let owner = literal(&liquidity.owner);
+        let require_no_swap_return = if return_deltas { "require (after_charge == 0) && (after_rebate == 0);" } else { "" };
         let branch = format!(
             r#"if (mode >= 20) && (mode <= 24) {{
         require ckb::cell_count(source::output(0)) == {count};
-        let observed = inventory_adjustment_hash(intent, deployment, own, {owner});
+        {require_no_swap_return}
+        let observed = {adjust}(intent, deployment, own, {owner});
         require (observed != Hash::zero()) && (observed == expected);
         {check}
         return 0;
@@ -79,7 +105,19 @@ target_profile = "ckb"
         manifest.deploy.ckb.get_or_insert_with(Default::default).trusted_external_verifiers = bindings;
         manager.write_manifest(&manifest)?;
     }
-    let source = include_str!("../finance/inventory-settlement/controller-template.cell")
+    let template = include_str!("../finance/inventory-settlement/controller-template.cell");
+    let template = if return_deltas {
+        template
+            .replace("// INVENTORY_IMPORTS", "// INVENTORY_IMPORTS\nuse finance_inventory_curve::InventoryDelta;")
+            .replace("witness rebate: u64, witness expected:", "witness rebate: u64, witness after_charge: u64, witness after_rebate: u64, witness expected:")
+            .replace("valid_inventory_genesis", "valid_inventory_return_genesis")
+            .replace("inventory_settlement_hash", "inventory_return_settlement_hash")
+            .replace("inventory_return_settlement_hash(intent, deployment, own)",
+                "inventory_return_settlement_hash(intent, new InventoryDelta { charge: after_charge, rebate: after_rebate }, deployment, own)")
+    } else {
+        template.into()
+    };
+    let source = template
         .replace("// INVENTORY_IMPORTS", &imports)
         .replace("// INVENTORY_ADJUSTMENT", &adjustment)
         .replace("require false; // INVENTORY_CONSUMER", &consumer)
@@ -94,15 +132,26 @@ target_profile = "ckb"
 fn delivery_source(
     delivery: QuoteDelivery,
     adjustment: bool,
+    return_deltas: bool,
     bindings: &mut Vec<CkbTrustedExternalVerifierConfig>,
 ) -> (String, String, usize) {
     match delivery {
         QuoteDelivery::Direct => {
-            let function = if adjustment { "direct_inventory_adjustment_hash" } else { "direct_inventory_quote_hash" };
+            let function = match (return_deltas, adjustment) {
+                (true, true) => "direct_inventory_return_adjustment_hash",
+                (true, false) => "direct_inventory_return_quote_hash",
+                (false, true) => "direct_inventory_adjustment_hash",
+                (false, false) => "direct_inventory_quote_hash",
+            };
             (format!("use finance_inventory_hook::{function};"), format!("require {function}() == expected;"), 14)
         }
         QuoteDelivery::Child { code, dependency_index } => {
-            let entry = if adjustment { "adjustment_child" } else { "child" };
+            let entry = match (return_deltas, adjustment) {
+                (true, true) => "return_adjustment_child",
+                (true, false) => "return_child",
+                (false, true) => "adjustment_child",
+                (false, false) => "child",
+            };
             bindings.push(CkbTrustedExternalVerifierConfig {
                 proof_policy: None,
                 schema: "cellscript-trusted-external-verifier-v1".into(),
@@ -124,13 +173,16 @@ fn delivery_source(
                 14,
             )
         }
-        QuoteDelivery::Receipt { code } => (
-            "use finance_inventory_hook::inventory_operation_hash;".into(),
+        QuoteDelivery::Receipt { code } => {
+            let operation = if return_deltas { "inventory_return_operation_hash" } else { "inventory_operation_hash" };
+            (
+            format!("use finance_inventory_hook::{operation};"),
             format!(
-                "let receipt = source::output(14);\n    ckb::require_cell_type_script_hash_type(receipt, {}, 4);\n    ckb::require_cell_type_args32(receipt, own.0);\n    require ckb::cell_data_size(receipt) == 113;\n    require ckb::cell_data_blake2b_span(receipt, 0, 32) == ckb::hash_data_packed(inventory_operation_hash());\n    require ckb::cell_data_blake2b_span(receipt, 32, 81) == expected;",
+                "let receipt = source::output(14);\n    ckb::require_cell_type_script_hash_type(receipt, {}, 4);\n    ckb::require_cell_type_args32(receipt, own.0);\n    require ckb::cell_data_size(receipt) == 113;\n    require ckb::cell_data_blake2b_span(receipt, 0, 32) == ckb::hash_data_packed({operation}());\n    require ckb::cell_data_blake2b_span(receipt, 32, 81) == expected;",
                 literal(&code),
             ),
             15,
-        ),
+            )
+        }
     }
 }

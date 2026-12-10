@@ -150,6 +150,26 @@ fn exact_input_refunds_follow_integer_prices_and_extension_cost() {
 }
 
 #[test]
+fn bought_asset_delta_preserves_signed_input_and_output_bounds() {
+    use ExtensionAdjustment::{Charge, Rebate};
+    let curve = Curve::new(100, 2, 1).unwrap();
+    let start = curve.snapshot(10).unwrap();
+    let terms = FeeTerms { extension: Charge(8), ..FEE };
+    let execute = |amount, after| curve.quote_with_after_delta(start, Direction::AToB, amount, terms, after);
+    let buy = execute(Amount::ExactOutput { output: 4, maximum_input: 48 }, Rebate(1)).unwrap();
+    assert_eq!(buy.next.units_sold, 13);
+    assert_eq!((buy.output, buy.fees.net_input, buy.fees.gross_debit), (4, 39, 48));
+    let cap = execute(Amount::ExactOutput { output: 4, maximum_input: 47 }, Rebate(1));
+    assert_eq!(cap, Err(CurveError::Fees(FeeError::GrossCap { maximum: 47, required: 48 })));
+    let impossible = execute(Amount::ExactOutput { output: 1, maximum_input: 30 }, Rebate(1));
+    assert_eq!(impossible, Err(CurveError::Domain));
+    let charge = execute(Amount::ExactInput { gross: 48, minimum_output: 3 }, Charge(1));
+    assert_eq!(charge, Err(CurveError::MinimumOutput));
+    let charge = execute(Amount::ExactInput { gross: 48, minimum_output: 2 }, Charge(1)).unwrap();
+    assert_eq!((charge.next.units_sold, charge.output), (13, 2));
+}
+
+#[test]
 fn supplied_reserve_and_inventory_must_match_the_curves_discrete_book() {
     let curve = Curve::new(100, 2, 1).unwrap();
     let before = curve.snapshot(95).unwrap();

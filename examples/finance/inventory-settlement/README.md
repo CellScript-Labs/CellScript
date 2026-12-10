@@ -94,3 +94,43 @@ The VM fixtures execute both swaps and all five adjustment modes through
 each deployment. They archive signed transactions and verifier evidence
 under `target/finance-protocol-evidence/inventory-liquidity-{direct,child,receipt}`.
 [Signed lifecycle fixture](../../../tests/support/finance_inventory_liquidity.rs)
+
+## Version 2 returned deltas
+
+The inventory controller has a separately selected version 2 deployment.
+Its immutable configuration carries callback flags and separate result
+permissions. A result permission requires its corresponding callback flag
+at genesis. The inventory deployment supports the following four result
+classes.
+
+| Callback | Callback bit | Result bit | Asset and timing |
+| --- | ---: | ---: | --- |
+| Before swap | 6 | 10 | Sold asset. A charge reduces the budget available to the curve. A funded rebate credits the wallet separately. |
+| After swap | 7 | 11 | Bought asset. A charge reduces the curve payout and a funded rebate increases it. |
+| After adding stock | 3 | 12 | Inventory asset B. A separate extension posting accompanies the signed stock debit. |
+| After removing stock | 5 | 13 | Inventory asset B. A separate extension posting accompanies the signed stock payout. |
+
+Each result has an unsigned charge and rebate magnitude. At most one may
+be nonzero. Every rebate spends a live extension reserve, and no return
+permits a debit from another holder's Cell. An exact-input order applies
+the signed minimum to the final bought amount. An exact-output order
+specifies the final wallet credit after the bought-asset adjustment,
+and its signed gross-input limit still applies to the sold asset.
+
+The 96-byte entry contains the mode, amount, limit, initial charge and
+rebate, after-swap charge and rebate, and the expected result hash after
+the witness header. A stock adjustment uses its initial charge and rebate
+for the applicable post-stock result and requires zero in both after-swap
+fields. The pool, trader and extension authority bind identical entry
+bytes. The version 2 receipt commits the complete entry, pool Type,
+predecessor OutPoint and both book digests. The exact child returns the
+same bounded result record, and the parent checks the ledger derived from
+the actual Cells. The direct route supplies the same calculation in the
+controller as an equivalence baseline.
+
+The node lane includes both amount modes and directions, post-add and
+post-remove results, a check-only pool and separately signed rejections
+for each absent result permission. The check-only pool runs the same
+curve with zero returns. Version 1 continues to use its 80-byte entry and
+its existing charge and rebate flags.
+[Inventory node commands](../../ckb-sdk-builder/README.md#inventory-return-delta-permissions)

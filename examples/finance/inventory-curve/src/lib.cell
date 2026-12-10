@@ -34,6 +34,16 @@ public struct InventoryFees {
     rebate: u64,
 }
 
+public struct InventoryDelta {
+    charge: u64,
+    rebate: u64,
+}
+
+public fn valid_delta(delta: InventoryDelta) -> bool {
+    return (delta.charge <= MAX_AMOUNT) && (delta.rebate <= MAX_AMOUNT) &&
+        ((delta.charge == 0) || (delta.rebate == 0));
+}
+
 public struct InventoryQuote has fixed, serializable {
     accepted: bool,
     units_sold: u64,
@@ -203,5 +213,50 @@ public fn quote_inventory(curve: Curve, state: InventorySnapshot, order: Invento
         lp_fee: (whole_fee - protocol) as u64,
         protocol_fee: protocol as u64,
         unused_input: cap - debit as u64,
+    };
+}
+
+// The before adjustment is on the sold asset. The after adjustment is on the
+// bought asset. Exact-output orders specify the wallet's final receipt.
+public fn quote_inventory_return_deltas(curve: Curve, state: InventorySnapshot, order: InventoryOrder,
+fees: InventoryFees, after: InventoryDelta) -> InventoryQuote {
+    if !valid_delta(after) || (order.specified == 0) || (order.specified > MAX_AMOUNT) || (order.limit > MAX_AMOUNT) {
+        return rejected_quote();
+    }
+    let exact_input = (order.mode == 1) || (order.mode == 2);
+    let mut curve_order = order;
+    if exact_input {
+        curve_order = new InventoryOrder { mode: order.mode, specified: order.specified, limit: 0 };
+    } else {
+        let gross = order.specified as u128 + after.charge as u128;
+        if (gross <= after.rebate as u128) || (gross - after.rebate as u128 > MAX_AMOUNT as u128) {
+            return rejected_quote();
+        }
+        curve_order = new InventoryOrder { mode: order.mode, specified: (gross - after.rebate as u128) as u64, limit: order.limit };
+    }
+    let quoted = quote_inventory(curve, state, curve_order, fees);
+    if !quoted.accepted {
+        return rejected_quote();
+    }
+    let credited = quoted.output as u128 + after.rebate as u128;
+    if (credited <= after.charge as u128) || (credited - after.charge as u128 > MAX_AMOUNT as u128) {
+        return rejected_quote();
+    }
+    let output = (credited - after.charge as u128) as u64;
+    if exact_input && (output < order.limit) {
+        return rejected_quote();
+    }
+    return new InventoryQuote {
+        accepted: true,
+        units_sold: quoted.units_sold,
+        reserve_a: quoted.reserve_a,
+        inventory_b: quoted.inventory_b,
+        curve_input: quoted.curve_input,
+        output,
+        wallet_debit: quoted.wallet_debit,
+        wallet_rebate: quoted.wallet_rebate,
+        lp_fee: quoted.lp_fee,
+        protocol_fee: quoted.protocol_fee,
+        unused_input: quoted.unused_input,
     };
 }
