@@ -168,6 +168,11 @@ through wallet modes 3 and 4. The pool retains its fixed reserve
 layout and permanently locked minimum LP shares.
 [Claim-funded native swaps](claims/README.md#claim-funded-native-ckb-swaps)
 
+The optional pool-linked snapshot page supports signed storage growth and
+refunds under a separate owner Lock. The pool's tradable reserve and
+minimum LP shares retain their existing custody rules.
+[Owner-funded native pool storage](native-pool-storage/README.md)
+
 ### Same-pool liquidity migration
 
 Mode 13 of the ordinary fixed-fee two-token pool Lock executes one LP

@@ -205,6 +205,13 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify owner-funded native-pool storage on paired Developer and Architect node runs.
+    CheckFinanceNativeStorageAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify authenticated observation pages on both receipt architectures.
     CheckFinanceObservationAssurance {
         #[arg(long)]
@@ -579,6 +586,12 @@ fn main() -> ExitCode {
         }
         Command::CheckFinanceWalletDeadlineAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::wallet_deadlines::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceNativeStorageAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::native_pool_storage::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

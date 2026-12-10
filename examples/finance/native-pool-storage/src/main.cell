@@ -1,0 +1,171 @@
+module finance_native_pool_storage;
+
+use finance_layouts::PoolState;
+
+private const OPEN: u64 = 0;
+
+private const EXPAND: u64 = 1;
+
+private const CONTRACT: u64 = 2;
+
+private const CLOSE: u64 = 3;
+
+private const PAGE_BYTES: u64 = 72;
+
+private const EXPANDED_BYTES: u64 = 112;
+
+private const MAX_FUNDING_INPUTS: u64 = 4;
+
+private const MAX_FEE: u64 = 100000000;
+
+public struct Binding has fixed, serializable {
+    owner: Hash,
+    pool_type: Hash,
+    pool_lock: Hash,
+}
+
+public struct Snapshot has fixed, serializable {
+    revision: u64,
+    data_hash: Hash,
+}
+
+public resource Page has store {
+    binding: Hash,
+    snapshots: [Snapshot; 1],
+}
+
+public resource ExpandedPage has store {
+    binding: Hash,
+    snapshots: [Snapshot; 2],
+}
+
+private struct Origin has fixed, serializable {
+    first_since: u64,
+    first_tx: Hash,
+    first_index: u32,
+    page_output: u64,
+    binding: Hash,
+}
+
+private fn snapshot_matches(pool_index: u64, binding: Binding, snapshot: Snapshot) -> bool {
+    let dependency = source::cell_dep(pool_index);
+    let type_id = Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
+    ckb::require_cell_type_script_hash_type(dependency, type_id, 1);
+    ckb::require_cell_type_hash(dependency, binding.pool_type);
+    ckb::require_cell_lock_hash(dependency, binding.pool_lock);
+    ckb::require_cell_data_hash(dependency, snapshot.data_hash);
+    let state = ckb::cell_dep_data::<PoolState>(pool_index);
+    return (state.pool == binding.pool_type) && (state.asset_a == Hash::zero()) && (state.asset_b != Hash::zero()) && (state.revision == snapshot.revision);
+}
+
+private fn wallet_capacity(first_funding: u64, change: u64, owner: Hash, fee: u64, prior_storage: u64,
+next_storage: u64) -> bool {
+    let count = ckb::cell_count(source::input(0));
+    let refund = source::output(change);
+    if (count <= first_funding) || (count > first_funding + MAX_FUNDING_INPUTS) || (fee > MAX_FEE) || ckb::cell_has_type(refund) || (ckb::cell_data_size(refund) != 0) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(refund, owner);
+    let mut funding = 0 as u128;
+    let mut index = first_funding;
+    while (index < count) {
+        let wallet = source::input(index);
+        if ckb::cell_has_type(wallet) || (ckb::cell_data_size(wallet) != 0) {
+            return false;
+        }
+        ckb::require_cell_lock_hash(wallet, owner);
+        funding = funding + ckb::cell_capacity(wallet) as u128;
+        index = index + 1;
+    }
+    let change_capacity = ckb::cell_capacity(refund);
+    return (funding >= fee as u128) && (change_capacity >= ckb::cell_occupied_capacity(refund)) && (funding + prior_storage as u128 == change_capacity as u128 + next_storage as u128 + fee as u128);
+}
+
+private fn bound_input(input: u64, size: u64, binding_hash: Hash) -> bool {
+    if size == PAGE_BYTES {
+        return ckb::input::<Page>(input).data.binding == binding_hash;
+    }
+    if size == EXPANDED_BYTES {
+        return ckb::input::<ExpandedPage>(input).data.binding == binding_hash;
+    }
+    return false;
+}
+
+public action verify(witness operation: u64, witness pool_index: u64, witness fee: u64, witness binding: Binding) {
+    let own_type = ckb::current_script_hash();
+    let binding_hash = ckb::hash_data_packed(binding);
+    let group_inputs = ckb::cell_count(source::group_input(0));
+    let group_outputs = ckb::cell_count(source::group_output(0));
+    let output_count = ckb::cell_count(source::output(0));
+    let page = source::output(0);
+    if operation == OPEN {
+        require group_inputs == 0;
+        require group_outputs == 1;
+        require output_count == 2;
+        require ckb::cell_data_size(page) == PAGE_BYTES;
+        ckb::require_cell_type_hash(page, own_type);
+        ckb::require_cell_lock_hash(page, binding.owner);
+        let first = source::input(0);
+        let origin = ckb::hash_data_packed(new Origin {
+            first_since: ckb::input_since_at(first),
+            first_tx: ckb::input_out_point_tx_hash(first),
+            first_index: ckb::input_out_point_index(first),
+            page_output: 0,
+            binding: binding_hash,
+        });
+        ckb::require_cell_type_args32(page, origin.0);
+        let next = ckb::output::<Page>(0).data;
+        let storage = ckb::cell_occupied_capacity(page);
+        require next.binding == binding_hash;
+        require ckb::cell_capacity(page) == storage;
+        let snapshots = next.snapshots;
+        require snapshot_matches(pool_index, binding, snapshots[0]);
+        require wallet_capacity(0, 1, binding.owner, fee, 0, storage);
+        return;
+    }
+    require group_inputs == 1;
+    let prior = source::input(0);
+    ckb::require_cell_type_hash(prior, own_type);
+    ckb::require_cell_lock_hash(prior, binding.owner);
+    let old_size = ckb::cell_data_size(prior);
+    let old_storage = ckb::cell_occupied_capacity(prior);
+    require bound_input(0, old_size, binding_hash);
+    require ckb::cell_capacity(prior) == old_storage;
+    if operation == CLOSE {
+        require pool_index == 0;
+        require output_count == 1;
+        require group_outputs == 0;
+        require wallet_capacity(1, 0, binding.owner, fee, old_storage, 0);
+        return;
+    }
+    require output_count == 2;
+    require group_outputs == 1;
+    ckb::require_cell_type_hash(page, own_type);
+    ckb::require_cell_lock_hash(page, binding.owner);
+    let new_size = ckb::cell_data_size(page);
+    let new_storage = ckb::cell_occupied_capacity(page);
+    require ckb::cell_capacity(page) == new_storage;
+    if operation == EXPAND {
+        require old_size == PAGE_BYTES;
+        require new_size == EXPANDED_BYTES;
+        let previous = ckb::input::<Page>(0).data.snapshots;
+        let next = ckb::output::<ExpandedPage>(0).data;
+        require next.binding == binding_hash;
+        let snapshots = next.snapshots;
+        let latest = snapshots[1];
+        require ckb::hash_data_packed(snapshots[0]) == ckb::hash_data_packed(previous[0]);
+        require latest.revision > previous[0].revision;
+        require snapshot_matches(pool_index, binding, latest);
+    } else {
+        require operation == CONTRACT;
+        require pool_index == 0;
+        require old_size == EXPANDED_BYTES;
+        require new_size == PAGE_BYTES;
+        let previous = ckb::input::<ExpandedPage>(0).data.snapshots;
+        let next = ckb::output::<Page>(0).data;
+        require next.binding == binding_hash;
+        let snapshots = next.snapshots;
+        require ckb::hash_data_packed(snapshots[0]) == ckb::hash_data_packed(previous[1]);
+    }
+    require wallet_capacity(1, 1, binding.owner, fee, old_storage, new_storage);
+}

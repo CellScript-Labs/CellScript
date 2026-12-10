@@ -412,6 +412,33 @@ each revision. It reports transaction fees and measures the remaining
 claim liabilities after the four swaps.
 [Pool authoring profile](../finance/README.md#native-ckb-reserve)
 
+### Native pool storage capacity
+
+Run the same pool snapshot lifecycle in both assurance modes, with the same
+pinned node and compiler. The fixture submits a native swap between page
+creation and expansion. It reconciles owner funding, exact refunds and the
+live pool and reserves, then rolls back the closure and reincludes the same
+signed refund transaction.
+
+```bash
+for mode in developer architect; do
+  assurance=()
+  if [ "$mode" = architect ]; then assurance=(--artifact-assurance independent); fi
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+    --cellc target/debug/cellc --lane native-pool-storage \
+    --run-dir "target/native-storage-$mode" "${assurance[@]}" || exit
+done
+
+cargo run --locked -p cellscript-tools -- check-finance-native-storage-assurance \
+  target/native-storage-developer target/native-storage-architect --cellc target/debug/cellc
+```
+
+The paired check reconstructs the storage and wallet accounting from the
+signed transactions and their inputs. It also replays the frozen Developer
+bundles and independently verifies the Architect ELF inventory with sources.
+[Storage policy and capacity budget](../finance/native-pool-storage/README.md)
+
 ### Fully backed claim fixture
 
 The `--lane backed-claims` fixture freezes the claim deployment to the
