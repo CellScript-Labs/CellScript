@@ -172,6 +172,28 @@ impl ClaimSwapBatch {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ConcentratedWalletSettlement {
+    DelegatedPayment,
+    CreditForfeiture,
+}
+
+impl ConcentratedWalletSettlement {
+    fn lane(self) -> &'static str {
+        match self {
+            Self::DelegatedPayment => "concentrated-delegated-payment",
+            Self::CreditForfeiture => "concentrated-credit-forfeiture",
+        }
+    }
+
+    fn entry(self) -> &'static str {
+        match self {
+            Self::DelegatedPayment => "verify_delegated",
+            Self::CreditForfeiture => "verify_forfeiture",
+        }
+    }
+}
+
 struct Options {
     root: PathBuf,
     run: PathBuf,
@@ -191,7 +213,7 @@ struct Options {
     observe_index: bool,
     observe_history: bool,
     concentrated: bool,
-    concentrated_delegated_payment: bool,
+    concentrated_wallet_settlement: Option<ConcentratedWalletSettlement>,
     unified_range_receipt: bool,
     price_observation: bool,
     concentrated_migration: Option<concentrated::MigrationLane>,
@@ -248,7 +270,7 @@ impl Options {
             observe_index: false,
             observe_history: false,
             concentrated: false,
-            concentrated_delegated_payment: false,
+            concentrated_wallet_settlement: None,
             unified_range_receipt: false,
             price_observation: false,
             concentrated_migration: None,
@@ -307,9 +329,13 @@ impl Options {
                     value.operations = next == "operations";
                     value.price_observation =
                         matches!(next.as_str(), "concentrated-observation-split" | "concentrated-observation-unified");
-                    value.concentrated_delegated_payment = next == "concentrated-delegated-payment";
+                    value.concentrated_wallet_settlement = match next.as_str() {
+                        "concentrated-delegated-payment" => Some(ConcentratedWalletSettlement::DelegatedPayment),
+                        "concentrated-credit-forfeiture" => Some(ConcentratedWalletSettlement::CreditForfeiture),
+                        _ => None,
+                    };
                     value.concentrated = value.price_observation
-                        || value.concentrated_delegated_payment
+                        || value.concentrated_wallet_settlement.is_some()
                         || matches!(next.as_str(), "concentrated-pool" | "concentrated-unified");
                     value.unified_range_receipt = matches!(next.as_str(), "concentrated-unified" | "concentrated-observation-unified");
                     value.concentrated_migration = match next.as_str() {
@@ -356,8 +382,8 @@ impl Options {
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
-                        _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_delegated_payment || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -453,8 +479,8 @@ impl Options {
             } else {
                 "concentrated-observation-split"
             }
-        } else if self.concentrated_delegated_payment {
-            "concentrated-delegated-payment"
+        } else if let Some(settlement) = self.concentrated_wallet_settlement {
+            settlement.lane()
         } else if self.concentrated && self.unified_range_receipt {
             "concentrated-unified"
         } else if let Some(lane) = self.concentrated_migration {
@@ -1063,7 +1089,7 @@ fn execute(options: &Options) -> Result<()> {
             return concentrated::run_mixed_pool_route(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
         }
         if options.concentrated {
-            let swap_entry = options.concentrated_delegated_payment.then_some("verify_delegated");
+            let swap_entry = options.concentrated_wallet_settlement.map(ConcentratedWalletSettlement::entry);
             let programs = concentrated::Programs::compile_with_swap_entry(
                 &node,
                 &options.root,

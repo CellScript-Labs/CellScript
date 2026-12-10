@@ -6,15 +6,15 @@ use ckb_types::{packed, prelude::*};
 const ACCEPTED: &str = "concentrated-two-wallets-with-delegated-payment";
 const REJECTED: &str = "concentrated-delegated-payment-rejects-unpaid-balance";
 
-fn word(data: &[u8], offset: usize) -> Result<u64> {
+pub(super) fn word(data: &[u8], offset: usize) -> Result<u64> {
     Ok(u64::from_le_bytes(data.get(offset..offset + 8).context("missing settlement word")?.try_into()?))
 }
 
-fn reserve_amount(data: &[u8]) -> Result<u128> {
+pub(super) fn reserve_amount(data: &[u8]) -> Result<u128> {
     Ok(u128::from_le_bytes(data.get(..16).context("missing reserve amount")?.try_into()?))
 }
 
-fn value(output: &packed::CellOutput, data: &[u8], asset: &packed::Script) -> Result<u128> {
+pub(super) fn value(output: &packed::CellOutput, data: &[u8], asset: &packed::Script) -> Result<u128> {
     if output.type_().is_none() && data.is_empty() {
         return Ok(0);
     }

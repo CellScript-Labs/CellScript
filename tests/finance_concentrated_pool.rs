@@ -327,8 +327,20 @@ impl PoolBalances {
         let controller = programs.lock.script(&pool);
         vec![
             cell(controller.clone(), Some(script.clone()), programs.pool.data("PoolState", &key.state_fields(self))),
-            reserve_cell(&programs.reserve, &key.assets[0], pool, hash(&controller), self.principal[0] + self.position_fees[0]),
-            reserve_cell(&programs.reserve, &key.assets[1], pool, hash(&controller), self.principal[1] + self.position_fees[1]),
+            reserve_cell(
+                &programs.reserve,
+                &key.assets[0],
+                pool,
+                hash(&controller),
+                self.principal[0] + self.position_fees[0] + self.surplus[0],
+            ),
+            reserve_cell(
+                &programs.reserve,
+                &key.assets[1],
+                pool,
+                hash(&controller),
+                self.principal[1] + self.position_fees[1] + self.surplus[1],
+            ),
         ]
     }
 

@@ -357,24 +357,43 @@ fn execute_ordered_swaps(donations: [[u64; 2]; 3]) {
 
 #[test]
 fn same_pool_orders_close_their_own_signed_wallets() {
-    two_owner_settlement(false);
+    two_owner_settlement(TwoOwnerMode::Independent);
 }
 
 #[test]
 fn same_pool_orders_settle_a_signed_payment_from_first_order_proceeds() {
-    two_owner_settlement(true);
+    two_owner_settlement(TwoOwnerMode::Delegated);
 }
 
-fn two_owner_settlement(delegated: bool) {
+#[test]
+fn same_pool_orders_forfeit_signed_proceeds_to_pool_surplus() {
+    two_owner_settlement(TwoOwnerMode::Forfeiture([257, 19]));
+}
+
+#[derive(Clone, Copy)]
+enum TwoOwnerMode {
+    Independent,
+    Delegated,
+    Forfeiture([u64; 2]),
+}
+
+fn two_owner_settlement(mode: TwoOwnerMode) {
     use concentrated_settlement::{
-        delegated_pair_receipt_fields, prepare_delegated_pair, prepare_two_owner_swaps, two_owner_receipt_fields, PairProof,
-        PAIR_HEADER_BYTES,
+        delegated_pair_receipt_fields, forfeiture_receipt_fields, prepare_delegated_pair, prepare_forfeiture_pair,
+        prepare_two_owner_swaps, two_owner_receipt_fields, PairProof, FORFEIT_AMOUNTS_OFFSET, PAIR_HEADER_BYTES,
     };
 
-    let programs = if delegated {
-        Programs::compile_with_swap_entry(Programs::source_snapshot(), false, None, "verify_delegated")
-    } else {
-        Programs::compile()
+    let delegated = matches!(mode, TwoOwnerMode::Delegated);
+    let forfeiture = match mode {
+        TwoOwnerMode::Forfeiture(amounts) => Some(amounts),
+        _ => None,
+    };
+    let programs = match mode {
+        TwoOwnerMode::Independent => Programs::compile(),
+        TwoOwnerMode::Delegated => Programs::compile_with_swap_entry(Programs::source_snapshot(), false, None, "verify_delegated"),
+        TwoOwnerMode::Forfeiture(_) => {
+            Programs::compile_with_swap_entry(Programs::source_snapshot(), false, None, "verify_forfeiture")
+        }
     };
     let mut fixture = PoolFixture::create(&programs);
     fixture.mint(0, [4036, 4156], 50_000, "two-owner-first-range");
@@ -407,7 +426,15 @@ fn two_owner_settlement(delegated: bool) {
     } else {
         amount(&fixture.ledger, &b_funding)
     };
-    let opening = [[0, amount(&fixture.ledger, &a_funding)], [second_opening, 0]];
+    let (a_position, first_opening) = if forfeiture.is_some() {
+        let asset = fixture.wallets[0].assets[0].clone();
+        let opening = amount(&fixture.ledger, &asset);
+        assert!(opening > 0);
+        (asset, opening)
+    } else {
+        (fixture.fee_input(ALICE), 0)
+    };
+    let opening = [[first_opening, amount(&fixture.ledger, &a_funding)], [second_opening, 0]];
     let index = fixture.index();
     let snapshot = Snapshot {
         price: previous.price,
@@ -428,25 +455,34 @@ fn two_owner_settlement(delegated: bool) {
         assert!(prepare_delegated_pair(pool, previous, fixture.index(), opening, orders, payment + 1).is_none());
         assert!(prepare_delegated_pair(pool, previous, fixture.index(), opening, orders, payment - 1).is_none());
         plan
+    } else if let Some(retained) = forfeiture {
+        let plan = prepare_forfeiture_pair(pool, previous, fixture.index(), opening, orders, retained).unwrap();
+        assert!(prepare_forfeiture_pair(pool, previous, fixture.index(), opening, orders, [0; 2]).is_none());
+        assert!(prepare_forfeiture_pair(pool, previous, fixture.index(), opening, orders, [first.output + 1, 0]).is_none());
+        assert!(prepare_forfeiture_pair(pool, previous, fixture.index(), [opening[0], [0; 2]], orders, retained).is_none());
+        plan
     } else {
         prepare_two_owner_swaps(pool, previous, fixture.index(), opening, orders).unwrap()
     };
     assert_eq!(plan.amounts, [[first.gross_input, first.output], [second.gross_input, second.output]]);
     assert_eq!(first.crossings.iter().map(|tick| tick.index).collect::<Vec<_>>(), [4156, 4216]);
     assert_eq!(second.crossings.iter().map(|tick| tick.index).collect::<Vec<_>>(), [4216, 4156]);
+    let retained = forfeiture.unwrap_or_default();
     let closing = [
-        [u128::from(first.output - payment), opening[0][1] - u128::from(first.gross_input)],
-        [opening[1][0] + u128::from(payment) - u128::from(second.gross_input), u128::from(second.output)],
+        [opening[0][0] + u128::from(first.output - payment - retained[0]), opening[0][1] - u128::from(first.gross_input)],
+        [opening[1][0] + u128::from(payment) - u128::from(second.gross_input), u128::from(second.output - retained[1])],
     ];
     assert_eq!([plan.first_closing.unwrap(), plan.closing], closing);
     assert_eq!(plan.successor.principal, second.state.principal);
     assert_eq!(plan.successor.position_fees, second.state.fee_inventory);
     assert_eq!(plan.successor.growth, second.state.growth);
+    assert_eq!(plan.successor.surplus, [0, 1].map(|asset| previous.surplus[asset] + u128::from(retained[asset])));
     assert_eq!(plan.successor.revision, previous.revision + 1);
     let parsed = PairProof::parse(&plan.proof, fixture.key.fee).unwrap();
     assert_eq!(parsed.opening, opening[0]);
     assert_eq!(parsed.second_opening, Some(opening[1]));
     assert_eq!(parsed.payment, delegated.then_some(payment));
+    assert_eq!(parsed.forfeiture, forfeiture);
     assert_eq!(parsed.tapes.map(<[u8]>::len), [3 * STEP_BYTES; 2]);
     assert!(u128::from(first.output) >= u128::from(second.gross_input));
     assert!(prepare_two_owner_swaps(pool, previous, fixture.index(), [opening[0], [0; 2]], orders).is_none());
@@ -454,10 +490,10 @@ fn two_owner_settlement(delegated: bool) {
     let mut outputs = plan.successor.cells(&programs, &fixture.key, &fixture.script);
     let owner = owner_lock(ALICE);
     let receipt = receipt_script(pool, &fixture.cells[0], programs.swap.script(&[]).code_hash());
-    let receipt_fields = if delegated {
-        delegated_pair_receipt_fields(pool, hash(&owner), orders[0])
-    } else {
-        two_owner_receipt_fields(pool, hash(&owner), orders[0])
+    let receipt_fields = match mode {
+        TwoOwnerMode::Independent => two_owner_receipt_fields(pool, hash(&owner), orders[0]),
+        TwoOwnerMode::Delegated => delegated_pair_receipt_fields(pool, hash(&owner), orders[0]),
+        TwoOwnerMode::Forfeiture(_) => forfeiture_receipt_fields(pool, hash(&owner), orders[0]),
     };
     outputs.push(cell(owner.clone(), Some(receipt), programs.swap.data("SwapReceipt", &receipt_fields)));
     let assets = fixture.key.assets.clone();
@@ -475,10 +511,9 @@ fn two_owner_settlement(delegated: bool) {
     }
     let fee_payer = 0x41;
     outputs.push(cell(owner_lock(fee_payer), None, vec![]));
-    let a_empty = fixture.fee_input(ALICE);
     let b_empty = fixture.fee_input(BOB);
     let sponsor = fixture.fee_input(fee_payer);
-    let inputs = [&fixture.cells[..], &[a_empty, a_funding, b_funding, b_empty, sponsor]].concat();
+    let inputs = [&fixture.cells[..], &[a_position, a_funding, b_funding, b_empty, sponsor]].concat();
     let encode = |proof: &[u8]| swap_witnesses(&programs, proof, inputs.len(), outputs.len());
     let tx = fixture.ledger.build(&inputs, outputs.clone(), 8, encode(&plan.proof));
 
@@ -503,12 +538,6 @@ fn two_owner_settlement(delegated: bool) {
         gifted[6] = wallet_cell(BOB, 0, 1);
         let wrong = fixture.ledger.build(&inputs, gifted, 8, encode(&tape));
         fixture.ledger.reject(&wrong, &["Outputs[3].Type"], "delegated-swap-cannot-overpay-the-order");
-        let mut unsigned = tx.witnesses().into_iter().collect::<Vec<_>>();
-        let alice = packed::WitnessArgs::from_slice(&unsigned[3].raw_data()).unwrap();
-        assert!(alice.lock().is_some());
-        unsigned[3] = alice.as_builder().lock(None::<Bytes>.pack()).build().as_bytes().pack();
-        let no_payer = tx.as_advanced_builder().set_witnesses(unsigned).build();
-        fixture.ledger.reject_signed(&no_payer, &["Inputs[3].Lock"], "delegated-swap-requires-the-payer-signature");
     } else {
         // Preserve total token conservation and both signatures while attempting
         // to charge the second trade entirely against the first wallet's proceeds.
@@ -523,6 +552,40 @@ fn two_owner_settlement(delegated: bool) {
         fixture.ledger.reject(&cross_net, &["Outputs[3].Type"], "two-owner-credit-cannot-pay-another-wallet");
     }
 
+    if forfeiture.is_some() {
+        let mut tape = plan.proof.clone();
+        let end = FORFEIT_AMOUNTS_OFFSET + 2 * size_of::<u64>();
+        tape[FORFEIT_AMOUNTS_OFFSET..end].fill(0);
+        let wrong = fixture.ledger.build(&inputs, outputs.clone(), 8, encode(&tape));
+        fixture.ledger.reject(&wrong, &["Outputs[3].Type"], "forfeiture-requires-positive-terms");
+        let mut tape = plan.proof.clone();
+        let excess = first.output + 1;
+        tape[FORFEIT_AMOUNTS_OFFSET..FORFEIT_AMOUNTS_OFFSET + size_of::<u64>()].copy_from_slice(&excess.to_le_bytes());
+        let extra = u128::from(excess - retained[0]);
+        let mut excess_state = plan.successor;
+        excess_state.surplus[0] += extra;
+        let mut overdrawn = outputs.clone();
+        overdrawn.splice(..3, excess_state.cells(&programs, &fixture.key, &fixture.script));
+        overdrawn[4] = wallet_cell(ALICE, 0, closing[0][0] - extra);
+        let wrong = fixture.ledger.build(&inputs, overdrawn, 8, encode(&tape));
+        fixture.ledger.reject(&wrong, &["Outputs[3].Type"], "forfeiture-cannot-use-opening-funds");
+
+        let mut wrong_state = plan.successor;
+        wrong_state.surplus[0] -= u128::from(retained[0]);
+        wrong_state.position_fees[0] += u128::from(retained[0]);
+        let mut redirected = outputs.clone();
+        redirected.splice(..3, wrong_state.cells(&programs, &fixture.key, &fixture.script));
+        let wrong = fixture.ledger.build(&inputs, redirected, 8, encode(&plan.proof));
+        fixture.ledger.reject(&wrong, &["Outputs[3].Type"], "forfeiture-cannot-be-reclassified-as-lp-fees");
+    }
+    if delegated || forfeiture.is_some() {
+        let mut unsigned = tx.witnesses().into_iter().collect::<Vec<_>>();
+        let alice = packed::WitnessArgs::from_slice(&unsigned[3].raw_data()).unwrap();
+        assert!(alice.lock().is_some());
+        unsigned[3] = alice.as_builder().lock(None::<Bytes>.pack()).build().as_bytes().pack();
+        let no_payer = tx.as_advanced_builder().set_witnesses(unsigned).build();
+        fixture.ledger.reject_signed(&no_payer, &["Inputs[3].Lock"], "two-owner-first-wallet-must-sign-terms");
+    }
     let mut witnesses = tx.witnesses().into_iter().collect::<Vec<_>>();
     let bob = packed::WitnessArgs::from_slice(&witnesses[5].raw_data()).unwrap();
     assert!(bob.lock().is_some());
@@ -534,7 +597,11 @@ fn two_owner_settlement(delegated: bool) {
     let bytes = tx.data().as_slice().len();
     let witnesses = tx.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
     assert!(bytes <= 12_288 && witnesses <= 8192);
-    let name = if delegated { "same-pool-signed-delegated-payment" } else { "same-pool-two-independent-wallet-orders" };
+    let name = match mode {
+        TwoOwnerMode::Independent => "same-pool-two-independent-wallet-orders",
+        TwoOwnerMode::Delegated => "same-pool-signed-delegated-payment",
+        TwoOwnerMode::Forfeiture(_) => "same-pool-signed-credit-forfeiture",
+    };
     println!("{name}: {cycles} cycles, {bytes} tx bytes, {witnesses} witness bytes, closing {closing:?}");
     let points = fixture.ledger.commit(&tx, name);
     for (wallet, balances) in closing.into_iter().enumerate() {

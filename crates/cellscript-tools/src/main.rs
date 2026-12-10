@@ -205,6 +205,13 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify signed positive-credit forfeiture in both assurance modes.
+    CheckFinanceForfeitureAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify wallet deadlines and independently admitted signed orders and intents.
     CheckFinanceWalletDeadlineAssurance {
         developer_dir: PathBuf,
@@ -613,6 +620,12 @@ fn main() -> ExitCode {
         }
         Command::CheckFinanceDelegatedSettlementAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::delegated_settlement::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceForfeitureAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::credit_forfeiture::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

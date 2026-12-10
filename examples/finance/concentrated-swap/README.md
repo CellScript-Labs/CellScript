@@ -156,6 +156,36 @@ cargo test --locked -p cellscript --test finance_concentrated_pool \
 
 [Paired private-node commands](../../ckb-sdk-builder/README.md#paired-delegated-settlement)
 
+## Forfeit earned credit to the pool surplus
+
+Select `verify_forfeiture` when compiling the receipt Type pinned by a new
+pool. Modes 28 through 31 select signed forfeiture for two independently
+funded orders. Subtract 28 to obtain the first order's swap mode. The pool
+state layout, the two owner pairs and the receipt entry coordinates use the
+same layouts as the independent two-owner settlement.
+
+The 144-byte header extends the independent 120-byte header. The following
+words are little-endian `u64` values. The first and second tapes follow
+the extended header with at most eight records each.
+
+| Offset | Field |
+| --- | --- |
+| 120 | Forfeiture terms version, exactly 1 |
+| 128 | First owner's forfeiture from the first order's output |
+| 136 | Second owner's forfeiture from the second order's output |
+
+Both exact CKB SighashAll wallet groups sign the trailing terms. At least
+one amount must be positive. Each amount is capped by its own realised
+output and applied only to that output asset. The receipt deducts it from
+that owner's payout and credits the exact amount to the pool's idle
+surplus. The verified reserve Cells retain the tokens. The orders preserve
+their normal price limits, fees and independent funding, and the retained
+assets add neither principal nor LP fee entitlement.
+
+Use `prepare_forfeiture_pair` to quote the orders, build the tape and derive
+both wallet outputs and the successor state. The confirmed tick history
+reader recognises the versioned tape and replays the same surplus posting.
+
 ## Donations in the ordered transcript
 
 Use receipt modes 8 through 11 when the same wallet donates before the

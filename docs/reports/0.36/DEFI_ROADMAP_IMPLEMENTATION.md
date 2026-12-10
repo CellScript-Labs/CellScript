@@ -36,7 +36,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#63](https://github.com/CellScript-Labs/CellScript/issues/63) | The [sparse tick index](../../../examples/finance/concentrated-tick-index/README.md) checks exact single and paired leaf updates and complete forward and reverse nearest-boundary proofs in CKB-VM. The [SDK proof builder](../../../examples/finance_client/concentrated_tick_index.rs) supplies those proofs and both openings for fee settlement. The deployed pool verifies paired changes from the spent root through an intermediate root to its successor. A live swap authenticates the nearest boundary, its changed leaf and the root used for the next step. The [tick history reader](../../../examples/finance_client/concentrated_tick_history.rs) reconstructs the complete nonempty index from confirmed funding and swap transactions. |
 | [#64](https://github.com/CellScript-Labs/CellScript/issues/64) | The [position Type](../../../examples/finance/concentrated-position/README.md) binds the pool, origin identity and range. Signed VM transactions settle fees for identical, overlapping and disjoint positions. The pinned node accepts two separate owners at the same range, funding changes, full withdrawal, reopening, transfer and funded closure after the new owner collects the position's fees. Three positions also collect their own post-crossing fees in signed CKB-VM transactions. |
 | [#65](https://github.com/CellScript-Labs/CellScript/issues/65) | The [off-chain swap client](../../../examples/finance_client/concentrated_swaps.rs) quotes across pages in both directions and amount modes. It reproduces the independent tick and accepted step vectors, checks user amount limits and reports liquidity, reserve and fee deltas. The [settlement package](../../../examples/finance/concentrated-swap/README.md) executes authenticated bounded swaps in CKB-VM and on the pinned private node. Both node swaps build their proofs from the confirmed tick history. The [single mixed route](#mixed-constant-product-and-concentrated-routes) and [two disjoint paths](#split-paths-through-constant-product-and-concentrated-pools) use the existing prefunded receipt entry. |
-| [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. A [signed delegated payment](#signed-delegated-payment-in-an-ordered-pool) uses actual first-order proceeds to fund the second wallet's order. The pinned node compares [mixed Claim and wallet settlement](#mixed-claim-and-wallet-settlement) atomically and sequentially with the same ownership and accounting checks. Claim-funded range batches, credit forfeiture and general multi-owner net settlement remain open. |
+| [#66](https://github.com/CellScript-Labs/CellScript/issues/66) | The [client batch ledger](../../../examples/finance_client/settlement_batch.rs) replays ordered constant-product swaps, liquidity changes and donations, scoped by owner, asset and pool. The independent model checks repeated operations and intermediate wallet balances. Existing signed two-pool route fixtures reconcile their actual Cell outputs with the batch quote in both amount modes. Signed concentrated transactions cover a prefunded batch across two pools and two consecutive swaps interleaved with active-range donations against one pool. Signed same-pool transactions also execute a swap followed by a deposit and a withdrawal followed by a swap and redeposit. Two owners can place separate funded orders in one same-pool transcript with one final revision and distinct settlement for each wallet. A [signed delegated payment](#signed-delegated-payment-in-an-ordered-pool) uses actual first-order proceeds to fund the second wallet's order. The [signed forfeiture receipt](#signed-positive-credit-forfeiture) credits only each owner's realised surplus to the same pool's idle reserve allocation. The pinned node compares [mixed Claim and wallet settlement](#mixed-claim-and-wallet-settlement) atomically and sequentially with the same ownership and accounting checks. Claim-funded range batches and general multi-owner net settlement remain open. |
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. The native vault also issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. The [signed claim mandate](#scoped-signed-claim-redemption) confirms delegated typed-asset redemption in CKB-VM and on the pinned private node. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. [Claim-funded native swaps](#claim-funded-native-pool-swaps) exercise all four direction and amount combinations in signed CKB-VM transactions and commit them on the pinned private node. [Owner-funded storage](#owner-funded-native-pool-storage) grows, contracts and closes an auxiliary pool page with exact refunds. The two [core retirement deployments](#native-pool-retirement) burn their minimum LP and refund deposits on the pinned node, including re-inclusion after rollback and a matched architecture comparison. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
@@ -741,6 +741,76 @@ production checks verify all seven Architect ELFs in each lane.
 | Delegated payment | `13eff90d845646740ec6e9971eced47eeb542516ba7fd5063f9434f145fd7434` | `f4e2043f98960bb33ccd73ada3df8b7363eca3339a13d8b9d004cb72196b6382` |
 
 [Receipt ABI and reproduction](../../../examples/finance/concentrated-swap/README.md#pay-the-second-order-from-first-order-proceeds)
+
+### Signed positive-credit forfeiture
+
+The opt-in concentrated receipt executes two independently funded orders
+and applies a signed forfeiture to each owner's realised output. Receipt
+modes 28 through 31 select the first order's direction and amount mode.
+The two original wallet funding pairs use the exact CKB SighashAll Lock.
+They sign the extended tape, including its version and both forfeiture
+amounts. Each owner can surrender up to what their own order actually
+earns. The receipt requires both swap obligations to settle from the
+original funding and credits only the surrender amounts to the pool's
+idle surplus. The same asset reserve retains the tokens. The swap's price,
+tick root, principal, active liquidity and LP fee accounting follow the
+ordinary execution of the two orders.
+
+Selecting the new receipt ELF at pool creation activates the profile.
+The SDK derives both exact wallet outputs and the new reserve totals.
+The confirmed history reader reconstructs the same transition from the
+receipt, ordered tick paths and the signed terms. The extended terms use
+the existing entry ABI and trailing witness transport. Package resolution
+and independent artifact admission use their existing contracts.
+[Receipt layout](../../../examples/finance/concentrated-swap/README.md#forfeit-earned-credit-to-the-pool-surplus)
+
+Each receipt entry supplies its exact maximum mode to the same helper.
+The v342 compiler tracked the argument's value and lost it when the
+helper compared the receipt mode with that variable. As a result, all
+three frozen builds emitted the full 170,736-byte evaluator. Cache
+generation v343 uses an exact unsigned operand as the comparison bound
+and recomputes the same resolved effect contract before pruning.
+Regression cases cover a nonconstant range and an assignment to the
+bound variable after the comparison. All three builds pass the same
+independent admission requirements on identical locked source.
+
+| Selected entry | v342 ELF bytes | v343 ELF bytes |
+| --- | ---: | ---: |
+| Ordinary | 170,736 | 162,528 |
+| Delegated payment | 170,736 | 166,720 |
+| Credit forfeiture | 170,736 | 170,736 |
+
+The ordinary ELF contains no extended wallet signature constant.
+It is 1,008 bytes larger than the previous round's ordinary ELF, which
+was measured before adding the forfeiture source.
+
+The signed CKB-VM fixture crosses two initialized ticks in each order.
+The pool retains 257 A and 19 B relinquished by their owners, and the
+transaction uses 8,590,584 cycles, 10,393 transaction bytes and 6,967
+witness bytes. The fixture rejects unsigned orders, zero terms, an
+excess forfeiture even when the wallet has matching opening funds,
+and reclassification of the retained assets as LP fees.
+
+The pinned node's v343 transaction trades five B for three A and two
+A for one B. The respective owners leave two A and one B in idle
+surplus. Their final wallets hold `[1 A, 6 B]` and `[2 A, 0 B]`.
+The committed execution measures 6,967,358 cycles, 7,131
+transaction bytes and 3,769 witness bytes.
+
+Each assurance run committed 45 transactions and rejected the signed
+candidate that exceeded the first order's earned credit. Both runs
+emitted the same deployed ELFs and signed transactions. The paired
+check independently derives the wallet costs and payouts from the
+reserve flows, verifies the exact increase in idle surplus and checks
+the native fee. It replays the Developer bundle from frozen sources
+and verifies seven Architect ELFs with their sources. The v342 and
+v343 opt-in runs also agree on the deployed ELFs, signed forfeiture
+transaction and per-owner balances.
+
+| Assurance with v343 | Node report SHA-256 |
+| --- | --- |
+| Developer | `6350d8a58389a55f5e17f4a666b6366d67f9dd6b185ff1038df1d20a5bdea4b1` |
+| Architect | `53500780ac05edc162e2d3e14126540e58910ed9301efabea347bedf86102bd5` |
 
 ### Quotes for swaps and position funding in one pool
 

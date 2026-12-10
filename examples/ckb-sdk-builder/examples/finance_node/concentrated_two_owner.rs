@@ -1,8 +1,9 @@
 use super::range_settlement::RangeSettlementOutputs;
 use super::*;
 use crate::concentrated_settlement::{
-    delegated_pair_receipt_fields, prepare_delegated_pair, prepare_two_owner_swaps, receipt_script, swap_witnesses,
-    two_owner_receipt_fields, SwapWitness, PAIR_HEADER_BYTES, STEPS,
+    delegated_pair_receipt_fields, forfeiture_receipt_fields, prepare_delegated_pair, prepare_forfeiture_pair,
+    prepare_two_owner_swaps, receipt_script, swap_witnesses, two_owner_receipt_fields, SwapWitness, FORFEIT_AMOUNTS_OFFSET,
+    PAIR_HEADER_BYTES, STEPS,
 };
 
 pub(super) fn run(
@@ -15,6 +16,7 @@ pub(super) fn run(
     let [state, reserve_a, reserve_b] = &final_outputs.pool_and_reserves;
     let [won_a, won_b] = &final_outputs.wallet;
     let delegated = programs.swap.entry == "verify_delegated";
+    let forfeiture = (programs.swap.entry == "verify_forfeiture").then_some([2, 1]);
     let [first_lock, second_lock, sponsor_lock] = [first.key, second.key, sponsor.key].map(|key| node.owner(key));
     let mut funding_inputs = vec![first.funding()?];
     let second_asset = if delegated {
@@ -71,6 +73,8 @@ pub(super) fn run(
     };
     let plan = if let Some(payment) = payment {
         prepare_delegated_pair(pool_hash, observed.balances, observed.index, opening, orders, payment)
+    } else if let Some(amounts) = forfeiture {
+        prepare_forfeiture_pair(pool_hash, observed.balances, observed.index, opening, orders, amounts)
     } else {
         prepare_two_owner_swaps(pool_hash, observed.balances, observed.index, opening, orders)
     }
@@ -90,6 +94,8 @@ pub(super) fn run(
     let mut outputs = pool_cells(programs, pool, plan.successor)?;
     let receipt_fields = if delegated {
         delegated_pair_receipt_fields(pool_hash, script_hash(&first_lock), orders[0])
+    } else if forfeiture.is_some() {
+        forfeiture_receipt_fields(pool_hash, script_hash(&first_lock), orders[0])
     } else {
         two_owner_receipt_fields(pool_hash, script_hash(&first_lock), orders[0])
     };
@@ -134,11 +140,29 @@ pub(super) fn run(
             cellscript::runtime_errors::CellScriptRuntimeError::AssertionFailed as i64,
         )?;
     }
+    if forfeiture.is_some() {
+        let mut excessive = plan.proof.clone();
+        excessive[FORFEIT_AMOUNTS_OFFSET..FORFEIT_AMOUNTS_OFFSET + size_of::<u64>()]
+            .copy_from_slice(&(plan.amounts[0][1] + 1).to_le_bytes());
+        let wrong = node.build(&inputs, outputs.clone(), expected.len(), witnesses(&excessive)?)?;
+        node.reject(
+            &wrong,
+            &programs.swap,
+            "concentrated-forfeiture-rejects-excess-credit",
+            cellscript::runtime_errors::CellScriptRuntimeError::AssertionFailed as i64,
+        )?;
+    }
     let witnesses = witnesses(&plan.proof)?;
     let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
     let budget = CommitBudget { cycles: 9_000_000, transaction_bytes: 12_288, witness_bytes: 8192 };
     let (signed, admission) = submit_with_budget(node, programs, &tx, budget)?;
-    let name = if delegated { "concentrated-two-wallets-with-delegated-payment" } else { "concentrated-two-independent-wallets" };
+    let name = if delegated {
+        "concentrated-two-wallets-with-delegated-payment"
+    } else if forfeiture.is_some() {
+        "concentrated-two-wallets-with-credit-forfeiture"
+    } else {
+        "concentrated-two-independent-wallets"
+    };
     let points = node.complete_submitted(&signed, name, admission)?;
     for (point, expected) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == expected, "committed wallet or pool output differs from the two-owner quote");
@@ -153,7 +177,11 @@ pub(super) fn run(
     if delegated {
         node.refresh(won_a)?;
     }
-    Ok(json!({"opening_wallets":opening,"closing_wallets":closing,"orders":plan.amounts,
+    let mut report = json!({"opening_wallets":opening,"closing_wallets":closing,"orders":plan.amounts,
         "delegated_payment_a":payment,"pool_out_point":prefixed(points[0].as_slice()),
-        "revision":replayed.balances.revision,"tick_root":prefixed(&replayed.balances.root)}))
+        "revision":replayed.balances.revision,"tick_root":prefixed(&replayed.balances.root)});
+    if let Some(amounts) = forfeiture {
+        report["forfeited_credit"] = json!(amounts);
+    }
+    Ok(report)
 }

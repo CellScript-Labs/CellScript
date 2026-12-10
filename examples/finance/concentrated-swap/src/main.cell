@@ -41,7 +41,11 @@ private const DELEGATED_PAIR_HEADER_BYTES: u64 = 128;
 
 private const DONATING_PAIR_HEADER_BYTES: u64 = 136;
 
-private const MAX_TAPE_BYTES: u64 = 17192;
+private const FORFEIT_PAIR_HEADER_BYTES: u64 = 144;
+
+private const FORFEIT_TERMS_VERSION: u64 = 1;
+
+private const MAX_TAPE_BYTES: u64 = 17200;
 
 private const RANGE_HEADER_BYTES: u64 = 184;
 
@@ -99,7 +103,7 @@ public action verify(witness input_index: u64, witness output_index: u64) {
         let output = source::group_output(0);
         let bytes = ckb::cell_data_size(output);
         require (bytes == 104) || (bytes == 136);
-        require valid_swap(input_index, output_index, bytes == 136, false, false);
+        require valid_swap(input_index, output_index, bytes == 136, false, 23);
     } else {
         require (inputs == 1) && (outputs == 0);
         require valid_refund(input_index, output_index);
@@ -115,7 +119,7 @@ public action verify_unified(witness input_index: u64, witness output_index: u64
         let bytes = ckb::cell_data_size(source::group_output(0));
         require (bytes == 104) || (bytes == 136);
         let mixed = bytes == 136;
-        require valid_swap(input_index, output_index, mixed, true, false);
+        require valid_swap(input_index, output_index, mixed, true, 23);
         if (mixed) {
             let pool = Hash::from_bytes(ckb::cell_data_bytes32(source::output(output_index + 4), 0));
             require check_funding_transcript(input_index, output_index, pool);
@@ -133,7 +137,21 @@ public action verify_delegated(witness input_index: u64, witness output_index: u
         require outputs == 1;
         let bytes = ckb::cell_data_size(source::group_output(0));
         require (bytes == 104) || (bytes == 136);
-        require valid_swap(input_index, output_index, bytes == 136, false, true);
+        require valid_swap(input_index, output_index, bytes == 136, false, 27);
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
+public action verify_forfeiture(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if (inputs == 0) {
+        require outputs == 1;
+        let bytes = ckb::cell_data_size(source::group_output(0));
+        require (bytes == 104) || (bytes == 136);
+        require valid_swap(input_index, output_index, bytes == 136, false, 31);
     } else {
         require (inputs == 1) && (outputs == 0);
         require valid_refund(input_index, output_index);
@@ -169,7 +187,7 @@ private fn valid_refund(input_index: u64, output_index: u64) -> bool {
     return ckb::cell_capacity(input) == ckb::cell_capacity(output);
 }
 
-private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified: bool, delegated: bool) -> bool {
+private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified: bool, maximum_mode: u64) -> bool {
     if ((input_index > 28) || (output_index > 26)) {
         return false;
     }
@@ -186,7 +204,7 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
     } else {
         ckb::output::<SwapReceipt>(receipt_index).data.mode
     };
-    if ((mode > 27) || ((mode >= 24) && !delegated) || (range_swap_mode(mode) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
+    if ((mode > maximum_mode) || (range_swap_mode(mode) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
         return false;
     }
     let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
@@ -501,7 +519,8 @@ private fn check_funding_transcript(input_index: u64, output_index: u64, pool: H
 
 private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash,
 mode: u64, mixed: bool, unified: bool) -> bool {
-    let delegated = mode >= 24;
+    let delegated = (mode >= 24) && (mode <= 27);
+    let forfeiting = mode >= 28;
     let migrating = mixed && (mode >= 20);
     let paired = (mode >= 4) && (!mixed);
     let separate_owners = (mode >= 16) && (!migrating);
@@ -513,7 +532,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let mut price_limit = 0 as u128;
     let previous = ckb::input::<PoolState>(input_index).data;
     let successor = ckb::output::<PoolState>(output_index).data;
-    if (!same_accounting_scope(input_index, output_index)) {
+    if (!same_accounting_scope(input_index, output_index, forfeiting)) {
         return false;
     }
     if (!mixed) {
@@ -569,6 +588,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
         deposit_offset + RANGE_RECORD_BYTES - beginning
     } else if donating {
         DONATING_PAIR_HEADER_BYTES
+    } else if forfeiting {
+        FORFEIT_PAIR_HEADER_BYTES
     } else if delegated {
         DELEGATED_PAIR_HEADER_BYTES
     } else if separate_owners {
@@ -588,6 +609,18 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     };
     if delegated && ((payment == 0) || (payment > MAX_AMOUNT)) {
         return false;
+    }
+    let mut waive_first = 0 as u128;
+    let mut waive_second = 0 as u128;
+    if forfeiting {
+        if witness::u64_le(source_view, beginning + TWO_OWNER_PAIR_HEADER_BYTES) != FORFEIT_TERMS_VERSION {
+            return false;
+        }
+        waive_first = witness::u64_le(source_view, beginning + 128) as u128;
+        waive_second = witness::u64_le(source_view, beginning + 136) as u128;
+        if (waive_first == 0) && (waive_second == 0) {
+            return false;
+        }
     }
     let records = tape.size - header_bytes;
     if (records % STEP_BYTES != 0) {
@@ -626,6 +659,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let mut fees_b = previous.position_fees_b;
     let retained_a = previous.protocol_fees_a + previous.extension_fees_a + previous.claim_backing_a + previous.idle_surplus_a;
     let retained_b = previous.protocol_fees_b + previous.extension_fees_b + previous.claim_backing_b + previous.idle_surplus_b;
+    let mut waived_a = 0 as u128;
+    let mut waived_b = 0 as u128;
     let mut price = previous.sqrt_price;
     let mut tick = previous.tick_index;
     let mut liquidity = previous.active_liquidity;
@@ -862,7 +897,20 @@ mode: u64, mixed: bool, unified: bool) -> bool {
                 growth_a = a.growth;
                 growth_b = b.growth;
             }
-            if ((principal_a + fees_a + retained_a > MAX_AMOUNT) || (principal_b + fees_b + retained_b > MAX_AMOUNT)) {
+            if forfeiting {
+                let waived = if final_order { waive_second } else { waive_first };
+                if waived > payout {
+                    return false;
+                }
+                if a_to_b {
+                    wallet_b = wallet_b - waived;
+                    waived_b = waived_b + waived;
+                } else {
+                    wallet_a = wallet_a - waived;
+                    waived_a = waived_a + waived;
+                }
+            }
+            if ((principal_a + fees_a + retained_a + waived_a > MAX_AMOUNT) || (principal_b + fees_b + retained_b + waived_b > MAX_AMOUNT)) {
                 return false;
             }
             if (final_order) {
@@ -895,6 +943,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
                     successor.principal_b == principal_b,
                     successor.position_fees_a == fees_a,
                     successor.position_fees_b == fees_b,
+                    (!forfeiting) || ((successor.idle_surplus_a == previous.idle_surplus_a + waived_a)
+                        && (successor.idle_surplus_b == previous.idle_surplus_b + waived_b)),
                     pair_output(wallet_output_index, wallet_owner, previous.asset_a, wallet_a),
                     pair_output(wallet_output_index + 1, wallet_owner, previous.asset_b, wallet_b),
                 };
@@ -928,13 +978,15 @@ mode: u64, mixed: bool, unified: bool) -> bool {
                 {
                     return false;
                 }
-                if delegated {
-                    // Both fixed wallet Lock groups sign the trailing tape.
+                if delegated || forfeiting {
+                    // Both wallet Lock groups authorize the trailing settlement terms.
                     let sighash_all = Hash::from_bytes(b"\x70\x9f\x3f\xda\x12\xf5\x61\xcf\xac\xf9\x22\x73\xc5\x7a\x98\xfe\xde\x18\x8a\x3f\x1a\x59\xb1\xf8\x88\xd1\x13\xf9\xcc\xe0\x86\x49");
                     ckb::require_cell_lock_script_hash_type(source::input(input_index + 3), sighash_all,
                     4);
                     ckb::require_cell_lock_script_hash_type(source::input(second_input), sighash_all,
                     4);
+                }
+                if delegated {
                     if a_to_b {
                         wallet_b = wallet_b + payment;
                     } else {
@@ -982,13 +1034,13 @@ private fn check_successor(index: u64, price: u128, tick: u64, liquidity: u128, 
     };
 }
 
-private fn same_accounting_scope(input_index: u64, output_index: u64) -> bool {
+private fn same_accounting_scope(input_index: u64, output_index: u64, forfeiting: bool) -> bool {
     let before = source::input(input_index);
     let after = source::output(output_index);
     return and {
         ckb::cell_data_blake2b_span(before, 0, 200) == ckb::cell_data_blake2b_span(after, 0, 200),
         ckb::cell_data_blake2b_span(before, 336, 96) == ckb::cell_data_blake2b_span(after, 336, 96),
-        ckb::cell_data_blake2b_span(before, 464, 32) == ckb::cell_data_blake2b_span(after, 464, 32),
+        forfeiting || (ckb::cell_data_blake2b_span(before, 464, 32) == ckb::cell_data_blake2b_span(after, 464, 32)),
     };
 }
 

@@ -6,8 +6,8 @@ use super::{
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
     concentrated_range_settlement::{replay_range_funding, RangeTape},
     concentrated_settlement::{
-        prepare_delegated_pair, prepare_swap, prepare_swap_pair, prepare_two_owner_swaps, receipt_script, request_from_order,
-        PairProof, STEP_BYTES,
+        prepare_delegated_pair, prepare_forfeiture_pair, prepare_swap, prepare_swap_pair, prepare_two_owner_swaps, receipt_script,
+        request_from_order, PairProof, STEP_BYTES,
     },
     concentrated_swaps::Request,
     concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
@@ -417,7 +417,8 @@ fn advance(
         if mode >= 4 {
             let transcript = PairProof::parse(&proof, key.fee)?;
             if (mode >= 16) != transcript.second_opening.is_some()
-                || (mode >= 24) != transcript.payment.is_some()
+                || (24..=27).contains(&mode) != transcript.payment.is_some()
+                || (28..=31).contains(&mode) != transcript.forfeiture.is_some()
                 || (8..=11).contains(&mode) != (transcript.donations != [[0; 2]; 3])
             {
                 return None;
@@ -427,6 +428,8 @@ fn advance(
                 let opening = [transcript.opening, second];
                 let plan = if let Some(payment) = transcript.payment {
                     prepare_delegated_pair(pool, prior.balances, prior.index, opening, orders, payment)?
+                } else if let Some(retained) = transcript.forfeiture {
+                    prepare_forfeiture_pair(pool, prior.balances, prior.index, opening, orders, retained)?
                 } else {
                     prepare_two_owner_swaps(pool, prior.balances, prior.index, opening, orders)?
                 };
@@ -600,7 +603,7 @@ fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Dige
         return None;
     }
     let mode = u64::from_le_bytes(field(&fields, "mode")?);
-    if mode > 27 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
+    if mode > 31 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
         return None;
     }
     let request = request_from_order(

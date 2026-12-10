@@ -472,6 +472,25 @@ the signed bytes, replays the Developer construction and independently
 verifies the Architect ELF inventory with source checks.
 [Delegated receipt ABI](../finance/concentrated-swap/README.md#pay-the-second-order-from-first-order-proceeds)
 
+### Paired credit forfeiture
+
+Run the two node commands above with `--lane concentrated-credit-forfeiture`
+and fresh run directories. Each owner funds an exact-output order and signs
+their decision to leave part of the realised output in the pool. The
+wallets receive the remaining credits. The node checks the surplus
+successor and rejects a signed candidate that tries to forfeit more than
+the first order earns.
+
+```bash
+cargo run --locked -p cellscript-tools -- check-finance-forfeiture-assurance \
+  target/credit-forfeiture-developer target/credit-forfeiture-architect \
+  --cellc target/debug/cellc
+```
+
+The checker derives each owner's net payout and cost from the signed
+terms, the resolved inputs and the two actual reserve flows.
+[Forfeiture receipt ABI](../finance/concentrated-swap/README.md#forfeit-earned-credit-to-the-pool-surplus)
+
 ### Native pool retirement
 
 The retirement fixtures open a new pool with an immutable retirement

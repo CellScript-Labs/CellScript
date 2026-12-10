@@ -13,6 +13,7 @@ use serde_json::Value;
 use crate::crypto::{ckb_blake2b256, hex0x};
 
 pub mod claim_swap_batch;
+pub mod credit_forfeiture;
 pub mod delegated_settlement;
 pub mod fee_export;
 pub mod fee_node;
