@@ -121,11 +121,7 @@ impl PositionFeeDeployment<'_> {
             let offset = u32::from(pool.out_point.index()).checked_add(slot as u32 + 1).context("reserve coordinate overflow")?;
             let point = packed::OutPoint::new(pool.out_point.tx_hash(), offset);
             let reserve = index.get(&point).context("missing live sibling concentrated reserve")?;
-            let amounts = snapshot.balances;
-            let amount = amounts.principal[slot]
-                .checked_add(amounts.position_fees[slot])
-                .and_then(|balance| balance.checked_add(amounts.surplus[slot]))
-                .context("concentrated reserve balance overflow")?;
+            let amount = snapshot.balances.reserve_amount(slot).context("concentrated reserve balance overflow")?;
             self.check_reserve(reserve, pool, &reserve_locks[slot], &self.key.assets[slot], amount)?;
             Ok::<_, anyhow::Error>(reserve.clone())
         });

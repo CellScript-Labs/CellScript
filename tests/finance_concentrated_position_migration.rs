@@ -105,6 +105,7 @@ impl Fixture {
                 root: [0; 32],
                 principal: [0; 2],
                 position_fees: [0; 2],
+                protocol_fees: [0; 2],
                 growth: [0; 2],
                 surplus: [0; 2],
                 revision: index as u64 + 4,

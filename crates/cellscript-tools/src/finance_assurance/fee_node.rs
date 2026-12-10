@@ -10,8 +10,8 @@ mod range;
 
 pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_live_claims: bool) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
-    if developer["selected_lane"] == "concentrated-governed-fees" {
-        ensure!(!require_live_claims, "this lane collects concentrated LP accrual evidence");
+    if matches!(developer["selected_lane"].as_str(), Some("concentrated-governed-fees" | "concentrated-protocol-treasury")) {
+        ensure!(!require_live_claims, "this lane provides native concentrated fee evidence");
         return range::check(developer_dir, architect_dir, &developer, &architect, cellc);
     }
     let extension = match developer["selected_lane"].as_str() {

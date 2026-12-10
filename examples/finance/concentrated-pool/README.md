@@ -115,6 +115,20 @@ can revise the rate schedule through the policy Cell's own signing
 Lock and Type. The pool's principal, reserves and positions keep
 their existing owners and settlement rules.
 
+## Protocol treasury profile
+
+The optional `verify_treasury` Pool Type binds the exact
+[treasury fee policy](../concentrated-fee-policy/README.md#protocol-share-and-beneficiary).
+Fee-producing trades allocate the protocol share to the corresponding
+reserve's protocol-fee balance. LP fee growth receives the rest.
+Both balances are included in the real reserve total.
+
+The pool pins the treasury receipt code. A collection receipt can
+only reduce the two protocol-fee balances, in amounts paid to the
+policy's signing beneficiary. The pool validates the actual reserve
+predecessors and successors using the same custody checks as for a
+swap. A partial collection preserves its remaining liability.
+
 ## Reproduce
 
 Compile the asset Type, reserve Lock, concentrated state Lock, position

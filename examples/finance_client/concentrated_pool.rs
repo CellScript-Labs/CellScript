@@ -37,9 +37,20 @@ pub struct PoolBalances {
     pub root: Digest,
     pub principal: [u128; 2],
     pub position_fees: [u128; 2],
+    pub protocol_fees: [u128; 2],
     pub growth: [u128; 2],
     pub surplus: [u128; 2],
     pub revision: u64,
+}
+
+impl PoolBalances {
+    pub fn reserve_amount(&self, asset: usize) -> Option<u128> {
+        self.principal
+            .get(asset)?
+            .checked_add(self.position_fees[asset])?
+            .checked_add(self.protocol_fees[asset])?
+            .checked_add(self.surplus[asset])
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -157,13 +168,34 @@ impl<'a> PositionCell<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PoolFeePolicy {
+    Governed(Digest),
+    Treasury(Digest),
+}
+
+impl PoolFeePolicy {
+    fn identity(self) -> Digest {
+        match self {
+            Self::Governed(identity) | Self::Treasury(identity) => identity,
+        }
+    }
+
+    fn mode(self) -> u64 {
+        match self {
+            Self::Governed(_) => 1,
+            Self::Treasury(_) => 2,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct PoolKey {
     pub assets: [packed::Script; 2],
     pub network: Digest,
     pub deployment: Digest,
     pub fee: u64,
-    pub fee_policy: Option<Digest>,
+    pub fee_policy: Option<PoolFeePolicy>,
     pub spacing: u64,
 }
 
@@ -187,9 +219,9 @@ impl PoolKey {
             ("asset_b", script_hash(&self.assets[1]).to_vec()),
             ("network", self.network.to_vec()),
             ("deployment", self.deployment.to_vec()),
-            ("hook", self.fee_policy.unwrap_or([0; 32]).to_vec()),
+            ("hook", self.fee_policy.map_or([0; 32], PoolFeePolicy::identity).to_vec()),
             ("version", 2u64.to_le_bytes().to_vec()),
-            ("fee_mode", u64::from(self.fee_policy.is_some()).to_le_bytes().to_vec()),
+            ("fee_mode", self.fee_policy.map_or(0, PoolFeePolicy::mode).to_le_bytes().to_vec()),
             ("fee_bps", self.fee.to_le_bytes().to_vec()),
             ("tick_spacing", self.spacing.to_le_bytes().to_vec()),
             ("hook_permissions", u64::from(self.fee_policy.is_some()).to_le_bytes().to_vec()),
@@ -216,6 +248,7 @@ impl PoolKey {
             root: [0; 32],
             principal: [0; 2],
             position_fees: [0; 2],
+            protocol_fees: [0; 2],
             growth: [0; 2],
             surplus,
             revision,
@@ -234,8 +267,8 @@ impl PoolKey {
                 ("principal_b", state.principal[1].to_le_bytes().to_vec()),
                 ("position_fees_a", state.position_fees[0].to_le_bytes().to_vec()),
                 ("position_fees_b", state.position_fees[1].to_le_bytes().to_vec()),
-                ("protocol_fees_a", vec![0; 16]),
-                ("protocol_fees_b", vec![0; 16]),
+                ("protocol_fees_a", state.protocol_fees[0].to_le_bytes().to_vec()),
+                ("protocol_fees_b", state.protocol_fees[1].to_le_bytes().to_vec()),
                 ("extension_fees_a", vec![0; 16]),
                 ("extension_fees_b", vec![0; 16]),
                 ("claim_backing_a", vec![0; 16]),
@@ -275,7 +308,7 @@ impl PoolKey {
             || self.deployment == [0; 32]
             || script_hash(&self.assets[0]) >= script_hash(&self.assets[1])
             || self.fee > 1000
-            || self.fee_policy == Some([0; 32])
+            || self.fee_policy.is_some_and(|policy| policy.identity() == [0; 32])
             || !(1..=4096).contains(&self.spacing)
             || data.len() != STATE_BYTES
             || data[..KEY_BYTES] != self.bytes()

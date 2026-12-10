@@ -302,6 +302,24 @@ principal and the actual payout are reconciled against the signed
 wallet and reserve Cells. Protocol, extension, claim and idle surplus
 balances stay in their existing scopes.
 
+## Protocol share and collection receipts
+
+The `verify_treasury` entry uses modes 40 through 43 for the four
+direction and amount combinations. Its proof uses the governed
+revision and fee words followed by a third little-endian word for
+the protocol share in basis points. All three words must match the
+live policy dependency. At each step, the protocol receives
+`floor(step_fee * share_bps / 10000)`. The remaining fee accrues
+to the active range as LP inventory and Q64 growth.
+
+Mode 44 selects a protocol collection. The two `u64` order words
+are the amounts of A and B to collect and the price word is zero.
+The receipt reads the live policy's beneficiary and verifies a
+standard CKB signing input owned by that beneficiary. The next two
+Cells after the receipt pay the actual assets, or return empty
+Cells for zero amounts. The receipt checks the decreases in protocol
+balances and preserves the rest of the pool state.
+
 ## Verification
 
 ```sh

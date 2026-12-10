@@ -44,7 +44,7 @@ impl Fixture {
         Self::with_policy(None)
     }
 
-    fn with_policy(fee_policy: Option<Digest>) -> Self {
+    fn with_policy(fee_policy: Option<concentrated_pool::PoolFeePolicy>) -> Self {
         let mut assets = [script([1; 32], &[0]), script([1; 32], &[1])];
         assets.sort_by_key(script_hash);
         let codes = [[1u8; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
@@ -59,6 +59,7 @@ impl Fixture {
             root: [0; 32],
             principal: [0; 2],
             position_fees: [0; 2],
+            protocol_fees: [0; 2],
             growth: [0; 2],
             surplus: [0; 2],
             revision: 0,
@@ -396,7 +397,7 @@ fn resumes_nonempty_on_disk_checkpoint_past_the_genesis_replay_limit() {
 fn governed_history_replays_the_applied_rate_within_the_pool_ceiling() {
     use concentrated_settlement::{governed_receipt_fields, governed_swap_proof};
 
-    let f = Fixture::with_policy(Some([12; 32]));
+    let f = Fixture::with_policy(Some(concentrated_pool::PoolFeePolicy::Governed([12; 32])));
     let pool = script_hash(&f.source.pool_type);
     let owner = script_hash(&f.owner);
     let request = Request {

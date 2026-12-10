@@ -25,3 +25,18 @@ deterministically evaluates its fee selection.
 All accrued trade fees belong to active LP positions in this profile.
 Protocol beneficiaries and extension obligations have their own
 packages and authority rules. See the [paired node fixture](../../ckb-sdk-builder/README.md#governed-concentrated-fees).
+
+## Protocol share and beneficiary
+
+The `verify_treasury` deployment uses a 96-byte `TreasuryPolicy`.
+The original schedule fields are followed by a `u64` protocol share
+in basis points and the full beneficiary Lock hash. The share is in
+`1..=10000`. Both values are fixed when the policy is created and
+preserved by each signed rate update. The fee governor controls the
+schedule. The beneficiary signs every withdrawal of accrued protocol
+assets with the standard CKB signing Lock.
+
+The corresponding pool admits the exact treasury policy and receipt.
+The fee share is rounded down for each executed tick step before
+updating LP growth. Principal and the other fee and Claim balances
+follow their existing rules. See the [treasury node fixture](../../ckb-sdk-builder/README.md#concentrated-protocol-treasury).

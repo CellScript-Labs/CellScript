@@ -685,6 +685,20 @@ missing policy dependency. The paired tool reconciles actual LP fees,
 asset movements, effective rates and tick roots from the signed Cells
 and witnesses.
 
+### Concentrated protocol treasury
+
+Run `--lane concentrated-protocol-treasury` in fresh Developer and
+Architect run directories and compare them with the same
+`check-finance-fee-assurance` command. Both profiles sign the same
+bounded swaps and collections. The paired check resolves the exact
+treasury policy, reads the actual protocol and LP accounting and
+reconciles both beneficiary payouts from consumed and created Cells.
+
+The fixture accrues both assets to one authorized beneficiary.
+It performs a partial and final collection, including a check that
+fee governance alone gives no spending authority. The node rejects
+a redirected payout and collection beyond the outstanding balance.
+
 ### Concentrated pool node fixture
 
 ```bash

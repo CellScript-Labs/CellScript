@@ -207,6 +207,7 @@ fn claim_funding_charges_realised_exact_output_debits_and_rejects_reused_cells()
             root: update.next_root,
             principal: [149, 150],
             position_fees: [0; 2],
+            protocol_fees: [0; 2],
             growth: [0; 2],
             surplus: [0; 2],
             revision: 1,

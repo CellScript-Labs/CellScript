@@ -206,6 +206,10 @@ fn cross(state: &mut Snapshot, tick: Tick, direction: Direction) -> Option<Tick>
 }
 
 pub fn quote_swap(initial: Snapshot, ticks: &[Tick], request: Request) -> Option<Estimate> {
+    quote_swap_with_share(initial, ticks, request, 0)
+}
+
+pub fn quote_swap_with_share(initial: Snapshot, ticks: &[Tick], request: Request, share_bps: u64) -> Option<Estimate> {
     if initial.liquidity > MAX_AMOUNT
         || !(MIN_PRICE..=MAX_PRICE).contains(&initial.price)
         || !(MIN_PRICE..=MAX_PRICE).contains(&request.price_limit)
@@ -213,6 +217,7 @@ pub fn quote_swap(initial: Snapshot, ticks: &[Tick], request: Request) -> Option
         || !(1..=MAX_STEPS).contains(&request.step_limit)
         || request.amount.specified() > MAX_AMOUNT
         || u128::from(request.fee_bps) >= BASIS_POINTS
+        || u128::from(share_bps) > BASIS_POINTS
         || ticks.windows(2).any(|pair| pair[0].index >= pair[1].index)
         || ticks.iter().any(|tick| tick.index > MAX_TICK || tick.net.unsigned_abs() > MAX_AMOUNT)
     {
@@ -265,8 +270,10 @@ pub fn quote_swap(initial: Snapshot, ticks: &[Tick], request: Request) -> Option
         let input = request.direction.input_asset();
         state.principal[input] = state.principal[input].checked_add(u128::from(step.gross_input - step.fee))?;
         state.principal[1 - input] = state.principal[1 - input].checked_sub(u128::from(step.output))?;
-        state.fee_inventory[input] = state.fee_inventory[input].checked_add(u128::from(step.fee))?;
-        state.growth[input] = state.growth[input].checked_add((u128::from(step.fee) << 64) / u128::from(state.liquidity))?;
+        let fee = u128::from(step.fee);
+        let lp_fee = fee - fee * u128::from(share_bps) / BASIS_POINTS;
+        state.fee_inventory[input] = state.fee_inventory[input].checked_add(lp_fee)?;
+        state.growth[input] = state.growth[input].checked_add((lp_fee << 64) / u128::from(state.liquidity))?;
         state.price = step.price;
         if !leftward
             && let Some((tick, price)) = boundary

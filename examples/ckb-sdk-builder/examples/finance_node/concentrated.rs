@@ -130,8 +130,16 @@ impl Programs {
         }
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let mut claims = None;
-        let fee_policy = if swap_entry == Some("verify_governed") {
-            let policy = compile("concentrated-fee-policy", true)?;
+        let fee_policy = if let Some(entry @ ("verify_governed" | "verify_treasury")) = swap_entry {
+            let policy_entry = if entry == "verify_treasury" { entry } else { "verify" };
+            let policy = Program::compile_entry(
+                &finance.join("concentrated-fee-policy"),
+                "concentrated-fee-policy",
+                EntrySelection::Action(policy_entry.into()),
+                cellc,
+                node,
+                &artifacts,
+            )?;
             let literal = ckb_hash::blake2b_256(policy.code()).iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
             fs::write(
                 finance.join("concentrated-fee-deployment/src/lib.cell"),
@@ -216,7 +224,7 @@ impl Programs {
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool_name =
             migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
-        let pool_entry = if fee_policy.is_some() { "verify_governed" } else { "verify" };
+        let pool_entry = if fee_policy.is_some() { swap_entry.context("missing governed receipt entry")? } else { "verify" };
         let pool = Program::compile_entry(
             &finance.join("concentrated-pool"),
             &pool_name,
@@ -402,7 +410,7 @@ fn pool_cells(programs: &Programs, pool: &Pool, balances: PoolBalances) -> Resul
     let mut outputs =
         vec![cell(lock.clone(), Some(pool.identity.clone()), programs.pool.data("PoolState", &pool.key.state_fields(balances))?)];
     for index in 0..2 {
-        let amount = balances.principal[index] + balances.position_fees[index] + balances.surplus[index];
+        let amount = balances.reserve_amount(index).context("concentrated reserve balance overflow")?;
         outputs.push(reserve_cell(&programs.reserve, &pool.key.assets[index], &pool.identity, &lock, amount)?);
     }
     Ok(outputs)
@@ -461,6 +469,7 @@ fn open_position(
         root: change.next_root,
         principal,
         position_fees: [0; 2],
+        protocol_fees: [0; 2],
         growth: prior_growth,
         surplus: [wide("idle_surplus_a")?, wide("idle_surplus_b")?],
         revision: revision + 1,

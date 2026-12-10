@@ -11,7 +11,7 @@ use finance_concentrated_deployment::{
 };
 
 use finance_concentrated_fee_deployment::fee_policy_code_hash;
-use finance_concentrated_fee_policy::authenticated_fee;
+use finance_concentrated_fee_policy::{authenticated_fee, authenticated_treasury};
 
 use finance_concentrated_math::sqrt_price_at_tick;
 
@@ -87,11 +87,15 @@ private struct SettlementCodes has fixed, serializable {
 }
 
 public action verify(witness state_input: u64, witness state_output: u64) {
-    require valid_transition(state_input, state_output, false);
+    require valid_transition(state_input, state_output, 0);
 }
 
 public action verify_governed(witness state_input: u64, witness state_output: u64) {
-    require valid_transition(state_input, state_output, true);
+    require valid_transition(state_input, state_output, 1);
+}
+
+public action verify_treasury(witness state_input: u64, witness state_output: u64) {
+    require valid_transition(state_input, state_output, 2);
 }
 
 private fn strictly_ordered_assets(state_output: u64) -> bool {
@@ -106,7 +110,7 @@ private fn strictly_ordered_assets(state_output: u64) -> bool {
     return false;
 }
 
-private fn admitted_key(key: PoolKey, governed: bool) -> bool {
+private fn admitted_key(key: PoolKey, fee_mode: u64) -> bool {
     let asset_code = asset_code_hash();
     let reserve_code = reserve_code_hash();
     let state_code = state_lock_code_hash();
@@ -121,11 +125,11 @@ private fn admitted_key(key: PoolKey, governed: bool) -> bool {
     };
     let funding = new FundingCodes { base: ckb::hash_data_packed(codes), funding: funding_code };
     let settlement = new SettlementCodes { base: ckb::hash_data_packed(funding), swap: swap_code };
-    let fee_profile = if governed {
-        (key.fee_mode == 1) && (key.hook != Hash::zero()) && (key.hook_permissions == 1)
+    let fee_profile = (key.fee_mode == fee_mode) && (if fee_mode == 0 {
+        (key.hook == Hash::zero()) && (key.hook_permissions == 0)
     } else {
-        (key.fee_mode == 0) && (key.hook == Hash::zero()) && (key.hook_permissions == 0)
-    };
+        (key.hook != Hash::zero()) && (key.hook_permissions == 1)
+    });
     return (funding_code != Hash::zero()) && (key.version == 2) && fee_profile && (key.fee_bps <= 1000) && (key.tick_spacing > 0) && (key.tick_spacing <= 4096) && (key.network != Hash::zero()) && (key.network == network_domain()) && (asset_code != Hash::zero()) && (reserve_code != Hash::zero()) && (state_code != Hash::zero()) && (position_code != Hash::zero()) && (swap_code != Hash::zero()) && (key.deployment == ckb::hash_data_packed(settlement));
 }
 
@@ -432,7 +436,7 @@ next_view: OutputView<PoolState>) -> bool {
     prior.fee_growth_b, next.fee_growth_b);
 }
 
-private fn valid_transition(state_input: u64, state_output: u64, governed: bool) -> bool {
+private fn valid_transition(state_input: u64, state_output: u64, fee_mode: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let group_inputs = ckb::cell_count(source::group_input(0));
@@ -471,7 +475,7 @@ private fn valid_transition(state_input: u64, state_output: u64, governed: bool)
         tick_spacing: state.tick_spacing,
         hook_permissions: state.hook_permissions,
     };
-    if ((!admitted_key(key, governed)) || (!strictly_ordered_assets(state_output))) {
+    if ((!admitted_key(key, fee_mode)) || (!strictly_ordered_assets(state_output))) {
         return false;
     }
     let amount_a = reserve_total(state.principal_a, state.position_fees_a, state.protocol_fees_a, state.extension_fees_a,
@@ -483,7 +487,10 @@ private fn valid_transition(state_input: u64, state_output: u64, governed: bool)
         return false;
     }
     if (group_inputs == 0) {
-        if governed && !authenticated_fee(key.hook, fee_policy_code_hash(), key.network, key.fee_bps, false).accepted {
+        if (fee_mode == 1) && !authenticated_fee(key.hook, fee_policy_code_hash(), key.network, key.fee_bps, false).accepted {
+            return false;
+        }
+        if (fee_mode == 2) && !authenticated_treasury(key.hook, fee_policy_code_hash(), key.network, key.fee_bps, false).accepted {
             return false;
         }
         return (state_input == 0) && valid_genesis(state_output, view, amount_a, amount_b);

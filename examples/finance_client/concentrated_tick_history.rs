@@ -2,14 +2,13 @@
 
 use super::{
     cell_index::BlockRef,
-    concentrated_pool::{script_hash, Digest, PoolBalances, PoolKey, PositionOpening, SettlementDeployment},
+    concentrated_pool::{script_hash, Digest, PoolBalances, PoolFeePolicy, PoolKey, PositionOpening, SettlementDeployment},
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
     concentrated_range_settlement::{replay_range_funding, RangeTape},
     concentrated_settlement::{
-        prepare_delegated_pair, prepare_forfeiture_pair, prepare_swap, prepare_swap_pair, prepare_two_owner_swaps, receipt_script,
-        request_from_order, PairProof, STEP_BYTES,
+        prepare_delegated_pair, prepare_forfeiture_pair, prepare_protocol_collection, prepare_swap, prepare_swap_pair,
+        prepare_swap_with_share, prepare_two_owner_swaps, receipt_script, request_from_order, PairProof, STEP_BYTES,
     },
-    concentrated_swaps::Request,
     concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
     pool_history::{
         checked_block, read_at_node, replay_states_from, NodeHistoryError, PoolHistoryError, PoolSource, ReplayAnchor,
@@ -386,6 +385,7 @@ fn read_balances(layout: &FixedCellContract, data: &[u8]) -> Option<PoolBalances
         root: field(&fields, "tick_root")?,
         principal: [wide("principal_a")?, wide("principal_b")?],
         position_fees: [wide("position_fees_a")?, wide("position_fees_b")?],
+        protocol_fees: [wide("protocol_fees_a")?, wide("protocol_fees_b")?],
         growth: [wide("fee_growth_a")?, wide("fee_growth_b")?],
         surplus: [wide("idle_surplus_a")?, wide("idle_surplus_b")?],
         revision: u64::from_le_bytes(field(&fields, "revision")?),
@@ -408,27 +408,54 @@ fn advance(
     if script.as_ref().is_some_and(|script| script.code_hash() == contracts.receipt_code && script.hash_type().as_slice() == [4]) {
         let output = output?;
         let data = tx.outputs_data().get(companion)?.raw_data();
-        let (mode, mut request) = read_order(contracts.receipt, &data, pool, script_hash(&output.lock()), key.fee)?;
+        let fields = contracts.receipt.decode_fields(&data).ok()?;
+        if field::<32>(&fields, "pool")? != pool || field::<32>(&fields, "owner")? != script_hash(&output.lock()) {
+            return None;
+        }
+        let mode = u64::from_le_bytes(field(&fields, "mode")?);
+        let specified = u64::from_le_bytes(field(&fields, "specified")?);
+        let limit = u64::from_le_bytes(field(&fields, "limit")?);
+        let price_limit = u128::from_le_bytes(field(&fields, "price_limit")?);
         if script? != receipt_script(pool, &prior.state, contracts.receipt_code.clone()) {
+            return None;
+        }
+        let treasury = matches!(key.fee_policy, Some(PoolFeePolicy::Treasury(_)));
+        if mode == 44 {
+            return (treasury
+                && price_limit == 0
+                && check_wallet_outputs(tx, state_output + 4, &output.lock(), &key.assets, [specified, limit].map(u128::from))
+                && prepare_protocol_collection(prior.balances, [specified, limit])? == balances)
+                .then_some(prior.index);
+        }
+        if mode > 43 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
+            return None;
+        }
+        let governed = (36..=39).contains(&mode);
+        if governed != matches!(key.fee_policy, Some(PoolFeePolicy::Governed(_))) || treasury != (40..=43).contains(&mode) {
             return None;
         }
         let witness_index = tx.inputs().len().max(tx.outputs().len()).checked_add(state_output)?;
         let proof = witness_output(tx, witness_index)??;
-        let governed = (36..=39).contains(&mode);
-        if governed != key.fee_policy.is_some() {
-            return None;
-        }
-        let proof = if governed {
-            // The pool's receipt has already authenticated the version and
-            // effective rate against the signed transaction's policy CellDep.
-            request.fee_bps = u64::from_le_bytes(proof.get(8..16)?.try_into().ok()?);
-            if request.fee_bps > key.fee {
+        let mut fee_bps = key.fee;
+        let mut share_bps = 0;
+        let proof = if governed || treasury {
+            // The receipt authenticates the applied terms against the
+            // policy CellDep resolved for this committed transaction.
+            fee_bps = u64::from_le_bytes(proof.get(8..16)?.try_into().ok()?);
+            if fee_bps > key.fee {
                 return None;
             }
-            proof.get(16..)?
+            if treasury {
+                share_bps = u64::from_le_bytes(proof.get(16..24)?.try_into().ok()?);
+                if !(1..=10_000).contains(&share_bps) {
+                    return None;
+                }
+            }
+            proof.get(if treasury { 24 } else { 16 }..)?
         } else {
             proof.as_ref()
         };
+        let request = request_from_order(mode % 4, specified, limit, price_limit, fee_bps)?;
         if (4..32).contains(&mode) {
             let transcript = PairProof::parse(proof, key.fee)?;
             if (mode >= 16) != transcript.second_opening.is_some()
@@ -465,8 +492,11 @@ fn advance(
                 && transcript.tapes.into_iter().zip(expected.tapes).all(|(actual, expected)| same_swap_proof(actual, expected));
             return (plan.successor == balances && matches).then_some(plan.index);
         }
-        let plan = prepare_swap(pool, prior.balances, prior.index, request)?;
+        let plan = prepare_swap_with_share(pool, prior.balances, prior.index, request, share_bps)?;
         return (plan.successor == balances && same_swap_proof(proof, &plan.proof)).then_some(plan.index);
+    }
+    if balances.protocol_fees != prior.balances.protocol_fees {
+        return None;
     }
     if let Some(range) = &contracts.range_receipts
         && tx
@@ -610,25 +640,6 @@ fn advance_range_swap(
     }
     let (closing, index) = replay_range_funding(swap.successor, swap.index, span, FundingChange::Add, tape.added, tape.deposit)?;
     (closing == successor).then_some(index)
-}
-
-fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Digest, fee_bps: u64) -> Option<(u64, Request)> {
-    let fields = layout.decode_fields(data).ok()?;
-    if field::<32>(&fields, "pool")? != pool || field::<32>(&fields, "owner")? != owner {
-        return None;
-    }
-    let mode = u64::from_le_bytes(field(&fields, "mode")?);
-    if mode > 39 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
-        return None;
-    }
-    let request = request_from_order(
-        mode % 4,
-        u64::from_le_bytes(field(&fields, "specified")?),
-        u64::from_le_bytes(field(&fields, "limit")?),
-        u128::from_le_bytes(field(&fields, "price_limit")?),
-        fee_bps,
-    )?;
-    Some((mode, request))
 }
 
 fn check_wallet_outputs(

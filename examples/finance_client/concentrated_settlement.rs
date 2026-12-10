@@ -84,8 +84,40 @@ pub fn governed_receipt_fields(pool: Digest, owner: Digest, request: Request) ->
     fields
 }
 
+pub fn treasury_receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'static str, Vec<u8>); 6] {
+    let mut fields = receipt_fields(pool, owner, request);
+    fields[2].1 = (order_words(request).0 + 40).to_le_bytes().to_vec();
+    fields
+}
+
+pub fn collection_receipt_fields(pool: Digest, owner: Digest, amounts: [u64; 2]) -> [(&'static str, Vec<u8>); 6] {
+    [
+        ("pool", pool.to_vec()),
+        ("owner", owner.to_vec()),
+        ("mode", 44u64.to_le_bytes().to_vec()),
+        ("specified", amounts[0].to_le_bytes().to_vec()),
+        ("limit", amounts[1].to_le_bytes().to_vec()),
+        ("price_limit", 0u128.to_le_bytes().to_vec()),
+    ]
+}
+
+pub fn prepare_protocol_collection(mut balances: PoolBalances, amounts: [u64; 2]) -> Option<PoolBalances> {
+    if amounts == [0; 2] {
+        return None;
+    }
+    for (balance, amount) in balances.protocol_fees.iter_mut().zip(amounts) {
+        *balance = balance.checked_sub(u128::from(amount))?;
+    }
+    balances.revision = balances.revision.checked_add(1)?;
+    Some(balances)
+}
+
 pub fn governed_swap_proof(revision: u64, fee_bps: u64, tape: &[u8]) -> Vec<u8> {
     [revision.to_le_bytes().as_slice(), fee_bps.to_le_bytes().as_slice(), tape].concat()
+}
+
+pub fn treasury_swap_proof(revision: u64, fee_bps: u64, share_bps: u64, tape: &[u8]) -> Vec<u8> {
+    [revision.to_le_bytes().as_slice(), fee_bps.to_le_bytes().as_slice(), share_bps.to_le_bytes().as_slice(), tape].concat()
 }
 
 pub struct ClaimFundedOrder {
@@ -331,13 +363,7 @@ fn retain_credit(
     let retained = u128::from(retained);
     state.surplus[asset] = state.surplus[asset].checked_add(retained)?;
     wallet[asset] = wallet[asset].checked_sub(retained)?;
-    for asset in 0..2 {
-        if state.principal[asset].checked_add(state.position_fees[asset])?.checked_add(state.surplus[asset])? > u128::from(MAX_AMOUNT)
-        {
-            return None;
-        }
-    }
-    Some((state, wallet))
+    reserves_fit(state).then_some((state, wallet))
 }
 
 fn prepare_order_pair(
@@ -452,12 +478,7 @@ pub(super) fn settle_balance(mut opening: [u128; 2], request: Request, quote: &S
 }
 
 pub(super) fn reserves_fit(state: PoolBalances) -> bool {
-    state.principal.into_iter().enumerate().all(|(asset, principal)| {
-        principal
-            .checked_add(state.position_fees[asset])
-            .and_then(|reserve| reserve.checked_add(state.surplus[asset]))
-            .is_some_and(|reserve| reserve <= u128::from(MAX_AMOUNT))
-    })
+    (0..2).all(|asset| state.reserve_amount(asset).is_some_and(|reserve| reserve <= u128::from(MAX_AMOUNT)))
 }
 
 pub struct SwapWitness<'a> {
@@ -530,7 +551,17 @@ pub fn swap_witnesses<'a>(
     Ok(witnesses.into_iter().map(Option::unwrap_or_default).collect())
 }
 
-pub fn prepare_swap(pool: Digest, initial: PoolBalances, mut index: TickIndex, request: Request) -> Option<SwapExecution> {
+pub fn prepare_swap(pool: Digest, initial: PoolBalances, index: TickIndex, request: Request) -> Option<SwapExecution> {
+    prepare_swap_with_share(pool, initial, index, request, 0)
+}
+
+pub fn prepare_swap_with_share(
+    pool: Digest,
+    initial: PoolBalances,
+    mut index: TickIndex,
+    request: Request,
+    share_bps: u64,
+) -> Option<SwapExecution> {
     let (exact_input, specified, limit) = match request.amount {
         Amount::ExactInput { gross, minimum_output } => (true, gross, minimum_output),
         Amount::ExactOutput { output, maximum_input } => (false, output, maximum_input),
@@ -541,6 +572,7 @@ pub fn prepare_swap(pool: Digest, initial: PoolBalances, mut index: TickIndex, r
         || !(1..=MAX_AMOUNT).contains(&specified)
         || limit > MAX_AMOUNT
         || request.fee_bps > 1000
+        || share_bps > 10_000
         || !(MIN_PRICE..=MAX_PRICE).contains(&request.price_limit)
         || (leftward && request.price_limit >= initial.price)
         || (!leftward && request.price_limit <= initial.price)
@@ -577,8 +609,12 @@ pub fn prepare_swap(pool: Digest, initial: PoolBalances, mut index: TickIndex, r
             output = output.checked_add(quote.output)?;
             next.principal[asset] = next.principal[asset].checked_add(u128::from(net))?;
             next.principal[1 - asset] = next.principal[1 - asset].checked_sub(u128::from(quote.output))?;
-            next.position_fees[asset] = next.position_fees[asset].checked_add(u128::from(quote.fee))?;
-            next.growth[asset] = next.growth[asset].checked_add(u128::from(quote.fee) * Q64 / u128::from(next.liquidity))?;
+            let fee = u128::from(quote.fee);
+            let protocol = fee * u128::from(share_bps) / 10_000;
+            let lp_fee = fee - protocol;
+            next.protocol_fees[asset] = next.protocol_fees[asset].checked_add(protocol)?;
+            next.position_fees[asset] = next.position_fees[asset].checked_add(lp_fee)?;
+            next.growth[asset] = next.growth[asset].checked_add(lp_fee * Q64 / u128::from(next.liquidity))?;
             next.price = quote.price;
         } else if candidate_price != Some(next.price) {
             return None;
@@ -617,7 +653,8 @@ pub fn prepare_swap(pool: Digest, initial: PoolBalances, mut index: TickIndex, r
         tape.extend_from_slice(&candidate.map(|opening| opening.packed_bytes()).unwrap_or([0; OPENING_BYTES]));
         tape.extend_from_slice(&next.root);
     }
-    if gross == 0
+    if !reserves_fit(next)
+        || gross == 0
         || gross > MAX_AMOUNT
         || output == 0
         || output > MAX_AMOUNT

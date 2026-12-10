@@ -178,6 +178,7 @@ enum ConcentratedWalletSettlement {
     CreditForfeiture,
     ClaimFunding,
     GovernedFees,
+    ProtocolTreasury,
 }
 
 impl ConcentratedWalletSettlement {
@@ -187,6 +188,7 @@ impl ConcentratedWalletSettlement {
             Self::CreditForfeiture => "concentrated-credit-forfeiture",
             Self::ClaimFunding => "concentrated-claim-batch",
             Self::GovernedFees => "concentrated-governed-fees",
+            Self::ProtocolTreasury => "concentrated-protocol-treasury",
         }
     }
 
@@ -196,6 +198,7 @@ impl ConcentratedWalletSettlement {
             Self::CreditForfeiture => "verify_forfeiture",
             Self::ClaimFunding => "verify_claim_funding",
             Self::GovernedFees => "verify_governed",
+            Self::ProtocolTreasury => "verify_treasury",
         }
     }
 }
@@ -340,6 +343,7 @@ impl Options {
                         "concentrated-credit-forfeiture" => Some(ConcentratedWalletSettlement::CreditForfeiture),
                         "concentrated-claim-batch" => Some(ConcentratedWalletSettlement::ClaimFunding),
                         "concentrated-governed-fees" => Some(ConcentratedWalletSettlement::GovernedFees),
+                        "concentrated-protocol-treasury" => Some(ConcentratedWalletSettlement::ProtocolTreasury),
                         _ => None,
                     };
                     value.concentrated = value.price_observation
@@ -391,7 +395,7 @@ impl Options {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -1113,7 +1117,10 @@ fn execute(options: &Options) -> Result<()> {
             if matches!(options.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::ClaimFunding)) {
                 eprintln!("[finance-node] executing the two Claim-funded concentrated swaps");
                 concentrated_pools = Some(concentrated::run_claim_batch(&mut node, &programs)?);
-            } else if matches!(options.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::GovernedFees)) {
+            } else if matches!(
+                options.concentrated_wallet_settlement,
+                Some(ConcentratedWalletSettlement::GovernedFees | ConcentratedWalletSettlement::ProtocolTreasury)
+            ) {
                 eprintln!("[finance-node] executing governed fees in one concentrated pool");
                 concentrated_pools = Some(concentrated::run_governed_fees(&mut node, &programs)?);
             } else if options.price_observation {
