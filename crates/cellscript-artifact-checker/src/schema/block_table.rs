@@ -14,6 +14,8 @@ use super::LoweringBlock;
 mod compact;
 #[path = "block_table/indexed.rs"]
 mod indexed;
+#[path = "block_table/layout.rs"]
+mod layout;
 
 const INVENTORIES: [&str; 4] = ["stack_slots", "scratch_register_avoid", "capabilities", "proof_ids"];
 const OPTIONAL_FIELDS: [&str; 3] = ["lowering_block_id", "typed_block_hash", "machine_label"];
@@ -25,6 +27,7 @@ enum Encoding {
     SparseOptionalFields,
     Compact,
     IndexedScopes,
+    IndexedLayout,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +55,14 @@ impl LoweringBlocks {
 
     pub fn use_indexed_scope_encoding(&mut self) {
         self.encoding = Encoding::IndexedScopes;
+    }
+
+    pub fn try_index_layout(&mut self) -> bool {
+        if !layout::can_index(&self.blocks) {
+            return false;
+        }
+        self.encoding = Encoding::IndexedLayout;
+        true
     }
 }
 
@@ -140,7 +151,11 @@ impl Serialize for LoweringBlocks {
                 return table.end();
             }
             Encoding::IndexedScopes => {
-                table.serialize_entry("indexed_scopes_v1", &indexed::TableRef(&self.blocks))?;
+                table.serialize_entry("indexed_scopes_v1", &indexed::TableRef::new(&self.blocks))?;
+                return table.end();
+            }
+            Encoding::IndexedLayout => {
+                table.serialize_entry("indexed_layout_v1", &indexed::TableRef::with_layout(&self.blocks))?;
                 return table.end();
             }
         };
@@ -207,6 +222,8 @@ impl<'de> Deserialize<'de> for LoweringBlocks {
                     Compact(Vec<compact::OwnedBlock>),
                     #[serde(rename = "indexed_scopes_v1")]
                     Indexed(#[serde(deserialize_with = "indexed::deserialize")] Vec<LoweringBlock>),
+                    #[serde(rename = "indexed_layout_v1")]
+                    Layout(#[serde(deserialize_with = "indexed::deserialize_layout")] Vec<LoweringBlock>),
                 }
 
                 let (blocks, encoding) = match Sparse::deserialize(MapAccessDeserializer::new(&mut map))? {
@@ -214,6 +231,7 @@ impl<'de> Deserialize<'de> for LoweringBlocks {
                     Sparse::OptionalFields(blocks) => (blocks, Encoding::SparseOptionalFields),
                     Sparse::Compact(rows) => (rows.into_iter().map(|row| row.0).collect(), Encoding::Compact),
                     Sparse::Indexed(blocks) => (blocks, Encoding::IndexedScopes),
+                    Sparse::Layout(blocks) => (blocks, Encoding::IndexedLayout),
                 };
                 if map.next_key::<serde::de::IgnoredAny>()?.is_some() {
                     return Err(serde::de::Error::custom("expected one sparse lowering block encoding"));

@@ -78,7 +78,7 @@ mod range_pair {
     }
 }
 
-mod digest {
+pub(super) mod digest {
     use super::*;
 
     const HEX_WIDTH: usize = 64;
@@ -86,7 +86,7 @@ mod digest {
     const DIGEST_BYTES: usize = 32;
     const INVALID: &str = "invalid compact lowering block digest";
 
-    pub(super) fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    pub(in super::super) fn serialize<S: Serializer>(value: &str, serializer: S) -> Result<S::Ok, S::Error> {
         fn nibble(byte: u8) -> Option<u8> {
             match byte {
                 b'0'..=b'9' => Some(byte - b'0'),
@@ -120,7 +120,7 @@ mod digest {
         Ok(crate::hex_encode(&decoded[..written]))
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    pub(in super::super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
         decode(&String::deserialize(deserializer)?)
     }
 }

@@ -405,6 +405,9 @@ pub(crate) fn build_verified_artifact_boundary(
         record.blocks.use_indexed_scope_encoding();
         record_bytes = canonical_bytes(&record).map_err(|error| boundary_error(error.to_string()))?;
     }
+    if record_bytes.len() as u64 > budgets.record_bytes && record.blocks.try_index_layout() {
+        record_bytes = canonical_bytes(&record).map_err(|error| boundary_error(error.to_string()))?;
+    }
     if record_bytes.len() as u64 > budgets.record_bytes {
         return Err(CompileError::without_span(format!(
             "lowering record bytes {} exceed the independent verification budget {}",

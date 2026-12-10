@@ -571,9 +571,18 @@ indices to restore those three fields and retain the remaining compact
 block fields. The parser checks the indices, excludes unused or duplicate
 scopes and bounds the total restored owner bytes by the default record
 byte budget. The verifier checks the restored scope and frame exactly as
-with the earlier encodings. Independent emission returns `V2400` when the
-record still exceeds the byte budget. Bundles with indexed scopes require
-a checker that supports this wire form.
+with the earlier encodings.
+
+Contiguous, sequentially numbered machine blocks can also use
+`indexed_layout_v1`. Rows store widths from one starting address and
+encode reachability with the terminator. The decoder reconstructs block
+IDs in row order and checks positive widths and address overflow.
+Repeated machine digests use an ordered table of full 32-byte values.
+Each restored digest is verified against the corresponding ELF bytes.
+The same record, graph and machine budgets apply. Earlier encodings
+remain readable. Bundles with indexed layouts require a supporting
+checker. Independent emission returns `V2400` when the supported
+encodings still exceed the record byte budget.
 
 Build output also uses compact JSON for independently
 verified metadata when indentation alone would exceed the checked

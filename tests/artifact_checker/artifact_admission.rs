@@ -755,3 +755,47 @@ fn indexed_block_scopes_restore_exact_rows_and_reject_invalid_tables() {
         CheckerRejectionCode::V2415BlockDigestMismatch,
     );
 }
+
+#[test]
+fn indexed_block_layout_restores_the_machine_graph_and_binds_wire_bytes() {
+    use cellscript_artifact_checker::{canonical_bytes, parse_lowering_record};
+
+    let mut fixture = Fixture::new();
+    let expected = fixture.record.blocks.to_vec();
+    fixture.record.blocks.use_indexed_scope_encoding();
+    let scopes = canonical_bytes(&fixture.record).unwrap();
+    assert!(fixture.record.blocks.try_index_layout());
+    fixture.rebind_sidecars();
+    let indexed = canonical_bytes(&fixture.record).unwrap();
+    let budgets = CheckerBudgets::default();
+    assert!(indexed.len() < scopes.len());
+    assert_eq!(parse_lowering_record(&indexed, &budgets).unwrap().blocks.as_slice(), expected);
+    fixture.check().unwrap();
+
+    let canonical: Value = serde_json::from_slice(&indexed).unwrap();
+    for edit in [
+        (|table: &mut Value| table["rows"][0]["x"] = serde_json::json!(0)) as fn(&mut Value),
+        |table| table["layout"]["start"] = serde_json::json!(u64::MAX),
+        |table| table["rows"][0]["d"] = serde_json::json!(u64::MAX),
+        |table| table["rows"][0]["k"] = serde_json::json!(8),
+        |table| table["rows"][0]["i"] = serde_json::json!("mb000000"),
+    ] {
+        let mut changed = canonical.clone();
+        edit(&mut changed["blocks"]["indexed_layout_v1"]);
+        assert_eq!(
+            parse_lowering_record(&serde_json::to_vec(&changed).unwrap(), &budgets).unwrap_err().code,
+            CheckerRejectionCode::V2401MalformedJson,
+        );
+    }
+
+    fixture.record.blocks[0].byte_digest.clone_from(&expected[1].byte_digest);
+    fixture.rebind_sidecars();
+    let repeated_digest = canonical_bytes(&fixture.record).unwrap();
+    let repeated_wire: Value = serde_json::from_slice(&repeated_digest).unwrap();
+    assert!(repeated_wire["blocks"]["indexed_layout_v1"]["rows"][0]["d"].is_u64());
+    assert_eq!(
+        parse_lowering_record(&repeated_digest, &budgets).unwrap().blocks.as_slice(),
+        fixture.record.blocks.as_slice()
+    );
+    assert_eq!(fixture.check().unwrap_err(), CheckerRejectionCode::V2415BlockDigestMismatch);
+}
