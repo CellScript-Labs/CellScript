@@ -92,3 +92,52 @@ pub fn wallet_deadline_status(now_millis: u64, expires_at_millis: u64) -> Wallet
         WalletDeadlineStatus::Expired
     }
 }
+
+/// A wallet-owned cutoff for signing or sending. The caller samples its
+/// local clock immediately before each effect.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WalletDeadline {
+    cutoff_millis: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WalletDeadlineExpired {
+    pub now_millis: u64,
+    pub cutoff_millis: u64,
+}
+
+impl std::fmt::Display for WalletDeadlineExpired {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "wallet cutoff {} reached at {} Unix milliseconds", self.cutoff_millis, self.now_millis)
+    }
+}
+
+impl std::error::Error for WalletDeadlineExpired {}
+
+impl WalletDeadline {
+    pub fn from_unix_millis(cutoff_millis: u64) -> Self {
+        Self { cutoff_millis }
+    }
+
+    pub fn run_at<T, E: From<WalletDeadlineExpired>>(self, now_millis: u64, effect: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        if wallet_deadline_status(now_millis, self.cutoff_millis) == WalletDeadlineStatus::Expired {
+            return Err(WalletDeadlineExpired { now_millis, cutoff_millis: self.cutoff_millis }.into());
+        }
+        effect()
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn cutoff_includes_the_boundary_and_skips_the_effect() {
+        let deadline = WalletDeadline::from_unix_millis(10);
+        assert_eq!(deadline.run_at(9, || Ok::<_, WalletDeadlineExpired>(42)), Ok(42));
+        for now in [10, 11] {
+            let result = deadline.run_at::<(), WalletDeadlineExpired>(now, || panic!("expired effect was invoked"));
+            assert_eq!(result, Err(WalletDeadlineExpired { now_millis: now, cutoff_millis: 10 }));
+        }
+    }
+}

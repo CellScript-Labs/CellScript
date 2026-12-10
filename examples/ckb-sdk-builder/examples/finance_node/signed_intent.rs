@@ -258,6 +258,7 @@ pub(super) fn run(
     verifier_path: &Path,
     elf_hashes: &mut BTreeMap<String, String>,
     batch: bool,
+    wallet_deadlines: bool,
 ) -> Result<()> {
     let (verifier, verifier_hash) = pinned_verifier(verifier_path)?;
     let package = node.run_dir.join("packages/finance/signed-intent");
@@ -322,6 +323,22 @@ pub(super) fn run(
     mandate.state = node.commit(&register, "owner-registers-nonce-zero")?[0].clone();
 
     let (candidate, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
+    if wallet_deadlines {
+        let registered = authorize(&candidate, &intent, REGISTERED, [0; 64])?;
+        let detached = authorize(&candidate, &intent, DETACHED, detached_signature)?;
+        ensure!(
+            registered.data().raw().as_slice() == detached.data().raw().as_slice(),
+            "wallet deadline routes must authorize the same raw transaction"
+        );
+        let artifacts = node.run_dir.join("artifacts");
+        let candidates = vec![
+            ("deadline-intent-registered", bundle::prepare(&artifacts, &admitted, node, &registered)?),
+            ("deadline-intent-detached", bundle::prepare(&artifacts, &admitted, node, &detached)?),
+        ];
+        let genesis = packed::Byte32::from_slice(&node.network_domain)?;
+        super::wallet_deadlines::compare(node, &admitted, candidates, genesis, "deadline-intent-detached")?;
+        return Ok(());
+    }
     let mut matched = Vec::new();
     for (name, mode, signature) in [("registered", REGISTERED, [0; 64]), ("detached", DETACHED, detached_signature)] {
         let candidate = authorize(&candidate, &intent, mode, signature)?;

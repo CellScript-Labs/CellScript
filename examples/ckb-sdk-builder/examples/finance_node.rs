@@ -143,6 +143,8 @@ mod swap_fees;
 mod temporal;
 #[path = "../../finance_client/time_observation.rs"]
 mod time_observation;
+#[path = "finance_node/wallet_deadlines.rs"]
+mod wallet_deadlines;
 
 use anyhow::{bail, Context, Result};
 use ckb_types::prelude::*;
@@ -190,6 +192,7 @@ struct Options {
     migration: bool,
     policy_migration: bool,
     temporal: bool,
+    wallet_deadlines: bool,
     signed_intent: bool,
     batch_intent: bool,
     signed_claim_intent: bool,
@@ -243,6 +246,7 @@ impl Options {
             migration: false,
             policy_migration: false,
             temporal: false,
+            wallet_deadlines: false,
             signed_intent: false,
             batch_intent: false,
             signed_claim_intent: false,
@@ -308,18 +312,19 @@ impl Options {
                     value.migration = next == "liquidity-migration";
                     value.policy_migration = next == "authorized-pool-migration";
                     value.temporal = next == "temporal";
+                    value.wallet_deadlines = next == "wallet-deadlines";
                     value.batch_intent = next == "signed-batch-intent";
-                    value.signed_intent = next == "signed-intent" || value.batch_intent;
+                    value.signed_intent = next == "signed-intent" || value.batch_intent || value.wallet_deadlines;
                     value.native_claim_intent = next == "signed-native-claim-intent";
                     value.signed_claim_intent = next == "signed-claim-intent" || value.native_claim_intent;
                     value.signed_position_intent = next == "signed-position-intent";
                     value.lp_portfolio = next == "lp-portfolio";
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
-                        "complete" | "complete-c4" | "operations" => true,
+                        "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "claim-swap-batch" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.mixed_pool_route.is_some() || value.price_observation => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, claim-swap-batch, liquidity-migration, authorized-pool-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, claim-swap-batch, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -361,7 +366,7 @@ impl Options {
             bail!("{} uses fixed fixture profiles", value.lane());
         }
         if (value.signed_intent || value.signed_claim_intent || value.signed_position_intent) != value.bip340_elf.is_some() {
-            bail!("Use --bip340-elf with a signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent lane");
+            bail!("Use --bip340-elf with a signed-intent, signed-batch-intent, wallet-deadlines, signed-claim-intent, signed-native-claim-intent or signed-position-intent lane");
         }
         value.bip340_elf = value.bip340_elf.map(fs::canonicalize).transpose()?;
         value.ckb_repo = fs::canonicalize(value.ckb_repo)?;
@@ -439,6 +444,8 @@ impl Options {
             "signed-claim-intent"
         } else if self.batch_intent {
             "signed-batch-intent"
+        } else if self.wallet_deadlines {
+            "wallet-deadlines"
         } else if self.signed_intent {
             "signed-intent"
         } else if self.temporal {
@@ -502,6 +509,7 @@ fn application_source_hashes() -> Value {
     // including its reused quote/recovery modules, even in a dirty checkout.
     let sources = [
         ("finance_node/backed_claims.rs", include_str!("finance_node/backed_claims.rs")),
+        ("finance_node/wallet_deadlines.rs", include_str!("finance_node/wallet_deadlines.rs")),
         ("finance_node/claim_swap_batch.rs", include_str!("finance_node/claim_swap_batch.rs")),
         ("finance_client/claim_swap_plan.rs", include_str!("../../finance_client/claim_swap_plan.rs")),
         ("finance_node/native_claims.rs", include_str!("finance_node/native_claims.rs")),
@@ -926,7 +934,7 @@ fn execute(options: &Options) -> Result<()> {
         options.artifact_assurance,
     )?;
     node.c4 = options.c4;
-    if options.price_observation || options.claim_swap_batch {
+    if options.price_observation || options.claim_swap_batch || options.wallet_deadlines {
         node.node.set_block_interval(std::num::NonZeroU64::new(1000).unwrap());
     }
     let result = (|| -> Result<()> {
@@ -1016,7 +1024,19 @@ fn execute(options: &Options) -> Result<()> {
         }
         if let Some(verifier) = &options.bip340_elf {
             eprintln!("[finance-node] comparing the two signed-intent authorization paths");
-            return signed_intent::run(&mut node, &programs, &options.cellc, verifier, &mut protocol_elf_hashes, options.batch_intent);
+            signed_intent::run(
+                &mut node,
+                &programs,
+                &options.cellc,
+                verifier,
+                &mut protocol_elf_hashes,
+                options.batch_intent,
+                options.wallet_deadlines,
+            )?;
+            if options.wallet_deadlines {
+                wallet_deadlines::run_order(&mut node, &programs)?;
+            }
+            return Ok(());
         }
         eprintln!("[finance-node] deploying real verifiers and bootstrapping signed wallets");
         let (mut wallet, mut secondary) = protocol::bootstrap(&programs, &mut node)?;

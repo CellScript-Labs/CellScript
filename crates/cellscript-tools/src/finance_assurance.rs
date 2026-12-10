@@ -19,6 +19,7 @@ pub mod inventory;
 pub mod mixed_routes;
 pub mod price_observation;
 pub mod tick_recovery;
+pub mod wallet_deadlines;
 
 const RUN_IDENTITY_FIELDS: &[&str] = &[
     "ckb_binary_hash",

@@ -439,6 +439,41 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
   --run-dir target/finance-node/backed-claims
 ```
 
+### Wallet deadlines for orders and signed intents
+
+The `wallet-deadlines` fixture exercises a complete order fill and both
+owner-registered and detached swap authorizations. It applies a wallet-owned
+cutoff before the signer or sender is invoked. The wallet clock is injected
+to exercise the exact inclusive cutoff. The CKB node also advances between
+the two admission checks. The original signed candidates retain their exact
+genesis HeaderDep and pass node admission after the wallet stops.
+
+A separate relay submits the already-signed order and detached swap as
+controls on the disposable chain. The wallet submits neither expired
+candidate. Applications can apply this wallet policy again on rebuilt
+candidates. Cancellation or revocation of a published authorization still
+requires its on-chain nonce transition.
+
+Use the same pinned BIP340 ELF as the signed-intent fixture.
+
+```bash
+for mode in developer architect; do
+  assurance=()
+  if [ "$mode" = architect ]; then
+    assurance=(--artifact-assurance independent)
+  fi
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+    --cellc target/debug/cellc --lane wallet-deadlines \
+    --bip340-elf /path/to/pinned/bip340-verifier.elf \
+    --run-dir "target/finance-node/wallet-deadlines-$mode" "${assurance[@]}" || exit
+done
+
+cargo run --locked -p cellscript-tools -- check-finance-wallet-deadline-assurance \
+  target/finance-node/wallet-deadlines-developer \
+  target/finance-node/wallet-deadlines-architect --cellc target/debug/cellc
+```
+
 ### Atomic exact-output Claim swaps
 
 The `claim-swap-batch` lane compares two sequential trades with one
