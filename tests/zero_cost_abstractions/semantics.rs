@@ -6385,6 +6385,28 @@ fn runtime_indexed_assignment_preserves_value_snapshots_and_bounds() {
 }
 
 #[test]
+fn fixed_array_read_accepts_a_computed_index_and_checks_its_bounds() {
+    let body = "let values = [11 as u128, 12 as u128, 21 as u128, 22 as u128];
+                require values[index * 2] == expected;";
+    let case = Case {
+        name: "fixed_array_computed_index",
+        declarations: "",
+        parameters: "witness index: u64, witness expected: u128",
+        helper: "",
+        inline: body,
+        abstraction: body,
+        inputs: [(0, 11, 0), (1, 21, 0), (1, 22, ASSERTION), (2, 0, CellScriptRuntimeError::BoundsCheckFailed as i64)]
+            .into_iter()
+            .map(|(index, expected, exit_code)| Input { arguments: vec![Arg::U64(index), Arg::U128(expected)], exit_code })
+            .collect(),
+    };
+    for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+        let result = compile_case(&case, false, diagnostics);
+        observe(&result, &case.inputs, case.name);
+    }
+}
+
+#[test]
 fn inlined_wrappers_preserve_wide_tuple_results_of_retained_calls() {
     let result = "(u128, u128, u64, u64, u64, u64, u64, u64, u64)";
     let checks = "let other = settle(100, 2, count);

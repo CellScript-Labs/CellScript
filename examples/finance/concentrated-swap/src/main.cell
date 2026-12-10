@@ -71,6 +71,10 @@ private const ORDERED_BATCH_MODE: u64 = 72;
 private const ORDERED_BATCH_MAGIC: u64 = 0x3148435441425343;
 private const ORDERED_BATCH_OPERATION_BYTES: u64 = 96;
 private const ORDERED_BATCH_TAPE_BYTES: u64 = 17960;
+private const MULTI_BATCH_MODE: u64 = 73;
+private const MULTI_BATCH_MAGIC: u64 = 0x3248435441425343;
+private const MULTI_BATCH_OPERATION_BYTES: u64 = 104;
+private const MULTI_BATCH_TAPE_BYTES: u64 = 18344;
 
 public resource SwapReceipt has store {
     pool: Hash,
@@ -306,6 +310,40 @@ public action verify_ordered_batch(witness input_index: u64, witness output_inde
     }
 }
 
+public action verify_multi_batch() {
+    if ckb::cell_count(source::group_input(0)) == 0 {
+        require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(false);
+    } else {
+        require refund_multi_batch();
+    }
+}
+
+public action verify_multi_batch_replay() {
+    if ckb::cell_count(source::group_input(0)) == 0 {
+        require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(true);
+    } else {
+        require refund_multi_batch();
+    }
+}
+
+private fn refund_multi_batch() -> bool {
+    if (ckb::cell_count(source::group_input(0)) != 1) || (ckb::cell_count(source::group_output(0)) != 0) {
+        return false;
+    }
+    let inputs = ckb::cell_count(source::input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    for index in 0..32 {
+        if (index >= inputs) || (index >= outputs) {
+            break;
+        }
+        let input = source::input(index);
+        if ckb::cell_has_type(input) && (ckb::cell_type_hash(input) == ckb::current_script_hash()) {
+            return valid_refund(index, index);
+        }
+    }
+    return false;
+}
+
 private fn valid_mixed_pair_collection(input_index: u64, output_index: u64) -> bool {
     if ((input_index > 27) || (output_index > 26)) {
         return false;
@@ -410,10 +448,14 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
 }
 
 private fn bind_swap_receipt(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> Hash {
+    ckb::require_cell_type_hash(source::output(receipt_index), ckb::current_script_hash());
+    return bind_batch_receipt(input_index, output_index, receipt_index, pool, owner);
+}
+
+private fn bind_batch_receipt(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash) -> Hash {
     let before = source::input(input_index);
     let after = source::output(output_index);
     let receipt = source::output(receipt_index);
-    ckb::require_cell_type_hash(receipt, ckb::current_script_hash());
     ckb::require_cell_type_hash(before, pool);
     ckb::require_cell_type_hash(after, pool);
     ckb::require_cell_lock_hash(receipt, owner);
@@ -1549,8 +1591,7 @@ private struct BatchOperation has fixed {
     payout: u64,
 }
 
-private fn read_batch_operation(proof_index: u64, table: u64, slot: u64) -> BatchOperation {
-    let offset = table + slot * ORDERED_BATCH_OPERATION_BYTES;
+private fn read_batch_operation(proof_index: u64, offset: u64) -> BatchOperation {
     let witness = source::input(proof_index);
     return new BatchOperation {
         kind: witness::u64_le(witness, offset),
@@ -1671,7 +1712,7 @@ private fn valid_ordered_batch() -> bool {
         if index >= operations {
             break;
         }
-        let operation = read_batch_operation(proof_index, start + opening_bytes, index);
+        let operation = read_batch_operation(proof_index, start + opening_bytes + index * ORDERED_BATCH_OPERATION_BYTES);
         if (operation.owner >= owners) || (operation.amount > MAX_AMOUNT) || (operation.bound > MAX_AMOUNT) {
             return false;
         }
@@ -1811,6 +1852,391 @@ private fn valid_ordered_batch() -> bool {
     }
     return uses_pool && (steps == total_steps) &&
         check_successor(0, curve.price, curve.tick, curve.liquidity, curve.root, curve.growth_a, curve.growth_b) &&
+        (successor.principal_a == principal_a) && (successor.principal_b == principal_b) &&
+        (successor.position_fees_a == fees_a) && (successor.position_fees_b == fees_b) &&
+        (successor.idle_surplus_a == surplus_a) && (successor.idle_surplus_b == surplus_b);
+}
+
+private struct MultiBatch has fixed {
+    pools: u64,
+    assets: u64,
+    owners: u64,
+    operations: u64,
+    proof_index: u64,
+    start: u64,
+    openings: u64,
+    table: u64,
+    steps: u64,
+    step_count: u64,
+}
+
+private fn valid_multi_batch(replay_all: bool) -> bool {
+    let inputs = ckb::cell_count(source::input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    let current = source::group_output(0);
+    if (inputs > 32) || (outputs > 32) || (ckb::cell_data_size(current) != 104) ||
+        (ckb::cell_data_u64_le(current, 64) != MULTI_BATCH_MODE) {
+        return false;
+    }
+    let source_view = source::input(outputs);
+    let tape = witness::bounded_output_type(source_view, MULTI_BATCH_TAPE_BYTES);
+    let raw = witness::bounded_raw(source_view, 65536);
+    if (tape.size < 24) || (raw.size < tape.size) || (witness::u64_le(tape, 0) != MULTI_BATCH_MAGIC) {
+        return false;
+    }
+    let pools = witness::u64_le(tape, 8);
+    let assets = witness::u64_le(tape, 16);
+    let owners = ckb::cell_data_u64_le(current, 72);
+    let operations = ckb::cell_data_u64_le(current, 80);
+    if (pools < 2) || (pools > 3) || (assets < 2) || (assets > 4) ||
+        (owners == 0) || (owners > 4) || (operations == 0) || (operations > 8) ||
+        (inputs != pools * 3 + owners * assets + 1) || (outputs != pools * 4 + owners * assets + 1) {
+        return false;
+    }
+    let openings = 24 + assets * 32 + pools * 16;
+    let table = openings + owners * assets * 16;
+    let steps = table + operations * MULTI_BATCH_OPERATION_BYTES;
+    if (tape.size < steps) || ((tape.size - steps) % STEP_BYTES != 0) || ((tape.size - steps) / STEP_BYTES > 16) {
+        return false;
+    }
+    let start = raw.size - tape.size;
+    let batch = new MultiBatch {
+        pools: pools, assets: assets, owners: owners, operations: operations, proof_index: outputs,
+        start: start, openings: start + openings, table: start + table, steps: start + steps,
+        step_count: (tape.size - steps) / STEP_BYTES,
+    };
+    let mut own = pools;
+    for index in 0..3 {
+        if index >= pools {
+            break;
+        }
+        let view = source::output(4 * index + 3);
+        if ckb::cell_has_type(view) && (ckb::cell_type_hash(view) == ckb::current_script_hash()) {
+            own = index;
+        }
+    }
+    if own == pools {
+        return false;
+    }
+    let sponsor = ckb::cell_lock_hash(source::input(3 * pools));
+    if !authenticate_multi_receipts(batch, own, sponsor) || !check_multi_wallets(batch, sponsor) {
+        return false;
+    }
+    for index in 0..3 {
+        if index >= pools {
+            break;
+        }
+        if (replay_all || (index == own)) && !check_multi_pool(batch, index) {
+            return false;
+        }
+    }
+    return true;
+}
+
+private fn multi_asset(batch: MultiBatch, index: u64) -> Hash {
+    return Hash::from_bytes(witness::bytes32(source::input(batch.proof_index), batch.start + 24 + 32 * index));
+}
+
+private fn multi_side(batch: MultiBatch, pool: u64, side: u64) -> u64 {
+    return witness::u64_le(source::input(batch.proof_index), batch.start + 24 + 32 * batch.assets + 16 * pool + 8 * side);
+}
+
+private fn authenticate_multi_receipts(batch: MultiBatch, own: u64, sponsor: Hash) -> bool {
+    let owner = source::input(3 * own);
+    let code = ckb::cell_type_code_hash(owner);
+    let receipt_code = ckb::cell_type_code_hash(source::group_output(0));
+    if (ckb::cell_data_size(owner) != 504) || (ckb::cell_type_hash_type(owner) != 4) {
+        return false;
+    }
+    let own_state = ckb::input::<PoolState>(3 * own).data;
+    for index in 0..3 {
+        if index >= batch.pools {
+            break;
+        }
+        let before = source::input(3 * index);
+        let receipt = source::output(4 * index + 3);
+        if (ckb::cell_data_size(before) != 504) || (ckb::cell_data_size(source::output(4 * index)) != 504) ||
+            (ckb::cell_data_size(receipt) != 104) {
+            return false;
+        }
+        ckb::require_cell_type_script_hash_type(before, code, 4);
+        ckb::require_cell_type_script_hash_type(receipt, receipt_code, 4);
+        let state = ckb::input::<PoolState>(3 * index).data;
+        let pool = ckb::cell_type_hash(before);
+        let command = ckb::output::<SwapReceipt>(4 * index + 3).data;
+        let a = multi_side(batch, index, 0);
+        let b = multi_side(batch, index, 1);
+        if (state.network != own_state.network) || (state.deployment != own_state.deployment) ||
+            (state.fee_mode != 0) || (state.hook_permissions != 0) ||
+            (a >= batch.assets) || (b >= batch.assets) || (a == b) ||
+            (multi_asset(batch, a) != state.asset_a) || (multi_asset(batch, b) != state.asset_b) ||
+            (command.pool != pool) || (command.owner != sponsor) || (command.mode != MULTI_BATCH_MODE) ||
+            (command.specified != batch.owners) || (command.limit != batch.operations) || (command.price_limit != 0) {
+            return false;
+        }
+        bind_batch_receipt(3 * index, 4 * index, 4 * index + 3, pool, sponsor);
+        for earlier in 0..3 {
+            if earlier >= index {
+                break;
+            }
+            if pool == ckb::cell_type_hash(source::input(3 * earlier)) {
+                return false;
+            }
+        }
+    }
+    for index in 0..4 {
+        if index >= batch.assets {
+            break;
+        }
+        let asset = multi_asset(batch, index);
+        let mut used = false;
+        for pool in 0..3 {
+            if pool >= batch.pools {
+                break;
+            }
+            used = used || (multi_side(batch, pool, 0) == index) || (multi_side(batch, pool, 1) == index);
+        }
+        if !used || (asset == Hash::zero()) {
+            return false;
+        }
+        for earlier in 0..4 {
+            if earlier >= index {
+                break;
+            }
+            if asset == multi_asset(batch, earlier) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+private fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
+    let last_input = source::input(3 * batch.pools + batch.owners * batch.assets);
+    let last_output = source::output(batch.proof_index - 1);
+    ckb::require_cell_lock_hash(last_input, sponsor);
+    ckb::require_cell_lock_hash(last_output, sponsor);
+    if ckb::cell_has_type(last_input) || ckb::cell_has_type(last_output) ||
+        (ckb::cell_data_size(last_input) != 0) || (ckb::cell_data_size(last_output) != 0) {
+        return false;
+    }
+    let zero = 0 as u128;
+    let mut wallets = [zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero];
+    for index in 0..4 {
+        if index >= batch.owners {
+            break;
+        }
+        let slot = index * batch.assets;
+        let input = source::input(3 * batch.pools + slot);
+        let owner = ckb::cell_lock_hash(input);
+        ckb::require_cell_lock_script_hash_type(input, standard_signing_code(), 4);
+        for earlier in 0..4 {
+            if earlier >= index {
+                break;
+            }
+            if owner == ckb::cell_lock_hash(source::input(3 * batch.pools + earlier * batch.assets)) {
+                return false;
+            }
+        }
+        for asset in 0..4 {
+            if asset >= batch.assets {
+                break;
+            }
+            let amount = opening_batch_balance(3 * batch.pools + slot + asset, owner, multi_asset(batch, asset));
+            if (amount > MAX_AMOUNT) || (amount != read_u128(batch.proof_index, batch.openings + (slot + asset) * 16)) {
+                return false;
+            }
+            wallets[slot + asset] = amount;
+        }
+    }
+    let mut steps = 0;
+    for index in 0..8 {
+        if index >= batch.operations {
+            break;
+        }
+        let offset = batch.table + index * MULTI_BATCH_OPERATION_BYTES;
+        let operation = read_batch_operation(batch.proof_index, offset);
+        let pool = witness::u64_le(source::input(batch.proof_index), offset + 96);
+        if (operation.owner >= batch.owners) || (pool >= batch.pools) || (operation.amount > MAX_AMOUNT) ||
+            (operation.bound > MAX_AMOUNT) || (operation.kind > 3) {
+            return false;
+        }
+        let slot = operation.owner * batch.assets;
+        if operation.kind == 0 {
+            if (operation.selector > 3) || (operation.recipient != 0) ||
+                (operation.steps == 0) || (operation.steps > 8) || (operation.steps > batch.step_count - steps) ||
+                (operation.gross == 0) || (operation.gross as u128 > MAX_AMOUNT) ||
+                (operation.payout == 0) || (operation.payout as u128 > MAX_AMOUNT) {
+                return false;
+            }
+            let side = operation.selector % 2;
+            let sold = slot + multi_side(batch, pool, side);
+            let bought = slot + multi_side(batch, pool, 1 - side);
+            if (wallets[sold] < operation.gross as u128) || (wallets[bought] + operation.payout as u128 > MAX_AMOUNT) {
+                return false;
+            }
+            wallets[sold] = wallets[sold] - operation.gross as u128;
+            wallets[bought] = wallets[bought] + operation.payout as u128;
+            steps = steps + operation.steps;
+        } else {
+            if (operation.price_limit != 0) || (operation.closing_tick != 0) ||
+                (operation.steps != 0) || (operation.gross != 0) || (operation.payout != 0) ||
+                ((operation.amount == 0) && (operation.bound == 0)) {
+                return false;
+            }
+            if operation.kind == 1 {
+                let a = slot + multi_side(batch, pool, 0);
+                let b = slot + multi_side(batch, pool, 1);
+                if (operation.selector != 0) || (operation.recipient != 0) ||
+                    (wallets[a] < operation.amount) || (wallets[b] < operation.bound) {
+                    return false;
+                }
+                wallets[a] = wallets[a] - operation.amount;
+                wallets[b] = wallets[b] - operation.bound;
+            } else {
+                if (operation.amount == 0) || (operation.bound != 0) {
+                    return false;
+                }
+                if operation.kind == 2 {
+                    if (pool != 0) || (operation.selector >= batch.assets) ||
+                        (operation.recipient >= batch.owners) || (operation.recipient == operation.owner) {
+                        return false;
+                    }
+                    let from = slot + operation.selector;
+                    let to = operation.recipient * batch.assets + operation.selector;
+                    if (wallets[from] < operation.amount) || (wallets[to] + operation.amount > MAX_AMOUNT) {
+                        return false;
+                    }
+                    wallets[from] = wallets[from] - operation.amount;
+                    wallets[to] = wallets[to] + operation.amount;
+                } else {
+                    if (operation.selector > 1) || (operation.recipient != 0) {
+                        return false;
+                    }
+                    let from = slot + multi_side(batch, pool, operation.selector);
+                    let opening = read_u128(batch.proof_index, batch.openings + from * 16);
+                    if (wallets[from] < opening) || (operation.amount > wallets[from] - opening) {
+                        return false;
+                    }
+                    wallets[from] = wallets[from] - operation.amount;
+                }
+            }
+        }
+    }
+    if steps != batch.step_count {
+        return false;
+    }
+    for index in 0..4 {
+        if index >= batch.owners {
+            break;
+        }
+        let slot = index * batch.assets;
+        let owner = ckb::cell_lock_hash(source::input(3 * batch.pools + slot));
+        for asset in 0..4 {
+            if asset >= batch.assets {
+                break;
+            }
+            let input = source::input(3 * batch.pools + slot + asset);
+            let output = 4 * batch.pools + slot + asset;
+            if !pair_output(output, owner, multi_asset(batch, asset), wallets[slot + asset]) ||
+                (ckb::cell_capacity(input) != ckb::cell_capacity(source::output(output))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+private fn check_multi_pool(batch: MultiBatch, index: u64) -> bool {
+    let input = 3 * index;
+    let output = 4 * index;
+    let pool = ckb::cell_type_hash(source::input(input));
+    let previous = ckb::input::<PoolState>(input).data;
+    let successor = ckb::output::<PoolState>(output).data;
+    if !same_accounting_scope(input, output, true, false) {
+        return false;
+    }
+    let mut curve = new CurveState {
+        price: previous.sqrt_price, tick: previous.tick_index, liquidity: previous.active_liquidity,
+        root: previous.tick_root, growth_a: previous.fee_growth_a, growth_b: previous.fee_growth_b,
+    };
+    let mut principal_a = previous.principal_a;
+    let mut principal_b = previous.principal_b;
+    let mut fees_a = previous.position_fees_a;
+    let mut fees_b = previous.position_fees_b;
+    let retained_a = previous.protocol_fees_a + previous.extension_fees_a + previous.claim_backing_a;
+    let retained_b = previous.protocol_fees_b + previous.extension_fees_b + previous.claim_backing_b;
+    let mut surplus_a = previous.idle_surplus_a;
+    let mut surplus_b = previous.idle_surplus_b;
+    let mut steps = 0;
+    let mut used = false;
+    for slot in 0..8 {
+        if slot >= batch.operations {
+            break;
+        }
+        let offset = batch.table + slot * MULTI_BATCH_OPERATION_BYTES;
+        let operation = read_batch_operation(batch.proof_index, offset);
+        let selected = witness::u64_le(source::input(batch.proof_index), offset + 96);
+        let first_step = steps;
+        steps = steps + operation.steps;
+        if (selected != index) || (operation.kind == 2) {
+            continue;
+        }
+        used = true;
+        if operation.kind == 0 {
+            let a_to_b = operation.selector % 2 == 0;
+            if !valid_order(curve.price, operation.price_limit, operation.amount, operation.bound, a_to_b) {
+                return false;
+            }
+            let order = new CurveOrder {
+                a_to_b: a_to_b, exact_input: operation.selector < 2, specified: operation.amount,
+                limit: operation.bound, price_limit: operation.price_limit, fee_bps: previous.fee_bps,
+                share_bps: 0 as u128, closing_tick: operation.closing_tick,
+            };
+            let execution = verify_curve_order(pool, curve, order, batch.proof_index, batch.steps + first_step * STEP_BYTES, operation.steps);
+            if !execution.accepted || (execution.gross != operation.gross as u128) || (execution.payout != operation.payout as u128) {
+                return false;
+            }
+            if a_to_b {
+                if principal_b < execution.payout {
+                    return false;
+                }
+                principal_a = principal_a + execution.net;
+                principal_b = principal_b - execution.payout;
+                fees_a = fees_a + execution.gross - execution.net;
+            } else {
+                if principal_a < execution.payout {
+                    return false;
+                }
+                principal_a = principal_a - execution.payout;
+                principal_b = principal_b + execution.net;
+                fees_b = fees_b + execution.gross - execution.net;
+            }
+            curve = new CurveState {
+                price: execution.price, tick: execution.tick, liquidity: execution.liquidity,
+                root: execution.root, growth_a: execution.growth_a, growth_b: execution.growth_b,
+            };
+        } else if operation.kind == 1 {
+            let a = donate(curve.liquidity, curve.root, operation.amount, operation.amount, fees_a, curve.growth_a);
+            let b = donate(curve.liquidity, curve.root, operation.bound, operation.bound, fees_b, curve.growth_b);
+            if !a.accepted || !b.accepted {
+                return false;
+            }
+            fees_a = a.fees;
+            fees_b = b.fees;
+            curve.growth_a = a.growth;
+            curve.growth_b = b.growth;
+        } else if operation.selector == 0 {
+            surplus_a = surplus_a + operation.amount;
+        } else {
+            surplus_b = surplus_b + operation.amount;
+        }
+        if (principal_a + fees_a + retained_a + surplus_a > MAX_AMOUNT) ||
+            (principal_b + fees_b + retained_b + surplus_b > MAX_AMOUNT) {
+            return false;
+        }
+    }
+    return used && check_successor(output, curve.price, curve.tick, curve.liquidity, curve.root, curve.growth_a, curve.growth_b) &&
         (successor.principal_a == principal_a) && (successor.principal_b == principal_b) &&
         (successor.position_fees_a == fees_a) && (successor.position_fees_b == fees_b) &&
         (successor.idle_surplus_a == surplus_a) && (successor.idle_surplus_b == surplus_b);

@@ -1018,7 +1018,9 @@ pub(super) fn metadata_prelude_availability(
                             && (metadata_fixed_scalar_size(inner).is_some()
                                 || metadata_fixed_byte_width(inner, type_static_length(inner)).is_some()))
                             && const_usize_operand(idx).is_none()
-                            && metadata_u64_operand_available(idx, &availability)
+                            // The fixed-array emitter bounds-checks the actual
+                            // unsigned index before computing the address.
+                            && matches!(idx, ir::IrOperand::Var(var) if matches!(var.ty, ir::IrType::U8 | ir::IrType::U16 | ir::IrType::U32 | ir::IrType::U64))
                         {
                             availability.fixed_value_vars.insert(dest.id);
                             if metadata_fixed_scalar_size(&dest.ty).is_some() {
@@ -1182,12 +1184,15 @@ pub(super) fn metadata_prelude_availability(
                             || matches!(
                                 src,
                                 ir::IrOperand::Const(
-                                    ir::IrConst::U8(_) | ir::IrConst::U16(_) | ir::IrConst::U32(_) | ir::IrConst::U64(_)
+                                    ir::IrConst::U8(_)
+                                        | ir::IrConst::U16(_)
+                                        | ir::IrConst::U32(_)
+                                        | ir::IrConst::U64(_)
+                                        | ir::IrConst::U128(_)
                                 )
                             ))
                     {
-                        // The wide move writes the source to the low limb
-                        // and zeroes the high limb of its own stack slot.
+                        // A wide move materializes both limbs in its own stack slot.
                         availability.fixed_value_vars.insert(dest.id);
                     }
                     if let Some(width) = metadata_ir_type_fixed_width(&dest.ty, type_layouts)

@@ -202,6 +202,15 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Compare partitioned and complete curve replay for the signed multi-pool batch.
+    CompareFinanceOrderedBatchArchitectures {
+        partitioned_developer: PathBuf,
+        partitioned_architect: PathBuf,
+        complete_developer: PathBuf,
+        complete_architect: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify paired Developer and Architect inventory quote node runs.
     CheckFinanceInventoryAssurance {
         developer_dir: PathBuf,
@@ -652,6 +661,22 @@ fn main() -> ExitCode {
                 Err(error) => failure(error),
             }
         }
+        Command::CompareFinanceOrderedBatchArchitectures {
+            partitioned_developer,
+            partitioned_architect,
+            complete_developer,
+            complete_architect,
+            cellc,
+        } => match finance_assurance::multi_pool_settlement::compare(
+            &partitioned_developer,
+            &partitioned_architect,
+            &complete_developer,
+            &complete_architect,
+            &cellc,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => failure(error),
+        },
         Command::CheckFinanceInventoryAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::inventory::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,

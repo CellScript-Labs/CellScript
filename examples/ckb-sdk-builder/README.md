@@ -810,6 +810,21 @@ The comparison reconciles the signed opening and closing balances,
 checks each intermediate wallet and reserve posting, and verifies the
 same live transaction under both assurance modes.
 
+Run `--lane concentrated-multi-batch` for partitioned curve verification
+and `--lane concentrated-multi-batch-replay` for complete curve replay
+by each receipt. Each lane runs the same four-wallet, two-pool fixture
+using three assets. Run each lane with Developer defaults and with
+`--artifact-assurance independent`. The comparison decodes the signed
+tape and follows both pool predecessors and all wallet postings.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-ordered-batch-architectures \
+  target/multi-batch-developer target/multi-batch-architect \
+  target/multi-batch-replay-developer target/multi-batch-replay-architect \
+  --cellc target/debug/cellc
+```
+
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
   --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \

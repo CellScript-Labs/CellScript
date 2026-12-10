@@ -7,6 +7,9 @@ mod cell_index;
 #[path = "../examples/finance_client/concentrated_extension_pair.rs"]
 #[allow(dead_code)]
 mod concentrated_extension_pair;
+#[path = "../examples/finance_client/concentrated_multi_batch.rs"]
+#[allow(dead_code)]
+mod concentrated_multi_batch;
 #[path = "../examples/finance_client/concentrated_ordered_batch.rs"]
 #[allow(dead_code)]
 mod concentrated_ordered_batch;

@@ -29,11 +29,8 @@ impl IrGenerator<'_> {
         if let IrOperand::Var(arr_var) = &lowered_arr.operand
             && !self.is_mutable_value_aggregate(arr_var)
             && let Some(elements) = self.aggregate_elements.get(&arr_var.id)
+            && let Some(index_value) = const_usize_operand(&lowered_idx.operand)
         {
-            let Some(index_value) = const_usize_operand(&lowered_idx.operand) else {
-                self.record_error("local fixed-array indexing requires a compile-time constant index", index.span);
-                return LoweredExpr { operand: IrOperand::Const(IrConst::U64(0)), current: Some(active) };
-            };
             let Some(element_var) = elements.get(index_value).cloned() else {
                 self.record_error(
                     format!("array index {} is out of bounds for local fixed array of length {}", index_value, elements.len()),

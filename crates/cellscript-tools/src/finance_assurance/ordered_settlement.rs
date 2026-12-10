@@ -14,27 +14,27 @@ const REJECTIONS: &[&str] = &[
     "ordered-batch-rejects-invented-opening",
     "ordered-batch-rejects-excess-forfeiture",
 ];
-const SIGNING_CODE: &str = "0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649";
-const MAX_AMOUNT: u128 = 1_000_000_000_000;
+pub(super) const SIGNING_CODE: &str = "0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649";
+pub(super) const MAX_AMOUNT: u128 = 1_000_000_000_000;
 const ROW_BYTES: usize = 96;
 const STEP_BYTES: usize = 1066;
 
-type Cell = (packed::CellOutput, Vec<u8>);
+pub(super) type Cell = (packed::CellOutput, Vec<u8>);
 
-fn signed(case: &Value) -> Result<packed::Transaction> {
+pub(super) fn signed(case: &Value) -> Result<packed::Transaction> {
     let transaction = packed::Transaction::from_slice(&hex_field(case, "transaction")?)?;
     ensure!(transaction.raw().calc_tx_hash().as_slice() == hex_field(case, "raw_transaction_hash")?, "wrong signed identity");
     Ok(transaction)
 }
 
-fn output(raw: &packed::RawTransaction, slot: usize) -> Result<Cell> {
+pub(super) fn output(raw: &packed::RawTransaction, slot: usize) -> Result<Cell> {
     Ok((
         raw.outputs().get(slot).context("missing signed output")?,
         raw.outputs_data().get(slot).context("missing signed output data")?.raw_data().to_vec(),
     ))
 }
 
-fn witness(tx: &packed::Transaction, slot: usize) -> Result<packed::WitnessArgs> {
+pub(super) fn witness(tx: &packed::Transaction, slot: usize) -> Result<packed::WitnessArgs> {
     Ok(packed::WitnessArgs::from_slice(&tx.witnesses().get(slot).context("missing owner or batch witness")?.raw_data())?)
 }
 
@@ -241,12 +241,12 @@ fn verify_batch(report: &Value, case: &Value, pool: &Value, seed: &Value) -> Res
     Ok(())
 }
 
-fn credit(balance: &mut u128, amount: u128) -> Result<()> {
+pub(super) fn credit(balance: &mut u128, amount: u128) -> Result<()> {
     *balance = balance.checked_add(amount).filter(|value| *value <= MAX_AMOUNT).context("ordered credit exceeds amount domain")?;
     Ok(())
 }
 
-fn debit(balance: &mut u128, amount: u128) -> Result<()> {
+pub(super) fn debit(balance: &mut u128, amount: u128) -> Result<()> {
     *balance = balance.checked_sub(amount).context("a debit drew on unavailable earlier funds")?;
     Ok(())
 }

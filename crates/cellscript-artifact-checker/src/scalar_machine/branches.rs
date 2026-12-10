@@ -5,9 +5,26 @@ use std::collections::BTreeSet;
 
 const PREFIX: &str = ".Lallocated_branch_";
 
-fn target(
-    entry: &TypedSemanticEntry,
+fn condition(block: &crate::TypedSemanticBlock) -> Option<&TypedSemanticOperand> {
+    block.operations.last().filter(|op| op.opcode == "branch-condition").and_then(|op| op.operands.first())
+}
+
+fn unconditional_successor(block: &crate::TypedSemanticBlock) -> Result<Option<u32>, CheckerError> {
+    Ok(match (block.terminator.as_str(), block.successors.as_slice()) {
+        ("jump", [next]) => Some(*next),
+        ("branch", [yes, no]) if yes == no => Some(*yes),
+        ("branch", [yes, no]) => match condition(block).and_then(|operand| operand.constant.as_ref()) {
+            Some(value) => Some(if literal(value)? != 0 { *yes } else { *no }),
+            None => None,
+        },
+        _ => None,
+    })
+}
+
+pub(super) fn target(
+    entry: &str,
     mut id: u32,
+    typed_blocks: &BTreeMap<u32, &crate::TypedSemanticBlock>,
     starts: &BTreeMap<(&str, u32), u64>,
     work: &mut usize,
 ) -> Result<u64, CheckerError> {
@@ -17,14 +34,21 @@ fn target(
         if *work > 4_000_000 || !visited.insert(id) {
             return Err(invalid("bounded branch target resolution cycles or exceeds its budget"));
         }
-        if let Some(start) = starts.get(&(entry.id.as_str(), id)) {
+        if let Some(start) = starts.get(&(entry, id)) {
             return Ok(*start);
         }
-        let block = entry.blocks.iter().find(|block| block.id == id).ok_or_else(|| invalid("bounded branch target is absent"))?;
-        if !block.operations.is_empty() || block.terminator != "jump" || block.runtime_error.is_some() || block.successors.len() != 1 {
-            return Err(invalid("bounded branch target has no machine entry"));
-        }
-        id = block.successors[0];
+        let block = typed_blocks.get(&id).ok_or_else(|| invalid("bounded branch target is absent"))?;
+        // An empty jump or constant branch can share its successor's address.
+        // Its marker is still independently checked below. No value or error
+        // operation may be skipped when resolving an edge.
+        let next = (block.runtime_error.is_none()
+            && (block.operations.is_empty()
+                || matches!(block.operations.as_slice(), [op] if block.terminator == "branch" && op.opcode == "branch-condition")))
+        .then(|| unconditional_successor(block))
+        .transpose()?
+        .flatten()
+        .ok_or_else(|| invalid(format!("bounded branch target {entry}:{id} has no machine entry")))?;
+        id = next;
     }
 }
 
@@ -35,7 +59,9 @@ pub(super) fn validate<'a>(
     required: &mut flow::Markers<'a>,
 ) -> Result<flow::Fallthroughs<'a>, CheckerError> {
     let mut expected = BTreeMap::new();
+    let mut typed_blocks = BTreeMap::new();
     for entry in record.typed_semantics.entries.iter().filter(|entry| covered_entry(entry)) {
+        typed_blocks.insert(entry.id.as_str(), entry.blocks.iter().map(|block| (block.id, block)).collect());
         for block in &entry.blocks {
             if matches!(block.terminator.as_str(), "branch" | "jump")
                 && block.runtime_error.is_none()
@@ -100,19 +126,11 @@ pub(super) fn validate<'a>(
                 }
             }
         }
-        let yes = target(entry, block.successors[0], &starts, &mut work)?;
-        let no = if block.terminator == "branch" { target(entry, block.successors[1], &starts, &mut work)? } else { yes };
-        let condition = block.operations.last().filter(|op| op.opcode == "branch-condition").and_then(|op| op.operands.first());
-        let chosen = if block.terminator == "jump" || block.successors[0] == block.successors[1] {
-            Some(yes)
-        } else if let Some(value) = condition.and_then(|condition| condition.constant.as_ref()) {
-            Some(if literal(value)? != 0 { yes } else { no })
-        } else {
-            None
-        };
+        let resolve = |id, work: &mut usize| target(entry.id.as_str(), id, &typed_blocks[owner], &starts, work);
         let mut c = Cursor::new(start, end, machine.words, machine.targets);
         let control;
-        if let Some(chosen) = chosen {
+        if let Some(chosen) = unconditional_successor(block)? {
+            let chosen = resolve(chosen, &mut work)?;
             control = start;
             if start == end {
                 if end != chosen {
@@ -127,7 +145,10 @@ pub(super) fn validate<'a>(
                 return Err(invalid("bounded jump has the wrong source successor"));
             }
         } else {
-            let operand = condition.ok_or_else(|| invalid("bounded branch has no typed condition"))?;
+            let [yes, no] = block.successors.as_slice() else { return Err(invalid("bounded branch lacks two typed successors")) };
+            let yes = resolve(*yes, &mut work)?;
+            let no = resolve(*no, &mut work)?;
+            let operand = condition(block).ok_or_else(|| invalid("bounded branch has no typed condition"))?;
             if !scalar(&operand.ty) {
                 return Err(invalid("bounded branch condition is not scalar"));
             }
@@ -173,4 +194,39 @@ pub(super) fn validate<'a>(
         return Err(invalid("missing bounded source branch or orphan marker"));
     }
     Ok(fallthroughs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{TypedSemanticBlock, TypedSemanticRuntimeError};
+
+    #[test]
+    fn empty_constant_branch_resolves_only_its_taken_edge() {
+        let mut block = TypedSemanticBlock {
+            id: 0,
+            operations: vec![TypedSemanticOperation {
+                opcode: "branch-condition".into(),
+                operands: vec![TypedSemanticOperand {
+                    ty: "bool".into(),
+                    constant: Some(TypedSemanticConstant::Bool(false)),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            successors: vec![1, 2],
+            terminator: "branch".into(),
+            runtime_error: None,
+        };
+        let starts = BTreeMap::from([(("entry", 2), 0x120)]);
+        let resolve = |block: &TypedSemanticBlock| target("entry", 0, &BTreeMap::from([(0, block)]), &starts, &mut 0);
+        assert_eq!(resolve(&block).unwrap(), 0x120);
+        block.operations[0].operands[0].constant = None;
+        block.operations[0].operands[0].local = Some(0);
+        assert!(resolve(&block).is_err());
+        block.operations[0].operands[0].local = None;
+        block.operations[0].operands[0].constant = Some(TypedSemanticConstant::Bool(false));
+        block.runtime_error = Some(TypedSemanticRuntimeError { code: 5, name: "AssertionFailed".into() });
+        assert!(resolve(&block).is_err());
+    }
 }

@@ -2,7 +2,8 @@
 
 use super::{
     cell_index::BlockRef,
-    concentrated_extension_pair as extension_pair, concentrated_ordered_batch as ordered_batch,
+    concentrated_extension_pair as extension_pair, concentrated_multi_batch as multi_batch,
+    concentrated_ordered_batch as ordered_batch,
     concentrated_pool::{script_hash, Digest, PoolBalances, PoolFeePolicy, PoolKey, PositionOpening, SettlementDeployment},
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
     concentrated_range_settlement::{replay_range_funding, RangeTape},
@@ -426,6 +427,33 @@ fn advance(
         }
         let treasury = matches!(key.fee_policy, Some(PoolFeePolicy::Treasury(_)));
         let external = matches!(key.fee_policy, Some(PoolFeePolicy::ExternalTreasury(_)));
+        if mode == multi_batch::MODE {
+            if key.fee_policy.is_some() || !state_output.is_multiple_of(4) || price_limit != 0 {
+                return None;
+            }
+            let own = state_output / 4;
+            if state.input_index? != 3 * own {
+                return None;
+            }
+            let tape = witness_output(tx, tx.outputs().len())??;
+            let market = multi_batch::Market {
+                pool,
+                assets: key.assets.each_ref().map(script_hash),
+                fee: key.fee,
+                balances: prior.balances,
+                index: prior.index,
+            };
+            let replay = multi_batch::replay(market, own, usize::try_from(specified).ok()?, usize::try_from(limit).ok()?, &tape)?;
+            let owners = replay.closing.len();
+            let assets = replay.assets.len();
+            if tx.inputs().len() != 3 * replay.pools + owners * assets + 1
+                || tx.outputs().len() != 4 * replay.pools + owners * assets + 1
+                || !matching_multi_outputs(tx, 4 * replay.pools, &output.lock(), &replay)
+            {
+                return None;
+            }
+            return (replay.market.balances == balances).then_some(replay.market.index);
+        }
         if mode == ordered_batch::MODE {
             let owners = usize::try_from(specified).ok()?;
             let operations = usize::try_from(limit).ok()?;
@@ -725,6 +753,38 @@ fn check_wallet_outputs(
     amounts: [u128; 2],
 ) -> bool {
     (0..2).all(|asset| wallet_asset_output(tx, index + asset, owner, &assets[asset], amounts[asset]))
+}
+
+fn matching_multi_outputs(
+    transaction: &TransactionView,
+    start: usize,
+    sponsor: &packed::Script,
+    replay: &multi_batch::Replay,
+) -> bool {
+    let mut seen = Vec::with_capacity(replay.closing.len());
+    for (index, wallet) in replay.closing.iter().enumerate() {
+        let slot = start + index * replay.assets.len();
+        let Some(first) = transaction.outputs().get(slot) else { return false };
+        let owner = first.lock();
+        if (index == 0 && owner != *sponsor) || seen.contains(&owner) {
+            return false;
+        }
+        for (asset, (&identity, amount)) in replay.assets.iter().zip(wallet).enumerate() {
+            let Some(output) = transaction.outputs().get(slot + asset) else { return false };
+            let Some(data) = transaction.outputs_data().get(slot + asset) else { return false };
+            let matches = if *amount == 0 {
+                output.type_().is_none() && data.raw_data().is_empty()
+            } else {
+                output.type_().to_opt().is_some_and(|ty| script_hash(&ty) == identity)
+                    && data.raw_data().as_ref() == amount.to_le_bytes()
+            };
+            if output.lock() != owner || !matches {
+                return false;
+            }
+        }
+        seen.push(owner);
+    }
+    true
 }
 
 fn wallet_asset_output(tx: &TransactionView, index: usize, owner: &packed::Script, asset: &packed::Script, amount: u128) -> bool {

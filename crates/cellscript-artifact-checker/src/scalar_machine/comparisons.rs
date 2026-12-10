@@ -1,7 +1,6 @@
 //! Scalar comparison values and branch-only lowering share typed operands.
 //! A fused branch may omit the boolean slot only when no other use needs it.
 use super::*;
-use std::collections::BTreeSet;
 
 pub(super) fn is_comparison(operator: &str) -> bool {
     matches!(operator, "eq" | "ne" | "lt" | "le" | "gt" | "ge")
@@ -68,36 +67,10 @@ pub(super) fn fused_sites(record: &VerifiedLoweringRecord) -> Result<FusedSites<
             {
                 continue;
             }
-            let targets = block
-                .successors
-                .iter()
-                .map(|id| {
-                    let mut id = *id;
-                    let mut visited = BTreeSet::new();
-                    loop {
-                        work += 1;
-                        if work > 4_000_000 || !visited.insert(id) {
-                            return Err(invalid("scalar branch target resolution cycles or exceeds its proof budget"));
-                        }
-                        if let Some(address) = starts.get(&(entry.id.as_str(), id)) {
-                            return Ok(*address);
-                        }
-                        // Empty fallthrough labels share their successor's address;
-                        // only the last typed label owns the following instructions.
-                        // Never skip a value definition, condition or failure block.
-                        let block = typed_blocks.get(&id).ok_or_else(|| invalid("scalar branch target is absent"))?;
-                        if !block.operations.is_empty()
-                            || block.terminator != "jump"
-                            || block.runtime_error.is_some()
-                            || block.successors.len() != 1
-                        {
-                            return Err(invalid("scalar branch target has no typed machine entry"));
-                        }
-                        id = block.successors[0];
-                    }
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            sites.insert((entry.id.as_str(), block.id, comparison.index), [targets[0], targets[1]]);
+            let resolve = |id, work: &mut usize| branches::target(entry.id.as_str(), id, &typed_blocks, &starts, work);
+            let yes = resolve(block.successors[0], &mut work)?;
+            let no = resolve(block.successors[1], &mut work)?;
+            sites.insert((entry.id.as_str(), block.id, comparison.index), [yes, no]);
         }
     }
     Ok(sites)

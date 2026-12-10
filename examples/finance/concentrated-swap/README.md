@@ -423,4 +423,37 @@ a logical balance. The physical transaction spends only live input
 Cells and creates a single pool successor. Payments debit the signing
 owner and credit the selected recipient. Forfeiture can use the
 owner's positive balance above its opening for that asset. Claim,
-position and cross-pool operations have separate receipt profiles.
+and position operations have separate receipt profiles. Cross-pool
+wallet settlement uses the shared transcript below.
+
+## Multi-pool ordered settlement
+
+The mode 73 profile shares one ordered transcript across up to three
+fixed-fee pools, four distinct asset Types and four signing wallets.
+It admits at most eight operations, eight curve steps per swap and
+sixteen curve steps in total. All pools have the same network and
+receipt deployment. Each contributes one live state and two reserves
+and creates one state successor, two reserve successors and a receipt.
+Each receipt binds its pool Type and exact predecessor OutPoint.
+
+The `CSBATCH2` header contains the pool and asset counts, the full
+asset Type hashes, and the two asset indices for each pool. A matrix
+of little-endian `u128` opening balances follows in wallet and asset
+order. The 104-byte rows extend mode 72 with a pool index. Payment
+rows use zero in that field and select an asset from the shared table.
+The signed tape appears in the witness at the output count. The two
+pool coordinates in each state input's own witness retain the normal
+Pool Type ABI.
+
+Both receipt entrypoints authenticate every peer and verify the full
+wallet ledger in transaction order. `verify_multi_batch` executes the
+curve for the receipt's own pool. The actual peer receipts establish
+the other fills. `verify_multi_batch_replay` also repeats each peer's
+curve computation. Both bind signer Locks, pool and reserve
+successors, order limits, wallet capacities, and actual opening and
+closing amounts. One wallet can spend an earlier credit in a different
+pool. Every intermediate debit checks the balance at its position in
+the tape. The SDK recovers each updated tick index from the committed
+transcript and that pool's own predecessor.
+
+[Paired node acceptance](../../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)

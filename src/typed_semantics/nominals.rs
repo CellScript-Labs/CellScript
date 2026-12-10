@@ -217,6 +217,22 @@ pub(crate) fn nominal_catalog(
         // Executable helpers still have their full checked IR and effects.
         catalog.callables.retain(|callable| callable.module == root.name || callable.visibility != "private");
     }
+    if catalog.callables.len() > MAX_CATALOG_CALLABLES {
+        // Entry selection can also prune private root callables. Preserve
+        // the root's importable surface and all executable source bindings.
+        let retained = typed.entries.iter().map(|entry| entry.name.as_str()).collect::<BTreeSet<_>>();
+        let templates = typed
+            .instantiations
+            .iter()
+            .filter(|instance| instance.kind == "function")
+            .map(|instance| (instance.module.as_str(), instance.template.as_str()))
+            .collect::<BTreeSet<_>>();
+        catalog.callables.retain(|callable| {
+            callable.visibility != "private"
+                || retained.contains(callable.name.as_str())
+                || templates.contains(&(callable.module.as_str(), callable.name.as_str()))
+        });
+    }
     if !bounded(&catalog) {
         return None;
     }

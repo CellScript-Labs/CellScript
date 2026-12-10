@@ -31,6 +31,8 @@ mod concentrated;
 mod concentrated_extension_pair;
 #[path = "../../finance_client/concentrated_history.rs"]
 mod concentrated_history;
+#[path = "../../finance_client/concentrated_multi_batch.rs"]
+mod concentrated_multi_batch;
 #[path = "../../finance_client/concentrated_ordered_batch.rs"]
 mod concentrated_ordered_batch;
 #[path = "../../finance_client/concentrated_pool.rs"]
@@ -181,6 +183,8 @@ enum ConcentratedWalletSettlement {
     DelegatedPayment,
     CreditForfeiture,
     OrderedBatch,
+    MultiBatch,
+    MultiBatchReplay,
     ClaimFunding,
     GovernedFees,
     ProtocolTreasury,
@@ -203,6 +207,8 @@ impl ConcentratedWalletSettlement {
             Self::DelegatedPayment => "concentrated-delegated-payment",
             Self::CreditForfeiture => "concentrated-credit-forfeiture",
             Self::OrderedBatch => "concentrated-ordered-batch",
+            Self::MultiBatch => "concentrated-multi-batch",
+            Self::MultiBatchReplay => "concentrated-multi-batch-replay",
             Self::ClaimFunding => "concentrated-claim-batch",
             Self::GovernedFees => "concentrated-governed-fees",
             Self::ProtocolTreasury => "concentrated-protocol-treasury",
@@ -225,6 +231,8 @@ impl ConcentratedWalletSettlement {
             Self::DelegatedPayment => "verify_delegated",
             Self::CreditForfeiture => "verify_forfeiture",
             Self::OrderedBatch => "verify_ordered_batch",
+            Self::MultiBatch => "verify_multi_batch",
+            Self::MultiBatchReplay => "verify_multi_batch_replay",
             Self::ClaimFunding => "verify_claim_funding",
             Self::GovernedFees => "verify_governed",
             Self::ProtocolTreasury => "verify_treasury",
@@ -381,6 +389,8 @@ impl Options {
                         "concentrated-delegated-payment" => Some(ConcentratedWalletSettlement::DelegatedPayment),
                         "concentrated-credit-forfeiture" => Some(ConcentratedWalletSettlement::CreditForfeiture),
                         "concentrated-ordered-batch" => Some(ConcentratedWalletSettlement::OrderedBatch),
+                        "concentrated-multi-batch" => Some(ConcentratedWalletSettlement::MultiBatch),
+                        "concentrated-multi-batch-replay" => Some(ConcentratedWalletSettlement::MultiBatchReplay),
                         "concentrated-claim-batch" => Some(ConcentratedWalletSettlement::ClaimFunding),
                         "concentrated-governed-fees" => Some(ConcentratedWalletSettlement::GovernedFees),
                         "concentrated-protocol-treasury" => Some(ConcentratedWalletSettlement::ProtocolTreasury),
@@ -715,6 +725,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/concentrated_position_fees.rs", include_str!("../../finance_client/concentrated_position_fees.rs")),
         ("finance_client/concentrated_extension_pair.rs", include_str!("../../finance_client/concentrated_extension_pair.rs")),
         ("finance_client/concentrated_ordered_batch.rs", include_str!("../../finance_client/concentrated_ordered_batch.rs")),
+        ("finance_client/concentrated_multi_batch.rs", include_str!("../../finance_client/concentrated_multi_batch.rs")),
         ("finance_client/concentrated_history.rs", include_str!("../../finance_client/concentrated_history.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),
@@ -736,6 +747,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_swap_settlement.rs", include_str!("finance_node/concentrated_swap_settlement.rs")),
         ("finance_node/concentrated_two_owner.rs", include_str!("finance_node/concentrated_two_owner.rs")),
         ("finance_node/concentrated_ordered_batch.rs", include_str!("finance_node/concentrated_ordered_batch.rs")),
+        ("finance_node/concentrated_multi_batch.rs", include_str!("finance_node/concentrated_multi_batch.rs")),
         ("finance_node/concentrated_claim_batch.rs", include_str!("finance_node/concentrated_claim_batch.rs")),
         ("finance_node/concentrated_extension_claims.rs", include_str!("finance_node/concentrated_extension_claims.rs")),
         ("finance_node/concentrated_extension_pair.rs", include_str!("finance_node/concentrated_extension_pair.rs")),
@@ -1207,6 +1219,11 @@ fn execute(options: &Options) -> Result<()> {
                 concentrated_pools = Some(concentrated::run_claim_batch(&mut node, &programs)?);
             } else if matches!(options.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::OrderedBatch)) {
                 concentrated_pools = Some(concentrated::run_ordered_batch(&mut node, &programs)?);
+            } else if matches!(
+                options.concentrated_wallet_settlement,
+                Some(ConcentratedWalletSettlement::MultiBatch | ConcentratedWalletSettlement::MultiBatchReplay)
+            ) {
+                concentrated_pools = Some(concentrated::run_multi_batch(&mut node, &programs)?);
             } else if matches!(
                 options.concentrated_wallet_settlement,
                 Some(
