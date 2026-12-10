@@ -3884,7 +3884,9 @@ frame size and outgoing-argument size. It restores the exact fields
 before checking the machine code and retains the 4 MiB record limit.
 The unified receipt now builds with a 4,096,300-byte record. Tests
 check canonical round trips, the expanded name bound, and mutations of
-the scope table, restored frame and ELF byte binding.
+the scope table, restored frame and ELF byte binding. The complete
+price-observation fixture passed alongside the split and unified receipt
+deployments.
 
 One disposable node run selected a mining template whose parent lagged
 behind its chain tip during cellbase funding. The returned block became
@@ -3897,11 +3899,16 @@ Each of the four pinned-node runs committed 16 transactions and rejected
 six signed candidates. The rejections cover an insufficient debit cap,
 the wrong second-order rate, a diverted payment, an early rebate, a
 governor change and collection above the outstanding protocol balance.
+Each architecture reproduced the same signed execution under Developer
+and Architect assurance. The paired qualification replayed 12 Developer
+bundles per route from frozen source, and the standalone production
+checker verified eight Type-route and nine child-route Architect ELFs
+with their source bindings.
 
 | Extension route | Developer node report SHA-256 | Architect node report SHA-256 |
 | --- | --- | --- |
-| Type | `1139abb4291dae8eda8df30f3ab0a41052ec58af56ae8eb12e505f7dcbd5ef6b` | `d51f86e0c0f0c4e4034813c47085fb9b944b515f57ccc0297b13b5426624ce1a` |
-| Child | `44d2a8effe81c9d2f562151178f3f3612d00e56647ca168e4a75174887a798f1` | `2c5bb052194f1ca7b2340d7291769da444db7359b90b05e4db4d474a34db7d73` |
+| Type | `0e9015641afedc0911e658ee3c9e13f4ccfcdf82f320998408ea8769d028be26` | `70ecc5f1d0b9151deb32dc1b14b7f59e67e85110ef4d98835b79d2718bcc5fc6` |
+| Child | `6faa7664080c3d08d5be27e89433261f764890db717791e0846a7b3670ff47ff` | `5b151bedb08c930929231e5194b7e64bfdd56455ef6023fa1869243a25d87d25` |
 
 [Two-owner contract](../../../examples/finance/concentrated-extension/README.md#two-owner-ordered-swaps) ·
 [Matched acceptance commands](../../../examples/ckb-sdk-builder/README.md#concentrated-extension-fee-settlement)
