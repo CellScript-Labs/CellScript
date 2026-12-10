@@ -3,6 +3,8 @@ use ckb_testtool::ckb_types::core::Capacity;
 
 #[path = "../../examples/finance_client/native_pool.rs"]
 mod native_pool;
+#[path = "finance_native_pool_retirement.rs"]
+mod retirement;
 #[path = "finance_native_pool_storage.rs"]
 mod storage;
 pub(super) use native_pool::native_output;

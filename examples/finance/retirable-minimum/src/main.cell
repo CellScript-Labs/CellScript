@@ -1,0 +1,43 @@
+module finance_retirable_minimum;
+
+use finance_layouts::{
+    PoolState,
+    ShareData
+};
+
+use finance_retirement_authority::retirement_owner;
+// A signed retirement may burn the minimum share Cell after all other shares
+// have been redeemed. The ordinary LP Type reconciles the actual supply delta.
+public lock verify() {
+    let owner = retirement_owner();
+    require owner != Hash::zero();
+    require ckb::cell_count(source::group_input(0)) == 1;
+    require ckb::cell_count(source::output(0)) == 3;
+    let minimum = source::group_input(0);
+    let state = source::input(0);
+    let marker = source::output(0);
+    let funding = source::input(4);
+    require ckb::cell_data_size(minimum) == 80;
+    require ckb::cell_data_size(state) == 264;
+    require ckb::cell_data_size(marker) == 264;
+    ckb::require_cell_lock_hash(source::input(3), ckb::cell_lock_hash(minimum));
+    require !ckb::cell_has_type(funding);
+    require ckb::cell_data_size(funding) == 0;
+    ckb::require_cell_lock_hash(funding, owner);
+    let shares = ckb::group_input::<ShareData>(0).data;
+    let before = ckb::input::<PoolState>(0).data;
+    let after = ckb::output::<PoolState>(0).data;
+    ckb::require_cell_type_hash(state, shares.pool);
+    ckb::require_cell_type_hash(marker, shares.pool);
+    ckb::require_cell_lock_script_hash_type(state, shares.pool_code, 4);
+    ckb::require_cell_lock_hash(marker, ckb::cell_lock_hash(state));
+    ckb::require_cell_type_hash(minimum, before.lp);
+    ckb::require_cell_lock_hash(minimum, before.minimum_lock);
+    require before.pool == shares.pool;
+    require before.asset_a == Hash::zero();
+    require before.total_lp == 1000;
+    require shares.amount == 1000;
+    require after.total_lp == 0;
+    require after.reserve_a == 0;
+    return after.reserve_b == 0;
+}

@@ -45,9 +45,10 @@ concurrent trade can make a new snapshot transaction stale. A consumer
 matches the page to its exact pool Type and controller when reading it.
 
 The market retains its permanently locked minimum LP supply. Closing the
-snapshot page retires storage that the page owner funded. Market retirement
-would require a separately deployed pool with an explicit disposition for
-the residual inventory and locked minimum shares.
+snapshot page retires storage that the page owner funded. A new market can
+use the [retirement deployment](../native-pool-retirement/README.md) to
+specify who receives its residual inventory and when the minimum shares
+can be burned.
 
 ## Reproduce
 

@@ -1,0 +1,180 @@
+module finance_native_pool_retirement;
+
+use finance_layouts::{
+    AssetData,
+    PoolState,
+    ReserveData,
+    ShareData
+};
+
+use finance_deployment::{
+    asset_code_hash,
+    network_domain,
+    reserve_code_hash
+};
+
+use finance_pool::{
+    check_pool,
+    WitnessAmounts
+};
+
+use finance_retirement_authority::retirement_owner;
+
+private const DRAIN: u64 = 16;
+
+private const RELEASE: u64 = 17;
+
+private const MAX_NETWORK_FEE: u128 = 100000000;
+
+private const MAX_AMOUNT: u128 = 1000000000000;
+
+private const MINIMUM_LP: u128 = 1000;
+
+private const STATE_BYTES: u64 = 264;
+
+private const CONFIG_BYTES: u64 = 208;
+
+public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128,
+witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash) {
+    let authority = retirement_owner();
+    let current = source::group_input(0);
+    if (authority == Hash::zero()) || (ckb::cell_data_size(current) != STATE_BYTES) {
+        return false;
+    }
+    let state = ckb::group_input::<PoolState>(0).data;
+    if state.asset_a != Hash::zero() {
+        return false;
+    }
+    if (mode == DRAIN) || (mode == RELEASE) {
+        if (owner != authority) || (input_base != 0) || (output_base != 0) || (b_max != 0) || (shares != 0) || (min_a != 0) || (min_b != 0) || (a_max > MAX_NETWORK_FEE) {
+            return false;
+        }
+        return retire(mode, authority, a_max);
+    }
+    if (mode == 0) && ((owner != authority) || (ckb::cell_count(source::input(0)) != 4) || (ckb::cell_count(source::output(0)) != 8)) {
+        return false;
+    }
+    return check_pool(mode, input_base, output_base, new WitnessAmounts {
+        a_max,
+        b_max,
+        shares,
+        min_a,
+        min_b
+    }, owner);
+}
+
+private fn type_id() -> Hash {
+    return Hash::from_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00TYPE_ID");
+}
+
+private fn bound_reserve(index: u64, amount: u128, pool: Hash, controller: Hash, asset: Hash) -> bool {
+    let cell = source::input(index);
+    if ckb::cell_data_size(cell) != 112 {
+        return false;
+    }
+    let data = ckb::input::<ReserveData>(index).data;
+    ckb::require_cell_lock_script_hash_type(cell, reserve_code_hash(), 4);
+    ckb::require_cell_lock_args32(cell, ckb::cell_data_blake2b_span(cell, 16, 96).0);
+    if (data.amount != amount) || (data.pool != pool) || (data.controller != controller) || (data.asset != asset) {
+        return false;
+    }
+    if asset == Hash::zero() {
+        return !ckb::cell_has_type(cell) && (ckb::cell_capacity(cell) as u128 == ckb::cell_occupied_capacity(cell) as u128 + amount);
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    return true;
+}
+
+private fn wallet_settlement(first_funding: u64, refund_index: u64, owner: Hash, fee: u128, retired_capacity: u128,
+retained_capacity: u128) -> bool {
+    let count = ckb::cell_count(source::input(0));
+    if (count <= first_funding) || (count > first_funding + 4) {
+        return false;
+    }
+    let refund = source::output(refund_index);
+    if ckb::cell_has_type(refund) || (ckb::cell_data_size(refund) != 0) || (ckb::cell_capacity(refund) < ckb::cell_occupied_capacity(refund)) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(refund, owner);
+    let mut capacity = 0 as u128;
+    let mut index = first_funding;
+    while index < count {
+        let funding = source::input(index);
+        if ckb::cell_has_type(funding) || (ckb::cell_data_size(funding) != 0) {
+            return false;
+        }
+        ckb::require_cell_lock_hash(funding, owner);
+        capacity = capacity + ckb::cell_capacity(funding) as u128;
+        index = index + 1;
+    }
+    return (capacity >= fee) && (capacity + retired_capacity == ckb::cell_capacity(refund) as u128 + retained_capacity + fee);
+}
+
+private fn retire(mode: u64, owner: Hash, fee: u128) -> bool {
+    let input = source::input(0);
+    let controller = ckb::cell_lock_hash(source::group_input(0));
+    if (ckb::cell_count(source::group_input(0)) != 1) || (ckb::cell_data_size(input) != STATE_BYTES) {
+        return false;
+    }
+    let before = ckb::input::<PoolState>(0).data;
+    let config = ckb::cell_data_blake2b_span(input, 0, CONFIG_BYTES);
+    ckb::require_cell_lock_hash(input, controller);
+    ckb::require_cell_lock_args32(input, config.0);
+    ckb::require_cell_type_hash(input, before.pool);
+    ckb::require_cell_type_script_hash_type(input, type_id(), 1);
+    if (before.network != network_domain()) || (before.asset_a != Hash::zero()) || (before.asset_b == Hash::zero()) {
+        return false;
+    }
+    let state_capacity = ckb::cell_capacity(input) as u128;
+    let outputs = ckb::cell_count(source::output(0));
+    if mode == RELEASE {
+        return (outputs == 1) && (before.total_lp == 0) && (before.reserve_a == 0) && (before.reserve_b == 0) && wallet_settlement(1,
+        0, owner, fee, state_capacity, 0);
+    }
+    if (outputs != 3) || (before.total_lp != MINIMUM_LP) || (before.reserve_a == 0) || (before.reserve_a > MAX_AMOUNT) || (before.reserve_b == 0) || (before.reserve_b > MAX_AMOUNT) || (before.revision == 18446744073709551615) {
+        return false;
+    }
+    let marker = source::output(0);
+    if (ckb::cell_data_size(marker) != STATE_BYTES) || (ckb::cell_capacity(marker) as u128 != state_capacity) || (ckb::cell_data_blake2b_span(marker,
+    0, CONFIG_BYTES) != config) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(marker, controller);
+    ckb::require_cell_type_hash(marker, before.pool);
+    let after = ckb::output::<PoolState>(0).data;
+    if (after.reserve_a != 0) || (after.reserve_b != 0) || (after.total_lp != 0) || (after.revision != before.revision + 1) {
+        return false;
+    }
+    let predecessor = ckb::input_out_point_tx_hash(input);
+    let predecessor_index = ckb::input_out_point_index(input) as u64;
+    if (predecessor_index > 4294967293) || !bound_reserve(1, before.reserve_a, before.pool, controller,
+    before.asset_a) || !bound_reserve(2, before.reserve_b, before.pool, controller, before.asset_b) {
+        return false;
+    }
+    let native = source::input(1);
+    let token = source::input(2);
+    ckb::require_input_out_point(native, predecessor, predecessor_index + 1);
+    ckb::require_input_out_point(token, predecessor, predecessor_index + 2);
+    let minimum = source::input(3);
+    if ckb::cell_data_size(minimum) != 80 {
+        return false;
+    }
+    ckb::require_cell_type_hash(minimum, before.lp);
+    ckb::require_cell_lock_hash(minimum, before.minimum_lock);
+    let shares = ckb::input::<ShareData>(3).data;
+    if (shares.amount != MINIMUM_LP) || (shares.pool != before.pool) || (shares.pool_code != ckb::cell_lock_code_hash(input)) {
+        return false;
+    }
+    let token_payment = source::output(1);
+    if (ckb::cell_data_size(token_payment) != 16) || (ckb::cell_capacity(token_payment) != ckb::cell_occupied_capacity(token_payment)) {
+        return false;
+    }
+    ckb::require_cell_type_hash(token_payment, before.asset_b);
+    ckb::require_cell_type_script_hash_type(token_payment, asset_code_hash(), 4);
+    ckb::require_cell_lock_hash(token_payment, owner);
+    if ckb::output::<AssetData>(1).data.amount != before.reserve_b {
+        return false;
+    }
+    let released = ckb::cell_capacity(native) as u128 + ckb::cell_capacity(token) as u128 + ckb::cell_capacity(minimum) as u128;
+    return wallet_settlement(4, 2, owner, fee, released, ckb::cell_capacity(token_payment) as u128);
+}

@@ -1002,7 +1002,7 @@ private fn valid_balances(balances: PoolBalances) -> bool {
     return (reserve_a > 0) && (reserve_a <= MAX_AMOUNT) && (reserve_b > 0) && (reserve_b <= MAX_AMOUNT) && (total_lp >= MINIMUM_LP) && (total_lp <= MAX_AMOUNT);
 }
 
-private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
+public fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash) -> bool {
     return check_pool_lifecycle(mode, input_base, output_base, amounts, owner, false);
 }
 

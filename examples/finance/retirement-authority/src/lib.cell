@@ -1,0 +1,5 @@
+module finance_retirement_authority;
+// A deployment substitutes the full Lock hash before pinning its packages.
+public fn retirement_owner() -> Hash {
+    return Hash::zero();
+}
