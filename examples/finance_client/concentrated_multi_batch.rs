@@ -10,6 +10,7 @@ use super::{
 use std::collections::BTreeSet;
 
 pub const MODE: u64 = 73;
+pub const CLAIM_MODE: u64 = 74;
 pub const MAX_POOLS: usize = 3;
 pub const MAX_ASSETS: usize = 4;
 pub const MAX_OWNERS: usize = 4;
@@ -18,6 +19,8 @@ pub const HEADER_BYTES: usize = 24;
 pub const ROW_BYTES: usize = 104;
 const MAX_STEPS: usize = 16;
 const MAGIC: &[u8; 8] = b"CSBATCH2";
+const CLAIM_MAGIC: &[u8; 8] = b"CSBATCH3";
+const MAX_CLAIMS: usize = 2;
 
 pub struct Market {
     pub pool: Digest,
@@ -33,6 +36,7 @@ pub enum Action {
     Donate { pool: usize, amounts: [u64; 2] },
     Pay { recipient: usize, asset: usize, amount: u64 },
     Forfeit { pool: usize, side: usize, amount: u64 },
+    Redeem { claim: usize, amount: u64 },
 }
 
 #[derive(Clone, Copy)]
@@ -43,8 +47,17 @@ pub struct Operation {
 
 pub struct Execution {
     pub closing: Vec<Vec<u128>>,
+    pub redeemed: Vec<u128>,
     pub markets: Vec<Market>,
     pub tape: Vec<u8>,
+}
+
+pub struct ClaimCredit {
+    pub owner: usize,
+    pub asset: Digest,
+    pub vault: Digest,
+    pub ticket: u128,
+    pub supply: u128,
 }
 
 struct PoolPosting {
@@ -109,6 +122,11 @@ impl Row {
                 row.kind = 3;
                 row.pool = pool;
                 row.selector = side;
+                row.amount = amount;
+            }
+            Action::Redeem { claim, amount } => {
+                row.kind = 4;
+                row.selector = claim;
                 row.amount = amount;
             }
         }
@@ -176,6 +194,13 @@ impl Row {
                     && self.limit == 0
             }
             3 => self.selector <= 1 && self.recipient == 0 && self.amount != 0 && self.limit == 0,
+            4 => {
+                self.pool == 0
+                    && self.recipient == 0
+                    && self.amount != 0
+                    && self.limit == 0
+                    && ledger.claims.get(self.selector).is_some_and(|claim| claim[0] == self.owner)
+            }
             _ => false,
         }
     }
@@ -186,10 +211,12 @@ struct Ledger {
     sides: Vec<[usize; 2]>,
     opening: Vec<Vec<u128>>,
     balances: Vec<Vec<u128>>,
+    claims: Vec<[usize; 2]>,
+    redeemed: Vec<u128>,
 }
 
 impl Ledger {
-    fn new(assets: Vec<Digest>, sides: Vec<[usize; 2]>, opening: Vec<Vec<u128>>) -> Option<Self> {
+    fn new(assets: Vec<Digest>, sides: Vec<[usize; 2]>, opening: Vec<Vec<u128>>, claims: Vec<[usize; 2]>) -> Option<Self> {
         if !(2..=MAX_POOLS).contains(&sides.len())
             || !(2..=MAX_ASSETS).contains(&assets.len())
             || !(1..=MAX_OWNERS).contains(&opening.len())
@@ -197,13 +224,17 @@ impl Ledger {
             || assets.contains(&[0; 32])
             || sides.iter().any(|[a, b]| a == b || *a >= assets.len() || *b >= assets.len())
             || (0..assets.len()).any(|asset| !sides.iter().any(|pair| pair.contains(&asset)))
+            || claims.len() > MAX_CLAIMS
+            || claims.iter().any(|[owner, asset]| *owner >= opening.len() || *asset >= assets.len())
+            || 4 * sides.len() + opening.len() * assets.len() + 3 * claims.len() + 1 > 32
             || opening
                 .iter()
                 .any(|wallet| wallet.len() != assets.len() || wallet.iter().any(|balance| *balance > u128::from(MAX_AMOUNT)))
         {
             return None;
         }
-        Some(Self { assets, sides, balances: opening.clone(), opening })
+        let redeemed = vec![0; claims.len()];
+        Some(Self { assets, sides, balances: opening.clone(), opening, claims, redeemed })
     }
 
     fn post(&mut self, row: Row) -> Option<()> {
@@ -232,6 +263,12 @@ impl Ledger {
                     return None;
                 }
             }
+            4 => {
+                let asset = self.claims[row.selector][1];
+                let total = &mut self.redeemed[row.selector];
+                *total = total.checked_add(u128::from(row.amount)).filter(|amount| *amount <= u128::from(MAX_AMOUNT))?;
+                self.credit(row.owner, asset, row.amount)?;
+            }
             _ => return None,
         }
         Some(())
@@ -253,11 +290,17 @@ pub fn asset_catalog(markets: &[Market]) -> Vec<Digest> {
     markets.iter().flat_map(|market| market.assets).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-pub fn receipt_fields(pool: Digest, sponsor: Digest, owners: usize, operations: usize) -> [(&'static str, Vec<u8>); 6] {
+pub fn receipt_fields(
+    pool: Digest,
+    sponsor: Digest,
+    owners: usize,
+    operations: usize,
+    with_claims: bool,
+) -> [(&'static str, Vec<u8>); 6] {
     [
         ("pool", pool.to_vec()),
         ("owner", sponsor.to_vec()),
-        ("mode", MODE.to_le_bytes().to_vec()),
+        ("mode", (if with_claims { CLAIM_MODE } else { MODE }).to_le_bytes().to_vec()),
         ("specified", (owners as u64).to_le_bytes().to_vec()),
         ("limit", (operations as u64).to_le_bytes().to_vec()),
         ("price_limit", 0u128.to_le_bytes().to_vec()),
@@ -265,15 +308,28 @@ pub fn receipt_fields(pool: Digest, sponsor: Digest, owners: usize, operations: 
 }
 
 pub fn prepare(markets: Vec<Market>, opening: Vec<Vec<u128>>, operations: &[Operation]) -> Option<Execution> {
+    prepare_with_claims(markets, opening, operations, &[])
+}
+
+pub fn prepare_with_claims(
+    markets: Vec<Market>,
+    opening: Vec<Vec<u128>>,
+    operations: &[Operation],
+    claims: &[ClaimCredit],
+) -> Option<Execution> {
     let assets = asset_catalog(&markets);
     let sides = markets
         .iter()
         .map(|market| market.assets.map(|asset| assets.binary_search(&asset).expect("market asset in catalog")))
         .collect();
-    let mut ledger = Ledger::new(assets, sides, opening)?;
+    let claim_lanes =
+        claims.iter().map(|claim| Some([claim.owner, assets.binary_search(&claim.asset).ok()?])).collect::<Option<Vec<_>>>()?;
+    let mut ledger = Ledger::new(assets, sides, opening, claim_lanes)?;
     if !(1..=MAX_OPERATIONS).contains(&operations.len())
         || markets.iter().map(|market| market.pool).collect::<BTreeSet<_>>().len() != markets.len()
         || markets.iter().any(|market| !market.index.matches(market.pool, market.balances.root) || !reserves_fit(market.balances))
+        || claims.iter().map(|claim| claim.vault).collect::<BTreeSet<_>>().len() != claims.len()
+        || claims.iter().any(|claim| claim.ticket == 0 || claim.ticket > claim.supply || claim.supply > u128::from(MAX_AMOUNT))
     {
         return None;
     }
@@ -283,7 +339,7 @@ pub fn prepare(markets: Vec<Market>, opening: Vec<Vec<u128>>, operations: &[Oper
     let mut steps = Vec::new();
     for &operation in operations {
         let mut row = Row::operation(operation);
-        if row.kind != 2 {
+        if matches!(row.kind, 0 | 1 | 3) {
             let market = markets.get_mut(row.pool)?;
             let prior = market.take()?;
             let request = match operation.action {
@@ -308,18 +364,25 @@ pub fn prepare(markets: Vec<Market>, opening: Vec<Vec<u128>>, operations: &[Oper
     if steps.len() / STEP_BYTES > MAX_STEPS || used.into_iter().any(|used| !used) {
         return None;
     }
-    let mut tape = MAGIC.to_vec();
+    if ledger.redeemed.iter().zip(claims).any(|(spent, claim)| *spent == 0 || *spent > claim.ticket) {
+        return None;
+    }
+    let mut tape = if claims.is_empty() { MAGIC.to_vec() } else { CLAIM_MAGIC.to_vec() };
     tape.extend((ledger.sides.len() as u64).to_le_bytes());
     tape.extend((ledger.assets.len() as u64).to_le_bytes());
+    if !claims.is_empty() {
+        tape.extend((claims.len() as u64).to_le_bytes());
+    }
     tape.extend(ledger.assets.iter().flatten().copied());
     tape.extend(ledger.sides.iter().flatten().flat_map(|side| (*side as u64).to_le_bytes()));
+    tape.extend(ledger.claims.iter().flatten().flat_map(|lane| (*lane as u64).to_le_bytes()));
     tape.extend(ledger.opening.iter().flatten().flat_map(|balance| balance.to_le_bytes()));
     for row in rows {
         row.bytes(&mut tape);
     }
     tape.extend(steps);
     let markets = markets.into_iter().map(|market| finish(market?)).collect::<Option<Vec<_>>>()?;
-    Some(Execution { closing: ledger.balances, markets, tape })
+    Some(Execution { closing: ledger.balances, redeemed: ledger.redeemed, markets, tape })
 }
 
 fn apply_pool(mut market: Market, row: Row, request: Option<Request>) -> Option<PoolPosting> {
@@ -359,25 +422,41 @@ pub struct Replay {
     pub pools: usize,
     pub assets: Vec<Digest>,
     pub closing: Vec<Vec<u128>>,
+    pub redeemed: Vec<u128>,
     pub market: Market,
 }
 
 pub fn replay(mut market: Market, own: usize, owners: usize, operations: usize, tape: &[u8]) -> Option<Replay> {
-    if tape.get(..8)? != MAGIC || !(1..=MAX_OPERATIONS).contains(&operations) || !(1..=MAX_OWNERS).contains(&owners) {
+    if !(1..=MAX_OPERATIONS).contains(&operations) || !(1..=MAX_OWNERS).contains(&owners) {
         return None;
     }
     let word = |offset| usize::try_from(u64::from_le_bytes(tape.get(offset..offset + 8)?.try_into().ok()?)).ok();
+    let (header, claim_count) = match tape.get(..8)? {
+        magic if magic == MAGIC => (HEADER_BYTES, 0),
+        magic if magic == CLAIM_MAGIC => {
+            let count = word(24)?;
+            if !(1..=MAX_CLAIMS).contains(&count) {
+                return None;
+            }
+            (32, count)
+        }
+        _ => return None,
+    };
     let pools = word(8)?;
     let asset_count = word(16)?;
     if !(2..=MAX_POOLS).contains(&pools) || !(2..=MAX_ASSETS).contains(&asset_count) || own >= pools {
         return None;
     }
-    let maps = HEADER_BYTES + asset_count * 32;
-    let opening_offset = maps + pools * 16;
+    let maps = header + asset_count * 32;
+    let claim_offset = maps + pools * 16;
+    let opening_offset = claim_offset + claim_count * 16;
     let row_start = opening_offset + owners * asset_count * 16;
     let step_start = row_start + operations * ROW_BYTES;
-    let assets = tape.get(HEADER_BYTES..maps)?.chunks_exact(32).map(|asset| asset.try_into().ok()).collect::<Option<Vec<Digest>>>()?;
+    let assets = tape.get(header..maps)?.chunks_exact(32).map(|asset| asset.try_into().ok()).collect::<Option<Vec<Digest>>>()?;
     let sides = (0..pools).map(|index| Some([word(maps + 16 * index)?, word(maps + 16 * index + 8)?])).collect::<Option<Vec<_>>>()?;
+    let claims = (0..claim_count)
+        .map(|index| Some([word(claim_offset + 16 * index)?, word(claim_offset + 16 * index + 8)?]))
+        .collect::<Option<Vec<_>>>()?;
     let opening = tape
         .get(opening_offset..row_start)?
         .chunks_exact(asset_count * 16)
@@ -385,7 +464,7 @@ pub fn replay(mut market: Market, own: usize, owners: usize, operations: usize, 
             wallet.chunks_exact(16).map(|amount| Some(u128::from_le_bytes(amount.try_into().ok()?))).collect::<Option<Vec<_>>>()
         })
         .collect::<Option<Vec<_>>>()?;
-    let mut ledger = Ledger::new(assets, sides, opening)?;
+    let mut ledger = Ledger::new(assets, sides, opening, claims)?;
     if ledger.sides[own].map(|index| ledger.assets[index]) != market.assets {
         return None;
     }
@@ -395,7 +474,7 @@ pub fn replay(mut market: Market, own: usize, owners: usize, operations: usize, 
         let row = Row::parse(bytes)?;
         ledger.post(row)?;
         let limit = next_step.checked_add(row.steps.checked_mul(STEP_BYTES)?)?;
-        if row.kind != 2 {
+        if matches!(row.kind, 0 | 1 | 3) {
             used[row.pool] = true;
             if row.pool == own {
                 let posted = apply_pool(market, row, None)?;
@@ -412,8 +491,12 @@ pub fn replay(mut market: Market, own: usize, owners: usize, operations: usize, 
         }
         next_step = limit;
     }
-    if next_step != tape.len() || (next_step - step_start) / STEP_BYTES > MAX_STEPS || used.into_iter().any(|used| !used) {
+    if next_step != tape.len()
+        || (next_step - step_start) / STEP_BYTES > MAX_STEPS
+        || used.into_iter().any(|used| !used)
+        || ledger.redeemed.contains(&0)
+    {
         return None;
     }
-    Some(Replay { pools, assets: ledger.assets, closing: ledger.balances, market: finish(market)? })
+    Some(Replay { pools, assets: ledger.assets, closing: ledger.balances, redeemed: ledger.redeemed, market: finish(market)? })
 }

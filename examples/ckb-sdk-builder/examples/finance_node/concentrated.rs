@@ -218,7 +218,8 @@ impl Programs {
                 pin_policy(None)?;
                 extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child, extension_shape)?);
             }
-            if swap_entry == "verify_claim_funding" || selection.fee_claims || claim_extension {
+            let multi_claim = matches!(swap_entry, "verify_multi_claim_batch" | "verify_multi_claim_batch_replay");
+            if swap_entry == "verify_claim_funding" || selection.fee_claims || claim_extension || multi_claim {
                 super::backed_claims::pin_claim_deployment(finance, node, &asset, &reserve, &state_lock, None)?;
                 let claim = Program::compile_entry(
                     &finance.join("claims"),
@@ -226,6 +227,8 @@ impl Programs {
                     EntrySelection::Action(
                         if selection.fee_claims {
                             "verify_reserve_deposit"
+                        } else if multi_claim {
+                            "verify_range_batch"
                         } else if swap_entry == "verify_mixed_extension_pair" {
                             "verify_range_extension_pair"
                         } else if claim_extension {

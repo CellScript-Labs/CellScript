@@ -185,6 +185,8 @@ enum ConcentratedWalletSettlement {
     OrderedBatch,
     MultiBatch,
     MultiBatchReplay,
+    MultiClaimBatch,
+    MultiClaimBatchReplay,
     ClaimFunding,
     GovernedFees,
     ProtocolTreasury,
@@ -209,6 +211,8 @@ impl ConcentratedWalletSettlement {
             Self::OrderedBatch => "concentrated-ordered-batch",
             Self::MultiBatch => "concentrated-multi-batch",
             Self::MultiBatchReplay => "concentrated-multi-batch-replay",
+            Self::MultiClaimBatch => "concentrated-multi-claim-batch",
+            Self::MultiClaimBatchReplay => "concentrated-multi-claim-batch-replay",
             Self::ClaimFunding => "concentrated-claim-batch",
             Self::GovernedFees => "concentrated-governed-fees",
             Self::ProtocolTreasury => "concentrated-protocol-treasury",
@@ -233,6 +237,8 @@ impl ConcentratedWalletSettlement {
             Self::OrderedBatch => "verify_ordered_batch",
             Self::MultiBatch => "verify_multi_batch",
             Self::MultiBatchReplay => "verify_multi_batch_replay",
+            Self::MultiClaimBatch => "verify_multi_claim_batch",
+            Self::MultiClaimBatchReplay => "verify_multi_claim_batch_replay",
             Self::ClaimFunding => "verify_claim_funding",
             Self::GovernedFees => "verify_governed",
             Self::ProtocolTreasury => "verify_treasury",
@@ -391,6 +397,8 @@ impl Options {
                         "concentrated-ordered-batch" => Some(ConcentratedWalletSettlement::OrderedBatch),
                         "concentrated-multi-batch" => Some(ConcentratedWalletSettlement::MultiBatch),
                         "concentrated-multi-batch-replay" => Some(ConcentratedWalletSettlement::MultiBatchReplay),
+                        "concentrated-multi-claim-batch" => Some(ConcentratedWalletSettlement::MultiClaimBatch),
+                        "concentrated-multi-claim-batch-replay" => Some(ConcentratedWalletSettlement::MultiClaimBatchReplay),
                         "concentrated-claim-batch" => Some(ConcentratedWalletSettlement::ClaimFunding),
                         "concentrated-governed-fees" => Some(ConcentratedWalletSettlement::GovernedFees),
                         "concentrated-protocol-treasury" => Some(ConcentratedWalletSettlement::ProtocolTreasury),
@@ -1221,7 +1229,12 @@ fn execute(options: &Options) -> Result<()> {
                 concentrated_pools = Some(concentrated::run_ordered_batch(&mut node, &programs)?);
             } else if matches!(
                 options.concentrated_wallet_settlement,
-                Some(ConcentratedWalletSettlement::MultiBatch | ConcentratedWalletSettlement::MultiBatchReplay)
+                Some(
+                    ConcentratedWalletSettlement::MultiBatch
+                        | ConcentratedWalletSettlement::MultiBatchReplay
+                        | ConcentratedWalletSettlement::MultiClaimBatch
+                        | ConcentratedWalletSettlement::MultiClaimBatchReplay
+                )
             ) {
                 concentrated_pools = Some(concentrated::run_multi_batch(&mut node, &programs)?);
             } else if matches!(

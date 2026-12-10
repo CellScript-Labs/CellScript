@@ -427,7 +427,7 @@ fn advance(
         }
         let treasury = matches!(key.fee_policy, Some(PoolFeePolicy::Treasury(_)));
         let external = matches!(key.fee_policy, Some(PoolFeePolicy::ExternalTreasury(_)));
-        if mode == multi_batch::MODE {
+        if matches!(mode, multi_batch::MODE | multi_batch::CLAIM_MODE) {
             if key.fee_policy.is_some() || !state_output.is_multiple_of(4) || price_limit != 0 {
                 return None;
             }
@@ -446,8 +446,10 @@ fn advance(
             let replay = multi_batch::replay(market, own, usize::try_from(specified).ok()?, usize::try_from(limit).ok()?, &tape)?;
             let owners = replay.closing.len();
             let assets = replay.assets.len();
-            if tx.inputs().len() != 3 * replay.pools + owners * assets + 1
-                || tx.outputs().len() != 4 * replay.pools + owners * assets + 1
+            let claims = replay.redeemed.len();
+            if (mode == multi_batch::CLAIM_MODE) != (claims > 0)
+                || tx.inputs().len() != 3 * replay.pools + owners * assets + claims * 3 + 1
+                || tx.outputs().len() != 4 * replay.pools + owners * assets + claims * 3 + 1
                 || !matching_multi_outputs(tx, 4 * replay.pools, &output.lock(), &replay)
             {
                 return None;

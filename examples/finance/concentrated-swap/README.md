@@ -457,3 +457,32 @@ the tape. The SDK recovers each updated tick index from the committed
 transcript and that pool's own predecessor.
 
 [Paired node acceptance](../../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
+
+## Claim redemption in the multi-pool ledger
+
+The mode 74 entrypoints use the `CSBATCH3` transcript. Its 32-byte
+header adds a Claim count after the asset count. After the asset
+table and per-pool asset pairs, each Claim has two signed `u64`
+coordinates for the wallet and asset. The opening wallet balances,
+operation rows and curve steps follow. Operation kind 4 releases
+underlying assets from a selected Claim into the holder's balance
+at the row's position in the tape. Later operations can use that
+credit. The ordinary pool selector and unused fields are zero.
+
+Each of the one or two Claims adds a vault, its live reserve and
+one ticket after the wallet input Cells. The corresponding outputs
+contain the continuing vault and reserve, and the residual ticket
+or a full capacity refund. The capacity sponsor remains last. The
+ordinary pool and Claim witness coordinates continue to select
+their real input and output Cells.
+
+The exact Claim deployment verifies the physical supply, reserve
+and ticket changes, the ordered wallet postings, and each affected
+pool's actual reserve deltas. Each pool receipt binds the Claim
+deployment and verifies the same wallet and Claim statement.
+`verify_multi_claim_batch` checks its own pool curve.
+`verify_multi_claim_batch_replay` also checks the peer curves.
+Both accept the same bounds and require every peer.
+
+[Claim custody and capacity](../claims/README.md#claim-redemption-in-a-concentrated-batch) ·
+[Paired node acceptance](../../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)

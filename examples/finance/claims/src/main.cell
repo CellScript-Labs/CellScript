@@ -6,6 +6,8 @@ use finance_concentrated_extension_deployment::extension_vault_code_hash;
 use finance_concentrated_extension_policy::{extension_order, extension_debits, extension_shape, extension_mode};
 use finance_concentrated_extension_policy::{extension_mixed_pair_mode, extension_mixed_pair_order, extension_mixed_pair_shape, EXTENSION_MIXED_PAIR_TAPE_INDEX, EXTENSION_PAIR_TAPE};
 use finance_concentrated_fee_policy::standard_signing_code;
+use finance_concentrated_batch::{MultiBatch, read_multi_batch, multi_asset, multi_side, multi_claim,
+    check_multi_wallets, batch_claim_amount, read_batch_operation, CLAIM_BATCH_MODE, MULTI_BATCH_OPERATION_BYTES};
 use finance_layouts::{AssetData, PoolState, ReserveData, ShareData};
 
 private const MAX_AMOUNT: u128 = 1000000000000;
@@ -51,6 +53,10 @@ public action verify_range_extension(witness vault_input: u64, witness vault_out
 
 public action verify_range_extension_pair(witness vault_input: u64, witness vault_output: u64) {
     require valid_transition(vault_input, vault_output, 3, false);
+}
+
+public action verify_range_batch(witness vault_input: u64, witness vault_output: u64) {
+    require valid_transition(vault_input, vault_output, 4, false);
 }
 
 // The source selector applies to deposits in the opted-in Claim deployment.
@@ -176,9 +182,172 @@ range: u64, from_reserve: bool) -> bool {
         return valid_deposit(vault_input + 2, vault_output + 2, next.supply - prior.supply, vault, code, next.asset, output_count);
     }
     if (next.supply < prior.supply) {
+        let receipt = source::output(3);
+        if (range == 4) && (output_count > 3) && (ckb::cell_data_size(receipt) == 104) &&
+            (ckb::cell_data_u64_le(receipt, 64) == CLAIM_BATCH_MODE) {
+            return valid_batch_release(vault_input, vault_output, code);
+        }
         return valid_release(vault_input + 2, vault_output + 2, prior.supply - next.supply, vault, code, next.asset, output_count, range);
     }
     return false;
+}
+
+public fn check_batch_claims(batch: MultiBatch, code: Hash) -> bool {
+    if (batch.claims != 0) && (code == Hash::zero()) {
+        return false;
+    }
+    for index in 0..2 {
+        if index >= batch.claims {
+            break;
+        }
+        if !valid_batch_claim(batch, code, index) {
+            return false;
+        }
+    }
+    return true;
+}
+
+private fn valid_batch_claim(batch: MultiBatch, code: Hash, index: u64) -> bool {
+    let claim = multi_claim(batch, index);
+    let amount = batch_claim_amount(batch, index);
+    if (amount == 0) || (amount > MAX_AMOUNT) || (claim.owner >= batch.owners) || (claim.asset >= batch.assets) {
+        return false;
+    }
+    let offset = batch.owners * batch.assets + 3 * index;
+    let vault_input = 3 * batch.pools + offset;
+    let vault_output = 4 * batch.pools + offset;
+    let before = source::input(vault_input);
+    let after = source::output(vault_output);
+    let ticket = source::input(vault_input + 2);
+    let owner = ckb::cell_lock_hash(source::input(3 * batch.pools + claim.owner * batch.assets));
+    if (ckb::cell_data_size(before) != VAULT_BYTES) || (ckb::cell_data_size(after) != VAULT_BYTES) ||
+        (ckb::cell_data_size(ticket) != CLAIM_BYTES) {
+        return false;
+    }
+    let vault = ckb::cell_type_hash(before);
+    ckb::require_cell_type_script_hash_type(before, code, 4);
+    ckb::require_cell_type_hash(after, vault);
+    ckb::require_cell_type_script_hash_type(ticket, code, 4);
+    ckb::require_cell_type_args32(ticket, vault.0);
+    ckb::require_cell_lock_hash(ticket, owner);
+    ckb::require_cell_lock_script_hash_type(ticket, standard_signing_code(), 4);
+    let opening = ckb::input::<ClaimVault>(vault_input).data;
+    let closing = ckb::output::<ClaimVault>(vault_output).data;
+    let ticket_amount = ckb::input::<ClaimData>(vault_input + 2).data.amount;
+    return (opening.asset == multi_asset(batch, claim.asset)) && (closing.asset == opening.asset) &&
+        (opening.supply <= MAX_AMOUNT) && (opening.supply >= amount) && (closing.supply == opening.supply - amount) &&
+        (ticket_amount <= MAX_AMOUNT) && (ticket_amount >= amount) &&
+        valid_claim_change(vault_output + 2, owner, ckb::cell_type_hash(ticket), ticket_amount - amount, ckb::cell_capacity(ticket));
+}
+
+private fn valid_batch_release(vault_input: u64, vault_output: u64, code: Hash) -> bool {
+    let first = source::output(3);
+    let batch = read_multi_batch(ckb::cell_data_u64_le(first, 72), ckb::cell_data_u64_le(first, 80), true);
+    if !batch.accepted {
+        return false;
+    }
+    let base = 3 * batch.pools + batch.owners * batch.assets;
+    if (vault_input < base) || ((vault_input - base) % 3 != 0) ||
+        ((vault_input - base) / 3 >= batch.claims) || (vault_output != vault_input + batch.pools) {
+        return false;
+    }
+    let sponsor = ckb::cell_lock_hash(source::input(3 * batch.pools));
+    return valid_batch_reserves(batch, sponsor) && check_multi_wallets(batch, sponsor) && check_batch_claims(batch, code);
+}
+
+private struct BatchReceiptOrigin has fixed, serializable {
+    pool: Hash,
+    previous_tx: Hash,
+    previous_index: u32,
+}
+
+private fn valid_batch_reserves(batch: MultiBatch, sponsor: Hash) -> bool {
+    let receipt_code = ckb::cell_type_code_hash(source::output(3));
+    for pool in 0..3 {
+        if pool >= batch.pools {
+            break;
+        }
+        let input = 3 * pool;
+        let output = 4 * pool;
+        if !valid_range_scope(input, output) {
+            return false;
+        }
+        let state = source::input(input);
+        let identity = ckb::cell_type_hash(state);
+        let controller = ckb::cell_lock_hash(state);
+        let receipt = source::output(output + 3);
+        if (ckb::cell_data_size(receipt) != 104) ||
+            (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) != identity) ||
+            (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 32)) != sponsor) ||
+            (ckb::cell_data_u64_le(receipt, 64) != CLAIM_BATCH_MODE) ||
+            (ckb::cell_data_u64_le(receipt, 72) != batch.owners) ||
+            (ckb::cell_data_u64_le(receipt, 80) != batch.operations) ||
+            (ckb::cell_data_u64_le(receipt, 88) != 0) || (ckb::cell_data_u64_le(receipt, 96) != 0) {
+            return false;
+        }
+        ckb::require_cell_lock_hash(receipt, sponsor);
+        ckb::require_cell_type_script_hash_type(receipt, receipt_code, 4);
+        let origin = ckb::hash_data_packed(new BatchReceiptOrigin {
+            pool: identity,
+            previous_tx: ckb::input_out_point_tx_hash(state),
+            previous_index: ckb::input_out_point_index(state),
+        });
+        ckb::require_cell_type_args32(receipt, origin.0);
+        let key = ckb::input::<RangePoolState>(input).data;
+        for side in 0..2 {
+            let lane = multi_side(batch, pool, side);
+            let asset = if side == 0 { key.asset_a } else { key.asset_b };
+            let reserve = source::input(input + side + 1);
+            if (lane >= batch.assets) || (multi_asset(batch, lane) != asset) ||
+                (ckb::cell_data_size(reserve) != RESERVE_BYTES) {
+                return false;
+            }
+            let opening = ckb::input::<ReserveData>(input + side + 1).data.amount;
+            let closing = posted_batch_reserve(batch, pool, side, opening);
+            if (closing > MAX_AMOUNT) || !range_reserve(input, side + 1, asset, opening) ||
+                !reserve_output(output + side + 1, closing, identity, controller, asset) ||
+                (ckb::cell_capacity(reserve) != ckb::cell_capacity(source::output(output + side + 1))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+private fn posted_batch_reserve(batch: MultiBatch, pool: u64, side: u64, opening: u128) -> u128 {
+    if opening > MAX_AMOUNT {
+        return MAX_AMOUNT + 1;
+    }
+    let mut amount = opening;
+    for slot in 0..8 {
+        if slot >= batch.operations {
+            break;
+        }
+        let offset = batch.table + slot * MULTI_BATCH_OPERATION_BYTES;
+        let operation = read_batch_operation(batch.proof_index, offset);
+        let selected = witness::u64_le(source::input(batch.proof_index), offset + 96);
+        if selected != pool {
+            continue;
+        }
+        if operation.kind == 0 {
+            if (operation.selector % 2) == side {
+                amount = amount + operation.gross as u128;
+            } else {
+                if amount < operation.payout as u128 {
+                    return MAX_AMOUNT + 1;
+                }
+                amount = amount - operation.payout as u128;
+            }
+        } else if operation.kind == 1 {
+            amount = amount + (if side == 0 { operation.amount } else { operation.bound });
+        } else if (operation.kind == 3) && (operation.selector == side) {
+            amount = amount + operation.amount;
+        }
+        if amount > MAX_AMOUNT {
+            return MAX_AMOUNT + 1;
+        }
+    }
+    return amount;
 }
 
 private fn native_deposit(input_index: u64, ticket_index: u64, added: u128, vault: Hash, code: Hash) -> bool {

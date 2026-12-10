@@ -825,6 +825,15 @@ cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
   --cellc target/debug/cellc
 ```
 
+Use `--lane concentrated-multi-claim-batch` and
+`--lane concentrated-multi-claim-batch-replay` with the same
+comparison command for settlement with Claim redemption. A wallet
+starts without underlying assets. It spends an A Claim in full and
+partially redeems a B Claim. Its B payment uses both the earlier
+swap proceeds and the Claim redemption. The comparison follows
+both live vaults, reconstructs the debit at each row and reconciles
+the residual ticket and capacity refund with the actual successors.
+
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
   --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \

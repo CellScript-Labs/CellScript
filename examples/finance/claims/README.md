@@ -199,6 +199,24 @@ binds the exact Claim artifact, checks the realised debit and payout, and
 replays the pool's authenticated swap. The original `verify` deployment
 continues to handle the constant-product and native pool paths.
 
+### Claim redemption in a concentrated batch
+
+The `verify_range_batch` deployment also releases typed backing into
+the ordered ledger shared by several concentrated pools. A signed
+redemption credits the actual ticket holder at the point where the
+row occurs. Every debit uses the balance at that point in the tape.
+The vault independently checks that its supply and backing fall by
+the sum of its redemption rows. A partial release preserves the
+ticket's Type, Lock and capacity. A full release returns its capacity
+under the same Lock.
+
+The Claim verifier follows the exact reserve siblings of each pool
+and reconciles the signed reserve deltas, every wallet opening and
+closing amount, and each vault's own input and output coordinates.
+The receipt verifies curve fills and pins the exact Claim code.
+
+[Shared settlement layout](../concentrated-swap/README.md#claim-redemption-in-the-multi-pool-ledger)
+
 ### Protocol fee reserve deposits
 
 Use the `verify_reserve_deposit` Claim artifact to collect concentrated

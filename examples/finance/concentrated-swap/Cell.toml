@@ -6,6 +6,7 @@ version = "0.1.0"
 entry = "src/main.cell"
 
 [dependencies]
+finance_concentrated_batch = { path = "../concentrated-batch" }
 finance_concentrated_extension_deployment = { path = "../concentrated-extension-deployment" }
 finance_concentrated_extension_policy = { path = "../concentrated-extension-policy" }
 finance_concentrated_fee_vault = { path = "../concentrated-fee-vault" }

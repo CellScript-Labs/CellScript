@@ -3,7 +3,9 @@ module finance_concentrated_swap;
 use finance_concentrated_extension_deployment::extension_vault_code_hash;
 use finance_concentrated_extension_policy::{extension_order, extension_shape, extension_debits, extension_pair_order, extension_pair_shape, EXTENSION_PAIR_HEADER, EXTENSION_PAIR_TAPE};
 use finance_concentrated_extension_policy::{extension_mixed_pair_mode, extension_mixed_pair_order, extension_mixed_pair_shape, EXTENSION_MIXED_PAIR_TAPE_INDEX};
-use finance_claims::{ClaimData, ClaimVault};
+use finance_claims::{ClaimData, ClaimVault, check_batch_claims};
+use finance_concentrated_batch::{MultiBatch, read_batch_operation, opening_batch_balance,
+    multi_asset, multi_side, check_multi_wallets, read_multi_batch, MULTI_BATCH_MODE, CLAIM_BATCH_MODE, MULTI_BATCH_OPERATION_BYTES};
 use finance_concentrated_claim_deployment::range_claim_code_hash;
 
 use finance_concentrated_fee_deployment::{fee_policy_code_hash, fee_claim_code_hash};
@@ -71,10 +73,6 @@ private const ORDERED_BATCH_MODE: u64 = 72;
 private const ORDERED_BATCH_MAGIC: u64 = 0x3148435441425343;
 private const ORDERED_BATCH_OPERATION_BYTES: u64 = 96;
 private const ORDERED_BATCH_TAPE_BYTES: u64 = 17960;
-private const MULTI_BATCH_MODE: u64 = 73;
-private const MULTI_BATCH_MAGIC: u64 = 0x3248435441425343;
-private const MULTI_BATCH_OPERATION_BYTES: u64 = 104;
-private const MULTI_BATCH_TAPE_BYTES: u64 = 18344;
 
 public resource SwapReceipt has store {
     pool: Hash,
@@ -312,7 +310,7 @@ public action verify_ordered_batch(witness input_index: u64, witness output_inde
 
 public action verify_multi_batch() {
     if ckb::cell_count(source::group_input(0)) == 0 {
-        require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(false);
+        require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(false, false);
     } else {
         require refund_multi_batch();
     }
@@ -320,7 +318,23 @@ public action verify_multi_batch() {
 
 public action verify_multi_batch_replay() {
     if ckb::cell_count(source::group_input(0)) == 0 {
-        require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(true);
+        require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(true, false);
+    } else {
+        require refund_multi_batch();
+    }
+}
+
+public action verify_multi_claim_batch() {
+    if ckb::cell_count(source::group_input(0)) == 0 {
+        require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(false, true);
+    } else {
+        require refund_multi_batch();
+    }
+}
+
+public action verify_multi_claim_batch_replay() {
+    if ckb::cell_count(source::group_input(0)) == 0 {
+        require (ckb::cell_count(source::group_output(0)) == 1) && valid_multi_batch(true, true);
     } else {
         require refund_multi_batch();
     }
@@ -1577,51 +1591,6 @@ private struct BatchWallet has fixed {
     b: u128,
 }
 
-private struct BatchOperation has fixed {
-    kind: u64,
-    owner: u64,
-    selector: u64,
-    recipient: u64,
-    amount: u128,
-    bound: u128,
-    price_limit: u128,
-    closing_tick: u64,
-    steps: u64,
-    gross: u64,
-    payout: u64,
-}
-
-private fn read_batch_operation(proof_index: u64, offset: u64) -> BatchOperation {
-    let witness = source::input(proof_index);
-    return new BatchOperation {
-        kind: witness::u64_le(witness, offset),
-        owner: witness::u64_le(witness, offset + 8),
-        selector: witness::u64_le(witness, offset + 16),
-        recipient: witness::u64_le(witness, offset + 24),
-        amount: witness::u64_le(witness, offset + 32) as u128,
-        bound: witness::u64_le(witness, offset + 40) as u128,
-        price_limit: read_u128(proof_index, offset + 48),
-        closing_tick: witness::u64_le(witness, offset + 64),
-        steps: witness::u64_le(witness, offset + 72),
-        gross: witness::u64_le(witness, offset + 80),
-        payout: witness::u64_le(witness, offset + 88),
-    };
-}
-
-private fn opening_batch_balance(index: u64, owner: Hash, asset: Hash) -> u128 {
-    let input = source::input(index);
-    ckb::require_cell_lock_hash(input, owner);
-    if !ckb::cell_has_type(input) {
-        return if ckb::cell_data_size(input) == 0 { 0 as u128 } else { MAX_AMOUNT + 1 };
-    }
-    if ckb::cell_data_size(input) != 16 {
-        return MAX_AMOUNT + 1;
-    }
-    ckb::require_cell_type_hash(input, asset);
-    let amount = ckb::input::<AssetData>(index).data.amount;
-    return if amount == 0 { MAX_AMOUNT + 1 } else { amount };
-}
-
 private fn valid_ordered_batch() -> bool {
     if (ckb::cell_data_size(source::input(0)) != 504) || (ckb::cell_data_size(source::output(0)) != 504) ||
         (ckb::cell_data_size(source::output(3)) != 104) {
@@ -1857,54 +1826,17 @@ private fn valid_ordered_batch() -> bool {
         (successor.idle_surplus_a == surplus_a) && (successor.idle_surplus_b == surplus_b);
 }
 
-private struct MultiBatch has fixed {
-    pools: u64,
-    assets: u64,
-    owners: u64,
-    operations: u64,
-    proof_index: u64,
-    start: u64,
-    openings: u64,
-    table: u64,
-    steps: u64,
-    step_count: u64,
-}
-
-private fn valid_multi_batch(replay_all: bool) -> bool {
-    let inputs = ckb::cell_count(source::input(0));
-    let outputs = ckb::cell_count(source::output(0));
+private fn valid_multi_batch(replay_all: bool, with_claims: bool) -> bool {
     let current = source::group_output(0);
-    if (inputs > 32) || (outputs > 32) || (ckb::cell_data_size(current) != 104) ||
-        (ckb::cell_data_u64_le(current, 64) != MULTI_BATCH_MODE) {
+    if (ckb::cell_data_size(current) != 104) ||
+        (ckb::cell_data_u64_le(current, 64) != (if with_claims { CLAIM_BATCH_MODE } else { MULTI_BATCH_MODE })) {
         return false;
     }
-    let source_view = source::input(outputs);
-    let tape = witness::bounded_output_type(source_view, MULTI_BATCH_TAPE_BYTES);
-    let raw = witness::bounded_raw(source_view, 65536);
-    if (tape.size < 24) || (raw.size < tape.size) || (witness::u64_le(tape, 0) != MULTI_BATCH_MAGIC) {
+    let batch = read_multi_batch(ckb::cell_data_u64_le(current, 72), ckb::cell_data_u64_le(current, 80), with_claims);
+    if !batch.accepted {
         return false;
     }
-    let pools = witness::u64_le(tape, 8);
-    let assets = witness::u64_le(tape, 16);
-    let owners = ckb::cell_data_u64_le(current, 72);
-    let operations = ckb::cell_data_u64_le(current, 80);
-    if (pools < 2) || (pools > 3) || (assets < 2) || (assets > 4) ||
-        (owners == 0) || (owners > 4) || (operations == 0) || (operations > 8) ||
-        (inputs != pools * 3 + owners * assets + 1) || (outputs != pools * 4 + owners * assets + 1) {
-        return false;
-    }
-    let openings = 24 + assets * 32 + pools * 16;
-    let table = openings + owners * assets * 16;
-    let steps = table + operations * MULTI_BATCH_OPERATION_BYTES;
-    if (tape.size < steps) || ((tape.size - steps) % STEP_BYTES != 0) || ((tape.size - steps) / STEP_BYTES > 16) {
-        return false;
-    }
-    let start = raw.size - tape.size;
-    let batch = new MultiBatch {
-        pools: pools, assets: assets, owners: owners, operations: operations, proof_index: outputs,
-        start: start, openings: start + openings, table: start + table, steps: start + steps,
-        step_count: (tape.size - steps) / STEP_BYTES,
-    };
+    let pools = batch.pools;
     let mut own = pools;
     for index in 0..3 {
         if index >= pools {
@@ -1922,6 +1854,9 @@ private fn valid_multi_batch(replay_all: bool) -> bool {
     if !authenticate_multi_receipts(batch, own, sponsor) || !check_multi_wallets(batch, sponsor) {
         return false;
     }
+    if with_claims && !check_batch_claims(batch, range_claim_code_hash()) {
+        return false;
+    }
     for index in 0..3 {
         if index >= pools {
             break;
@@ -1931,14 +1866,6 @@ private fn valid_multi_batch(replay_all: bool) -> bool {
         }
     }
     return true;
-}
-
-private fn multi_asset(batch: MultiBatch, index: u64) -> Hash {
-    return Hash::from_bytes(witness::bytes32(source::input(batch.proof_index), batch.start + 24 + 32 * index));
-}
-
-private fn multi_side(batch: MultiBatch, pool: u64, side: u64) -> u64 {
-    return witness::u64_le(source::input(batch.proof_index), batch.start + 24 + 32 * batch.assets + 16 * pool + 8 * side);
 }
 
 private fn authenticate_multi_receipts(batch: MultiBatch, own: u64, sponsor: Hash) -> bool {
@@ -1970,7 +1897,7 @@ private fn authenticate_multi_receipts(batch: MultiBatch, own: u64, sponsor: Has
             (state.fee_mode != 0) || (state.hook_permissions != 0) ||
             (a >= batch.assets) || (b >= batch.assets) || (a == b) ||
             (multi_asset(batch, a) != state.asset_a) || (multi_asset(batch, b) != state.asset_b) ||
-            (command.pool != pool) || (command.owner != sponsor) || (command.mode != MULTI_BATCH_MODE) ||
+            (command.pool != pool) || (command.owner != sponsor) || (command.mode != (if batch.claims == 0 { MULTI_BATCH_MODE } else { CLAIM_BATCH_MODE })) ||
             (command.specified != batch.owners) || (command.limit != batch.operations) || (command.price_limit != 0) {
             return false;
         }
@@ -2011,142 +1938,6 @@ private fn authenticate_multi_receipts(batch: MultiBatch, own: u64, sponsor: Has
     return true;
 }
 
-private fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
-    let last_input = source::input(3 * batch.pools + batch.owners * batch.assets);
-    let last_output = source::output(batch.proof_index - 1);
-    ckb::require_cell_lock_hash(last_input, sponsor);
-    ckb::require_cell_lock_hash(last_output, sponsor);
-    if ckb::cell_has_type(last_input) || ckb::cell_has_type(last_output) ||
-        (ckb::cell_data_size(last_input) != 0) || (ckb::cell_data_size(last_output) != 0) {
-        return false;
-    }
-    let zero = 0 as u128;
-    let mut wallets = [zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero, zero];
-    for index in 0..4 {
-        if index >= batch.owners {
-            break;
-        }
-        let slot = index * batch.assets;
-        let input = source::input(3 * batch.pools + slot);
-        let owner = ckb::cell_lock_hash(input);
-        ckb::require_cell_lock_script_hash_type(input, standard_signing_code(), 4);
-        for earlier in 0..4 {
-            if earlier >= index {
-                break;
-            }
-            if owner == ckb::cell_lock_hash(source::input(3 * batch.pools + earlier * batch.assets)) {
-                return false;
-            }
-        }
-        for asset in 0..4 {
-            if asset >= batch.assets {
-                break;
-            }
-            let amount = opening_batch_balance(3 * batch.pools + slot + asset, owner, multi_asset(batch, asset));
-            if (amount > MAX_AMOUNT) || (amount != read_u128(batch.proof_index, batch.openings + (slot + asset) * 16)) {
-                return false;
-            }
-            wallets[slot + asset] = amount;
-        }
-    }
-    let mut steps = 0;
-    for index in 0..8 {
-        if index >= batch.operations {
-            break;
-        }
-        let offset = batch.table + index * MULTI_BATCH_OPERATION_BYTES;
-        let operation = read_batch_operation(batch.proof_index, offset);
-        let pool = witness::u64_le(source::input(batch.proof_index), offset + 96);
-        if (operation.owner >= batch.owners) || (pool >= batch.pools) || (operation.amount > MAX_AMOUNT) ||
-            (operation.bound > MAX_AMOUNT) || (operation.kind > 3) {
-            return false;
-        }
-        let slot = operation.owner * batch.assets;
-        if operation.kind == 0 {
-            if (operation.selector > 3) || (operation.recipient != 0) ||
-                (operation.steps == 0) || (operation.steps > 8) || (operation.steps > batch.step_count - steps) ||
-                (operation.gross == 0) || (operation.gross as u128 > MAX_AMOUNT) ||
-                (operation.payout == 0) || (operation.payout as u128 > MAX_AMOUNT) {
-                return false;
-            }
-            let side = operation.selector % 2;
-            let sold = slot + multi_side(batch, pool, side);
-            let bought = slot + multi_side(batch, pool, 1 - side);
-            if (wallets[sold] < operation.gross as u128) || (wallets[bought] + operation.payout as u128 > MAX_AMOUNT) {
-                return false;
-            }
-            wallets[sold] = wallets[sold] - operation.gross as u128;
-            wallets[bought] = wallets[bought] + operation.payout as u128;
-            steps = steps + operation.steps;
-        } else {
-            if (operation.price_limit != 0) || (operation.closing_tick != 0) ||
-                (operation.steps != 0) || (operation.gross != 0) || (operation.payout != 0) ||
-                ((operation.amount == 0) && (operation.bound == 0)) {
-                return false;
-            }
-            if operation.kind == 1 {
-                let a = slot + multi_side(batch, pool, 0);
-                let b = slot + multi_side(batch, pool, 1);
-                if (operation.selector != 0) || (operation.recipient != 0) ||
-                    (wallets[a] < operation.amount) || (wallets[b] < operation.bound) {
-                    return false;
-                }
-                wallets[a] = wallets[a] - operation.amount;
-                wallets[b] = wallets[b] - operation.bound;
-            } else {
-                if (operation.amount == 0) || (operation.bound != 0) {
-                    return false;
-                }
-                if operation.kind == 2 {
-                    if (pool != 0) || (operation.selector >= batch.assets) ||
-                        (operation.recipient >= batch.owners) || (operation.recipient == operation.owner) {
-                        return false;
-                    }
-                    let from = slot + operation.selector;
-                    let to = operation.recipient * batch.assets + operation.selector;
-                    if (wallets[from] < operation.amount) || (wallets[to] + operation.amount > MAX_AMOUNT) {
-                        return false;
-                    }
-                    wallets[from] = wallets[from] - operation.amount;
-                    wallets[to] = wallets[to] + operation.amount;
-                } else {
-                    if (operation.selector > 1) || (operation.recipient != 0) {
-                        return false;
-                    }
-                    let from = slot + multi_side(batch, pool, operation.selector);
-                    let opening = read_u128(batch.proof_index, batch.openings + from * 16);
-                    if (wallets[from] < opening) || (operation.amount > wallets[from] - opening) {
-                        return false;
-                    }
-                    wallets[from] = wallets[from] - operation.amount;
-                }
-            }
-        }
-    }
-    if steps != batch.step_count {
-        return false;
-    }
-    for index in 0..4 {
-        if index >= batch.owners {
-            break;
-        }
-        let slot = index * batch.assets;
-        let owner = ckb::cell_lock_hash(source::input(3 * batch.pools + slot));
-        for asset in 0..4 {
-            if asset >= batch.assets {
-                break;
-            }
-            let input = source::input(3 * batch.pools + slot + asset);
-            let output = 4 * batch.pools + slot + asset;
-            if !pair_output(output, owner, multi_asset(batch, asset), wallets[slot + asset]) ||
-                (ckb::cell_capacity(input) != ckb::cell_capacity(source::output(output))) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
 private fn check_multi_pool(batch: MultiBatch, index: u64) -> bool {
     let input = 3 * index;
     let output = 4 * index;
@@ -2179,7 +1970,7 @@ private fn check_multi_pool(batch: MultiBatch, index: u64) -> bool {
         let selected = witness::u64_le(source::input(batch.proof_index), offset + 96);
         let first_step = steps;
         steps = steps + operation.steps;
-        if (selected != index) || (operation.kind == 2) {
+        if (selected != index) || (operation.kind == 2) || (operation.kind == 4) {
             continue;
         }
         used = true;
