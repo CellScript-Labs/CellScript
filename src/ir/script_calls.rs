@@ -55,6 +55,19 @@ impl IrGenerator<'_> {
             return LoweredExpr { operand: IrOperand::Const(IrConst::Hash([0; 32])), current: Some(active) };
         }
 
+        if let IrOperand::Const(IrConst::Array(items)) = &lowered.operand {
+            let bytes = items
+                .iter()
+                .map(|item| match item {
+                    IrConst::U8(byte) => Some(*byte),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>();
+            if let Some(hash) = bytes.and_then(|bytes| bytes.try_into().ok()) {
+                return LoweredExpr { operand: IrOperand::Const(IrConst::Hash(hash)), current: Some(active) };
+            }
+        }
+
         let hash = self.new_var("hash_from_bytes", IrType::Hash);
         // The explicit constructor wraps one complete byte value. A Move would
         // erase the conversion and incorrectly claim implicit assignability.

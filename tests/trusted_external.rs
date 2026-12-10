@@ -408,11 +408,13 @@ fn trusted_child_u64_requires_the_exact_hash_result_length_and_exit() {
         .unwrap();
         Bytes::copy_from_slice(strip_vm_abi_trailer(&compiled.artifact_bytes))
     };
-    let parent = |bytes: &Bytes, declared: bool| {
+    let parent = |bytes: &Bytes, declared: bool, named: bool| {
         let hash = cellscript_artifact_checker::ckb_blake2b256(bytes);
+        let literal = format!(r#"b"{}""#, hash_literal(&hash));
+        let (constant, argument) =
+            if named { (format!("const PINNED_CODE: [u8; 32] = {literal};"), "PINNED_CODE".into()) } else { (String::new(), literal) };
         let source = format!(
-            "module child_result;\naction verify() -> u64 {{\nlet observed = ckb::trusted_spawn_read_cell_dep_u64(0, Hash::from_bytes(b\"{}\"));\nrequire observed == {VALUE};\nreturn 0;\n}}",
-            hash_literal(&hash),
+            "module child_result;\n{constant}\naction verify() -> u64 {{\nlet observed = ckb::trusted_spawn_read_cell_dep_u64(0, Hash::from_bytes({argument}));\nrequire observed == {VALUE};\nreturn 0;\n}}",
         );
         let mut config = declaration(&hash);
         config.operation = "spawn-wait".into();
@@ -421,7 +423,7 @@ fn trusted_child_u64_requires_the_exact_hash_result_length_and_exit() {
         compile_custom_package(&source, if declared { vec![config] } else { vec![] })
     };
     let valid = child(&[VALUE], 0);
-    assert_eq!(parent(&valid, false).unwrap_err().code.as_deref(), Some("E2113"));
+    assert_eq!(parent(&valid, false, true).unwrap_err().code.as_deref(), Some("E2113"));
     for (label, bytes, expected) in [
         ("one word", valid.clone(), 0),
         ("no word", child(&[], 0), 1),
@@ -429,9 +431,10 @@ fn trusted_child_u64_requires_the_exact_hash_result_length_and_exit() {
         ("child rejection", child(&[VALUE], 3), 1),
         ("wrong result", child(&[VALUE - 1], 0), 5),
     ] {
-        let compiled = parent(&bytes, true).unwrap_or_else(|error| panic!("{label}: {error}"));
+        let compiled = parent(&bytes, true, true).unwrap_or_else(|error| panic!("{label}: {error}"));
         compiled.validate().unwrap();
         if expected == 0 {
+            assert_eq!(compiled.artifact_bytes, parent(&bytes, true, false).unwrap().artifact_bytes);
             let mut artifact = compiled.artifact_bytes.clone();
             let elf = parse_elf(&artifact, CheckerBudgets::default().instructions).unwrap();
             let pinned = cellscript_artifact_checker::ckb_blake2b256(&bytes);
