@@ -439,6 +439,43 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
   --run-dir target/finance-node/backed-claims
 ```
 
+### Atomic exact-output Claim swaps
+
+The `claim-swap-batch` lane compares two sequential trades with one
+transaction containing both trades. Two owners use different Claim Types
+to buy exact quantities from distinct constant-product pools. Each trade
+keeps the unused Claim balance and its original capacity under the holder's
+Lock. The pool and custody Scripts verify their existing entry contracts.
+The authenticated command uses at most two disjoint pool, vault and Claim
+input sets. Both versions use the same initial balances, fees, trade
+directions and per-leg spend caps. The atomic version commits both legs
+together and pays one transaction fee.
+
+The fixture launches each pool with its first LP allocation in the same
+transaction. For the batched trade, a failed second-leg cap or redirected
+Claim refund rejects the whole signed candidate. The paired check reproduces
+the economics from the signed transactions and their resolved predecessors.
+It derives the least gross input by searching the bounded spend domain,
+checks both residual Claims and compares the node results across assurance
+modes.
+
+```bash
+for mode in developer architect; do
+  assurance=()
+  if [ "$mode" = architect ]; then
+    assurance=(--artifact-assurance independent)
+  fi
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+    --cellc target/debug/cellc --lane claim-swap-batch \
+    --run-dir "target/finance-node/claim-swap-batch-$mode" "${assurance[@]}" || exit
+done
+
+cargo run --locked -p cellscript-tools -- check-finance-claim-swap-assurance \
+  target/finance-node/claim-swap-batch-developer \
+  target/finance-node/claim-swap-batch-architect --cellc target/debug/cellc
+```
+
 ### Concentrated pool node fixture
 
 ```bash

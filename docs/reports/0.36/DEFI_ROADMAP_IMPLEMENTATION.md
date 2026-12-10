@@ -45,7 +45,7 @@ to check. [Published roadmap](https://talk.nervos.org/t/cellscript-roadmap-expan
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. An upper chain expiry requires an additional agreed source of freshness. Deadline integration in orders and intents remains open. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. The [concentrated wallet consumer](#historical-price-limits-in-concentrated-wallet-swaps) writes directional price limits into signed swap receipts in both amount modes. The [persistent price reader](#persistent-price-history-for-long-lived-pools) resumes authenticated observations across restart, rollback and reinclusion for both pool models. The [on-chain observation page](#on-chain-concentrated-price-observation-pages) maintains a bounded pool-linked cumulative history. Both publication architectures feed the [external price-gated escrow](#external-price-gated-escrow), which pays a beneficiary from an authenticated window or returns funding through an absolute-block refund. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [live fee quote](#live-concentrated-position-fee-quotes) follows the current Position and reserve Cells into the collection builder. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
-| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. The [authorized policy lane](#authorized-migration-between-deployed-pool-policies) settles fixed-fee share migration between distinct export and import ELFs. The [concentrated Position command and permit](#concentrated-position-migration-command-and-permit) quote both live ranges and pass paired CKB-VM admission tests. The [atomic skip branch](#signed-atomic-concentrated-migration-without-a-swap) settles both funding transitions in signed CKB-VM transactions and on the pinned CKB node in both assurance modes. The [selected swap](#selected-destination-swap-in-a-concentrated-position-migration) also settles on the pinned node under both receipt architectures and both assurance modes. Additional command-family routing remains open. |
+| [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. The [authorized policy lane](#authorized-migration-between-deployed-pool-policies) settles fixed-fee share migration between distinct export and import ELFs. The [concentrated Position command and permit](#concentrated-position-migration-command-and-permit) quote both live ranges and pass paired CKB-VM admission tests. The [atomic skip branch](#signed-atomic-concentrated-migration-without-a-swap) settles both funding transitions in signed CKB-VM transactions and on the pinned CKB node in both assurance modes. The [selected swap](#selected-destination-swap-in-a-concentrated-position-migration) also settles on the pinned node under both receipt architectures and both assurance modes. The [atomic Claim swap plan](#atomic-exact-output-claim-swaps) compares two exact-output trades and their refunds against sequential settlement. Other command families remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. Further extension policies remain open. |
 
@@ -1818,6 +1818,60 @@ with assertion error 5 before submission. The valid candidate was then
 included using the original live predecessors. The SHA-256 of the run's
 `finance-node-report.json` was
 `c6fd12fdce30cf945ac23b6eb1c375e5765fe9b8dada19d129fe66f4277db0b0`.
+
+### Atomic exact-output Claim swaps
+
+A bounded SDK plan binds each exact-output trade to six distinct live
+predecessors: the Claim vault state and reserve, the holder's Claim Cell,
+and the pool state and both reserve siblings. Two trades require distinct
+pool identities and Claim Types. The two-leg fixture has different
+holders, opposite sold assets and one fixed slot for each payout and
+remaining Claim. The existing composed pool Lock verifies the exact
+output and the per-leg maximum input. The existing Claim Type verifies
+the debit, the actual payout owner and the residual Claim's identity,
+amount and original Cell capacity. A valid authorization signs the
+actual transaction outputs.
+
+The sequential and atomic paths start from independently initialized
+pools with the same balances per leg. Both use the same owner keys,
+per-leg fees and spend caps. The node also launches each pool with its
+initial shares and the permanently locked minimum in the same
+transaction. The atomic comparison checks a second-leg cap failure and
+a redirected residual Claim before signing and committing the valid
+candidate through both owner Locks. The affected pools and vaults must
+remain live after each rejected dry run.
+
+The paired acceptance tool reads the actual signed Cell data and the
+resolved predecessor inventory. It searches the bounded gross-input
+range using integer forward pricing, compares the swap's exact payout
+and residual Claim, and reconciles the vault, reserve Cells and LP
+quantity. The compiler, grammar, witness ABI and package resolver use
+the existing composed-swap and Claim implementations.
+
+Both designs spend 202 and 187 units from the respective Claims and
+deliver exact payouts of 301 and 276 units. The residual Claims are
+398 and 413 units and each retains 100,000,000,000 shannons. The
+successor pools have reserves of `(80,202, 119,699)` and
+`(119,724, 80,187)`. Both preserve 97,979 LP units per pool.
+The measured transactions pay fees from the same funding wallet.
+
+| Settlement | Signed node cycles | Serialized bytes | Witness bytes | Fee in shannons |
+| --- | ---: | ---: | ---: | ---: |
+| Sequential A for B | 3,270,692 | 3,458 | 401 | 100,000,000 |
+| Sequential B for A | 4,861,738 | 3,527 | 470 | 100,000,000 |
+| Atomic two-owner trade | 6,819,643 | 6,301 | 786 | 100,000,000 |
+
+The limits of 10,000,000 cycles, 12,288 serialized bytes and 2,048
+witness bytes apply to every signed comparison transaction. Each mode
+committed 24 transactions and rejected two signed candidates. The
+four pool launches use a precommitted genesis seed and mint the first
+shares in the same transaction that creates the live reserves. The
+paired check replays 15 Developer ProtocolBundles from frozen source
+with zero independent sidecars and independently verifies all nine
+Architect ELFs. The second pool Lock rejects the insufficient trade
+cap, and the second vault Type rejects the redirected refund.
+
+[Node and paired assurance commands](../../../examples/ckb-sdk-builder/README.md#atomic-exact-output-claim-swaps)
 
 ### Signed same-pool liquidity migration
 

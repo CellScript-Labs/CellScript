@@ -23,6 +23,8 @@ mod cell_index_rpc;
 mod claim_accounting;
 #[path = "../../finance_client/claim_cells.rs"]
 mod claim_cells;
+#[path = "../../finance_client/claim_swap_plan.rs"]
+mod claim_swap_plan;
 #[path = "finance_node/concentrated.rs"]
 mod concentrated;
 #[path = "../../finance_client/concentrated_history.rs"]
@@ -184,6 +186,7 @@ struct Options {
     native_settlement: bool,
     native_pool: bool,
     backed_claims: bool,
+    claim_swap_batch: bool,
     migration: bool,
     policy_migration: bool,
     temporal: bool,
@@ -236,6 +239,7 @@ impl Options {
             native_settlement: false,
             native_pool: false,
             backed_claims: false,
+            claim_swap_batch: false,
             migration: false,
             policy_migration: false,
             temporal: false,
@@ -299,7 +303,8 @@ impl Options {
                     value.inventory = next == "inventory-settlement" || value.inventory_liquidity;
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
-                    value.backed_claims = next == "backed-claims";
+                    value.claim_swap_batch = next == "claim-swap-batch";
+                    value.backed_claims = next == "backed-claims" || value.claim_swap_batch;
                     value.migration = next == "liquidity-migration";
                     value.policy_migration = next == "authorized-pool-migration";
                     value.temporal = next == "temporal";
@@ -312,9 +317,9 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" => true,
-                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
+                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "claim-swap-batch" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.mixed_pool_route.is_some() || value.price_observation => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, liquidity-migration, authorized-pool-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, backed-claims, claim-swap-batch, liquidity-migration, authorized-pool-migration, temporal, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -418,6 +423,8 @@ impl Options {
             "native-settlement"
         } else if self.native_pool {
             "native-pool"
+        } else if self.claim_swap_batch {
+            "claim-swap-batch"
         } else if self.backed_claims {
             "backed-claims"
         } else if self.policy_migration {
@@ -495,6 +502,8 @@ fn application_source_hashes() -> Value {
     // including its reused quote/recovery modules, even in a dirty checkout.
     let sources = [
         ("finance_node/backed_claims.rs", include_str!("finance_node/backed_claims.rs")),
+        ("finance_node/claim_swap_batch.rs", include_str!("finance_node/claim_swap_batch.rs")),
+        ("finance_client/claim_swap_plan.rs", include_str!("../../finance_client/claim_swap_plan.rs")),
         ("finance_node/native_claims.rs", include_str!("finance_node/native_claims.rs")),
         ("finance_node/native_pool_swaps.rs", include_str!("finance_node/native_pool_swaps.rs")),
         ("finance_client/claim_accounting.rs", include_str!("../../finance_client/claim_accounting.rs")),
@@ -917,7 +926,7 @@ fn execute(options: &Options) -> Result<()> {
         options.artifact_assurance,
     )?;
     node.c4 = options.c4;
-    if options.price_observation {
+    if options.price_observation || options.claim_swap_batch {
         node.node.set_block_interval(std::num::NonZeroU64::new(1000).unwrap());
     }
     let result = (|| -> Result<()> {
@@ -963,6 +972,13 @@ fn execute(options: &Options) -> Result<()> {
             let programs = backed_claims::Programs::compile(&node, &options.root, &options.cellc)?;
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
+            }
+            if options.claim_swap_batch {
+                for program in [&programs.pool.escrow, &programs.pool.route] {
+                    protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
+                }
+                eprintln!("[finance-node] comparing sequential and atomic two-owner Claim swaps");
+                return backed_claims::run_swap_batch(&mut node, &programs);
             }
             eprintln!("[finance-node] exercising typed-asset and native claims, exchange and pool settlement");
             return backed_claims::run(&mut node, &programs);

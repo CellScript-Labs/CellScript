@@ -37,11 +37,6 @@ struct EscrowWindow {
     mean_liquidity: u64,
 }
 
-fn hex_field(record: &Value, field: &str) -> Result<Vec<u8>> {
-    let value = record[field].as_str().and_then(|value| value.strip_prefix("0x")).with_context(|| format!("missing {field} bytes"))?;
-    Ok(hex::decode(value)?)
-}
-
 fn check_samples(settlements: &[&Value], observations: &Value, page_type: &Value, read_only: bool) -> Result<Vec<Sample>> {
     let observations = observations.as_array().context("missing committed observations")?;
     ensure!(settlements.len() == 4 && observations.len() == 4, "expected four committed observations");

@@ -1,5 +1,9 @@
 //! A funded two-asset claim lifecycle on the disposable pinned node.
 
+#[path = "claim_swap_batch.rs"]
+mod claim_swap_batch;
+pub(super) use claim_swap_batch::run as run_swap_batch;
+
 #[path = "signed_claim.rs"]
 mod signed_claim;
 pub(super) use signed_claim::run as run_signed_intent;

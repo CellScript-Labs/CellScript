@@ -191,6 +191,13 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify sequential and atomic exact-output Claim swaps in both assurance modes.
+    CheckFinanceClaimSwapAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify authenticated observation pages on both receipt architectures.
     CheckFinanceObservationAssurance {
         #[arg(long)]
@@ -553,6 +560,12 @@ fn main() -> ExitCode {
         }
         Command::CheckFinanceInventoryAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::inventory::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceClaimSwapAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::claim_swap_batch::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::crypto::{ckb_blake2b256, hex0x};
 
+pub mod claim_swap_batch;
 pub mod fee_export;
 pub mod fee_node;
 pub mod inventory;
@@ -41,6 +42,11 @@ const REJECTIONS: &[&str] = &[
 fn read_report(path: &Path) -> Result<Value> {
     serde_json::from_slice(&fs::read(path).with_context(|| format!("read {}", path.display()))?)
         .with_context(|| format!("parse {}", path.display()))
+}
+
+fn hex_field(record: &Value, field: &str) -> Result<Vec<u8>> {
+    let value = record[field].as_str().and_then(|value| value.strip_prefix("0x")).with_context(|| format!("missing {field} bytes"))?;
+    Ok(hex::decode(value)?)
 }
 
 fn verified(report: &Value) -> bool {
