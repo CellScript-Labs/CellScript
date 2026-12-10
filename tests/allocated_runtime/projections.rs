@@ -178,11 +178,7 @@ action inspect(witness index: u64) -> u64 {
     UPDATE;
     return 0;
 }"#;
-    for (update, expected) in [
-        ("values[4] = 9", "array index 4 is out of bounds"),
-        ("values[index] = 9", "compile-time constant index"),
-        ("values[0] = 256", "u8"),
-    ] {
+    for (update, expected) in [("values[4] = 9", "array index 4 is out of bounds"), ("values[0] = 256", "u8")] {
         let error = cellscript::compile(
             &template.replace("UPDATE", update),
             CompileOptions { edition: CellScriptEdition::Edition2027, ..Default::default() },
@@ -194,6 +190,21 @@ action inspect(witness index: u64) -> u64 {
     let error =
         cellscript::compile(&immutable, CompileOptions { edition: CellScriptEdition::Edition2027, ..Default::default() }).unwrap_err();
     assert!(error.to_string().contains("not mutable"), "{error}");
+
+    let indexed = template
+        .replace("UPDATE", "values[index] = 9")
+        .replace("return 0", "require values[index] == 9; require values[0] == 1; return 0");
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let compiled = compile_checked(&indexed, diagnostics);
+        let normal = execute_compiled(&compiled, &[cellscript::EntryWitnessArg::U64(2)]);
+        assert_eq!(normal.exit_code, 0, "{normal:?}");
+        let bounds = execute_compiled(&compiled, &[cellscript::EntryWitnessArg::U64(4)]);
+        assert_eq!(
+            bounds.exit_code,
+            cellscript::runtime_errors::CellScriptRuntimeError::BoundsCheckFailed.code() as i64,
+            "{bounds:?}"
+        );
+    }
 }
 
 #[test]

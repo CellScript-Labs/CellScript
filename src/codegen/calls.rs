@@ -504,11 +504,11 @@ impl CodeGenerator {
             }
             RuntimeHelper::C256RequireU128ProductEq | RuntimeHelper::C256RequireU128ProductLte => {
                 self.emit(format!("# call {}", func));
-                self.emit_runtime_c256_product_requirement_call(helper, args)
+                self.emit_runtime_c256_requirement_call(helper, args, 4)
             }
             RuntimeHelper::C256RequireU128Sum2ProductsEq | RuntimeHelper::C256RequireU128Sum2ProductsLte => {
                 self.emit(format!("# call {}", func));
-                self.emit_runtime_c256_sum2_product_requirement_call(helper, args)
+                self.emit_runtime_c256_requirement_call(helper, args, 8)
             }
             RuntimeHelper::ZkRequireTransition => self.emit_zk_transition(args),
             RuntimeHelper::Bip340RequireSignature => self.emit_bip340_verifier_call(helper, args),
@@ -2049,15 +2049,32 @@ impl CodeGenerator {
         Ok(())
     }
 
-    fn emit_runtime_c256_product_requirement_call(&mut self, helper: RuntimeHelper, args: &[IrOperand]) -> Result<()> {
+    fn emit_runtime_c256_requirement_call(&mut self, helper: RuntimeHelper, args: &[IrOperand], arity: usize) -> Result<()> {
         let func = helper.symbol();
-        if args.len() != 4 {
+        if args.len() != arity {
             return Err(invalid_runtime_call(func));
         }
 
+        let registers = &["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"][..arity];
+        let sources = args.iter().map(|arg| self.expected_fixed_byte_source(arg, 16)).collect::<Vec<_>>();
+        // Schema preparation can overwrite argument registers or call a
+        // bounds helper. Keep live pointers in separate frame slots until
+        // all such checks finish. Plain stack and constant sources can use
+        // the argument registers directly.
+        let stage = sources.iter().skip(1).any(|source| {
+            matches!(
+                source,
+                Some(
+                    ExpectedFixedByteSource::SchemaField(_)
+                        | ExpectedFixedByteSource::ParamBytes { .. }
+                        | ExpectedFixedByteSource::LoadedBytes { .. }
+                )
+            )
+        });
         let scratch_base = self.runtime_scratch_buffer_offset();
-        for (index, (register, arg)) in ["a0", "a1", "a2", "a3"].into_iter().zip(args.iter()).enumerate() {
-            let source = self.expected_fixed_byte_source(arg, 16);
+        let pointer_slots = scratch_base + arity * 16;
+        for (index, (&argument, source)) in registers.iter().zip(sources).enumerate() {
+            let register = if stage { "t0" } else { argument };
             match source {
                 Some(ExpectedFixedByteSource::Const(bytes)) => {
                     let value = u128::from_le_bytes(bytes.as_slice().try_into().expect("expected fixed u128 width"));
@@ -2071,73 +2088,29 @@ impl CodeGenerator {
                     self.emit_sp_addi(register, buffer_offset);
                 }
                 Some(source) => {
-                    self.emit_prepare_fixed_byte_source(&source, 16, "runtime c256 u128 product operand");
+                    self.emit_prepare_fixed_byte_source(&source, 16, "runtime c256 operand");
                     if !self.emit_fixed_byte_source_pointer_to(register, &source) {
-                        self.emit(format!(
-                            "# cellscript abi: c256 product operand {} is not addressable; pass null to fail closed",
-                            index
-                        ));
+                        self.emit(format!("# cellscript abi: c256 operand {index} is not addressable; pass null to fail closed"));
                         self.emit(format!("li {}, 0", register));
                     }
                 }
                 None => {
-                    self.emit(format!("# cellscript abi: c256 product operand {} is unavailable; pass null to fail closed", index));
+                    self.emit(format!("# cellscript abi: c256 operand {index} is unavailable; pass null to fail closed"));
                     self.emit(format!("li {}, 0", register));
                 }
+            }
+            if stage {
+                self.emit_stack_store(register, pointer_slots + index * 8);
+            }
+        }
+        if stage {
+            for (index, register) in registers.iter().enumerate() {
+                self.emit_stack_load(register, pointer_slots + index * 8);
             }
         }
 
         self.emit("call ".to_string() + func);
         let ok_label = self.fresh_label("runtime_c256_requirement_ok");
-        self.emit(format!("beqz a0, {}", ok_label));
-        self.emit_process_failure_status();
-        self.emit_label(&ok_label);
-        Ok(())
-    }
-
-    fn emit_runtime_c256_sum2_product_requirement_call(&mut self, helper: RuntimeHelper, args: &[IrOperand]) -> Result<()> {
-        let func = helper.symbol();
-        if args.len() != 8 {
-            return Err(invalid_runtime_call(func));
-        }
-
-        let scratch_base = self.runtime_scratch_buffer_offset();
-        for (index, (register, arg)) in ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"].into_iter().zip(args.iter()).enumerate() {
-            let source = self.expected_fixed_byte_source(arg, 16);
-            match source {
-                Some(ExpectedFixedByteSource::Const(bytes)) => {
-                    let value = u128::from_le_bytes(bytes.as_slice().try_into().expect("expected fixed u128 width"));
-                    let buffer_offset = scratch_base + index * 16;
-                    self.emit_store_fixed_byte_const_to_scratch(
-                        &IrOperand::Const(IrConst::U128(value)),
-                        self.runtime_scratch_size_offset(),
-                        buffer_offset,
-                        16,
-                    );
-                    self.emit_sp_addi(register, buffer_offset);
-                }
-                Some(source) => {
-                    self.emit_prepare_fixed_byte_source(&source, 16, "runtime c256 sum-product operand");
-                    if !self.emit_fixed_byte_source_pointer_to(register, &source) {
-                        self.emit(format!(
-                            "# cellscript abi: c256 sum-product operand {} is not addressable; pass null to fail closed",
-                            index
-                        ));
-                        self.emit(format!("li {}, 0", register));
-                    }
-                }
-                None => {
-                    self.emit(format!(
-                        "# cellscript abi: c256 sum-product operand {} is unavailable; pass null to fail closed",
-                        index
-                    ));
-                    self.emit(format!("li {}, 0", register));
-                }
-            }
-        }
-
-        self.emit("call ".to_string() + func);
-        let ok_label = self.fresh_label("runtime_c256_sum_requirement_ok");
         self.emit(format!("beqz a0, {}", ok_label));
         self.emit_process_failure_status();
         self.emit_label(&ok_label);

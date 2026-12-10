@@ -37,48 +37,45 @@ fn relation_variant(programs: &Programs) -> (Program, Value) {
     let mut patches = Vec::new();
     for (before, after) in [
         (
-            "use finance_math::{ mul_div_floor, mul_div_ceil, isqrt };",
-            "use finance_math::{ mul_div_floor, mul_div_ceil, isqrt, verify_mul_div_floor };",
+            "use finance_math::{ mul_div_floor, mul_div_ceil, isqrt, protocol_fee_cut };",
+            "use finance_math::{ mul_div_floor, mul_div_ceil, isqrt, protocol_fee_cut, verify_mul_div_floor };",
         ),
         (
-            "witness owner: Hash,",
-            "witness owner: Hash, witness quotient: u128, witness remainder: u128,",
+            "public struct WitnessAmounts { a_max: u128, b_max: u128, shares: u128, min_a: u128, min_b: u128, }",
+            "public struct WitnessAmounts { a_max: u128, b_max: u128, shares: u128, min_a: u128, min_b: u128, quotient: u128, remainder: u128, }",
         ),
         (
-            "check_pool(mode, input_base, output_base, amounts, owner)",
-            "check_pool(mode, input_base, output_base, amounts, owner, quotient, remainder)",
+            "public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128, witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash, )",
+            "public lock verify(witness mode: u64, witness input_base: u64, witness output_base: u64, witness a_max: u128, witness b_max: u128, witness shares: u128, witness min_a: u128, witness min_b: u128, witness owner: Hash, witness quotient: u128, witness remainder: u128, )",
         ),
         (
-            "private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash)",
-            "private fn check_pool(mode: u64, input_base: u64, output_base: u64, amounts: WitnessAmounts, owner: Hash, quotient: u128, remainder: u128)",
+            "let amounts = new WitnessAmounts { a_max, b_max, shares, min_a, min_b }; if mode == MIGRATE_TO_POOL",
+            "let amounts = new WitnessAmounts { a_max, b_max, shares, min_a, min_b, quotient, remainder }; if mode == MIGRATE_TO_POOL",
         ),
         (
-            "check_swap(mode, input_base, output_base, assets, prior_balances, next_balances, amounts, fee, owner)",
-            "check_swap(mode, input_base, output_base, assets, prior_balances, next_balances, amounts, fee, owner, quotient, remainder)",
-        ),
-        (
-            "next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash) -> bool {",
-            "next: PoolBalances, amounts: WitnessAmounts, fee: u64, owner: Hash, quotient: u128, remainder: u128) -> bool {",
+            "let amounts = new WitnessAmounts { a_max, b_max, shares, min_a, min_b }; check_pool_lifecycle",
+            "let amounts = new WitnessAmounts { a_max, b_max, shares, min_a, min_b, quotient: 0, remainder: 0 }; check_pool_lifecycle",
         ),
         (
             "private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64)",
-            "private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64, quotient: u128, remainder: u128)",
+            "private fn verify_swap_leg(sold: SwapSide, bought: SwapSide, exact_input: bool, fee: u64, proof: WitnessAmounts)",
         ),
         (
-            "verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: fee)",
-            "verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: fee, quotient: quotient, remainder: remainder)",
+            "verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: charges.bps)",
+            "verify_swap_leg(sold: sold, bought: bought, exact_input: exact_input, fee: charges.bps, proof: amounts)",
         ),
         (
             "quote_exact_input(reserve_in: sold.reserve_before, reserve_out: bought.reserve_before, amount_in: amount_in, fee: fee,)",
-            "quote_exact_input(reserve_in: sold.reserve_before, reserve_out: bought.reserve_before, amount_in: amount_in, fee: fee, quotient: quotient, remainder: remainder,)",
+            "quote_exact_input_relation(reserve_in: sold.reserve_before, reserve_out: bought.reserve_before, amount_in: amount_in, fee: fee, quotient: proof.quotient, remainder: proof.remainder,)",
         ),
         (
-            "private fn quote_exact_input(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64)",
-            "private fn quote_exact_input(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64, quotient: u128, remainder: u128)",
-        ),
-        (
-            "return mul_div_floor(reserve_out, scaled, denominator);",
-            "if verify_mul_div_floor(reserve_out, scaled, denominator, quotient, remainder) { return quotient; }\n    return 0;",
+            "return mul_div_floor(reserve_out, scaled, denominator); }",
+            "return mul_div_floor(reserve_out, scaled, denominator); }\n\
+             private fn quote_exact_input_relation(reserve_in: u128, reserve_out: u128, amount_in: u128, fee: u64, quotient: u128, remainder: u128) -> u128 {\n\
+                 let scaled = amount_in * (FEE_DENOMINATOR - fee) as u128;\n\
+                 let denominator = reserve_in * FEE_DENOMINATOR as u128 + scaled;\n\
+                 return if verify_mul_div_floor(reserve_out, scaled, denominator, quotient, remainder) { quotient } else { 0 };\n\
+             }",
         ),
     ] {
         replace_once(&mut source, before, after, &mut patches);

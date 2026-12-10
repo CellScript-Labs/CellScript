@@ -4132,13 +4132,27 @@ pinned-node runs committed sixteen transactions and rejected four
 signed candidates. On each architecture the Developer and Architect
 settlements had identical signed hashes. The node rejected a wallet
 debit before its funding redemption, a changed peer receipt statement,
-a changed closing curve and an increased residual ticket. The shared
-package uses ordinary imports and the existing compiler and
-independent artifact checker. No grammar or resolver extension was
-needed.
+a changed closing curve and an increased residual ticket. The paired
+gate replayed eleven Developer bundles from frozen sources and verified
+all eight deployed Architect ELFs and sources per architecture. Both
+modes admitted the same twenty-one authored Script groups.
+
+The shared package uses ordinary imports and the existing language and
+package resolution rules.
 
 [Claim custody and capacity](../../../examples/finance/claims/README.md#claim-redemption-in-a-concentrated-batch) ·
 [Transcript and transaction layout](../../../examples/finance/concentrated-swap/README.md#claim-redemption-in-the-multi-pool-ledger)
+
+### Wide arithmetic argument staging
+
+The whole-swap comparison stages a signed quotient and remainder and
+checks their exact arithmetic relation. The restored fixture exposed a
+general C256 call ABI defect. A later schema field's size check could
+overwrite registers that already held earlier operand pointers. The
+backend now stages those pointers in separate frame slots before
+loading the helper's argument registers. The same mechanism covers
+product and sum-of-products requirements. The independent checker
+continues to require a readable 16-byte span for each operand.
 
 ### Reusable fee deployment build
 

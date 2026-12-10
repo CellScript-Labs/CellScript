@@ -324,13 +324,13 @@ fn run(child: bool) -> Effects {
     for (i, (mode, amount, bps)) in sequence.into_iter().enumerate() {
         let quote = Quote { mode, amount, epoch: policy.epoch, bps };
         let funding = ledger.seed_funding(TRADER, 410 + i as u32);
-        let (swap, fill) = swap_with_split(&programs, &ledger, &pool, &wallet, &funding, &quote, false, Some(SHARE_BPS));
+        let (wallet_swap, fill) = swap_with_split(&programs, &ledger, &pool, &wallet, &funding, &quote, false, Some(SHARE_BPS));
         let expected = &reference[i + 1];
         assert_model_state(fill.next, expected);
         assert_eq!((fill.amount_in, fill.amount_out), (number(expected, "input"), number(expected, "received")));
         let cut = protocol_cut(fill.amount_in, bps, SHARE_BPS);
         assert_eq!(cut, number(expected, "protocol"));
-        let (swap, next_fee) = attach_fee(&ledger, fee_state, &swap, &custody.pool_id, &fee_point, &policy, &quote);
+        let (swap, next_fee) = attach_fee(&ledger, fee_state, &wallet_swap, &custody.pool_id, &fee_point, &policy, &quote);
         ledger.reject(&swap, &["Inputs[0].Lock"], "protocol-trade-requires-the-treasury");
         let mut next = treasury.clone();
         next.balance[usize::from(!quote.forward())] += cut;
@@ -343,10 +343,21 @@ fn run(child: bool) -> Effects {
             ledger.reject(&forged, &["Inputs[7].Type"], "vault-must-be-the-authentic-treasury-sibling");
             let mut excessive = next.clone();
             excessive.balance[0] = fill.amount_in * u128::from(bps) / 10_000;
-            let wrong = add_treasury(&ledger, &swap, &custody, state, &points, &excessive);
+            // Move the excess out of the pool's actual reserve and rebuild
+            // both receipts so the candidate preserves total asset supply.
+            let reserve_a = fill.next.reserve_a - (excessive.balance[0] - next.balance[0]);
+            let mut data = wallet_swap.outputs_data().into_iter().collect::<Vec<_>>();
+            data[0] =
+                Bytes::from(pool_data(&programs.pool, &pool, reserve_a, fill.next.reserve_b, fill.next.total_lp, pool.revision + 1))
+                    .pack();
+            data[1] = reserve(&programs.reserve, &pool, 0, reserve_a).1.pack();
+            let moved = wallet_swap.as_advanced_builder().set_outputs_data(data).build();
+            let (moved, _) = attach_fee(&ledger, fee_state, &moved, &custody.pool_id, &fee_point, &policy, &quote);
+            excessive.transcript = transition_receipt(&ledger, &moved, &custody, &points[0]);
+            let wrong = add_treasury(&ledger, &moved, &custody, state, &points, &excessive);
             ledger.reject(
                 &wrong,
-                &["Inputs[4].Type", "Inputs[7].Type", "Inputs[8].Type"],
+                &["Inputs[0].Lock", "Inputs[4].Type", "Inputs[7].Type", "Inputs[8].Type"],
                 "cannot-route-the-lp-share-to-the-treasury",
             );
 
