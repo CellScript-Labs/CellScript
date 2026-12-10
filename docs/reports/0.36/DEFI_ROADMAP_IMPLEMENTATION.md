@@ -4080,6 +4080,13 @@ Partitioned curve verification used 9.64% fewer cycles in this
 fixture. The node recovered identical prices, ticks, principal,
 fees, surplus and four wallet balances after both transactions.
 
+The paired gate reproduced seven Developer bundles per architecture
+from frozen sources and performed standalone production and source
+verification on all seven deployed Architect ELFs per architecture.
+The settlement admitted the same thirteen authored Script groups in
+each mode. Developer used compiled-source admissions. Architect
+required independent artifact receipts.
+
 The multi-pool package exposed three toolchain limits. A large package
 with nominal imports could exhaust the callable evidence catalogue on
 unselected private functions. The compiler now retains the selected
