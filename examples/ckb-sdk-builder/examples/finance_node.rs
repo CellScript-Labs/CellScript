@@ -182,6 +182,8 @@ enum ConcentratedWalletSettlement {
     IndependentTreasury,
     ProtocolTreasuryClaims,
     IndependentTreasuryClaims,
+    ExtensionType,
+    ExtensionChild,
 }
 
 impl ConcentratedWalletSettlement {
@@ -195,6 +197,8 @@ impl ConcentratedWalletSettlement {
             Self::IndependentTreasury => "concentrated-independent-treasury",
             Self::ProtocolTreasuryClaims => "concentrated-protocol-claims",
             Self::IndependentTreasuryClaims => "concentrated-independent-claims",
+            Self::ExtensionType => "concentrated-extension-type",
+            Self::ExtensionChild => "concentrated-extension-child",
         }
     }
 
@@ -207,6 +211,7 @@ impl ConcentratedWalletSettlement {
             Self::ProtocolTreasury => "verify_treasury",
             Self::ProtocolTreasuryClaims => "verify_treasury_claims",
             Self::IndependentTreasury | Self::IndependentTreasuryClaims => "verify_external_treasury",
+            Self::ExtensionType | Self::ExtensionChild => "verify_treasury_extension",
         }
     }
 
@@ -359,6 +364,8 @@ impl Options {
                         "concentrated-independent-treasury" => Some(ConcentratedWalletSettlement::IndependentTreasury),
                         "concentrated-protocol-claims" => Some(ConcentratedWalletSettlement::ProtocolTreasuryClaims),
                         "concentrated-independent-claims" => Some(ConcentratedWalletSettlement::IndependentTreasuryClaims),
+                        "concentrated-extension-type" => Some(ConcentratedWalletSettlement::ExtensionType),
+                        "concentrated-extension-child" => Some(ConcentratedWalletSettlement::ExtensionChild),
                         _ => None,
                     };
                     value.concentrated = value.price_observation
@@ -699,6 +706,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_two_owner.rs", include_str!("finance_node/concentrated_two_owner.rs")),
         ("finance_node/concentrated_claim_batch.rs", include_str!("finance_node/concentrated_claim_batch.rs")),
         ("finance_node/concentrated_governed_fees.rs", include_str!("finance_node/concentrated_governed_fees.rs")),
+        ("finance_node/concentrated_extension.rs", include_str!("finance_node/concentrated_extension.rs")),
         ("finance_node/concentrated_fee_claims.rs", include_str!("finance_node/concentrated_fee_claims.rs")),
         ("finance_node/concentrated_fee_vault.rs", include_str!("finance_node/concentrated_fee_vault.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
@@ -1029,7 +1037,12 @@ fn execute(options: &Options) -> Result<()> {
     if options.concentrated || options.fee_treasury.is_some() || options.signed_position_intent {
         keys.push(0x67);
     }
-    if options.fee_treasury == Some(fee_treasury::Lane::Extension) {
+    if options.fee_treasury == Some(fee_treasury::Lane::Extension)
+        || matches!(
+            options.concentrated_wallet_settlement,
+            Some(ConcentratedWalletSettlement::ExtensionType | ConcentratedWalletSettlement::ExtensionChild)
+        )
+    {
         keys.push(0x68);
     }
     eprintln!("[finance-node] starting disposable pinned node");
@@ -1133,6 +1146,7 @@ fn execute(options: &Options) -> Result<()> {
                 options.unified_range_receipt,
                 swap_entry,
                 options.concentrated_wallet_settlement.is_some_and(ConcentratedWalletSettlement::collects_claims),
+                matches!(options.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::ExtensionChild)),
             )?;
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
@@ -1148,6 +1162,8 @@ fn execute(options: &Options) -> Result<()> {
                         | ConcentratedWalletSettlement::IndependentTreasury
                         | ConcentratedWalletSettlement::ProtocolTreasuryClaims
                         | ConcentratedWalletSettlement::IndependentTreasuryClaims
+                        | ConcentratedWalletSettlement::ExtensionType
+                        | ConcentratedWalletSettlement::ExtensionChild
                 )
             ) {
                 eprintln!("[finance-node] executing governed fees in one concentrated pool");

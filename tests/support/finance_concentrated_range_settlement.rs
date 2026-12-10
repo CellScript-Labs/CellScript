@@ -380,6 +380,7 @@ fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, exec
         position_code: programs.position.script(&[]).code_hash(),
         receipt_code: programs.swap.script(&[]).code_hash(),
         fee_claim_code: None,
+        extension_code: None,
         range_receipts: Some(RangeReceiptContracts {
             swap: &layout(&programs.swap, "RangeSwapReceipt"),
             funding: programs

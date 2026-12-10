@@ -46,7 +46,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#67](https://github.com/CellScript-Labs/CellScript/issues/67) | The [claim package](../../../examples/finance/claims/README.md) checks genuine reserves, one-to-one issuance, transfers, splitting, merging and exact redemption under the actual holder Lock. The pinned node committed a direct exchange between two holders, both directions of claim-funded constant-product swaps, and a liquidity deposit funded by two claims. Two authenticated range purchases also debit separate real vaults and pay the original Claim holders in the same signed transaction. The native vault issues, transfers and redeems shannon-denominated claims through the same Type. The [client ledger](../../../examples/finance_client/claim_accounting.rs) reconciles claims, backing and wallet balances. The [signed claim mandate](#scoped-signed-claim-redemption) confirms delegated typed-asset redemption in CKB-VM and on the pinned private node. |
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. [Claim-funded native swaps](#claim-funded-native-pool-swaps) exercise all four direction and amount combinations in signed CKB-VM transactions and commit them on the pinned private node. [Owner-funded storage](#owner-funded-native-pool-storage) grows, contracts and closes an auxiliary pool page with exact refunds. The two [core retirement deployments](#native-pool-retirement) burn their minimum LP and refund deposits on the pinned node, including re-inclusion after rollback and a matched architecture comparison. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The additional result permissions remain open. |
-| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports both routes in Developer and Architect modes. The [governed concentrated pool](#governed-concentrated-lp-fees) commits an exact fee policy, authenticates signed updates and per-operation rate selection, and settles cross-tick LP accrual. The [concentrated protocol treasury](#concentrated-protocol-fee-custody) separates protocol accrual from LP growth and pays the signing beneficiary out of real reserves. The [matched custody comparison](#matched-concentrated-treasury-custody) covers in-pool and independent reserves under the same signed policy, trades and collections. Both custody models support [reserve-backed protocol fee Claims](#matched-concentrated-protocol-fee-claims). Concentrated extension fees remain open. |
+| [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports both routes in Developer and Architect modes. The [governed concentrated pool](#governed-concentrated-lp-fees) commits an exact fee policy, authenticates signed updates and per-operation rate selection, and settles cross-tick LP accrual. The [concentrated protocol treasury](#concentrated-protocol-fee-custody) separates protocol accrual from LP growth and pays the signing beneficiary out of real reserves. The [matched custody comparison](#matched-concentrated-treasury-custody) covers in-pool and independent reserves under the same signed policy, trades and collections. Both custody models support [reserve-backed protocol fee Claims](#matched-concentrated-protocol-fee-claims). [Concentrated extension settlement](#matched-concentrated-extension-settlement) compares a Type and a child under signed wallet limits and independent backing. Extension adjustments in Claim-funded and multi-order concentrated settlement remain open. |
 | [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. Shared LP issuance and changes to extension permissions for this deployment remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. The [wallet cutoff fixture](#wallet-deadlines-for-orders-and-signed-intents) applies the client policy to an escrow order and both signed swap intent modes. An upper chain expiry requires an additional agreed source of freshness. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. The [concentrated wallet consumer](#historical-price-limits-in-concentrated-wallet-swaps) writes directional price limits into signed swap receipts in both amount modes. The [persistent price reader](#persistent-price-history-for-long-lived-pools) resumes authenticated observations across restart, rollback and reinclusion for both pool models. The [on-chain observation page](#on-chain-concentrated-price-observation-pages) maintains a bounded pool-linked cumulative history. Both publication architectures feed the [external price-gated escrow](#external-price-gated-escrow), which pays a beneficiary from an authenticated window or returns funding through an absolute-block refund. |
@@ -3577,7 +3577,8 @@ against their source closures. The governed LP-only control committed 11
 and rejected three in each mode, replayed eight Developer bundles and
 qualified seven Architect ELFs. The observed custody comparison covers
 two typed assets and transaction capacity. The next section extends the comparison
-to collection into backed Claims. Concentrated extension charges remain open.
+to collection into backed Claims. Wallet-funded extension settlement has its own
+[matched comparison](#matched-concentrated-extension-settlement).
 
 The standalone vault passed `cellc check --frozen --all-targets`.
 Source-only TypeScript generation produced identical ELF identity and
@@ -3676,6 +3677,88 @@ The shared Claim ELF was 102,392 bytes and had CKB data hash
 | Independent | `c8a72c83554c61346b185e827887947c227741c12b0384a40686a29f37076335` | `edebc56dc9fec55ff5880f1510229d9d1c03b652f5804d5226f945ff6ca2df29` |
 
 [Reproduction commands](../../../examples/ckb-sdk-builder/README.md#concentrated-protocol-fee-claims)
+
+### Matched concentrated extension settlement
+
+The extension-enabled pool creates one separate vault bound to its original
+Pool Type, reserve assets, network and exact settlement deployment. The vault
+uses a standard signing Lock distinct from the fee governor and protocol
+beneficiary. The extension authority prefunds both reserve assets and co-signs
+each adjustment with the trader. Its custody rules are shared
+between both routes. The Type evaluates the bounded quote directly. The child
+returns the same fixed quote over CKB-VM, and the vault checks its exact ELF,
+dependency coordinate, result width and equality to the observed settlement.
+The standard swap receipt continues to authenticate the curve, tick crossings,
+LP growth and treasury accounting in both deployments.
+
+| Signed trade | Curve gross | Trader upfront | LP fee | Protocol fee | Extension vault change | Bought asset |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| B exact input, charge | 62 | 67 | 2 | 4 | +5 B | 52 |
+| A exact output, rebate | 28 | 28 | 2 | 2 | −7 A | 24 |
+| B exact input, zero adjustment | 24 | 24 | 2 | 0 | 0 | 18 |
+| A exact input, charge | 72 | 75 | 2 | 1 | +3 A | 68 |
+| B exact output, rebate | 6 | 6 | 1 | 0 | −4 B | 5 |
+
+The authority prefunds `[8, 40]` and withdraws `[4, 41]` without moving
+the pool or any protocol reserve. The separate protocol beneficiary collects
+`[1, 1]` and `[2, 3]` while the empty extension vault stays live. The node
+rejects the same ten signed cases in each lane. The extension cases cover a
+low aggregate debit cap, an excessive charge that otherwise balances, an
+unfunded rebate and a noncanonical zero. The other cases cover fee governance,
+stale or missing fee policy and beneficiary collection.
+
+| Signed case | Type cycles | Child cycles | Type bytes | Child bytes | Witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| B exact input, charge | 5,091,879 | 5,233,556 | 6,833 | 6,870 | 2,598 |
+| A exact output, rebate | 5,121,439 | 5,197,820 | 6,833 | 6,870 | 2,598 |
+| B exact input, zero adjustment | 5,076,728 | 5,252,256 | 6,833 | 6,870 | 2,598 |
+| A exact input, charge | 5,084,764 | 5,273,477 | 6,833 | 6,870 | 2,598 |
+| B exact output, rebate | 4,605,165 | 4,719,760 | 5,767 | 5,804 | 1,532 |
+
+Both routes use eight inputs and ten outputs for a trade and preserve identical
+curve limits, purchased assets, wallet refunds, reserves, LP inventory and
+fee growth. Each root is scoped to its own Pool Type. The child adds one
+37-byte code dependency and 76,381 to 188,713 cycles per trade. It allows
+separate admission of the fixed 25-byte result producer. The Type performs
+the calculation in the existing vault state transition and needs no additional
+code dependency. The child producer is 9,184 bytes. The vault ELFs are
+60,752 bytes for the Type and 56,608 bytes for the child consumer. Both pool
+ELFs are 127,848 bytes under the same 128 KiB ceiling. Both genesis
+transactions remain within the 4,096-byte fixture limit.
+
+The executable pool's lock carries 34 dependency records across its default
+and dev graphs. The dev environment selects 17 runtime dependencies.
+Frozen-interface compilation was counting the entire lock against the
+32-package closure ceiling. It now applies the package ceiling when walking
+the selected runtime graph, including the root in the same ceiling. The
+lockfile byte limit, graph schema validation, per-file and source-tree limits,
+and exact ownership and source checks still run. Regression tests exercise
+both assurance modes with a larger combined lock and with a closure over
+the real package limit. The application uses the existing source grammar,
+fixed-value ABI, callback verification and frozen dependency identities.
+
+Each of the four runs committed 18 signed transactions and rejected ten.
+The comparison replayed 15 Developer bundles per route from frozen sources.
+Standalone Architect checks verified eight Type-route ELFs and nine
+child-route ELFs in production mode with source checks. Frozen all-target
+checks and generated TypeScript SDK tests passed for both vault entries.
+The generated SDKs matched each deployed ELF, interface, runtime ABI and
+witness contract, and the lock bytes stayed identical.
+
+| Extension route | Developer node report SHA-256 | Architect node report SHA-256 |
+| --- | --- | --- |
+| Type | `b74a222bcfe2f4153072874d411ca64b37976fa4375ba6a36e8e19aebe3bb310` | `821b2facf4c82f860491e9a0ed27efddaaabe2b51aa3dc661d378e648965e38c` |
+| Child | `c776cc12710da9bf2f89524afa29f957ce188487e37937810f3ee318c85149b5` | `8d5c7a03d28ba131f03aa67996a1f0e8b6241640cf49259f19b27f8ef28683cb` |
+
+[Matched node commands](../../../examples/ckb-sdk-builder/README.md#concentrated-extension-fee-settlement)
+
+Adding the extension package also changed the emitted swap code identity in
+the previously qualified protocol fee Claim fixture. CKB orders Type groups
+by Script hash. In the new in-pool deployment the swap receipt therefore
+reports a diverted claimant before the Claim Type runs. Both exact Types
+enforce the same holder binding. The paired regression now checks the actual
+error code and exact deployed verifier hash against the two participating
+Types and preserves the original Claim receipt checks.
 
 ### Reusable fee deployment build
 

@@ -134,6 +134,19 @@ private fn valid_treasury_policy(input_index: u64, output_index: u64) -> bool {
         (prior.share_bps == next.share_bps) && (prior.beneficiary == next.beneficiary);
 }
 
+public fn treasury_governor(identity: Hash, code: Hash) -> Hash {
+    let index = policy_coordinate(identity, code);
+    if index == 32 {
+        return Hash::zero();
+    }
+    let policy = source::cell_dep(index);
+    if ckb::cell_data_size(policy) != TREASURY_BYTES {
+        return Hash::zero();
+    }
+    ckb::require_cell_lock_script_hash_type(policy, standard_signing_code(), 4);
+    return ckb::cell_lock_hash(policy);
+}
+
 private fn policy_coordinate(identity: Hash, code: Hash) -> u64 {
     if (identity == Hash::zero()) || (code == Hash::zero()) {
         return 32;

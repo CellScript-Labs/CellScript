@@ -1,0 +1,53 @@
+# Independently backed concentrated extension fees
+
+The opt-in concentrated treasury pool opens one extension vault in the same
+transaction as the pool. The vault Type arguments bind the exact Pool Type
+hash. The vault also verifies the pool's origin, both assets, chain scope,
+receipt deployment and live treasury policy. Its standard CKB signing Lock
+belongs to an authority distinct from the rate governor and protocol beneficiary.
+
+The state stores the extension's fixed charge and rebate caps, revision and
+two balances. Both reserve Locks commit the exact Vault Type, its authority
+Lock and the corresponding asset. The vault checks reserve sibling OutPoints,
+identities, amounts and capacities on every continuation. The two Asset Types
+enforce full transaction conservation.
+
+## Signed adjustment
+
+The trader and extension authority both sign a swap and its trailing proof.
+The curve, tick openings, rate and protocol allocation use the concentrated
+treasury rules. An adjustment applies to the asset sold. For a base gross
+input G, charge C and rebate R, the trader must fund G + C before R is credited.
+The signed aggregate debit cap applies to G + C. The vault adds C or subtracts R
+from the sold-asset reserve and preserves the other reserve. It demands
+prefunding for R and checks each amount against its own configured cap. A zero
+adjustment uses kind 0 and amount 0.
+
+| Slot | Input | Output |
+| --- | --- | --- |
+| 0 through 2 | Pool and two live reserves | Continuing pool and reserves |
+| 3 | Sold asset under the trader's Lock | Swap Receipt Type |
+| 4 | Trader capacity funding | Bought asset under the trader's Lock |
+| 5 | Extension vault under its authority Lock | Sold asset refund to the trader |
+| 6 and 7 | Extension reserve A and B | Continuing extension vault and reserve A |
+| 8 | | Continuing extension reserve B |
+| 9 | | Trader capacity change |
+
+The extension vault also admits signed funding and withdrawal transactions
+that spend the vault, its two reserves, the authority's two asset Cells and
+a capacity input. The successor preserves all five typed Cell identities and
+capacities. Each wallet balance and corresponding reserve reconcile before
+and after, and a management transaction advances the vault revision. The pool
+and its protocol fees stay live.
+
+## Exact execution paths
+
+The Type path evaluates the approved adjustment in the continuing vault
+Type. In the child path the same vault rules verify custody, authorization
+and wallet arithmetic. The vault additionally checks the packed quote returned
+by the exact child ELF at the frozen CellDep coordinate. Both invoke the same
+quote function and compare to the actual transition. The child result uses a
+25-byte fixed record with an acceptance flag and three little-endian words.
+Both routes still have the ordinary Swap Receipt Type for the curve.
+
+[Matched Developer and Architect node commands](../../ckb-sdk-builder/README.md#concentrated-extension-fee-settlement)

@@ -91,6 +91,12 @@ pub fn treasury_receipt_fields(pool: Digest, owner: Digest, request: Request, ex
     fields
 }
 
+pub fn extension_receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'static str, Vec<u8>); 6] {
+    let mut fields = receipt_fields(pool, owner, request);
+    fields[2].1 = (order_words(request).0 + 52).to_le_bytes().to_vec();
+    fields
+}
+
 pub fn collection_receipt_fields(pool: Digest, owner: Digest, amounts: [u64; 2], claims: bool) -> [(&'static str, Vec<u8>); 6] {
     [
         ("pool", pool.to_vec()),
@@ -119,6 +125,14 @@ pub fn governed_swap_proof(revision: u64, fee_bps: u64, tape: &[u8]) -> Vec<u8> 
 
 pub fn treasury_swap_proof(revision: u64, fee_bps: u64, share_bps: u64, tape: &[u8]) -> Vec<u8> {
     [revision.to_le_bytes().as_slice(), fee_bps.to_le_bytes().as_slice(), share_bps.to_le_bytes().as_slice(), tape].concat()
+}
+
+pub fn extension_swap_proof(revision: u64, rate: u64, share: u64, adjustment: [u8; 32], gross: u64, tape: &[u8]) -> Vec<u8> {
+    let mut header = treasury_swap_proof(revision, rate, share, &[]);
+    header.extend_from_slice(&adjustment);
+    header.extend_from_slice(&gross.to_le_bytes());
+    header.extend_from_slice(tape);
+    header
 }
 
 pub struct ClaimFundedOrder {

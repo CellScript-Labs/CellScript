@@ -18,6 +18,8 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_l
                 | "concentrated-independent-treasury"
                 | "concentrated-protocol-claims"
                 | "concentrated-independent-claims"
+                | "concentrated-extension-type"
+                | "concentrated-extension-child"
         )
     ) {
         ensure!(
@@ -116,6 +118,24 @@ pub fn compare_concentrated_custody(
     range::check(in_pool_developer, in_pool_architect, &in_pool, &in_pool_review, cellc)?;
     range::check(independent_developer, independent_architect, &independent, &independent_review, cellc)?;
     range::compare_custody(&in_pool, &independent)
+}
+
+pub fn compare_concentrated_extension(
+    type_developer: &Path,
+    type_architect: &Path,
+    child_developer: &Path,
+    child_architect: &Path,
+    cellc: &Path,
+) -> Result<()> {
+    let (type_route, type_review) = load_pair(type_developer, type_architect)?;
+    let (child_route, child_review) = load_pair(child_developer, child_architect)?;
+    ensure!(
+        type_route["selected_lane"] == "concentrated-extension-type" && child_route["selected_lane"] == "concentrated-extension-child",
+        "expected the Type and child extension lanes"
+    );
+    range::check(type_developer, type_architect, &type_route, &type_review, cellc)?;
+    range::check(child_developer, child_architect, &child_route, &child_review, cellc)?;
+    range::compare_extension(&type_route, &child_route)
 }
 
 fn validate_claim_case(case: &Value, name: &str) -> Result<Option<Value>> {

@@ -193,6 +193,15 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Compare concentrated extension fee settlement in the Type and child execution routes.
+    CompareFinanceConcentratedExtension {
+        type_developer: PathBuf,
+        type_architect: PathBuf,
+        child_developer: PathBuf,
+        child_architect: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify paired Developer and Architect inventory quote node runs.
     CheckFinanceInventoryAssurance {
         developer_dir: PathBuf,
@@ -631,6 +640,18 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => failure(error),
         },
+        Command::CompareFinanceConcentratedExtension { type_developer, type_architect, child_developer, child_architect, cellc } => {
+            match finance_assurance::fee_node::compare_concentrated_extension(
+                &type_developer,
+                &type_architect,
+                &child_developer,
+                &child_architect,
+                &cellc,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
         Command::CheckFinanceInventoryAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::inventory::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,

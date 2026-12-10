@@ -167,6 +167,44 @@ fn frozen_context_binds_actual_sources_and_pinned_environment_without_lock_write
 }
 
 #[test]
+fn frozen_context_limits_the_selected_environment_closure() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = directory.path().join("app");
+    let mut dependencies = String::from("[dependencies]\n");
+    for count in 1..=32 {
+        let member = format!("member_{count}");
+        package(&directory.path().join(&member), &member, &format!("module {member}; public fn value() -> u64 {{ return 1; }}"), "");
+        dependencies.push_str(&format!("{member} = {{ path = \"../{member}\" }}\n"));
+        if !matches!(count, 16 | 32) {
+            continue;
+        }
+        package(&app, "client", SOURCE, &dependencies);
+        lock(&app);
+        let path = app.join("Cell.lock");
+        let bytes = std::fs::read_to_string(&path).unwrap();
+        let graph: cellscript::package::Lockfile = toml::from_str(&bytes).unwrap();
+        assert_eq!(graph.environments["dev"].dependencies.len(), count);
+        assert!(graph.dependencies.len() >= 32);
+        let root = Utf8Path::from_path(&app).unwrap();
+        let compiled = compile_ordinary_module(root, "dev", CompileOptions::default(), EntrySelection::Action("verify".into()));
+        if count == 16 {
+            let compiled = compiled.unwrap();
+            let checked = compile(&app, Default::default());
+            assert_eq!(context(&checked)["packages"].as_object().unwrap().len(), 17);
+            assert_eq!(compiled.context_identity(), checked.context_identity());
+            assert_eq!(compiled.artifact(), checked.bundle()[0]);
+        } else {
+            assert!(compiled.unwrap_err().message.contains("frozen interface package closure exceeds 32 packages"));
+            assert!(compile_module(root, "dev", CompileOptions::default(), EntrySelection::Action("verify".into()))
+                .unwrap_err()
+                .message
+                .contains("frozen interface package closure exceeds 32 packages"));
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
     use ckb_sdk::{
         traits::{OffchainTransactionDependencyProvider, SecpCkbRawKeySigner},

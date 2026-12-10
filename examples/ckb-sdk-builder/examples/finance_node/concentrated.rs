@@ -48,6 +48,8 @@ mod price_observation;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
 pub(super) use price_observation::run as run_price_observation;
+#[path = "concentrated_extension.rs"]
+mod extension;
 #[path = "concentrated_fee_claims.rs"]
 mod fee_claims;
 #[path = "concentrated_fee_vault.rs"]
@@ -85,17 +87,19 @@ pub struct Programs {
     claims: Option<Program>,
     fee_policy: Option<Program>,
     fee_vault: Option<Program>,
+    extension: Option<extension::Deployment>,
 }
 
 #[derive(Default)]
 struct ReceiptSelection<'a> {
     action: Option<&'a str>,
     fee_claims: bool,
+    extension_child: bool,
 }
 
 impl Programs {
     pub fn compile(node: &Backend, root: &Path, cellc: &Path, unified: bool) -> Result<Self> {
-        Self::compile_with_swap_entry(node, root, cellc, unified, None, false)
+        Self::compile_with_swap_entry(node, root, cellc, unified, None, false, false)
     }
 
     pub fn compile_with_swap_entry(
@@ -105,6 +109,7 @@ impl Programs {
         unified: bool,
         swap_entry: Option<&str>,
         fee_claims: bool,
+        extension_child: bool,
     ) -> Result<Self> {
         let packages = node.run_dir.join("packages");
         let finance = packages.join("finance");
@@ -117,7 +122,7 @@ impl Programs {
             unified,
             None,
             None,
-            ReceiptSelection { action: swap_entry, fee_claims },
+            ReceiptSelection { action: swap_entry, fee_claims, extension_child },
         )
     }
 
@@ -152,22 +157,27 @@ impl Programs {
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let mut claims = None;
         let mut fee_vault = None;
-        let fee_policy =
-            if let Some(entry @ ("verify_governed" | "verify_treasury" | "verify_treasury_claims" | "verify_external_treasury")) =
-                swap_entry
-            {
-                let policy_entry = if entry == "verify_governed" { "verify" } else { "verify_treasury" };
-                Some(Program::compile_entry(
-                    &finance.join("concentrated-fee-policy"),
-                    "concentrated-fee-policy",
-                    EntrySelection::Action(policy_entry.into()),
-                    cellc,
-                    node,
-                    &artifacts,
-                )?)
-            } else {
-                None
-            };
+        let mut extension = None;
+        let fee_policy = if let Some(
+            entry @ ("verify_governed"
+            | "verify_treasury"
+            | "verify_treasury_claims"
+            | "verify_external_treasury"
+            | "verify_treasury_extension"),
+        ) = swap_entry
+        {
+            let policy_entry = if entry == "verify_governed" { "verify" } else { "verify_treasury" };
+            Some(Program::compile_entry(
+                &finance.join("concentrated-fee-policy"),
+                "concentrated-fee-policy",
+                EntrySelection::Action(policy_entry.into()),
+                cellc,
+                node,
+                &artifacts,
+            )?)
+        } else {
+            None
+        };
         let (asset, reserve, state_lock, swap, funding) = if let Some(shared) = shared {
             (shared.asset.clone(), shared.reserve.clone(), shared.state_lock.clone(), shared.swap.clone(), shared.funding.clone())
         } else {
@@ -216,6 +226,9 @@ impl Programs {
                     format!("module finance_concentrated_vault_deployment;\npublic fn protocol_vault_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
                 )?;
                 fee_vault = Some(vault);
+            }
+            if swap_entry == "verify_treasury_extension" {
+                extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child)?);
             }
             let swap = Rc::new(Program::compile_entry(
                 &finance.join("concentrated-swap"),
@@ -283,16 +296,27 @@ impl Programs {
             &artifacts,
         )?;
         ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
-        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding, claims, fee_policy, fee_vault })
+        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding, claims, fee_policy, fee_vault, extension })
     }
 
     pub fn all(&self) -> Vec<&Program> {
-        [self.asset.as_ref(), self.reserve.as_ref(), self.state_lock.as_ref(), &self.pool, &self.position, self.swap.as_ref()]
+        let extension = self.extension.as_ref();
+        extension
+            .and_then(|deployment| deployment.child.as_ref())
             .into_iter()
+            .chain([
+                self.asset.as_ref(),
+                self.reserve.as_ref(),
+                self.state_lock.as_ref(),
+                &self.pool,
+                &self.position,
+                self.swap.as_ref(),
+            ])
             .chain(self.funding.as_deref())
             .chain(self.claims.as_ref())
             .chain(self.fee_policy.as_ref())
             .chain(self.fee_vault.as_ref())
+            .chain(extension.map(|deployment| &deployment.vault))
             .collect()
     }
 
@@ -1059,7 +1083,13 @@ fn genesis_from_assets(
     assets: [packed::OutPoint; 2],
     label: &str,
 ) -> Result<Pool> {
-    genesis_from_assets_with_policy(node, programs, wallet, state_index, (key, None), assets, label)
+    genesis_from_assets_with_policy(node, programs, wallet, state_index, (key, GenesisFee::default()), assets, label)
+}
+
+#[derive(Default)]
+struct GenesisFee {
+    policy: Option<packed::CellDep>,
+    extension_authority: Option<u8>,
 }
 
 fn genesis_from_assets_with_policy(
@@ -1067,7 +1097,7 @@ fn genesis_from_assets_with_policy(
     programs: &Programs,
     wallet: &mut Wallet,
     state_index: usize,
-    (key, policy): (PoolKey, Option<packed::CellDep>),
+    (key, GenesisFee { policy, extension_authority }): (PoolKey, GenesisFee),
     assets: [packed::OutPoint; 2],
     label: &str,
 ) -> Result<Pool> {
@@ -1088,6 +1118,12 @@ fn genesis_from_assets_with_policy(
         outputs.extend(fresh.outputs(programs, 0, [0; 2])?);
         witnesses.resize(vault_index as usize, packed::WitnessArgs::default());
         witnesses.push(fee_vault::witness(vault_program, 0, vault_index, 0, state_index as u64, [0; 2])?);
+    }
+    if let Some(owner) = extension_authority {
+        ensure!(state_index == 0 && programs.fee_vault.is_none(), "unexpected extension genesis layout");
+        outputs.extend(extension::opening(node, programs, &key, &identity, owner)?);
+        witnesses.resize(5, packed::WitnessArgs::default());
+        witnesses.push(extension::witness(programs, 0, 5)?);
     }
     let change = outputs.len();
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
@@ -1267,6 +1303,7 @@ fn with_tick_contracts<T>(
             .as_ref()
             .filter(|program| program.entry == "verify_reserve_deposit")
             .map(|program| program.script(&[]).code_hash()),
+        extension_code: programs.extension.as_ref().map(|deployment| deployment.vault.script(&[]).code_hash()),
         range_receipts: Some(RangeReceiptContracts {
             swap: &layout(&programs.swap, "RangeSwapReceipt")?,
             funding: programs

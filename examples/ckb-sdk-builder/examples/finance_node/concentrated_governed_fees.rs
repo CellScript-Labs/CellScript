@@ -7,10 +7,13 @@ use super::{
 use crate::{
     concentrated_pool::PoolFeePolicy,
     concentrated_settlement::{
-        collection_receipt_fields, governed_receipt_fields, governed_swap_proof, prepare_protocol_collection, prepare_treasury_swap,
-        receipt_script, swap_witnesses, treasury_receipt_fields, treasury_swap_proof, SwapWitness, STEPS,
+        collection_receipt_fields, extension_receipt_fields, extension_swap_proof, governed_receipt_fields, governed_swap_proof,
+        prepare_protocol_collection, prepare_treasury_swap, receipt_script, swap_witnesses, treasury_receipt_fields,
+        treasury_swap_proof, SwapWitness, STEPS,
     },
 };
+
+use crate::swap_fees::ExtensionAdjustment;
 
 const CEILING: u64 = 900;
 const BUDGET: CommitBudget = CommitBudget { cycles: 6_000_000, transaction_bytes: 8192, witness_bytes: 4096 };
@@ -136,6 +139,21 @@ struct Trader {
     assets: [packed::OutPoint; 2],
     state: packed::OutPoint,
     vault: Option<fee_vault::Vault>,
+    extension: Option<extension::Vault>,
+}
+
+#[derive(Clone, Copy)]
+struct SwapTerms {
+    stale_revision: Option<u64>,
+    adjustment: ExtensionAdjustment,
+    maximum_wallet_debit: u128,
+    label: Option<&'static str>,
+}
+
+impl Default for SwapTerms {
+    fn default() -> Self {
+        Self { stale_revision: None, adjustment: ExtensionAdjustment::None, maximum_wallet_debit: 100, label: None }
+    }
 }
 
 impl Trader {
@@ -146,7 +164,7 @@ impl Trader {
         pool: &Pool,
         policy: &Policy,
         mut request: Request,
-        stale_revision: Option<u64>,
+        terms: SwapTerms,
     ) -> Result<Value> {
         let live = node.refresh(&policy.point)?;
         ensure!(
@@ -190,14 +208,24 @@ impl Trader {
         let funds = value(node, &self.assets[sold])?;
         let mut outputs = pool_cells(programs, pool, plan.successor)?;
         let receipt = receipt_script(identity, &self.state, programs.swap.script(&[]).code_hash());
-        let order = if policy.treasury.is_some() {
+        let order = if self.extension.is_some() {
+            extension_receipt_fields(identity, script_hash(&owner), request)
+        } else if policy.treasury.is_some() {
             treasury_receipt_fields(identity, script_hash(&owner), request, external)
         } else {
             governed_receipt_fields(identity, script_hash(&owner), request)
         };
         outputs.push(cell(owner.clone(), Some(receipt), programs.swap.data("SwapReceipt", &order)?));
         outputs.push(token_cell(&programs.asset, node, &pool.key.assets[bought], self.wallet.key, u128::from(plan.output))?);
-        let refund = funds.checked_sub(u128::from(plan.input)).context("insufficient governed funding")?;
+        let extension_trade = self
+            .extension
+            .as_ref()
+            .map(|vault| vault.prepare(sold, funds, u128::from(plan.input), terms.maximum_wallet_debit, terms.adjustment))
+            .transpose()?;
+        let refund = match &extension_trade {
+            Some(trade) => trade.refund,
+            None => funds.checked_sub(u128::from(plan.input)).context("insufficient governed funding")?,
+        };
         outputs.push(token_cell(&programs.asset, node, &pool.key.assets[sold], self.wallet.key, refund)?);
         let coords = [Arg::U64(0), Arg::U64(0)];
         let mut inputs = vec![
@@ -215,10 +243,16 @@ impl Trader {
             outputs.extend(vault.successor(programs, balances)?);
             vault_deposit = Some(balances);
         }
+        if let Some((vault, trade)) = self.extension.as_ref().zip(extension_trade.as_ref()) {
+            inputs.extend_from_slice(&vault.points);
+            outputs.extend(vault.successor(node, programs, trade.balances)?);
+        }
         let expected = outputs.clone();
         outputs.push(cell(owner, None, vec![]));
-        let build = |revision| -> Result<_> {
-            let proof = if policy.treasury.is_some() {
+        let build = |node: &Backend, revision, adjustment: Option<[u8; 32]>| -> Result<_> {
+            let proof = if let Some(adjustment) = adjustment {
+                extension_swap_proof(revision, request.fee_bps, share, adjustment, plan.input, &plan.proof)
+            } else if policy.treasury.is_some() {
                 treasury_swap_proof(revision, request.fee_bps, share, &plan.proof)
             } else {
                 governed_swap_proof(revision, request.fee_bps, &plan.proof)
@@ -236,21 +270,70 @@ impl Trader {
             if vault_deposit.is_some() {
                 witnesses[5] = fee_vault::witness(fee_vault::program(programs)?, 5, 6, 0, 0, [0; 2])?;
             }
+            if extension_trade.is_some() {
+                witnesses[5] = extension::witness(programs, 5, 6)?;
+            }
             node.build(&inputs, outputs.clone(), expected.len(), witnesses)
         };
-        let raw = build(policy.revision)?;
+        let command = extension_trade.as_ref().map(|trade| trade.settlement.witness);
+        let raw = build(node, policy.revision, command)?;
         let tx = raw.as_advanced_builder().cell_dep(policy.dependency()).build();
-        if let Some(old) = stale_revision {
-            let stale = build(old)?.as_advanced_builder().cell_dep(policy.dependency()).build();
+        if let Some(old) = terms.stale_revision {
+            let stale = build(node, old, command)?.as_advanced_builder().cell_dep(policy.dependency()).build();
             node.reject(&stale, &programs.swap, "range-fee-rejects-stale-revision", 5)?;
             node.reject(&raw, &programs.swap, "range-fee-rejects-missing-policy", 5)?;
         }
+        if let Some((vault, trade)) = self.extension.as_ref().zip(extension_trade.as_ref()) {
+            let verifier = extension::vault_program(programs)?;
+            let variant = |node: &Backend, command| -> Result<_> {
+                Ok(build(node, policy.revision, Some(command))?.as_advanced_builder().cell_dep(policy.dependency()).build())
+            };
+            let command = trade.settlement.witness;
+            if policy.revision == 0 {
+                let mut low_cap = command;
+                let limit = u64::try_from(trade.settlement.upfront_debit)?.checked_sub(1).context("no positive debit")?;
+                low_cap[24..32].copy_from_slice(&limit.to_le_bytes());
+                node.reject(&variant(node, low_cap)?, verifier, "range-extension-rejects-low-debit-cap", 5)?;
+
+                let ExtensionAdjustment::Charge(accepted) = terms.adjustment else {
+                    anyhow::bail!("missing initial extension charge")
+                };
+                let excess = extension::MAXIMUM_CHARGE + 1;
+                let difference = u128::from(excess).checked_sub(accepted).context("missing excess charge")?;
+                let mut command = command;
+                command[16..24].copy_from_slice(&excess.to_le_bytes());
+                let candidate = variant(node, command)?;
+                let mut data = candidate.outputs_data().into_iter().collect::<Vec<_>>();
+                let mut balances = trade.balances;
+                balances[sold] += difference;
+                for (slot, cell) in data[6..9].iter_mut().zip(vault.successor(node, programs, balances)?) {
+                    *slot = cell.1.pack();
+                }
+                let reduced = refund.checked_sub(difference).context("excess charge exceeds fixture wallet")?;
+                data[5] = Bytes::from(reduced.to_le_bytes().to_vec()).pack();
+                node.reject(
+                    &candidate.as_advanced_builder().set_outputs_data(data).build(),
+                    verifier,
+                    "range-extension-rejects-excess-charge",
+                    5,
+                )?;
+            } else if terms.stale_revision.is_some() {
+                let mut unfunded = command;
+                let amount = u64::try_from(vault.balances[sold])? + 1;
+                unfunded[16..24].copy_from_slice(&amount.to_le_bytes());
+                node.reject(&variant(node, unfunded)?, verifier, "range-extension-rejects-unfunded-rebate", 5)?;
+            } else if terms.adjustment == ExtensionAdjustment::None {
+                let mut noncanonical = command;
+                noncanonical[16..24].copy_from_slice(&1u64.to_le_bytes());
+                node.reject(&variant(node, noncanonical)?, verifier, "range-extension-rejects-noncanonical-zero", 5)?;
+            }
+        }
         let (signed, admission) = submit_with_budget(node, programs, &tx, BUDGET)?;
-        let label = match request.amount {
+        let label = terms.label.unwrap_or(match request.amount {
             Amount::ExactOutput { .. } => "range-fee-exact-output-override",
             Amount::ExactInput { .. } if policy.revision == 0 => "range-fee-initial-base",
             Amount::ExactInput { .. } => "range-fee-updated-base",
-        };
+        });
         let points = node.complete_submitted(&signed, label, admission)?;
         for (point, output) in points.iter().zip(expected) {
             ensure!(node.refresh(point)? == output, "governed swap final Cell differs from the signed quote");
@@ -285,6 +368,13 @@ impl Trader {
         if policy.treasury.is_some() {
             trade["protocol_fee"] = json!(protocol_accrued);
         }
+        if let Some((vault, extension_trade)) = self.extension.as_mut().zip(extension_trade) {
+            let opening = vault.balances;
+            vault.advance(node, programs, &points[6..9], extension_trade.balances)?;
+            trade["extension"] = json!({"asset":sold,"opening":opening,"closing":vault.balances,
+                "upfront_debit":extension_trade.settlement.upfront_debit,"rebate":extension_trade.settlement.rebate,
+                "wallet_opening":funds,"wallet_closing":refund});
+        }
         Ok(trade)
     }
 }
@@ -299,8 +389,19 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         (true, false) => 4,
         (false, _) => 0,
     };
-    let [mut trader, mut issuer, mut governor, mut beneficiary] =
-        deploy_and_fund(node, &programs.all(), [(trader, 14), (issuer, 3), (governor, 5), (beneficiary, beneficiary_funding)])?;
+    let extension_owner =
+        programs.extension.as_ref().map(|_| node.key_labels.get(4).copied().context("missing extension signer")).transpose()?;
+    let [mut trader, mut issuer, mut governor, mut beneficiary, extension_signer] = deploy_and_fund(
+        node,
+        &programs.all(),
+        [
+            (trader, if extension_owner.is_some() { 18 } else { 14 }),
+            (issuer, 3),
+            (governor, 5),
+            (beneficiary, beneficiary_funding),
+            (extension_owner.unwrap_or(beneficiary), if extension_owner.is_some() { 3 } else { 0 }),
+        ],
+    )?;
     let mut policy = Policy::open(node, programs, policy_program, &mut governor, treasury)?;
     let a = issue_asset(&programs.asset, node, trader.key, trader.key, trader.funding()?, "range-fee-issue-a")?;
     let b = issue_asset(&programs.asset, node, issuer.key, trader.key, issuer.funding()?, "range-fee-issue-b")?;
@@ -326,7 +427,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         programs,
         &mut trader,
         0,
-        (key, Some(policy.dependency())),
+        (key, GenesisFee { policy: Some(policy.dependency()), extension_authority: extension_owner }),
         [a_point, b_point],
         "range-fee-genesis",
     )?;
@@ -357,7 +458,17 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         .as_ref()
         .map(|_| fee_vault::origin(node, programs, &pool.key, &pool.identity, &policy.dependency())?.connect(node, programs, &pool))
         .transpose()?;
-    let mut trader = Trader { wallet: trader, assets: [points[4].clone(), points[5].clone()], state: points[0].clone(), vault };
+    let mut trader =
+        Trader { wallet: trader, assets: [points[4].clone(), points[5].clone()], state: points[0].clone(), vault, extension: None };
+    let mut extension_wallet = None;
+    if let Some(owner) = extension_owner {
+        let mut signer = extension_signer;
+        let mut holdings = extension::seed_wallet(node, programs, &pool, &mut trader.wallet, &mut trader.assets, owner, &BUDGET)?;
+        let mut vault = extension::Vault::connect(node, programs, &pool, owner)?;
+        let prefund = vault.manage(node, programs, &mut signer, &mut holdings, [8, 40], &BUDGET)?;
+        trader.extension = Some(vault);
+        extension_wallet = Some((signer, holdings, prefund));
+    }
     let request = |direction, amount, tick| Request {
         direction,
         amount,
@@ -366,11 +477,72 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         step_limit: STEPS,
     };
     let buy = Amount::ExactInput { gross: 100, minimum_output: 1 };
-    let first = trader.swap(node, programs, &pool, &policy, request(Direction::BToA, buy, 4186), None)?;
+    let first = trader.swap(
+        node,
+        programs,
+        &pool,
+        &policy,
+        request(Direction::BToA, buy, 4186),
+        SwapTerms {
+            adjustment: if extension_owner.is_some() { ExtensionAdjustment::Charge(5) } else { ExtensionAdjustment::None },
+            ..Default::default()
+        },
+    )?;
     policy.update(node, programs, policy_program, [&mut governor, &mut trader.wallet], [300, 900])?;
     let sell = Amount::ExactOutput { output: 24, maximum_input: 75 };
-    let second = trader.swap(node, programs, &pool, &policy, request(Direction::AToB, sell, 4070), Some(0))?;
-    let third = trader.swap(node, programs, &pool, &policy, request(Direction::BToA, buy, 4176), None)?;
+    let second = trader.swap(
+        node,
+        programs,
+        &pool,
+        &policy,
+        request(Direction::AToB, sell, 4070),
+        SwapTerms {
+            stale_revision: Some(0),
+            adjustment: if extension_owner.is_some() { ExtensionAdjustment::Rebate(7) } else { ExtensionAdjustment::None },
+            ..Default::default()
+        },
+    )?;
+    let third = trader.swap(node, programs, &pool, &policy, request(Direction::BToA, buy, 4176), SwapTerms::default())?;
+    if let Some((mut signer, mut holdings, prefund)) = extension_wallet {
+        let fourth = trader.swap(
+            node,
+            programs,
+            &pool,
+            &policy,
+            request(Direction::AToB, buy, 4070),
+            SwapTerms {
+                adjustment: ExtensionAdjustment::Charge(3),
+                label: Some("range-extension-exact-input-a"),
+                ..Default::default()
+            },
+        )?;
+        let reverse = Amount::ExactOutput { output: 5, maximum_input: 75 };
+        let fifth = trader.swap(
+            node,
+            programs,
+            &pool,
+            &policy,
+            request(Direction::BToA, reverse, 4176),
+            SwapTerms {
+                adjustment: ExtensionAdjustment::Rebate(4),
+                label: Some("range-extension-exact-output-b"),
+                ..Default::default()
+            },
+        )?;
+        let before = observe_ticks(node, programs, &pool, current_tip(node)?, TickRead::Cold)?;
+        let vault = trader.extension.as_mut().context("missing extension vault")?;
+        let withdrawal = vault.manage(node, programs, &mut signer, &mut holdings, [0; 2], &BUDGET)?;
+        let after = observe_ticks(node, programs, &pool, current_tip(node)?, TickRead::Cold)?;
+        ensure!(before.state == after.state && before.balances == after.balances, "extension withdrawal moved the live pool");
+        let mut collections = Vec::new();
+        for withdrawal in [Collection::Partial, Collection::Final] {
+            let payee = Payee { beneficiary: &mut beneficiary, governor: &mut governor, claims: None };
+            collections.push(collect(node, programs, &pool, &policy, &mut trader.state, payee, withdrawal)?);
+            vault.confirm(node, programs)?;
+        }
+        return Ok(json!({"governed_fees":[first,second,third,fourth,fifth],"extension_management":[prefund,withdrawal],
+            "protocol_collections":collections}));
+    }
     ensure!(second["lp_fee"].as_u64().unwrap_or(0) > 0 && third["lp_fee"].as_u64().unwrap_or(0) > 0);
     if treasury.is_none() {
         ensure!(first["lp_fee"] == 0);
@@ -466,20 +638,23 @@ fn collect(
         .cell_dep(policy.dependency())
         .build();
     if collection == Collection::Partial {
-        let owner_verifier = programs.claims.as_ref().filter(|_| deposit.is_some()).unwrap_or(&programs.swap);
+        // Both participating Types check the beneficiary. CKB group order
+        // follows their complete Script hashes across deployments.
+        let owner_verifiers =
+            [programs.swap.as_ref()].into_iter().chain(programs.claims.as_ref().filter(|_| deposit.is_some())).collect::<Vec<_>>();
         let mut diverted = tx.outputs().into_iter().collect::<Vec<_>>();
         let payout = deposit.as_ref().map_or(4, fee_claims::Deposit::first_ticket);
         diverted[payout] = diverted[payout].clone().as_builder().lock(node.owner(governor.key)).build();
-        node.reject(
+        node.reject_one_of(
             &tx.as_advanced_builder().set_outputs(diverted).build(),
-            owner_verifier,
+            &owner_verifiers,
             "range-treasury-rejects-diverted-payment",
             47,
         )?;
         inputs[3] = governor.funding()?;
         let unauthorized =
             node.build(&inputs, outputs, expected.len(), witnesses)?.as_advanced_builder().cell_dep(policy.dependency()).build();
-        node.reject(&unauthorized, owner_verifier, "range-treasury-rejects-governor-collection", 47)?;
+        node.reject_one_of(&unauthorized, &owner_verifiers, "range-treasury-rejects-governor-collection", 47)?;
     } else if collection == Collection::Final {
         let mut repeated = tx.outputs_data().into_iter().collect::<Vec<_>>();
         repeated[3] = Bytes::from(data([amounts[0] + 1, amounts[1]])?).pack();

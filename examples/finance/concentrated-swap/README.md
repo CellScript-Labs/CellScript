@@ -342,6 +342,22 @@ The same positive-fee transaction consumes and replaces the vault and its
 two reserve Cells. A zero share can leave those three Cells live.
 Collection runs under the vault Type.
 
+## Separately backed extension charges and rebates
+
+The opt-in `verify_treasury_extension` entry uses receipt modes 52 through
+55 for the four direction and amount combinations. It deducts the same
+gross input from the authenticated curve, accrues the same per-step LP and
+protocol portions, and binds the same payout and price limits. A separate
+extension vault settles the additional wallet charge or funded rebate.
+Mode 44 still collects the protocol beneficiary's wallet payment.
+
+The signed step tape starts with the existing fee-policy revision, rate and
+protocol-share words, followed by a 32-byte extension command, the actual
+gross input as `u64` and the unchanged step proof. The swap verifier checks
+the declared gross against the curve, authenticates the exact vault Type and
+binds the sold and bought wallet Cells. The [extension verifier](../concentrated-extension/README.md)
+checks the signed aggregate debit, granted amounts and real reserve movements.
+
 ## Verification
 
 ```sh

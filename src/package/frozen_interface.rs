@@ -353,15 +353,14 @@ fn capture(root: &Utf8Path, environment: &str, resolution: &ResolutionOptions) -
         .map_err(|_| invalid("frozen interface requires an existing bounded Cell.lock; run cellc lock explicitly"))?;
     let lock: Lockfile = toml::from_str(std::str::from_utf8(&lock_bytes).map_err(|_| invalid("Cell.lock is not UTF-8"))?)?;
     lock.validate_schema()?;
-    if lock.dependencies.len() >= MAX_PACKAGES {
-        return Err(invalid("frozen interface package closure exceeds 32 packages"));
-    }
     let mut manager = PackageManager::new(root.as_std_path());
     let manifest = manager.read_manifest()?;
     let pinned =
         lock.environments.get(environment).ok_or_else(|| invalid("frozen interface environment is not pinned in Cell.lock"))?;
     let declared =
         manifest.environments.get(environment).ok_or_else(|| invalid("frozen interface environment is missing from Cell.toml"))?;
+    // The byte-bounded lock may record several environments and feature
+    // closures. The package limit applies to the selected runtime closure.
     preflight(root, &manager, &manifest, &lock, pinned)?;
     if pinned.chain_id != declared.chain_id
         || super::normalized_genesis_hash(&pinned.genesis_hash) != super::normalized_genesis_hash(&declared.genesis_hash)

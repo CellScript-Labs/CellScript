@@ -1,0 +1,6 @@
+module finance_concentrated_extension_deployment;
+
+// Exact deployments replace the unbound value before resolution and locking.
+public fn extension_vault_code_hash() -> Hash {
+    return Hash::zero();
+}

@@ -742,6 +742,31 @@ LP economics and the resulting wallet payments. Developer evidence comes
 from frozen-source replay. Architect evidence adds independent admission
 for each exact deployed ELF.
 
+### Concentrated extension fee settlement
+
+Use the same pinned node and CellScript binary for four fresh runs.
+Run both `--lane concentrated-extension-type` and
+`--lane concentrated-extension-child` with the Developer default and with
+Architect `--artifact-assurance independent`. Qualify and compare the runs
+with their exact compiler.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-concentrated-extension \
+  target/extension-type-developer target/extension-type-architect \
+  target/extension-child-developer target/extension-child-architect \
+  --cellc target/debug/cellc
+```
+
+Both routes prefund the extension with the same real assets, execute both
+directions and amount modes, and sign the same limits. They exercise separate
+charges, prefunded rebates and a canonical zero, then withdraw the extension
+balances and collect protocol fees under the independently declared beneficiary.
+The comparison checks actual signed Cells and witness amounts, reconciles the
+LP and protocol balances, and reports cycles and signed bytes.
+
+[Application contract and signed layouts](../finance/concentrated-extension/README.md)
+
 ### Concentrated pool node fixture
 
 ```bash

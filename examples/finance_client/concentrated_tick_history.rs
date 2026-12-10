@@ -35,6 +35,7 @@ pub struct TickContracts<'a> {
     pub position_code: packed::Byte32,
     pub receipt_code: packed::Byte32,
     pub fee_claim_code: Option<packed::Byte32>,
+    pub extension_code: Option<packed::Byte32>,
     pub range_receipts: Option<RangeReceiptContracts<'a>>,
 }
 
@@ -435,12 +436,13 @@ fn advance(
                 && prepare_protocol_collection(prior.balances, [specified, limit])? == balances)
                 .then_some(prior.index);
         }
-        if mode > 51 || (44..48).contains(&mode) || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
+        let extension = (52..=55).contains(&mode);
+        if mode > 55 || (44..48).contains(&mode) || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
             return None;
         }
         let governed = (36..=39).contains(&mode);
         if governed != matches!(key.fee_policy, Some(PoolFeePolicy::Governed(_)))
-            || treasury != (40..=43).contains(&mode)
+            || treasury != ((40..=43).contains(&mode) || extension)
             || external != (48..=51).contains(&mode)
         {
             return None;
@@ -449,7 +451,7 @@ fn advance(
         let proof = witness_output(tx, witness_index)??;
         let mut fee_bps = key.fee;
         let mut share_bps = 0;
-        let proof = if governed || treasury || external {
+        let tape = if governed || treasury || external {
             // The receipt authenticates the applied terms against the
             // policy CellDep resolved for this committed transaction.
             fee_bps = u64::from_le_bytes(proof.get(8..16)?.try_into().ok()?);
@@ -462,13 +464,21 @@ fn advance(
                     return None;
                 }
             }
-            proof.get(if treasury || external { 24 } else { 16 }..)?
+            proof.get(
+                if extension {
+                    64
+                } else if treasury || external {
+                    24
+                } else {
+                    16
+                }..,
+            )?
         } else {
             proof.as_ref()
         };
         let request = request_from_order(mode % 4, specified, limit, price_limit, fee_bps)?;
         if (4..32).contains(&mode) {
-            let transcript = PairProof::parse(proof, key.fee)?;
+            let transcript = PairProof::parse(tape, key.fee)?;
             if (mode >= 16) != transcript.second_opening.is_some()
                 || (24..=27).contains(&mode) != transcript.payment.is_some()
                 || (28..=31).contains(&mode) != transcript.forfeiture.is_some()
@@ -504,7 +514,10 @@ fn advance(
             return (plan.successor == balances && matches).then_some(plan.index);
         }
         let plan = prepare_treasury_swap(pool, prior.balances, prior.index, request, share_bps, external)?;
-        return (plan.successor == balances && same_swap_proof(proof, &plan.proof)).then_some(plan.index);
+        if extension && (state_output != 0 || check_extension_output(contracts, tx, pool, key, &proof, plan.input).is_none()) {
+            return None;
+        }
+        return (plan.successor == balances && same_swap_proof(tape, &plan.proof)).then_some(plan.index);
     }
     if balances.protocol_fees != prior.balances.protocol_fees {
         return None;
@@ -672,6 +685,33 @@ fn check_wallet_outputs(
             output.type_().to_opt().as_ref() == Some(&assets[asset]) && data.raw_data().as_ref() == amounts[asset].to_le_bytes()
         }
     })
+}
+
+fn check_extension_output(
+    contracts: &TickContracts<'_>,
+    tx: &TransactionView,
+    pool: Digest,
+    key: &PoolKey,
+    proof: &[u8],
+    gross: u64,
+) -> Option<()> {
+    let code = contracts.extension_code.as_ref()?;
+    let vault = tx.outputs().get(6)?.type_().to_opt()?;
+    let data = tx.outputs_data().get(6)?.raw_data();
+    if tx.inputs().len() != 8
+        || tx.outputs().len() != 10
+        || !matches_script(&vault, code, &pool)
+        || data.len() != 280
+        || data[..32] != pool
+        || data[32..64] != key.network
+        || data[64..96] != script_hash(&key.assets[0])
+        || data[96..128] != script_hash(&key.assets[1])
+        || proof.get(24..32)? != b"CSEXT1\0\0"
+        || proof.get(56..64)? != gross.to_le_bytes()
+    {
+        return None;
+    }
+    Some(())
 }
 
 // The executing Claim code is pinned by the receipt deployment. Replay

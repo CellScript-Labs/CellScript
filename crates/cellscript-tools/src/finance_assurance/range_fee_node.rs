@@ -11,12 +11,18 @@ use ckb_types::{packed, prelude::*};
 
 #[path = "range_fee_claim_node.rs"]
 mod claims;
+#[path = "range_extension_node.rs"]
+mod extension;
 #[path = "range_fee_vault_node.rs"]
 mod vault;
 
 const INITIAL: &str = "range-fee-initial-base";
 const OVERRIDE: &str = "range-fee-exact-output-override";
 const UPDATED: &str = "range-fee-updated-base";
+const EXTENSION_A: &str = "range-extension-exact-input-a";
+const EXTENSION_B: &str = "range-extension-exact-output-b";
+const PREFUND: &str = "range-extension-prefund";
+const WITHDRAW: &str = "range-extension-withdraw";
 const GENESIS: &str = "range-fee-genesis";
 const POLICY_OPEN: &str = "range-fee-open-policy";
 const POLICY_UPDATE: &str = "range-fee-update-policy";
@@ -145,12 +151,22 @@ fn require_beneficiary(tx: &packed::Transaction, funding: &packed::CellOutput, d
     Ok(())
 }
 
-fn trade(case: &Value, policy: &Policy, expected_mode: u64, vault: Option<&mut vault::Vault>) -> Result<Value> {
+fn trade(
+    case: &Value,
+    policy: &Policy,
+    expected_mode: u64,
+    vault: Option<&mut vault::Vault>,
+    extension: Option<&mut extension::Ledger>,
+) -> Result<Value> {
     let tx = signed(case)?;
     let raw = tx.raw();
     let external = vault.is_some();
     let shape = (raw.inputs().len(), raw.outputs().len());
-    ensure!(shape == (5, 7) || (external && shape == (8, 10)), "unexpected signed trade layout");
+    let adjusts_fees = extension.is_some();
+    ensure!(
+        if adjusts_fees { shape == (8, 10) } else { shape == (5, 7) || (external && shape == (8, 10)) },
+        "unexpected signed trade layout"
+    );
     ensure!(raw.outputs().len() == raw.outputs_data().len(), "incomplete signed trade output data");
     require_policy(&raw, policy)?;
     let inputs = resolved_inputs(case, &raw)?;
@@ -201,7 +217,13 @@ fn trade(case: &Value, policy: &Policy, expected_mode: u64, vault: Option<&mut v
     let (sold, exact_output) = (usize::from(!expected_mode.is_multiple_of(2)), expected_mode % 4 >= 2);
     let cap = word(before, 176)?;
     let (specified, limit) = (u128::from(word(order, 72)?), u128::from(word(order, 80)?));
-    let gross = reserve_amount(balance)?.checked_sub(reserve_amount(change)?).context("wallet balance increased")?;
+    let tape = witness_args(&tx, shape.0.max(shape.1))?.output_type().to_opt().context("missing fee tape")?.raw_data();
+    let (gross, adjustment) = if let Some(extension) = extension {
+        let (gross, observation) = extension.trade(&tx, &inputs, sold, &tape)?;
+        (gross, Some(observation))
+    } else {
+        (reserve_amount(balance)?.checked_sub(reserve_amount(change)?).context("wallet balance increased")?, None)
+    };
     let amount_out = reserve_amount(paid)?;
     ensure!(
         gross > 0
@@ -262,9 +284,14 @@ fn trade(case: &Value, policy: &Policy, expected_mode: u64, vault: Option<&mut v
             "physical reserve transition differs from the signed wallet trade"
         );
     }
-    let tape = witness_args(&tx, shape.0.max(shape.1))?.output_type().to_opt().context("missing fee tape")?.raw_data();
     let rate = word(&tape, 8)?;
-    let header = if policy.treasury.is_some() { 24 } else { 16 };
+    let header = if adjusts_fees {
+        64
+    } else if policy.treasury.is_some() {
+        24
+    } else {
+        16
+    };
     ensure!(
         policy.revision == word(&tape, 0)?
             && rate == policy.rates[usize::from(exact_output)]
@@ -303,6 +330,9 @@ fn trade(case: &Value, policy: &Policy, expected_mode: u64, vault: Option<&mut v
         "lp_fee":fee,"crossings":crossings,"tick_root":hex0x(root)});
     if policy.treasury.is_some() {
         observation["protocol_fee"] = json!(accrued);
+    }
+    if let Some(adjustment) = adjustment {
+        observation["extension"] = adjustment;
     }
     Ok(observation)
 }
@@ -402,7 +432,9 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     let lane = developer["selected_lane"].as_str().context("missing concentrated fee lane")?;
     let external = matches!(lane, "concentrated-independent-treasury" | "concentrated-independent-claims");
     let pays_claims = matches!(lane, "concentrated-protocol-claims" | "concentrated-independent-claims");
-    let treasury = external || pays_claims || lane == "concentrated-protocol-treasury";
+
+    let pays_extension = matches!(lane, "concentrated-extension-type" | "concentrated-extension-child");
+    let treasury = external || pays_claims || pays_extension || lane == "concentrated-protocol-treasury";
     let mut replays = Vec::new();
     let mut cases = BTreeMap::new();
     for (dev, arc) in paired_cases(developer, architect)? {
@@ -431,12 +463,34 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     ]
     .into_iter()
     .chain(rejected_treasury.into_iter().filter(|_| treasury))
-    {
+    .chain(
+        [
+            ("range-extension-rejects-low-debit-cap", "concentrated-extension", 5),
+            ("range-extension-rejects-excess-charge", "concentrated-extension", 5),
+            ("range-extension-rejects-unfunded-rebate", "concentrated-extension", 5),
+            ("range-extension-rejects-noncanonical-zero", "concentrated-extension", 5),
+        ]
+        .into_iter()
+        .filter(|_| pays_extension),
+    ) {
         let case = cases.get(name).with_context(|| format!("missing {name}"))?;
+        let reported = &case["expected_verifiers"];
+        let programs = if program == "claims" && reported == &json!([collection_verifier, program]) {
+            vec![collection_verifier, program]
+        } else {
+            vec![program]
+        };
+        let expected_hashes = programs.iter().map(|name| &developer["protocol_elf_hashes"][*name]).collect::<Vec<_>>();
+        let reason = case["observation"]["reason"].as_str().context("missing signed Script rejection reason")?.to_ascii_lowercase();
         ensure!(
             case["status"] == "node-dry-run-rejected"
                 && case["submitted"] == false
-                && case["expected_verifiers"] == json!([program])
+                && *reported == json!(programs)
+                && case["expected_verifier_code_hashes"] == json!(expected_hashes)
+                && expected_hashes.iter().any(|hash| hash
+                    .as_str()
+                    .and_then(|bytes| bytes.strip_prefix("0x"))
+                    .is_some_and(|bytes| bytes.len() == 64 && reason.contains(bytes)))
                 && case["observation"]["matched_expected"] == true
                 && case["observation"]["expected"]["error_code"] == exit,
             "{name}: missing signed verifier rejection"
@@ -450,13 +504,58 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     };
     let first = policy(committed(POLICY_OPEN)?, None, fee_code, treasury)?;
     let updated = policy(committed(POLICY_UPDATE)?, Some(&first), fee_code, treasury)?;
+    if pays_extension {
+        let mut ledger = extension::Ledger::open(committed(GENESIS)?, &first, &developer["protocol_elf_hashes"])?;
+        let prefund_case = committed(PREFUND)?;
+        let prefund = ledger.manage(prefund_case, committed("range-extension-seed-wallet")?, [1, 3], [8, 40])?;
+        let mut observed = Vec::new();
+        let mut previous = committed("range-fee-adjacent-position")?;
+        for (name, mode, policy) in [
+            (INITIAL, 53, &first),
+            (OVERRIDE, 54, &updated),
+            (UPDATED, 53, &updated),
+            (EXTENSION_A, 52, &updated),
+            (EXTENSION_B, 55, &updated),
+        ] {
+            let case = committed(name)?;
+            let raw = signed(case)?.raw();
+            let previous_hash = signed(previous)?.raw().calc_tx_hash();
+            for (index, input) in raw.inputs().into_iter().take(3).enumerate() {
+                ensure!(
+                    input.previous_output() == packed::OutPoint::new(previous_hash.clone(), index as u32),
+                    "{name}: extension swap lost the live pool or reserve predecessor"
+                );
+            }
+            observed.push(trade(case, policy, mode, None, Some(&mut ledger))?);
+            previous = case;
+        }
+        let withdrawal = ledger.manage(committed(WITHDRAW)?, prefund_case, [3, 4], [0; 2])?;
+        let partial = committed(PARTIAL_COLLECTION)?;
+        let final_payment = committed(FINAL_COLLECTION)?;
+        let collections = [collection(partial, previous, &updated, None)?, collection(final_payment, partial, &updated, None)?];
+        ensure!(
+            collections[0]["paid"] == json!([1, 1]) && collections[1]["closing"] == json!([0, 0]),
+            "extension lifecycle did not leave fees available to the exact protocol beneficiary"
+        );
+        let management = json!([prefund, withdrawal]);
+        let trades = json!(observed);
+        for report in [developer, architect] {
+            ensure!(
+                report["concentrated_pools"]["governed_fees"] == trades
+                    && report["concentrated_pools"]["extension_management"] == management
+                    && report["concentrated_pools"]["protocol_collections"] == json!(collections),
+                "extension observations differ from signed reserves and wallet transactions"
+            );
+        }
+        return qualify_pair(developer_dir, architect_dir, developer, architect, &replays, cellc, DeveloperReplay::Shared);
+    }
     let mut vault =
         external.then(|| vault::Vault::open(committed(GENESIS)?, &first, &developer["protocol_elf_hashes"])).transpose()?;
     let offset = if external { 12 } else { 4 * u64::from(treasury) };
     let observed = [
-        trade(committed(INITIAL)?, &first, 37 + offset, vault.as_mut())?,
-        trade(committed(OVERRIDE)?, &updated, 38 + offset, vault.as_mut())?,
-        trade(committed(UPDATED)?, &updated, 37 + offset, vault.as_mut())?,
+        trade(committed(INITIAL)?, &first, 37 + offset, vault.as_mut(), None)?,
+        trade(committed(OVERRIDE)?, &updated, 38 + offset, vault.as_mut(), None)?,
+        trade(committed(UPDATED)?, &updated, 37 + offset, vault.as_mut(), None)?,
     ];
     ensure!(
         (treasury || observed[0]["lp_fee"] == 0)
@@ -556,15 +655,6 @@ pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()
         ensure!(economics(in_pool)? == economics(independent)?, "custody alternatives disagree on {field}");
     }
 
-    fn case<'a>(report: &'a Value, name: &str) -> Result<&'a Value> {
-        report["cases"]
-            .as_array()
-            .context("missing custody cases")?
-            .iter()
-            .find(|case| case["case"] == name)
-            .with_context(|| format!("missing custody comparison {name}"))
-    }
-
     let outcomes = |report: &Value| -> Result<BTreeMap<String, String>> {
         let mut cases = BTreeMap::new();
         for case in report["cases"].as_array().context("missing custody cases")? {
@@ -639,23 +729,120 @@ pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()
         .into_iter()
         .filter(|_| pays_claims),
     ) {
-        let measurements = |case: &Value| -> Result<[u64; 5]> {
-            let transaction = signed(case)?;
-            let raw = transaction.raw();
-            let witness = case["witness_bytes"].as_u64().context("missing witness byte count")?;
-            ensure!(
-                case["transaction_bytes"].as_u64() == Some(transaction.as_slice().len() as u64) && witness > 0,
-                "{name}: inconsistent signed byte measurements"
-            );
-            Ok([
-                case["node_admission"]["signed_node_execution"]["aggregate_cycles"].as_u64().context("missing signed node cycles")?,
-                transaction.as_slice().len() as u64,
-                witness,
-                raw.inputs().len() as u64,
-                raw.outputs().len() as u64,
-            ])
-        };
         println!("{name}\t{:?}\t{:?}", measurements(case(in_pool, name)?)?, measurements(case(independent, name)?)?);
+    }
+    Ok(())
+}
+
+fn case<'a>(report: &'a Value, name: &str) -> Result<&'a Value> {
+    report["cases"]
+        .as_array()
+        .context("missing custody cases")?
+        .iter()
+        .find(|case| case["case"] == name)
+        .with_context(|| format!("missing custody comparison {name}"))
+}
+
+fn measurements(case: &Value) -> Result<[u64; 5]> {
+    let transaction = signed(case)?;
+    let raw = transaction.raw();
+    let witness = case["witness_bytes"].as_u64().context("missing witness byte count")?;
+    ensure!(
+        case["transaction_bytes"].as_u64() == Some(transaction.as_slice().len() as u64) && witness > 0,
+        "inconsistent signed byte measurements"
+    );
+    Ok([
+        case["node_admission"]["signed_node_execution"]["aggregate_cycles"].as_u64().context("missing signed node cycles")?,
+        transaction.as_slice().len() as u64,
+        witness,
+        raw.inputs().len() as u64,
+        raw.outputs().len() as u64,
+    ])
+}
+
+pub(super) fn compare_extension(type_route: &Value, child_route: &Value) -> Result<()> {
+    for field in crate::finance_assurance::RUN_IDENTITY_FIELDS {
+        ensure!(type_route[*field] == child_route[*field], "extension routes use different {field}");
+    }
+    for program in ["asset", "reserve", "concentrated-state-lock", "concentrated-position", "concentrated-fee-policy"] {
+        ensure!(
+            type_route["protocol_elf_hashes"][program] == child_route["protocol_elf_hashes"][program],
+            "extension routes use different {program} artifacts"
+        );
+    }
+    for report in [type_route, child_route] {
+        let records = report["cases"].as_array().context("missing signed extension cases")?;
+        let rejected = records.iter().filter(|case| case["status"] == "node-dry-run-rejected").count();
+        let committed = records
+            .iter()
+            .filter(|case| case["status"] == "node-committed" && crate::finance_assurance::offline_report(case).is_some())
+            .count();
+        ensure!(
+            rejected == 10 && committed == 15,
+            "incomplete signed extension coverage ({committed} settlements, {rejected} rejections)"
+        );
+    }
+    ensure!(
+        type_route["concentrated_pools"]["extension_management"] == child_route["concentrated_pools"]["extension_management"],
+        "extension prefunding or withdrawal differs"
+    );
+    let collections = |report: &Value| -> Result<Vec<_>> {
+        let rows = report["concentrated_pools"]["protocol_collections"].as_array().context("missing protocol collections")?;
+        Ok(rows.iter().map(|row| (row["opening"].clone(), row["paid"].clone(), row["closing"].clone())).collect())
+    };
+    ensure!(collections(type_route)? == collections(child_route)?, "extension routes paid different protocol amounts");
+    let normalized = |report: &Value| -> Result<Vec<Value>> {
+        report["concentrated_pools"]["governed_fees"]
+            .as_array()
+            .context("missing extension fee trades")?
+            .iter()
+            .map(|trade| {
+                let mut fields = trade.as_object().context("missing extension trade fields")?.clone();
+                fields.remove("tick_root");
+                Ok(Value::Object(fields))
+            })
+            .collect()
+    };
+    ensure!(normalized(type_route)? == normalized(child_route)?, "extension amounts, prices or swap fees disagree");
+    for name in [POLICY_OPEN, POLICY_UPDATE] {
+        let [a, b] = [signed(case(type_route, name)?)?.raw(), signed(case(child_route, name)?)?.raw()];
+        let a_output = a.outputs().get(0).context("missing extension rate policy")?;
+        let b_output = b.outputs().get(0).context("missing extension rate policy")?;
+        ensure!(
+            a_output.lock() == b_output.lock()
+                && a_output.capacity() == b_output.capacity()
+                && a.outputs_data().get(0) == b.outputs_data().get(0),
+            "extension governor or signed terms differ"
+        );
+    }
+    println!("case\tType (cycles, tx bytes, witness bytes, inputs, outputs)\tchild (same units)");
+    for name in
+        [GENESIS, PREFUND, INITIAL, OVERRIDE, UPDATED, EXTENSION_A, EXTENSION_B, WITHDRAW, PARTIAL_COLLECTION, FINAL_COLLECTION]
+    {
+        let a = case(type_route, name)?;
+        let b = case(child_route, name)?;
+        if matches!(name, INITIAL | OVERRIDE | UPDATED | EXTENSION_A | EXTENSION_B) {
+            let a = signed(a)?.raw();
+            let b = signed(b)?.raw();
+            let output = |raw: &packed::RawTransaction, index| -> Result<_> {
+                Ok(raw.outputs_data().get(index).context("missing extension comparison output")?.raw_data())
+            };
+            let a_state = output(&a, 0)?;
+            let b_state = output(&b, 0)?;
+            ensure!(
+                a_state.len() == 504
+                    && b_state.len() == 504
+                    && a_state[200..240] == b_state[200..240]
+                    && a_state[272..] == b_state[272..]
+                    && output(&a, 3)?[64..] == output(&b, 3)?[64..]
+                    && a.outputs().get(4) == b.outputs().get(4)
+                    && a.outputs().get(5) == b.outputs().get(5)
+                    && output(&a, 4)? == output(&b, 4)?
+                    && output(&a, 5)? == output(&b, 5)?,
+                "{name}: extension routes changed signed swap limits, LP growth or actual wallet settlement"
+            );
+        }
+        println!("{name}\t{:?}\t{:?}", measurements(a)?, measurements(b)?);
     }
     Ok(())
 }

@@ -1,5 +1,7 @@
 module finance_concentrated_swap;
 
+use finance_concentrated_extension_deployment::extension_vault_code_hash;
+use finance_concentrated_extension_policy::extension_order;
 use finance_claims::{ClaimData, ClaimVault};
 use finance_concentrated_claim_deployment::range_claim_code_hash;
 
@@ -229,6 +231,19 @@ public action verify_treasury_claims(witness input_index: u64, witness output_in
     }
 }
 
+public action verify_treasury_extension(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if inputs == 0 {
+        require outputs == 1;
+        require ckb::cell_data_size(source::group_output(0)) == 104;
+        require valid_swap(input_index, output_index, false, false, 55);
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
 public action verify_external_treasury(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
@@ -291,7 +306,8 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
     if ((mode > maximum_mode) || (range_swap_mode(mode) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
         return false;
     }
-    if ((maximum_mode == 39) && (mode < 36)) || ((maximum_mode == 44) && (mode < 40)) || ((maximum_mode == 51) && (mode < 48)) {
+    if ((maximum_mode == 39) && (mode < 36)) || ((maximum_mode == 44) && (mode < 40)) || ((maximum_mode == 51) && (mode < 48)) ||
+        ((maximum_mode == 55) && (mode != 44) && (mode < 52)) {
         return false;
     }
     let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
@@ -614,7 +630,12 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let claim_funded = (mode >= 32) && (mode <= 35);
     let governed = mode >= 36;
     let treasury = mode >= 40;
-    let external_treasury = mode >= 48;
+    let external_treasury = (mode >= 48) && (mode <= 51);
+    let extension = mode >= 52;
+    if extension && ((input_index != 0) || (output_index != 0) ||
+        (ckb::cell_count(source::input(0)) != 8) || (ckb::cell_count(source::output(0)) != 10)) {
+        return false;
+    }
     let migrating = mixed && (mode >= 20);
     let paired = (mode >= 4) && (!mixed) && (!claim_funded) && (!governed);
     let separate_owners = (mode >= 16) && (!migrating) && (!claim_funded) && (!governed);
@@ -690,6 +711,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
         TWO_OWNER_PAIR_HEADER_BYTES
     } else if paired {
         PAIR_HEADER_BYTES
+    } else if extension {
+        64
     } else if treasury {
         TREASURY_HEADER_BYTES
     } else if governed {
@@ -988,7 +1011,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
             let final_order = slot + 1 == slots;
             if ((!paired) && (!mixed)) {
                 return check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b)
-                    && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout, claim_funded, protocol, external_treasury)
+                    && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout, claim_funded, protocol, external_treasury, extension)
                     && (!external_treasury || check_protocol_deposit(input_index, output_index, pool, protocol_vault_code_hash(), a_to_b, protocol));
             }
             let fee = gross - net;
@@ -1196,7 +1219,7 @@ private fn pair_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bo
 }
 
 private fn check_accounting(input_index: u64, output_index: u64, owner: Hash, a_to_b: bool, net: u128,
-gross: u128, payout: u128, claim_funded: bool, protocol: u128, external_treasury: bool) -> bool {
+gross: u128, payout: u128, claim_funded: bool, protocol: u128, external_treasury: bool, extension: bool) -> bool {
     let previous = ckb::input::<PoolState>(input_index).data;
     let successor = ckb::output::<PoolState>(output_index).data;
     let fee = gross - net - protocol;
@@ -1241,6 +1264,9 @@ gross: u128, payout: u128, claim_funded: bool, protocol: u128, external_treasury
     if claim_funded {
         return check_claim_payment(input_index, output_index, owner, input_asset, output_asset, gross, payout);
     }
+    if extension {
+        return extension_wallet(owner, input_asset, output_asset, gross, payout);
+    }
     let funding = source::input(input_index + 3);
     if (ckb::cell_data_size(funding) != 16) {
         return false;
@@ -1250,6 +1276,31 @@ gross: u128, payout: u128, claim_funded: bool, protocol: u128, external_treasury
     let amount = ckb::input::<AssetData>(input_index + 3).data.amount;
     return (amount >= gross) && wallet_output(output_index + 4, owner, output_asset, payout) && ((amount == gross) || wallet_output(output_index + 5,
     owner, input_asset, amount - gross));
+}
+
+// The exact extension Type checks the signed adjustment, the real
+// sold-asset refund and the separately backed reserve movement.
+private fn extension_wallet(owner: Hash, sold: Hash, bought: Hash, gross: u128, payout: u128) -> bool {
+    let code = extension_vault_code_hash();
+    let vault = source::input(5);
+    let pool = ckb::cell_type_hash(source::input(0));
+    let funding = source::input(3);
+    let refund = source::output(5);
+    let order = extension_order();
+    if (code == Hash::zero()) || !order.valid || (order.gross as u128 != gross) ||
+        (ckb::cell_data_size(funding) != 16) || (ckb::cell_data_size(refund) != 16) ||
+        (ckb::cell_capacity(funding) != ckb::cell_capacity(refund)) {
+        return false;
+    }
+    ckb::require_cell_type_script_hash_type(vault, code, 4);
+    ckb::require_cell_type_args32(vault, pool.0);
+    ckb::require_cell_type_hash(source::output(6), ckb::cell_type_hash(vault));
+    ckb::require_cell_type_hash(funding, sold);
+    ckb::require_cell_type_hash(refund, sold);
+    ckb::require_cell_lock_hash(funding, owner);
+    ckb::require_cell_lock_hash(refund, owner);
+    ckb::require_cell_lock_script_hash_type(funding, standard_signing_code(), 4);
+    return wallet_output(4, owner, bought, payout);
 }
 
 private fn valid_protocol_claim_collection() -> bool {

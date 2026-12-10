@@ -165,18 +165,21 @@ impl Vault {
         let tx = build(node, &inputs, paid)?;
         // Exercise the same beneficiary and withdrawal bounds as in-pool custody.
         if collection == Collection::Partial {
-            let owner_verifier = programs.claims.as_ref().filter(|_| deposit.is_some()).unwrap_or(vault);
+            // Both participating Types check the beneficiary. CKB group order
+            // follows their complete Script hashes across deployments.
+            let owner_verifiers =
+                [vault].into_iter().chain(programs.claims.as_ref().filter(|_| deposit.is_some())).collect::<Vec<_>>();
             let mut diverted = tx.outputs().into_iter().collect::<Vec<_>>();
             let payout = deposit.as_ref().map_or(3, fee_claims::Deposit::first_ticket);
             diverted[payout] = diverted[payout].clone().as_builder().lock(node.owner(governor.key)).build();
-            node.reject(
+            node.reject_one_of(
                 &tx.as_advanced_builder().set_outputs(diverted).build(),
-                owner_verifier,
+                &owner_verifiers,
                 "range-treasury-rejects-diverted-payment",
                 47,
             )?;
             inputs[3] = governor.funding()?;
-            node.reject(&build(node, &inputs, paid)?, owner_verifier, "range-treasury-rejects-governor-collection", 47)?;
+            node.reject_one_of(&build(node, &inputs, paid)?, &owner_verifiers, "range-treasury-rejects-governor-collection", 47)?;
         } else if collection == Collection::Final {
             let over = build(node, &inputs, [paid[0] + 1, paid[1]])?;
             node.reject(&over, vault, "range-treasury-rejects-excess-collection", 5)?;
