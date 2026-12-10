@@ -3803,8 +3803,11 @@ emission. Both deployments use the existing source grammar, tuple ABI and
 frozen package resolver.
 
 Each pinned-node run committed 23 transactions and recorded 11 matching
-Script rejections. The four runs use the Developer compiled and Architect
-independent settings on both architectures.
+Script rejections. For each architecture the paired check established
+identical signed node execution under Developer and Architect assurance.
+It replayed 19 Developer bundles from their frozen sources. The standalone
+production checker verified all nine Type-route and all ten child-route
+Architect ELFs with their source bindings.
 
 | Extension route | Developer node report SHA-256 | Architect node report SHA-256 |
 | --- | --- | --- |
