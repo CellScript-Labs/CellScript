@@ -5,6 +5,10 @@ use crate::claim_swap_plan::{quote_claim_swaps, ClaimSwapLeg, ClaimSwapQuote, MA
 use cellscript::runtime_errors::CellScriptRuntimeError;
 use serde::Serialize;
 
+#[path = "mixed_claim_swap.rs"]
+mod mixed;
+pub(crate) use mixed::run as run_mixed;
+
 const CLAIM_AMOUNT: u128 = 600;
 const MAXIMUM_INPUT: u128 = 550;
 const BUDGET: CommitBudget = CommitBudget { cycles: 10_000_000, transaction_bytes: 12_288, witness_bytes: 2048 };
@@ -20,18 +24,10 @@ struct Leg {
 
 impl Leg {
     fn snapshot(&self, node: &mut Backend, programs: &Programs, maximum_input: u128) -> Result<ClaimSwapLeg> {
+        verify_pool_snapshot(node, programs, &self.pool)?;
         let [state, reserve_a, reserve_b] = self.pool.points.as_slice() else {
             anyhow::bail!("pool must have a state Cell and two reserve siblings");
         };
-        let (output, data) = node.refresh(state)?;
-        let expected = protocol::pool_data(&programs.pool, node, &self.pool, self.pool.state, self.pool.revision)?;
-        ensure!(
-            output.type_().to_opt().as_ref() == Some(&self.pool.identity)
-                && output.lock() == self.pool.controller
-                && data.as_ref() == expected,
-            "pool state differs from the live predecessor"
-        );
-        observe_pool_reserves(node, &self.pool.points, self.pool.state)?;
         observe_vault(node, &self.vault)?;
         let (ticket, _) = node.refresh(&self.ticket)?;
         ensure!(
@@ -51,6 +47,19 @@ impl Leg {
             maximum_input,
         })
     }
+}
+
+fn verify_pool_snapshot(node: &mut Backend, programs: &Programs, pool: &Pool) -> Result<()> {
+    let [state, _, _] = pool.points.as_slice() else {
+        anyhow::bail!("pool must have a state Cell and two reserve siblings");
+    };
+    let (output, data) = node.refresh(state)?;
+    let expected = protocol::pool_data(&programs.pool, node, pool, pool.state, pool.revision)?;
+    ensure!(
+        output.type_().to_opt().as_ref() == Some(&pool.identity) && output.lock() == pool.controller && data.as_ref() == expected,
+        "pool state differs from the live Cell"
+    );
+    observe_pool_reserves(node, &pool.points, pool.state)
 }
 
 fn open_pools(
@@ -118,6 +127,49 @@ fn open_leg(
     Ok(Leg { pool, vault, ticket, owner: holder.key, direction, desired })
 }
 
+#[derive(Default)]
+struct SwapTransaction {
+    inputs: Vec<packed::OutPoint>,
+    outputs: Vec<Cell>,
+    witnesses: Vec<packed::WitnessArgs>,
+}
+
+impl SwapTransaction {
+    fn append_claim(
+        &mut self,
+        node: &Backend,
+        programs: &Programs,
+        leg: &Leg,
+        snapshot: &ClaimSwapLeg,
+        quote: &ClaimSwapQuote,
+    ) -> Result<()> {
+        let input_base = self.inputs.len() as u64;
+        let output_base = self.outputs.len() as u64;
+        let [state, reserve, change] = leg.vault.debit_claim(node, programs, leg.owner, &leg.ticket, quote.swap.amount_in)?;
+        let bought = usize::from(leg.direction == quote::Direction::AForB);
+        let payment = token_cell(&programs.pool.asset, node, &leg.pool.assets[bought], leg.owner, quote.swap.amount_out)?;
+        self.inputs.extend(snapshot.inputs.iter().cloned());
+        self.outputs.extend([state, reserve, payment, change]);
+        self.outputs.extend(pool_successor(node, programs, &leg.pool, quote.swap.next, leg.pool.revision + 1)?);
+        self.witnesses.extend(programs.witness(&[(0, input_base, output_base), (2, input_base, output_base)])?);
+        self.witnesses.push(protocol::composed_swap_witness(
+            &programs.pool,
+            [input_base + 3, output_base + 4],
+            leg.direction,
+            SwapAmount::ExactOutput { output: quote.swap.amount_out, maximum_input: quote.maximum_input },
+        )?);
+        self.witnesses.extend([packed::WitnessArgs::default(), packed::WitnessArgs::default()]);
+        Ok(())
+    }
+
+    fn finish(mut self, node: &Backend, payer: u8, fee: packed::OutPoint) -> Result<TransactionView> {
+        self.inputs.push(fee);
+        let change = self.outputs.len();
+        self.outputs.push(cell(node.owner(payer), None, vec![]));
+        node.build(&self.inputs, self.outputs, change, self.witnesses)
+    }
+}
+
 fn candidate(
     node: &Backend,
     programs: &Programs,
@@ -127,31 +179,11 @@ fn candidate(
     plan: &[ClaimSwapLeg],
     quotes: &[ClaimSwapQuote],
 ) -> Result<TransactionView> {
-    let mut inputs = Vec::new();
-    let mut outputs = Vec::new();
-    let mut witnesses = Vec::new();
+    let mut transaction = SwapTransaction::default();
     for ((leg, snapshot), quote) in legs.iter().zip(plan).zip(quotes) {
-        let input_base = inputs.len() as u64;
-        let output_base = outputs.len() as u64;
-        let [state, reserve, change] = leg.vault.debit_claim(node, programs, leg.owner, &leg.ticket, quote.swap.amount_in)?;
-        let bought = usize::from(leg.direction == quote::Direction::AForB);
-        let payment = token_cell(&programs.pool.asset, node, &leg.pool.assets[bought], leg.owner, quote.swap.amount_out)?;
-        inputs.extend(snapshot.inputs.iter().cloned());
-        outputs.extend([state, reserve, payment, change]);
-        outputs.extend(pool_successor(node, programs, &leg.pool, quote.swap.next, leg.pool.revision + 1)?);
-        witnesses.extend(programs.witness(&[(0, input_base, output_base), (2, input_base, output_base)])?);
-        witnesses.push(protocol::composed_swap_witness(
-            &programs.pool,
-            [input_base + 3, output_base + 4],
-            leg.direction,
-            SwapAmount::ExactOutput { output: quote.swap.amount_out, maximum_input: quote.maximum_input },
-        )?);
-        witnesses.extend([packed::WitnessArgs::default(), packed::WitnessArgs::default()]);
+        transaction.append_claim(node, programs, leg, snapshot, quote)?;
     }
-    inputs.push(fee);
-    let change = outputs.len();
-    outputs.push(cell(node.owner(payer), None, vec![]));
-    node.build(&inputs, outputs, change, witnesses)
+    transaction.finish(node, payer, fee)
 }
 
 fn reject_batch_changes(

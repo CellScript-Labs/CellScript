@@ -27,6 +27,47 @@ pub struct ClaimSwapQuote {
     pub remaining_claim: u128,
 }
 
+/// The pool state, both reserves, capacity funding and wallet A/B Cells.
+pub struct WalletSwapLeg {
+    pub inputs: [OutPoint; 6],
+    pub pool: [u8; 32],
+    pub balances: [u128; 2],
+    pub before: PoolState,
+    pub direction: Direction,
+    pub output: u128,
+    pub maximum_input: u128,
+}
+
+#[derive(Debug)]
+pub struct WalletSwapQuote {
+    pub swap: SwapQuote,
+    pub balances: [u128; 2],
+}
+
+pub fn quote_mixed_swaps(claim: &ClaimSwapLeg, wallet: &WalletSwapLeg) -> Result<(ClaimSwapQuote, WalletSwapQuote)> {
+    ensure!(claim.pool != wallet.pool, "mixed swaps require two distinct pools");
+    let mut inputs = HashSet::new();
+    ensure!(claim.inputs.iter().chain(&wallet.inputs).all(|point| inputs.insert(point)), "mixed swaps repeat an OutPoint");
+    let claim = quote_claim_swap(claim)?;
+    let [sold, bought] = if wallet.direction == Direction::AForB { [0, 1] } else { [1, 0] };
+    ensure!(wallet.balances.into_iter().all(|balance| balance <= quote::MAX_AMOUNT), "wallet input exceeds the pool amount limit");
+    ensure!(wallet.maximum_input <= wallet.balances[sold], "maximum input exceeds the live wallet balance");
+    let swap = quote::swap_exact_out(wallet.before, wallet.direction, wallet.output, wallet.maximum_input)?;
+    let mut balances = wallet.balances;
+    balances[sold] -= swap.amount_in;
+    balances[bought] = balances[bought].checked_add(swap.amount_out).ok_or(quote::QuoteError::ArithmeticOverflow("wallet payout"))?;
+    ensure!(balances[bought] <= quote::MAX_AMOUNT, "wallet payout exceeds the pool amount limit");
+    Ok((claim, WalletSwapQuote { swap, balances }))
+}
+
+fn quote_claim_swap(leg: &ClaimSwapLeg) -> Result<ClaimSwapQuote> {
+    let sold = if leg.direction == Direction::AForB { 0 } else { 1 };
+    ensure!(leg.assets[sold] == leg.collateral, "claim does not fund the sold asset");
+    ensure!(leg.maximum_input <= leg.balance, "maximum input exceeds the live claim balance");
+    let swap = quote::swap_exact_out(leg.before, leg.direction, leg.output, leg.maximum_input)?;
+    Ok(ClaimSwapQuote { remaining_claim: leg.balance - swap.amount_in, maximum_input: leg.maximum_input, swap })
+}
+
 pub fn quote_claim_swaps(legs: &[ClaimSwapLeg]) -> Result<Vec<ClaimSwapQuote>> {
     ensure!((1..=MAX_LEGS).contains(&legs.len()), "claim swap plan requires one or two legs");
     let mut pools = HashSet::new();
@@ -37,11 +78,7 @@ pub fn quote_claim_swaps(legs: &[ClaimSwapLeg]) -> Result<Vec<ClaimSwapQuote>> {
             ensure!(pools.insert(leg.pool), "claim swap plan repeats a pool");
             ensure!(claims.insert(leg.claim), "claim swap plan repeats a claim type");
             ensure!(leg.inputs.iter().all(|point| inputs.insert(point)), "claim swap plan repeats an OutPoint");
-            let sold = if leg.direction == Direction::AForB { 0 } else { 1 };
-            ensure!(leg.assets[sold] == leg.collateral, "claim does not fund the sold asset");
-            ensure!(leg.maximum_input <= leg.balance, "maximum input exceeds the live claim balance");
-            let swap = quote::swap_exact_out(leg.before, leg.direction, leg.output, leg.maximum_input)?;
-            Ok(ClaimSwapQuote { remaining_claim: leg.balance - swap.amount_in, maximum_input: leg.maximum_input, swap })
+            quote_claim_swap(leg)
         })
         .collect()
 }
@@ -93,5 +130,30 @@ mod tests {
         legs[1].inputs[5] = original;
         legs[1].maximum_input = 1;
         assert!(quote_claim_swaps(&legs).is_err());
+    }
+
+    #[test]
+    fn mixed_plan_cannot_offset_other_owner_funding() {
+        let claim = leg(3, Direction::AForB);
+        let other = leg(5, Direction::BForA);
+        let mut wallet = WalletSwapLeg {
+            inputs: other.inputs,
+            pool: other.pool,
+            balances: [25, 600],
+            before: other.before,
+            direction: other.direction,
+            output: other.output,
+            maximum_input: other.maximum_input,
+        };
+        let (first, second) = quote_mixed_swaps(&claim, &wallet).unwrap();
+        assert_eq!(first.remaining_claim + first.swap.amount_in, claim.balance);
+        assert_eq!(second.balances, [25 + second.swap.amount_out, 600 - second.swap.amount_in]);
+        wallet.balances[1] = second.swap.amount_in - 1;
+        wallet.maximum_input = wallet.balances[1];
+        assert!(quote_mixed_swaps(&claim, &wallet).is_err());
+        wallet.balances[1] = 600;
+        wallet.maximum_input = 550;
+        wallet.inputs[5] = claim.inputs[0].clone();
+        assert!(quote_mixed_swaps(&claim, &wallet).unwrap_err().to_string().contains("repeat an OutPoint"));
     }
 }

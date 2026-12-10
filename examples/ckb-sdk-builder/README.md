@@ -615,6 +615,26 @@ cargo run --locked -p cellscript-tools -- check-finance-claim-swap-assurance \
   target/finance-node/claim-swap-batch-architect --cellc target/debug/cellc
 ```
 
+### Mixed Claim and wallet swaps
+
+Use `--lane mixed-claim-swap` in the same two-mode commands and choose
+fresh run directories. The same paired assurance command accepts the
+mixed lane's Developer and Architect directories.
+
+One holder buys 301 B with a backed A Claim. A separate holder uses a
+wallet B Cell to buy 276 A from a different pool. Both trades cap the
+gross input at 550 units. The Claim Type checks the actual payout and
+the residual Claim, including its owner and capacity. The second pool
+Lock checks a wallet-bound exact-output entry with its own funding
+input, both signed asset inputs and both owner-bound outputs. The first
+holder also funds the transaction fee.
+
+The SDK checks all twelve leg input coordinates for duplicates and
+quotes against each leg's own funding. The paired tool derives both
+debits with a separate integer search and reconciles the actual signed
+outputs, both reserve pairs, LP supplies and retained owner capacity.
+The same Script deployments govern the sequential and atomic plans.
+
 ### Concentrated pool node fixture
 
 ```bash

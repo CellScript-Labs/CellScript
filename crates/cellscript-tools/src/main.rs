@@ -191,7 +191,7 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
-    /// Qualify sequential and atomic exact-output Claim swaps in both assurance modes.
+    /// Qualify sequential and atomic Claim-funded and mixed swaps in both assurance modes.
     CheckFinanceClaimSwapAssurance {
         developer_dir: PathBuf,
         architect_dir: PathBuf,
