@@ -14,6 +14,7 @@ pub const STEP_BYTES: usize = size_of::<u64>() + 2 * OPENING_BYTES + 32;
 const NO_TICK: u64 = MAX_TICK + 1;
 pub const PAIR_HEADER_BYTES: usize = 88;
 const TWO_OWNER_PAIR_HEADER_BYTES: usize = PAIR_HEADER_BYTES + 2 * size_of::<u128>();
+const DELEGATED_PAIR_HEADER_BYTES: usize = TWO_OWNER_PAIR_HEADER_BYTES + size_of::<u64>();
 const DONATING_PAIR_HEADER_BYTES: usize = PAIR_HEADER_BYTES + 6 * size_of::<u64>();
 
 pub struct SwapExecution {
@@ -80,6 +81,12 @@ pub fn two_owner_receipt_fields(pool: Digest, first_owner: Digest, first: Reques
     fields
 }
 
+pub fn delegated_pair_receipt_fields(pool: Digest, payer: Digest, first: Request) -> [(&'static str, Vec<u8>); 6] {
+    let mut fields = receipt_fields(pool, payer, first);
+    fields[2].1 = (order_words(first).0 + 24).to_le_bytes().to_vec();
+    fields
+}
+
 pub fn request_from_order(mode: u64, specified: u64, limit: u64, price_limit: u128, fee_bps: u64) -> Option<Request> {
     let amount = match mode {
         0 | 1 => Amount::ExactInput { gross: specified, minimum_output: limit },
@@ -95,6 +102,7 @@ pub struct PairProof<'a> {
     pub second: Request,
     pub opening: [u128; 2],
     pub second_opening: Option<[u128; 2]>,
+    pub payment: Option<u64>,
     pub donations: [[u64; 2]; 3],
     pub tapes: [&'a [u8]; 2],
 }
@@ -104,6 +112,7 @@ impl<'a> PairProof<'a> {
         let header_size = match proof.len() % STEP_BYTES {
             PAIR_HEADER_BYTES => PAIR_HEADER_BYTES,
             TWO_OWNER_PAIR_HEADER_BYTES => TWO_OWNER_PAIR_HEADER_BYTES,
+            DELEGATED_PAIR_HEADER_BYTES => DELEGATED_PAIR_HEADER_BYTES,
             DONATING_PAIR_HEADER_BYTES => DONATING_PAIR_HEADER_BYTES,
             _ => return None,
         };
@@ -127,15 +136,25 @@ impl<'a> PairProof<'a> {
                 return None;
             }
         }
+        let payment = if header_size == DELEGATED_PAIR_HEADER_BYTES {
+            let payment = word(TWO_OWNER_PAIR_HEADER_BYTES)?;
+            if !(1..=MAX_AMOUNT).contains(&payment) {
+                return None;
+            }
+            Some(payment)
+        } else {
+            None
+        };
         Some(Self {
             first_tick: word(8)?,
             second: request_from_order(word(16)?, word(24)?, word(32)?, wide(40)?, fee_bps)?,
             opening: [wide(56)?, wide(72)?],
-            second_opening: if header_size == TWO_OWNER_PAIR_HEADER_BYTES {
+            second_opening: if matches!(header_size, TWO_OWNER_PAIR_HEADER_BYTES | DELEGATED_PAIR_HEADER_BYTES) {
                 Some([wide(PAIR_HEADER_BYTES)?, wide(PAIR_HEADER_BYTES + size_of::<u128>())?])
             } else {
                 None
             },
+            payment,
             donations,
             tapes: [first, second],
         })
@@ -161,7 +180,7 @@ pub fn prepare_swap_pair(
     orders: [Request; 2],
     donations: [[u64; 2]; 3],
 ) -> Option<PairExecution> {
-    prepare_order_pair(pool, initial, index, opening, None, orders, donations)
+    prepare_order_pair(pool, initial, index, opening, None, orders, donations, None)
 }
 
 /// Execute two orders against one pool while funding and returning each order
@@ -173,7 +192,23 @@ pub fn prepare_two_owner_swaps(
     [first, second]: [[u128; 2]; 2],
     orders: [Request; 2],
 ) -> Option<PairExecution> {
-    prepare_order_pair(pool, initial, index, first, Some(second), orders, [[0; 2]; 3])
+    prepare_order_pair(pool, initial, index, first, Some(second), orders, [[0; 2]; 3], None)
+}
+
+/// Use a declared part of the first wallet's actual proceeds to pay the second
+/// order. Both wallet Locks must sign the resulting transaction and its tape.
+pub fn prepare_delegated_pair(
+    pool: Digest,
+    initial: PoolBalances,
+    index: TickIndex,
+    [first, second]: [[u128; 2]; 2],
+    orders: [Request; 2],
+    payment: u64,
+) -> Option<PairExecution> {
+    if !(1..=MAX_AMOUNT).contains(&payment) || orders[0].direction == orders[1].direction {
+        return None;
+    }
+    prepare_order_pair(pool, initial, index, first, Some(second), orders, [[0; 2]; 3], Some(payment))
 }
 
 fn prepare_order_pair(
@@ -184,6 +219,7 @@ fn prepare_order_pair(
     second_opening: Option<[u128; 2]>,
     [first_request, second_request]: [Request; 2],
     donations: [[u64; 2]; 3],
+    payment: Option<u64>,
 ) -> Option<PairExecution> {
     let within_limit = |wallet: [u128; 2]| wallet.into_iter().all(|amount| amount <= u128::from(MAX_AMOUNT));
     if !within_limit(opening) || !second_opening.is_none_or(within_limit) || first_request.fee_bps != second_request.fee_bps {
@@ -195,18 +231,31 @@ fn prepare_order_pair(
     let first_state = PoolBalances { revision: initial.revision, ..first.successor };
     let (first_state, intermediate) = apply_donation(first_state, intermediate, donations[1])?;
     let second = prepare_swap(pool, first_state, first.index, second_request)?;
-    let first_closing = second_opening.map(|_| intermediate);
-    if !first_closing.is_none_or(within_limit) {
+    let mut first_closing = second_opening.map(|_| intermediate);
+    let mut second_funding = second_opening.unwrap_or(intermediate);
+    if let Some(payment) = payment {
+        if payment > first.output || payment > second.input {
+            return None;
+        }
+        let asset = usize::from(second_request.direction == Direction::BToA);
+        let amount = u128::from(payment);
+        let payer = first_closing.as_mut()?;
+        payer[asset] = payer[asset].checked_sub(amount)?;
+        second_funding[asset] = second_funding[asset].checked_add(amount)?;
+    }
+    if !first_closing.is_none_or(within_limit) || (payment.is_some() && !within_limit(second_funding)) {
         return None;
     }
-    let closing = settle_balance(second_opening.unwrap_or(intermediate), second_request, &second)?;
+    let closing = settle_balance(second_funding, second_request, &second)?;
     let (successor, closing) = apply_donation(second.successor, closing, donations[2])?;
     if !within_limit(closing) {
         return None;
     }
 
     let (mode, specified, limit) = order_words(second_request);
-    let header_size = if second_opening.is_some() {
+    let header_size = if payment.is_some() {
+        DELEGATED_PAIR_HEADER_BYTES
+    } else if second_opening.is_some() {
         TWO_OWNER_PAIR_HEADER_BYTES
     } else if donations != [[0; 2]; 3] {
         DONATING_PAIR_HEADER_BYTES
@@ -224,6 +273,9 @@ fn prepare_order_pair(
     proof.extend(opening[1].to_le_bytes());
     if let Some(second_opening) = second_opening {
         proof.extend(second_opening.into_iter().flat_map(u128::to_le_bytes));
+        if let Some(payment) = payment {
+            proof.extend(payment.to_le_bytes());
+        }
     } else if header_size == DONATING_PAIR_HEADER_BYTES {
         proof.extend(donations.into_iter().flatten().flat_map(u64::to_le_bytes));
     }

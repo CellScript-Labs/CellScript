@@ -76,11 +76,21 @@ pub struct Programs {
 
 impl Programs {
     pub fn compile(node: &Backend, root: &Path, cellc: &Path, unified: bool) -> Result<Self> {
+        Self::compile_with_swap_entry(node, root, cellc, unified, None)
+    }
+
+    pub fn compile_with_swap_entry(
+        node: &Backend,
+        root: &Path,
+        cellc: &Path,
+        unified: bool,
+        swap_entry: Option<&str>,
+    ) -> Result<Self> {
         let packages = node.run_dir.join("packages");
         let finance = packages.join("finance");
         copy_package(&root.join("examples/finance"), &finance)?;
         copy_package(&root.join("examples/finance_math"), &packages.join("finance_math"))?;
-        Self::compile_deployment(node, &finance, cellc, unified, None, None)
+        Self::compile_deployment_with_swap(node, &finance, cellc, unified, None, None, swap_entry)
     }
 
     fn compile_deployment(
@@ -90,6 +100,18 @@ impl Programs {
         unified: bool,
         migration_entry: Option<&str>,
         shared: Option<&Self>,
+    ) -> Result<Self> {
+        Self::compile_deployment_with_swap(node, finance, cellc, unified, migration_entry, shared, None)
+    }
+
+    fn compile_deployment_with_swap(
+        node: &Backend,
+        finance: &Path,
+        cellc: &Path,
+        unified: bool,
+        migration_entry: Option<&str>,
+        shared: Option<&Self>,
+        swap_entry: Option<&str>,
     ) -> Result<Self> {
         let artifacts = node.run_dir.join("artifacts");
         let position_package = if migration_entry.is_some() { "concentrated-migration-position" } else { "concentrated-position" };
@@ -105,7 +127,7 @@ impl Programs {
             let asset = Rc::new(compile("asset", true)?);
             let reserve = Rc::new(compile("reserve", false)?);
             let state_lock = Rc::new(compile("concentrated-state-lock", false)?);
-            let swap_entry = if unified { "verify_unified" } else { "verify" };
+            let swap_entry = swap_entry.unwrap_or(if unified { "verify_unified" } else { "verify" });
             let swap = Rc::new(Program::compile_entry(
                 &finance.join("concentrated-swap"),
                 "concentrated-swap",

@@ -119,6 +119,43 @@ reader replays both orders from the confirmed witness and compares both
 sets of wallet outputs with the quote. See the
 [CKB signing guide](https://docs.nervos.org/docs/how-tos/how-to-sign-a-tx).
 
+## Pay the second order from first-order proceeds
+
+Select `--entry-action verify_delegated` when deploying a pool that
+allows signed settlement on behalf of a second wallet. The pool key
+commits the selected receipt ELF. The new entry also accepts the
+ordinary single-wallet, two-wallet and range-funding receipts.
+
+Use modes 24 through 27 for the delegated receipt. Subtract 24 for the
+first order's mode. Append one little-endian `u64` payment at offset 120
+of the two-owner header, followed by the two step tapes. The first
+order's output asset must be the second order's input asset. The payment
+must be positive and no greater than either the first order's realised
+proceeds or the second order's actual gross input. The receipt debits
+the payer before closing its ledger, credits the second ledger once,
+and then verifies the second debit and both final wallets against the
+actual Cells. Both orders use one pool predecessor and one successor.
+
+The delegated receipt requires the exact data-hash CKB SighashAll
+program on both wallet input groups. Each group signs the transaction
+and the complete trailing proof. A plain Cell under the beneficiary's
+Lock can authorize the operation even if that wallet supplies no
+tokens. The existing two-owner receipt keeps the balances independent
+unless the selected delegated entry and receipt mode explicitly admit
+this payment.
+
+`prepare_delegated_pair` calculates the two wallet closures and
+`delegated_pair_receipt_fields` encodes the admitted mode. Confirmed
+history replay recomputes the payment and both wallet balances from
+the witness.
+
+```bash
+cargo test --locked -p cellscript --test finance_concentrated_pool \
+  same_pool_orders -- --test-threads=1
+```
+
+[Paired private-node commands](../../ckb-sdk-builder/README.md#paired-delegated-settlement)
+
 ## Donations in the ordered transcript
 
 Use receipt modes 8 through 11 when the same wallet donates before the

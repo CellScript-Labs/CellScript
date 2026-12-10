@@ -439,6 +439,39 @@ signed transactions and their inputs. It also replays the frozen Developer
 bundles and independently verifies the Architect ELF inventory with sources.
 [Storage policy and capacity budget](../finance/native-pool-storage/README.md)
 
+### Paired delegated settlement
+
+The `concentrated-delegated-payment` lane deploys the delegated receipt
+and preserves the ordinary concentrated pool fixtures. In the final
+two-order transaction the beneficiary supplies plain Cells and signs
+the exact payment tape. The payer funds the second order from the
+first order's output. The node rejects an otherwise signed candidate
+with an unpaid balance. The SDK verifies both wallets and reconstructs
+the tick index from the confirmed settlement.
+
+```bash
+for mode in developer architect; do
+  assurance=()
+  if [ "$mode" = architect ]; then
+    assurance=(--artifact-assurance independent)
+  fi
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
+    --cellc target/debug/cellc --lane concentrated-delegated-payment \
+    --run-dir "target/delegated-settlement-$mode" "${assurance[@]}" || exit
+done
+
+cargo run --locked -p cellscript-tools -- check-finance-delegated-settlement-assurance \
+  target/delegated-settlement-developer target/delegated-settlement-architect \
+  --cellc target/debug/cellc
+```
+
+The checker compares the signed candidate, resolved inputs and node
+execution in both modes. It reconstructs the two wallets' payments from
+the signed bytes, replays the Developer construction and independently
+verifies the Architect ELF inventory with source checks.
+[Delegated receipt ABI](../finance/concentrated-swap/README.md#pay-the-second-order-from-first-order-proceeds)
+
 ### Native pool retirement
 
 The retirement fixtures open a new pool with an immutable retirement

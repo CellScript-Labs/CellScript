@@ -357,9 +357,25 @@ fn execute_ordered_swaps(donations: [[u64; 2]; 3]) {
 
 #[test]
 fn same_pool_orders_close_their_own_signed_wallets() {
-    use concentrated_settlement::{prepare_two_owner_swaps, two_owner_receipt_fields, PairProof, PAIR_HEADER_BYTES};
+    two_owner_settlement(false);
+}
 
-    let programs = Programs::compile();
+#[test]
+fn same_pool_orders_settle_a_signed_payment_from_first_order_proceeds() {
+    two_owner_settlement(true);
+}
+
+fn two_owner_settlement(delegated: bool) {
+    use concentrated_settlement::{
+        delegated_pair_receipt_fields, prepare_delegated_pair, prepare_two_owner_swaps, two_owner_receipt_fields, PairProof,
+        PAIR_HEADER_BYTES,
+    };
+
+    let programs = if delegated {
+        Programs::compile_with_swap_entry(Programs::source_snapshot(), false, None, "verify_delegated")
+    } else {
+        Programs::compile()
+    };
     let mut fixture = PoolFixture::create(&programs);
     fixture.mint(0, [4036, 4156], 50_000, "two-owner-first-range");
     fixture.mint(1, [4096, 4216], 50_000, "two-owner-middle-range");
@@ -383,9 +399,15 @@ fn same_pool_orders_close_their_own_signed_wallets() {
         },
     ];
     let a_funding = fixture.wallets[0].assets[1].clone();
-    let b_funding = fixture.wallets[1].assets[0].clone();
-    let opening = [[0, amount(&fixture.ledger, &a_funding)], [amount(&fixture.ledger, &b_funding), 0]];
-    let plan = prepare_two_owner_swaps(pool, previous, fixture.index(), opening, orders).unwrap();
+    let b_funding = if delegated { fixture.fee_input(BOB) } else { fixture.wallets[1].assets[0].clone() };
+    let second_opening = if delegated {
+        let cell = &fixture.ledger.live[&b_funding];
+        assert!(cell.0.type_().is_none() && cell.1.is_empty());
+        0
+    } else {
+        amount(&fixture.ledger, &b_funding)
+    };
+    let opening = [[0, amount(&fixture.ledger, &a_funding)], [second_opening, 0]];
     let index = fixture.index();
     let snapshot = Snapshot {
         price: previous.price,
@@ -400,12 +422,21 @@ fn same_pool_orders_close_their_own_signed_wallets() {
         *ticks.iter_mut().find(|tick| tick.index == crossed.index).unwrap() = *crossed;
     }
     let second = quote_swap(first.state, &ticks, orders[1]).unwrap();
+    let payment = if delegated { second.gross_input } else { 0 };
+    let plan = if delegated {
+        let plan = prepare_delegated_pair(pool, previous, fixture.index(), opening, orders, payment).unwrap();
+        assert!(prepare_delegated_pair(pool, previous, fixture.index(), opening, orders, payment + 1).is_none());
+        assert!(prepare_delegated_pair(pool, previous, fixture.index(), opening, orders, payment - 1).is_none());
+        plan
+    } else {
+        prepare_two_owner_swaps(pool, previous, fixture.index(), opening, orders).unwrap()
+    };
     assert_eq!(plan.amounts, [[first.gross_input, first.output], [second.gross_input, second.output]]);
     assert_eq!(first.crossings.iter().map(|tick| tick.index).collect::<Vec<_>>(), [4156, 4216]);
     assert_eq!(second.crossings.iter().map(|tick| tick.index).collect::<Vec<_>>(), [4216, 4156]);
     let closing = [
-        [u128::from(first.output), opening[0][1] - u128::from(first.gross_input)],
-        [opening[1][0] - u128::from(second.gross_input), u128::from(second.output)],
+        [u128::from(first.output - payment), opening[0][1] - u128::from(first.gross_input)],
+        [opening[1][0] + u128::from(payment) - u128::from(second.gross_input), u128::from(second.output)],
     ];
     assert_eq!([plan.first_closing.unwrap(), plan.closing], closing);
     assert_eq!(plan.successor.principal, second.state.principal);
@@ -415,6 +446,7 @@ fn same_pool_orders_close_their_own_signed_wallets() {
     let parsed = PairProof::parse(&plan.proof, fixture.key.fee).unwrap();
     assert_eq!(parsed.opening, opening[0]);
     assert_eq!(parsed.second_opening, Some(opening[1]));
+    assert_eq!(parsed.payment, delegated.then_some(payment));
     assert_eq!(parsed.tapes.map(<[u8]>::len), [3 * STEP_BYTES; 2]);
     assert!(u128::from(first.output) >= u128::from(second.gross_input));
     assert!(prepare_two_owner_swaps(pool, previous, fixture.index(), [opening[0], [0; 2]], orders).is_none());
@@ -422,11 +454,12 @@ fn same_pool_orders_close_their_own_signed_wallets() {
     let mut outputs = plan.successor.cells(&programs, &fixture.key, &fixture.script);
     let owner = owner_lock(ALICE);
     let receipt = receipt_script(pool, &fixture.cells[0], programs.swap.script(&[]).code_hash());
-    outputs.push(cell(
-        owner.clone(),
-        Some(receipt),
-        programs.swap.data("SwapReceipt", &two_owner_receipt_fields(pool, hash(&owner), orders[0])),
-    ));
+    let receipt_fields = if delegated {
+        delegated_pair_receipt_fields(pool, hash(&owner), orders[0])
+    } else {
+        two_owner_receipt_fields(pool, hash(&owner), orders[0])
+    };
+    outputs.push(cell(owner.clone(), Some(receipt), programs.swap.data("SwapReceipt", &receipt_fields)));
     let assets = fixture.key.assets.clone();
     let wallet_cell = |key, asset, quantity| {
         if quantity == 0 {
@@ -454,17 +487,41 @@ fn same_pool_orders_close_their_own_signed_wallets() {
     let wrong_recipient = fixture.ledger.build(&inputs, moved, 8, encode(&plan.proof));
     fixture.ledger.reject(&wrong_recipient, &["Outputs[3].Type"], "two-owner-payout-cannot-change-owner");
 
-    // Preserve total token conservation and both signatures while attempting
-    // to charge the second trade entirely against the first wallet's proceeds.
-    let mut unfunded = inputs.clone();
-    unfunded[5] = fixture.fee_input(BOB);
-    let mut shifted = outputs.clone();
-    shifted[4] = wallet_cell(ALICE, 0, closing[0][0] - u128::from(second.gross_input));
-    shifted[6] = wallet_cell(BOB, 0, 0);
-    let mut tape = plan.proof.clone();
-    tape[PAIR_HEADER_BYTES..PAIR_HEADER_BYTES + size_of::<u128>()].copy_from_slice(&0u128.to_le_bytes());
-    let cross_net = fixture.ledger.build(&unfunded, shifted, 8, encode(&tape));
-    fixture.ledger.reject(&cross_net, &["Outputs[3].Type"], "two-owner-credit-cannot-pay-another-wallet");
+    if delegated {
+        let offset = PAIR_HEADER_BYTES + 2 * size_of::<u128>();
+        let mut tape = plan.proof.clone();
+        for (amount, name) in [(0, "delegated-swap-requires-an-explicit-payment"), (payment - 1, "delegated-swap-rejects-unpaid-debt")]
+        {
+            tape[offset..offset + 8].copy_from_slice(&amount.to_le_bytes());
+            let wrong = fixture.ledger.build(&inputs, outputs.clone(), 8, encode(&tape));
+            fixture.ledger.reject(&wrong, &["Outputs[3].Type"], name);
+        }
+        // A surplus gift cannot be disguised as settlement of the second order.
+        tape[offset..offset + 8].copy_from_slice(&(payment + 1).to_le_bytes());
+        let mut gifted = outputs.clone();
+        gifted[4] = wallet_cell(ALICE, 0, closing[0][0] - 1);
+        gifted[6] = wallet_cell(BOB, 0, 1);
+        let wrong = fixture.ledger.build(&inputs, gifted, 8, encode(&tape));
+        fixture.ledger.reject(&wrong, &["Outputs[3].Type"], "delegated-swap-cannot-overpay-the-order");
+        let mut unsigned = tx.witnesses().into_iter().collect::<Vec<_>>();
+        let alice = packed::WitnessArgs::from_slice(&unsigned[3].raw_data()).unwrap();
+        assert!(alice.lock().is_some());
+        unsigned[3] = alice.as_builder().lock(None::<Bytes>.pack()).build().as_bytes().pack();
+        let no_payer = tx.as_advanced_builder().set_witnesses(unsigned).build();
+        fixture.ledger.reject_signed(&no_payer, &["Inputs[3].Lock"], "delegated-swap-requires-the-payer-signature");
+    } else {
+        // Preserve total token conservation and both signatures while attempting
+        // to charge the second trade entirely against the first wallet's proceeds.
+        let mut unfunded = inputs.clone();
+        unfunded[5] = fixture.fee_input(BOB);
+        let mut shifted = outputs.clone();
+        shifted[4] = wallet_cell(ALICE, 0, closing[0][0] - u128::from(second.gross_input));
+        shifted[6] = wallet_cell(BOB, 0, 0);
+        let mut tape = plan.proof.clone();
+        tape[PAIR_HEADER_BYTES..PAIR_HEADER_BYTES + size_of::<u128>()].copy_from_slice(&0u128.to_le_bytes());
+        let cross_net = fixture.ledger.build(&unfunded, shifted, 8, encode(&tape));
+        fixture.ledger.reject(&cross_net, &["Outputs[3].Type"], "two-owner-credit-cannot-pay-another-wallet");
+    }
 
     let mut witnesses = tx.witnesses().into_iter().collect::<Vec<_>>();
     let bob = packed::WitnessArgs::from_slice(&witnesses[5].raw_data()).unwrap();
@@ -477,13 +534,18 @@ fn same_pool_orders_close_their_own_signed_wallets() {
     let bytes = tx.data().as_slice().len();
     let witnesses = tx.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
     assert!(bytes <= 12_288 && witnesses <= 8192);
-    let name = "same-pool-two-independent-wallet-orders";
+    let name = if delegated { "same-pool-signed-delegated-payment" } else { "same-pool-two-independent-wallet-orders" };
     println!("{name}: {cycles} cycles, {bytes} tx bytes, {witnesses} witness bytes, closing {closing:?}");
     let points = fixture.ledger.commit(&tx, name);
     for (wallet, balances) in closing.into_iter().enumerate() {
         for (asset, expected) in balances.into_iter().enumerate() {
             let point = &points[4 + 2 * wallet + asset];
-            assert_eq!(amount(&fixture.ledger, point), expected);
+            if expected == 0 {
+                let cell = &fixture.ledger.live[point];
+                assert!(cell.0.type_().is_none() && cell.1.is_empty());
+            } else {
+                assert_eq!(amount(&fixture.ledger, point), expected);
+            }
         }
     }
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence").join(name);

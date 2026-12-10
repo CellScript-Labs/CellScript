@@ -112,6 +112,16 @@ impl Programs {
     }
 
     fn compile_snapshot(snapshot: tempfile::TempDir, unified: bool, migration_entry: Option<&'static str>) -> Self {
+        let swap_entry = if unified { "verify_unified" } else { "verify" };
+        Self::compile_with_swap_entry(snapshot, unified, migration_entry, swap_entry)
+    }
+
+    fn compile_with_swap_entry(
+        snapshot: tempfile::TempDir,
+        unified: bool,
+        migration_entry: Option<&'static str>,
+        swap_entry: &'static str,
+    ) -> Self {
         let finance = snapshot.path().join("finance");
         let asset = Program::compile(&finance.join("asset"), "asset", true);
         let reserve = Program::compile(&finance.join("reserve"), "reserve", false);
@@ -120,7 +130,6 @@ impl Programs {
             Some(entry) => Program::compile_entry(&finance.join("concentrated-migration-position"), "migration-position", true, entry),
             None => Program::compile(&finance.join("concentrated-position"), "range-position", true),
         };
-        let swap_entry = if unified { "verify_unified" } else { "verify" };
         let swap = Program::compile_entry(&finance.join("concentrated-swap"), "range-swap", true, swap_entry);
         let funding =
             (!unified).then(|| Program::compile_entry(&finance.join("concentrated-swap"), "range-funding", true, "verify_funding"));

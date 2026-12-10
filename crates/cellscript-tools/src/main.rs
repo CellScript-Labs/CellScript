@@ -198,6 +198,13 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify signed delegated settlement on paired Developer and Architect nodes.
+    CheckFinanceDelegatedSettlementAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify wallet deadlines and independently admitted signed orders and intents.
     CheckFinanceWalletDeadlineAssurance {
         developer_dir: PathBuf,
@@ -600,6 +607,12 @@ fn main() -> ExitCode {
         }
         Command::CheckFinanceClaimSwapAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::claim_swap_batch::check(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceDelegatedSettlementAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::delegated_settlement::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }
