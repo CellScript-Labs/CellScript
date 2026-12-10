@@ -9,6 +9,8 @@ use super::{
 };
 use ckb_types::{packed, prelude::*};
 
+#[path = "range_fee_claim_node.rs"]
+mod claims;
 #[path = "range_fee_vault_node.rs"]
 mod vault;
 
@@ -19,6 +21,7 @@ const GENESIS: &str = "range-fee-genesis";
 const POLICY_OPEN: &str = "range-fee-open-policy";
 const POLICY_UPDATE: &str = "range-fee-update-policy";
 const PARTIAL_COLLECTION: &str = "range-treasury-partial-collection";
+const SINGLE_COLLECTION: &str = "range-treasury-single-asset-collection";
 const FINAL_COLLECTION: &str = "range-treasury-final-collection";
 const SIGNING_CODE: &str = "0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649";
 
@@ -304,23 +307,29 @@ fn trade(case: &Value, policy: &Policy, expected_mode: u64, vault: Option<&mut v
     Ok(observation)
 }
 
-fn collection(case: &Value, previous: &Value, policy: &Policy) -> Result<Value> {
+fn collection(case: &Value, previous: &Value, policy: &Policy, ledger: Option<&mut claims::Ledger>) -> Result<Value> {
     let treasury = policy.treasury.context("missing treasury terms")?;
     let tx = signed(case)?;
     let raw = tx.raw();
     let predecessor = signed(previous)?.raw();
     ensure!(
-        raw.inputs().len() == 4 && raw.outputs().len() == 7 && raw.outputs_data().len() == 7,
+        raw.inputs().len() >= 4 && raw.outputs().len() >= 7 && raw.outputs().len() == raw.outputs_data().len(),
         "unexpected in-pool collection layout"
     );
+    if ledger.is_none() {
+        ensure!(raw.inputs().len() == 4 && raw.outputs().len() == 7, "unexpected wallet collection layout");
+    }
     require_policy(&raw, policy)?;
+    let inputs = resolved_inputs(case, &raw)?;
     for (index, input) in raw.inputs().into_iter().take(3).enumerate() {
+        let (previous, data) = &inputs[index];
         ensure!(
-            input.previous_output() == packed::OutPoint::new(predecessor.calc_tx_hash(), index as u32),
+            input.previous_output() == packed::OutPoint::new(predecessor.calc_tx_hash(), index as u32)
+                && predecessor.outputs().get(index).as_ref() == Some(previous)
+                && predecessor.outputs_data().get(index).is_some_and(|bytes| bytes.raw_data().as_ref() == data),
             "collection spends a different pool successor"
         );
     }
-    let inputs = resolved_inputs(case, &raw)?;
     let outputs = raw.outputs().into_iter().zip(raw.outputs_data().into_iter().map(|data| data.raw_data())).collect::<Vec<_>>();
     let (state, before) = &inputs[0];
     let (next_state, after) = &outputs[0];
@@ -338,37 +347,51 @@ fn collection(case: &Value, previous: &Value, policy: &Policy) -> Result<Value> 
         "collection changed principal, positions, tick history or another liability"
     );
     require_beneficiary(&tx, funding, funding_data, treasury)?;
+    let receipt_type = receipt.type_().to_opt().context("collection receipt is untyped")?;
+    let receipt_code =
+        predecessor.outputs().get(3).and_then(|output| output.type_().to_opt()).context("missing predecessor receipt")?.code_hash();
+    let previous_pool = raw.inputs().get(0).context("missing collection predecessor")?.previous_output();
+    let receipt_args = crate::crypto::ckb_blake2b256(&[pool.as_slice(), previous_pool.as_slice()].concat())?;
     ensure!(
-        receipt.lock() == owner
+        receipt_type.code_hash() == receipt_code
+            && receipt_type.hash_type().as_slice() == [4]
+            && receipt_type.args().raw_data().as_ref() == receipt_args
+            && receipt.lock() == owner
             && command.len() == 104
             && &command[..32] == pool.as_slice()
             && command[32..64] == treasury.beneficiary
-            && word(command, 64)? == 44
+            && word(command, 64)? == 44 + u64::from(ledger.is_some())
             && command[88..104] == [0; 16],
         "collection changed beneficiary or used the wrong receipt"
     );
     let amounts = [word(command, 72)?, word(command, 80)?].map(u128::from);
     ensure!(amounts != [0; 2], "collected no fees");
-    for asset in 0..2 {
+    if let Some(ledger) = ledger {
+        ledger.deposit(&tx, &inputs, 4, &owner, amounts)?;
+    } else {
+        for (asset, amount) in amounts.into_iter().enumerate() {
+            let (payout, paid) = &outputs[4 + asset];
+            let reserve = &inputs[1 + asset].0;
+            let sent = if amount == 0 {
+                ensure!(payout.type_().is_none() && paid.is_empty(), "unexpected zero payout Cell");
+                0
+            } else {
+                ensure!(reserve.type_().is_some() && payout.type_() == reserve.type_() && paid.len() == 16, "wrong paid asset");
+                reserve_amount(paid)?
+            };
+            ensure!(payout.lock() == owner && sent == amount, "incorrect wallet payout");
+        }
+    }
+    for (asset, amount) in amounts.into_iter().enumerate() {
         let (reserve, resolved) = &inputs[1 + asset];
         let (next_reserve, retained) = &outputs[1 + asset];
-        let (payout, paid) = &outputs[4 + asset];
-        let sent = if amounts[asset] == 0 {
-            ensure!(payout.type_().is_none() && paid.is_empty(), "unexpected zero payout Cell");
-            0
-        } else {
-            ensure!(reserve.type_().is_some() && payout.type_() == reserve.type_() && paid.len() == 16, "wrong paid asset");
-            reserve_amount(paid)?
-        };
         ensure!(
-            payout.lock() == owner
-                && sent == amounts[asset]
-                && opening[asset].checked_sub(sent) == Some(closing[asset])
+            opening[asset].checked_sub(amount) == Some(closing[asset])
                 && reserve == next_reserve
                 && resolved.len() == 112
                 && retained.len() == 112
                 && resolved[16..] == retained[16..]
-                && reserve_amount(resolved)?.checked_sub(sent) == Some(reserve_amount(retained)?),
+                && reserve_amount(resolved)?.checked_sub(amount) == Some(reserve_amount(retained)?),
             "beneficiary collection does not reconcile to the reserve delta"
         );
     }
@@ -376,8 +399,10 @@ fn collection(case: &Value, previous: &Value, policy: &Policy) -> Result<Value> 
 }
 
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
-    let external = developer["selected_lane"] == "concentrated-independent-treasury";
-    let treasury = external || developer["selected_lane"] == "concentrated-protocol-treasury";
+    let lane = developer["selected_lane"].as_str().context("missing concentrated fee lane")?;
+    let external = matches!(lane, "concentrated-independent-treasury" | "concentrated-independent-claims");
+    let pays_claims = matches!(lane, "concentrated-protocol-claims" | "concentrated-independent-claims");
+    let treasury = external || pays_claims || lane == "concentrated-protocol-treasury";
     let mut replays = Vec::new();
     let mut cases = BTreeMap::new();
     for (dev, arc) in paired_cases(developer, architect)? {
@@ -393,9 +418,10 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         }
     }
     let collection_verifier = if external { "concentrated-fee-vault" } else { "concentrated-swap" };
+    let owner_verifier = if pays_claims { "claims" } else { collection_verifier };
     let rejected_treasury = [
-        ("range-treasury-rejects-diverted-payment", collection_verifier, 47),
-        ("range-treasury-rejects-governor-collection", collection_verifier, 47),
+        ("range-treasury-rejects-diverted-payment", owner_verifier, 47),
+        ("range-treasury-rejects-governor-collection", owner_verifier, 47),
         ("range-treasury-rejects-excess-collection", collection_verifier, 5),
     ];
     for (name, program, exit) in [
@@ -417,7 +443,7 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         );
     }
     let fee_code = &developer["protocol_elf_hashes"]["concentrated-fee-policy"];
-    let committed = |name| {
+    let committed = |name: &str| {
         let case = cases.get(name).copied().context("missing governed fee settlement")?;
         ensure!(replays.contains(&case), "{name}: missing paired committed governed bundle");
         Ok(case)
@@ -441,17 +467,49 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         "paired summaries differ from signed settlement"
     );
     if treasury {
-        let partial = committed(PARTIAL_COLLECTION)?;
-        let final_payment = committed(FINAL_COLLECTION)?;
         let last_swap = committed(UPDATED)?;
-        let reconciled = if let Some(vault) = &mut vault {
-            [vault.collect(partial, &updated, last_swap)?, vault.collect(final_payment, &updated, last_swap)?]
+        let mut ledger = if pays_claims {
+            Some(claims::Ledger::open(
+                [committed("range-fee-open-claim-a")?, committed("range-fee-open-claim-b")?],
+                committed(GENESIS)?,
+                &updated,
+                &developer["protocol_elf_hashes"],
+            )?)
         } else {
-            [collection(partial, last_swap, &updated)?, collection(final_payment, partial, &updated)?]
+            None
         };
+        let mut collections = vec![PARTIAL_COLLECTION];
+        if pays_claims {
+            collections.push(SINGLE_COLLECTION);
+        }
+        collections.push(FINAL_COLLECTION);
+        let mut prior = last_swap;
+        let mut reconciled = Vec::new();
+        for name in collections {
+            let payment = committed(name)?;
+            reconciled.push(if let Some(vault) = &mut vault {
+                vault.collect(payment, &updated, last_swap, ledger.as_mut())?
+            } else {
+                collection(payment, prior, &updated, ledger.as_mut())?
+            });
+            prior = payment;
+        }
+        if let Some(mut ledger) = ledger {
+            let redemptions = (1..=5)
+                .map(|index| -> Result<_> { ledger.redeem(committed(format!("range-fee-redeem-claim-{index}").as_str())?, &updated) })
+                .collect::<Result<Vec<_>>>()?;
+            ensure!(
+                ledger.closed()
+                    && redemptions.iter().any(|step| step["remaining_ticket"] == 2)
+                    && developer["concentrated_pools"]["claim_redemptions"] == json!(redemptions)
+                    && architect["concentrated_pools"]["claim_redemptions"] == json!(redemptions),
+                "signed fee Claim history does not reconcile to the expected payments and zero debt"
+            );
+        }
         ensure!(
             reconciled[0]["paid"] == json!([1, 1])
-                && reconciled[1]["closing"] == json!([0, 0])
+                && (!pays_claims || (reconciled[1]["paid"] == json!([1, 0]) && reconciled[2]["paid"] == json!([0, 3])))
+                && reconciled.last().context("missing final collection")?["closing"] == json!([0, 0])
                 && developer["concentrated_pools"]["protocol_collections"] == json!(reconciled)
                 && architect["concentrated_pools"]["protocol_collections"] == json!(reconciled),
             "paired collection summaries differ from signed balances"
@@ -462,6 +520,18 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
 
 // Both reports have already qualified against their own independent artifact run.
 pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()> {
+    let pays_claims = in_pool["selected_lane"] == "concentrated-protocol-claims";
+    if pays_claims {
+        ensure!(
+            in_pool["protocol_elf_hashes"]["claims"].is_string()
+                && in_pool["protocol_elf_hashes"]["claims"] == independent["protocol_elf_hashes"]["claims"],
+            "Claim code differs across custody alternatives"
+        );
+        ensure!(
+            in_pool["concentrated_pools"]["claim_redemptions"] == independent["concentrated_pools"]["claim_redemptions"],
+            "custody alternatives disagree on Claim redemptions"
+        );
+    }
     for field in crate::finance_assurance::RUN_IDENTITY_FIELDS {
         ensure!(in_pool[*field] == independent[*field], "custody alternatives differ in {field}");
     }
@@ -507,7 +577,7 @@ pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()
     let in_pool_outcomes = outcomes(in_pool)?;
     ensure!(in_pool_outcomes == outcomes(independent)?, "the custody lanes must cover the same node cases and outcomes");
     ensure!(
-        in_pool_outcomes.values().filter(|status| *status == "node-committed").count() == 13
+        in_pool_outcomes.values().filter(|status| *status == "node-committed").count() == if pays_claims { 22 } else { 13 }
             && in_pool_outcomes.values().filter(|status| *status == "node-dry-run-rejected").count() == 6,
         "incomplete custody comparison"
     );
@@ -555,7 +625,20 @@ pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()
     }
 
     println!("case\tin-pool (cycles, tx bytes, witness bytes, inputs, outputs)\tindependent (same units)");
-    for name in [GENESIS, INITIAL, OVERRIDE, UPDATED, PARTIAL_COLLECTION, FINAL_COLLECTION] {
+    for name in [GENESIS, INITIAL, OVERRIDE, UPDATED, PARTIAL_COLLECTION, FINAL_COLLECTION].into_iter().chain(
+        [
+            SINGLE_COLLECTION,
+            "range-fee-open-claim-a",
+            "range-fee-open-claim-b",
+            "range-fee-redeem-claim-1",
+            "range-fee-redeem-claim-2",
+            "range-fee-redeem-claim-3",
+            "range-fee-redeem-claim-4",
+            "range-fee-redeem-claim-5",
+        ]
+        .into_iter()
+        .filter(|_| pays_claims),
+    ) {
         let measurements = |case: &Value| -> Result<[u64; 5]> {
             let transaction = signed(case)?;
             let raw = transaction.raw();

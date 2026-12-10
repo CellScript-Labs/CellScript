@@ -1,6 +1,9 @@
 //! Exercise signed fee updates and operation-scoped rates against a live pool.
 
-use super::*;
+use super::{
+    fee_claims::{FeeClaims, Payee},
+    *,
+};
 use crate::{
     concentrated_pool::PoolFeePolicy,
     concentrated_settlement::{
@@ -11,6 +14,31 @@ use crate::{
 
 const CEILING: u64 = 900;
 const BUDGET: CommitBudget = CommitBudget { cycles: 6_000_000, transaction_bytes: 8192, witness_bytes: 4096 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Collection {
+    Partial,
+    AssetA,
+    Final,
+}
+
+impl Collection {
+    pub(super) fn amount(self, balances: [u128; 2]) -> Result<[u64; 2]> {
+        Ok(match self {
+            Self::Partial => [1, 1],
+            Self::AssetA => [1, 0],
+            Self::Final => [u64::try_from(balances[0])?, u64::try_from(balances[1])?],
+        })
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Partial => "range-treasury-partial-collection",
+            Self::AssetA => "range-treasury-single-asset-collection",
+            Self::Final => "range-treasury-final-collection",
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 struct TreasuryTerms {
@@ -266,11 +294,13 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let [trader, issuer, governor, beneficiary, ..] = node.key_labels[..] else { anyhow::bail!("missing fixture signers") };
     let treasury = (policy_program.entry == "verify_treasury")
         .then(|| TreasuryTerms { share_bps: 7500, beneficiary: script_hash(&node.owner(beneficiary)) });
-    let [mut trader, mut issuer, mut governor, mut beneficiary] = deploy_and_fund(
-        node,
-        &programs.all(),
-        [(trader, 14), (issuer, 3), (governor, 5), (beneficiary, if treasury.is_some() { 4 } else { 0 })],
-    )?;
+    let beneficiary_funding = match (treasury.is_some(), programs.claims.is_some()) {
+        (true, true) => 10,
+        (true, false) => 4,
+        (false, _) => 0,
+    };
+    let [mut trader, mut issuer, mut governor, mut beneficiary] =
+        deploy_and_fund(node, &programs.all(), [(trader, 14), (issuer, 3), (governor, 5), (beneficiary, beneficiary_funding)])?;
     let mut policy = Policy::open(node, programs, policy_program, &mut governor, treasury)?;
     let a = issue_asset(&programs.asset, node, trader.key, trader.key, trader.funding()?, "range-fee-issue-a")?;
     let b = issue_asset(&programs.asset, node, issuer.key, trader.key, issuer.funding()?, "range-fee-issue-b")?;
@@ -349,27 +379,36 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     ensure!(first["protocol_fee"].as_u64().unwrap_or(0) > 0 && second["protocol_fee"].as_u64().unwrap_or(0) > 0);
     let lp_quote = quote_position_fees(node, programs, &pool, &position.script)?;
     ensure!(lp_quote.predecessors[0].out_point == trader.state, "LP fee quote must use the current pool Cells");
-    let (partial, final_payment) = if let Some(vault) = &mut trader.vault {
+    let mut claims = FeeClaims::open(node, programs, (&pool.key.assets, &mut trader.assets), &mut beneficiary, BUDGET)?;
+    let mut collections = vec![Collection::Partial];
+    if claims.is_some() {
+        collections.push(Collection::AssetA);
+    }
+    collections.push(Collection::Final);
+    let mut payments = Vec::new();
+    if let Some(vault) = &mut trader.vault {
         ensure!(lp_quote.balances.protocol_fees == [0; 2] && vault.balances.iter().all(|amount| *amount > 0));
         let before = observe_ticks(node, programs, &pool, current_tip(node)?, TickRead::Cold)?;
-        let mut payments = Vec::new();
-        for amounts in [Some([1, 1]), None] {
-            let mut payment =
-                vault.collect(node, programs, policy.dependency(), [&mut beneficiary, &mut governor], amounts, BUDGET)?;
+        for collection in collections {
+            let payee = Payee { beneficiary: &mut beneficiary, governor: &mut governor, claims: claims.as_mut() };
+            let mut payment = vault.collect(node, programs, policy.dependency(), payee, collection, BUDGET)?;
             let after = observe_ticks(node, programs, &pool, current_tip(node)?, TickRead::Cold)?;
             ensure!(before.state == after.state && before.balances == after.balances, "vault collection changed the live pool");
             payment["tick_root"] = json!(prefixed(&after.balances.root));
             payments.push(payment);
         }
-        let [partial, final_payment] = payments.try_into().expect("two protocol collections");
-        (partial, final_payment)
     } else {
         ensure!(lp_quote.balances.protocol_fees.iter().all(|amount| *amount > 0));
-        let partial = collect(node, programs, &pool, &policy, &mut trader.state, [&mut beneficiary, &mut governor], Some([1, 1]))?;
-        let final_payment = collect(node, programs, &pool, &policy, &mut trader.state, [&mut beneficiary, &mut governor], None)?;
-        (partial, final_payment)
-    };
-    Ok(json!({"governed_fees":[first,second,third],"protocol_collections":[partial,final_payment]}))
+        for collection in collections {
+            let payee = Payee { beneficiary: &mut beneficiary, governor: &mut governor, claims: claims.as_mut() };
+            payments.push(collect(node, programs, &pool, &policy, &mut trader.state, payee, collection)?);
+        }
+    }
+    let mut report = json!({"governed_fees":[first,second,third],"protocol_collections":payments});
+    if let Some(claims) = claims {
+        report["claim_redemptions"] = json!(claims.redeem(node, programs, &mut beneficiary, BUDGET)?);
+    }
+    Ok(report)
 }
 
 fn collect(
@@ -378,66 +417,70 @@ fn collect(
     pool: &Pool,
     policy: &Policy,
     state: &mut packed::OutPoint,
-    [beneficiary, governor]: [&mut Wallet; 2],
-    partial: Option<[u64; 2]>,
+    Payee { beneficiary, governor, claims }: Payee<'_, '_>,
+    collection: Collection,
 ) -> Result<Value> {
     let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
     ensure!(observed.state == *state, "protocol collection has a stale pool predecessor");
     let backing = observed.balances.protocol_fees;
-    let amounts = match partial {
-        Some(amounts) => amounts,
-        None => [u64::try_from(backing[0])?, u64::try_from(backing[1])?],
-    };
+    let amounts = collection.amount(backing)?;
     let successor = prepare_protocol_collection(observed.balances, amounts).context("invalid protocol collection")?;
     let identity = script_hash(&pool.identity);
     let owner = node.owner(beneficiary.key);
     let mut outputs = pool_cells(programs, pool, successor)?;
     let receipt = receipt_script(identity, state, programs.swap.script(&[]).code_hash());
     let owner_hash = script_hash(&owner);
-    let data = |amounts| programs.swap.data("SwapReceipt", &collection_receipt_fields(identity, owner_hash, amounts));
+    let claim_payment = claims.is_some();
+    let data = |amounts| programs.swap.data("SwapReceipt", &collection_receipt_fields(identity, owner_hash, amounts, claim_payment));
     outputs.push(cell(owner.clone(), Some(receipt), data(amounts)?));
-    for (asset, amount) in amounts.into_iter().enumerate() {
-        let payout = if amount == 0 {
-            cell(owner.clone(), None, vec![])
-        } else {
-            token_cell(&programs.asset, node, &pool.key.assets[asset], beneficiary.key, u128::from(amount))?
-        };
-        outputs.push(payout);
-    }
-    let expected = outputs.clone();
-    outputs.push(cell(owner, None, vec![]));
     let coords = [Arg::U64(0), Arg::U64(0)];
-    let witnesses = vec![
+    let mut witnesses = vec![
         programs.pool.witness(&coords)?,
         packed::WitnessArgs::default(),
         packed::WitnessArgs::default(),
         programs.swap.witness(&coords)?,
     ];
-    let mut inputs = [
+    let mut inputs = vec![
         state.clone(),
         packed::OutPoint::new(state.tx_hash(), 1u32),
         packed::OutPoint::new(state.tx_hash(), 2u32),
         beneficiary.funding()?,
     ];
+    let deposit = if let Some(claims) = claims.as_deref() {
+        Some(claims.append_deposit(node, beneficiary.key, amounts, (&mut inputs, &mut outputs, &mut witnesses))?)
+    } else {
+        for (asset, amount) in pool.key.assets.iter().zip(amounts) {
+            outputs.push(if amount == 0 {
+                cell(owner.clone(), None, vec![])
+            } else {
+                token_cell(&programs.asset, node, asset, beneficiary.key, u128::from(amount))?
+            });
+        }
+        None
+    };
+    let expected = outputs.clone();
+    outputs.push(cell(owner, None, vec![]));
     let tx = node
         .build(&inputs, outputs.clone(), expected.len(), witnesses.clone())?
         .as_advanced_builder()
         .cell_dep(policy.dependency())
         .build();
-    if partial.is_some() {
+    if collection == Collection::Partial {
+        let owner_verifier = programs.claims.as_ref().filter(|_| deposit.is_some()).unwrap_or(&programs.swap);
         let mut diverted = tx.outputs().into_iter().collect::<Vec<_>>();
-        diverted[4] = diverted[4].clone().as_builder().lock(node.owner(governor.key)).build();
+        let payout = deposit.as_ref().map_or(4, fee_claims::Deposit::first_ticket);
+        diverted[payout] = diverted[payout].clone().as_builder().lock(node.owner(governor.key)).build();
         node.reject(
             &tx.as_advanced_builder().set_outputs(diverted).build(),
-            &programs.swap,
+            owner_verifier,
             "range-treasury-rejects-diverted-payment",
             47,
         )?;
         inputs[3] = governor.funding()?;
         let unauthorized =
             node.build(&inputs, outputs, expected.len(), witnesses)?.as_advanced_builder().cell_dep(policy.dependency()).build();
-        node.reject(&unauthorized, &programs.swap, "range-treasury-rejects-governor-collection", 47)?;
-    } else {
+        node.reject(&unauthorized, owner_verifier, "range-treasury-rejects-governor-collection", 47)?;
+    } else if collection == Collection::Final {
         let mut repeated = tx.outputs_data().into_iter().collect::<Vec<_>>();
         repeated[3] = Bytes::from(data([amounts[0] + 1, amounts[1]])?).pack();
         node.reject(
@@ -448,10 +491,12 @@ fn collect(
         )?;
     }
     let (signed, admission) = submit_with_budget(node, programs, &tx, BUDGET)?;
-    let label = if partial.is_some() { "range-treasury-partial-collection" } else { "range-treasury-final-collection" };
-    let points = node.complete_submitted(&signed, label, admission)?;
+    let points = node.complete_submitted(&signed, collection.label(), admission)?;
     for (point, output) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == output, "protocol collection differs from signed output");
+    }
+    if let Some((claims, deposit)) = claims.zip(deposit) {
+        claims.confirm_deposit(node, deposit, &points)?;
     }
     *state = points[0].clone();
     let replay = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;

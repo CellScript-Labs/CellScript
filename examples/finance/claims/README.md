@@ -199,6 +199,35 @@ binds the exact Claim artifact, checks the realised debit and payout, and
 replays the pool's authenticated swap. The original `verify` deployment
 continues to handle the constant-product and native pool paths.
 
+### Protocol fee reserve deposits
+
+Use the `verify_reserve_deposit` Claim artifact to collect concentrated
+protocol fees directly into typed-asset Claim vaults. Its entry witness
+is `vault_input`, `vault_output`, and `from_reserve`, all `u64`.
+`from_reserve = 0` covers vault opening, wallet deposits, transfers and
+ordinary redemptions. `from_reserve = 1` selects the reserve deposit.
+
+A fee collection begins with the source state and its two actual reserve
+siblings as inputs 0 through 2, followed by the beneficiary's signed
+funding input. Each nonzero fee amount adds one ClaimVault and reserve
+input pair in asset order. The transaction preserves the source state and
+reserve identities at outputs 0 through 2. In-pool custody also creates
+its signed beneficiary receipt at output 3. After that prefix, all
+continuing ClaimVault and reserve pairs precede all newly minted tickets.
+The last output returns funding change. The vault and ticket groups
+reference the same vault input and output coordinates.
+
+Each receiving vault checks the corresponding source reserve's exact
+decrease, including the reserve Lock, asset and sibling outpoint. Its
+previous and next supplies equal their respective physical reserve amounts.
+The collector authenticates the live fee policy and pins the exact Claim
+Type code. It jointly checks the receiving vault's asset, supply increase
+and ticket amount, and binds the ticket to the beneficiary's signing Lock.
+The ordinary redemption path pays the holder in the same asset and
+preserves the residual ticket's capacity or returns it as plain CKB.
+
+[Matched node fixture](../../ckb-sdk-builder/README.md#concentrated-protocol-fee-claims)
+
 ## Verification
 
 ```sh

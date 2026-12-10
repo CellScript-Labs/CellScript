@@ -143,12 +143,21 @@ impl Vault {
         Ok(())
     }
 
-    pub(super) fn collect(&mut self, case: &Value, policy: &Policy, live_pool: &Value) -> Result<Value> {
+    pub(super) fn collect(
+        &mut self,
+        case: &Value,
+        policy: &Policy,
+        live_pool: &Value,
+        ledger: Option<&mut claims::Ledger>,
+    ) -> Result<Value> {
         let terms = policy.treasury.context("missing treasury terms")?;
         let tx = signed(case)?;
         let raw = tx.raw();
         require_policy(&raw, policy)?;
-        ensure!(raw.inputs().len() == 4 && raw.outputs().len() == 6, "invalid vault collection layout");
+        ensure!(raw.inputs().len() >= 4 && raw.outputs().len() >= 6, "invalid vault collection layout");
+        if ledger.is_none() {
+            ensure!(raw.inputs().len() == 4 && raw.outputs().len() == 6, "invalid vault wallet collection layout");
+        }
         let inputs = resolved_inputs(case, &raw)?;
         let (funding, data) = &inputs[3];
         let owner = funding.lock();
@@ -162,11 +171,17 @@ impl Vault {
         ensure!(paid != [0; 2], "vault collection requests no funds");
         let opening = self.balances;
         let mut closing = opening;
+        if let Some(ledger) = ledger {
+            ledger.deposit(&tx, &inputs, 3, &owner, paid)?;
+        } else {
+            for (asset, amount) in paid.into_iter().enumerate() {
+                let payout = raw.outputs().get(3 + asset).context("missing beneficiary output")?;
+                let payout_data = raw.outputs_data().get(3 + asset).context("missing beneficiary data")?.raw_data();
+                let reserve = self.cells[1 + asset].0.type_().to_opt().context("missing reserve asset")?;
+                ensure!(payout.lock() == owner && value(&payout, &payout_data, &reserve)? == amount, "wrong beneficiary payout");
+            }
+        }
         for (asset, amount) in paid.into_iter().enumerate() {
-            let payout = raw.outputs().get(3 + asset).context("missing beneficiary output")?;
-            let payout_data = raw.outputs_data().get(3 + asset).context("missing beneficiary data")?.raw_data();
-            let reserve = self.cells[1 + asset].0.type_().to_opt().context("missing reserve asset")?;
-            ensure!(payout.lock() == owner && value(&payout, &payout_data, &reserve)? == amount, "wrong beneficiary payout");
             closing[asset] = opening[asset].checked_sub(amount).context("vault collection exceeds backing")?;
         }
         self.advance(&raw, &inputs, (0, 0), closing)?;

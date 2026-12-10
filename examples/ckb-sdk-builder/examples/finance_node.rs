@@ -180,6 +180,8 @@ enum ConcentratedWalletSettlement {
     GovernedFees,
     ProtocolTreasury,
     IndependentTreasury,
+    ProtocolTreasuryClaims,
+    IndependentTreasuryClaims,
 }
 
 impl ConcentratedWalletSettlement {
@@ -191,6 +193,8 @@ impl ConcentratedWalletSettlement {
             Self::GovernedFees => "concentrated-governed-fees",
             Self::ProtocolTreasury => "concentrated-protocol-treasury",
             Self::IndependentTreasury => "concentrated-independent-treasury",
+            Self::ProtocolTreasuryClaims => "concentrated-protocol-claims",
+            Self::IndependentTreasuryClaims => "concentrated-independent-claims",
         }
     }
 
@@ -201,8 +205,13 @@ impl ConcentratedWalletSettlement {
             Self::ClaimFunding => "verify_claim_funding",
             Self::GovernedFees => "verify_governed",
             Self::ProtocolTreasury => "verify_treasury",
-            Self::IndependentTreasury => "verify_external_treasury",
+            Self::ProtocolTreasuryClaims => "verify_treasury_claims",
+            Self::IndependentTreasury | Self::IndependentTreasuryClaims => "verify_external_treasury",
         }
+    }
+
+    fn collects_claims(self) -> bool {
+        matches!(self, Self::ProtocolTreasuryClaims | Self::IndependentTreasuryClaims)
     }
 }
 
@@ -348,6 +357,8 @@ impl Options {
                         "concentrated-governed-fees" => Some(ConcentratedWalletSettlement::GovernedFees),
                         "concentrated-protocol-treasury" => Some(ConcentratedWalletSettlement::ProtocolTreasury),
                         "concentrated-independent-treasury" => Some(ConcentratedWalletSettlement::IndependentTreasury),
+                        "concentrated-protocol-claims" => Some(ConcentratedWalletSettlement::ProtocolTreasuryClaims),
+                        "concentrated-independent-claims" => Some(ConcentratedWalletSettlement::IndependentTreasuryClaims),
                         _ => None,
                     };
                     value.concentrated = value.price_observation
@@ -399,7 +410,7 @@ impl Options {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "inventory-settlement" | "inventory-liquidity" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, inventory-settlement, inventory-liquidity, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -688,6 +699,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_two_owner.rs", include_str!("finance_node/concentrated_two_owner.rs")),
         ("finance_node/concentrated_claim_batch.rs", include_str!("finance_node/concentrated_claim_batch.rs")),
         ("finance_node/concentrated_governed_fees.rs", include_str!("finance_node/concentrated_governed_fees.rs")),
+        ("finance_node/concentrated_fee_claims.rs", include_str!("finance_node/concentrated_fee_claims.rs")),
         ("finance_node/concentrated_fee_vault.rs", include_str!("finance_node/concentrated_fee_vault.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
         ("finance_client/concentrated_tick_index.rs", include_str!("../../finance_client/concentrated_tick_index.rs")),
@@ -834,9 +846,14 @@ struct CommitBudget {
 impl CommitBudget {
     fn check(&self, transaction: &ckb_types::core::TransactionView, cycles: u64) -> Result<()> {
         let witness_bytes = transaction.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum::<usize>();
-        if cycles > self.cycles || transaction.data().as_slice().len() > self.transaction_bytes || witness_bytes > self.witness_bytes {
-            bail!("signed transaction is outside its cycle or byte budget");
-        }
+        let bytes = transaction.data().as_slice().len();
+        anyhow::ensure!(
+            cycles <= self.cycles && bytes <= self.transaction_bytes && witness_bytes <= self.witness_bytes,
+            "signed transaction exceeds budget (cycles {cycles}/{}, bytes {bytes}/{}, witness bytes {witness_bytes}/{})",
+            self.cycles,
+            self.transaction_bytes,
+            self.witness_bytes
+        );
         Ok(())
     }
 }
@@ -1115,6 +1132,7 @@ fn execute(options: &Options) -> Result<()> {
                 &options.cellc,
                 options.unified_range_receipt,
                 swap_entry,
+                options.concentrated_wallet_settlement.is_some_and(ConcentratedWalletSettlement::collects_claims),
             )?;
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
@@ -1128,6 +1146,8 @@ fn execute(options: &Options) -> Result<()> {
                     ConcentratedWalletSettlement::GovernedFees
                         | ConcentratedWalletSettlement::ProtocolTreasury
                         | ConcentratedWalletSettlement::IndependentTreasury
+                        | ConcentratedWalletSettlement::ProtocolTreasuryClaims
+                        | ConcentratedWalletSettlement::IndependentTreasuryClaims
                 )
             ) {
                 eprintln!("[finance-node] executing governed fees in one concentrated pool");

@@ -34,3 +34,16 @@ Generate the SDK from the frozen vault package with
 `cellc gen-builder --frozen --entry-action verify --target typescript`.
 It selects the same executable as `cellc build --frozen --entry-action verify`.
 Select `--artifact-assurance independent` for Architect evidence.
+
+## Collect into backed Claims
+
+Deploy `ProtocolVault.verify_with_claims` with the exact
+`Claim.verify_reserve_deposit` ELF hash in the fee-deployment package.
+Trade accrual and the six witness words stay the same. A Claim withdrawal
+uses zero coordinates and follows the [reserve deposit layout](../claims/README.md#protocol-fee-reserve-deposits).
+It spends the same protocol vault, reserve siblings and signed beneficiary
+funding as a wallet withdrawal. It may deposit each nonzero amount into
+a separate vault for that asset and mint the corresponding Claim to the
+beneficiary. The pool remains live throughout collection and redemption.
+The same `verify_with_claims` deployment also accepts the existing
+six-output wallet collection.

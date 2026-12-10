@@ -12,9 +12,22 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_l
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     if matches!(
         developer["selected_lane"].as_str(),
-        Some("concentrated-governed-fees" | "concentrated-protocol-treasury" | "concentrated-independent-treasury")
+        Some(
+            "concentrated-governed-fees"
+                | "concentrated-protocol-treasury"
+                | "concentrated-independent-treasury"
+                | "concentrated-protocol-claims"
+                | "concentrated-independent-claims"
+        )
     ) {
-        ensure!(!require_live_claims, "this lane provides native concentrated fee evidence");
+        ensure!(
+            !require_live_claims
+                || matches!(
+                    developer["selected_lane"].as_str(),
+                    Some("concentrated-protocol-claims" | "concentrated-independent-claims")
+                ),
+            "this concentrated fee lane lacks live Claim payouts"
+        );
         return range::check(developer_dir, architect_dir, &developer, &architect, cellc);
     }
     let extension = match developer["selected_lane"].as_str() {
@@ -92,8 +105,14 @@ pub fn compare_concentrated_custody(
 ) -> Result<()> {
     let (in_pool, in_pool_review) = load_pair(in_pool_developer, in_pool_architect)?;
     let (independent, independent_review) = load_pair(independent_developer, independent_architect)?;
-    ensure!(in_pool["selected_lane"] == "concentrated-protocol-treasury", "expected the in-pool treasury pair");
-    ensure!(independent["selected_lane"] == "concentrated-independent-treasury", "expected the independent treasury pair");
+    ensure!(
+        matches!(
+            (in_pool["selected_lane"].as_str(), independent["selected_lane"].as_str()),
+            (Some("concentrated-protocol-treasury"), Some("concentrated-independent-treasury"))
+                | (Some("concentrated-protocol-claims"), Some("concentrated-independent-claims"))
+        ),
+        "expected matching in-pool and independent custody lanes"
+    );
     range::check(in_pool_developer, in_pool_architect, &in_pool, &in_pool_review, cellc)?;
     range::check(independent_developer, independent_architect, &independent, &independent_review, cellc)?;
     range::compare_custody(&in_pool, &independent)

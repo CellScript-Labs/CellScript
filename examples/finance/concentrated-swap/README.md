@@ -320,6 +320,18 @@ Cells after the receipt pay the actual assets, or return empty
 Cells for zero amounts. The receipt checks the decreases in protocol
 balances and preserves the rest of the pool state.
 
+### Backed Claim collection receipt
+
+`verify_treasury_claims` adds mode 45 alongside the existing governed
+swaps and wallet collection. Mode 45 uses the same two collection amounts,
+zero price word, fee policy and beneficiary signature as mode 44. It
+requires the pool and reserve siblings at inputs and outputs 0 through 2
+and the receipt at output 3. The [Claim deposit outputs](../claims/README.md#protocol-fee-reserve-deposits)
+follow the receipt. The deployment pins the exact Claim Type code. The
+receipt and the receiving Claim vaults check both nonzero amounts
+against the actual reserve deltas. The pool and reserve Scripts apply the
+existing accounting and custody requirements.
+
 ## Independent protocol treasury receipts
 
 The `verify_external_treasury` entry uses modes 48 through 51 and the same

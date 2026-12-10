@@ -48,6 +48,8 @@ mod price_observation;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
 pub(super) use price_observation::run as run_price_observation;
+#[path = "concentrated_fee_claims.rs"]
+mod fee_claims;
 #[path = "concentrated_fee_vault.rs"]
 mod fee_vault;
 #[path = "concentrated_governed_fees.rs"]
@@ -85,9 +87,15 @@ pub struct Programs {
     fee_vault: Option<Program>,
 }
 
+#[derive(Default)]
+struct ReceiptSelection<'a> {
+    action: Option<&'a str>,
+    fee_claims: bool,
+}
+
 impl Programs {
     pub fn compile(node: &Backend, root: &Path, cellc: &Path, unified: bool) -> Result<Self> {
-        Self::compile_with_swap_entry(node, root, cellc, unified, None)
+        Self::compile_with_swap_entry(node, root, cellc, unified, None, false)
     }
 
     pub fn compile_with_swap_entry(
@@ -96,12 +104,21 @@ impl Programs {
         cellc: &Path,
         unified: bool,
         swap_entry: Option<&str>,
+        fee_claims: bool,
     ) -> Result<Self> {
         let packages = node.run_dir.join("packages");
         let finance = packages.join("finance");
         copy_package(&root.join("examples/finance"), &finance)?;
         copy_package(&root.join("examples/finance_math"), &packages.join("finance_math"))?;
-        Self::compile_deployment_with_swap(node, &finance, cellc, unified, None, None, swap_entry)
+        Self::compile_deployment_with_swap(
+            node,
+            &finance,
+            cellc,
+            unified,
+            None,
+            None,
+            ReceiptSelection { action: swap_entry, fee_claims },
+        )
     }
 
     fn compile_deployment(
@@ -112,7 +129,7 @@ impl Programs {
         migration_entry: Option<&str>,
         shared: Option<&Self>,
     ) -> Result<Self> {
-        Self::compile_deployment_with_swap(node, finance, cellc, unified, migration_entry, shared, None)
+        Self::compile_deployment_with_swap(node, finance, cellc, unified, migration_entry, shared, ReceiptSelection::default())
     }
 
     fn compile_deployment_with_swap(
@@ -122,8 +139,9 @@ impl Programs {
         unified: bool,
         migration_entry: Option<&str>,
         shared: Option<&Self>,
-        swap_entry: Option<&str>,
+        selection: ReceiptSelection<'_>,
     ) -> Result<Self> {
+        let swap_entry = selection.action;
         let artifacts = node.run_dir.join("artifacts");
         let position_package = if migration_entry.is_some() { "concentrated-migration-position" } else { "concentrated-position" };
         // A package compiled as an entry can also be a dependency of
@@ -133,36 +151,23 @@ impl Programs {
         }
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let mut claims = None;
-        let fee_policy = if let Some(entry @ ("verify_governed" | "verify_treasury" | "verify_external_treasury")) = swap_entry {
-            let policy_entry = if entry == "verify_governed" { "verify" } else { "verify_treasury" };
-            let policy = Program::compile_entry(
-                &finance.join("concentrated-fee-policy"),
-                "concentrated-fee-policy",
-                EntrySelection::Action(policy_entry.into()),
-                cellc,
-                node,
-                &artifacts,
-            )?;
-            let literal = ckb_hash::blake2b_256(policy.code()).iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-            fs::write(
-                finance.join("concentrated-fee-deployment/src/lib.cell"),
-                format!("module finance_concentrated_fee_deployment;\npublic fn fee_policy_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
-            )?;
-            Some(policy)
-        } else {
-            None
-        };
-        let fee_vault = if swap_entry == Some("verify_external_treasury") {
-            let vault = compile("concentrated-fee-vault", true)?;
-            let literal = ckb_hash::blake2b_256(vault.code()).iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-            fs::write(
-                finance.join("concentrated-vault-deployment/src/lib.cell"),
-                format!("module finance_concentrated_vault_deployment;\npublic fn protocol_vault_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
-            )?;
-            Some(vault)
-        } else {
-            None
-        };
+        let mut fee_vault = None;
+        let fee_policy =
+            if let Some(entry @ ("verify_governed" | "verify_treasury" | "verify_treasury_claims" | "verify_external_treasury")) =
+                swap_entry
+            {
+                let policy_entry = if entry == "verify_governed" { "verify" } else { "verify_treasury" };
+                Some(Program::compile_entry(
+                    &finance.join("concentrated-fee-policy"),
+                    "concentrated-fee-policy",
+                    EntrySelection::Action(policy_entry.into()),
+                    cellc,
+                    node,
+                    &artifacts,
+                )?)
+            } else {
+                None
+            };
         let (asset, reserve, state_lock, swap, funding) = if let Some(shared) = shared {
             (shared.asset.clone(), shared.reserve.clone(), shared.state_lock.clone(), shared.swap.clone(), shared.funding.clone())
         } else {
@@ -170,12 +175,12 @@ impl Programs {
             let reserve = Rc::new(compile("reserve", false)?);
             let state_lock = Rc::new(compile("concentrated-state-lock", false)?);
             let swap_entry = swap_entry.unwrap_or(if unified { "verify_unified" } else { "verify" });
-            if swap_entry == "verify_claim_funding" {
+            if swap_entry == "verify_claim_funding" || selection.fee_claims {
                 super::backed_claims::pin_claim_deployment(finance, node, &asset, &reserve, &state_lock, None)?;
                 let claim = Program::compile_entry(
                     &finance.join("claims"),
                     "claims",
-                    EntrySelection::Action("verify_range".into()),
+                    EntrySelection::Action(if selection.fee_claims { "verify_reserve_deposit" } else { "verify_range" }.into()),
                     cellc,
                     node,
                     &artifacts,
@@ -185,6 +190,32 @@ impl Programs {
                 fs::write(finance.join("concentrated-claim-deployment/src/lib.cell"),
                     format!("module finance_concentrated_claim_deployment;\npublic fn range_claim_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"))?;
                 claims = Some(claim);
+            }
+            if let Some(policy) = &fee_policy {
+                let mut bindings = String::from("module finance_concentrated_fee_deployment;\n");
+                for (name, program) in [("fee_policy_code_hash", Some(policy)), ("fee_claim_code_hash", claims.as_ref())] {
+                    let digest = program.map_or([0; 32], |program| ckb_hash::blake2b_256(program.code()));
+                    let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+                    bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+                }
+                fs::write(finance.join("concentrated-fee-deployment/src/lib.cell"), bindings)?;
+            }
+            if swap_entry == "verify_external_treasury" {
+                let vault_entry = if selection.fee_claims { "verify_with_claims" } else { "verify" };
+                let vault = Program::compile_entry(
+                    &finance.join("concentrated-fee-vault"),
+                    "concentrated-fee-vault",
+                    EntrySelection::Action(vault_entry.into()),
+                    cellc,
+                    node,
+                    &artifacts,
+                )?;
+                let literal = ckb_hash::blake2b_256(vault.code()).iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+                fs::write(
+                    finance.join("concentrated-vault-deployment/src/lib.cell"),
+                    format!("module finance_concentrated_vault_deployment;\npublic fn protocol_vault_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
+                )?;
+                fee_vault = Some(vault);
             }
             let swap = Rc::new(Program::compile_entry(
                 &finance.join("concentrated-swap"),
@@ -238,7 +269,11 @@ impl Programs {
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool_name =
             migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
-        let pool_entry = if fee_policy.is_some() { swap_entry.context("missing governed receipt entry")? } else { "verify" };
+        let pool_entry = match swap_entry {
+            Some("verify_treasury_claims") => "verify_treasury",
+            Some(entry) if fee_policy.is_some() => entry,
+            _ => "verify",
+        };
         let pool = Program::compile_entry(
             &finance.join("concentrated-pool"),
             &pool_name,
@@ -1058,6 +1093,16 @@ fn genesis_from_assets_with_policy(
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
     let [a, b] = assets;
     let tx = node.build(&[funding, a, b], outputs, change, witnesses)?;
+    let inactive_claim = programs.claims.as_ref().filter(|program| program.entry == "verify_reserve_deposit");
+    let tx = if let Some(program) = inactive_claim {
+        // The vault pins Claim code for a later collection. Genesis executes
+        // no Claim group and needs only the pool, asset and fee deployments.
+        let point = node.code_points.get(&program.name).context("missing deployed fee Claim code")?;
+        let deps = tx.cell_deps().into_iter().filter(|dep| dep.out_point() != *point).collect::<Vec<_>>();
+        tx.as_advanced_builder().set_cell_deps(deps).build()
+    } else {
+        tx
+    };
     let tx = if let Some(policy) = policy { tx.as_advanced_builder().cell_dep(policy).build() } else { tx };
     let (signed, admission) = submit(node, programs, &tx)?;
     let points = node.complete_submitted(&signed, label, admission)?;
@@ -1217,6 +1262,11 @@ fn with_tick_contracts<T>(
         reserve_code: programs.reserve.script(&[]).code_hash(),
         position_code: programs.position.script(&[]).code_hash(),
         receipt_code: programs.swap.script(&[]).code_hash(),
+        fee_claim_code: programs
+            .claims
+            .as_ref()
+            .filter(|program| program.entry == "verify_reserve_deposit")
+            .map(|program| program.script(&[]).code_hash()),
         range_receipts: Some(RangeReceiptContracts {
             swap: &layout(&programs.swap, "RangeSwapReceipt")?,
             funding: programs

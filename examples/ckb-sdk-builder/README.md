@@ -718,6 +718,30 @@ wallet limits, payouts, principal, liquidity, LP inventory and fee growth.
 It reports cycles, signed bytes, witness bytes and Cell counts for genesis,
 swaps and collections. See the [vault package](../finance/concentrated-fee-vault/README.md).
 
+### Concentrated protocol fee Claims
+
+Run `--lane concentrated-protocol-claims` and
+`--lane concentrated-independent-claims` in fresh directories under both
+the Developer default and Architect `--artifact-assurance independent`.
+Pass the four directories, in that order by custody and assurance, to
+`compare-finance-concentrated-custody` as shown above.
+
+Both lanes open two empty vaults for the exact pool assets. They collect
+`[1, 1]` in Claims and then collect each remaining asset separately,
+`[1, 0]` and `[0, 3]`. Every collection
+moves the same amounts out of the original reserves and into the receiving
+Claim reserves and mints tickets to the signing policy beneficiary. The
+node rejects a diverted ticket, collection by the governor and a request
+above the available balance. Five redemptions exercise a retained ticket,
+return its capacity on complete redemption and leave both vaults at zero.
+
+The comparison reconstructs the signed Claim openings, mints, reserve
+siblings and redemptions independently from both run summaries. It checks
+the same Claim ELF in each custody model and compares the ordinary pool and
+LP economics and the resulting wallet payments. Developer evidence comes
+from frozen-source replay. Architect evidence adds independent admission
+for each exact deployed ELF.
+
 ### Concentrated pool node fixture
 
 ```bash

@@ -1,6 +1,6 @@
 //! Materialize the independent custody Cells with the emitted schema codecs.
 
-use super::*;
+use super::{fee_claims::Payee, governed_fees::Collection, *};
 use crate::concentrated_pool::{Digest, PoolFeePolicy};
 
 const STATE_INDEX: u32 = 5;
@@ -126,59 +126,68 @@ impl Vault {
         node: &mut Backend,
         programs: &Programs,
         dependency: packed::CellDep,
-        [beneficiary, governor]: [&mut Wallet; 2],
-        partial: Option<[u64; 2]>,
+        Payee { beneficiary, governor, claims }: Payee<'_, '_>,
+        collection: Collection,
         budget: CommitBudget,
     ) -> Result<Value> {
         let vault = program(programs)?;
         let opening = self.balances;
-        let paid = match partial {
-            Some(amounts) => amounts,
-            None => [u64::try_from(opening[0])?, u64::try_from(opening[1])?],
-        };
+        let paid = collection.amount(opening)?;
         let closing = [
             opening[0].checked_sub(u128::from(paid[0])).context("vault asset A collection exceeds backing")?,
             opening[1].checked_sub(u128::from(paid[1])).context("vault asset B collection exceeds backing")?,
         ];
         let owner = node.owner(beneficiary.key);
         let mut outputs = Vec::from(self.successor(programs, closing)?);
-        for (asset, amount) in self.key.assets.iter().zip(paid) {
-            outputs.push(if amount == 0 {
-                cell(owner.clone(), None, vec![])
-            } else {
-                token_cell(&programs.asset, node, asset, beneficiary.key, u128::from(amount))?
-            });
-        }
-        let change = outputs.len();
-        outputs.push(cell(owner, None, vec![]));
         let mut inputs = Vec::from(self.points.clone());
         inputs.push(beneficiary.funding()?);
+        let mut witnesses = vec![witness(vault, 0, 0, 0, 0, paid)?];
+        let deposit = if let Some(claims) = claims.as_deref() {
+            Some(claims.append_deposit(node, beneficiary.key, paid, (&mut inputs, &mut outputs, &mut witnesses))?)
+        } else {
+            for (asset, amount) in self.key.assets.iter().zip(paid) {
+                outputs.push(if amount == 0 {
+                    cell(owner.clone(), None, vec![])
+                } else {
+                    token_cell(&programs.asset, node, asset, beneficiary.key, u128::from(amount))?
+                });
+            }
+            None
+        };
+        let change = outputs.len();
+        outputs.push(cell(owner, None, vec![]));
         let build = |node: &Backend, inputs: &[packed::OutPoint], amounts| -> Result<_> {
-            let tx = node.build(inputs, outputs.clone(), change, vec![witness(vault, 0, 0, 0, 0, amounts)?])?;
+            let mut args = witnesses.clone();
+            args[0] = witness(vault, 0, 0, 0, 0, amounts)?;
+            let tx = node.build(inputs, outputs.clone(), change, args)?;
             Ok(tx.as_advanced_builder().cell_dep(dependency.clone()).build())
         };
         let tx = build(node, &inputs, paid)?;
         // Exercise the same beneficiary and withdrawal bounds as in-pool custody.
-        if partial.is_some() {
+        if collection == Collection::Partial {
+            let owner_verifier = programs.claims.as_ref().filter(|_| deposit.is_some()).unwrap_or(vault);
             let mut diverted = tx.outputs().into_iter().collect::<Vec<_>>();
-            diverted[3] = diverted[3].clone().as_builder().lock(node.owner(governor.key)).build();
+            let payout = deposit.as_ref().map_or(3, fee_claims::Deposit::first_ticket);
+            diverted[payout] = diverted[payout].clone().as_builder().lock(node.owner(governor.key)).build();
             node.reject(
                 &tx.as_advanced_builder().set_outputs(diverted).build(),
-                vault,
+                owner_verifier,
                 "range-treasury-rejects-diverted-payment",
                 47,
             )?;
             inputs[3] = governor.funding()?;
-            node.reject(&build(node, &inputs, paid)?, vault, "range-treasury-rejects-governor-collection", 47)?;
-        } else {
+            node.reject(&build(node, &inputs, paid)?, owner_verifier, "range-treasury-rejects-governor-collection", 47)?;
+        } else if collection == Collection::Final {
             let over = build(node, &inputs, [paid[0] + 1, paid[1]])?;
             node.reject(&over, vault, "range-treasury-rejects-excess-collection", 5)?;
         }
         let (signed, admission) = submit_with_budget(node, programs, &tx, budget)?;
-        let label = if partial.is_some() { "range-treasury-partial-collection" } else { "range-treasury-final-collection" };
-        let points = node.complete_submitted(&signed, label, admission)?;
+        let points = node.complete_submitted(&signed, collection.label(), admission)?;
         for (point, expected) in points.iter().zip(&outputs[..change]) {
             ensure!(&node.refresh(point)? == expected, "protocol vault payment differs from the signed output");
+        }
+        if let Some((claims, deposit)) = claims.zip(deposit) {
+            claims.confirm_deposit(node, deposit, &points)?;
         }
         self.advance(node, programs, &points[..3], closing)?;
         Ok(json!({"opening":opening, "paid":paid, "closing":closing}))

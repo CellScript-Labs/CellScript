@@ -91,11 +91,11 @@ pub fn treasury_receipt_fields(pool: Digest, owner: Digest, request: Request, ex
     fields
 }
 
-pub fn collection_receipt_fields(pool: Digest, owner: Digest, amounts: [u64; 2]) -> [(&'static str, Vec<u8>); 6] {
+pub fn collection_receipt_fields(pool: Digest, owner: Digest, amounts: [u64; 2], claims: bool) -> [(&'static str, Vec<u8>); 6] {
     [
         ("pool", pool.to_vec()),
         ("owner", owner.to_vec()),
-        ("mode", 44u64.to_le_bytes().to_vec()),
+        ("mode", (44u64 + u64::from(claims)).to_le_bytes().to_vec()),
         ("specified", amounts[0].to_le_bytes().to_vec()),
         ("limit", amounts[1].to_le_bytes().to_vec()),
         ("price_limit", 0u128.to_le_bytes().to_vec()),

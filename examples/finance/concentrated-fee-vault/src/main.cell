@@ -1,7 +1,8 @@
 module finance_concentrated_fee_vault;
 
 use finance_concentrated_fee_policy::{authenticated_treasury, standard_signing_code};
-use finance_concentrated_fee_deployment::fee_policy_code_hash;
+use finance_concentrated_fee_deployment::{fee_policy_code_hash, fee_claim_code_hash};
+use finance_claims::check_fee_claims;
 use finance_concentrated_position::PoolState;
 use finance_layouts::{AssetData, ReserveData};
 
@@ -52,10 +53,16 @@ private struct SettlementCodes has fixed, serializable {
 
 public action verify(witness input_index: u64, witness output_index: u64, witness pool_input: u64, witness pool_output: u64,
 witness take_a: u64, witness take_b: u64) {
-    require valid_transition(input_index, output_index, pool_input, pool_output, take_a as u128, take_b as u128);
+    require valid_transition(input_index, output_index, pool_input, pool_output, take_a as u128, take_b as u128, false);
 }
 
-private fn valid_transition(input_index: u64, output_index: u64, pool_input: u64, pool_output: u64, take_a: u128, take_b: u128) -> bool {
+public action verify_with_claims(witness input_index: u64, witness output_index: u64, witness pool_input: u64,
+witness pool_output: u64, witness take_a: u64, witness take_b: u64) {
+    require valid_transition(input_index, output_index, pool_input, pool_output, take_a as u128, take_b as u128, true);
+}
+
+private fn valid_transition(input_index: u64, output_index: u64, pool_input: u64, pool_output: u64,
+take_a: u128, take_b: u128, allow_claims: bool) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let group_inputs = ckb::cell_count(source::group_input(0));
@@ -98,7 +105,8 @@ private fn valid_transition(input_index: u64, output_index: u64, pool_input: u64
         return false;
     }
     if (input_index == 0) && (output_index == 0) {
-        return (pool_input == 0) && (pool_output == 0) && (inputs == 4) && (outputs == 6) && collect(prior_view, next_view, take_a, take_b);
+        return (pool_input == 0) && (pool_output == 0) && (inputs >= 4) && (outputs >= 6) &&
+            collect(prior_view, next_view, take_a, take_b, allow_claims);
     }
     if (take_a != 0) || (take_b != 0) || (pool_input > 24) || (pool_output > 23) || (input_index != pool_input + 5) || (output_index != pool_output + 6) {
         return false;
@@ -209,7 +217,7 @@ private fn accrue(pool_input: u64, pool_output: u64, prior_view: InputView<Proto
     return (mode >= 48) && (mode <= 51) && (next.balance_a >= prior.balance_a) && (next.balance_b >= prior.balance_b);
 }
 
-private fn collect(prior_view: InputView<ProtocolVault>, next_view: OutputView<ProtocolVault>, take_a: u128, take_b: u128) -> bool {
+private fn collect(prior_view: InputView<ProtocolVault>, next_view: OutputView<ProtocolVault>, take_a: u128, take_b: u128, allow_claims: bool) -> bool {
     let prior = prior_view.data;
     let next = next_view.data;
     let policy = authenticated_treasury(prior.policy, fee_policy_code_hash(), prior.network, prior.fee_ceiling, false);
@@ -221,9 +229,14 @@ private fn collect(prior_view: InputView<ProtocolVault>, next_view: OutputView<P
     let funding = source::input(3);
     ckb::require_cell_lock_hash(funding, prior.beneficiary);
     ckb::require_cell_lock_script_hash_type(funding, standard_signing_code(), 4);
-    return !ckb::cell_has_type(funding) && (ckb::cell_data_size(funding) == 0) &&
-        beneficiary_output(3, prior.asset_a, prior.beneficiary, take_a) &&
-        beneficiary_output(4, prior.asset_b, prior.beneficiary, take_b);
+    if ckb::cell_has_type(funding) || (ckb::cell_data_size(funding) != 0) {
+        return false;
+    }
+    if (ckb::cell_count(source::input(0)) == 4) && (ckb::cell_count(source::output(0)) == 6) {
+        return beneficiary_output(3, prior.asset_a, prior.beneficiary, take_a) &&
+            beneficiary_output(4, prior.asset_b, prior.beneficiary, take_b);
+    }
+    return allow_claims && check_fee_claims(3, prior.beneficiary, prior.asset_a, prior.asset_b, take_a, take_b, fee_claim_code_hash());
 }
 
 private fn beneficiary_output(index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {

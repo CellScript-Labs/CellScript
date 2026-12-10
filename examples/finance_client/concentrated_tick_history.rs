@@ -34,6 +34,7 @@ pub struct TickContracts<'a> {
     pub reserve_code: packed::Byte32,
     pub position_code: packed::Byte32,
     pub receipt_code: packed::Byte32,
+    pub fee_claim_code: Option<packed::Byte32>,
     pub range_receipts: Option<RangeReceiptContracts<'a>>,
 }
 
@@ -421,10 +422,16 @@ fn advance(
         }
         let treasury = matches!(key.fee_policy, Some(PoolFeePolicy::Treasury(_)));
         let external = matches!(key.fee_policy, Some(PoolFeePolicy::ExternalTreasury(_)));
-        if mode == 44 {
+        if mode == 44 || mode == 45 {
+            let amounts = [specified, limit].map(u128::from);
+            let paid = if mode == 44 {
+                check_wallet_outputs(tx, state_output + 4, &output.lock(), &key.assets, amounts)
+            } else {
+                state_output == 0 && check_claim_outputs(contracts, tx, &output.lock(), key, amounts).is_some()
+            };
             return (treasury
                 && price_limit == 0
-                && check_wallet_outputs(tx, state_output + 4, &output.lock(), &key.assets, [specified, limit].map(u128::from))
+                && paid
                 && prepare_protocol_collection(prior.balances, [specified, limit])? == balances)
                 .then_some(prior.index);
         }
@@ -665,6 +672,63 @@ fn check_wallet_outputs(
             output.type_().to_opt().as_ref() == Some(&assets[asset]) && data.raw_data().as_ref() == amounts[asset].to_le_bytes()
         }
     })
+}
+
+// The executing Claim code is pinned by the receipt deployment. Replay
+// checks its committed outputs and leaves the pool tick index unchanged.
+fn check_claim_outputs(
+    contracts: &TickContracts<'_>,
+    tx: &TransactionView,
+    owner: &packed::Script,
+    key: &PoolKey,
+    amounts: [u128; 2],
+) -> Option<()> {
+    let code = contracts.fee_claim_code.as_ref()?;
+    let count = amounts.iter().filter(|amount| **amount > 0).count();
+    if count == 0 || tx.inputs().len() != 4 + count * 2 || tx.outputs().len() != 5 + count * 3 {
+        return None;
+    }
+    let state_code = tx.outputs().get(0)?.lock().code_hash();
+    for (lane, (asset, amount)) in key.assets.iter().zip(amounts).filter(|(_, amount)| *amount != 0).enumerate() {
+        let vault_index = 4 + lane * 2;
+        let vault = tx.outputs().get(vault_index)?;
+        let reserve = tx.outputs().get(vault_index + 1)?;
+        let ticket_index = 4 + count * 2 + lane;
+        let ticket = tx.outputs().get(ticket_index)?;
+        let vault_type = vault.type_().to_opt()?;
+        let ticket_type = ticket.type_().to_opt()?;
+        let custody = script_hash(&vault_type);
+        let asset_hash = script_hash(asset);
+        let vault_data = tx.outputs_data().get(vault_index)?.raw_data();
+        let reserve_data = tx.outputs_data().get(vault_index + 1)?.raw_data();
+        let ticket_data = tx.outputs_data().get(ticket_index)?.raw_data();
+        if !matches_script(&vault.lock(), &state_code, &custody)
+            || vault_type.code_hash() != *code
+            || vault_type.hash_type().as_slice() != [4]
+            || vault_type.args().raw_data().len() != 32
+            || vault_data.len() != 88
+            || vault_data[..32] != key.network
+            || vault_data[32..64] != asset_hash
+            || u128::from_le_bytes(vault_data[64..80].try_into().ok()?) < amount
+            || reserve.type_().to_opt().as_ref() != Some(asset)
+            || reserve_data.len() != 112
+            || reserve_data[..16] != vault_data[64..80]
+            || reserve_data[16..48] != custody
+            || reserve_data[48..80] != script_hash(&vault.lock())
+            || reserve_data[80..112] != asset_hash
+            || !matches_script(&reserve.lock(), &contracts.reserve_code, &ckb_blake2b256(&reserve_data[16..]))
+            || !matches_script(&ticket_type, code, &custody)
+            || ticket.lock() != *owner
+            || ticket_data.as_ref() != amount.to_le_bytes()
+        {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn matches_script(script: &packed::Script, code: &packed::Byte32, args: &Digest) -> bool {
+    script.code_hash() == *code && script.hash_type().as_slice() == [4] && script.args().raw_data().as_ref() == args
 }
 
 fn witness_output(tx: &TransactionView, index: usize) -> Option<Option<Bytes>> {
