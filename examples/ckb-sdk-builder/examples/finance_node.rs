@@ -31,6 +31,8 @@ mod concentrated;
 mod concentrated_extension_pair;
 #[path = "../../finance_client/concentrated_history.rs"]
 mod concentrated_history;
+#[path = "../../finance_client/concentrated_ordered_batch.rs"]
+mod concentrated_ordered_batch;
 #[path = "../../finance_client/concentrated_pool.rs"]
 mod concentrated_pool;
 #[path = "../../finance_client/concentrated_position_fees.rs"]
@@ -178,6 +180,7 @@ impl ClaimSwapBatch {
 enum ConcentratedWalletSettlement {
     DelegatedPayment,
     CreditForfeiture,
+    OrderedBatch,
     ClaimFunding,
     GovernedFees,
     ProtocolTreasury,
@@ -199,6 +202,7 @@ impl ConcentratedWalletSettlement {
         match self {
             Self::DelegatedPayment => "concentrated-delegated-payment",
             Self::CreditForfeiture => "concentrated-credit-forfeiture",
+            Self::OrderedBatch => "concentrated-ordered-batch",
             Self::ClaimFunding => "concentrated-claim-batch",
             Self::GovernedFees => "concentrated-governed-fees",
             Self::ProtocolTreasury => "concentrated-protocol-treasury",
@@ -220,6 +224,7 @@ impl ConcentratedWalletSettlement {
         match self {
             Self::DelegatedPayment => "verify_delegated",
             Self::CreditForfeiture => "verify_forfeiture",
+            Self::OrderedBatch => "verify_ordered_batch",
             Self::ClaimFunding => "verify_claim_funding",
             Self::GovernedFees => "verify_governed",
             Self::ProtocolTreasury => "verify_treasury",
@@ -375,6 +380,7 @@ impl Options {
                     value.concentrated_wallet_settlement = match next.as_str() {
                         "concentrated-delegated-payment" => Some(ConcentratedWalletSettlement::DelegatedPayment),
                         "concentrated-credit-forfeiture" => Some(ConcentratedWalletSettlement::CreditForfeiture),
+                        "concentrated-ordered-batch" => Some(ConcentratedWalletSettlement::OrderedBatch),
                         "concentrated-claim-batch" => Some(ConcentratedWalletSettlement::ClaimFunding),
                         "concentrated-governed-fees" => Some(ConcentratedWalletSettlement::GovernedFees),
                         "concentrated-protocol-treasury" => Some(ConcentratedWalletSettlement::ProtocolTreasury),
@@ -708,6 +714,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
         ("finance_client/concentrated_position_fees.rs", include_str!("../../finance_client/concentrated_position_fees.rs")),
         ("finance_client/concentrated_extension_pair.rs", include_str!("../../finance_client/concentrated_extension_pair.rs")),
+        ("finance_client/concentrated_ordered_batch.rs", include_str!("../../finance_client/concentrated_ordered_batch.rs")),
         ("finance_client/concentrated_history.rs", include_str!("../../finance_client/concentrated_history.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),
@@ -728,6 +735,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_range_settlement.rs", include_str!("finance_node/concentrated_range_settlement.rs")),
         ("finance_node/concentrated_swap_settlement.rs", include_str!("finance_node/concentrated_swap_settlement.rs")),
         ("finance_node/concentrated_two_owner.rs", include_str!("finance_node/concentrated_two_owner.rs")),
+        ("finance_node/concentrated_ordered_batch.rs", include_str!("finance_node/concentrated_ordered_batch.rs")),
         ("finance_node/concentrated_claim_batch.rs", include_str!("finance_node/concentrated_claim_batch.rs")),
         ("finance_node/concentrated_extension_claims.rs", include_str!("finance_node/concentrated_extension_claims.rs")),
         ("finance_node/concentrated_extension_pair.rs", include_str!("finance_node/concentrated_extension_pair.rs")),
@@ -1197,6 +1205,8 @@ fn execute(options: &Options) -> Result<()> {
             if matches!(options.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::ClaimFunding)) {
                 eprintln!("[finance-node] executing the two Claim-funded concentrated swaps");
                 concentrated_pools = Some(concentrated::run_claim_batch(&mut node, &programs)?);
+            } else if matches!(options.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::OrderedBatch)) {
+                concentrated_pools = Some(concentrated::run_ordered_batch(&mut node, &programs)?);
             } else if matches!(
                 options.concentrated_wallet_settlement,
                 Some(

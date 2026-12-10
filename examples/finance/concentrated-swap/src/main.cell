@@ -67,6 +67,11 @@ private const RANGE_HEADER_BYTES: u64 = 184;
 
 private const RANGE_RECORD_BYTES: u64 = 1364;
 
+private const ORDERED_BATCH_MODE: u64 = 72;
+private const ORDERED_BATCH_MAGIC: u64 = 0x3148435441425343;
+private const ORDERED_BATCH_OPERATION_BYTES: u64 = 96;
+private const ORDERED_BATCH_TAPE_BYTES: u64 = 17960;
+
 public resource SwapReceipt has store {
     pool: Hash,
     owner: Hash,
@@ -283,6 +288,18 @@ public action verify_mixed_extension_pair(witness input_index: u64, witness outp
         } else {
             require (input_index == 3) && (output_index == 4) && valid_mixed_extension_pair();
         }
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
+public action verify_ordered_batch(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if inputs == 0 {
+        require (outputs == 1) && (input_index == 0) && (output_index == 0);
+        require valid_ordered_batch();
     } else {
         require (inputs == 1) && (outputs == 0);
         require valid_refund(input_index, output_index);
@@ -1511,6 +1528,292 @@ private fn valid_mixed_extension_pair() -> bool {
         (successor.principal_a == principal_a) && (successor.principal_b == principal_b) &&
         (successor.position_fees_a == fees_a) && (successor.position_fees_b == fees_b) &&
         (successor.protocol_fees_a == protocol_a) && (successor.protocol_fees_b == protocol_b);
+}
+
+private struct BatchWallet has fixed {
+    a: u128,
+    b: u128,
+}
+
+private struct BatchOperation has fixed {
+    kind: u64,
+    owner: u64,
+    selector: u64,
+    recipient: u64,
+    amount: u128,
+    bound: u128,
+    price_limit: u128,
+    closing_tick: u64,
+    steps: u64,
+    gross: u64,
+    payout: u64,
+}
+
+private fn read_batch_operation(proof_index: u64, table: u64, slot: u64) -> BatchOperation {
+    let offset = table + slot * ORDERED_BATCH_OPERATION_BYTES;
+    let witness = source::input(proof_index);
+    return new BatchOperation {
+        kind: witness::u64_le(witness, offset),
+        owner: witness::u64_le(witness, offset + 8),
+        selector: witness::u64_le(witness, offset + 16),
+        recipient: witness::u64_le(witness, offset + 24),
+        amount: witness::u64_le(witness, offset + 32) as u128,
+        bound: witness::u64_le(witness, offset + 40) as u128,
+        price_limit: read_u128(proof_index, offset + 48),
+        closing_tick: witness::u64_le(witness, offset + 64),
+        steps: witness::u64_le(witness, offset + 72),
+        gross: witness::u64_le(witness, offset + 80),
+        payout: witness::u64_le(witness, offset + 88),
+    };
+}
+
+private fn opening_batch_balance(index: u64, owner: Hash, asset: Hash) -> u128 {
+    let input = source::input(index);
+    ckb::require_cell_lock_hash(input, owner);
+    if !ckb::cell_has_type(input) {
+        return if ckb::cell_data_size(input) == 0 { 0 as u128 } else { MAX_AMOUNT + 1 };
+    }
+    if ckb::cell_data_size(input) != 16 {
+        return MAX_AMOUNT + 1;
+    }
+    ckb::require_cell_type_hash(input, asset);
+    let amount = ckb::input::<AssetData>(index).data.amount;
+    return if amount == 0 { MAX_AMOUNT + 1 } else { amount };
+}
+
+private fn valid_ordered_batch() -> bool {
+    if (ckb::cell_data_size(source::input(0)) != 504) || (ckb::cell_data_size(source::output(0)) != 504) ||
+        (ckb::cell_data_size(source::output(3)) != 104) {
+        return false;
+    }
+    let receipt = ckb::output::<SwapReceipt>(3).data;
+    let previous = ckb::input::<PoolState>(0).data;
+    let successor = ckb::output::<PoolState>(0).data;
+    let owners = receipt.specified;
+    let operations = receipt.limit;
+    let inputs = ckb::cell_count(source::input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    if (receipt.mode != ORDERED_BATCH_MODE) || (receipt.price_limit != 0) ||
+        (owners == 0) || (owners > 4) || (operations == 0) || (operations > 8) ||
+        (inputs != 4 + 2 * owners) || (outputs != 5 + 2 * owners) ||
+        (previous.fee_mode != 0) || (previous.hook_permissions != 0) ||
+        !same_accounting_scope(0, 0, true, false) {
+        return false;
+    }
+    bind_swap_receipt(0, 0, 3, receipt.pool, receipt.owner);
+    let sponsor = source::input(inputs - 1);
+    let refund = source::output(outputs - 1);
+    ckb::require_cell_lock_hash(source::input(3), receipt.owner);
+    ckb::require_cell_lock_hash(sponsor, receipt.owner);
+    ckb::require_cell_lock_hash(refund, receipt.owner);
+    if ckb::cell_has_type(sponsor) || ckb::cell_has_type(refund) ||
+        (ckb::cell_data_size(sponsor) != 0) || (ckb::cell_data_size(refund) != 0) {
+        return false;
+    }
+    let proof_index = outputs;
+    let source_view = source::input(proof_index);
+    let tape = witness::bounded_output_type(source_view, ORDERED_BATCH_TAPE_BYTES);
+    let raw = witness::bounded_raw(source_view, 65536);
+    let opening_bytes = 8 + 32 * owners;
+    let head = opening_bytes + operations * ORDERED_BATCH_OPERATION_BYTES;
+    if (tape.size < head) || (raw.size < tape.size) ||
+        ((tape.size - head) % STEP_BYTES != 0) || (witness::u64_le(tape, 0) != ORDERED_BATCH_MAGIC) {
+        return false;
+    }
+    let start = raw.size - tape.size;
+    let total_steps = (tape.size - head) / STEP_BYTES;
+    if total_steps > 16 {
+        return false;
+    }
+    let zero = new BatchWallet { a: 0 as u128, b: 0 as u128 };
+    let mut wallets = [zero, zero, zero, zero];
+    for index in 0..4 {
+        if index >= owners {
+            break;
+        }
+        let slot = 3 + index * 2;
+        let input = source::input(slot);
+        let owner = ckb::cell_lock_hash(input);
+        ckb::require_cell_lock_script_hash_type(input, standard_signing_code(), 4);
+        for earlier in 0..4 {
+            if earlier >= index {
+                break;
+            }
+            if owner == ckb::cell_lock_hash(source::input(3 + earlier * 2)) {
+                return false;
+            }
+        }
+        let a = opening_batch_balance(slot, owner, previous.asset_a);
+        let b = opening_batch_balance(slot + 1, owner, previous.asset_b);
+        let offset = start + 8 + index * 32;
+        if (a > MAX_AMOUNT) || (b > MAX_AMOUNT) ||
+            (a != read_u128(proof_index, offset)) || (b != read_u128(proof_index, offset + 16)) {
+            return false;
+        }
+        wallets[index] = new BatchWallet { a: a, b: b };
+    }
+    let opening = wallets;
+    let mut steps = 0;
+    let mut uses_pool = false;
+    let mut curve = new CurveState {
+        price: previous.sqrt_price, tick: previous.tick_index, liquidity: previous.active_liquidity,
+        root: previous.tick_root, growth_a: previous.fee_growth_a, growth_b: previous.fee_growth_b,
+    };
+    let mut principal_a = previous.principal_a;
+    let mut principal_b = previous.principal_b;
+    let mut fees_a = previous.position_fees_a;
+    let mut fees_b = previous.position_fees_b;
+    let retained_a = previous.protocol_fees_a + previous.extension_fees_a + previous.claim_backing_a;
+    let retained_b = previous.protocol_fees_b + previous.extension_fees_b + previous.claim_backing_b;
+    let mut surplus_a = previous.idle_surplus_a;
+    let mut surplus_b = previous.idle_surplus_b;
+    for index in 0..8 {
+        if index >= operations {
+            break;
+        }
+        let operation = read_batch_operation(proof_index, start + opening_bytes, index);
+        if (operation.owner >= owners) || (operation.amount > MAX_AMOUNT) || (operation.bound > MAX_AMOUNT) {
+            return false;
+        }
+        let mut balance = wallets[operation.owner];
+        let a_selected = operation.selector % 2 == 0;
+        if operation.kind == 0 {
+            if (operation.selector > 3) || (operation.recipient != 0) ||
+                (operation.steps == 0) || (operation.steps > 8) || (operation.steps > total_steps - steps) ||
+                !valid_order(curve.price, operation.price_limit, operation.amount, operation.bound, a_selected) {
+                return false;
+            }
+            let order = new CurveOrder {
+                a_to_b: a_selected, exact_input: operation.selector < 2, specified: operation.amount,
+                limit: operation.bound, price_limit: operation.price_limit, fee_bps: previous.fee_bps,
+                share_bps: 0 as u128, closing_tick: operation.closing_tick,
+            };
+            let execution = verify_curve_order(receipt.pool, curve, order, proof_index,
+                start + head + steps * STEP_BYTES, operation.steps);
+            if !execution.accepted || (execution.gross != operation.gross as u128) || (execution.payout != operation.payout as u128) {
+                return false;
+            }
+            if a_selected {
+                if (balance.a < execution.gross) || (principal_b < execution.payout) {
+                    return false;
+                }
+                balance.a = balance.a - execution.gross;
+                balance.b = balance.b + execution.payout;
+                principal_a = principal_a + execution.net;
+                principal_b = principal_b - execution.payout;
+                fees_a = fees_a + execution.gross - execution.net;
+            } else {
+                if (balance.b < execution.gross) || (principal_a < execution.payout) {
+                    return false;
+                }
+                balance.b = balance.b - execution.gross;
+                balance.a = balance.a + execution.payout;
+                principal_b = principal_b + execution.net;
+                principal_a = principal_a - execution.payout;
+                fees_b = fees_b + execution.gross - execution.net;
+            }
+            curve = new CurveState {
+                price: execution.price, tick: execution.tick, liquidity: execution.liquidity,
+                root: execution.root, growth_a: execution.growth_a, growth_b: execution.growth_b,
+            };
+            steps = steps + operation.steps;
+            uses_pool = true;
+        } else {
+            if (operation.price_limit != 0) || (operation.closing_tick != 0) || (operation.steps != 0) ||
+                (operation.gross != 0) || (operation.payout != 0) ||
+                ((operation.amount == 0) && (operation.bound == 0)) {
+                return false;
+            }
+            if operation.kind == 1 {
+                if (operation.selector != 0) || (operation.recipient != 0) {
+                    return false;
+                }
+                let a = donate(curve.liquidity, curve.root, operation.amount, balance.a, fees_a, curve.growth_a);
+                let b = donate(curve.liquidity, curve.root, operation.bound, balance.b, fees_b, curve.growth_b);
+                if !a.accepted || !b.accepted {
+                    return false;
+                }
+                balance = new BatchWallet { a: a.wallet, b: b.wallet };
+                fees_a = a.fees;
+                fees_b = b.fees;
+                curve.growth_a = a.growth;
+                curve.growth_b = b.growth;
+                uses_pool = true;
+            } else {
+                if (operation.selector > 1) || (operation.bound != 0) || (operation.amount == 0) {
+                    return false;
+                }
+                let available = if a_selected { balance.a } else { balance.b };
+                if available < operation.amount {
+                    return false;
+                }
+                if a_selected {
+                    balance.a = balance.a - operation.amount;
+                } else {
+                    balance.b = balance.b - operation.amount;
+                }
+                if operation.kind == 2 {
+                    if (operation.recipient >= owners) || (operation.recipient == operation.owner) {
+                        return false;
+                    }
+                    let mut paid = wallets[operation.recipient];
+                    if a_selected {
+                        paid.a = paid.a + operation.amount;
+                    } else {
+                        paid.b = paid.b + operation.amount;
+                    }
+                    if (paid.a > MAX_AMOUNT) || (paid.b > MAX_AMOUNT) {
+                        return false;
+                    }
+                    wallets[operation.recipient] = paid;
+                } else if operation.kind == 3 {
+                    if operation.recipient != 0 {
+                        return false;
+                    }
+                    let original = opening[operation.owner];
+                    if a_selected {
+                        if balance.a < original.a {
+                            return false;
+                        }
+                        surplus_a = surplus_a + operation.amount;
+                    } else {
+                        if balance.b < original.b {
+                            return false;
+                        }
+                        surplus_b = surplus_b + operation.amount;
+                    }
+                    uses_pool = true;
+                } else {
+                    return false;
+                }
+            }
+        }
+        if (balance.a > MAX_AMOUNT) || (balance.b > MAX_AMOUNT) ||
+            (principal_a + fees_a + retained_a + surplus_a > MAX_AMOUNT) ||
+            (principal_b + fees_b + retained_b + surplus_b > MAX_AMOUNT) {
+            return false;
+        }
+        wallets[operation.owner] = balance;
+    }
+    for index in 0..4 {
+        if index >= owners {
+            break;
+        }
+        let slot = 3 + 2 * index;
+        let owner = ckb::cell_lock_hash(source::input(slot));
+        let closing = wallets[index];
+        if !pair_output(slot + 1, owner, previous.asset_a, closing.a) ||
+            !pair_output(slot + 2, owner, previous.asset_b, closing.b) ||
+            (ckb::cell_capacity(source::input(slot)) != ckb::cell_capacity(source::output(slot + 1))) ||
+            (ckb::cell_capacity(source::input(slot + 1)) != ckb::cell_capacity(source::output(slot + 2))) {
+            return false;
+        }
+    }
+    return uses_pool && (steps == total_steps) &&
+        check_successor(0, curve.price, curve.tick, curve.liquidity, curve.root, curve.growth_a, curve.growth_b) &&
+        (successor.principal_a == principal_a) && (successor.principal_b == principal_b) &&
+        (successor.position_fees_a == fees_a) && (successor.position_fees_b == fees_b) &&
+        (successor.idle_surplus_a == surplus_a) && (successor.idle_surplus_b == surplus_b);
 }
 
 private fn mixed_extension_payment(second: bool, claim: bool, a_to_b: bool, claim_owner: Hash, wallet_owner: Hash,

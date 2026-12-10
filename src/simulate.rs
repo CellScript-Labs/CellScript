@@ -122,6 +122,11 @@ enum TailValue {
     I32,
 }
 
+enum AssignmentProjection<'a> {
+    Field(&'a str),
+    Index(usize),
+}
+
 impl TailValue {
     fn callable(return_type: Option<&Type>) -> Self {
         match return_type {
@@ -667,23 +672,7 @@ impl SimulateInterpreter {
                 }
                 Err(SimulateError::TypeError { expected: "a matching arm".to_string(), got: scrutinee.to_string() })
             }
-            Expr::Assign(assign) => {
-                let signed = matches!(assign.target.as_ref(), Expr::Identifier(name)
-                    if matches!(self.env.get(name), Some(SimValue::I32(_))));
-                let rhs = self.eval_with_signed_context(&assign.value, signed)?;
-                let value = match (&assign.op, assign.target.as_ref()) {
-                    (AssignOp::AddAssign, Expr::Identifier(name)) => {
-                        let previous =
-                            self.env.get(name).cloned().ok_or_else(|| SimulateError::UndefinedVariable { name: name.clone() })?;
-                        self.eval_binary(&BinaryOp::Add, &previous, &rhs)?
-                    }
-                    _ => rhs,
-                };
-                if let Expr::Identifier(name) = assign.target.as_ref() {
-                    self.env.insert(name.clone(), value.clone());
-                }
-                Ok(value)
-            }
+            Expr::Assign(assign) => self.eval_assignment(assign),
             Expr::RequireBlock(require_block) => {
                 for expr in &require_block.expressions {
                     self.eval_requirement(expr)?;
@@ -710,6 +699,97 @@ impl SimulateInterpreter {
                 Ok(SimValue::Bool(true))
             }
         }
+    }
+
+    fn eval_assignment(&mut self, assignment: &AssignExpr) -> Result<SimValue, SimulateError> {
+        let signed = matches!(self.assignment_shape(&assignment.target), Some(SimValue::I32(_)));
+        let rhs = self.eval_with_signed_context(&assignment.value, signed)?;
+        let mut projections = Vec::new();
+        let name = self.eval_assignment_place(&assignment.target, &mut projections)?;
+        let mut local = self.env.get(name).cloned().ok_or_else(|| SimulateError::UndefinedVariable { name: name.into() })?;
+        let mut target = &mut local;
+        for projection in projections {
+            target = match (projection, target) {
+                (AssignmentProjection::Index(index), SimValue::Array(items)) => {
+                    items.get_mut(index).ok_or_else(Self::assignment_bounds_error)?
+                }
+                (AssignmentProjection::Field(field), SimValue::Struct { fields, .. }) => fields
+                    .iter_mut()
+                    .find(|(name, _)| name == field)
+                    .map(|(_, value)| value)
+                    .ok_or_else(|| SimulateError::UndefinedVariable { name: field.into() })?,
+                (AssignmentProjection::Field(field), SimValue::Tuple(items)) => field
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|index| items.get_mut(index))
+                    .ok_or_else(|| SimulateError::UndefinedVariable { name: field.into() })?,
+                _ => return Err(Self::unknown_assignment_shape()),
+            };
+        }
+        let value = match assignment.op {
+            AssignOp::Assign => rhs,
+            AssignOp::AddAssign => self.eval_binary(&BinaryOp::Add, target, &rhs)?,
+        };
+        *target = value.clone();
+        self.env.insert(name.into(), local);
+        Ok(value)
+    }
+
+    fn assignment_shape(&self, target: &Expr) -> Option<&SimValue> {
+        match target {
+            Expr::Identifier(name) => self.env.get(name),
+            Expr::Index(index) => match self.assignment_shape(&index.expr)? {
+                SimValue::Array(items) => items.first(),
+                _ => None,
+            },
+            Expr::FieldAccess(field) => match self.assignment_shape(&field.expr)? {
+                SimValue::Struct { fields, .. } => fields.iter().find(|(name, _)| name == &field.field).map(|(_, value)| value),
+                SimValue::Tuple(items) => items.get(field.field.parse::<usize>().ok()?),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn eval_assignment_place<'a>(
+        &mut self,
+        target: &'a Expr,
+        projections: &mut Vec<AssignmentProjection<'a>>,
+    ) -> Result<&'a str, SimulateError> {
+        match target {
+            Expr::Identifier(name) => Ok(name),
+            Expr::FieldAccess(field) => {
+                let root = self.eval_assignment_place(&field.expr, projections)?;
+                projections.push(AssignmentProjection::Field(&field.field));
+                Ok(root)
+            }
+            Expr::Index(index) => {
+                let root = self.eval_assignment_place(&index.expr, projections)?;
+                let position = self.eval_expr(&index.index)?;
+                let SimValue::Integer(position) = position else {
+                    return Err(SimulateError::TypeError { expected: "unsigned array index".into(), got: position.to_string() });
+                };
+                let Some(SimValue::Array(items)) = self.assignment_shape(&index.expr) else {
+                    return Err(Self::unknown_assignment_shape());
+                };
+                let selected = usize::try_from(position)
+                    .ok()
+                    .filter(|selected| *selected < items.len())
+                    .ok_or_else(Self::assignment_bounds_error)?;
+                projections.push(AssignmentProjection::Index(selected));
+                Ok(root)
+            }
+            _ => Err(Self::unknown_assignment_shape()),
+        }
+    }
+
+    fn assignment_bounds_error() -> SimulateError {
+        let error = crate::runtime_errors::CellScriptRuntimeError::BoundsCheckFailed;
+        SimulateError::RuntimeError { code: error.code(), name: error.name().to_string() }
+    }
+
+    fn unknown_assignment_shape() -> SimulateError {
+        SimulateError::Unsupported { description: "projected assignment requires a concrete local aggregate".into() }
     }
 
     fn signed_literal(expr: &Expr) -> Option<i32> {
@@ -1350,6 +1430,31 @@ action mint(witness amount: u64) -> u64 {
         assert!(result.has_cell_ops);
         assert!(result.trace.iter().any(|e| matches!(e, TraceEvent::Create { .. })));
         assert!(result.trace.iter().any(|e| matches!(e, TraceEvent::Consume { .. })));
+    }
+
+    #[test]
+    fn simulate_runtime_indexed_local_assignment() {
+        let source = r#"
+module indexed_assignment;
+private struct Row has fixed { amount: i32, }
+action adjust(witness index: u64) -> i32 {
+    let mut rhs: i32 = -3;
+    let first: i32 = 10;
+    let second: i32 = 20;
+    let initial = [new Row { amount: first }, new Row { amount: second }];
+    let mut rows = initial;
+    rows[{ rhs = 1; index }].amount += rhs;
+    require initial[0].amount == first;
+    return rows[index].amount;
+}
+"#;
+        let module = parse_module(source);
+        for (index, expected) in [(0, 7), (1, 17)] {
+            let result = SimulateInterpreter::new(&module, 1000).simulate_action("adjust", &[SimValue::Integer(index)]).unwrap();
+            assert_eq!(result.return_value, SimValue::I32(expected));
+        }
+        let result = SimulateInterpreter::new(&module, 1000).simulate_action("adjust", &[SimValue::Integer(u128::MAX)]);
+        assert!(matches!(result, Err(SimulateError::RuntimeError { code: 2, .. })));
     }
 
     #[test]

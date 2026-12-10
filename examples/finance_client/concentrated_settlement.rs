@@ -493,7 +493,7 @@ pub(super) fn encode_pair_opening(
     }
 }
 
-fn apply_donation(mut state: PoolBalances, mut wallet: [u128; 2], amounts: [u64; 2]) -> Option<(PoolBalances, [u128; 2])> {
+pub(super) fn apply_donation(mut state: PoolBalances, mut wallet: [u128; 2], amounts: [u64; 2]) -> Option<(PoolBalances, [u128; 2])> {
     if amounts == [0; 2] {
         return Some((state, wallet));
     }

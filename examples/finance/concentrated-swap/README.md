@@ -389,3 +389,38 @@ records two authenticated curve transitions. Each order uses its own
 amount and price limits, scoped policy rate and signed aggregate debit cap.
 The receipt binds both separate wallet balances and the exact extension vault.
 [Settlement layout and reserve rules](../concentrated-extension/README.md#two-owner-ordered-swaps)
+
+## Four-owner ordered settlement
+
+The `verify_ordered_batch` entry admits up to four distinct signing
+wallets, eight operations and sixteen total curve steps against one
+fixed-fee pool. A swap uses at most eight steps and may use either amount
+mode. The other operations donate to active liquidity, pay an identified
+wallet, or forfeit a positive asset credit to the pool's idle surplus.
+The same wallet may participate multiple times. A debit checks the
+current balance before applying its posting.
+
+The transaction spends the pool and its reserves at inputs 0 through 2.
+It brings one A and one B Cell for each wallet. An empty untyped Cell
+represents a zero balance and preserves its capacity. The last input
+provides capacity under the first wallet's Lock. The outputs contain the
+continuing pool and reserves, the exact receipt, each wallet's separate
+balances and the capacity change. Each holder uses the profile's
+standard signing Lock and signs the same trailing witness.
+
+The receipt uses mode 72. Its ordinary amount fields carry the wallet
+and operation counts. The witness begins with `CSBATCH1`, followed by
+two little-endian `u128` opening balances per wallet. The receipt checks
+each opening against the actual A and B input Cells. Each 96-byte
+operation contains its kind, owner index, selector, recipient index,
+amount and bound as six `u64` words. Its remaining fields are the
+`u128` price limit and four `u64` words for the closing tick, step
+count, filled gross and paid output. The verifier rederives the signed
+fills from the appended curve steps. Unused fields are zero.
+
+The wallet ledger can reuse a previous payment or trade output as
+a logical balance. The physical transaction spends only live input
+Cells and creates a single pool successor. Payments debit the signing
+owner and credit the selected recipient. Forfeiture can use the
+owner's positive balance above its opening for that asset. Claim,
+position and cross-pool operations have separate receipt profiles.

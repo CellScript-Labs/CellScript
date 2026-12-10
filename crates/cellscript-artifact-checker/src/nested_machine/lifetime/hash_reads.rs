@@ -1,4 +1,4 @@
-//! Read-only fixed inputs for bounded hash and C256 summaries. These facts prove
+//! Read-only fixed inputs for bounded hashes, C256 and typed record indexing. These facts prove
 //! memory extent and caller ownership, not the source computation of the bytes.
 use super::*;
 
@@ -6,6 +6,7 @@ pub(super) fn parameters(record: &VerifiedLoweringRecord, owner: &str) -> Result
     let Some(entry) = record.typed_semantics.entries.iter().find(|entry| entry.id == owner) else { return Ok(Vec::new()) };
     let mut word = 0u32;
     let mut parameters = Vec::new();
+    let mut types = None;
     for param in &entry.params {
         let ty = crate::checker::canonical_abi_type(&param.ty);
         // u128 uses the same independently checked pointer/exact-length ABI;
@@ -14,7 +15,17 @@ pub(super) fn parameters(record: &VerifiedLoweringRecord, owner: &str) -> Result
             || ty.starts_with("[u8;")
             || record.typed_semantics.types.iter().any(|layout| layout.name == param.ty && layout.kind == "struct");
         let words = crate::fixed_results::parameter_word_width(record, entry, param);
-        if fixed_bytes
+        if ty.starts_with('[')
+            && let Some((_, _, width)) = crate::cell_data_view::record_array_layout(
+                &param.ty,
+                types
+                    .get_or_insert_with(|| record.typed_semantics.types.iter().map(|layout| (layout.name.as_str(), layout)).collect()),
+            )
+        {
+            if words == 2 {
+                parameters.push((word, i64::from(width)));
+            }
+        } else if fixed_bytes
             && words == 2
             && let Some(width) = crate::checker::committed_state_type_width(&param.ty, &record.typed_semantics.types)
             && width > 8

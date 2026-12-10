@@ -7,6 +7,9 @@ mod concentrated_extension_pair;
 #[path = "../examples/finance_client/concentrated_history.rs"]
 #[allow(dead_code)]
 mod concentrated_history;
+#[path = "../examples/finance_client/concentrated_ordered_batch.rs"]
+#[allow(dead_code)]
+mod concentrated_ordered_batch;
 #[path = "../examples/finance_client/concentrated_pool.rs"]
 #[allow(dead_code)]
 mod concentrated_pool;

@@ -501,7 +501,7 @@ impl CodeGenerator {
                 next_cell_slot += 8;
             } else if self.fixed_named_parameter_width(&param.ty).is_some()
                 || fixed_byte_pointer_param_width(&param.ty).is_some()
-                || fixed_aggregate_pointer_param_width(&param.ty).is_some()
+                || self.fixed_aggregate_parameter_width(&param.ty).is_some()
             {
                 self.fixed_byte_param_size_offsets.insert(param.binding.id, next_cell_slot);
                 next_cell_slot += 8;

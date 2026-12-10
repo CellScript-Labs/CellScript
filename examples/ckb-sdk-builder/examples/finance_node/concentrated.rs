@@ -61,6 +61,8 @@ mod governed_fees;
 pub(super) use governed_fees::run as run_governed_fees;
 #[path = "concentrated_claim_batch.rs"]
 mod claim_batch;
+#[path = "concentrated_ordered_batch.rs"]
+mod ordered_batch;
 #[path = "concentrated_swap_batch.rs"]
 mod swap_batch;
 #[path = "concentrated_swap_transcript.rs"]
@@ -68,6 +70,7 @@ mod swap_transcript;
 #[path = "concentrated_two_owner.rs"]
 mod two_owner;
 pub(super) use claim_batch::run as run_claim_batch;
+pub(super) use ordered_batch::run as run_ordered_batch;
 pub(super) use position_intent::run as run_position_intent;
 
 const COLD_REPLAY: ReplayLimits = ReplayLimits { window_blocks: 4, max_windows: 128 };

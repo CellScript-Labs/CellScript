@@ -94,6 +94,10 @@ pub(crate) fn parameter_word_width(record: &VerifiedLoweringRecord, entry: &Type
         || (!matches!(ty, "bool" | "u8" | "u16" | "u32" | "i32" | "u64" | "u128" | "hash" | "address" | "unit")
             && !ty.starts_with(['[', '(']));
     let wide = committed_state_type_width(ty, &record.typed_semantics.types).is_some_and(|width| width > 8);
+    let fixed_record_array = || {
+        let types = record.typed_semantics.types.iter().map(|layout| (layout.name.as_str(), layout)).collect();
+        crate::cell_data_view::record_array_layout(ty, &types).is_some()
+    };
     let type_hash = !ty.contains("__mono__")
         && nominal
         && entry.blocks.iter().flat_map(|block| &block.operations).any(|operation| {
@@ -115,7 +119,7 @@ pub(crate) fn parameter_word_width(record: &VerifiedLoweringRecord, entry: &Type
         1
     } else if nominal {
         2 + 2 * u32::from(type_hash)
-    } else if wide {
+    } else if wide || (ty.starts_with('[') && fixed_record_array()) {
         2
     } else {
         1

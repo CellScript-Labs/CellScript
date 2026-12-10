@@ -21,6 +21,7 @@ pub mod inventory;
 pub mod mixed_routes;
 pub mod native_pool_retirement;
 pub mod native_pool_storage;
+mod ordered_settlement;
 pub mod price_observation;
 pub mod tick_recovery;
 pub mod wallet_deadlines;

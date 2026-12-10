@@ -109,6 +109,9 @@ fn check_balances(report: &Value, case: &Value) -> Result<()> {
 
 pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
+    if developer["selected_lane"] == "concentrated-ordered-batch" {
+        return super::ordered_settlement::check(developer_dir, architect_dir, &developer, &architect, cellc);
+    }
     ensure!(developer["selected_lane"] == "concentrated-delegated-payment", "expected the delegated settlement lane");
     let mut accepted = None;
     let mut rejected = false;

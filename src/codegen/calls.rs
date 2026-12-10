@@ -2447,7 +2447,8 @@ impl CodeGenerator {
             if let Some(width) = self.fixed_named_type_width(&var.ty) {
                 self.emit(format!("li {}, {}", register, width));
             } else if self.storage.fixed_byte_local_offsets.contains_key(&var.id)
-                && let Some(width) = operand_fixed_byte_width(arg)
+                && let Some(width) =
+                    operand_fixed_byte_width(arg).or_else(|| self.fixed_record_array_layout(&var.ty).map(|(_, bytes)| bytes))
             {
                 // A locally materialized fixed-byte value owns exact-width
                 // storage. Unlike a borrowed parameter it needs no length slot.

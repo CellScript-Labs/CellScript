@@ -930,6 +930,10 @@ impl CodeGenerator {
         self.specialized_type_names.contains(name).then(|| self.fixed_named_type_width(ty)).flatten()
     }
 
+    fn fixed_aggregate_parameter_width(&self, ty: &IrType) -> Option<usize> {
+        fixed_aggregate_pointer_param_width(ty).or_else(|| self.fixed_record_array_layout(ty).map(|(_, bytes)| bytes))
+    }
+
     fn fixed_byte_like_width(&self, ty: &IrType) -> Option<usize> {
         if let IrType::Ref(inner) | IrType::MutRef(inner) = ty {
             return self.fixed_byte_like_width(inner);
@@ -1802,7 +1806,7 @@ impl CodeGenerator {
                 self.schema_pointer_vars.insert(param.binding.id);
             } else if self.fixed_named_parameter_width(&param.ty).is_some()
                 || fixed_byte_pointer_param_width(&param.ty).is_some()
-                || fixed_aggregate_pointer_param_width(&param.ty).is_some()
+                || self.fixed_aggregate_parameter_width(&param.ty).is_some()
             {
                 self.aggregate_pointer_sources.insert(param.binding.id, AggregatePointerSource { ty: param.ty.clone() });
             } else if uses_schema_span_abi(&param.ty) {
@@ -3471,10 +3475,19 @@ impl CodeGenerator {
         if !matches!(dest.ty, IrType::Tuple(_) | IrType::Array(_, _) | IrType::Hash) {
             return false;
         }
-        let Some(width) = type_static_length(&dest.ty).filter(|width| *width > 0) else {
+        let record_array = self.fixed_record_array_layout(&dest.ty);
+        if let Some((element_bytes, array_bytes)) = record_array
+            && fields.len() != array_bytes / element_bytes
+        {
+            self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
+            return true;
+        }
+        let Some(width) = record_array.map(|(_, bytes)| bytes).or_else(|| type_static_length(&dest.ty)).filter(|width| *width > 0)
+        else {
             return false;
         };
-        let dest_offset = if width <= 8 {
+        let pointer_backed = record_array.is_some() || width > 8;
+        let dest_offset = if !pointer_backed {
             let offset = self.scalar_slot_offset(dest.id);
             self.emit_stack_store("zero", offset);
             offset
@@ -3484,15 +3497,21 @@ impl CodeGenerator {
         };
         self.emit(format!("# cellscript abi: materialize fixed {} var{} size={}", aggregate_type_label(&dest.ty), dest.id, width));
         for (index, field) in fields.iter().enumerate() {
-            let Some(layout) = aggregate_field_layout(&dest.ty, &index.to_string()) else {
-                return false;
-            };
-            if layout.fixed_size == Some(0) {
-                continue;
-            }
-            let Some(field_width) = self.fixed_byte_like_width(&layout.ty).or_else(|| fixed_aggregate_pointer_param_width(&layout.ty))
-            else {
-                return false;
+            let (offset, field_width) = if let Some((element_width, _)) = record_array {
+                (index * element_width, element_width)
+            } else {
+                let Some(layout) = aggregate_field_layout(&dest.ty, &index.to_string()) else {
+                    return false;
+                };
+                if layout.fixed_size == Some(0) {
+                    continue;
+                }
+                let Some(field_width) =
+                    self.fixed_byte_like_width(&layout.ty).or_else(|| fixed_aggregate_pointer_param_width(&layout.ty))
+                else {
+                    return false;
+                };
+                (layout.offset, field_width)
             };
             let Some(source) = self.expected_fixed_byte_source(field, field_width) else {
                 self.emit("# cellscript abi: fixed tuple/array field source is unavailable; fail closed");
@@ -3504,11 +3523,11 @@ impl CodeGenerator {
                 self.emit_fail(CellScriptRuntimeError::FixedByteComparisonUnresolved);
                 return true;
             }
-            self.emit_sp_addi("a1", dest_offset + layout.offset);
+            self.emit_sp_addi("a1", dest_offset + offset);
             self.emit(format!("li a2, {}", field_width));
             self.emit("call __cellscript_memcpy_fixed");
         }
-        if width > 8 {
+        if pointer_backed {
             self.emit_sp_addi("t0", dest_offset);
             self.emit_stack_store("t0", self.scalar_slot_offset(dest.id));
         }

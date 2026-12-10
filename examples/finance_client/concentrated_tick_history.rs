@@ -2,7 +2,7 @@
 
 use super::{
     cell_index::BlockRef,
-    concentrated_extension_pair as extension_pair,
+    concentrated_extension_pair as extension_pair, concentrated_ordered_batch as ordered_batch,
     concentrated_pool::{script_hash, Digest, PoolBalances, PoolFeePolicy, PoolKey, PositionOpening, SettlementDeployment},
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
     concentrated_range_settlement::{replay_range_funding, RangeTape},
@@ -426,6 +426,35 @@ fn advance(
         }
         let treasury = matches!(key.fee_policy, Some(PoolFeePolicy::Treasury(_)));
         let external = matches!(key.fee_policy, Some(PoolFeePolicy::ExternalTreasury(_)));
+        if mode == ordered_batch::MODE {
+            let owners = usize::try_from(specified).ok()?;
+            let operations = usize::try_from(limit).ok()?;
+            if key.fee_policy.is_some()
+                || state_output != 0
+                || state.input_index? != 0
+                || price_limit != 0
+                || !(1..=ordered_batch::MAX_OWNERS).contains(&owners)
+                || tx.inputs().len() != 4 + 2 * owners
+                || tx.outputs().len() != 5 + 2 * owners
+            {
+                return None;
+            }
+            let tape = witness_output(tx, tx.outputs().len())??;
+            let plan = ordered_batch::replay(pool, prior.balances, prior.index, key.fee, owners, operations, &tape)?;
+            let mut seen = Vec::with_capacity(owners);
+            for (index, amounts) in plan.closing.into_iter().enumerate() {
+                let wallet = 4 + 2 * index;
+                let lock = tx.outputs().get(wallet)?.lock();
+                if (index == 0 && lock != output.lock())
+                    || seen.contains(&lock)
+                    || !check_wallet_outputs(tx, wallet, &lock, &key.assets, amounts)
+                {
+                    return None;
+                }
+                seen.push(lock);
+            }
+            return (plan.successor == balances).then_some(plan.index);
+        }
         if mode == 44 || mode == 45 {
             let amounts = [specified, limit].map(u128::from);
             let paid = if mode == 44 {

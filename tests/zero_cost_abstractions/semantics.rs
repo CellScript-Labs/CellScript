@@ -6337,6 +6337,54 @@ fn mutable_array_and_tuple_parameters_match_local_updates() {
 }
 
 #[test]
+fn runtime_indexed_assignment_preserves_value_snapshots_and_bounds() {
+    let update = "let mut amount = delta;
+                  let mut visits = 0;
+                  records[{ visits += 1; amount = 0; index }].units += amount;";
+    let checks = "and {
+                     visits == 1, amount == 0, records[1 - index].units == other,
+                     records[index].tag == 9, records[index].units == expected,
+                 }";
+    let helper = format!(
+        "private fn update(mut records: [Row; 2], index: u64, delta: u128, other: u128, expected: u128) -> bool {{
+             {update}
+             return {checks};
+         }}"
+    );
+    let init = "let original = [new Row { units: 11 as u128, tag: 9 }, new Row { units: 21 as u128, tag: 9 }];
+                let other = if index == 0 { 21 as u128 } else { 11 as u128 };";
+    let tiny = "let mut flags = [new Flag { tag: 1 }, new Flag { tag: 1 }];
+                flags[index].tag = 7;
+                require flags[index].tag == 7 && flags[1 - index].tag == 1;";
+    let inline = format!("{init} let mut records = original; {update} require {checks}; require original[0].units == 11; {tiny}");
+    let abstraction =
+        format!("{init} require update(original, index, delta, other, expected); require original[0].units == 11; {tiny}");
+    let bounds = CellScriptRuntimeError::BoundsCheckFailed as i64;
+    let case = Case {
+        name: "runtime_indexed_assignment",
+        declarations: "private struct Row has fixed { units: u128, tag: u64, }
+                       private struct Flag has fixed { tag: u8, }",
+        parameters: "witness index: u64, witness delta: u128, witness expected: u128",
+        helper: &helper,
+        inline: &inline,
+        abstraction: &abstraction,
+        inputs: [(0, 7, 18, 0), (1, 1 << 80, (1 << 80) + 21, 0), (0, 7, 19, ASSERTION), (2, 7, 0, bounds), (u64::MAX, 1, 0, bounds)]
+            .into_iter()
+            .map(|(index, delta, expected, exit_code)| Input {
+                arguments: vec![Arg::U64(index), Arg::U128(delta), Arg::U128(expected)],
+                exit_code,
+            })
+            .collect(),
+    };
+    for abstraction in [false, true] {
+        for diagnostics in [CompilerDiagnostics::default(), CompilerDiagnostics::without_optimizations()] {
+            let result = compile_case(&case, abstraction, diagnostics);
+            observe(&result, &case.inputs, case.name);
+        }
+    }
+}
+
+#[test]
 fn inlined_wrappers_preserve_wide_tuple_results_of_retained_calls() {
     let result = "(u128, u128, u64, u64, u64, u64, u64, u64, u64)";
     let checks = "let other = settle(100, 2, count);

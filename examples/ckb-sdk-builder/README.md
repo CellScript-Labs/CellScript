@@ -794,6 +794,22 @@ pool and extension reserve successors.
 
 ### Concentrated pool node fixture
 
+Run `--lane concentrated-ordered-batch` to exercise four signing
+wallets, three curve trades, three payments, a forfeiture and an active
+liquidity donation in one pool update. Run once with Developer defaults
+and once with `--artifact-assurance independent`, then qualify the pair.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-delegated-settlement-assurance \
+  target/ordered-batch-developer target/ordered-batch-architect \
+  --cellc target/debug/cellc
+```
+
+The comparison reconciles the signed opening and closing balances,
+checks each intermediate wallet and reserve posting, and verifies the
+same live transaction under both assurance modes.
+
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
   --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \

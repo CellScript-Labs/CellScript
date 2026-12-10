@@ -215,7 +215,7 @@ fn verify_retirement(atomic: bool) -> RetirementPayout {
     if atomic {
         fragments.push(release_funding.clone());
     }
-    let drain_inputs = |pool: &NativePool| [&pool.points[..], &[minimum.clone()], &fragments].concat();
+    let drain_inputs = |pool: &NativePool| [&pool.points[..], std::slice::from_ref(&minimum), &fragments].concat();
     let outputs = |pool: &NativePool, ledger: &Ledger| {
         let state = &ledger.live[&pool.points[0]];
         let fields =

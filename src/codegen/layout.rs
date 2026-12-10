@@ -166,7 +166,7 @@ impl CodeGenerator {
             ParameterRepresentation::SchemaSpan { type_hash: needs_type_hash }
         } else if let Some(bytes) = fixed_byte_pointer_param_width(&param.ty) {
             ParameterRepresentation::FixedBytes { bytes }
-        } else if let Some(bytes) = fixed_aggregate_pointer_param_width(&param.ty) {
+        } else if let Some(bytes) = self.fixed_aggregate_parameter_width(&param.ty) {
             ParameterRepresentation::FixedAggregate { bytes }
         } else {
             ParameterRepresentation::Scalar

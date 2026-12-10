@@ -397,8 +397,15 @@ From weakest to strongest: assignment (`=`, `+=`, right-associated), range
 multiplication/division/remainder, casts, prefix operators, and postfix
 call/index/field access. Casts associate left and prefix operators associate
 right. `&&` stops at the first false operand and `||` stops at the first
-true operand. Each operator evaluates left to right and evaluates each
+true operand. Binary operators evaluate left to right and evaluate each
 reached operand once.
+
+Projected assignment into a mutable local fixed array accepts a runtime
+index of type `u8`, `u16`, `u32` or `u64`. The assignment evaluates its
+right-hand side, then each selector once. An out-of-bounds runtime index
+fails with `bounds-check-failed`. Other elements and earlier value copies
+retain their original contents. The same rule applies to a fixed array
+inside a local record or tuple.
 
 The `and { a, b, }` and `or { a, b, }` blocks use the same rule over two
 or more comma-separated terms. Pure Boolean combinations are valid in
