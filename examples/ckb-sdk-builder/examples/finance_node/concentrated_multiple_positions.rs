@@ -154,7 +154,7 @@ fn observed_pool(node: &mut Backend, live: &LivePosition) -> Result<Vec<Cell>> {
     live.cells[..3].iter().map(|point| node.refresh(point)).collect()
 }
 
-fn wallet_action(
+pub(super) fn wallet_action(
     node: &mut Backend,
     program: &Program,
     wallet: &mut Wallet,

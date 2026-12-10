@@ -162,23 +162,27 @@ pub(super) fn encode_range_tape(
     proof.extend(midpoint.root);
     proof.extend(midpoint.growth.into_iter().flat_map(u128::to_le_bytes));
     for record in withdrawal.1.into_iter().chain([deposit]) {
-        proof.extend(record.principal.into_iter().flat_map(u128::to_le_bytes));
-        proof.extend(u128::from(record.balances.liquidity).to_le_bytes());
-        proof.extend(record.balances.root);
-        let fields = record.position.opening.fields_with_fees(record.position.account);
-        for (_, bytes) in fields.into_iter().skip(4) {
-            proof.extend(bytes);
-        }
-        proof.extend(record.update.position_funding_proof());
+        append_funding_record(&mut proof, record);
     }
     proof.extend_from_slice(swaps);
     proof
 }
 
+pub(super) fn append_funding_record(proof: &mut Vec<u8>, record: &FundingExecution) {
+    proof.extend(record.principal.into_iter().flat_map(u128::to_le_bytes));
+    proof.extend(u128::from(record.balances.liquidity).to_le_bytes());
+    proof.extend(record.balances.root);
+    let fields = record.position.opening.fields_with_fees(record.position.account);
+    for (_, bytes) in fields.into_iter().skip(4) {
+        proof.extend(bytes);
+    }
+    proof.extend(record.update.position_funding_proof());
+}
+
 const RANGE_HEADER_BYTES: usize = 184;
 const BALANCE_BYTES: usize = 96;
 const PATH_OFFSET: usize = 80 + BALANCE_BYTES;
-const RANGE_RECORD_BYTES: usize = PATH_OFFSET + FUNDING_PROOF_BYTES;
+pub(super) const RANGE_RECORD_BYTES: usize = PATH_OFFSET + FUNDING_PROOF_BYTES;
 
 pub struct RangeTape<'a> {
     pub request: Request,

@@ -155,6 +155,7 @@ impl Programs {
         selection: ReceiptSelection<'_>,
     ) -> Result<Self> {
         let swap_entry = selection.action;
+        let ordered_positions = matches!(swap_entry, Some("verify_multi_position_batch" | "verify_multi_position_batch_replay"));
         let artifacts = node.run_dir.join("artifacts");
         let position_package = if migration_entry.is_some() { "concentrated-migration-position" } else { "concentrated-position" };
         // A package compiled as an entry can also be a dependency of
@@ -218,7 +219,8 @@ impl Programs {
                 pin_policy(None)?;
                 extension = Some(extension::Deployment::compile(node, finance, cellc, selection.extension_child, extension_shape)?);
             }
-            let multi_claim = matches!(swap_entry, "verify_multi_claim_batch" | "verify_multi_claim_batch_replay");
+            let multi_claim =
+                ordered_positions || matches!(swap_entry, "verify_multi_claim_batch" | "verify_multi_claim_batch_replay");
             if swap_entry == "verify_claim_funding" || selection.fee_claims || claim_extension || multi_claim {
                 super::backed_claims::pin_claim_deployment(finance, node, &asset, &reserve, &state_lock, None)?;
                 let claim = Program::compile_entry(
@@ -303,9 +305,23 @@ impl Programs {
                 node,
                 &artifacts,
             )?,
+            None if ordered_positions => Program::compile_entry(
+                &finance.join(position_package),
+                "concentrated-position",
+                EntrySelection::Action("verify_ordered".into()),
+                cellc,
+                node,
+                &artifacts,
+            )?,
             None => compile(position_package, true)?,
         };
-        let position_bytes = if migration_entry.is_some() { 160 * 1024 } else { 104 * 1024 };
+        let position_bytes = if migration_entry.is_some() {
+            160 * 1024
+        } else if ordered_positions {
+            108 * 1024
+        } else {
+            104 * 1024
+        };
         ensure!(position.code().len() <= position_bytes, "concentrated position exceeds its ELF budget");
         let mut bindings = String::from("module finance_concentrated_deployment;\n");
         for (name, hash) in [
@@ -363,17 +379,19 @@ impl Programs {
     }
 
     fn settlement(&self) -> SettlementDeployment {
-        SettlementDeployment::new(
-            [
-                self.asset.code(),
-                self.reserve.code(),
-                self.state_lock.code(),
-                self.position.code(),
-                self.funding.as_ref().unwrap_or(&self.swap).code(),
-                self.swap.code(),
-            ]
-            .map(ckb_hash::blake2b_256),
-        )
+        SettlementDeployment::new(self.deployment_codes())
+    }
+
+    fn deployment_codes(&self) -> [[u8; 32]; 6] {
+        [
+            self.asset.code(),
+            self.reserve.code(),
+            self.state_lock.code(),
+            self.position.code(),
+            self.funding.as_ref().unwrap_or(&self.swap).code(),
+            self.swap.code(),
+        ]
+        .map(ckb_hash::blake2b_256)
     }
 
     fn outputs(&self, key: &PoolKey, identity: &packed::Script, revision: u64, surplus: [u128; 2]) -> Result<Vec<Cell>> {
@@ -604,6 +622,7 @@ fn open_position(
     let mut inputs = idle[..5].to_vec();
     inputs.push(wallet.funding()?);
     let coords = [Arg::U64(0), Arg::U64(0)];
+    let ordinary_opening = matches!(programs.position.entry.as_str(), "verify" | "verify_ordered");
     let open = node.build(
         &inputs,
         outputs,
@@ -612,18 +631,15 @@ fn open_position(
             programs.pool.witness(&coords)?,
             packed::WitnessArgs::default(),
             packed::WitnessArgs::default(),
-            if programs.position.entry == "verify" {
+            if ordinary_opening {
                 programs.position.witness(&coords)?
             } else {
                 programs.position.witness(&position_migration::position_entry(None))?
             },
         ],
     )?;
-    let (open, admission) = if programs.position.entry == "verify" {
-        submit(node, programs, &open)?
-    } else {
-        submit_with_limits(node, programs, &open, 4096, 1024)?
-    };
+    let (open, admission) =
+        if ordinary_opening { submit(node, programs, &open)? } else { submit_with_limits(node, programs, &open, 4096, 1024)? };
     let opened = node.complete_submitted(&open, label, admission)?;
     let (issued, issued_data) = node.refresh(&opened[3])?;
     ensure!(

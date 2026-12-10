@@ -486,3 +486,29 @@ Both accept the same bounds and require every peer.
 
 [Claim custody and capacity](../claims/README.md#claim-redemption-in-a-concentrated-batch) ·
 [Paired node acceptance](../../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
+
+## Position funding in the multi-pool ledger
+
+Mode 75 uses a `CSBATCH4` tape. The header adds a Position count. Each
+Position lane binds an owner and a pool. The tape also carries the five
+component code hashes used with the executing swap receipt code to
+reconstruct the deployment committed by the spent pool.
+
+Operations 5 and 6 add and remove liquidity respectively. Each operation
+names the Position lane, specifies the liquidity delta and posts its exact
+principal amounts. A funding record follows the tape's common operation
+table in execution order. It carries the paired tick update and resulting
+Position balance. Swaps use the resulting price, liquidity and tick root
+of the preceding operation on that pool.
+
+Every participating wallet must fund a debit at the row where it occurs.
+Claim redemptions, swap proceeds and liquidity withdrawals credit the
+specified owner in that same order. Existing pool, reserve, Claim and
+Position Script groups authenticate the corresponding live Cells and
+their final successors.
+
+`verify_multi_position_batch` checks curve and funding proofs for the
+receipt's own pool. `verify_multi_position_batch_replay` checks those
+proofs for every pool in each receipt. Both entries authenticate all
+peer receipts and enforce the same shared wallet and custody ledger.
+[Position Type](../concentrated-position/README.md)

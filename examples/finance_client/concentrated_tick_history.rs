@@ -427,7 +427,7 @@ fn advance(
         }
         let treasury = matches!(key.fee_policy, Some(PoolFeePolicy::Treasury(_)));
         let external = matches!(key.fee_policy, Some(PoolFeePolicy::ExternalTreasury(_)));
-        if matches!(mode, multi_batch::MODE | multi_batch::CLAIM_MODE) {
+        if matches!(mode, multi_batch::MODE | multi_batch::CLAIM_MODE | multi_batch::POSITION_MODE) {
             if key.fee_policy.is_some() || !state_output.is_multiple_of(4) || price_limit != 0 {
                 return None;
             }
@@ -440,16 +440,42 @@ fn advance(
                 pool,
                 assets: key.assets.each_ref().map(script_hash),
                 fee: key.fee,
+                spacing: key.spacing,
+                deployment: key.deployment,
                 balances: prior.balances,
                 index: prior.index,
             };
-            let replay = multi_batch::replay(market, own, usize::try_from(specified).ok()?, usize::try_from(limit).ok()?, &tape)?;
+            let position_range = |slot: usize, wallet: usize| {
+                let point = tx.outputs().get(slot)?;
+                let claimant = tx.outputs().get(wallet)?.lock();
+                let ty = point.type_().to_opt()?;
+                let data = tx.outputs_data().get(slot)?.raw_data();
+                let fields = contracts.position.decode_fields(&data).ok()?;
+                if ty.code_hash() != contracts.position_code
+                    || ty.hash_type().as_slice() != [4]
+                    || point.lock() != claimant
+                    || field::<32>(&fields, "owner")? != script_hash(&claimant)
+                    || field::<32>(&fields, "pool")? != pool
+                {
+                    return None;
+                }
+                TickRange::new(u64::from_le_bytes(field(&fields, "lower")?), u64::from_le_bytes(field(&fields, "upper")?), key.spacing)
+            };
+            let replay = multi_batch::replay(
+                market,
+                own,
+                usize::try_from(specified).ok()?,
+                usize::try_from(limit).ok()?,
+                &tape,
+                contracts.receipt_code.unpack(),
+                position_range,
+            )?;
             let owners = replay.closing.len();
             let assets = replay.assets.len();
             let claims = replay.redeemed.len();
-            if (mode == multi_batch::CLAIM_MODE) != (claims > 0)
-                || tx.inputs().len() != 3 * replay.pools + owners * assets + claims * 3 + 1
-                || tx.outputs().len() != 4 * replay.pools + owners * assets + claims * 3 + 1
+            if mode != replay.mode
+                || tx.inputs().len() != 3 * replay.pools + owners * assets + claims * 3 + replay.positions + 1
+                || tx.outputs().len() != 4 * replay.pools + owners * assets + claims * 3 + replay.positions + 1
                 || !matching_multi_outputs(tx, 4 * replay.pools, &output.lock(), &replay)
             {
                 return None;

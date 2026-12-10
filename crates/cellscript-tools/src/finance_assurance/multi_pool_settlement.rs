@@ -11,10 +11,13 @@ use serde_json::json;
 const SETTLE: &str = "multi-batch-settle-two-pools";
 const PREDECESSORS: [&str; 3] = ["multi-batch-fund-first-range", "multi-batch-fund-second-range", "multi-batch-fund-wallets"];
 const VAULT_PREDECESSORS: [&str; 2] = ["multi-batch-fund-first-claim", "multi-batch-fund-second-claim"];
+const POSITION_TRANSFER: &str = "multi-batch-transfer-second-position";
+const POSITION_REJECTIONS: [&str; 2] = ["multi-batch-rejects-position-proof", "multi-batch-rejects-position-successor"];
 const CLAIM_REJECTION: &str = "multi-batch-rejects-extra-claim-residual";
 const REJECTIONS: [&str; 3] =
     ["multi-batch-rejects-future-credit", "multi-batch-rejects-peer-statement", "multi-batch-rejects-peer-curve"];
 const STEPS: usize = 1066;
+const FUNDING: usize = 1364;
 const ROW: usize = 104;
 
 #[derive(PartialEq, Eq)]
@@ -24,12 +27,20 @@ struct Postings {
     pools: Vec<Vec<u8>>,
     reserves: [[u128; 2]; 2],
     claims: Vec<Value>,
+    positions: Vec<Vec<u8>>,
 }
 
-fn linked_inputs(raw: &packed::RawTransaction, settled: &Value, cases: &BTreeMap<&str, &Value>, claims: usize) -> Result<Vec<Cell>> {
+fn linked_inputs(
+    raw: &packed::RawTransaction,
+    settled: &Value,
+    cases: &BTreeMap<&str, &Value>,
+    claims: usize,
+    positions: usize,
+) -> Result<Vec<Cell>> {
     let prior = PREDECESSORS
         .iter()
         .chain(VAULT_PREDECESSORS[..claims].iter())
+        .chain((positions > 0).then_some(&POSITION_TRANSFER))
         .map(|name| {
             let case = cases.get(name).context("missing committed predecessor")?;
             ensure!(case["status"] == "node-committed", "predecessor {name} was not committed");
@@ -37,7 +48,8 @@ fn linked_inputs(raw: &packed::RawTransaction, settled: &Value, cases: &BTreeMap
         })
         .collect::<Result<Vec<_>>>()?;
     let records = settled["inputs"].as_array().context("missing resolved input Cells")?;
-    let expected_inputs = 19 + 3 * claims;
+    let first_position = 18 + 3 * claims;
+    let expected_inputs = first_position + positions + 1;
     ensure!(raw.inputs().len() == expected_inputs && records.len() == expected_inputs, "incorrect multi-pool input layout");
     raw.inputs()
         .into_iter()
@@ -48,6 +60,8 @@ fn linked_inputs(raw: &packed::RawTransaction, settled: &Value, cases: &BTreeMap
                 0..6 => (&prior[slot / 3], slot % 3),
                 6..18 => (&prior[2], slot - 6),
                 index if index == expected_inputs - 1 => (&prior[2], 12),
+                index if index == first_position => (&prior[0], 3),
+                index if index == first_position + 1 => (&prior[3 + claims], 0),
                 _ => (&prior[3 + (slot - 18) / 3], (slot - 18) % 3),
             };
             let point = packed::OutPoint::new(tx.calc_tx_hash(), index as u32);
@@ -64,19 +78,26 @@ fn linked_inputs(raw: &packed::RawTransaction, settled: &Value, cases: &BTreeMap
         .collect()
 }
 
-fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, with_claims: bool) -> Result<Postings> {
+fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, mode: u64) -> Result<Postings> {
     let tx = signed(case)?;
     let raw = tx.raw();
-    let claims = if with_claims { 2 } else { 0 };
-    let inputs = linked_inputs(&raw, case, cases, claims)?;
-    let output_count = 21 + 3 * claims;
+    let claims = if mode >= 74 { 2 } else { 0 };
+    let positions = if mode == 75 { 2 } else { 0 };
+    let inputs = linked_inputs(&raw, case, cases, claims, positions)?;
+    let output_count = 21 + 3 * claims + positions;
     ensure!(raw.outputs().len() == output_count && raw.outputs_data().len() == output_count, "incorrect multi-pool output layout");
     let outputs = (0..output_count).map(|slot| output(&raw, slot)).collect::<Result<Vec<_>>>()?;
     let tape = witness(&tx, output_count)?.output_type().to_opt().context("missing multi-pool tape")?.raw_data();
-    let (header, magic, mode) = if with_claims { (32, b"CSBATCH3", 74) } else { (24, b"CSBATCH2", 73) };
+    let (header, magic) = match mode {
+        75 => (40, b"CSBATCH4"),
+        74 => (32, b"CSBATCH3"),
+        _ => (24, b"CSBATCH2"),
+    };
     let routes = header + 3 * 32;
     let claim_lanes = routes + 2 * 16;
-    let wallet_openings = claim_lanes + claims * 16;
+    let position_lanes = claim_lanes + claims * 16;
+    let code_start = position_lanes + positions * 16;
+    let wallet_openings = code_start + if positions == 0 { 0 } else { 160 };
     let table = wallet_openings + 4 * 3 * 16;
     let end = table + 8 * ROW;
     ensure!(
@@ -84,7 +105,8 @@ fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, with_
             && tape.get(..8) == Some(magic)
             && word(&tape, 8)? == 2
             && word(&tape, 16)? == 3
-            && (!with_claims || word(&tape, 24)? == 2),
+            && (claims == 0 || word(&tape, 24)? == claims as u64)
+            && (positions == 0 || word(&tape, 32)? == positions as u64),
         "incorrect multi-pool tape header"
     );
     let asset = |slot: usize| inputs[slot].0.type_().to_opt().context("missing signed reserve Type");
@@ -136,6 +158,19 @@ fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, with_
                 && word(&before.1, 496)?.checked_add(1) == Some(word(&after.1, 496)?),
             "pool {pool} changed its immutable state or unrelated liabilities"
         );
+        if positions != 0 {
+            let base = ckb_blake2b256(&tape[code_start..code_start + 128])?;
+            let funding = ckb_blake2b256(&[base.as_slice(), &tape[code_start + 128..wallet_openings]].concat())?;
+            let deployment = ckb_blake2b256(&[funding.as_slice(), receipt_type.code_hash().as_slice()].concat())?;
+            ensure!(
+                before.1[96..128] == deployment
+                    && tape[code_start..code_start + 32] == *assets[0].code_hash().as_slice()
+                    && tape[code_start + 32..code_start + 64] == *inputs[pool * 3 + 1].0.lock().code_hash().as_slice()
+                    && tape[code_start + 64..code_start + 96] == *before.0.lock().code_hash().as_slice()
+                    && hex0x(&tape[code_start + 128..wallet_openings]) == report["protocol_elf_hashes"]["concentrated-range-funding"],
+                "position tape changes the pool deployment identity"
+            );
+        }
         for data in [&before.1, &after.1] {
             // The receipt deployment changes the Pool Type identity and the
             // identity-scoped tree root. Economic state remains comparable.
@@ -177,7 +212,7 @@ fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, with_
             );
         }
     }
-    for cell in [&inputs[18 + 3 * claims], &outputs[20 + 3 * claims]] {
+    for cell in [&inputs[18 + 3 * claims + positions], &outputs[20 + 3 * claims + positions]] {
         ensure!(cell.0.lock() == owner && cell.0.type_().is_none() && cell.1.is_empty(), "fee sponsor role changed");
     }
     let capacity = |cells: &[Cell]| cells.iter().map(|cell| u128::from(u64::from(cell.0.capacity()))).sum::<u128>();
@@ -190,13 +225,41 @@ fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, with_
             Ok((owner, asset))
         })
         .collect::<Result<Vec<_>>>()?;
+    let mut position_roles = (0..positions)
+        .map(|lane| {
+            let owner = usize::try_from(word(&tape, position_lanes + lane * 16)?)?;
+            let pool = usize::try_from(word(&tape, position_lanes + lane * 16 + 8)?)?;
+            ensure!(owner == lane && pool == lane, "incorrect fixture Position owner or pool");
+            let before = &inputs[18 + 3 * claims + lane];
+            let after = &outputs[20 + 3 * claims + lane];
+            let holder = inputs[6 + owner * 3].0.lock();
+            let pool_type = inputs[pool * 3].0.type_().to_opt().context("missing Position pool Type")?;
+            let script = before.0.type_().to_opt().context("missing Position Type")?;
+            ensure!(
+                before.0 == after.0
+                    && before.0.lock() == holder
+                    && before.1.len() == 176
+                    && after.1.len() == 176
+                    && before.1[..80] == after.1[..80]
+                    && before.1[..32] == *pool_type.calc_script_hash().as_slice()
+                    && before.1[32..64] == *holder.calc_script_hash().as_slice()
+                    && script.hash_type().as_slice() == [4]
+                    && tape[code_start + 96..code_start + 128] == *script.code_hash().as_slice()
+                    && hex0x(script.code_hash().as_slice()) == report["protocol_elf_hashes"]["concentrated-position"],
+                "Position predecessor and successor do not share the authenticated scope"
+            );
+            Ok(PositionPosting { owner, pool, balance: before.1[80..].try_into()?, after: &after.1 })
+        })
+        .collect::<Result<Vec<_>>>()?;
     let redeemed = apply_orders(
-        BatchTape { rows: &tape[table..end], proof_bytes: tape.len() - end, claim_roles: &claim_roles },
+        BatchTape { rows: &tape[table..end], proof: &tape[end..], claim_roles: &claim_roles },
         opening,
         closing,
         &mut reserves,
         &mut surplus,
+        &mut position_roles,
     )?;
+    let verified_positions = position_roles.iter().map(PositionPosting::summary).collect::<Result<Vec<_>>>()?;
     let verified_claims = redeemed
         .iter()
         .zip(&claim_roles)
@@ -226,7 +289,8 @@ fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, with_
         summary["operations"] == 8
             && summary["opening_wallets"] == json!(opening)
             && summary["closing_wallets"] == json!(closing)
-            && (!with_claims || summary["claims"] == json!(verified_claims)),
+            && (claims == 0 || summary["claims"] == json!(verified_claims))
+            && (positions == 0 || summary["positions"] == json!(verified_positions)),
         "reported balances differ from signed settlement"
     );
     Ok(Postings {
@@ -235,6 +299,7 @@ fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, with_
         pools: normalized,
         reserves,
         claims: verified_claims,
+        positions: position_roles.iter().map(|position| position.after[32..].to_vec()).collect(),
     })
 }
 
@@ -295,8 +360,27 @@ fn check_claim(
 
 struct BatchTape<'a> {
     rows: &'a [u8],
-    proof_bytes: usize,
+    proof: &'a [u8],
     claim_roles: &'a [(usize, usize)],
+}
+
+struct PositionPosting<'a> {
+    owner: usize,
+    pool: usize,
+    balance: [u8; 96],
+    after: &'a [u8],
+}
+
+impl PositionPosting<'_> {
+    fn summary(&self) -> Result<Value> {
+        ensure!(self.balance == self.after[80..], "ordered funding does not reach the signed Position successor");
+        Ok(json!({
+            "liquidity": reserve_amount(&self.balance)?,
+            "checkpoint": [reserve_amount(&self.balance[16..])?, reserve_amount(&self.balance[32..])?],
+            "owed": [reserve_amount(&self.balance[48..])?, reserve_amount(&self.balance[64..])?],
+            "fraction": [word(&self.balance, 80)?, word(&self.balance, 88)?],
+        }))
+    }
 }
 
 fn apply_orders(
@@ -305,9 +389,12 @@ fn apply_orders(
     closing: [[u128; 3]; 4],
     reserves: &mut [[u128; 2]; 2],
     surplus: &mut [[u128; 2]; 2],
+    positions: &mut [PositionPosting<'_>],
 ) -> Result<Vec<u128>> {
     let mut balances = opening;
     let mut steps = 0;
+    let mut proof = tape.proof;
+    let mut funding = Vec::new();
     let mut trades = [0; 2];
     let mut redeemed = vec![0; tape.claim_roles.len()];
     for row in tape.rows.chunks_exact(ROW) {
@@ -319,7 +406,8 @@ fn apply_orders(
         let bound = u128::from(word(row, 40)?);
         let pool = usize::try_from(word(row, 96)?)?;
         ensure!(pool < 2 && owner < 4 && amount <= MAX_AMOUNT && bound <= MAX_AMOUNT, "operation outside signed bounds");
-        ensure!(kind == 0 || row[48..96].iter().all(|byte| *byte == 0), "unexpected curve words in a non-swap row");
+        let unused = if matches!(kind, 5 | 6) { &row[48..80] } else { &row[48..96] };
+        ensure!(kind == 0 || unused.iter().all(|byte| *byte == 0), "unexpected curve words in a non-swap row");
         match kind {
             0 => {
                 let count = usize::try_from(word(row, 72)?)?;
@@ -335,6 +423,7 @@ fn apply_orders(
                     "fill violates signed swap limits"
                 );
                 steps += count;
+                proof = proof.get(count * STEPS..).context("missing ordered swap proof")?;
                 trades[pool] += 1;
                 let sold = side % 2;
                 debit(&mut balances[owner][pool + sold], gross)?;
@@ -367,10 +456,40 @@ fn apply_orders(
                 credit(&mut redeemed[side], amount)?;
                 credit(&mut balances[owner][asset], amount)?;
             }
+            5 | 6 => {
+                let position = positions.get_mut(side).context("unknown Position coordinate")?;
+                ensure!(
+                    owner == position.owner && pool == position.pool && recipient == 0 && bound == 0 && amount > 0,
+                    "invalid Position funding role"
+                );
+                let (record, rest) = proof.split_at_checked(FUNDING).context("missing ordered funding proof")?;
+                proof = rest;
+                let liquidity = reserve_amount(&position.balance)?;
+                let next = if kind == 5 { liquidity.checked_add(amount) } else { liquidity.checked_sub(amount) };
+                ensure!(next == Some(reserve_amount(&record[80..])?), "funding changes the wrong liquidity amount");
+                let principals = [reserve_amount(record)?, reserve_amount(&record[16..])?];
+                for (asset, &principal) in principals.iter().enumerate() {
+                    ensure!(principal == u128::from(word(row, 80 + asset * 8)?), "funding proof changes signed principal");
+                    if kind == 5 {
+                        debit(&mut balances[owner][pool + asset], principal)?;
+                        credit(&mut reserves[pool][asset], principal)?;
+                    } else {
+                        debit(&mut reserves[pool][asset], principal)?;
+                        credit(&mut balances[owner][pool + asset], principal)?;
+                    }
+                }
+                position.balance.copy_from_slice(&record[80..176]);
+                funding.push((kind, side, trades[pool]));
+            }
             _ => anyhow::bail!("unexpected operation in signed multi-pool tape"),
         }
     }
-    ensure!(trades == [1, 2] && steps <= 16 && steps * STEPS == tape.proof_bytes, "incorrect swap proof spans");
+    let expected_trades = if positions.is_empty() { [1, 2] } else { [1, 1] };
+    ensure!(trades == expected_trades && steps <= 16 && proof.is_empty(), "incorrect ordered proof spans");
+    ensure!(
+        positions.is_empty() || funding == [(6, 0, 0), (5, 0, 1), (5, 1, 1)],
+        "missing withdrawal before swap or funding after swap"
+    );
     ensure!(balances == closing, "decoded ordered postings differ from the wallet successors");
     Ok(redeemed)
 }
@@ -378,7 +497,13 @@ fn apply_orders(
 fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -> Result<(Postings, Value)> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     ensure!(developer["selected_lane"] == lane, "expected {lane}");
-    let with_claims = lane.starts_with("concentrated-multi-claim-");
+    let mode = if lane.starts_with("concentrated-multi-position-") {
+        75
+    } else if lane.starts_with("concentrated-multi-claim-") {
+        74
+    } else {
+        73
+    };
     let mut cases = BTreeMap::new();
     let mut replay = Vec::new();
     for (dev, arc) in paired_cases(&developer, &architect)? {
@@ -392,9 +517,15 @@ fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -
     }
     let code = &developer["protocol_elf_hashes"]["concentrated-swap"];
     let claim_code = &developer["protocol_elf_hashes"]["claims"];
-    for name in REJECTIONS.iter().copied().chain(with_claims.then_some(CLAIM_REJECTION)) {
+    for name in REJECTIONS
+        .iter()
+        .copied()
+        .chain((mode >= 74).then_some(CLAIM_REJECTION))
+        .chain(POSITION_REJECTIONS.into_iter().filter(|_| mode == 75))
+    {
         let case = cases.get(name).context("missing required batch rejection")?;
-        let two_verifiers = with_claims && name != "multi-batch-rejects-peer-curve";
+        let two_verifiers =
+            mode >= 74 && matches!(name, "multi-batch-rejects-future-credit" | "multi-batch-rejects-peer-statement" | CLAIM_REJECTION);
         let codes = if two_verifiers { vec![code, claim_code] } else { vec![code] };
         let reason = case["observation"]["reason"].as_str().context("missing node rejection reason")?.to_ascii_lowercase();
         ensure!(
@@ -412,7 +543,7 @@ fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -
     let settled = *cases.get(SETTLE).context("missing committed multi-pool settlement")?;
     ensure!(replay.contains(&settled), "settlement lacks paired admission");
     ensure!(developer["concentrated_pools"] == architect["concentrated_pools"], "paired tick recovery or balances differ");
-    let postings = reconcile(settled, &cases, &developer, with_claims)?;
+    let postings = reconcile(settled, &cases, &developer, mode)?;
     qualify_pair(developer_dir, architect_dir, &developer, &architect, &replay, cellc, DeveloperReplay::Shared)?;
     let cycles = settled["node_admission"]["signed_node_execution"]["aggregate_cycles"].as_u64().context("missing cycles")?;
     Ok((postings, json!({"cycles":cycles,"signed_bytes":settled["transaction_bytes"],"witness_bytes":settled["witness_bytes"]})))
@@ -423,6 +554,7 @@ pub fn compare(developer: &Path, architect: &Path, complete_dev: &Path, complete
     let (first, second) = match report["selected_lane"].as_str() {
         Some("concentrated-multi-batch") => ("concentrated-multi-batch", "concentrated-multi-batch-replay"),
         Some("concentrated-multi-claim-batch") => ("concentrated-multi-claim-batch", "concentrated-multi-claim-batch-replay"),
+        Some("concentrated-multi-position-batch") => ("concentrated-multi-position-batch", "concentrated-multi-position-batch-replay"),
         _ => anyhow::bail!("expected a partitioned multi-pool settlement lane"),
     };
     let (partitioned, partitioned_metrics) = check(developer, architect, first, cellc)?;

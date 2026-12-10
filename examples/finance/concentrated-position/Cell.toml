@@ -6,6 +6,7 @@ version = "0.1.0"
 entry = "src/main.cell"
 
 [dependencies]
+finance_concentrated_batch = { path = "../concentrated-batch" }
 finance_concentrated_position_accounting = { path = "../concentrated-position-accounting" }
 finance_concentrated_tick_index = { path = "../concentrated-tick-index" }
 finance_layouts = { path = "../layouts" }

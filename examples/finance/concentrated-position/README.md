@@ -90,3 +90,14 @@ earlier donation. A subsequent lifecycle transfers a funded position,
 collects the transferred entitlement and closes the position while a
 second position remains live. The separate CKB-VM lifecycle also collects
 fees after the pool's entire tick tree becomes empty before closing.
+
+## Ordered multi-pool funding
+
+Deploy `verify_ordered` when the pool supports mode 75. Its ordinary
+Position transitions use the same rules as `verify`. A mode-75 funding
+transition consumes one live Position and creates its successor with
+the same complete Type, owner Lock, capacity, pool and range. The entry
+reads the signed lane and authenticates the actual peer receipt against
+the spent pool's deployment. The receipt checks each ordered principal
+posting, the paired tick proof and the exact final Position balance.
+[Ordered funding ledger](../concentrated-swap/README.md#position-funding-in-the-multi-pool-ledger)

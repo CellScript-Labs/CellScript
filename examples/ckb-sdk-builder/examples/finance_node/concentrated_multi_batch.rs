@@ -3,7 +3,9 @@
 use super::*;
 use crate::{
     backed_claims::{observe_vault, ClaimPrograms, Position as ClaimVault},
-    concentrated_multi_batch::{self as batch, Action, ClaimCredit, Market, Operation},
+    concentrated_multi_batch::{self as batch, Action, ClaimCredit, Market, Operation, PositionInputs, PositionLane},
+    concentrated_pool::PositionCell,
+    concentrated_range_settlement::PositionFunding,
     concentrated_settlement::{receipt_script, STEPS},
 };
 
@@ -94,7 +96,31 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         ];
         open_position(node, programs, pool, &mut trader, &initial, &layout, label)
     };
-    let positions = [open(&pools[0], "multi-batch-fund-first-range")?, open(&pools[1], "multi-batch-fund-second-range")?];
+    let mut positions = [open(&pools[0], "multi-batch-fund-first-range")?, open(&pools[1], "multi-batch-fund-second-range")?];
+    let with_positions = programs.position.entry == "verify_ordered";
+    let mut position_lanes = Vec::new();
+    if with_positions {
+        let other = &mut positions[1];
+        let (output, data) = node.refresh(&other.cells[3])?;
+        let actual = PositionCell::read(&programs.position.metadata, &output, &data, &other.script, other.position.pool)
+            .context("unbound second Position before transfer")?;
+        let transferred = actual.transfer(locks[1].clone()).context("encode second Position transfer")?;
+        other.cells[3] = multiple_positions::wallet_action(
+            node,
+            &programs.position,
+            &mut trader,
+            other.cells[3].clone(),
+            transferred,
+            "multi-batch-transfer-second-position",
+        )?;
+        other.position.owner = script_hash(&locks[1]);
+        position_lanes.extend(positions.iter().enumerate().map(|(index, live)| PositionLane {
+            owner: index,
+            pool: index,
+            identity: script_hash(&live.script),
+            state: PositionFunding { opening: live.position, account: live.account },
+        }));
+    }
     let snapshots = [
         observe_ticks(node, programs, &pools[0], current_tip(node)?, TickRead::Cold)?,
         observe_ticks(node, programs, &pools[1], current_tip(node)?, TickRead::Cold)?,
@@ -113,6 +139,8 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
                     pool: pool_hash,
                     assets: pool.key.assets.each_ref().map(script_hash),
                     fee: pool.key.fee,
+                    spacing: pool.key.spacing,
+                    deployment: pool.key.deployment,
                     balances: snapshot.balances,
                     index,
                 })
@@ -203,7 +231,22 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         Operation { owner: 1, action: Action::Donate { pool: 1, amounts: [0, 1] } },
     ];
     let with_claims = !claims.is_empty();
-    let operations = if with_claims {
+    let funding = |index: usize, change, liquidity| Operation {
+        owner: index,
+        action: Action::FundPosition { pool: index, position: index, change, liquidity },
+    };
+    let operations = if with_positions {
+        [
+            funding(0, FundingChange::Remove, 2_000),
+            Operation { owner: 0, action: Action::Redeem { claim: 0, amount: 22 } },
+            wallet_operations[0],
+            Operation { owner: 0, action: Action::Redeem { claim: 1, amount: 2 } },
+            Operation { owner: 0, action: Action::Pay { recipient: 1, asset: 1, amount: 25 } },
+            wallet_operations[2],
+            funding(0, FundingChange::Add, 400),
+            funding(1, FundingChange::Add, 400),
+        ]
+    } else if with_claims {
         [
             Operation { owner: 0, action: Action::Redeem { claim: 0, amount: 22 } },
             wallet_operations[0],
@@ -218,7 +261,15 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         wallet_operations
     };
     let prepare = |operations: &[Operation]| -> Result<Option<batch::Execution>> {
-        Ok(if with_claims {
+        Ok(if with_positions {
+            batch::prepare_batch(
+                markets()?,
+                opening.clone(),
+                operations,
+                &claims,
+                Some(PositionInputs { positions: &position_lanes, codes: programs.deployment_codes() }),
+            )
+        } else if with_claims {
             batch::prepare_with_claims(markets()?, opening.clone(), operations, &claims)
         } else {
             batch::prepare(markets()?, opening.clone(), operations)
@@ -226,7 +277,8 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     };
     let plan = prepare(&operations)?.context("unquotable multi-pool settlement")?;
     let mut early = operations;
-    early.swap(0, 1);
+    let early_row = usize::from(with_positions);
+    early.swap(early_row, early_row + 1);
     ensure!(prepare(&early)?.is_none(), "multi-pool quote accepted future credit");
 
     let mut outputs = Vec::new();
@@ -238,7 +290,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             Some(receipt_script(market.pool, &positions[index].cells[0], receipt_code.clone())),
             programs.swap.data(
                 "SwapReceipt",
-                &batch::receipt_fields(market.pool, script_hash(&locks[0]), opening.len(), operations.len(), with_claims),
+                &batch::receipt_fields(market.pool, script_hash(&locks[0]), opening.len(), operations.len(), plan.mode),
             )?,
         ));
     }
@@ -256,6 +308,12 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             });
         }
     }
+    let position_output = outputs.len();
+    for (live, successor) in positions.iter().zip(&plan.positions) {
+        let (output, _) = node.refresh(&live.cells[3])?;
+        let data = programs.position.data("PositionState", &successor.opening.fields_with_fees(successor.account))?;
+        outputs.push((output, data.into()));
+    }
     let expected = outputs.clone();
     outputs.push(cell(locks[0].clone(), None, vec![]));
     let mut inputs = positions.iter().flat_map(|position| position.cells[..3].iter().cloned()).collect::<Vec<_>>();
@@ -264,6 +322,10 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     for claim in &funded_claims {
         inputs.extend(claim.vault.points.clone());
         inputs.push(claim.ticket.clone());
+    }
+    let position_input = inputs.len();
+    for live in &positions[..position_lanes.len()] {
+        inputs.push(live.cells[3].clone());
     }
     inputs.push(seed[wallet_count].clone());
     let build = |node: &Backend, outputs: Vec<Cell>, proof: &[u8]| -> Result<TransactionView> {
@@ -284,15 +346,21 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
                 witnesses[slot] = claim_witnesses[slot].clone();
             }
         }
+        for (lane, witness) in witnesses.iter_mut().skip(position_input).take(position_lanes.len()).enumerate() {
+            *witness =
+                programs.position.witness(&[Arg::U64((position_input + lane) as u64), Arg::U64((position_output + lane) as u64)])?;
+        }
         witnesses.push(packed::WitnessArgs::new_builder().output_type(Some(Bytes::copy_from_slice(proof)).pack()).build());
         node.build(&inputs, outputs, expected.len(), witnesses)
     };
     let claim_header = if with_claims { 8 + claims.len() * 16 } else { 0 };
-    let table = batch::HEADER_BYTES + 3 * 32 + pools.len() * 16 + opening.len() * 3 * 16 + claim_header;
+    let position_header = if with_positions { 8 + position_lanes.len() * 16 + 160 } else { 0 };
+    let table = batch::HEADER_BYTES + 3 * 32 + pools.len() * 16 + opening.len() * 3 * 16 + claim_header + position_header;
     let mut verifiers: Vec<&Program> = vec![&programs.swap];
     verifiers.extend(programs.claims.iter());
     let mut early = plan.tape.clone();
-    let (a, b) = early[table..table + 2 * batch::ROW_BYTES].split_at_mut(batch::ROW_BYTES);
+    let early_row = table + early_row * batch::ROW_BYTES;
+    let (a, b) = early[early_row..early_row + 2 * batch::ROW_BYTES].split_at_mut(batch::ROW_BYTES);
     a.swap_with_slice(b);
     node.reject_one_of(&build(node, outputs.clone(), &early)?, &verifiers, "multi-batch-rejects-future-credit", 5)?;
     let mut bad_peer = outputs.clone();
@@ -301,7 +369,15 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     bad_peer[7].1 = data.into();
     node.reject_one_of(&build(node, bad_peer, &plan.tape)?, &verifiers, "multi-batch-rejects-peer-statement", 5)?;
     let mut bad_curve = plan.tape.clone();
-    let tick = table + (if with_claims { 4 } else { 2 }) * batch::ROW_BYTES + 64;
+    let tick = table
+        + (if with_positions {
+            5
+        } else if with_claims {
+            4
+        } else {
+            2
+        }) * batch::ROW_BYTES
+        + 64;
     let closing = u64::from_le_bytes(bad_curve[tick..tick + 8].try_into()?);
     bad_curve[tick..tick + 8].copy_from_slice(&(closing + 1).to_le_bytes());
     node.reject(&build(node, outputs.clone(), &bad_curve)?, &programs.swap, "multi-batch-rejects-peer-curve", 5)?;
@@ -309,6 +385,18 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         let mut extra_claim = outputs.clone();
         extra_claim[claim_output + 5].1 = (claims[1].ticket - plan.redeemed[1] + 1).to_le_bytes().to_vec().into();
         node.reject_one_of(&build(node, extra_claim, &plan.tape)?, &verifiers, "multi-batch-rejects-extra-claim-residual", 5)?;
+    }
+
+    if with_positions {
+        let mut wrong_proof = plan.tape.clone();
+        let first = table + operations.len() * batch::ROW_BYTES;
+        wrong_proof[first] ^= 1;
+        node.reject(&build(node, outputs.clone(), &wrong_proof)?, &programs.swap, "multi-batch-rejects-position-proof", 5)?;
+        let mut wrong_position = outputs.clone();
+        let mut data = wrong_position[position_output].1.to_vec();
+        data[80] ^= 1;
+        wrong_position[position_output].1 = data.into();
+        node.reject(&build(node, wrong_position, &plan.tape)?, &programs.swap, "multi-batch-rejects-position-successor", 5)?;
     }
 
     let candidate = build(node, outputs, &plan.tape)?;
@@ -338,7 +426,14 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         ensure!(observe_vault(node, &vault)?.balances.claim_backing == backing, "released Claim differs from its live backing");
         claim_states.push(json!({"released":removed,"supply":backing,"residual":claims[index].ticket-removed}));
     }
-    Ok(
-        json!({"operations":operations.len(),"opening_wallets":opening,"closing_wallets":plan.closing,"pool_states":pool_states,"claims":claim_states}),
-    )
+    let position_states = plan
+        .positions
+        .iter()
+        .map(|position| {
+            json!({"liquidity":position.opening.liquidity, "checkpoint":position.account.checkpoint,
+            "owed":position.account.owed, "fraction":position.account.fraction})
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"operations":operations.len(),"opening_wallets":opening,"closing_wallets":plan.closing,
+        "pool_states":pool_states,"claims":claim_states,"positions":position_states}))
 }

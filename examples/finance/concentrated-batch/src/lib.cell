@@ -8,10 +8,13 @@ private const Q64: u128 = 18446744073709551616;
 public const MULTI_BATCH_OPERATION_BYTES: u64 = 104;
 public const MULTI_BATCH_MODE: u64 = 73;
 public const CLAIM_BATCH_MODE: u64 = 74;
+public const POSITION_BATCH_MODE: u64 = 75;
 private const MULTI_BATCH_MAGIC: u64 = 0x3248435441425343;
 private const CLAIM_BATCH_MAGIC: u64 = 0x3348435441425343;
-private const MULTI_BATCH_TAPE_BYTES: u64 = 18384;
+private const POSITION_BATCH_MAGIC: u64 = 0x3448435441425343;
+private const MULTI_BATCH_TAPE_BYTES: u64 = 24040;
 private const STEP_BYTES: u64 = 1066;
+private const FUNDING_BYTES: u64 = 1364;
 
 public struct BatchOperation has fixed {
     kind: u64,
@@ -65,9 +68,13 @@ private fn read_batch_amount(index: u64, offset: u64) -> u128 {
 
 public struct MultiBatch has fixed {
     accepted: bool,
+    mode: u64,
     claims: u64,
+    positions: u64,
     assets_start: u64,
     claim_table: u64,
+    position_table: u64,
+    deployment: u64,
     pools: u64,
     assets: u64,
     owners: u64,
@@ -76,48 +83,56 @@ public struct MultiBatch has fixed {
     openings: u64,
     table: u64,
     steps: u64,
-    step_count: u64,
+    proof_end: u64,
 }
 
-public fn read_multi_batch(owners: u64, operations: u64, with_claims: bool) -> MultiBatch {
+public fn read_multi_batch(owners: u64, operations: u64, mode: u64) -> MultiBatch {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     let rejected = new MultiBatch {
-        accepted: false, claims: 0, assets_start: 0, claim_table: 0, pools: 0, assets: 0, owners: 0,
-        operations: 0, proof_index: 0, openings: 0, table: 0, steps: 0, step_count: 0,
+        accepted: false, mode: 0, claims: 0, positions: 0, assets_start: 0, claim_table: 0, position_table: 0,
+        deployment: 0, pools: 0, assets: 0, owners: 0, operations: 0, proof_index: 0, openings: 0,
+        table: 0, steps: 0, proof_end: 0,
     };
-    if (inputs > 32) || (outputs > 32) || (owners == 0) || (owners > 4) || (operations == 0) || (operations > 8) {
+    if (inputs > 32) || (outputs > 32) || (owners == 0) || (owners > 4) || (operations == 0) || (operations > 8) ||
+        (mode < MULTI_BATCH_MODE) || (mode > POSITION_BATCH_MODE) {
         return rejected;
     }
     let view = source::input(outputs);
     let tape = witness::bounded_output_type(view, MULTI_BATCH_TAPE_BYTES);
     let raw = witness::bounded_raw(view, 65536);
-    let header = if with_claims { 32 } else { 24 };
-    let magic = if with_claims { CLAIM_BATCH_MAGIC } else { MULTI_BATCH_MAGIC };
+    let with_positions = mode == POSITION_BATCH_MODE;
+    let header = if with_positions { 40 } else if mode == CLAIM_BATCH_MODE { 32 } else { 24 };
+    let magic = if with_positions { POSITION_BATCH_MAGIC } else if mode == CLAIM_BATCH_MODE { CLAIM_BATCH_MAGIC } else { MULTI_BATCH_MAGIC };
     if (tape.size < header) || (raw.size < tape.size) || (witness::u64_le(tape, 0) != magic) {
         return rejected;
     }
     let pools = witness::u64_le(tape, 8);
     let assets = witness::u64_le(tape, 16);
-    let claims = if with_claims { witness::u64_le(tape, 24) } else { 0 };
+    let claims = if header >= 32 { witness::u64_le(tape, 24) } else { 0 };
+    let positions = if with_positions { witness::u64_le(tape, 32) } else { 0 };
     if (pools < 2) || (pools > 3) || (assets < 2) || (assets > 4) ||
-        (with_claims && (claims == 0)) || (claims > 2) ||
-        (inputs != pools * 3 + owners * assets + claims * 3 + 1) ||
-        (outputs != pools * 4 + owners * assets + claims * 3 + 1) {
+        ((mode == CLAIM_BATCH_MODE) && (claims == 0)) || (claims > 2) ||
+        (with_positions && (positions == 0)) || (positions > 2) ||
+        (inputs != pools * 3 + owners * assets + claims * 3 + positions + 1) ||
+        (outputs != pools * 4 + owners * assets + claims * 3 + positions + 1) {
         return rejected;
     }
     let claim_table = header + assets * 32 + pools * 16;
-    let openings = claim_table + claims * 16;
+    let position_table = claim_table + claims * 16;
+    let deployment = position_table + positions * 16;
+    let openings = deployment + (if with_positions { 160 } else { 0 });
     let table = openings + owners * assets * 16;
     let steps = table + operations * MULTI_BATCH_OPERATION_BYTES;
-    if (tape.size < steps) || ((tape.size - steps) % STEP_BYTES != 0) || ((tape.size - steps) / STEP_BYTES > 16) {
+    if tape.size < steps {
         return rejected;
     }
     let start = raw.size - tape.size;
     return new MultiBatch {
-        accepted: true, claims: claims, assets_start: start + header, claim_table: start + claim_table,
+        accepted: true, mode: mode, claims: claims, positions: positions, assets_start: start + header,
+        claim_table: start + claim_table, position_table: start + position_table, deployment: start + deployment,
         pools: pools, assets: assets, owners: owners, operations: operations, proof_index: outputs,
-        openings: start + openings, table: start + table, steps: start + steps, step_count: (tape.size - steps) / STEP_BYTES,
+        openings: start + openings, table: start + table, steps: start + steps, proof_end: raw.size,
     };
 }
 
@@ -130,6 +145,112 @@ public fn multi_claim(batch: MultiBatch, index: u64) -> BatchClaim {
     let view = source::input(batch.proof_index);
     let offset = batch.claim_table + 16 * index;
     return new BatchClaim { owner: witness::u64_le(view, offset), asset: witness::u64_le(view, offset + 8) };
+}
+
+public struct BatchPosition has fixed {
+    owner: u64,
+    pool: u64,
+}
+
+public fn multi_position(batch: MultiBatch, index: u64) -> BatchPosition {
+    let view = source::input(batch.proof_index);
+    let offset = batch.position_table + 16 * index;
+    return new BatchPosition { owner: witness::u64_le(view, offset), pool: witness::u64_le(view, offset + 8) };
+}
+
+public fn position_slot(batch: MultiBatch, index: u64) -> u64 {
+    return 3 * batch.pools + batch.owners * batch.assets + 3 * batch.claims + index;
+}
+
+public fn operation_proof_bytes(operation: BatchOperation) -> u64 {
+    return if operation.kind == 0 {
+        operation.steps * STEP_BYTES
+    } else if operation.kind >= 5 {
+        FUNDING_BYTES
+    } else {
+        0
+    };
+}
+
+private struct CodePair has fixed, serializable {
+    base: Hash,
+    code: Hash,
+}
+
+public struct BatchAuthority has fixed {
+    position: Hash,
+    deployment: Hash,
+}
+
+public fn batch_authority(batch: MultiBatch, receipt_code: Hash) -> BatchAuthority {
+    let proof = source::input(batch.proof_index);
+    let offset = batch.deployment;
+    let position = Hash::from_bytes(witness::bytes32(proof, offset + 96));
+    let base = witness::blake2b_span(proof, offset, 128);
+    let funding = ckb::hash_data_packed(new CodePair { base: base, code: Hash::from_bytes(witness::bytes32(proof, offset + 128)) });
+    return new BatchAuthority {
+        position: position,
+        deployment: ckb::hash_data_packed(new CodePair { base: funding, code: receipt_code }),
+    };
+}
+
+private struct BatchReceiptOrigin has fixed, serializable {
+    pool: Hash,
+    previous_tx: Hash,
+    previous_index: u32,
+}
+
+public fn bind_ordered_receipt(batch: MultiBatch, pool: u64, sponsor: Hash, receipt_code: Hash) -> bool {
+    let input = source::input(3 * pool);
+    let output = source::output(4 * pool);
+    let receipt = source::output(4 * pool + 3);
+    if (ckb::cell_data_size(input) != 504) || (ckb::cell_data_size(output) != 504) ||
+        (ckb::cell_data_size(receipt) != 104) {
+        return false;
+    }
+    let identity = ckb::cell_type_hash(input);
+    if (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) != identity) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 32)) != sponsor) ||
+        (ckb::cell_data_u64_le(receipt, 64) != batch.mode) ||
+        (ckb::cell_data_u64_le(receipt, 72) != batch.owners) ||
+        (ckb::cell_data_u64_le(receipt, 80) != batch.operations) ||
+        (ckb::cell_data_u64_le(receipt, 88) != 0) || (ckb::cell_data_u64_le(receipt, 96) != 0) {
+        return false;
+    }
+    ckb::require_cell_type_hash(output, identity);
+    ckb::require_cell_lock_hash(receipt, sponsor);
+    ckb::require_cell_type_script_hash_type(receipt, receipt_code, 4);
+    let origin = ckb::hash_data_packed(new BatchReceiptOrigin {
+        pool: identity,
+        previous_tx: ckb::input_out_point_tx_hash(input),
+        previous_index: ckb::input_out_point_index(input),
+    });
+    ckb::require_cell_type_args32(receipt, origin.0);
+    return true;
+}
+
+public fn bind_ordered_position(batch: MultiBatch, index: u64, position_code: Hash) -> bool {
+    let role = multi_position(batch, index);
+    if (role.owner >= batch.owners) || (role.pool >= batch.pools) || (position_code == Hash::zero()) {
+        return false;
+    }
+    let input = position_slot(batch, index);
+    let before = source::input(input);
+    let after = source::output(input + batch.pools);
+    let holder = ckb::cell_lock_hash(source::input(3 * batch.pools + role.owner * batch.assets));
+    let pool = ckb::cell_type_hash(source::input(3 * role.pool));
+    if (ckb::cell_data_size(before) != 176) || (ckb::cell_data_size(after) != 176) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(before, 0)) != pool) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(before, 32)) != holder) ||
+        (ckb::cell_data_blake2b_span(before, 0, 80) != ckb::cell_data_blake2b_span(after, 0, 80)) ||
+        (ckb::cell_capacity(before) != ckb::cell_capacity(after)) {
+        return false;
+    }
+    ckb::require_cell_lock_hash(before, holder);
+    ckb::require_cell_lock_hash(after, holder);
+    ckb::require_cell_type_script_hash_type(before, position_code, 4);
+    ckb::require_cell_type_hash(after, ckb::cell_type_hash(before));
+    return true;
 }
 
 public fn batch_claim_amount(batch: MultiBatch, index: u64) -> u128 {
@@ -155,7 +276,7 @@ public fn multi_side(batch: MultiBatch, pool: u64, side: u64) -> u64 {
 }
 
 public fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
-    let last_input = source::input(3 * batch.pools + batch.owners * batch.assets + batch.claims * 3);
+    let last_input = source::input(position_slot(batch, batch.positions));
     let last_output = source::output(batch.proof_index - 1);
     ckb::require_cell_lock_hash(last_input, sponsor);
     ckb::require_cell_lock_hash(last_output, sponsor);
@@ -193,6 +314,8 @@ public fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
         }
     }
     let mut steps = 0;
+    let mut funding = 0;
+    let mut proof = batch.steps;
     for index in 0..8 {
         if index >= batch.operations {
             break;
@@ -201,13 +324,13 @@ public fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
         let operation = read_batch_operation(batch.proof_index, offset);
         let pool = witness::u64_le(source::input(batch.proof_index), offset + 96);
         if (operation.owner >= batch.owners) || (pool >= batch.pools) || (operation.amount > MAX_AMOUNT) ||
-            (operation.bound > MAX_AMOUNT) || (operation.kind > 4) {
+            (operation.bound > MAX_AMOUNT) || (operation.kind > 6) {
             return false;
         }
         let slot = operation.owner * batch.assets;
         if operation.kind == 0 {
             if (operation.selector > 3) || (operation.recipient != 0) ||
-                (operation.steps == 0) || (operation.steps > 8) || (operation.steps > batch.step_count - steps) ||
+                (operation.steps == 0) || (operation.steps > 8) || (steps + operation.steps > 16) ||
                 (operation.gross == 0) || (operation.gross as u128 > MAX_AMOUNT) ||
                 (operation.payout == 0) || (operation.payout as u128 > MAX_AMOUNT) {
                 return false;
@@ -221,6 +344,35 @@ public fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
             wallets[sold] = wallets[sold] - operation.gross as u128;
             wallets[bought] = wallets[bought] + operation.payout as u128;
             steps = steps + operation.steps;
+        } else if operation.kind >= 5 {
+            if (operation.selector >= batch.positions) || (operation.recipient != 0) || (operation.amount == 0) ||
+                (operation.bound != 0) || (operation.price_limit != 0) || (operation.closing_tick != 0) ||
+                (operation.steps != 0) || (operation.gross as u128 > MAX_AMOUNT) || (operation.payout as u128 > MAX_AMOUNT) ||
+                (funding >= 4) {
+                return false;
+            }
+            let role = multi_position(batch, operation.selector);
+            if (role.owner != operation.owner) || (role.pool != pool) {
+                return false;
+            }
+            let a = slot + multi_side(batch, pool, 0);
+            let b = slot + multi_side(batch, pool, 1);
+            let principal_a = operation.gross as u128;
+            let principal_b = operation.payout as u128;
+            if operation.kind == 5 {
+                if (wallets[a] < principal_a) || (wallets[b] < principal_b) {
+                    return false;
+                }
+                wallets[a] = wallets[a] - principal_a;
+                wallets[b] = wallets[b] - principal_b;
+            } else {
+                if (wallets[a] + principal_a > MAX_AMOUNT) || (wallets[b] + principal_b > MAX_AMOUNT) {
+                    return false;
+                }
+                wallets[a] = wallets[a] + principal_a;
+                wallets[b] = wallets[b] + principal_b;
+            }
+            funding = funding + 1;
         } else {
             if (operation.price_limit != 0) || (operation.closing_tick != 0) ||
                 (operation.steps != 0) || (operation.gross != 0) || (operation.payout != 0) ||
@@ -279,8 +431,9 @@ public fn check_multi_wallets(batch: MultiBatch, sponsor: Hash) -> bool {
                 }
             }
         }
+        proof = proof + operation_proof_bytes(operation);
     }
-    if steps != batch.step_count {
+    if proof != batch.proof_end {
         return false;
     }
     for index in 0..4 {

@@ -1,5 +1,8 @@
 module finance_concentrated_position;
 
+use finance_concentrated_batch::{POSITION_BATCH_MODE, read_multi_batch, multi_position, position_slot,
+    batch_authority, bind_ordered_position};
+
 use finance_concentrated_position_accounting::{
     PositionBalance,
     PositionSettlement,
@@ -90,6 +93,54 @@ public fn compact_opening(root: Hash, principal_a: u128, principal_b: u128, grow
 
 public action verify(witness input_index: u64, witness output_index: u64) {
     require valid_position_transaction(input_index, output_index);
+}
+
+public action verify_ordered(witness input_index: u64, witness output_index: u64) {
+    let first = source::output(3);
+    if (ckb::cell_count(source::output(0)) > 3) && (ckb::cell_data_size(first) == 104) &&
+        (ckb::cell_data_u64_le(first, 64) == POSITION_BATCH_MODE) {
+        require valid_ordered_position(input_index, output_index);
+    } else {
+        require valid_position_transaction(input_index, output_index);
+    }
+}
+
+private fn valid_ordered_position(input_index: u64, output_index: u64) -> bool {
+    if (ckb::cell_count(source::group_input(0)) != 1) || (ckb::cell_count(source::group_output(0)) != 1) {
+        return false;
+    }
+    let first = source::output(3);
+    let batch = read_multi_batch(ckb::cell_data_u64_le(first, 72), ckb::cell_data_u64_le(first, 80), POSITION_BATCH_MODE);
+    if !batch.accepted {
+        return false;
+    }
+    let base = position_slot(batch, 0);
+    if (input_index < base) || (input_index >= base + batch.positions) || (output_index != input_index + batch.pools) {
+        return false;
+    }
+    let index = input_index - base;
+    let role = multi_position(batch, index);
+    if role.pool >= batch.pools {
+        return false;
+    }
+    let receipt = source::output(4 * role.pool + 3);
+    if !ckb::cell_has_type(receipt) {
+        return false;
+    }
+    let receipt_code = ckb::cell_type_code_hash(receipt);
+    let authority = batch_authority(batch, receipt_code);
+    let pool = source::input(3 * role.pool);
+    if (ckb::cell_data_size(pool) != 504) || (ckb::cell_data_size(receipt) != 104) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(pool, 96)) != authority.deployment) ||
+        (ckb::cell_data_u64_le(receipt, 64) != POSITION_BATCH_MODE) {
+        return false;
+    }
+    let own = source::input(input_index);
+    ckb::require_cell_type_hash(own, ckb::current_script_hash());
+    ckb::require_cell_type_script_hash_type(receipt, receipt_code, 4);
+    // This actual output group runs the receipt committed by the source
+    // pool. It verifies the tape funding and exact Position successor.
+    return bind_ordered_position(batch, index, authority.position);
 }
 
 public fn valid_position_transaction(input_index: u64, output_index: u64) -> bool {

@@ -834,6 +834,13 @@ swap proceeds and the Claim redemption. The comparison follows
 both live vaults, reconstructs the debit at each row and reconciles
 the residual ticket and capacity refund with the actual successors.
 
+Use `--lane concentrated-multi-position-batch` and
+`--lane concentrated-multi-position-batch-replay` to add Position funding.
+The fixture withdraws liquidity before a swap, re-adds liquidity afterward
+and funds a second owner's Position. Its comparison follows the actual
+Position predecessors, checks the funding order and reconciles the final
+Position balances with the wallet, Claim and reserve postings.
+
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
   --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \
