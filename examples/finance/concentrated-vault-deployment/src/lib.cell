@@ -1,0 +1,5 @@
+module finance_concentrated_vault_deployment;
+
+public fn protocol_vault_code_hash() -> Hash {
+    return Hash::zero();
+}

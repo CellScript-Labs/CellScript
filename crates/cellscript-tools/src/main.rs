@@ -184,6 +184,15 @@ enum Command {
         #[arg(long)]
         require_live_claims: bool,
     },
+    /// Compare in-pool and independent concentrated protocol fee custody using qualified node pairs.
+    CompareFinanceConcentratedCustody {
+        in_pool_developer: PathBuf,
+        in_pool_architect: PathBuf,
+        independent_developer: PathBuf,
+        independent_architect: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify paired Developer and Architect inventory quote node runs.
     CheckFinanceInventoryAssurance {
         developer_dir: PathBuf,
@@ -606,6 +615,22 @@ fn main() -> ExitCode {
                 Err(error) => failure(error),
             }
         }
+        Command::CompareFinanceConcentratedCustody {
+            in_pool_developer,
+            in_pool_architect,
+            independent_developer,
+            independent_architect,
+            cellc,
+        } => match finance_assurance::fee_node::compare_concentrated_custody(
+            &in_pool_developer,
+            &in_pool_architect,
+            &independent_developer,
+            &independent_architect,
+            &cellc,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => failure(error),
+        },
         Command::CheckFinanceInventoryAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::inventory::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,

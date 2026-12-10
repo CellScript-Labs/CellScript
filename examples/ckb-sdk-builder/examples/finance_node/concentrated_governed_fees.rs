@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     concentrated_pool::PoolFeePolicy,
     concentrated_settlement::{
-        collection_receipt_fields, governed_receipt_fields, governed_swap_proof, prepare_protocol_collection, prepare_swap_with_share,
+        collection_receipt_fields, governed_receipt_fields, governed_swap_proof, prepare_protocol_collection, prepare_treasury_swap,
         receipt_script, swap_witnesses, treasury_receipt_fields, treasury_swap_proof, SwapWitness, STEPS,
     },
 };
@@ -107,6 +107,7 @@ struct Trader {
     wallet: Wallet,
     assets: [packed::OutPoint; 2],
     state: packed::OutPoint,
+    vault: Option<fee_vault::Vault>,
 }
 
 impl Trader {
@@ -146,7 +147,8 @@ impl Trader {
         let share = policy.treasury.map_or(0, |terms| terms.share_bps);
         let oracle = range::quote_swap_with_share(opening, observed.index.swap_ticks(), request, share)
             .context("unquotable independent fee swap")?;
-        let plan = prepare_swap_with_share(identity, observed.balances, observed.index, request, share)
+        let external = self.vault.is_some();
+        let plan = prepare_treasury_swap(identity, observed.balances, observed.index, request, share, external)
             .context("unquotable governed swap")?;
         ensure!(
             (plan.input, plan.output, plan.successor.principal, plan.successor.position_fees, plan.successor.growth)
@@ -161,7 +163,7 @@ impl Trader {
         let mut outputs = pool_cells(programs, pool, plan.successor)?;
         let receipt = receipt_script(identity, &self.state, programs.swap.script(&[]).code_hash());
         let order = if policy.treasury.is_some() {
-            treasury_receipt_fields(identity, script_hash(&owner), request)
+            treasury_receipt_fields(identity, script_hash(&owner), request, external)
         } else {
             governed_receipt_fields(identity, script_hash(&owner), request)
         };
@@ -169,16 +171,24 @@ impl Trader {
         outputs.push(token_cell(&programs.asset, node, &pool.key.assets[bought], self.wallet.key, u128::from(plan.output))?);
         let refund = funds.checked_sub(u128::from(plan.input)).context("insufficient governed funding")?;
         outputs.push(token_cell(&programs.asset, node, &pool.key.assets[sold], self.wallet.key, refund)?);
-        let expected = outputs.clone();
-        outputs.push(cell(owner, None, vec![]));
         let coords = [Arg::U64(0), Arg::U64(0)];
-        let inputs = [
+        let mut inputs = vec![
             self.state.clone(),
             packed::OutPoint::new(self.state.tx_hash(), 1u32),
             packed::OutPoint::new(self.state.tx_hash(), 2u32),
             self.assets[sold].clone(),
             self.wallet.funding()?,
         ];
+        let mut vault_deposit = None;
+        if let Some(vault) = self.vault.as_ref().filter(|_| plan.protocol_fee != 0) {
+            let mut balances = vault.balances;
+            balances[sold] = balances[sold].checked_add(plan.protocol_fee).context("vault fee balance overflow")?;
+            inputs.extend_from_slice(vault.inputs());
+            outputs.extend(vault.successor(programs, balances)?);
+            vault_deposit = Some(balances);
+        }
+        let expected = outputs.clone();
+        outputs.push(cell(owner, None, vec![]));
         let build = |revision| -> Result<_> {
             let proof = if policy.treasury.is_some() {
                 treasury_swap_proof(revision, request.fee_bps, share, &plan.proof)
@@ -193,8 +203,11 @@ impl Trader {
                 range_entries: None,
                 proof: &proof,
             };
-            let witnesses = swap_witnesses([entries], inputs.len(), outputs.len())
+            let mut witnesses = swap_witnesses([entries], inputs.len(), outputs.len())
                 .map_err(|error| anyhow::anyhow!("governed swap proof slots: {error:?}"))?;
+            if vault_deposit.is_some() {
+                witnesses[5] = fee_vault::witness(fee_vault::program(programs)?, 5, 6, 0, 0, [0; 2])?;
+            }
             node.build(&inputs, outputs.clone(), expected.len(), witnesses)
         };
         let raw = build(policy.revision)?;
@@ -222,9 +235,23 @@ impl Trader {
             "governed tick history differs from the signed quote"
         );
         let accrued = plan.successor.position_fees[sold] - observed.balances.position_fees[sold];
-        let protocol_accrued = plan.successor.protocol_fees[sold] - observed.balances.protocol_fees[sold];
+        let protocol_accrued = if let Some(vault) = self.vault.as_mut() {
+            ensure!(replay.balances.protocol_fees == [0; 2], "independent custody leaves no protocol liability in the pool");
+            let before = vault.balances[sold];
+            if let Some(balances) = vault_deposit {
+                vault.advance(node, programs, &points[6..9], balances)?;
+            } else {
+                vault.confirm(node, programs)?;
+            }
+            vault.balances[sold] - before
+        } else {
+            plan.successor.protocol_fees[sold] - observed.balances.protocol_fees[sold]
+        };
         let expected_cut = oracle.steps.iter().map(|step| u128::from(step.fee) * u128::from(share) / 10_000).sum::<u128>();
-        ensure!(protocol_accrued == expected_cut, "protocol accrual differs from the independent step sums");
+        ensure!(
+            protocol_accrued == plan.protocol_fee && protocol_accrued == expected_cut,
+            "protocol accrual differs from the independent step sums"
+        );
         let mut trade = json!({"revision":policy.revision,"bps":request.fee_bps,"gross":plan.input,"payout":plan.output,
             "lp_fee":accrued,"crossings":plan.crossings,"tick_root":prefixed(&replay.balances.root)});
         if policy.treasury.is_some() {
@@ -255,7 +282,9 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         network: node.network_domain,
         deployment: programs.settlement().committed,
         fee: CEILING,
-        fee_policy: Some(if treasury.is_some() {
+        fee_policy: Some(if programs.fee_vault.is_some() {
+            PoolFeePolicy::ExternalTreasury(script_hash(&policy.identity))
+        } else if treasury.is_some() {
             PoolFeePolicy::Treasury(script_hash(&policy.identity))
         } else {
             PoolFeePolicy::Governed(script_hash(&policy.identity))
@@ -293,7 +322,12 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         position.position.boundaries[1],
         "range-fee-adjacent-position",
     )?;
-    let mut trader = Trader { wallet: trader, assets: [points[4].clone(), points[5].clone()], state: points[0].clone() };
+    let vault = programs
+        .fee_vault
+        .as_ref()
+        .map(|_| fee_vault::origin(node, programs, &pool.key, &pool.identity, &policy.dependency())?.connect(node, programs, &pool))
+        .transpose()?;
+    let mut trader = Trader { wallet: trader, assets: [points[4].clone(), points[5].clone()], state: points[0].clone(), vault };
     let request = |direction, amount, tick| Request {
         direction,
         amount,
@@ -314,12 +348,27 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     }
     ensure!(first["protocol_fee"].as_u64().unwrap_or(0) > 0 && second["protocol_fee"].as_u64().unwrap_or(0) > 0);
     let lp_quote = quote_position_fees(node, programs, &pool, &position.script)?;
-    ensure!(
-        lp_quote.predecessors[0].out_point == trader.state && lp_quote.balances.protocol_fees.iter().all(|amount| *amount > 0),
-        "LP quote could not reconcile its live reserves while protocol fees were outstanding"
-    );
-    let partial = collect(node, programs, &pool, &policy, &mut trader.state, [&mut beneficiary, &mut governor], Some([1, 1]))?;
-    let final_payment = collect(node, programs, &pool, &policy, &mut trader.state, [&mut beneficiary, &mut governor], None)?;
+    ensure!(lp_quote.predecessors[0].out_point == trader.state, "LP fee quote must use the current pool Cells");
+    let (partial, final_payment) = if let Some(vault) = &mut trader.vault {
+        ensure!(lp_quote.balances.protocol_fees == [0; 2] && vault.balances.iter().all(|amount| *amount > 0));
+        let before = observe_ticks(node, programs, &pool, current_tip(node)?, TickRead::Cold)?;
+        let mut payments = Vec::new();
+        for amounts in [Some([1, 1]), None] {
+            let mut payment =
+                vault.collect(node, programs, policy.dependency(), [&mut beneficiary, &mut governor], amounts, BUDGET)?;
+            let after = observe_ticks(node, programs, &pool, current_tip(node)?, TickRead::Cold)?;
+            ensure!(before.state == after.state && before.balances == after.balances, "vault collection changed the live pool");
+            payment["tick_root"] = json!(prefixed(&after.balances.root));
+            payments.push(payment);
+        }
+        let [partial, final_payment] = payments.try_into().expect("two protocol collections");
+        (partial, final_payment)
+    } else {
+        ensure!(lp_quote.balances.protocol_fees.iter().all(|amount| *amount > 0));
+        let partial = collect(node, programs, &pool, &policy, &mut trader.state, [&mut beneficiary, &mut governor], Some([1, 1]))?;
+        let final_payment = collect(node, programs, &pool, &policy, &mut trader.state, [&mut beneficiary, &mut governor], None)?;
+        (partial, final_payment)
+    };
     Ok(json!({"governed_fees":[first,second,third],"protocol_collections":[partial,final_payment]}))
 }
 

@@ -699,6 +699,25 @@ It performs a partial and final collection, including a check that
 fee governance alone gives no spending authority. The node rejects
 a redirected payout and collection beyond the outstanding balance.
 
+Run `--lane concentrated-independent-treasury` to execute the same
+governance, quotes and collections with a dedicated vault. Each lane accepts
+the Developer default or Architect `--artifact-assurance independent`.
+Use the same pinned node, matching CellScript binary and fresh directories
+for all four runs. Pass those directories to the comparison command.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-concentrated-custody \
+  target/in-pool-developer target/in-pool-architect \
+  target/independent-developer target/independent-architect \
+  --cellc target/debug/cellc
+```
+
+The command qualifies each assurance pair, then compares signed fee rates,
+wallet limits, payouts, principal, liquidity, LP inventory and fee growth.
+It reports cycles, signed bytes, witness bytes and Cell counts for genesis,
+swaps and collections. See the [vault package](../finance/concentrated-fee-vault/README.md).
+
 ### Concentrated pool node fixture
 
 ```bash

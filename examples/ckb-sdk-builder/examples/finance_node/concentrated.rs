@@ -48,6 +48,8 @@ mod price_observation;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
 pub(super) use price_observation::run as run_price_observation;
+#[path = "concentrated_fee_vault.rs"]
+mod fee_vault;
 #[path = "concentrated_governed_fees.rs"]
 mod governed_fees;
 pub(super) use governed_fees::run as run_governed_fees;
@@ -80,6 +82,7 @@ pub struct Programs {
     funding: Option<Rc<Program>>,
     claims: Option<Program>,
     fee_policy: Option<Program>,
+    fee_vault: Option<Program>,
 }
 
 impl Programs {
@@ -130,8 +133,8 @@ impl Programs {
         }
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let mut claims = None;
-        let fee_policy = if let Some(entry @ ("verify_governed" | "verify_treasury")) = swap_entry {
-            let policy_entry = if entry == "verify_treasury" { entry } else { "verify" };
+        let fee_policy = if let Some(entry @ ("verify_governed" | "verify_treasury" | "verify_external_treasury")) = swap_entry {
+            let policy_entry = if entry == "verify_governed" { "verify" } else { "verify_treasury" };
             let policy = Program::compile_entry(
                 &finance.join("concentrated-fee-policy"),
                 "concentrated-fee-policy",
@@ -146,6 +149,17 @@ impl Programs {
                 format!("module finance_concentrated_fee_deployment;\npublic fn fee_policy_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
             )?;
             Some(policy)
+        } else {
+            None
+        };
+        let fee_vault = if swap_entry == Some("verify_external_treasury") {
+            let vault = compile("concentrated-fee-vault", true)?;
+            let literal = ckb_hash::blake2b_256(vault.code()).iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+            fs::write(
+                finance.join("concentrated-vault-deployment/src/lib.cell"),
+                format!("module finance_concentrated_vault_deployment;\npublic fn protocol_vault_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
+            )?;
+            Some(vault)
         } else {
             None
         };
@@ -234,7 +248,7 @@ impl Programs {
             &artifacts,
         )?;
         ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
-        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding, claims, fee_policy })
+        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding, claims, fee_policy, fee_vault })
     }
 
     pub fn all(&self) -> Vec<&Program> {
@@ -243,6 +257,7 @@ impl Programs {
             .chain(self.funding.as_deref())
             .chain(self.claims.as_ref())
             .chain(self.fee_policy.as_ref())
+            .chain(self.fee_vault.as_ref())
             .collect()
     }
 
@@ -1029,10 +1044,18 @@ fn genesis_from_assets_with_policy(
     for point in &assets {
         outputs.push(node.refresh(point)?);
     }
-    let change = outputs.len();
-    outputs.push(cell(node.owner(wallet.key), None, vec![]));
     let mut witnesses = vec![packed::WitnessArgs::default(); state_index];
     witnesses.push(programs.pool.witness(&[Arg::U64(0), Arg::U64(state_index as u64)])?);
+    if let Some(vault_program) = &programs.fee_vault {
+        let fresh =
+            fee_vault::origin(node, programs, &key, &identity, policy.as_ref().context("missing treasury policy dependency")?)?;
+        let vault_index = outputs.len() as u64;
+        outputs.extend(fresh.outputs(programs, 0, [0; 2])?);
+        witnesses.resize(vault_index as usize, packed::WitnessArgs::default());
+        witnesses.push(fee_vault::witness(vault_program, 0, vault_index, 0, state_index as u64, [0; 2])?);
+    }
+    let change = outputs.len();
+    outputs.push(cell(node.owner(wallet.key), None, vec![]));
     let [a, b] = assets;
     let tx = node.build(&[funding, a, b], outputs, change, witnesses)?;
     let tx = if let Some(policy) = policy { tx.as_advanced_builder().cell_dep(policy).build() } else { tx };

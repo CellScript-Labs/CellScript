@@ -25,6 +25,7 @@ pub struct SwapExecution {
     pub successor: PoolBalances,
     pub input: u64,
     pub output: u64,
+    pub protocol_fee: u128,
     pub crossings: Vec<u64>,
     pub proof: Vec<u8>,
     pub index: TickIndex,
@@ -84,9 +85,9 @@ pub fn governed_receipt_fields(pool: Digest, owner: Digest, request: Request) ->
     fields
 }
 
-pub fn treasury_receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'static str, Vec<u8>); 6] {
+pub fn treasury_receipt_fields(pool: Digest, owner: Digest, request: Request, external: bool) -> [(&'static str, Vec<u8>); 6] {
     let mut fields = receipt_fields(pool, owner, request);
-    fields[2].1 = (order_words(request).0 + 40).to_le_bytes().to_vec();
+    fields[2].1 = (order_words(request).0 + if external { 48 } else { 40 }).to_le_bytes().to_vec();
     fields
 }
 
@@ -558,9 +559,20 @@ pub fn prepare_swap(pool: Digest, initial: PoolBalances, index: TickIndex, reque
 pub fn prepare_swap_with_share(
     pool: Digest,
     initial: PoolBalances,
+    index: TickIndex,
+    request: Request,
+    share_bps: u64,
+) -> Option<SwapExecution> {
+    prepare_treasury_swap(pool, initial, index, request, share_bps, false)
+}
+
+pub fn prepare_treasury_swap(
+    pool: Digest,
+    initial: PoolBalances,
     mut index: TickIndex,
     request: Request,
     share_bps: u64,
+    external: bool,
 ) -> Option<SwapExecution> {
     let (exact_input, specified, limit) = match request.amount {
         Amount::ExactInput { gross, minimum_output } => (true, gross, minimum_output),
@@ -583,6 +595,7 @@ pub fn prepare_swap_with_share(
     let mut next = initial;
     let mut remaining = specified;
     let mut gross = 0u64;
+    let mut protocol_fee = 0u128;
     let mut output = 0u64;
     let mut crossings = Vec::new();
     let mut tape = Vec::with_capacity(request.step_limit * STEP_BYTES);
@@ -612,7 +625,10 @@ pub fn prepare_swap_with_share(
             let fee = u128::from(quote.fee);
             let protocol = fee * u128::from(share_bps) / 10_000;
             let lp_fee = fee - protocol;
-            next.protocol_fees[asset] = next.protocol_fees[asset].checked_add(protocol)?;
+            protocol_fee = protocol_fee.checked_add(protocol)?;
+            if !external {
+                next.protocol_fees[asset] = next.protocol_fees[asset].checked_add(protocol)?;
+            }
             next.position_fees[asset] = next.position_fees[asset].checked_add(lp_fee)?;
             next.growth[asset] = next.growth[asset].checked_add(lp_fee * Q64 / u128::from(next.liquidity))?;
             next.price = quote.price;
@@ -665,5 +681,5 @@ pub fn prepare_swap_with_share(
         return None;
     }
     next.revision = next.revision.checked_add(1)?;
-    Some(SwapExecution { successor: next, input: gross, output, crossings, proof: tape, index })
+    Some(SwapExecution { successor: next, input: gross, output, protocol_fee, crossings, proof: tape, index })
 }

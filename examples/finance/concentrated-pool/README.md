@@ -129,6 +129,16 @@ policy's signing beneficiary. The pool validates the actual reserve
 predecessors and successors using the same custody checks as for a
 swap. A partial collection preserves its remaining liability.
 
+## Independent protocol treasury profile
+
+The `verify_external_treasury` Pool Type requires an
+[independent vault](../concentrated-fee-vault/README.md) in the genesis
+transaction and keeps both pool protocol balances at zero. A fee-producing
+trade sends the protocol share directly to the vault. The pinned receipt
+verifies the same fee tape and LP growth as the in-pool profile, and verifies
+the exact increase in the vault's sold asset. Beneficiary collection consumes
+only the vault's own state and reserves together with a signing input.
+
 ## Reproduce
 
 Compile the asset Type, reserve Lock, concentrated state Lock, position

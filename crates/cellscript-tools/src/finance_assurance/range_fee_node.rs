@@ -9,9 +9,13 @@ use super::{
 };
 use ckb_types::{packed, prelude::*};
 
+#[path = "range_fee_vault_node.rs"]
+mod vault;
+
 const INITIAL: &str = "range-fee-initial-base";
 const OVERRIDE: &str = "range-fee-exact-output-override";
 const UPDATED: &str = "range-fee-updated-base";
+const GENESIS: &str = "range-fee-genesis";
 const POLICY_OPEN: &str = "range-fee-open-policy";
 const POLICY_UPDATE: &str = "range-fee-update-policy";
 const PARTIAL_COLLECTION: &str = "range-treasury-partial-collection";
@@ -78,6 +82,9 @@ fn policy(case: &Value, previous: Option<&Policy>, code: &Value, treasury: bool)
             "policy update changes authority, identity, capacity, network or revision"
         );
     } else {
+        let fee_payer = raw.inputs().get(0).context("missing initial fee policy input")?;
+        let origin = crate::crypto::ckb_blake2b256(&[fee_payer.as_slice(), &0u64.to_le_bytes()].concat())?;
+        ensure!(script.args().raw_data().as_ref() == origin, "fee policy Type does not commit its opening input");
         ensure!(
             actual.revision == 0
                 && actual.rates == (if treasury { [800, 900] } else { [0, 0] })
@@ -108,16 +115,41 @@ fn protocols(pool_data: &[u8]) -> Result<[u128; 2]> {
     Ok([reserve_amount(&pool_data[336..])?, reserve_amount(&pool_data[352..])?])
 }
 
-fn trade(case: &Value, policy: &Policy, expected_mode: u64) -> Result<Value> {
+fn require_policy(raw: &packed::RawTransaction, policy: &Policy) -> Result<()> {
+    ensure!(
+        raw.cell_deps().into_iter().any(|dep| dep.out_point() == policy.tip && dep.dep_type().as_slice() == [0]),
+        "missing current policy CellDep"
+    );
+    Ok(())
+}
+
+fn witness_args(tx: &packed::Transaction, index: usize) -> Result<packed::WitnessArgs> {
+    let witness = tx.witnesses().get(index).context("missing signed witness")?.raw_data();
+    Ok(packed::WitnessArgs::from_slice(&witness)?)
+}
+
+fn require_beneficiary(tx: &packed::Transaction, funding: &packed::CellOutput, data: &[u8], treasury: Treasury) -> Result<()> {
+    let owner = funding.lock();
+    ensure!(
+        funding.type_().is_none()
+            && data.is_empty()
+            && owner.calc_script_hash().as_slice() == treasury.beneficiary
+            && owner.hash_type().as_slice() == [4]
+            && hex0x(owner.code_hash().as_slice()) == SIGNING_CODE,
+        "collection must spend the beneficiary's standard signing Cell"
+    );
+    ensure!(witness_args(tx, 3)?.lock().to_opt().is_some_and(|lock| lock.raw_data().len() == 65), "beneficiary signature missing");
+    Ok(())
+}
+
+fn trade(case: &Value, policy: &Policy, expected_mode: u64, vault: Option<&mut vault::Vault>) -> Result<Value> {
     let tx = signed(case)?;
     let raw = tx.raw();
-    ensure!(
-        raw.inputs().len() == 5
-            && raw.outputs().len() == 7
-            && raw.outputs_data().len() == 7
-            && raw.cell_deps().into_iter().any(|dep| dep.out_point() == policy.tip && dep.dep_type().as_slice() == [0]),
-        "missing signed trade layout or current policy CellDep"
-    );
+    let external = vault.is_some();
+    let shape = (raw.inputs().len(), raw.outputs().len());
+    ensure!(shape == (5, 7) || (external && shape == (8, 10)), "unexpected signed trade layout");
+    ensure!(raw.outputs().len() == raw.outputs_data().len(), "incomplete signed trade output data");
+    require_policy(&raw, policy)?;
     let inputs = resolved_inputs(case, &raw)?;
     let outputs = raw.outputs().into_iter().zip(raw.outputs_data().into_iter().map(|data| data.raw_data())).collect::<Vec<_>>();
     let (state, before) = &inputs[0];
@@ -136,7 +168,14 @@ fn trade(case: &Value, policy: &Policy, expected_mode: u64) -> Result<Value> {
             && before[..200] == after[..200]
             && before[64..96] == policy.network
             && &before[128..160] == policy_type.calc_script_hash().as_slice()
-            && word(before, 168)? == (if policy.treasury.is_some() { 2 } else { 1 })
+            && word(before, 168)?
+                == (if external {
+                    3
+                } else if policy.treasury.is_some() {
+                    2
+                } else {
+                    1
+                })
             && word(before, 192)? == 1
             && before[368..432] == after[368..432]
             && before[464..496] == after[464..496]
@@ -173,7 +212,28 @@ fn trade(case: &Value, policy: &Policy, expected_mode: u64) -> Result<Value> {
     let net = principal(after, sold)?.checked_sub(principal(before, sold)?).context("sold principal fell")?;
     let prior_protocol = protocols(before)?;
     let next_protocol = protocols(after)?;
-    let accrued = next_protocol[sold].checked_sub(prior_protocol[sold]).context("protocol fee inventory fell during a swap")?;
+    let accrued = if let Some(vault) = vault {
+        ensure!(
+            vault.pool == pool && prior_protocol == [0; 2] && next_protocol == [0; 2],
+            "independent custody changes the pool protocol liabilities"
+        );
+        let accrued = gross
+            .checked_sub(net)
+            .and_then(|remaining| remaining.checked_sub(fee))
+            .context("pool credits exceed signed wallet debit")?;
+        if accrued == 0 {
+            ensure!(shape == (5, 7), "zero fee must not spend the independent vault");
+        } else {
+            ensure!(shape == (8, 10), "positive protocol fee requires the independent vault");
+            let mut balances = vault.balances;
+            balances[sold] = balances[sold].checked_add(accrued).context("vault balance overflow")?;
+            vault.advance(&raw, &inputs, (5, 6), balances)?;
+        }
+        accrued
+    } else {
+        next_protocol[sold].checked_sub(prior_protocol[sold]).context("protocol fee inventory fell during a swap")?
+    };
+    let pool_credit = if external { gross - accrued } else { gross };
     ensure!(
         net.checked_add(fee).and_then(|sum| sum.checked_add(accrued)) == Some(gross)
             && next_protocol[1 - sold] == prior_protocol[1 - sold]
@@ -194,13 +254,12 @@ fn trade(case: &Value, policy: &Policy, expected_mode: u64) -> Result<Value> {
                 && contents[16..] == result[16..]
                 && output.type_().to_opt() == Some(ty.clone())
                 && ty.calc_script_hash().as_slice() == &before[asset * 32..(asset + 1) * 32]
-                && (if asset == sold { opening.checked_add(gross) } else { opening.checked_sub(amount_out) })
+                && (if asset == sold { opening.checked_add(pool_credit) } else { opening.checked_sub(amount_out) })
                     == Some(reserve_amount(result)?),
             "physical reserve transition differs from the signed wallet trade"
         );
     }
-    let witness = tx.witnesses().get(7).context("missing governed tape")?.raw_data();
-    let tape = packed::WitnessArgs::from_slice(&witness)?.output_type().to_opt().context("missing fee tape")?.raw_data();
+    let tape = witness_args(&tx, shape.0.max(shape.1))?.output_type().to_opt().context("missing fee tape")?.raw_data();
     let rate = word(&tape, 8)?;
     let header = if policy.treasury.is_some() { 24 } else { 16 };
     ensure!(
@@ -251,12 +310,10 @@ fn collection(case: &Value, previous: &Value, policy: &Policy) -> Result<Value> 
     let raw = tx.raw();
     let predecessor = signed(previous)?.raw();
     ensure!(
-        raw.inputs().len() == 4
-            && raw.outputs().len() == 7
-            && raw.outputs_data().len() == 7
-            && raw.cell_deps().into_iter().any(|dep| dep.out_point() == policy.tip && dep.dep_type().as_slice() == [0]),
-        "unexpected collection layout or policy CellDep"
+        raw.inputs().len() == 4 && raw.outputs().len() == 7 && raw.outputs_data().len() == 7,
+        "unexpected in-pool collection layout"
     );
+    require_policy(&raw, policy)?;
     for (index, input) in raw.inputs().into_iter().take(3).enumerate() {
         ensure!(
             input.previous_output() == packed::OutPoint::new(predecessor.calc_tx_hash(), index as u32),
@@ -280,24 +337,15 @@ fn collection(case: &Value, previous: &Value, policy: &Policy) -> Result<Value> 
             && word(before, 496)?.checked_add(1) == Some(word(after, 496)?),
         "collection changed principal, positions, tick history or another liability"
     );
+    require_beneficiary(&tx, funding, funding_data, treasury)?;
     ensure!(
-        funding.type_().is_none()
-            && funding_data.is_empty()
-            && owner.calc_script_hash().as_slice() == treasury.beneficiary
-            && owner.hash_type().as_slice() == [4]
-            && hex0x(owner.code_hash().as_slice()) == SIGNING_CODE
-            && receipt.lock() == owner
+        receipt.lock() == owner
             && command.len() == 104
             && &command[..32] == pool.as_slice()
             && command[32..64] == treasury.beneficiary
             && word(command, 64)? == 44
             && command[88..104] == [0; 16],
         "collection changed beneficiary or used the wrong receipt"
-    );
-    let witness = tx.witnesses().get(3).context("missing collection signature")?.raw_data();
-    ensure!(
-        packed::WitnessArgs::from_slice(&witness)?.lock().to_opt().is_some_and(|lock| lock.raw_data().len() == 65),
-        "beneficiary signing witness missing"
     );
     let amounts = [word(command, 72)?, word(command, 80)?].map(u128::from);
     ensure!(amounts != [0; 2], "collected no fees");
@@ -328,7 +376,8 @@ fn collection(case: &Value, previous: &Value, policy: &Policy) -> Result<Value> 
 }
 
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
-    let treasury = developer["selected_lane"] == "concentrated-protocol-treasury";
+    let external = developer["selected_lane"] == "concentrated-independent-treasury";
+    let treasury = external || developer["selected_lane"] == "concentrated-protocol-treasury";
     let mut replays = Vec::new();
     let mut cases = BTreeMap::new();
     for (dev, arc) in paired_cases(developer, architect)? {
@@ -343,10 +392,11 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
             replays.push(dev);
         }
     }
+    let collection_verifier = if external { "concentrated-fee-vault" } else { "concentrated-swap" };
     let rejected_treasury = [
-        ("range-treasury-rejects-diverted-payment", "concentrated-swap", 47),
-        ("range-treasury-rejects-governor-collection", "concentrated-swap", 47),
-        ("range-treasury-rejects-excess-collection", "concentrated-swap", 5),
+        ("range-treasury-rejects-diverted-payment", collection_verifier, 47),
+        ("range-treasury-rejects-governor-collection", collection_verifier, 47),
+        ("range-treasury-rejects-excess-collection", collection_verifier, 5),
     ];
     for (name, program, exit) in [
         ("range-fee-rejects-governor-change", "concentrated-fee-policy", 47),
@@ -374,11 +424,13 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     };
     let first = policy(committed(POLICY_OPEN)?, None, fee_code, treasury)?;
     let updated = policy(committed(POLICY_UPDATE)?, Some(&first), fee_code, treasury)?;
-    let offset = 4 * u64::from(treasury);
+    let mut vault =
+        external.then(|| vault::Vault::open(committed(GENESIS)?, &first, &developer["protocol_elf_hashes"])).transpose()?;
+    let offset = if external { 12 } else { 4 * u64::from(treasury) };
     let observed = [
-        trade(committed(INITIAL)?, &first, 37 + offset)?,
-        trade(committed(OVERRIDE)?, &updated, 38 + offset)?,
-        trade(committed(UPDATED)?, &updated, 37 + offset)?,
+        trade(committed(INITIAL)?, &first, 37 + offset, vault.as_mut())?,
+        trade(committed(OVERRIDE)?, &updated, 38 + offset, vault.as_mut())?,
+        trade(committed(UPDATED)?, &updated, 37 + offset, vault.as_mut())?,
     ];
     ensure!(
         (treasury || observed[0]["lp_fee"] == 0)
@@ -390,8 +442,13 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     );
     if treasury {
         let partial = committed(PARTIAL_COLLECTION)?;
-        let reconciled =
-            [collection(partial, committed(UPDATED)?, &updated)?, collection(committed(FINAL_COLLECTION)?, partial, &updated)?];
+        let final_payment = committed(FINAL_COLLECTION)?;
+        let last_swap = committed(UPDATED)?;
+        let reconciled = if let Some(vault) = &mut vault {
+            [vault.collect(partial, &updated, last_swap)?, vault.collect(final_payment, &updated, last_swap)?]
+        } else {
+            [collection(partial, last_swap, &updated)?, collection(final_payment, partial, &updated)?]
+        };
         ensure!(
             reconciled[0]["paid"] == json!([1, 1])
                 && reconciled[1]["closing"] == json!([0, 0])
@@ -401,4 +458,121 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         );
     }
     qualify_pair(developer_dir, architect_dir, developer, architect, &replays, cellc, DeveloperReplay::Shared)
+}
+
+// Both reports have already qualified against their own independent artifact run.
+pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()> {
+    for field in crate::finance_assurance::RUN_IDENTITY_FIELDS {
+        ensure!(in_pool[*field] == independent[*field], "custody alternatives differ in {field}");
+    }
+    for program in ["asset", "reserve", "concentrated-state-lock", "concentrated-position", "concentrated-fee-policy"] {
+        ensure!(
+            in_pool["protocol_elf_hashes"][program] == independent["protocol_elf_hashes"][program],
+            "custody alternatives use different {program} artifacts"
+        );
+    }
+    for field in ["governed_fees", "protocol_collections"] {
+        let economics = |report: &Value| -> Result<Vec<Value>> {
+            let observations = report["concentrated_pools"][field].as_array().context("missing custody economics")?;
+            observations
+                .iter()
+                .map(|observation| {
+                    let mut fields = observation.as_object().context("missing custody observation")?.clone();
+                    fields.remove("tick_root");
+                    Ok(Value::Object(fields))
+                })
+                .collect()
+        };
+        ensure!(economics(in_pool)? == economics(independent)?, "custody alternatives disagree on {field}");
+    }
+
+    fn case<'a>(report: &'a Value, name: &str) -> Result<&'a Value> {
+        report["cases"]
+            .as_array()
+            .context("missing custody cases")?
+            .iter()
+            .find(|case| case["case"] == name)
+            .with_context(|| format!("missing custody comparison {name}"))
+    }
+
+    let outcomes = |report: &Value| -> Result<BTreeMap<String, String>> {
+        let mut cases = BTreeMap::new();
+        for case in report["cases"].as_array().context("missing custody cases")? {
+            let name = case["case"].as_str().context("missing case name")?.to_owned();
+            let status = case["status"].as_str().context("missing case status")?.to_owned();
+            ensure!(cases.insert(name, status).is_none(), "repeated custody case");
+        }
+        Ok(cases)
+    };
+    let in_pool_outcomes = outcomes(in_pool)?;
+    ensure!(in_pool_outcomes == outcomes(independent)?, "the custody lanes must cover the same node cases and outcomes");
+    ensure!(
+        in_pool_outcomes.values().filter(|status| *status == "node-committed").count() == 13
+            && in_pool_outcomes.values().filter(|status| *status == "node-dry-run-rejected").count() == 6,
+        "incomplete custody comparison"
+    );
+
+    for name in [POLICY_OPEN, POLICY_UPDATE] {
+        let [a, b] = [signed(case(in_pool, name)?)?.raw(), signed(case(independent, name)?)?.raw()];
+        let a_policy = a.outputs().get(0).context("missing in-pool fee policy")?;
+        let b_policy = b.outputs().get(0).context("missing independent fee policy")?;
+        ensure!(
+            a_policy.lock() == b_policy.lock()
+                && a_policy.capacity() == b_policy.capacity()
+                && a.outputs_data().get(0) == b.outputs_data().get(0),
+            "different governance terms or authority in {name}"
+        );
+    }
+    for name in [INITIAL, OVERRIDE, UPDATED] {
+        let [a, b] = [case(in_pool, name)?, case(independent, name)?];
+        let raw = |case| -> Result<_> { Ok(signed(case)?.raw()) };
+        let [raw_a, raw_b] = [raw(a)?, raw(b)?];
+        for (left, right) in [
+            (hex_field(&a["inputs"][0], "data")?, hex_field(&b["inputs"][0], "data")?),
+            (
+                raw_a.outputs_data().get(0).context("missing pool successor")?.raw_data().to_vec(),
+                raw_b.outputs_data().get(0).context("missing pool successor")?.raw_data().to_vec(),
+            ),
+        ] {
+            ensure!(
+                left.len() == 504
+                    && right.len() == 504
+                    && left[176..240] == right[176..240]
+                    && left[272..336] == right[272..336]
+                    && left[368..504] == right[368..504],
+                "{name}: price, tick, liquidity, fee growth, principal or LP inventory differs"
+            );
+        }
+        let order = |raw: &packed::RawTransaction| -> Result<_> {
+            Ok(raw.outputs_data().get(3).context("missing signed trader order")?.raw_data())
+        };
+        ensure!(
+            order(&raw_a)?[72..] == order(&raw_b)?[72..]
+                && raw_a.outputs().get(4) == raw_b.outputs().get(4)
+                && raw_a.outputs().get(5) == raw_b.outputs().get(5),
+            "{name}: different signed limits, asset payouts or wallet refund"
+        );
+    }
+
+    println!("case\tin-pool (cycles, tx bytes, witness bytes, inputs, outputs)\tindependent (same units)");
+    for name in [GENESIS, INITIAL, OVERRIDE, UPDATED, PARTIAL_COLLECTION, FINAL_COLLECTION] {
+        let measurements = |case: &Value| -> Result<[u64; 5]> {
+            let transaction = signed(case)?;
+            let raw = transaction.raw();
+            let witness = case["witness_bytes"].as_u64().context("missing witness byte count")?;
+            ensure!(
+                case["transaction_bytes"].as_u64() == Some(transaction.as_slice().len() as u64) && witness > 0,
+                "{name}: inconsistent signed byte measurements"
+            );
+            Ok([
+                case["node_admission"]["signed_node_execution"]["aggregate_cycles"].as_u64().context("missing signed node cycles")?,
+                transaction.as_slice().len() as u64,
+                witness,
+                raw.inputs().len() as u64,
+                raw.outputs().len() as u64,
+            ])
+        };
+        println!("{name}\t{:?}\t{:?}", measurements(case(in_pool, name)?)?, measurements(case(independent, name)?)?);
+    }
+    Ok(())
 }

@@ -1,0 +1,271 @@
+module finance_concentrated_fee_vault;
+
+use finance_concentrated_fee_policy::{authenticated_treasury, standard_signing_code};
+use finance_concentrated_fee_deployment::fee_policy_code_hash;
+use finance_concentrated_position::PoolState;
+use finance_layouts::{AssetData, ReserveData};
+
+private const STATE_BYTES: u64 = 336;
+private const MAX_AMOUNT: u128 = 1000000000000;
+
+public resource ProtocolVault has store {
+    pool: Hash,
+    policy: Hash,
+    network: Hash,
+    asset_a: Hash,
+    asset_b: Hash,
+    beneficiary: Hash,
+    reserve_code: Hash,
+    position_code: Hash,
+    receipt_code: Hash,
+    fee_ceiling: u64,
+    revision: u64,
+    balance_a: u128,
+    balance_b: u128,
+}
+
+private struct Origin has fixed, serializable {
+    since: u64,
+    tx_hash: Hash,
+    index: u32,
+    output_index: u64,
+    key: Hash,
+}
+
+private struct ReceiptOrigin has fixed, serializable {
+    pool: Hash,
+    tx_hash: Hash,
+    index: u32,
+}
+
+private struct CommonCodes has fixed, serializable {
+    asset: Hash,
+    reserve: Hash,
+    controller: Hash,
+    position: Hash,
+}
+
+private struct SettlementCodes has fixed, serializable {
+    base: Hash,
+    code: Hash,
+}
+
+public action verify(witness input_index: u64, witness output_index: u64, witness pool_input: u64, witness pool_output: u64,
+witness take_a: u64, witness take_b: u64) {
+    require valid_transition(input_index, output_index, pool_input, pool_output, take_a as u128, take_b as u128);
+}
+
+private fn valid_transition(input_index: u64, output_index: u64, pool_input: u64, pool_output: u64, take_a: u128, take_b: u128) -> bool {
+    let inputs = ckb::cell_count(source::input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    let group_inputs = ckb::cell_count(source::group_input(0));
+    if (inputs > 32) || (outputs > 32) || (output_index > 29) || (output_index + 2 >= outputs) ||
+        (group_inputs > 1) || (ckb::cell_count(source::group_output(0)) != 1) {
+        return false;
+    }
+    let own_type = ckb::current_script_hash();
+    let output = source::output(output_index);
+    ckb::require_cell_type_hash(output, own_type);
+    ckb::require_cell_lock_args32(output, own_type.0);
+    if ckb::cell_data_size(output) != STATE_BYTES {
+        return false;
+    }
+    let next_view = ckb::output::<ProtocolVault>(output_index);
+    let next = next_view.data;
+    let controller = ckb::cell_lock_hash(output);
+    if !vault_output(output_index + 1, own_type, controller, next.asset_a, next.reserve_code, next.balance_a) ||
+        !vault_output(output_index + 2, own_type, controller, next.asset_b, next.reserve_code, next.balance_b) {
+        return false;
+    }
+    if group_inputs == 0 {
+        return (take_a == 0) && (take_b == 0) && (input_index == 0) && (pool_input == 0) && (pool_output <= 24) &&
+            (output_index == pool_output + 5) && genesis(pool_output, output_index, next_view);
+    }
+    if (input_index > 29) || (input_index + 2 >= inputs) {
+        return false;
+    }
+    let input = source::input(input_index);
+    ckb::require_cell_type_hash(input, own_type);
+    ckb::require_cell_lock_hash(input, controller);
+    if (ckb::cell_data_size(input) != STATE_BYTES) || (ckb::cell_capacity(input) != ckb::cell_capacity(output)) ||
+        (ckb::cell_data_blake2b_span(input, 0, 296) != ckb::cell_data_blake2b_span(output, 0, 296)) {
+        return false;
+    }
+    let prior_view = ckb::input::<ProtocolVault>(input_index);
+    let prior = prior_view.data;
+    if (next.revision <= prior.revision) || (next.revision - prior.revision != 1) ||
+        !vault_inputs(input_index, output_index, prior_view, own_type, controller) {
+        return false;
+    }
+    if (input_index == 0) && (output_index == 0) {
+        return (pool_input == 0) && (pool_output == 0) && (inputs == 4) && (outputs == 6) && collect(prior_view, next_view, take_a, take_b);
+    }
+    if (take_a != 0) || (take_b != 0) || (pool_input > 24) || (pool_output > 23) || (input_index != pool_input + 5) || (output_index != pool_output + 6) {
+        return false;
+    }
+    return accrue(pool_input, pool_output, prior_view, next_view);
+}
+
+private fn genesis(pool_output: u64, vault_output_index: u64, next_view: OutputView<ProtocolVault>) -> bool {
+    let next = next_view.data;
+    let pool = source::output(pool_output);
+    let vault = source::output(vault_output_index);
+    if (ckb::cell_data_size(pool) != 504) || (next.revision != 0) || (next.balance_a != 0) || (next.balance_b != 0) {
+        return false;
+    }
+    ckb::require_cell_type_hash(pool, next.pool);
+    ckb::require_cell_type_args32(vault, next.pool.0);
+    let first = source::input(0);
+    let seed = ckb::hash_data_packed(new Origin {
+        since: ckb::input_since_at(first),
+        tx_hash: ckb::input_out_point_tx_hash(first),
+        index: ckb::input_out_point_index(first),
+        output_index: pool_output,
+        key: ckb::cell_data_blake2b_span(pool, 0, 200),
+    });
+    ckb::require_cell_type_args32(pool, seed.0);
+    ckb::require_cell_lock_script_hash_type(vault, ckb::cell_lock_code_hash(pool), 4);
+    let state = ckb::output::<PoolState>(pool_output).data;
+    if (state.revision != 0) || (state.fee_mode != 3) || (state.hook_permissions != 1) ||
+        (state.asset_a != next.asset_a) || (state.asset_b != next.asset_b) || (state.hook != next.policy) ||
+        (state.network != next.network) || (state.fee_bps != next.fee_ceiling) {
+        return false;
+    }
+    let reserve = source::output(pool_output + 1);
+    ckb::require_cell_type_hash(reserve, state.asset_a);
+    ckb::require_cell_lock_script_hash_type(reserve, next.reserve_code, 4);
+    let common = ckb::hash_data_packed(new CommonCodes {
+        asset: ckb::cell_type_code_hash(reserve),
+        reserve: next.reserve_code,
+        controller: ckb::cell_lock_code_hash(pool),
+        position: next.position_code,
+    });
+    let funding = ckb::hash_data_packed(new SettlementCodes { base: common, code: next.receipt_code });
+    let complete = ckb::hash_data_packed(new SettlementCodes { base: funding, code: next.receipt_code });
+    let policy = authenticated_treasury(next.policy, fee_policy_code_hash(), next.network, next.fee_ceiling, false);
+    return (complete == state.deployment) && policy.accepted && (policy.beneficiary == next.beneficiary);
+}
+
+private fn vault_output(index: u64, vault: Hash, controller: Hash, asset: Hash, reserve_code: Hash, amount: u128) -> bool {
+    let cell = source::output(index);
+    if (amount > MAX_AMOUNT) || (ckb::cell_data_size(cell) != 112) {
+        return false;
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    ckb::require_cell_lock_script_hash_type(cell, reserve_code, 4);
+    ckb::require_cell_lock_args32(cell, ckb::cell_data_blake2b_span(cell, 16, 96).0);
+    let contents = ckb::output::<ReserveData>(index).data;
+    return (contents.pool == vault) && (contents.controller == controller) && (contents.asset == asset) && (contents.amount == amount);
+}
+
+private fn vault_inputs(index: u64, output: u64, prior_view: InputView<ProtocolVault>, vault: Hash, controller: Hash) -> bool {
+    let prior = prior_view.data;
+    let state = source::input(index);
+    let previous = ckb::input_out_point_index(state) as u64;
+    if previous > 4294967293 {
+        return false;
+    }
+    let tx = ckb::input_out_point_tx_hash(state);
+    let a = source::input(index + 1);
+    let b = source::input(index + 2);
+    ckb::require_input_out_point(a, tx, previous + 1);
+    ckb::require_input_out_point(b, tx, previous + 2);
+    return vault_input(index + 1, output + 1, vault, controller, prior.asset_a, prior.balance_a) &&
+        vault_input(index + 2, output + 2, vault, controller, prior.asset_b, prior.balance_b);
+}
+
+private fn vault_input(index: u64, next: u64, vault: Hash, controller: Hash, asset: Hash, amount: u128) -> bool {
+    let cell = source::input(index);
+    let output = source::output(next);
+    if (ckb::cell_data_size(cell) != 112) || (amount > MAX_AMOUNT) || (ckb::cell_capacity(cell) != ckb::cell_capacity(output)) {
+        return false;
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    ckb::require_cell_lock_hash(cell, ckb::cell_lock_hash(output));
+    let contents = ckb::input::<ReserveData>(index).data;
+    return (contents.pool == vault) && (contents.controller == controller) && (contents.asset == asset) && (contents.amount == amount);
+}
+
+private fn accrue(pool_input: u64, pool_output: u64, prior_view: InputView<ProtocolVault>, next_view: OutputView<ProtocolVault>) -> bool {
+    let prior = prior_view.data;
+    let next = next_view.data;
+    let before = source::input(pool_input);
+    let after = source::output(pool_output);
+    let receipt = source::output(pool_output + 3);
+    ckb::require_cell_type_hash(before, prior.pool);
+    ckb::require_cell_type_hash(after, prior.pool);
+    ckb::require_cell_type_script_hash_type(receipt, prior.receipt_code, 4);
+    if (ckb::cell_data_size(receipt) != 104) ||
+        (Hash::from_bytes(ckb::cell_data_bytes32(receipt, 0)) != prior.pool) {
+        return false;
+    }
+    let origin = ckb::hash_data_packed(new ReceiptOrigin {
+        pool: prior.pool,
+        tx_hash: ckb::input_out_point_tx_hash(before),
+        index: ckb::input_out_point_index(before),
+    });
+    ckb::require_cell_type_args32(receipt, origin.0);
+    let mode = ckb::cell_data_u64_le(receipt, 64);
+    return (mode >= 48) && (mode <= 51) && (next.balance_a >= prior.balance_a) && (next.balance_b >= prior.balance_b);
+}
+
+private fn collect(prior_view: InputView<ProtocolVault>, next_view: OutputView<ProtocolVault>, take_a: u128, take_b: u128) -> bool {
+    let prior = prior_view.data;
+    let next = next_view.data;
+    let policy = authenticated_treasury(prior.policy, fee_policy_code_hash(), prior.network, prior.fee_ceiling, false);
+    if !policy.accepted || (policy.beneficiary != prior.beneficiary) ||
+        ((take_a == 0) && (take_b == 0)) || (take_a > prior.balance_a) || (take_b > prior.balance_b) ||
+        (next.balance_a != prior.balance_a - take_a) || (next.balance_b != prior.balance_b - take_b) {
+        return false;
+    }
+    let funding = source::input(3);
+    ckb::require_cell_lock_hash(funding, prior.beneficiary);
+    ckb::require_cell_lock_script_hash_type(funding, standard_signing_code(), 4);
+    return !ckb::cell_has_type(funding) && (ckb::cell_data_size(funding) == 0) &&
+        beneficiary_output(3, prior.asset_a, prior.beneficiary, take_a) &&
+        beneficiary_output(4, prior.asset_b, prior.beneficiary, take_b);
+}
+
+private fn beneficiary_output(index: u64, asset: Hash, owner: Hash, amount: u128) -> bool {
+    let cell = source::output(index);
+    ckb::require_cell_lock_hash(cell, owner);
+    if amount == 0 {
+        return !ckb::cell_has_type(cell) && (ckb::cell_data_size(cell) == 0);
+    }
+    if ckb::cell_data_size(cell) != 16 {
+        return false;
+    }
+    ckb::require_cell_type_hash(cell, asset);
+    return ckb::output::<AssetData>(index).data.amount == amount;
+}
+
+// The receipt calculates the exact integer cut. The vault's own Type and
+// reserve Locks authenticate and preserve the real custody on both sides.
+public fn check_protocol_deposit(input_index: u64, output_index: u64, pool: Hash, code: Hash, a_to_b: bool, amount: u128) -> bool {
+    if code == Hash::zero() {
+        return false;
+    }
+    let vi = input_index + 5;
+    let vo = output_index + 6;
+    let before = source::input(vi);
+    let after = source::output(vo);
+    let has_input = (vi < ckb::cell_count(source::input(0))) && ckb::cell_has_type(before) &&
+        (ckb::cell_type_code_hash(before) == code);
+    let has_output = (vo < ckb::cell_count(source::output(0))) && ckb::cell_has_type(after) &&
+        (ckb::cell_type_code_hash(after) == code);
+    if !has_input && !has_output {
+        return amount == 0;
+    }
+    if !has_input || !has_output || (ckb::cell_data_size(before) != STATE_BYTES) || (ckb::cell_data_size(after) != STATE_BYTES) {
+        return false;
+    }
+    ckb::require_cell_type_script_hash_type(before, code, 4);
+    ckb::require_cell_type_args32(before, pool.0);
+    ckb::require_cell_type_hash(after, ckb::cell_type_hash(before));
+    let prior = ckb::input::<ProtocolVault>(vi).data;
+    let next = ckb::output::<ProtocolVault>(vo).data;
+    if a_to_b {
+        return (prior.balance_a <= MAX_AMOUNT) && (next.balance_a == prior.balance_a + amount) && (next.balance_b == prior.balance_b);
+    }
+    return (prior.balance_b <= MAX_AMOUNT) && (next.balance_b == prior.balance_b + amount) && (next.balance_a == prior.balance_a);
+}

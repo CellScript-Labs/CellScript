@@ -876,12 +876,17 @@ fn fee_policy_kind_is_bound_to_pool_genesis_identity() {
     let assets = [1u8, 2].map(|byte| packed::Script::new_builder().code_hash([byte; 32].pack()).build());
     let first = packed::CellInput::new_builder().previous_output(packed::OutPoint::new([3; 32].pack(), 0u32)).build();
     let scope = [7; 32];
-    let policies = [None, Some(PoolFeePolicy::Governed(scope)), Some(PoolFeePolicy::Treasury(scope))];
+    let policies = [
+        None,
+        Some(PoolFeePolicy::Governed(scope)),
+        Some(PoolFeePolicy::Treasury(scope)),
+        Some(PoolFeePolicy::ExternalTreasury(scope)),
+    ];
     let scripts = policies.map(|fee_policy| {
         let key = PoolKey { assets: assets.clone(), network: NETWORK, deployment: [8; 32], fee: 900, fee_policy, spacing: 60 };
         key.genesis_script([9; 32].pack(), &first, 0)
     });
-    assert_ne!(scripts[0], scripts[1]);
-    assert_ne!(scripts[1], scripts[2]);
-    assert_ne!(scripts[0], scripts[2]);
+    for (index, script) in scripts.iter().enumerate() {
+        assert!(!scripts[..index].contains(script));
+    }
 }

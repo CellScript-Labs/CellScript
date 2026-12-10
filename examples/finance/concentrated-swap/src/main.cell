@@ -6,6 +6,9 @@ use finance_concentrated_claim_deployment::range_claim_code_hash;
 use finance_concentrated_fee_deployment::fee_policy_code_hash;
 use finance_concentrated_fee_policy::{authenticated_fee, authenticated_treasury, standard_signing_code};
 
+use finance_concentrated_fee_vault::check_protocol_deposit;
+use finance_concentrated_vault_deployment::protocol_vault_code_hash;
+
 use finance_concentrated_math::{
     sqrt_price_at_tick,
     swap_step
@@ -207,6 +210,19 @@ public action verify_treasury(witness input_index: u64, witness output_index: u6
     }
 }
 
+public action verify_external_treasury(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if inputs == 0 {
+        require outputs == 1;
+        require ckb::cell_data_size(source::group_output(0)) == 104;
+        require valid_swap(input_index, output_index, false, false, 51);
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
 public action verify_funding(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
@@ -256,7 +272,7 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
     if ((mode > maximum_mode) || (range_swap_mode(mode) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
         return false;
     }
-    if ((maximum_mode == 39) && (mode < 36)) || ((maximum_mode == 44) && (mode < 40)) {
+    if ((maximum_mode == 39) && (mode < 36)) || ((maximum_mode == 44) && (mode < 40)) || ((maximum_mode == 51) && (mode < 48)) {
         return false;
     }
     let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
@@ -579,6 +595,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let claim_funded = (mode >= 32) && (mode <= 35);
     let governed = mode >= 36;
     let treasury = mode >= 40;
+    let external_treasury = mode >= 48;
     let migrating = mixed && (mode >= 20);
     let paired = (mode >= 4) && (!mixed) && (!claim_funded) && (!governed);
     let separate_owners = (mode >= 16) && (!migrating) && (!claim_funded) && (!governed);
@@ -590,7 +607,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let mut price_limit = 0 as u128;
     let previous = ckb::input::<PoolState>(input_index).data;
     let successor = ckb::output::<PoolState>(output_index).data;
-    if (!same_accounting_scope(input_index, output_index, forfeiting, treasury)) {
+    if (!same_accounting_scope(input_index, output_index, forfeiting, treasury && !external_treasury)) {
         return false;
     }
     if (!mixed) {
@@ -667,7 +684,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
     let mut fee_bps = previous.fee_bps;
     let mut share_bps = 0 as u128;
     if governed {
-        if (previous.fee_mode != (if treasury { 2 } else { 1 })) || (previous.hook_permissions != 1) {
+        let expected_fee_mode = if external_treasury { 3 } else if treasury { 2 } else { 1 };
+        if (previous.fee_mode != expected_fee_mode) || (previous.hook_permissions != 1) {
             return false;
         }
         let revision = witness::u64_le(source_view, beginning);
@@ -951,7 +969,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
             let final_order = slot + 1 == slots;
             if ((!paired) && (!mixed)) {
                 return check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b)
-                    && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout, claim_funded, protocol);
+                    && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout, claim_funded, protocol, external_treasury)
+                    && (!external_treasury || check_protocol_deposit(input_index, output_index, pool, protocol_vault_code_hash(), a_to_b, protocol));
             }
             let fee = gross - net;
             if (a_to_b) {
@@ -1158,10 +1177,11 @@ private fn pair_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bo
 }
 
 private fn check_accounting(input_index: u64, output_index: u64, owner: Hash, a_to_b: bool, net: u128,
-gross: u128, payout: u128, claim_funded: bool, protocol: u128) -> bool {
+gross: u128, payout: u128, claim_funded: bool, protocol: u128, external_treasury: bool) -> bool {
     let previous = ckb::input::<PoolState>(input_index).data;
     let successor = ckb::output::<PoolState>(output_index).data;
     let fee = gross - net - protocol;
+    let retained = if external_treasury { 0 as u128 } else { protocol };
     let input_asset = if a_to_b {
         previous.asset_a
     } else {
@@ -1179,7 +1199,7 @@ gross: u128, payout: u128, claim_funded: bool, protocol: u128) -> bool {
             successor.principal_b != previous.principal_b - payout,
             successor.position_fees_a != previous.position_fees_a + fee,
             successor.position_fees_b != previous.position_fees_b,
-            successor.protocol_fees_a != previous.protocol_fees_a + protocol,
+            successor.protocol_fees_a != previous.protocol_fees_a + retained,
             successor.protocol_fees_b != previous.protocol_fees_b,
         }
         {
@@ -1192,7 +1212,7 @@ gross: u128, payout: u128, claim_funded: bool, protocol: u128) -> bool {
             successor.principal_a != previous.principal_a - payout,
             successor.position_fees_b != previous.position_fees_b + fee,
             successor.position_fees_a != previous.position_fees_a,
-            successor.protocol_fees_b != previous.protocol_fees_b + protocol,
+            successor.protocol_fees_b != previous.protocol_fees_b + retained,
             successor.protocol_fees_a != previous.protocol_fees_a,
         }
         {

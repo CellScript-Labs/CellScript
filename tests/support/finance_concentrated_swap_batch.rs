@@ -26,6 +26,7 @@ impl Trade {
         let oracle = quote_swap(snapshot, fixture.index().swap_ticks(), request).unwrap();
         let execution = prepare_swap(pool, previous, fixture.index(), request).unwrap();
         assert_eq!(execution.crossings, [crossing]);
+        assert_eq!(execution.protocol_fee, 0);
         assert_eq!(execution.successor.principal, oracle.state.principal);
         assert_eq!(execution.successor.position_fees, oracle.state.fee_inventory);
         assert_eq!(execution.successor.growth, oracle.state.growth);

@@ -10,7 +10,10 @@ mod range;
 
 pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_live_claims: bool) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
-    if matches!(developer["selected_lane"].as_str(), Some("concentrated-governed-fees" | "concentrated-protocol-treasury")) {
+    if matches!(
+        developer["selected_lane"].as_str(),
+        Some("concentrated-governed-fees" | "concentrated-protocol-treasury" | "concentrated-independent-treasury")
+    ) {
         ensure!(!require_live_claims, "this lane provides native concentrated fee evidence");
         return range::check(developer_dir, architect_dir, &developer, &architect, cellc);
     }
@@ -78,6 +81,22 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_l
         );
     }
     qualify_pair(developer_dir, architect_dir, &developer, &architect, &settlements, cellc, DeveloperReplay::Shared)
+}
+
+pub fn compare_concentrated_custody(
+    in_pool_developer: &Path,
+    in_pool_architect: &Path,
+    independent_developer: &Path,
+    independent_architect: &Path,
+    cellc: &Path,
+) -> Result<()> {
+    let (in_pool, in_pool_review) = load_pair(in_pool_developer, in_pool_architect)?;
+    let (independent, independent_review) = load_pair(independent_developer, independent_architect)?;
+    ensure!(in_pool["selected_lane"] == "concentrated-protocol-treasury", "expected the in-pool treasury pair");
+    ensure!(independent["selected_lane"] == "concentrated-independent-treasury", "expected the independent treasury pair");
+    range::check(in_pool_developer, in_pool_architect, &in_pool, &in_pool_review, cellc)?;
+    range::check(independent_developer, independent_architect, &independent, &independent_review, cellc)?;
+    range::compare_custody(&in_pool, &independent)
 }
 
 fn validate_claim_case(case: &Value, name: &str) -> Result<Option<Value>> {

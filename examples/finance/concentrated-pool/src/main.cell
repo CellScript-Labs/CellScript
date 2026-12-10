@@ -13,6 +13,8 @@ use finance_concentrated_deployment::{
 use finance_concentrated_fee_deployment::fee_policy_code_hash;
 use finance_concentrated_fee_policy::{authenticated_fee, authenticated_treasury};
 
+use finance_concentrated_vault_deployment::protocol_vault_code_hash;
+
 use finance_concentrated_math::sqrt_price_at_tick;
 
 use finance_concentrated_swap::{RangeSwapReceipt, SwapReceipt};
@@ -92,10 +94,40 @@ public action verify(witness state_input: u64, witness state_output: u64) {
 
 public action verify_governed(witness state_input: u64, witness state_output: u64) {
     require valid_transition(state_input, state_output, 1);
+    if ckb::cell_count(source::group_input(0)) == 0 {
+        let next = ckb::output::<PoolState>(state_output).data;
+        require authenticated_fee(next.hook, fee_policy_code_hash(), next.network, next.fee_bps, false).accepted;
+    }
 }
 
 public action verify_treasury(witness state_input: u64, witness state_output: u64) {
     require valid_transition(state_input, state_output, 2);
+    if ckb::cell_count(source::group_input(0)) == 0 {
+        let next = ckb::output::<PoolState>(state_output).data;
+        require authenticated_treasury(next.hook, fee_policy_code_hash(), next.network, next.fee_bps, false).accepted;
+    }
+}
+
+public action verify_external_treasury(witness state_input: u64, witness state_output: u64) {
+    require valid_transition(state_input, state_output, 3);
+    require external_treasury(state_output);
+}
+
+private fn external_treasury(state_output: u64) -> bool {
+    let out = source::output(state_output);
+    if Hash::from_bytes(ckb::cell_data_bytes32(out, 336)) != Hash::zero() {
+        return false;
+    }
+    if ckb::cell_count(source::group_input(0)) == 0 {
+        if (state_output > 24) || (state_output + 7 >= ckb::cell_count(source::output(0))) {
+            return false;
+        }
+        // The mandatory vault Type binds this genesis and authenticates the policy.
+        let vault = source::output(state_output + 5);
+        ckb::require_cell_type_script_hash_type(vault, protocol_vault_code_hash(), 4);
+        ckb::require_cell_type_args32(vault, ckb::current_script_hash().0);
+    }
+    return true;
 }
 
 private fn strictly_ordered_assets(state_output: u64) -> bool {
@@ -487,12 +519,6 @@ private fn valid_transition(state_input: u64, state_output: u64, fee_mode: u64) 
         return false;
     }
     if (group_inputs == 0) {
-        if (fee_mode == 1) && !authenticated_fee(key.hook, fee_policy_code_hash(), key.network, key.fee_bps, false).accepted {
-            return false;
-        }
-        if (fee_mode == 2) && !authenticated_treasury(key.hook, fee_policy_code_hash(), key.network, key.fee_bps, false).accepted {
-            return false;
-        }
         return (state_input == 0) && valid_genesis(state_output, view, amount_a, amount_b);
     }
     return (state_input <= 29) && (state_input + 2 < inputs) && valid_continuation(state_input, state_output,

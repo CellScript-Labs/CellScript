@@ -524,7 +524,11 @@ frozen-source replay and Architect independent production verification
 of the exact deployed ELFs, with source verification. Run these checks
 for changes to the corresponding settlements or shared admission paths.
 `cellscript-tools check-finance-fee-export` applies the same two artifact
-admission requirements to offline governed fee exports.
+admission requirements to offline governed fee exports. Use
+`cellscript-tools compare-finance-concentrated-custody` with both
+Developer and Architect pairs to compare in-pool and independent
+concentrated treasury custody. The command qualifies each pair before
+comparing the fee authority, signed orders, balances and resource costs.
 [Finance integration acceptance](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
 `ci` and `backend` invalidate cost reports before running the complete compiler

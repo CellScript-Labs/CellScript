@@ -172,12 +172,13 @@ impl<'a> PositionCell<'a> {
 pub enum PoolFeePolicy {
     Governed(Digest),
     Treasury(Digest),
+    ExternalTreasury(Digest),
 }
 
 impl PoolFeePolicy {
-    fn identity(self) -> Digest {
+    pub fn identity(self) -> Digest {
         match self {
-            Self::Governed(identity) | Self::Treasury(identity) => identity,
+            Self::Governed(identity) | Self::Treasury(identity) | Self::ExternalTreasury(identity) => identity,
         }
     }
 
@@ -185,6 +186,7 @@ impl PoolFeePolicy {
         match self {
             Self::Governed(_) => 1,
             Self::Treasury(_) => 2,
+            Self::ExternalTreasury(_) => 3,
         }
     }
 }

@@ -7,7 +7,7 @@ use super::{
     concentrated_range_settlement::{replay_range_funding, RangeTape},
     concentrated_settlement::{
         prepare_delegated_pair, prepare_forfeiture_pair, prepare_protocol_collection, prepare_swap, prepare_swap_pair,
-        prepare_swap_with_share, prepare_two_owner_swaps, receipt_script, request_from_order, PairProof, STEP_BYTES,
+        prepare_treasury_swap, prepare_two_owner_swaps, receipt_script, request_from_order, PairProof, STEP_BYTES,
     },
     concentrated_tick_index::{RangeLiquidityChange, TickIndex, FUNDING_PROOF_BYTES, OPENING_BYTES, TICK_BYTES},
     pool_history::{
@@ -420,6 +420,7 @@ fn advance(
             return None;
         }
         let treasury = matches!(key.fee_policy, Some(PoolFeePolicy::Treasury(_)));
+        let external = matches!(key.fee_policy, Some(PoolFeePolicy::ExternalTreasury(_)));
         if mode == 44 {
             return (treasury
                 && price_limit == 0
@@ -427,31 +428,34 @@ fn advance(
                 && prepare_protocol_collection(prior.balances, [specified, limit])? == balances)
                 .then_some(prior.index);
         }
-        if mode > 43 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
+        if mode > 51 || (44..48).contains(&mode) || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
             return None;
         }
         let governed = (36..=39).contains(&mode);
-        if governed != matches!(key.fee_policy, Some(PoolFeePolicy::Governed(_))) || treasury != (40..=43).contains(&mode) {
+        if governed != matches!(key.fee_policy, Some(PoolFeePolicy::Governed(_)))
+            || treasury != (40..=43).contains(&mode)
+            || external != (48..=51).contains(&mode)
+        {
             return None;
         }
         let witness_index = tx.inputs().len().max(tx.outputs().len()).checked_add(state_output)?;
         let proof = witness_output(tx, witness_index)??;
         let mut fee_bps = key.fee;
         let mut share_bps = 0;
-        let proof = if governed || treasury {
+        let proof = if governed || treasury || external {
             // The receipt authenticates the applied terms against the
             // policy CellDep resolved for this committed transaction.
             fee_bps = u64::from_le_bytes(proof.get(8..16)?.try_into().ok()?);
             if fee_bps > key.fee {
                 return None;
             }
-            if treasury {
+            if treasury || external {
                 share_bps = u64::from_le_bytes(proof.get(16..24)?.try_into().ok()?);
                 if !(1..=10_000).contains(&share_bps) {
                     return None;
                 }
             }
-            proof.get(if treasury { 24 } else { 16 }..)?
+            proof.get(if treasury || external { 24 } else { 16 }..)?
         } else {
             proof.as_ref()
         };
@@ -492,7 +496,7 @@ fn advance(
                 && transcript.tapes.into_iter().zip(expected.tapes).all(|(actual, expected)| same_swap_proof(actual, expected));
             return (plan.successor == balances && matches).then_some(plan.index);
         }
-        let plan = prepare_swap_with_share(pool, prior.balances, prior.index, request, share_bps)?;
+        let plan = prepare_treasury_swap(pool, prior.balances, prior.index, request, share_bps, external)?;
         return (plan.successor == balances && same_swap_proof(proof, &plan.proof)).then_some(plan.index);
     }
     if balances.protocol_fees != prior.balances.protocol_fees {

@@ -311,6 +311,11 @@ transaction of each bundle. The Architect workflow uses independent
 artifact admission, with a lowering record and source map.
 [ProtocolBundle assurance](../CELLSCRIPT_PROTOCOL_BUNDLE.md#developer-admission-from-locked-source)
 
+The concentrated treasury example runs each custody alternative in both
+assurance modes. Its comparison command first qualifies each Developer
+and Architect pair, then compares the signed fees, withdrawals and
+resource costs. [Concentrated treasury commands](../../examples/ckb-sdk-builder/README.md#concentrated-protocol-treasury)
+
 ## Check Before Build
 
 Use check mode for CI and local feedback:

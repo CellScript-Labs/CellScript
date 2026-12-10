@@ -320,6 +320,16 @@ Cells after the receipt pay the actual assets, or return empty
 Cells for zero amounts. The receipt checks the decreases in protocol
 balances and preserves the rest of the pool state.
 
+## Independent protocol treasury receipts
+
+The `verify_external_treasury` entry uses modes 48 through 51 and the same
+policy proof and integer fee equations as modes 40 through 43. The pool
+reserve receives principal and the LP share. The sold asset's protocol
+share enters the [independent vault](../concentrated-fee-vault/README.md).
+The same positive-fee transaction consumes and replaces the vault and its
+two reserve Cells. A zero share can leave those three Cells live.
+Collection runs under the vault Type.
+
 ## Verification
 
 ```sh
