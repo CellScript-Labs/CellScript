@@ -5638,3 +5638,25 @@ rejected a substituted artifact claim in the second manifest after a valid
 first manifest. The Developer and Architect node report SHA-256 hashes are
 `509b8e14524fa71b9a16144351efdf388e9e59484d9b4cfe601efa0c8cf463c1`
 and `da06971459851267242d3ac0a53f9f878d6f07d6bf8b6cdc0408ead80714b4de`.
+
+### Compiler limits exposed by ordered Position composition
+
+The combined Claim and Position corpus exposed two distinct file limits.
+The Claim artifact's 4,391,298-byte lowering record exceeded the independent
+checker's 4,194,304-byte limit. Lossless indexing of contiguous machine ranges
+and repeated block digests reduced the same record to 3,947,207 bytes. The
+decoded block identities, scopes, ranges and digests are each checked against
+the same ELF and typed program.
+
+The Claim bundle also exceeded the checked interface projection limit with
+4,251,678 bytes of dense metadata. The compiler now compacts operation and
+operand rows for oversized metadata files. The same frozen Claim build
+produced 3,870,723 bytes. The checker restores the rows and compares the same
+typed-semantic identity and bindings before admission. The file budgets and
+verification requirements are shared with earlier bundles.
+[Verified artifact boundary](../../CELLSCRIPT_VERIFIED_ARTIFACT_BOUNDARY.md)
+
+These changes are general encoding fixes. They apply to both pool receipt
+architectures and preserve their executable settlement checks. The integration
+comparison still measures partitioned curve and funding verification against
+complete replay with the same signed operations and state transitions.

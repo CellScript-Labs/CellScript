@@ -2682,7 +2682,7 @@ impl CompileResult {
             if self.metadata.verified_artifact.state == VerifiedArtifactState::Emitted
                 && pretty.len() > cellscript_artifact_checker::interface::MAX_PROJECTION_FILE_BYTES
             {
-                serde_json::to_vec(&self.metadata)
+                self.metadata.projection_bytes()
             } else {
                 Ok(pretty)
             }
@@ -2698,6 +2698,18 @@ impl CompileResult {
                 .with_file(output_path.to_owned())
                 .with_source(e)
         })
+    }
+}
+
+impl CompileMetadata {
+    pub(crate) fn projection_bytes(&self) -> serde_json::Result<Vec<u8>> {
+        let dense = serde_json::to_vec(self)?;
+        if dense.len() <= cellscript_artifact_checker::interface::MAX_PROJECTION_FILE_BYTES {
+            return Ok(dense);
+        }
+        let mut value = serde_json::from_slice(&dense)?;
+        cellscript_artifact_checker::compact_metadata_operations(&mut value)?;
+        serde_json::to_vec(&value)
     }
 }
 

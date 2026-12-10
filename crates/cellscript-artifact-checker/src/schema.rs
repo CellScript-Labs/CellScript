@@ -4,8 +4,11 @@ use serde::{Deserialize, Serialize};
 mod block_table;
 #[path = "schema/edge_table.rs"]
 mod edge_table;
+#[path = "schema/operation_wire.rs"]
+mod operation_wire;
 pub use block_table::LoweringBlocks;
 pub use edge_table::LoweringEdges;
+pub use operation_wire::compact_metadata_operations;
 
 pub const COMPILE_METADATA_SCHEMA_VERSION: u32 = 79;
 /// Closed target-profile vocabulary; not a claim that every extension is emitted.
@@ -1010,6 +1013,7 @@ pub struct TypedSemanticLocal {
 #[serde(deny_unknown_fields)]
 pub struct TypedSemanticBlock {
     pub id: u32,
+    #[serde(deserialize_with = "operation_wire::read_operations")]
     pub operations: Vec<TypedSemanticOperation>,
     pub successors: Vec<u32>,
     pub terminator: String,

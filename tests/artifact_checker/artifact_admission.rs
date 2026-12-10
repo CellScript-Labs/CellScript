@@ -799,3 +799,35 @@ fn indexed_block_layout_restores_the_machine_graph_and_binds_wire_bytes() {
     );
     assert_eq!(fixture.check().unwrap_err(), CheckerRejectionCode::V2415BlockDigestMismatch);
 }
+
+#[test]
+fn compact_metadata_operations_preserve_the_typed_identity_and_checker_binding() {
+    use cellscript_artifact_checker::{compact_metadata_operations, TypedSemanticRecord};
+
+    let fixture = Fixture::new();
+    let mut packed = fixture.metadata.clone();
+    compact_metadata_operations(&mut packed).unwrap();
+    assert!(serde_json::to_vec(&packed).unwrap().len() < serde_json::to_vec(&fixture.metadata).unwrap().len());
+
+    let typed: TypedSemanticRecord = serde_json::from_value(packed["typed_semantics"].clone()).unwrap();
+    assert_eq!(typed, fixture.record.typed_semantics);
+    assert_eq!(canonical_hash(cellscript_artifact_checker::TYPED_SEMANTICS_SCHEMA, &typed).unwrap(), fixture.record.typed_semantics_hash);
+    check_bundle(
+        &fixture.artifact,
+        &serde_json::to_vec(&packed).unwrap(),
+        &canonical_bytes(&fixture.record).unwrap(),
+        &canonical_bytes(&fixture.source_map).unwrap(),
+        &CheckerBudgets::default(),
+    )
+    .unwrap();
+
+    let entries = packed["typed_semantics"]["entries"].as_array_mut().unwrap();
+    let operation = entries
+        .iter_mut()
+        .flat_map(|entry| entry["blocks"].as_array_mut().unwrap())
+        .flat_map(|block| block["operations"].as_array_mut().unwrap())
+        .find(|operation| !operation[3].as_array().unwrap().is_empty())
+        .unwrap();
+    operation[3][0].as_array_mut().unwrap().push(Value::Null);
+    assert!(serde_json::from_value::<TypedSemanticRecord>(packed["typed_semantics"].clone()).is_err());
+}

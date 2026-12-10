@@ -200,7 +200,7 @@ pub fn compile_module(
     let FrozenCompiledModule { context, context_id, compiled, .. } = compile_frozen_source(root, environment, options, selection)?;
     let bundle = [
         compiled.artifact_bytes,
-        serde_json::to_vec(&compiled.metadata)?,
+        compiled.metadata.projection_bytes()?,
         canonical_bytes(compiled.verified_lowering_record.as_ref().ok_or_else(|| invalid("frozen module has no lowering record"))?)
             .map_err(checker_error)?,
         canonical_bytes(compiled.source_artifact_map.as_ref().ok_or_else(|| invalid("frozen module has no source map"))?)

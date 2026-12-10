@@ -151,8 +151,19 @@ fn contract_satisfies(key: &str, required: &Value, candidate: &Value) -> bool {
 
 fn check_sizes(lengths: [usize; 4]) -> Result<(), CheckerError> {
     let total = lengths.iter().try_fold(0usize, |total, size| total.checked_add(*size));
-    if lengths.iter().any(|size| *size > MAX_PROJECTION_FILE_BYTES) || total.is_none_or(|size| size > MAX_BUNDLE_BYTES) {
-        return Err(CheckerError::new(CheckerRejectionCode::V2400BudgetExceeded, "checked module projection exceeds byte budget"));
+    for (input, size) in ["ELF", "metadata", "lowering record", "source map"].into_iter().zip(lengths) {
+        if size > MAX_PROJECTION_FILE_BYTES {
+            return Err(CheckerError::new(
+                CheckerRejectionCode::V2400BudgetExceeded,
+                format!("checked module projection {input} bytes {size} exceed budget {MAX_PROJECTION_FILE_BYTES}"),
+            ));
+        }
+    }
+    if total.is_none_or(|size| size > MAX_BUNDLE_BYTES) {
+        return Err(CheckerError::new(
+            CheckerRejectionCode::V2400BudgetExceeded,
+            format!("checked module projection exceeds combined byte budget {MAX_BUNDLE_BYTES}"),
+        ));
     }
     Ok(())
 }

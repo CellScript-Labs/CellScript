@@ -584,11 +584,14 @@ remain readable. Bundles with indexed layouts require a supporting
 checker. Independent emission returns `V2400` when the supported
 encodings still exceed the record byte budget.
 
-Build output also uses compact JSON for independently
-verified metadata when indentation alone would exceed the checked
-interface file limit. This changes the metadata file representation and
-preserves its JSON values. Bundles with compact blocks require a checker
-that supports this wire form.
+Build output uses compact JSON for independently verified metadata when
+indentation alone would exceed the checked interface file limit. If the dense
+metadata still exceeds the limit, it can serialize operations as six-field
+tuples and their operands as three-field tuples. Both forms decode to the same
+typed operation and operand records. The typed-semantic hash continues to use
+the dense objects. Checked interface projection and the standalone verifier
+check the restored metadata against the lowering record. Earlier metadata files
+remain readable.
 
 When the nominal catalog would exceed 128 callable declarations, its producer
 omits the actions and locks of dependency modules. Those entries are verified

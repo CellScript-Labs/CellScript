@@ -99,14 +99,13 @@ fn read_table<'de, D: Deserializer<'de>>(deserializer: D, with_layout: bool) -> 
     if with_layout != layout.is_some() {
         return Err(D::Error::custom("indexed lowering block layout header disagrees with its encoding"));
     }
-    if let Some(layout) = &layout {
-        if rows.is_empty()
+    if let Some(layout) = &layout
+        && (rows.is_empty()
             || rows.len() > CheckerBudgets::default().blocks as usize
             || layout.digests.len() > rows.len() / 2
-            || layout.digests.windows(2).any(|pair| pair[0] >= pair[1])
-        {
-            return Err(D::Error::custom("invalid indexed lowering block layout tables"));
-        }
+            || layout.digests.windows(2).any(|pair| pair[0] >= pair[1]))
+    {
+        return Err(D::Error::custom("invalid indexed lowering block layout tables"));
     }
     if scopes.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(D::Error::custom("indexed lowering block scopes must be ordered and unique"));
