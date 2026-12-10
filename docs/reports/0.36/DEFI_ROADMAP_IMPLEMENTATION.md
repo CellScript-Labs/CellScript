@@ -3953,6 +3953,15 @@ each assurance mode. The candidates cover the Claim's debit cap, a
 diverted rebate, a mismatched second rate, an early rebate, a governor
 change and excess protocol collection.
 
+Each Developer run used the default assurance mode and replayed 16
+bundles from frozen sources. The standalone production checker verified
+nine Type-route and ten child-route Architect ELFs with their source
+bindings. Developer and Architect reproduced the same signed execution
+within each route. Across routes, the comparison reconciled the real
+wallet and Claim payments, remaining backing, LP growth and protocol
+custody. Both routes passed common limits of 12 million cycles, 12,288
+transaction bytes and 8,192 witness bytes per batch.
+
 | Extension route | Developer node report SHA-256 | Architect node report SHA-256 |
 | --- | --- | --- |
 | Type | `dc7ec671f822cb82bec74d386caff85c646272f57ef760cc72b47123a71c8dd9` | `db4991197dd7f7f06a9feea8a3f6d27cdc0f8c0b5b01ff09c8398f284bf6dc74` |
@@ -3965,11 +3974,21 @@ helper. Its standalone build remains within the 4 MiB lowering-record
 limit. The mixed receipt uses the existing fixed record calls, signed
 trailing proof and 49-byte child result ABI.
 
+The earlier Type-route wallet pair still commits both batches with
+the same signed sizes and settlement. Its swap receipt ELF grew from
+181,656 to 190,048 bytes in this revision. The two batches used
+37,018 and 30,054 additional cycles, respectively. The shared checker
+lets both funding layouts use the same tick and amount validation
+with that measured cost on the earlier path. The existing split and
+unified price-observation regression and the single Claim-funded
+extension child lane also passed.
+
 The SDK had used the presence of a range-swap layout to select the
 deployment commitment that includes the funding receipt code. The
-selected mixed entry produces only the ordinary receipt layout. Tick history now retains the
-deployment identity while allowing an absent range receipt layout. A
-transaction that uses a range receipt still requires its exact layout.
+selected mixed entry produces only the ordinary receipt layout. Tick
+history now retains the deployment identity while allowing an absent
+range receipt layout. A transaction that uses a range receipt still
+requires its exact layout.
 The mix requires no grammar, package resolution or lockfile changes.
 
 [Mixed settlement layout](../../../examples/finance/concentrated-extension/README.md#ordered-claim-and-wallet-swaps) ·
