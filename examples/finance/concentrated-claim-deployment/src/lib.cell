@@ -1,0 +1,6 @@
+module finance_concentrated_claim_deployment;
+
+// Set the exact standalone Claim Type before compiling the opt-in receipt.
+public fn range_claim_code_hash() -> Hash {
+    return Hash::zero();
+}

@@ -178,3 +178,73 @@ fn signed_batch_settles_prefunded_concentrated_swaps_over_two_pools() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence/concentrated-swap-batch");
     fixture.ledger.archive(&directory, &programs.all());
 }
+
+#[test]
+fn claim_funding_charges_realised_exact_output_debits_and_rejects_reused_cells() {
+    use concentrated_settlement::{claim_funded_receipt_fields, prepare_claim_funded_batch, ClaimFundedOrder};
+
+    let order = |id: u8, direction| {
+        let pool = [id; 32];
+        let tick = 4096;
+        let liquidity = 50_000;
+        let range = TickRange::new(4036, 4156, 60).unwrap();
+        let update = TickIndex::reconstruct(pool, [0; 32], [])
+            .unwrap()
+            .range_liquidity_update(RangeLiquidityChange {
+                range,
+                current: tick,
+                amount: liquidity,
+                funding: FundingChange::Add,
+                active_before: 0,
+                growth: [0; 2],
+            })
+            .unwrap();
+        let index = TickIndex::reconstruct(pool, update.next_root, [(4036, update.lower.after), (4156, update.upper.after)]).unwrap();
+        let before = PoolBalances {
+            price: price_at_tick(tick).unwrap(),
+            tick,
+            liquidity,
+            root: update.next_root,
+            principal: [149, 150],
+            position_fees: [0; 2],
+            growth: [0; 2],
+            surplus: [0; 2],
+            revision: 1,
+        };
+        let assets = [[10; 32], [11; 32]];
+        let sold = usize::from(direction == Direction::BToA);
+        ClaimFundedOrder {
+            inputs: std::array::from_fn(|i| packed::OutPoint::new([id; 32].pack(), i as u32)),
+            pool,
+            assets,
+            collateral: assets[sold],
+            claim_balance: 20,
+            vault_supply: 23,
+            before,
+            index,
+            request: Request {
+                direction,
+                amount: Amount::ExactOutput { output: 4, maximum_input: 100 },
+                price_limit: price_at_tick(if sold == 0 { 4066 } else { 4126 }).unwrap(),
+                fee_bps: 30,
+                step_limit: STEPS,
+            },
+        }
+    };
+    let [a, b] = [order(1, Direction::AToB), order(2, Direction::BToA)];
+    assert_eq!(claim_funded_receipt_fields(a.pool, [0; 32], a.request)[2].1, 34u64.to_le_bytes());
+    assert_eq!(claim_funded_receipt_fields(b.pool, [1; 32], b.request)[2].1, 35u64.to_le_bytes());
+    for plan in prepare_claim_funded_batch([a, b]).unwrap() {
+        let debit = u128::from(plan.swap.input);
+        assert!((1..20).contains(&debit));
+        assert_eq!(plan.swap.output, 4);
+        assert_eq!((plan.remaining_claim, plan.remaining_backing), (20 - debit, 23 - debit));
+    }
+
+    let [a, mut b] = [order(1, Direction::AToB), order(2, Direction::BToA)];
+    b.inputs[2] = a.inputs[2].clone();
+    assert!(prepare_claim_funded_batch([a, b]).is_none());
+    let [a, mut b] = [order(1, Direction::AToB), order(2, Direction::BToA)];
+    b.claim_balance = 1;
+    assert!(prepare_claim_funded_batch([a, b]).is_none());
+}

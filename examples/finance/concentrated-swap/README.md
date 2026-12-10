@@ -268,6 +268,25 @@ inputs. The Developer default checks each deployment from locked source.
 The Architect option independently admits the same executables. Run both
 options for each receipt architecture when qualifying a change.
 
+## Fund a swap with a backed Claim
+
+The optional `verify_claim_funding` receipt entry adds modes 32 through 35.
+They select the ordinary directional exact-input and exact-output order
+and carry one authenticated tick tape. The deployed receipt pins the
+`verify_range` artifact of the [Claim package](../claims/README.md#claim-funded-concentrated-swaps).
+The pool deployment pins that receipt as its swap verifier.
+
+The receipt checks the original Claim holder, the matching vault and the
+decrease in vault supply against the actual gross amount. It checks the
+actual bought asset and payout under the holder's Lock. The Claim Type
+independently checks the holder's signing Lock, reserve movements and
+residual Claim or capacity refund. The pool verifies the swap price,
+authenticated crossings, principal and LP fee growth. Each input set
+belongs to one funded order. Two such input sets can settle in the same
+transaction across distinct pools and vaults.
+
+[Node fixture and assurance](../../ckb-sdk-builder/README.md#atomic-claim-funded-concentrated-swaps)
+
 ## Verification
 
 ```sh

@@ -1,5 +1,8 @@
 module finance_concentrated_swap;
 
+use finance_claims::{ClaimData, ClaimVault};
+use finance_concentrated_claim_deployment::range_claim_code_hash;
+
 use finance_concentrated_math::{
     sqrt_price_at_tick,
     swap_step
@@ -152,6 +155,20 @@ public action verify_forfeiture(witness input_index: u64, witness output_index: 
         let bytes = ckb::cell_data_size(source::group_output(0));
         require (bytes == 104) || (bytes == 136);
         require valid_swap(input_index, output_index, bytes == 136, false, 31);
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
+public action verify_claim_funding(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if (inputs == 0) {
+        require outputs == 1;
+        let bytes = ckb::cell_data_size(source::group_output(0));
+        require (bytes == 104) || (bytes == 136);
+        require valid_swap(input_index, output_index, bytes == 136, false, 35);
     } else {
         require (inputs == 1) && (outputs == 0);
         require valid_refund(input_index, output_index);
@@ -520,10 +537,11 @@ private fn check_funding_transcript(input_index: u64, output_index: u64, pool: H
 private fn check_execution(input_index: u64, output_index: u64, receipt_index: u64, pool: Hash, owner: Hash,
 mode: u64, mixed: bool, unified: bool) -> bool {
     let delegated = (mode >= 24) && (mode <= 27);
-    let forfeiting = mode >= 28;
+    let forfeiting = (mode >= 28) && (mode <= 31);
+    let claim_funded = mode >= 32;
     let migrating = mixed && (mode >= 20);
-    let paired = (mode >= 4) && (!mixed);
-    let separate_owners = (mode >= 16) && (!migrating);
+    let paired = (mode >= 4) && (!mixed) && (!claim_funded);
+    let separate_owners = (mode >= 16) && (!migrating) && (!claim_funded);
     let donating = (mode >= 8) && (mode <= 11);
     let mut a_to_b = (mode % 2) == 0;
     let mut exact_input = mode % 4 < 2;
@@ -861,7 +879,8 @@ mode: u64, mixed: bool, unified: bool) -> bool {
             }
             let final_order = slot + 1 == slots;
             if ((!paired) && (!mixed)) {
-                return check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b) && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout);
+                return check_successor(output_index, price, tick, liquidity, root, growth_a, growth_b)
+                    && check_accounting(input_index, output_index, owner, a_to_b, net, gross, payout, claim_funded);
             }
             let fee = gross - net;
             if (a_to_b) {
@@ -1067,7 +1086,7 @@ private fn pair_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bo
 }
 
 private fn check_accounting(input_index: u64, output_index: u64, owner: Hash, a_to_b: bool, net: u128,
-gross: u128, payout: u128) -> bool {
+gross: u128, payout: u128, claim_funded: bool) -> bool {
     let previous = ckb::input::<PoolState>(input_index).data;
     let successor = ckb::output::<PoolState>(output_index).data;
     let fee = gross - net;
@@ -1104,6 +1123,9 @@ gross: u128, payout: u128) -> bool {
             return false;
         }
     }
+    if claim_funded {
+        return check_claim_payment(input_index, output_index, owner, input_asset, output_asset, gross, payout);
+    }
     let funding = source::input(input_index + 3);
     if (ckb::cell_data_size(funding) != 16) {
         return false;
@@ -1113,6 +1135,34 @@ gross: u128, payout: u128) -> bool {
     let amount = ckb::input::<AssetData>(input_index + 3).data.amount;
     return (amount >= gross) && wallet_output(output_index + 4, owner, output_asset, payout) && ((amount == gross) || wallet_output(output_index + 5,
     owner, input_asset, amount - gross));
+}
+
+private fn check_claim_payment(input_index: u64, output_index: u64, owner: Hash, input_asset: Hash,
+output_asset: Hash, gross: u128, payout: u128) -> bool {
+    let code = range_claim_code_hash();
+    if (code == Hash::zero()) || (input_index < 3) || (output_index < 4) {
+        return false;
+    }
+    let vault_input = input_index - 3;
+    let vault_output = output_index - 4;
+    let before = source::input(vault_input);
+    let after = source::output(vault_output);
+    let ticket = source::input(input_index - 1);
+    if (ckb::cell_data_size(before) != 88) || (ckb::cell_data_size(after) != 88)
+        || (ckb::cell_data_size(ticket) != 16) {
+        return false;
+    }
+    ckb::require_cell_type_script_hash_type(before, code, 4);
+    ckb::require_cell_type_hash(after, ckb::cell_type_hash(before));
+    ckb::require_cell_type_script_hash_type(ticket, code, 4);
+    ckb::require_cell_type_args32(ticket, ckb::cell_type_hash(before).0);
+    ckb::require_cell_lock_hash(ticket, owner);
+    let prior = ckb::input::<ClaimVault>(vault_input).data;
+    let next = ckb::output::<ClaimVault>(vault_output).data;
+    let balance = ckb::input::<ClaimData>(input_index - 1).data.amount;
+    return (prior.asset == input_asset) && (next.asset == input_asset) && (balance >= gross)
+        && (prior.supply >= gross) && (prior.supply - gross == next.supply)
+        && wallet_output(output_index - 2, owner, output_asset, payout);
 }
 
 private fn wallet_output(index: u64, owner: Hash, asset: Hash, amount: u128) -> bool {

@@ -48,12 +48,15 @@ mod price_observation;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
 pub(super) use price_observation::run as run_price_observation;
+#[path = "concentrated_claim_batch.rs"]
+mod claim_batch;
 #[path = "concentrated_swap_batch.rs"]
 mod swap_batch;
 #[path = "concentrated_swap_transcript.rs"]
 mod swap_transcript;
 #[path = "concentrated_two_owner.rs"]
 mod two_owner;
+pub(super) use claim_batch::run as run_claim_batch;
 pub(super) use position_intent::run as run_position_intent;
 
 const COLD_REPLAY: ReplayLimits = ReplayLimits { window_blocks: 4, max_windows: 128 };
@@ -72,6 +75,7 @@ pub struct Programs {
     position: Program,
     swap: Rc<Program>,
     funding: Option<Rc<Program>>,
+    claims: Option<Program>,
 }
 
 impl Programs {
@@ -121,6 +125,7 @@ impl Programs {
             pin_environment(&finance.join(name), &node.chain, &node.genesis)?;
         }
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
+        let mut claims = None;
         let (asset, reserve, state_lock, swap, funding) = if let Some(shared) = shared {
             (shared.asset.clone(), shared.reserve.clone(), shared.state_lock.clone(), shared.swap.clone(), shared.funding.clone())
         } else {
@@ -128,6 +133,22 @@ impl Programs {
             let reserve = Rc::new(compile("reserve", false)?);
             let state_lock = Rc::new(compile("concentrated-state-lock", false)?);
             let swap_entry = swap_entry.unwrap_or(if unified { "verify_unified" } else { "verify" });
+            if swap_entry == "verify_claim_funding" {
+                super::backed_claims::pin_claim_deployment(finance, node, &asset, &reserve, &state_lock, None)?;
+                let claim = Program::compile_entry(
+                    &finance.join("claims"),
+                    "claims",
+                    EntrySelection::Action("verify_range".into()),
+                    cellc,
+                    node,
+                    &artifacts,
+                )?;
+                let hash = ckb_hash::blake2b_256(claim.code());
+                let literal = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+                fs::write(finance.join("concentrated-claim-deployment/src/lib.cell"),
+                    format!("module finance_concentrated_claim_deployment;\npublic fn range_claim_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"))?;
+                claims = Some(claim);
+            }
             let swap = Rc::new(Program::compile_entry(
                 &finance.join("concentrated-swap"),
                 "concentrated-swap",
@@ -182,13 +203,14 @@ impl Programs {
             migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
         let pool = Program::compile(&finance.join("concentrated-pool"), &pool_name, true, cellc, node, &artifacts)?;
         ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
-        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding })
+        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding, claims })
     }
 
     pub fn all(&self) -> Vec<&Program> {
         [self.asset.as_ref(), self.reserve.as_ref(), self.state_lock.as_ref(), &self.pool, &self.position, self.swap.as_ref()]
             .into_iter()
             .chain(self.funding.as_deref())
+            .chain(self.claims.as_ref())
             .collect()
     }
 

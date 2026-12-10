@@ -654,6 +654,21 @@ debits with a separate integer search and reconciles the actual signed
 outputs, both reserve pairs, LP supplies and retained owner capacity.
 The same Script deployments govern the sequential and atomic plans.
 
+### Atomic Claim-funded concentrated swaps
+
+Use `--lane concentrated-claim-batch` in the two-mode commands above.
+Use distinct run directories for the Developer and Architect runs. Pass
+both directories to `check-finance-claim-swap-assurance`.
+
+The fixture creates two concentrated pools and two vaults with 600 units
+of backing each. Distinct Claim holders sign opposite-direction exact-input
+orders with a maximum debit of 100 units per trade. Each order crosses an
+authenticated tick. A third wallet funds capacity and the network fee.
+The node checks a signed redirected payout before admitting the valid
+batch. The paired tool reads the signed predecessor and output Cells,
+reconciles both vaults and reserve pairs, and compares actual node evidence
+across assurance modes.
+
 ### Concentrated pool node fixture
 
 ```bash

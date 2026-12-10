@@ -8,6 +8,7 @@ use super::{
 };
 use cellscript::ckb_blake2b256;
 use ckb_types::{bytes::Bytes, packed, prelude::*};
+use std::collections::BTreeSet;
 
 pub const STEPS: usize = 8;
 pub const STEP_BYTES: usize = size_of::<u64>() + 2 * OPENING_BYTES + 32;
@@ -69,6 +70,51 @@ pub fn receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'stat
         ("limit", limit.to_le_bytes().to_vec()),
         ("price_limit", request.price_limit.to_le_bytes().to_vec()),
     ]
+}
+
+pub fn claim_funded_receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'static str, Vec<u8>); 6] {
+    let mut fields = receipt_fields(pool, owner, request);
+    fields[2].1 = (order_words(request).0 + 32).to_le_bytes().to_vec();
+    fields
+}
+
+pub struct ClaimFundedOrder {
+    pub inputs: [packed::OutPoint; 6],
+    pub pool: Digest,
+    pub assets: [Digest; 2],
+    pub collateral: Digest,
+    pub claim_balance: u128,
+    pub vault_supply: u128,
+    pub before: PoolBalances,
+    pub index: TickIndex,
+    pub request: Request,
+}
+
+pub struct ClaimFundedSwap {
+    pub swap: SwapExecution,
+    pub remaining_claim: u128,
+    pub remaining_backing: u128,
+}
+
+pub fn prepare_claim_funded_batch([first, second]: [ClaimFundedOrder; 2]) -> Option<[ClaimFundedSwap; 2]> {
+    let mut occupied = BTreeSet::new();
+    if first.pool == second.pool || !first.inputs.iter().chain(&second.inputs).all(|point| occupied.insert(point)) {
+        return None;
+    }
+    let prepare = |order: ClaimFundedOrder| {
+        let sell = usize::from(order.request.direction == Direction::BToA);
+        if order.assets[sell] != order.collateral || order.claim_balance > order.vault_supply {
+            return None;
+        }
+        let swap = prepare_swap(order.pool, order.before, order.index, order.request)?;
+        let gross = u128::from(swap.input);
+        Some(ClaimFundedSwap {
+            remaining_claim: order.claim_balance.checked_sub(gross)?,
+            remaining_backing: order.vault_supply.checked_sub(gross)?,
+            swap,
+        })
+    };
+    Some([prepare(first)?, prepare(second)?])
 }
 
 pub fn pair_receipt_fields(pool: Digest, owner: Digest, first: Request, donations: [[u64; 2]; 3]) -> [(&'static str, Vec<u8>); 6] {

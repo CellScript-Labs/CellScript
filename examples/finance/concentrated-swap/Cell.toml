@@ -6,6 +6,8 @@ version = "0.1.0"
 entry = "src/main.cell"
 
 [dependencies]
+finance_claims = { path = "../claims" }
+finance_concentrated_claim_deployment = { path = "../concentrated-claim-deployment" }
 finance_concentrated_math = { path = "../concentrated-math" }
 finance_concentrated_position = { path = "../concentrated-position" }
 finance_concentrated_position_accounting = { path = "../concentrated-position-accounting" }

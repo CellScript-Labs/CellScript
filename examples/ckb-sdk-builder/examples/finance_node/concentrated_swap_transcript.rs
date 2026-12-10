@@ -10,6 +10,7 @@ pub(super) fn fund_adjacent_range(
     wallet: &Wallet,
     inputs: [packed::OutPoint; 6],
     lower: u64,
+    label: &str,
 ) -> Result<Vec<packed::OutPoint>> {
     let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
     ensure!(observed.state == inputs[0], "adjacent range has a stale pool predecessor");
@@ -60,7 +61,7 @@ pub(super) fn fund_adjacent_range(
         &inputs,
         outputs,
         &update.position_funding_proof(),
-        ("concentrated-fund-adjacent-range-for-donations", 4_608, 1_536),
+        (label, 4_608, 1_536),
     )
 }
 

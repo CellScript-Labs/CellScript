@@ -7,6 +7,7 @@ entry = "src/main.cell"
 
 [dependencies]
 finance_claim_deployment = { path = "../claim-deployment" }
+finance_concentrated_position = { path = "../concentrated-position" }
 finance_layouts = { path = "../layouts" }
 
 [build]

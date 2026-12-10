@@ -37,6 +37,29 @@ pub struct Programs {
 const STOCK: u128 = 1_000_000;
 const BUDGET: CommitBudget = CommitBudget { cycles: 7_000_000, transaction_bytes: 8192, witness_bytes: 1024 };
 
+pub(super) fn pin_claim_deployment(
+    finance: &Path,
+    node: &Backend,
+    asset: &Program,
+    reserve: &Program,
+    lock: &Program,
+    pool: Option<&Program>,
+) -> Result<()> {
+    let mut bindings = String::from("module finance_claim_deployment;\n");
+    for (name, digest) in [
+        ("asset_code_hash", ckb_hash::blake2b_256(asset.code())),
+        ("reserve_code_hash", ckb_hash::blake2b_256(reserve.code())),
+        ("state_lock_code_hash", ckb_hash::blake2b_256(lock.code())),
+        ("swap_pool_code_hash", pool.map_or([0; 32], |program| ckb_hash::blake2b_256(program.code()))),
+        ("network_domain", node.network_domain),
+    ] {
+        let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+        bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
+    }
+    fs::write(finance.join("claim-deployment/src/lib.cell"), bindings)?;
+    Ok(())
+}
+
 impl Programs {
     pub fn compile(node: &Backend, root: &Path, cellc: &Path) -> Result<Self> {
         let pool = protocol::Programs::compile(root, &node.run_dir, cellc, node, false)?;
@@ -44,18 +67,7 @@ impl Programs {
         let artifacts = node.run_dir.join("artifacts");
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let lock = compile("concentrated-state-lock", false)?;
-        let mut bindings = String::from("module finance_claim_deployment;\n");
-        for (name, digest) in [
-            ("asset_code_hash", ckb_hash::blake2b_256(pool.asset.code())),
-            ("reserve_code_hash", ckb_hash::blake2b_256(pool.reserve.code())),
-            ("state_lock_code_hash", ckb_hash::blake2b_256(lock.code())),
-            ("swap_pool_code_hash", ckb_hash::blake2b_256(pool.pool.code())),
-            ("network_domain", node.network_domain),
-        ] {
-            let literal = digest.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
-            bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
-        }
-        fs::write(finance.join("claim-deployment/src/lib.cell"), bindings)?;
+        pin_claim_deployment(&finance, node, &pool.asset, &pool.reserve, &lock, Some(&pool.pool))?;
         let claims = compile("claims", true)?;
         Ok(Self { pool, lock, claims })
     }
@@ -64,17 +76,46 @@ impl Programs {
         [&self.pool.asset, &self.pool.reserve, &self.lock, &self.claims, &self.pool.pool, &self.pool.lp, &self.pool.minimum]
     }
 
+    fn custody(&self) -> ClaimPrograms<'_> {
+        ClaimPrograms { asset: &self.pool.asset, reserve: &self.pool.reserve, lock: &self.lock, claims: &self.claims }
+    }
+
     fn deployment(&self, network: [u8; 32]) -> ClaimDeployment {
+        self.custody().deployment(network)
+    }
+
+    fn vault_cells(&self, layouts: &ClaimCells, asset: &packed::Script, supply: u128, revision: u64) -> Result<[Cell; 2]> {
+        self.custody().vault_cells(layouts, asset, supply, revision)
+    }
+
+    fn ticket(&self, node: &Backend, vault: &Position, holder: u8, amount: u128) -> Result<Cell> {
+        self.custody().ticket(node, &vault.layout, holder, amount)
+    }
+
+    fn witness(&self, slots: &[(usize, u64, u64)]) -> Result<Vec<packed::WitnessArgs>> {
+        self.custody().witness(slots)
+    }
+}
+
+pub(super) struct ClaimPrograms<'a> {
+    pub(super) asset: &'a Program,
+    pub(super) reserve: &'a Program,
+    pub(super) lock: &'a Program,
+    pub(super) claims: &'a Program,
+}
+
+impl ClaimPrograms<'_> {
+    pub(super) fn deployment(&self, network: [u8; 32]) -> ClaimDeployment {
         ClaimDeployment {
             network,
             claims: self.claims.script(&[]).code_hash(),
-            asset: self.pool.asset.script(&[]).code_hash(),
-            reserve_lock: self.pool.reserve.script(&[]).code_hash(),
+            asset: self.asset.script(&[]).code_hash(),
+            reserve_lock: self.reserve.script(&[]).code_hash(),
             state_lock: self.lock.script(&[]).code_hash(),
         }
     }
 
-    fn vault_cells(&self, layouts: &ClaimCells, asset: &packed::Script, supply: u128, revision: u64) -> Result<[Cell; 2]> {
+    pub(super) fn vault_cells(&self, layouts: &ClaimCells, asset: &packed::Script, supply: u128, revision: u64) -> Result<[Cell; 2]> {
         Ok([
             cell(
                 layouts.state_lock.clone(),
@@ -84,38 +125,77 @@ impl Programs {
             cell(
                 layouts.reserve_lock.clone(),
                 Some(asset.clone()),
-                self.pool.reserve.data("ReserveData", &layouts.reserve_fields(supply))?,
+                self.reserve.data("ReserveData", &layouts.reserve_fields(supply))?,
             ),
         ])
     }
 
-    fn ticket(&self, node: &Backend, vault: &Position, holder: u8, amount: u128) -> Result<Cell> {
+    pub(super) fn ticket(&self, node: &Backend, layouts: &ClaimCells, holder: u8, amount: u128) -> Result<Cell> {
         Ok(cell(
             node.owner(holder),
-            Some(vault.layout.claim_type.clone()),
+            Some(layouts.claim_type.clone()),
             self.claims.data("ClaimData", &[("amount", amount.to_le_bytes().to_vec())])?,
         ))
     }
 
-    fn witness(&self, slots: &[(usize, u64, u64)]) -> Result<Vec<packed::WitnessArgs>> {
+    pub(super) fn witness(&self, slots: &[(usize, u64, u64)]) -> Result<Vec<packed::WitnessArgs>> {
         let mut witnesses = vec![packed::WitnessArgs::default(); slots.iter().map(|(i, _, _)| i + 1).max().unwrap_or(0)];
         for &(index, input, output) in slots {
             witnesses[index] = self.claims.witness(&[U64(input), U64(output)])?;
         }
         Ok(witnesses)
     }
+
+    pub(super) fn open_candidate(
+        &self,
+        node: &mut Backend,
+        asset: &packed::Script,
+        wallet: &mut Wallet,
+        origin: packed::OutPoint,
+    ) -> Result<(ClaimCells, TransactionView)> {
+        let layouts = self.deployment(node.network_domain).open(asset, &origin, 0).context("claim deployment scope")?;
+        let retained = node.refresh(&origin)?;
+        let outputs = self
+            .vault_cells(&layouts, asset, 0, 0)?
+            .into_iter()
+            .chain([retained, cell(node.owner(wallet.key), None, vec![])])
+            .collect();
+        let tx = node.build(&[origin, wallet.funding()?], outputs, 3, self.witness(&[(0, 0, 0)])?)?;
+        Ok((layouts, tx))
+    }
+
+    pub(super) fn deposit_candidate(
+        &self,
+        node: &Backend,
+        vault: &Position,
+        wallet: &mut Wallet,
+        funding: packed::OutPoint,
+        amount: u128,
+    ) -> Result<(u128, TransactionView)> {
+        let supply = vault.supply.checked_add(amount).context("deposit exceeds amount range")?;
+        let change = value(node, &funding)?.checked_sub(amount).context("deposit wallet funding")?;
+        let mut outputs = self.vault_cells(&vault.layout, &vault.asset, supply, vault.revision + 1)?.to_vec();
+        outputs.extend([
+            self.ticket(node, &vault.layout, wallet.key, amount)?,
+            token_cell(self.asset, node, &vault.asset, wallet.key, change)?,
+            cell(node.owner(wallet.key), None, vec![]),
+        ]);
+        let inputs = [vault.points[0].clone(), vault.points[1].clone(), funding, wallet.funding()?];
+        let tx = node.build(&inputs, outputs, 4, self.witness(&[(0, 0, 0), (2, 0, 0)])?)?;
+        Ok((supply, tx))
+    }
 }
 
-struct Position {
-    asset: packed::Script,
-    layout: ClaimCells,
-    points: [packed::OutPoint; 2],
-    supply: u128,
-    revision: u64,
+pub(super) struct Position {
+    pub(super) asset: packed::Script,
+    pub(super) layout: ClaimCells,
+    pub(super) points: [packed::OutPoint; 2],
+    pub(super) supply: u128,
+    pub(super) revision: u64,
 }
 
 impl Position {
-    fn continue_at(&mut self, points: &[packed::OutPoint], supply: u128) {
+    pub(super) fn continue_at(&mut self, points: &[packed::OutPoint], supply: u128) {
         self.points = [points[0].clone(), points[1].clone()];
         self.supply = supply;
         self.revision += 1;
@@ -370,14 +450,7 @@ fn open(
     wallet: &mut Wallet,
     origin: packed::OutPoint,
 ) -> Result<(Position, packed::OutPoint)> {
-    let layouts = programs.deployment(node.network_domain).open(&asset, &origin, 0).context("claim deployment scope")?;
-    let retained = node.refresh(&origin)?;
-    let outputs = programs
-        .vault_cells(&layouts, &asset, 0, 0)?
-        .into_iter()
-        .chain([retained, cell(node.owner(wallet.key), None, vec![])])
-        .collect();
-    let tx = node.build(&[origin, wallet.funding()?], outputs, 3, programs.witness(&[(0, 0, 0)])?)?;
+    let (layouts, tx) = programs.custody().open_candidate(node, &asset, wallet, origin)?;
     let points = submit(node, programs, &tx, "claims-open-empty-authentic-vault")?;
     Ok((
         Position { asset, layout: layouts, points: [points[0].clone(), points[1].clone()], supply: 0, revision: 0 },
@@ -393,22 +466,13 @@ fn deposit(
     funding: packed::OutPoint,
     amount: u128,
 ) -> Result<Vec<packed::OutPoint>> {
-    let supply = vault.supply.checked_add(amount).context("deposit exceeds amount range")?;
-    let change = value(node, &funding)?.checked_sub(amount).context("deposit wallet funding")?;
-    let mut outputs = programs.vault_cells(&vault.layout, &vault.asset, supply, vault.revision + 1)?.to_vec();
-    outputs.extend([
-        programs.ticket(node, vault, wallet.key, amount)?,
-        token_cell(&programs.pool.asset, node, &vault.asset, wallet.key, change)?,
-        cell(node.owner(wallet.key), None, vec![]),
-    ]);
-    let inputs = [vault.points[0].clone(), vault.points[1].clone(), funding, wallet.funding()?];
-    let tx = node.build(&inputs, outputs, 4, programs.witness(&[(0, 0, 0), (2, 0, 0)])?)?;
+    let (supply, tx) = programs.custody().deposit_candidate(node, vault, wallet, funding, amount)?;
     let points = submit(node, programs, &tx, "claims-deposit-real-asset-and-mint")?;
     vault.continue_at(&points, supply);
     Ok(points)
 }
 
-fn observe_vault(node: &mut Backend, vault: &Position) -> Result<Vault> {
+pub(super) fn observe_vault(node: &mut Backend, vault: &Position) -> Result<Vault> {
     let (_, data) = node.refresh(&vault.points[0])?;
     node.refresh(&vault.points[1])?;
     let supply = u128::from_le_bytes(data[64..80].try_into()?);

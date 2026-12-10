@@ -414,7 +414,7 @@ fn advance(
         }
         let witness_index = tx.inputs().len().max(tx.outputs().len()).checked_add(state_output)?;
         let proof = witness_output(tx, witness_index)??;
-        if mode >= 4 {
+        if (4..32).contains(&mode) {
             let transcript = PairProof::parse(&proof, key.fee)?;
             if (mode >= 16) != transcript.second_opening.is_some()
                 || (24..=27).contains(&mode) != transcript.payment.is_some()
@@ -603,7 +603,7 @@ fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Dige
         return None;
     }
     let mode = u64::from_le_bytes(field(&fields, "mode")?);
-    if mode > 31 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
+    if mode > 35 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
         return None;
     }
     let request = request_from_order(

@@ -180,6 +180,25 @@ observed custody, outstanding claims and wallet amounts.
 
 [Cell builder](../../finance_client/claim_cells.rs) · [Accounting model](../../finance_client/claim_accounting.rs)
 
+### Claim-funded concentrated swaps
+
+A concentrated deployment selects the separate `verify_range` Claim Type
+entry. It checks the standard CKB signing Lock on the spent Claim, the
+actual payout to that holder, and the matching sold and bought reserve
+deltas. Both reserves must belong to the same live pool Type and its
+state controller. The Claim and its vault backing decrease by the same
+realised amount. A partial redemption preserves the Claim Type, holder
+Lock and capacity. A full redemption returns the Claim Cell's capacity
+to the holder.
+
+Each leg places the vault, vault reserve and Claim immediately before the
+pool state and its two reserves in the inputs. The outputs place the vault,
+backing, payout and residual Claim or capacity refund before the successor
+pool state, reserves and receipt. The [concentrated swap receipt](../concentrated-swap/README.md#fund-a-swap-with-a-backed-claim)
+binds the exact Claim artifact, checks the realised debit and payout, and
+replays the pool's authenticated swap. The original `verify` deployment
+continues to handle the constant-product and native pool paths.
+
 ## Verification
 
 ```sh

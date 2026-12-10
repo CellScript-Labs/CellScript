@@ -7,6 +7,8 @@ use serde_json::json;
 
 #[path = "mixed_claim_swap.rs"]
 mod mixed;
+#[path = "range_claim_batch.rs"]
+mod range;
 
 const SERIAL: [&str; 2] = ["claim-swap-sequential-a-for-b", "claim-swap-sequential-b-for-a"];
 const ATOMIC: &str = "claim-swap-atomic-two-owners";
@@ -198,6 +200,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     if developer["selected_lane"] == "mixed-claim-swap" {
         return mixed::check(developer_dir, architect_dir, &developer, &architect, cellc);
+    }
+    if developer["selected_lane"] == "concentrated-claim-batch" {
+        return range::check(developer_dir, architect_dir, &developer, &architect, cellc);
     }
     ensure!(developer["selected_lane"] == "claim-swap-batch", "expected the Claim swap batch lane");
     let metadata: CompileMetadata = serde_json::from_slice(&fs::read(developer_dir.join("artifacts/pool.elf.meta.json"))?)?;

@@ -37,7 +37,9 @@ impl Programs {
     fn compile() -> Self {
         let snapshot = tempfile::tempdir().unwrap();
         let finance = snapshot.path().join("finance");
-        copy_package(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/finance"), &finance);
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        copy_package(&examples.join("finance"), &finance);
+        copy_package(&examples.join("finance_math"), &snapshot.path().join("finance_math"));
         let asset = Program::compile(&finance.join("asset"), "asset", true);
         let reserve = Program::compile(&finance.join("reserve"), "reserve", false);
         let state_lock = Program::compile(&finance.join("concentrated-state-lock"), "claim-state-lock", false);

@@ -86,6 +86,7 @@ pub(super) fn run(
         wallet,
         [&points[6], &points[7], &points[8], &points[11], &points[5], &points[12]].map(Clone::clone),
         second_live.position.boundaries[1],
+        "concentrated-fund-adjacent-range-for-donations",
     )?;
     let (same_pool, same_pool_cells) = swap_transcript::run(
         node,
