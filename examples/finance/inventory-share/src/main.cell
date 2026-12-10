@@ -1,0 +1,146 @@
+module finance_inventory_share;
+
+use finance_layouts::ShareData;
+
+public const MINIMUM_SHARES: u64 = 1000;
+public const SHARES_PER_INITIAL_UNIT: u64 = 1000;
+private const MAX_AMOUNT: u64 = 1000000000000;
+private const CONFIG_BYTES: u64 = 128;
+
+public resource InventoryShareConfig has store {
+    asset_a: Hash,
+    asset_b: Hash,
+    authority: Hash,
+    permissions: u64,
+    maximum_charge: u64,
+    maximum_rebate: u64,
+    total_shares: u64,
+}
+
+public struct InventoryShareQuote {
+    accepted: bool,
+    supply: u64,
+    stock_b: u64,
+    fee_a: u64,
+    fee_b: u64,
+}
+
+private fn invalid_quote() -> InventoryShareQuote {
+    return new InventoryShareQuote { accepted: false, supply: 0, stock_b: 0, fee_a: 0, fee_b: 0 };
+}
+
+private fn proportional(balance: u64, shares: u64, supply: u64, add: bool) -> u64 {
+    let product = balance as u128 * shares as u128;
+    let rounding = if add { supply - 1 } else { 0 };
+    let amount = (product + rounding as u128) / supply as u128;
+    if amount > MAX_AMOUNT as u128 {
+        return MAX_AMOUNT + 1;
+    }
+    return amount as u64;
+}
+
+public fn quote_inventory_shares(stock_b: u64, fee_a: u64, fee_b: u64, supply: u64, shares: u64, add: bool) -> InventoryShareQuote {
+    if (stock_b == 0) || (stock_b > MAX_AMOUNT) || (fee_a > MAX_AMOUNT) || (fee_b > MAX_AMOUNT) ||
+        (supply < MINIMUM_SHARES) || (supply > MAX_AMOUNT) || (shares == 0) || (shares > MAX_AMOUNT) {
+        return invalid_quote();
+    }
+    if (add && (shares > MAX_AMOUNT - supply)) || (!add && (shares > supply - MINIMUM_SHARES)) {
+        return invalid_quote();
+    }
+    let next_supply = if add { supply + shares } else { supply - shares };
+    let stock = proportional(stock_b, shares, supply, add);
+    let a = proportional(fee_a, shares, supply, add);
+    let b = proportional(fee_b, shares, supply, add);
+    if (stock == 0) || (stock > MAX_AMOUNT) || (a > MAX_AMOUNT) || (b > MAX_AMOUNT) {
+        return invalid_quote();
+    }
+    return new InventoryShareQuote { accepted: true, supply: next_supply, stock_b: stock, fee_a: a, fee_b: b };
+}
+
+private struct Scope has fixed, serializable {
+    pool: Hash,
+    controller: Hash,
+}
+
+public fn inventory_share_scope(pool: Hash, controller: Hash) -> Hash {
+    return ckb::hash_data_packed(new Scope { pool, controller });
+}
+
+private fn read_prior_supply(pool: Hash, controller: Hash) -> u64 {
+    let book = source::input(0);
+    ckb::require_cell_type_script_hash_type(book, controller, 4);
+    ckb::require_cell_type_hash(book, pool);
+    let config = source::input(11);
+    ckb::require_cell_lock_hash(config, ckb::cell_lock_hash(book));
+    return ckb::input::<InventoryShareConfig>(11).data.total_shares;
+}
+
+private fn read_next_supply(pool: Hash, controller: Hash) -> u64 {
+    let book = source::output(0);
+    ckb::require_cell_type_script_hash_type(book, controller, 4);
+    ckb::require_cell_type_hash(book, pool);
+    let config = source::output(11);
+    ckb::require_cell_lock_hash(config, ckb::cell_lock_hash(book));
+    return ckb::output::<InventoryShareConfig>(11).data.total_shares;
+}
+
+public action verify() -> u64 {
+    let inputs = ckb::cell_count(source::input(0));
+    let outputs = ckb::cell_count(source::output(0));
+    require (inputs <= 32) && (outputs <= 32);
+    let group_inputs = ckb::cell_count(source::group_input(0));
+    let group_outputs = ckb::cell_count(source::group_output(0));
+    let mut incoming: u128 = 0;
+    let mut outgoing: u128 = 0;
+    let mut pool = Hash::zero();
+    let mut controller = Hash::zero();
+    let mut i = 0;
+    while i < group_inputs {
+        let cell = source::group_input(i);
+        require ckb::cell_data_size(cell) == 80;
+        let data = ckb::group_input::<ShareData>(i).data;
+        require (data.amount > 0) && (data.amount <= MAX_AMOUNT as u128);
+        ckb::require_cell_type_args32(cell, inventory_share_scope(data.pool, data.pool_code).0);
+        incoming = incoming + data.amount;
+        pool = data.pool;
+        controller = data.pool_code;
+        i = i + 1;
+    }
+    i = 0;
+    while i < group_outputs {
+        let cell = source::group_output(i);
+        require ckb::cell_data_size(cell) == 80;
+        let data = ckb::group_output::<ShareData>(i).data;
+        require (data.amount > 0) && (data.amount <= MAX_AMOUNT as u128);
+        ckb::require_cell_type_args32(cell, inventory_share_scope(data.pool, data.pool_code).0);
+        outgoing = outgoing + data.amount;
+        pool = data.pool;
+        controller = data.pool_code;
+        i = i + 1;
+    }
+    require (pool != Hash::zero()) && (controller != Hash::zero()) &&
+        (incoming <= MAX_AMOUNT as u128) && (outgoing <= MAX_AMOUNT as u128);
+    let book_input = source::input(0);
+    let book_output = source::output(0);
+    let consumes = (inputs != 0) && ckb::cell_has_type(book_input) && (ckb::cell_type_hash(book_input) == pool);
+    let creates = (outputs != 0) && ckb::cell_has_type(book_output) && (ckb::cell_type_hash(book_output) == pool);
+    if !consumes && !creates {
+        require incoming == outgoing;
+        return 0;
+    }
+    require creates;
+    let after_config = source::output(11);
+    require (outputs > 11) && !ckb::cell_has_type(after_config) && (ckb::cell_data_size(after_config) == CONFIG_BYTES);
+    let after = read_next_supply(pool, controller);
+    require (after >= MINIMUM_SHARES) && (after <= MAX_AMOUNT);
+    if !consumes {
+        require (group_inputs == 0) && (outgoing == after as u128);
+        return 0;
+    }
+    let before_config = source::input(11);
+    require (inputs > 11) && !ckb::cell_has_type(before_config) && (ckb::cell_data_size(before_config) == CONFIG_BYTES);
+    let before = read_prior_supply(pool, controller);
+    require (before >= MINIMUM_SHARES) && (before <= MAX_AMOUNT);
+    require outgoing + before as u128 == incoming + after as u128;
+    return 0;
+}

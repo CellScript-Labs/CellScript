@@ -7,6 +7,7 @@ entry = "src/main.cell"
 
 [dependencies]
 finance_inventory_curve = { path = "../inventory-curve" }
+finance_inventory_share = { path = "../inventory-share" }
 finance_inventory_hook = { path = "../inventory-hook" }
 finance_layouts = { path = "../layouts" }
 

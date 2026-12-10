@@ -8,7 +8,7 @@ pub(super) const ALL_RETURNS: u64 = 15_592;
 pub(super) const AFTER_SWAP_CALLBACK: u64 = 1 << 7;
 const CHECK_ONLY: u64 = 232;
 
-fn quote(pool: &Pool, trade: Trade, after: ExtensionAdjustment) -> Result<CurveQuote> {
+pub(super) fn quote(pool: &Pool, trade: Trade, after: ExtensionAdjustment) -> Result<CurveQuote> {
     let amount = if matches!(trade.mode, 1 | 2) {
         Amount::ExactInput { gross: trade.specified, minimum_output: trade.limit }
     } else {

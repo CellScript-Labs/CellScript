@@ -20,6 +20,20 @@ pub struct LiquidityDeployment {
     pub delivery: QuoteDelivery,
 }
 
+#[allow(dead_code)] // Used by the shared inventory deployment.
+pub struct ShareDeployment {
+    pub share_code: [u8; 32],
+    pub minimum_code: [u8; 32],
+    pub delivery: QuoteDelivery,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Profile {
+    Wallet,
+    Returns,
+    Shares,
+}
+
 fn literal(hash: &[u8; 32]) -> String {
     let bytes = hash.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
     format!("Hash::from_bytes(b\"{bytes}\")")
@@ -32,7 +46,7 @@ pub fn write_controller(
     delivery: QuoteDelivery,
     liquidity: Option<LiquidityDeployment>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    write_profile(package, deployment, delivery, liquidity, false)
+    write_profile(package, deployment, delivery, liquidity, Profile::Wallet, None)
 }
 
 #[allow(dead_code)] // Used by the return-delta deployment lane.
@@ -42,7 +56,18 @@ pub fn write_return_controller(
     delivery: QuoteDelivery,
     liquidity: LiquidityDeployment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    write_profile(package, deployment, delivery, Some(liquidity), true)
+    write_profile(package, deployment, delivery, Some(liquidity), Profile::Returns, None)
+}
+
+#[allow(dead_code)] // Used by the shared inventory deployment.
+pub fn write_share_controller(
+    package: &Path,
+    deployment: DeploymentCode,
+    delivery: QuoteDelivery,
+    shares: ShareDeployment,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let liquidity = LiquidityDeployment { owner: [0; 32], delivery: shares.delivery };
+    write_profile(package, deployment, delivery, Some(liquidity), Profile::Shares, Some((shares.share_code, shares.minimum_code)))
 }
 
 fn write_profile(
@@ -50,8 +75,10 @@ fn write_profile(
     deployment: DeploymentCode,
     delivery: QuoteDelivery,
     liquidity: Option<LiquidityDeployment>,
-    return_deltas: bool,
+    profile: Profile,
+    share_codes: Option<([u8; 32], [u8; 32])>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let return_deltas = profile != Profile::Wallet;
     fs::create_dir_all(package.join("src"))?;
     let manifest = r#"[package]
 cellscript_version = ">=0.33.0-alpha.2"
@@ -75,21 +102,41 @@ target_profile = "ckb"
     };
     fs::write(package.join("Cell.toml"), manifest)?;
     let mut bindings = Vec::new();
-    let (swap_import, consumer, outputs) = delivery_source(delivery, false, return_deltas, &mut bindings);
+    let (swap_import, consumer, outputs) = delivery_source(delivery, false, profile, &mut bindings);
     let (imports, adjustment) = if let Some(liquidity) = liquidity {
-        let (import, check, count) = delivery_source(liquidity.delivery, true, return_deltas, &mut bindings);
-        let adjust = if return_deltas { "inventory_return_adjustment_hash" } else { "inventory_adjustment_hash" };
+        let (import, check, count) = delivery_source(liquidity.delivery, true, profile, &mut bindings);
+        let adjust = match profile {
+            Profile::Wallet => "inventory_adjustment_hash",
+            Profile::Returns => "inventory_return_adjustment_hash",
+            Profile::Shares => "inventory_share_adjustment_hash",
+        };
         let mut imports = format!("{swap_import}\nuse finance_inventory_settlement::{adjust};");
         if import != swap_import {
             imports.push_str(&format!("\n{import}"));
         }
         let owner = literal(&liquidity.owner);
+        let (output_count, share_guard, adjustment_args) = if let Some((code, _)) = &share_codes {
+            let code = literal(code);
+            (
+                "adjustment_outputs".to_owned(),
+                format!(
+                    "let stock_change = (mode == 20) || (mode == 21);
+        let adjustment_outputs: u64 = if stock_change {{ {} }} else {{ {count} }};
+        require stock_change || ((shares == 0) && (a_limit == 0));",
+                    count + 1
+                ),
+                format!("new InventoryShareTerms {{ share_code: {code}, shares, a_limit }}"),
+            )
+        } else {
+            (count.to_string(), String::new(), owner)
+        };
         let require_no_swap_return = if return_deltas { "require (after_charge == 0) && (after_rebate == 0);" } else { "" };
         let branch = format!(
             r#"if (mode >= 20) && (mode <= 24) {{
-        require ckb::cell_count(source::output(0)) == {count};
+        {share_guard}
+        require ckb::cell_count(source::output(0)) == {output_count};
         {require_no_swap_return}
-        let observed = {adjust}(intent, deployment, own, {owner});
+        let observed = {adjust}(intent, deployment, own, {adjustment_args});
         require (observed != Hash::zero()) && (observed == expected);
         {check}
         return 0;
@@ -117,6 +164,28 @@ target_profile = "ckb"
     } else {
         template.into()
     };
+    let template = if let Some((share, minimum)) = share_codes {
+        template
+            .replace("// INVENTORY_IMPORTS", "// INVENTORY_IMPORTS\nuse finance_inventory_settlement::InventoryShareTerms;")
+            .replace(
+                "witness after_rebate: u64, witness expected:",
+                "witness after_rebate: u64, witness shares: u64, witness a_limit: u64, witness expected:",
+            )
+            .replace("valid_inventory_return_genesis", "valid_inventory_share_genesis")
+            .replace(
+                "require valid_inventory_share_genesis(deployment, own);",
+                &format!("require valid_inventory_share_genesis(deployment, own, {}, {});", literal(&share), literal(&minimum)),
+            )
+            .replace("inventory_return_settlement_hash", "inventory_share_swap_hash")
+            .replace(
+                "require ckb::cell_count(source::input(0)) == 14;",
+                "let execution_inputs: u64 = if mode == 21 { 15 } else { 14 };
+    require ckb::cell_count(source::input(0)) == execution_inputs;",
+            )
+            .replace("// INVENTORY_ADJUSTMENT", "// INVENTORY_ADJUSTMENT\n    require (shares == 0) && (a_limit == 0);")
+    } else {
+        template
+    };
     let source = template
         .replace("// INVENTORY_IMPORTS", &imports)
         .replace("// INVENTORY_ADJUSTMENT", &adjustment)
@@ -132,25 +201,29 @@ target_profile = "ckb"
 fn delivery_source(
     delivery: QuoteDelivery,
     adjustment: bool,
-    return_deltas: bool,
+    profile: Profile,
     bindings: &mut Vec<CkbTrustedExternalVerifierConfig>,
 ) -> (String, String, usize) {
     match delivery {
         QuoteDelivery::Direct => {
-            let function = match (return_deltas, adjustment) {
-                (true, true) => "direct_inventory_return_adjustment_hash",
-                (true, false) => "direct_inventory_return_quote_hash",
-                (false, true) => "direct_inventory_adjustment_hash",
-                (false, false) => "direct_inventory_quote_hash",
+            let function = match (profile, adjustment) {
+                (Profile::Shares, true) => "direct_inventory_share_adjustment_hash",
+                (Profile::Shares, false) => "direct_inventory_share_quote_hash",
+                (Profile::Returns, true) => "direct_inventory_return_adjustment_hash",
+                (Profile::Returns, false) => "direct_inventory_return_quote_hash",
+                (Profile::Wallet, true) => "direct_inventory_adjustment_hash",
+                (Profile::Wallet, false) => "direct_inventory_quote_hash",
             };
             (format!("use finance_inventory_hook::{function};"), format!("require {function}() == expected;"), 14)
         }
         QuoteDelivery::Child { code, dependency_index } => {
-            let entry = match (return_deltas, adjustment) {
-                (true, true) => "return_adjustment_child",
-                (true, false) => "return_child",
-                (false, true) => "adjustment_child",
-                (false, false) => "child",
+            let entry = match (profile, adjustment) {
+                (Profile::Shares, true) => "share_adjustment_child",
+                (Profile::Shares, false) => "share_child",
+                (Profile::Returns, true) => "return_adjustment_child",
+                (Profile::Returns, false) => "return_child",
+                (Profile::Wallet, true) => "adjustment_child",
+                (Profile::Wallet, false) => "child",
             };
             bindings.push(CkbTrustedExternalVerifierConfig {
                 proof_policy: None,
@@ -174,11 +247,16 @@ fn delivery_source(
             )
         }
         QuoteDelivery::Receipt { code } => {
-            let operation = if return_deltas { "inventory_return_operation_hash" } else { "inventory_operation_hash" };
+            let operation = match profile {
+                Profile::Shares => "inventory_share_operation_hash",
+                Profile::Returns => "inventory_return_operation_hash",
+                Profile::Wallet => "inventory_operation_hash",
+            };
+            let receipt_index = if profile == Profile::Shares && adjustment { "if stock_change { 15 } else { 14 }" } else { "14" };
             (
             format!("use finance_inventory_hook::{operation};"),
             format!(
-                "let receipt = source::output(14);\n    ckb::require_cell_type_script_hash_type(receipt, {}, 4);\n    ckb::require_cell_type_args32(receipt, own.0);\n    require ckb::cell_data_size(receipt) == 113;\n    require ckb::cell_data_blake2b_span(receipt, 0, 32) == ckb::hash_data_packed({operation}());\n    require ckb::cell_data_blake2b_span(receipt, 32, 81) == expected;",
+                "let receipt = source::output({receipt_index});\n    ckb::require_cell_type_script_hash_type(receipt, {}, 4);\n    ckb::require_cell_type_args32(receipt, own.0);\n    require ckb::cell_data_size(receipt) == 113;\n    require ckb::cell_data_blake2b_span(receipt, 0, 32) == ckb::hash_data_packed({operation}());\n    require ckb::cell_data_blake2b_span(receipt, 32, 81) == expected;",
                 literal(&code),
             ),
             15,

@@ -1434,6 +1434,24 @@ from signed predecessors and successors. It checks the authority and
 wallet entry bindings, exact-result replay, and each rejection for an
 ungranted phase. [Version 2 contract](../finance/inventory-settlement/README.md#version-2-returned-deltas)
 
+### Shared inventory liquidity
+
+Run `--lane inventory-shares` on the pinned node with Developer defaults
+and again with `--artifact-assurance independent`. For each delivery path,
+an independently funded provider joins an active pool, contributes stock
+and both accrued LP fees, transfers part of the resulting position and
+redeems the remaining shares. The lane records the signed mint, transfer,
+redemption, capacity refund and verifier rejections.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-inventory-assurance \
+  target/inventory-shares-developer target/inventory-shares-architect \
+  --cellc target/debug/cellc
+```
+
+[Version 3 contract](../finance/inventory-settlement/README.md#version-3-shared-inventory-liquidity)
+
 ### Check-only pool lifecycle hooks
 
 Run `--lane hook-lifecycle-type` and `--lane hook-lifecycle-child` with the

@@ -263,7 +263,7 @@ fn run(route: Delivery) -> Vec<(u64, usize)> {
     let temporary = tempfile::tempdir().unwrap();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let root = temporary.path().join("finance");
-    for name in ["inventory-hook", "inventory-curve", "inventory-settlement", "asset", "layouts"] {
+    for name in ["inventory-hook", "inventory-curve", "inventory-settlement", "inventory-share", "asset", "layouts"] {
         copy_package(&examples.join("finance").join(name), &root.join(name));
     }
     copy_package(&examples.join("finance_math"), &temporary.path().join("finance_math"));

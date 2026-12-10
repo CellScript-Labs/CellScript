@@ -134,3 +134,30 @@ for each absent result permission. The check-only pool runs the same
 curve with zero returns. Version 1 continues to use its 80-byte entry and
 its existing charge and rebate flags.
 [Inventory node commands](../../ckb-sdk-builder/README.md#inventory-return-delta-permissions)
+
+## Version 3 shared inventory liquidity
+
+Independent providers can hold and transfer fungible shares in a version 3
+pool. A share entitles its holder to a fraction of unsold B and the two
+accrued LP fee vaults. The curve keeps its A principal in the pool to back
+redemption of every sold unit. Protocol fees and extension backing have
+their own withdrawal rules.
+
+Genesis issues 1,000 shares per unit of unsold B and sends 1,000 of those
+shares to the irredeemable minimum Lock. During mint, a provider contributes
+their fraction of each eligible balance, rounded up. During redemption, the
+holder receives their fraction rounded down. Each fraction uses outstanding
+supply immediately before settlement. The stock quote must be positive.
+The provider signs the number of shares, the stock quantity and independent
+A and aggregate B limits. The B limit includes any applicable extension
+charge or rebate. A full burn returns the consumed share Cell's capacity to
+the holder.
+
+The 128-byte configuration appends outstanding supply to the version 2
+configuration. Only a validated stock add or remove can change supply.
+The 112-byte witness puts the share amount and A limit before the expected
+result hash. Every route uses the same share Type, pool accounting,
+return permissions and signed limits. The child and receipt carry the
+curve and extension result. The controller separately checks the LP fee
+postings and the share group against the transaction.
+[Inventory share acceptance](../../ckb-sdk-builder/README.md#shared-inventory-liquidity)

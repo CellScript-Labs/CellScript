@@ -20,9 +20,9 @@ struct Posting {
     quote: [u64; 10],
 }
 
-fn observed_inputs(raw: &packed::RawTransaction, case: &Value) -> Result<Vec<Cell>> {
+pub(super) fn observed_inputs(raw: &packed::RawTransaction, case: &Value) -> Result<Vec<Cell>> {
     let records = case["inputs"].as_array().context("missing inventory input Cells")?;
-    ensure!(records.len() == raw.inputs().len() && records.len() == 14, "invalid inventory input extent");
+    ensure!(records.len() == raw.inputs().len(), "invalid inventory input extent");
     raw.inputs()
         .into_iter()
         .zip(records)
@@ -36,7 +36,7 @@ fn observed_inputs(raw: &packed::RawTransaction, case: &Value) -> Result<Vec<Cel
         .collect()
 }
 
-fn balances(inputs: &[Cell], outputs: &[Cell]) -> Result<([u128; 10], [u128; 10])> {
+pub(super) fn balances(inputs: &[Cell], outputs: &[Cell]) -> Result<([u128; 10], [u128; 10])> {
     let mut opening = [0; 10];
     let mut closing = opening;
     for index in 1..11 {
@@ -57,7 +57,7 @@ fn balances(inputs: &[Cell], outputs: &[Cell]) -> Result<([u128; 10], [u128; 10]
     Ok((opening, closing))
 }
 
-fn reconcile_swap(book: &[u8], opening: [u128; 10], order: [u64; 7]) -> Result<(Vec<u8>, [u128; 10], [u64; 10])> {
+pub(super) fn reconcile_swap(book: &[u8], opening: [u128; 10], order: [u64; 7]) -> Result<(Vec<u8>, [u128; 10], [u64; 10])> {
     let [mode, specified, limit, charge, rebate, after_charge, after_rebate] = order.map(u128::from);
     let exact_input = matches!(mode, 1 | 2);
     let buy = matches!(mode, 1 | 10);
@@ -119,7 +119,7 @@ fn reconcile_swap(book: &[u8], opening: [u128; 10], order: [u64; 7]) -> Result<(
     Ok((next_book, next, quote))
 }
 
-fn reconcile_adjustment(book: &[u8], opening: [u128; 10], order: [u64; 7]) -> Result<(Vec<u8>, [u128; 10], [u64; 10])> {
+pub(super) fn reconcile_adjustment(book: &[u8], opening: [u128; 10], order: [u64; 7]) -> Result<(Vec<u8>, [u128; 10], [u64; 10])> {
     let [mode, units, limit, charge, rebate, after_charge, after_rebate] = order;
     ensure!(matches!(mode, 20 | 21) && after_charge == 0 && after_rebate == 0, "swap return appeared in a stock adjustment");
     let add = mode == 20;
@@ -131,7 +131,7 @@ fn reconcile_adjustment(book: &[u8], opening: [u128; 10], order: [u64; 7]) -> Re
     let inventory = word(book, 0)?;
     let remaining = word(book, 40)?;
     ensure!(
-        (1..=120).contains(&inventory) && remaining <= inventory && opening[1] == u128::from(remaining),
+        (1..=1_000_000_000_000).contains(&inventory) && remaining <= inventory && opening[1] == u128::from(remaining),
         "starting liquidity does not match the book"
     );
     let inventory = (inventory + stock_in).checked_sub(stock_out).context("overdrawn inventory")?;
@@ -147,7 +147,7 @@ fn reconcile_adjustment(book: &[u8], opening: [u128; 10], order: [u64; 7]) -> Re
     Ok((next_book, next, [inventory, remaining, stock_in, stock_out, debit, payout, charge, rebate, 0, 0]))
 }
 
-fn require_rejection(case: &Value, name: &str, codes: &[&Value], error: u64) -> Result<()> {
+pub(super) fn require_rejection(case: &Value, name: &str, codes: &[&Value], error: u64) -> Result<()> {
     let reason = case["observation"]["reason"].as_str().context("missing inventory rejection reason")?.to_ascii_lowercase();
     ensure!(
         case["status"] == "node-dry-run-rejected"
@@ -167,6 +167,7 @@ fn reconcile(case: &Value, delivery: &str, previous: &BTreeMap<Vec<u8>, packed::
     let tx = signed(case)?;
     let raw = tx.raw();
     let inputs = observed_inputs(&raw, case)?;
+    ensure!(inputs.len() == 14, "wrong return-order input extent");
     let count = if delivery == "receipt" { 15 } else { 14 };
     ensure!(raw.outputs().len() == count, "wrong receipt extent for {delivery}");
     let outputs = (0..count).map(|index| output(&raw, index)).collect::<Result<Vec<_>>>()?;

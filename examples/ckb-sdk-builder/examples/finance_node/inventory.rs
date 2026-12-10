@@ -6,7 +6,10 @@ use super::{
     bundle::{self, submit_checked_with_budget},
     concentrated_swaps::{Amount, Direction},
     inventory_curve::{Curve, CurveQuote, CurveSnapshot, FeeTerms},
-    inventory_deployment::{write_controller, write_return_controller, DeploymentCode, LiquidityDeployment, QuoteDelivery},
+    inventory_deployment::{
+        write_controller, write_return_controller, write_share_controller, DeploymentCode, LiquidityDeployment, QuoteDelivery,
+        ShareDeployment,
+    },
     protocol::{deploy_and_fund, issue_asset, token_cell, value},
     route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{
@@ -45,17 +48,24 @@ const ADJUSTMENT_DEPENDENCY: usize = CHILD_DEPENDENCY + 1;
 mod liquidity;
 #[path = "inventory_returns.rs"]
 mod returns;
+#[path = "inventory_shares.rs"]
+mod shares;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Profile {
     Swap,
     Liquidity,
     ReturnDeltas,
+    Shares,
 }
 
 impl Profile {
     fn liquidity(self) -> bool {
         self != Self::Swap
+    }
+
+    fn return_deltas(self) -> bool {
+        matches!(self, Self::ReturnDeltas | Self::Shares)
     }
 }
 
@@ -80,6 +90,7 @@ struct Programs {
     controller: Program,
     callback: Option<Program>,
     adjustment: Option<Program>,
+    shares: Option<shares::Programs>,
     profile: Profile,
 }
 
@@ -93,7 +104,8 @@ impl Programs {
         route: Route,
         profile: Profile,
     ) -> Result<Self> {
-        let return_deltas = profile == Profile::ReturnDeltas;
+        let return_deltas = profile.return_deltas();
+        let shared = profile == Profile::Shares;
         let artifacts = node.run_dir.join("artifacts");
         let compile = |package: &Path, name: &str, entry| {
             Program::compile_entry(package, name, EntrySelection::Action(entry), cellc, node, &artifacts)
@@ -103,12 +115,26 @@ impl Programs {
             Route::Child => Some(compile(
                 &root.join("inventory-hook"),
                 "inventory-child-result",
-                if return_deltas { "return_child" } else { "child" }.into(),
+                if shared {
+                    "share_child"
+                } else if return_deltas {
+                    "return_child"
+                } else {
+                    "child"
+                }
+                .into(),
             )?),
             Route::Receipt => Some(compile(
                 &root.join("inventory-hook"),
                 "inventory-receipt-type",
-                if return_deltas { "return_receipt" } else { "receipt" }.into(),
+                if shared {
+                    "share_receipt"
+                } else if return_deltas {
+                    "return_receipt"
+                } else {
+                    "receipt"
+                }
+                .into(),
             )?),
         };
         let delivery = match route {
@@ -124,12 +150,26 @@ impl Programs {
             (true, Route::Child) => Some(compile(
                 &root.join("inventory-hook"),
                 "inventory-adjustment-child",
-                if return_deltas { "return_adjustment_child" } else { "adjustment_child" }.into(),
+                if shared {
+                    "share_adjustment_child"
+                } else if return_deltas {
+                    "return_adjustment_child"
+                } else {
+                    "adjustment_child"
+                }
+                .into(),
             )?),
             (true, Route::Receipt) => Some(compile(
                 &root.join("inventory-hook"),
                 "inventory-adjustment-receipt",
-                if return_deltas { "return_adjustment_receipt" } else { "adjustment_receipt" }.into(),
+                if shared {
+                    "share_adjustment_receipt"
+                } else if return_deltas {
+                    "return_adjustment_receipt"
+                } else {
+                    "adjustment_receipt"
+                }
+                .into(),
             )?),
             _ => None,
         };
@@ -147,20 +187,34 @@ impl Programs {
         let package = root.join(format!("inventory-parent-{}", route.name()));
         let deployment =
             DeploymentCode { custody: hash(custody.code()), asset: hash(asset.code()), signer: node.secp_code.as_slice().try_into()? };
-        if return_deltas {
-            write_return_controller(&package, deployment, delivery, liquidity.context("missing liquidity deployment")?)
-                .map_err(anyhow::Error::from_boxed)?;
+        let shares = if shared {
+            let share = compile(&root.join("inventory-share"), "inventory-share", "verify".into())?;
+            let minimum = Program::compile(&root.join("minimum"), "inventory-minimum", false, cellc, node, &artifacts)?;
+            let liquidity = liquidity.context("missing liquidity deployment")?;
+            let pins =
+                ShareDeployment { share_code: hash(share.code()), minimum_code: hash(minimum.code()), delivery: liquidity.delivery };
+            write_share_controller(&package, deployment, delivery, pins).map_err(anyhow::Error::from_boxed)?;
+            Some(shares::Programs { share, minimum })
         } else {
-            write_controller(&package, deployment, delivery, liquidity).map_err(anyhow::Error::from_boxed)?;
-        }
+            if return_deltas {
+                write_return_controller(&package, deployment, delivery, liquidity.context("missing liquidity deployment")?)
+                    .map_err(anyhow::Error::from_boxed)?;
+            } else {
+                write_controller(&package, deployment, delivery, liquidity).map_err(anyhow::Error::from_boxed)?;
+            }
+            None
+        };
         let name = format!("inventory-controller-{}", route.name());
-        Ok(Self { controller: compile(&package, &name, "verify".into())?, callback, adjustment, profile })
+        Ok(Self { controller: compile(&package, &name, "verify".into())?, callback, adjustment, shares, profile })
     }
 
     fn installed<'a>(&'a self, asset: &'a Program, custody: &'a Program) -> Vec<&'a Program> {
         let mut installed = vec![&self.controller, asset, custody];
         installed.extend(&self.callback);
         installed.extend(&self.adjustment);
+        if let Some(shares) = &self.shares {
+            installed.extend([&shares.share, &shares.minimum]);
+        }
         installed
     }
 }
@@ -242,15 +296,12 @@ impl Trade {
         }
     }
 
-    fn witness(self, controller: &Program, expected: [u8; 32]) -> Result<packed::WitnessArgs> {
-        self.witness_order(controller, expected, None)
-    }
-
     fn witness_order(
         self,
         controller: &Program,
         expected: [u8; 32],
         after: Option<ExtensionAdjustment>,
+        shares: Option<[u64; 2]>,
     ) -> Result<packed::WitnessArgs> {
         let words = |effect| {
             Ok::<[Arg; 2], anyhow::Error>(match effect {
@@ -264,6 +315,9 @@ impl Trade {
         if let Some(after) = after {
             args.extend(words(after)?);
         }
+        if let Some(shares) = shares {
+            args.extend(shares.map(Arg::U64));
+        }
         args.push(Arg::Hash(expected));
         controller.witness(&args)
     }
@@ -276,6 +330,8 @@ struct Pool {
     state: CurveSnapshot,
     revision: u64,
     authority_wallet: Option<[packed::OutPoint; 3]>,
+    share_funding: Option<shares::Funding>,
+    last_extra: Option<packed::OutPoint>,
 }
 
 fn genesis(node: &mut Backend, programs: &Programs, asset: &Program, custody: &Program, lifecycle: bool) -> Result<Pool> {
@@ -292,8 +348,17 @@ fn genesis_with_permissions(
 ) -> Result<Pool> {
     let installed = programs.installed(asset, custody);
     let base_dependencies = node.deps.clone();
-    let [mut trader, mut issuer, mut authority] =
-        deploy_and_fund(node, &installed, [(TRADER, 4 + usize::from(lifecycle)), (ISSUER, 1), (AUTHORITY, usize::from(lifecycle))])?;
+    let shared = programs.shares.is_some();
+    let [mut trader, mut issuer, mut authority, mut investor] = deploy_and_fund(
+        node,
+        &installed,
+        [
+            (TRADER, 4 + usize::from(lifecycle) + 2 * usize::from(shared)),
+            (ISSUER, 1),
+            (AUTHORITY, usize::from(lifecycle)),
+            (shares::INVESTOR, 2 * usize::from(shared)),
+        ],
+    )?;
     let code_dependencies = node.deps[base_dependencies.len()..].to_vec();
     node.deps = base_dependencies[..2].iter().cloned().chain(code_dependencies).collect();
     for (slot, callback) in [(CHILD_DEPENDENCY, &programs.callback), (ADJUSTMENT_DEPENDENCY, &programs.adjustment)] {
@@ -323,6 +388,22 @@ fn genesis_with_permissions(
     } else {
         None
     };
+    let investor_cells = if shared {
+        let outputs = vec![
+            token_cell(asset, node, &a, TRADER, value(node, &a_point)? - 200)?,
+            token_cell(asset, node, &b, TRADER, value(node, &b_point)? - 200)?,
+            token_cell(asset, node, &a, shares::INVESTOR, 200)?,
+            token_cell(asset, node, &b, shares::INVESTOR, 200)?,
+            cell(node.owner(TRADER), None, vec![]),
+        ];
+        let tx = node.build(&[a_point, b_point, trader.funding()?], outputs, 4, vec![])?;
+        let points = node.commit(&node.sign(&tx)?, "fund-independent-inventory-provider")?;
+        a_point = points[0].clone();
+        b_point = points[1].clone();
+        Some([points[2].clone(), points[3].clone(), investor.funding()?])
+    } else {
+        None
+    };
     let funding = trader.funding()?;
     let custody_capacity = trader.funding()?;
     let sponsor = trader.funding()?;
@@ -331,23 +412,27 @@ fn genesis_with_permissions(
     let lock = custody.script(identity.calc_script_hash().as_slice());
     let curve = Curve::new(100, 2, 1).map_err(|error| anyhow!("inventory curve: {error:?}"))?;
     let state = curve.snapshot(10).map_err(|error| anyhow!("initial inventory: {error:?}"))?;
-    let config = programs.controller.data(
-        "InventoryConfig",
-        &[
-            ("asset_a", a.calc_script_hash().as_slice().to_vec()),
-            ("asset_b", b.calc_script_hash().as_slice().to_vec()),
-            ("authority", node.owner(AUTHORITY).calc_script_hash().as_slice().to_vec()),
-            ("permissions", permissions.to_le_bytes().to_vec()),
-            ("maximum_charge", 8u64.to_le_bytes().to_vec()),
-            ("maximum_rebate", 4u64.to_le_bytes().to_vec()),
-        ],
-    )?;
+    let mut fields = vec![
+        ("asset_a", a.calc_script_hash().as_slice().to_vec()),
+        ("asset_b", b.calc_script_hash().as_slice().to_vec()),
+        ("authority", node.owner(AUTHORITY).calc_script_hash().as_slice().to_vec()),
+        ("permissions", permissions.to_le_bytes().to_vec()),
+        ("maximum_charge", 8u64.to_le_bytes().to_vec()),
+        ("maximum_rebate", 4u64.to_le_bytes().to_vec()),
+    ];
+    let initial_shares = state.inventory_b * shares::UNITS_PER_INITIAL_B;
+    let config = if shared {
+        fields.push(("total_shares", initial_shares.to_le_bytes().to_vec()));
+        programs.controller.data("InventoryShareConfig", &fields)?
+    } else {
+        programs.controller.data("InventoryConfig", &fields)?
+    };
     let vault = |kind: &packed::Script, amount: u128| -> Result<Cell> {
         Ok(cell(lock.clone(), Some(kind.clone()), asset.data("AssetData", &[("amount", amount.to_le_bytes().to_vec())])?))
     };
     let a_wallet = value(node, &a_point)?.checked_sub(state.reserve_a + 2).context("initial A balance")?;
     let b_wallet = value(node, &b_point)?.checked_sub(u128::from(state.inventory_b) + 2).context("initial B balance")?;
-    let outputs = vec![
+    let mut outputs = vec![
         cell(lock.clone(), Some(identity.clone()), book(&programs.controller, curve, state, 0)?),
         vault(&a, state.reserve_a)?,
         vault(&b, state.inventory_b.into())?,
@@ -362,13 +447,20 @@ fn genesis_with_permissions(
         cell(lock, None, config),
         cell(node.owner(AUTHORITY), None, vec![]),
     ];
+    let mut inputs = vec![funding, a_point, b_point, custody_capacity];
+    if let Some(shares) = &programs.shares {
+        inputs.push(trader.funding()?);
+        outputs.push(shares.cell(&identity, node.owner(TRADER), initial_shares - shares::MINIMUM)?);
+        outputs.push(shares.cell(&identity, shares.minimum.script(&[]), shares::MINIMUM)?);
+    }
     let order = Trade { mode: 0, specified: 0, limit: 0, extension: ExtensionAdjustment::None };
-    let witness = if programs.profile == Profile::ReturnDeltas {
-        order.witness_order(&programs.controller, [0; 32], Some(ExtensionAdjustment::None))?
-    } else {
-        order.witness(&programs.controller, [0; 32])?
-    };
-    let tx = node.build(&[funding, a_point, b_point, custody_capacity], outputs, 12, vec![witness])?;
+    let witness = order.witness_order(
+        &programs.controller,
+        [0; 32],
+        programs.profile.return_deltas().then_some(ExtensionAdjustment::None),
+        shared.then_some([0, 0]),
+    )?;
+    let tx = node.build(&inputs, outputs, 12, vec![witness])?;
     if programs.profile == Profile::ReturnDeltas && permissions == returns::ALL_RETURNS {
         let mut data = tx.outputs_data().into_iter().map(|bytes| bytes.raw_data()).collect::<Vec<_>>();
         let mut wrong = data[11].to_vec();
@@ -378,8 +470,15 @@ fn genesis_with_permissions(
         node.reject(&bad, &programs.controller, &format!("{}-reject-return-without-callback", programs.controller.name), ASSERTION)?;
     }
     let mut points = submit_checked_with_budget(node, &installed, &tx, "inventory-funded-genesis", &BUDGET)?;
+    let share_funding = if let Some(investor_cells) = investor_cells {
+        let funding = shares::Funding { founder: points[13].clone(), investor_cells, transfer: investor.funding()? };
+        points.truncate(13);
+        Some(funding)
+    } else {
+        None
+    };
     points.push(sponsor);
-    Ok(Pool { identity, points, curve, state, revision: 0, authority_wallet })
+    Ok(Pool { identity, points, curve, state, revision: 0, authority_wallet, share_funding, last_extra: None })
 }
 
 struct Candidate {
@@ -515,9 +614,25 @@ fn build_result_candidate(
     after: ExtensionAdjustment,
     quote: Settlement,
 ) -> Result<Candidate> {
+    build_execution(node, programs, asset, pool, trade, after, quote, None)
+}
+
+#[allow(clippy::too_many_arguments)] // Quote and independently constructed share transaction roles.
+fn build_execution(
+    node: &Backend,
+    programs: &Programs,
+    asset: &Program,
+    pool: &Pool,
+    trade: Trade,
+    after: ExtensionAdjustment,
+    quote: Settlement,
+    share: Option<shares::Movement>,
+) -> Result<Candidate> {
     let quote_payload = std::iter::once(1).chain(quote.fields.into_iter().flat_map(u64::to_le_bytes)).collect::<Vec<_>>();
-    let return_deltas = programs.profile == Profile::ReturnDeltas;
-    let entry = trade.witness_order(&programs.controller, hash(&quote_payload), return_deltas.then_some(after))?;
+    let return_deltas = programs.profile.return_deltas();
+    let shared = programs.profile == Profile::Shares;
+    let share_args = shared.then(|| share.as_ref().map_or([0, 0], |movement| [movement.shares, movement.a_limit]));
+    let entry = trade.witness_order(&programs.controller, hash(&quote_payload), return_deltas.then_some(after), share_args)?;
     let mut witnesses = vec![packed::WitnessArgs::default(); 14];
     for index in [0, 3, 12] {
         witnesses[index] = entry.clone();
@@ -530,6 +645,12 @@ fn build_result_candidate(
     for (index, amount) in ASSET_SLOTS.into_iter().zip(quote.balances) {
         outputs[index].1 = Bytes::from(asset.data("AssetData", &[("amount", amount.to_le_bytes().to_vec())])?);
     }
+    let mut inputs = pool.points.clone();
+    if let Some(movement) = share {
+        inputs.extend(movement.prior);
+        outputs[11].1 = Bytes::from(movement.config);
+        outputs.push(movement.successor);
+    }
     let callback = if trade.mode >= 20 { &programs.adjustment } else { &programs.callback };
     if let Some(receipt) = callback.as_ref().filter(|item| item.entry.ends_with("receipt")) {
         let input_type = entry.input_type().to_opt().context("missing signed inventory entry")?.raw_data();
@@ -537,7 +658,13 @@ fn build_result_candidate(
         let pool_hash = pool.identity.calc_script_hash();
         let operation = hash(
             [
-                &[if return_deltas { 2 } else { 1 }],
+                &[if shared {
+                    3
+                } else if return_deltas {
+                    2
+                } else {
+                    1
+                }],
                 pool_hash.as_slice(),
                 predecessor.tx_hash().as_slice(),
                 predecessor.index().as_slice(),
@@ -552,7 +679,7 @@ fn build_result_candidate(
         let occupied = output.occupied_capacity(Capacity::bytes(bytes.len())?)?;
         outputs.push((output.as_builder().capacity(occupied.as_u64()).build(), bytes));
     }
-    let transaction = node.build(&pool.points, outputs, 13, witnesses)?;
+    let transaction = node.build(&inputs, outputs, 13, witnesses)?;
     Ok(Candidate { transaction, balances: quote.balances, observed: None })
 }
 
@@ -718,12 +845,14 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
     Ok(observed)
 }
 
+type SettlementSuccessor = (Curve, CurveSnapshot, [u64; 10]);
+
 fn confirm(
     node: &mut Backend,
     installed: &[&Program],
     pool: &mut Pool,
     candidate: &Candidate,
-    successor: (Curve, CurveSnapshot, [u64; 10]),
+    successor: SettlementSuccessor,
     label: &str,
 ) -> Result<[u128; 10]> {
     let (curve, next, quote) = successor;
@@ -756,6 +885,7 @@ fn confirm(
     node.records.last_mut().context("missing confirmed inventory case")?["inventory_settlement"] =
         json!({"quote": quote, "asset_balances_in_slot_order": actual, "pool": prefixed(pool.identity.calc_script_hash().as_slice())});
     pool.points = points[..14].to_vec();
+    pool.last_extra = points.get(14).cloned();
     pool.curve = curve;
     pool.state = next;
     pool.revision += 1;
@@ -770,13 +900,14 @@ pub(super) fn run(
     profile: Profile,
 ) -> Result<()> {
     let root = node.run_dir.join("packages/finance");
-    for package in ["inventory-settlement", "inventory-curve", "inventory-hook", "asset", "layouts"] {
+    for package in ["inventory-settlement", "inventory-curve", "inventory-hook", "inventory-share", "minimum", "asset", "layouts"] {
         copy_package(&repository.join("examples/finance").join(package), &root.join(package))?;
     }
     copy_package(&repository.join("examples/finance_math"), &node.run_dir.join("packages/finance_math"))?;
-    // Direct quotation also locks the hook library. Pin its environment
-    // before the child and receipt variants compile it as an executable.
-    for package in ["inventory-settlement", "inventory-hook", "asset"] {
+    // Freeze each executable package's environment before a dependent
+    // compilation locks its manifest. The hook and Share Type are also
+    // dependencies of the controller.
+    for package in ["inventory-settlement", "inventory-hook", "inventory-share", "minimum", "asset"] {
         pin_environment(&root.join(package), &node.chain, &node.genesis)?;
     }
     let artifacts = node.run_dir.join("artifacts");
@@ -800,6 +931,7 @@ pub(super) fn run(
         eprintln!("[finance-node] running inventory settlement route {}", route.name());
         let balances = match profile {
             Profile::ReturnDeltas => returns::exercise(node, &programs, &asset, &custody, route, &genesis_dependencies)?,
+            Profile::Shares => shares::exercise(node, &programs, &asset, &custody, route)?,
             Profile::Liquidity => liquidity::exercise(node, &programs, &asset, &custody, route)?,
             Profile::Swap => exercise(node, &programs, &asset, &custody, route)?,
         };

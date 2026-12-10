@@ -47,7 +47,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. [Claim-funded native swaps](#claim-funded-native-pool-swaps) exercise all four direction and amount combinations in signed CKB-VM transactions and commit them on the pinned private node. [Owner-funded storage](#owner-funded-native-pool-storage) grows, contracts and closes an auxiliary pool page with exact refunds. The two [core retirement deployments](#native-pool-retirement) burn their minimum LP and refund deposits on the pinned node, including re-inclusion after rollback and a matched architecture comparison. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The [pinned lifecycle comparison](#pinned-node-check-only-lifecycle) commits both routes in Developer and Architect modes. The separate [inventory result profile](#permissioned-inventory-return-deltas) exercises all four returned-delta permissions. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports both routes in Developer and Architect modes. The [governed concentrated pool](#governed-concentrated-lp-fees) commits an exact fee policy, authenticates signed updates and per-operation rate selection, and settles cross-tick LP accrual. The [concentrated protocol treasury](#concentrated-protocol-fee-custody) separates protocol accrual from LP growth and pays the signing beneficiary out of real reserves. The [matched custody comparison](#matched-concentrated-treasury-custody) covers in-pool and independent reserves under the same signed policy, trades and collections. Both custody models support [reserve-backed protocol fee Claims](#matched-concentrated-protocol-fee-claims). [Concentrated extension settlement](#matched-concentrated-extension-settlement) compares a Type and a child under signed wallet limits and independent backing. The same comparison covers [Claim-funded extension settlement](#claim-funded-concentrated-extension-settlement), including separate rebates and a full Claim redemption. The [signed two-owner batches](#ordered-two-owner-concentrated-extension-settlement) settle extension charges and rebates in one live pool. The [mixed Claim and wallet batches](#ordered-mixed-claim-and-wallet-extension-settlement) apply both funding orders and reconcile independent reserve successors in both deployments. |
-| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. The [version 2 inventory profile](#permissioned-inventory-return-deltas) settles separately granted before-swap, after-swap, post-add and post-remove results. Shared LP issuance, permission updates and deferred return settlement remain open. |
+| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. The [version 2 inventory profile](#permissioned-inventory-return-deltas) settles separately granted before-swap, after-swap, post-add and post-remove results. The [version 3 inventory profile](#shared-inventory-lp-acceptance) adds independent LP issuance, transfer and redemption. Permission updates and deferred return settlement remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. The [wallet cutoff fixture](#wallet-deadlines-for-orders-and-signed-intents) applies the client policy to an escrow order and both signed swap intent modes. An upper chain expiry requires an additional agreed source of freshness. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. The [concentrated wallet consumer](#historical-price-limits-in-concentrated-wallet-swaps) writes directional price limits into signed swap receipts in both amount modes. The [persistent price reader](#persistent-price-history-for-long-lived-pools) resumes authenticated observations across restart, rollback and reinclusion for both pool models. The [on-chain observation page](#on-chain-concentrated-price-observation-pages) maintains a bounded pool-linked cumulative history. Both publication architectures feed the [external price-gated escrow](#external-price-gated-escrow), which pays a beneficiary from an authenticated window or returns funding through an absolute-block refund. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [live fee quote](#live-concentrated-position-fee-quotes) follows the current Position and reserve Cells into the collection builder. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. On-chain notifications and independent integration remain open. |
@@ -5801,3 +5801,56 @@ The Developer report SHA-256 is
 `4eeceb3709aa4f2aa9799d693847520fb349f0754ab7ab4791f5984829d75195`.
 The Architect report SHA-256 is
 `021e606ea97e3265c32d35721f29597df75ccea66c2de1539912d7a10de08581`.
+
+### Shared inventory LP acceptance
+
+The version 3 deployment separates transferable LP ownership from the
+curve's sold-unit liability. Shares cover unsold B and two LP fee vaults.
+The discrete curve keeps all A principal to buy back sold units through
+the existing swap path. Genesis permanently locks 1,000 shares. A second
+provider signs a 45,000-share purchase funded from its own Cells. The
+provider contributes 43 B of stock, 2 A and 1 B of accrued fee backing,
+and a 3 B post-add extension charge. It transfers 5,000 shares and
+redeems the other 40,000. The redemption returns 37 B of stock, 1 A of
+fees, a 3 B funded extension rebate and the spent share Cell's capacity.
+All three routes close with 95,000 shares outstanding, 135 A of
+sold-unit backing and 91 B of unsold stock.
+
+Each assurance run commits 33 transactions. These include three funded
+geneses, two swaps and three LP actions per route, and 15 deployment
+and funding transactions. Each also rejects 12 signed candidates covering
+excess issuance, fee dilution, transfer inflation and withdrawal of sold
+inventory backing. The matched gate reconstructs the signed ledger and
+share lineage, replays all 18 frozen Developer bundles and independently
+verifies the 11 Architect ELFs against their locked sources.
+
+| Result delivery | Mint cycles | Redeem cycles | Mint signed bytes | Redeem signed bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Direct | 3,846,179 | 3,833,669 | 5,004 | 4,883 |
+| Exact child | 3,946,219 | 3,921,505 | 5,078 | 4,957 |
+| Receipt Type | 3,907,512 | 3,925,353 | 5,409 | 5,288 |
+
+The exact child transports the result within the VM. The receipt
+publishes the pool- and operation-bound result in a separate 239 CKB Cell.
+Both use the same signed amounts, extension permissions, share group,
+reserve checks and fee postings as direct evaluation. The share contract
+is an accounting and custody extension. The choice of result delivery
+affects the execution and storage costs shown above.
+[Version 3 wire and accounting contract](../../../examples/finance/inventory-settlement/README.md#version-3-shared-inventory-liquidity)
+
+The receipt deployment exposed a call-bound specialization defect.
+The compiler removed the range branch from a surviving checked
+narrowing move, so the standalone checker could not reconstruct the
+conversion. The optimizer now preserves the executable range evidence.
+The compiler regression builds the same ELF with both assurance
+settings and checks the independent sidecars. The deployment generator
+computes variable role counts before comparing them in pure `require`
+clauses. Frozen VM fixtures include the new path dependency. The node SDK
+pins the executable package environments before locking dependents so
+later deployment of the share Type preserves the compiler's frozen
+source closure.
+
+The Developer report SHA-256 is
+`69167495ae50960ff3b3dad462c7185b2031e4ceb319e2405d1dd200c16bcb8f`.
+The Architect report SHA-256 is
+`af02a921de2fd7b94019b2b9f4003f2293406b6e536dbeb9369c73ec790a77ef`.

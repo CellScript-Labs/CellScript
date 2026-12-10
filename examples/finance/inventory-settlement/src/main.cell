@@ -11,13 +11,17 @@ use finance_inventory_curve::{
 
 use finance_inventory_hook::{InventoryAdjustment, InventoryBook};
 
-use finance_layouts::AssetData;
+use finance_inventory_share::{InventoryShareConfig, InventoryShareQuote, MINIMUM_SHARES, SHARES_PER_INITIAL_UNIT,
+    inventory_share_scope, quote_inventory_shares};
+use finance_layouts::{AssetData, ShareData};
 
 private const MAX_AMOUNT: u128 = 1000000000000;
 
 private const ENTRY_BYTES: u64 = 80;
 
 private const RETURN_ENTRY_BYTES: u64 = 96;
+
+private const SHARE_ENTRY_BYTES: u64 = 112;
 
 // Callback flags use the lifecycle selector minus one. Return permission
 // flags occupy a separate range and require the corresponding callback flag.
@@ -35,6 +39,8 @@ private const BOOK_BYTES: u64 = 72;
 
 private const CONFIG_BYTES: u64 = 120;
 
+private const SHARE_CONFIG_BYTES: u64 = 128;
+
 public resource InventoryConfig has store {
     asset_a: Hash,
     asset_b: Hash,
@@ -48,6 +54,25 @@ public struct InventoryDeployment {
     custody: Hash,
     asset: Hash,
     signer: Hash,
+}
+
+private struct InventoryTerms {
+    asset_a: Hash,
+    asset_b: Hash,
+    authority: Hash,
+    permissions: u64,
+    maximum_charge: u64,
+    maximum_rebate: u64,
+}
+
+public struct InventoryShareTerms {
+    share_code: Hash,
+    shares: u64,
+    a_limit: u64,
+}
+
+private fn no_shares() -> InventoryShareTerms {
+    return new InventoryShareTerms { share_code: Hash::zero(), shares: 0, a_limit: 0 };
 }
 
 public struct InventoryIntent {
@@ -105,12 +130,64 @@ private fn output_vault(index: u64, asset: Hash, lock: Hash) -> bool {
     return ckb::cell_data_size(output) == 16;
 }
 
+private fn prior_terms(profile: u64) -> InventoryTerms {
+    if profile == 3 {
+        let data = ckb::input::<InventoryShareConfig>(11).data;
+        return new InventoryTerms { asset_a: data.asset_a, asset_b: data.asset_b, authority: data.authority,
+            permissions: data.permissions, maximum_charge: data.maximum_charge, maximum_rebate: data.maximum_rebate };
+    }
+    let data = ckb::input::<InventoryConfig>(11).data;
+    return new InventoryTerms { asset_a: data.asset_a, asset_b: data.asset_b, authority: data.authority,
+        permissions: data.permissions, maximum_charge: data.maximum_charge, maximum_rebate: data.maximum_rebate };
+}
+
+private fn next_terms(profile: u64) -> InventoryTerms {
+    if profile == 3 {
+        let data = ckb::output::<InventoryShareConfig>(11).data;
+        return new InventoryTerms { asset_a: data.asset_a, asset_b: data.asset_b, authority: data.authority,
+            permissions: data.permissions, maximum_charge: data.maximum_charge, maximum_rebate: data.maximum_rebate };
+    }
+    let data = ckb::output::<InventoryConfig>(11).data;
+    return new InventoryTerms { asset_a: data.asset_a, asset_b: data.asset_b, authority: data.authority,
+        permissions: data.permissions, maximum_charge: data.maximum_charge, maximum_rebate: data.maximum_rebate };
+}
+
 public fn valid_inventory_genesis(deployment: InventoryDeployment, pool: Hash) -> bool {
-    return valid_genesis(deployment, pool, false);
+    return valid_genesis(deployment, pool, 1);
 }
 
 public fn valid_inventory_return_genesis(deployment: InventoryDeployment, pool: Hash) -> bool {
-    return valid_genesis(deployment, pool, true);
+    return valid_genesis(deployment, pool, 2);
+}
+
+public fn valid_inventory_share_genesis(deployment: InventoryDeployment, pool: Hash, share_code: Hash, minimum_code: Hash) -> bool {
+    if !valid_genesis(deployment, pool, 3) || (share_code == Hash::zero()) || (minimum_code == Hash::zero()) {
+        return false;
+    }
+    let book = ckb::output::<InventoryBook>(0).data;
+    let config = ckb::output::<InventoryShareConfig>(11).data;
+    let total = book.inventory_b as u128 * SHARES_PER_INITIAL_UNIT as u128;
+    if (total <= MINIMUM_SHARES as u128) || (total > MAX_AMOUNT) || (total != config.total_shares as u128) {
+        return false;
+    }
+    let holder = source::input(0);
+    ckb::require_cell_lock_script_hash_type(holder, deployment.signer, 4);
+    ckb::require_cell_lock_hash(source::output(13), ckb::cell_lock_hash(holder));
+    ckb::require_cell_lock_script_hash_type(source::output(14), minimum_code, 4);
+    let controller = ckb::cell_type_code_hash(source::output(0));
+    let scope = inventory_share_scope(pool, controller);
+    return share_output(13, share_code, scope, total - MINIMUM_SHARES as u128) &&
+        share_output(14, share_code, scope, MINIMUM_SHARES as u128);
+}
+
+private fn share_output(index: u64, code: Hash, scope: Hash, amount: u128) -> bool {
+    let cell = source::output(index);
+    if (ckb::cell_data_size(cell) != 80) || !ckb::cell_has_type(cell) {
+        return false;
+    }
+    ckb::require_cell_type_script_hash_type(cell, code, 4);
+    ckb::require_cell_type_args32(cell, scope.0);
+    return ckb::output::<ShareData>(index).data.amount == amount;
 }
 
 private fn granted(permissions: u64, capability: u64) -> bool {
@@ -125,15 +202,17 @@ private fn valid_return_permissions(permissions: u64) -> bool {
         (!granted(permissions, RETURN_AFTER_REMOVE) || granted(permissions, AFTER_REMOVE));
 }
 
-private fn valid_genesis(deployment: InventoryDeployment, pool: Hash, return_deltas: bool) -> bool {
-    if (ckb::cell_count(source::output(0)) != 13) || (ckb::cell_data_size(source::output(0)) != BOOK_BYTES) || (ckb::cell_data_size(source::output(11)) != CONFIG_BYTES) || ckb::cell_has_type(source::output(11)) {
+private fn valid_genesis(deployment: InventoryDeployment, pool: Hash, profile: u64) -> bool {
+    let configuration_bytes = if profile == 3 { SHARE_CONFIG_BYTES } else { CONFIG_BYTES };
+    let outputs = if profile == 3 { 15 } else { 13 };
+    if (ckb::cell_count(source::output(0)) != outputs) || (ckb::cell_data_size(source::output(0)) != BOOK_BYTES) || (ckb::cell_data_size(source::output(11)) != configuration_bytes) || ckb::cell_has_type(source::output(11)) {
         return false;
     }
     let lock = custody_hash(deployment.custody, pool);
     ckb::require_cell_lock_hash(source::output(11), lock);
     let state = ckb::output::<InventoryBook>(0).data;
-    let config = ckb::output::<InventoryConfig>(11).data;
-    let valid_permissions = if return_deltas { valid_return_permissions(config.permissions) } else { config.permissions <= 3 };
+    let config = next_terms(profile);
+    let valid_permissions = if profile >= 2 { valid_return_permissions(config.permissions) } else { config.permissions <= 3 };
     if (state.revision != 0) || (state.rate_bps >= 10000) || (state.protocol_share_bps > 10000) || (config.asset_a == config.asset_b) || !valid_permissions || (config.maximum_charge as u128 > MAX_AMOUNT) || (config.maximum_rebate as u128 > MAX_AMOUNT) || (config.authority == Hash::zero()) {
         return false;
     }
@@ -257,13 +336,13 @@ private fn permitted_delta(delta: InventoryDelta, config: AdjustmentAuthority, c
 }
 
 private fn valid_authority(intent: InventoryIntent, after: InventoryDelta, signer: Hash, wallet: Hash,
-config: AdjustmentAuthority, return_deltas: bool) -> bool {
+config: AdjustmentAuthority, profile: u64) -> bool {
     let authority = source::input(12);
     ckb::require_cell_lock_script_hash_type(authority, signer, 4);
     if !plain_account(12, config.lock) || !plain_account(13, wallet) || (ckb::cell_capacity(authority) != ckb::cell_capacity(source::output(12))) {
         return false;
     }
-    if return_deltas {
+    if profile >= 2 {
         let capability = if intent.mode == 20 { RETURN_AFTER_ADD } else if intent.mode == 21 { RETURN_AFTER_REMOVE } else if intent.mode < 20 { RETURN_BEFORE_SWAP } else { 0 };
         let after_capability = if intent.mode < 20 { RETURN_AFTER_SWAP } else { 0 };
         if !valid_return_permissions(config.permissions) ||
@@ -276,14 +355,14 @@ config: AdjustmentAuthority, return_deltas: bool) -> bool {
             return false;
         }
     }
-    let entry_bytes = if return_deltas { RETURN_ENTRY_BYTES } else { ENTRY_BYTES };
-    let book_entry = witness::bounded_entry(source::input(0), RETURN_ENTRY_BYTES);
-    let wallet_entry = witness::bounded_entry(source::input(3), RETURN_ENTRY_BYTES);
-    let authority_entry = witness::bounded_entry(authority, RETURN_ENTRY_BYTES);
+    let entry_bytes = if profile == 3 { SHARE_ENTRY_BYTES } else if profile == 2 { RETURN_ENTRY_BYTES } else { ENTRY_BYTES };
+    let book_entry = witness::bounded_entry(source::input(0), SHARE_ENTRY_BYTES);
+    let wallet_entry = witness::bounded_entry(source::input(3), SHARE_ENTRY_BYTES);
+    let authority_entry = witness::bounded_entry(authority, SHARE_ENTRY_BYTES);
     return (book_entry.size == entry_bytes) && (wallet_entry.size == entry_bytes) && (authority_entry.size == entry_bytes) && (witness::blake2b(book_entry) == witness::blake2b(wallet_entry)) && (witness::blake2b(book_entry) == witness::blake2b(authority_entry));
 }
 
-private fn inventory_roles(deployment: InventoryDeployment, pool: Hash) -> Hash {
+private fn inventory_roles(deployment: InventoryDeployment, pool: Hash, profile: u64, changing_supply: bool) -> Hash {
     let before = source::input(0);
     let after = source::output(0);
     let prior_config = source::input(11);
@@ -295,7 +374,8 @@ private fn inventory_roles(deployment: InventoryDeployment, pool: Hash) -> Hash 
     if !((ckb::cell_data_size(before) == BOOK_BYTES) && (ckb::cell_data_size(after) == BOOK_BYTES)) {
         return Hash::zero();
     }
-    if !((ckb::cell_data_size(prior_config) == CONFIG_BYTES) && (ckb::cell_data_size(next_config) == CONFIG_BYTES)) {
+    let configuration_bytes = if profile == 3 { SHARE_CONFIG_BYTES } else { CONFIG_BYTES };
+    if !((ckb::cell_data_size(prior_config) == configuration_bytes) && (ckb::cell_data_size(next_config) == configuration_bytes)) {
         return Hash::zero();
     }
     if !(!ckb::cell_has_type(prior_config) && !ckb::cell_has_type(next_config)) {
@@ -304,8 +384,14 @@ private fn inventory_roles(deployment: InventoryDeployment, pool: Hash) -> Hash 
     if !(ckb::cell_capacity(prior_config) == ckb::cell_capacity(next_config)) {
         return Hash::zero();
     }
-    if !(ckb::cell_data_hash_field(prior_config) == ckb::cell_data_hash_field(next_config)) {
-        return Hash::zero();
+    if (profile == 3) && changing_supply {
+        if ckb::cell_data_blake2b_span(prior_config, 0, CONFIG_BYTES) != ckb::cell_data_blake2b_span(next_config, 0, CONFIG_BYTES) {
+            return Hash::zero();
+        }
+    } else {
+        if ckb::cell_data_hash_field(prior_config) != ckb::cell_data_hash_field(next_config) {
+            return Hash::zero();
+        }
     }
     let index = ckb::input_out_point_index(before) as u64;
     if !(index <= 4294967284) {
@@ -320,8 +406,8 @@ private fn inventory_roles(deployment: InventoryDeployment, pool: Hash) -> Hash 
     return lock;
 }
 
-private fn inventory_authority(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, return_deltas: bool) -> Hash {
-    let config = ckb::input::<InventoryConfig>(11).data;
+private fn inventory_authority(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, profile: u64) -> Hash {
+    let config = prior_terms(profile);
     let wallet = ckb::cell_lock_hash(source::input(3));
     ckb::require_cell_lock_script_hash_type(source::input(3), deployment.signer, 4);
     let authority = new AdjustmentAuthority {
@@ -330,27 +416,31 @@ private fn inventory_authority(intent: InventoryIntent, after: InventoryDelta, d
         maximum_charge: config.maximum_charge,
         maximum_rebate: config.maximum_rebate,
     };
-    if !(valid_authority(intent, after, deployment.signer, wallet, authority, return_deltas)) {
+    if !(valid_authority(intent, after, deployment.signer, wallet, authority, profile)) {
         return Hash::zero();
     }
     return wallet;
 }
 
 public fn inventory_settlement_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash) -> Hash {
-    return settlement_hash(intent, new InventoryDelta { charge: 0, rebate: 0 }, deployment, pool, false);
+    return settlement_hash(intent, new InventoryDelta { charge: 0, rebate: 0 }, deployment, pool, 1);
 }
 
 public fn inventory_return_settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash) -> Hash {
-    return settlement_hash(intent, after, deployment, pool, true);
+    return settlement_hash(intent, after, deployment, pool, 2);
 }
 
-private fn settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash, return_deltas: bool) -> Hash {
-    let lock = inventory_roles(deployment, pool);
+public fn inventory_share_swap_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash) -> Hash {
+    return settlement_hash(intent, after, deployment, pool, 3);
+}
+
+private fn settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash, profile: u64) -> Hash {
+    let lock = inventory_roles(deployment, pool, profile, false);
     if lock == Hash::zero() {
         return Hash::zero();
     }
-    let config = ckb::input::<InventoryConfig>(11).data;
-    let wallet = inventory_authority(intent, after, deployment, return_deltas);
+    let config = prior_terms(profile);
+    let wallet = inventory_authority(intent, after, deployment, profile);
     if wallet == Hash::zero() {
         return Hash::zero();
     }
@@ -419,7 +509,8 @@ private fn invalid_liquidity_lane() -> LiquidityLane {
     return new LiquidityLane { valid: false, stock_in: 0, stock_out: 0, debit: 0, payout: 0, extension_in: 0, extension_out: 0 };
 }
 
-private fn liquidity_lane(i: u64, asset: Hash, lock: Hash, wallet_lock: Hash, prior_reserve: u64, next_reserve: u64) -> LiquidityLane {
+private fn liquidity_lane(i: u64, asset: Hash, lock: Hash, wallet_lock: Hash, prior_reserve: u64, next_reserve: u64,
+fee_in: u64, fee_out: u64) -> LiquidityLane {
     let principal = asset_pair(1 + i, asset, lock);
     let wallet = asset_pair(3 + i, asset, wallet_lock);
     let lp = asset_pair(5 + i, asset, lock);
@@ -431,7 +522,7 @@ private fn liquidity_lane(i: u64, asset: Hash, lock: Hash, wallet_lock: Hash, pr
     if !((principal.prior == prior_reserve as u128) && (principal.next == next_reserve as u128)) {
         return invalid_liquidity_lane();
     }
-    if !((lp.prior == lp.next) && (protocol.prior == protocol.next)) {
+    if !((lp.prior + fee_in as u128 == lp.next + fee_out as u128) && (protocol.prior == protocol.next)) {
         return invalid_liquidity_lane();
     }
     let stock_in = if principal.next >= principal.prior { principal.next - principal.prior } else { 0 as u128 };
@@ -440,10 +531,12 @@ private fn liquidity_lane(i: u64, asset: Hash, lock: Hash, wallet_lock: Hash, pr
     let payout = if extension.next < extension.prior { extension.prior - extension.next } else { 0 as u128 };
     let debit = stock_in + credit;
     let receive = stock_out + payout;
-    if !((debit <= MAX_AMOUNT) && (receive <= MAX_AMOUNT) && (wallet.prior >= debit)) {
+    let gross_debit = debit + fee_in as u128;
+    let gross_payout = receive + fee_out as u128;
+    if !((gross_debit <= MAX_AMOUNT) && (gross_payout <= MAX_AMOUNT) && (wallet.prior >= gross_debit)) {
         return invalid_liquidity_lane();
     }
-    if !(wallet.prior + receive == wallet.next + debit) {
+    if !(wallet.prior + gross_payout == wallet.next + gross_debit) {
         return invalid_liquidity_lane();
     }
     return new LiquidityLane { valid: true, stock_in: stock_in as u64, stock_out: stock_out as u64, debit: debit as u64,
@@ -451,45 +544,116 @@ private fn liquidity_lane(i: u64, asset: Hash, lock: Hash, wallet_lock: Hash, pr
 }
 
 public fn inventory_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash) -> Hash {
-    return adjustment_hash(intent, deployment, pool, owner, false);
+    return adjustment_hash(intent, deployment, pool, owner, no_shares(), 1);
 }
 
 public fn inventory_return_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash) -> Hash {
-    return adjustment_hash(intent, deployment, pool, owner, true);
+    return adjustment_hash(intent, deployment, pool, owner, no_shares(), 2);
 }
 
-private fn adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash, return_deltas: bool) -> Hash {
-    let lock = inventory_roles(deployment, pool);
+public fn inventory_share_adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, terms: InventoryShareTerms) -> Hash {
+    return adjustment_hash(intent, deployment, pool, Hash::zero(), terms, 3);
+}
+
+private fn share_delta(terms: InventoryShareTerms, pool: Hash, wallet: Hash, stock_b: u64, add: bool) -> InventoryShareQuote {
+    let supply = ckb::input::<InventoryShareConfig>(11).data.total_shares;
+    let next = ckb::output::<InventoryShareConfig>(11).data.total_shares;
+    let a = ckb::input::<AssetData>(5).data.amount;
+    let b = ckb::input::<AssetData>(6).data.amount;
+    let invalid = new InventoryShareQuote { accepted: false, supply: 0, stock_b: 0, fee_a: 0, fee_b: 0 };
+    if (a > MAX_AMOUNT) || (b > MAX_AMOUNT) || (terms.share_code == Hash::zero()) || (terms.a_limit as u128 > MAX_AMOUNT) {
+        return invalid;
+    }
+    let quote = quote_inventory_shares(stock_b, a as u64, b as u64, supply, terms.shares, add);
+    if !quote.accepted || (quote.supply != next) {
+        return invalid;
+    }
+    let controller = ckb::cell_type_code_hash(source::input(0));
+    let scope = inventory_share_scope(pool, controller);
+    let output = source::output(14);
+    ckb::require_cell_lock_hash(output, wallet);
+    if add {
+        if !share_output(14, terms.share_code, scope, terms.shares as u128) {
+            return invalid;
+        }
+    } else {
+        let input = source::input(14);
+        if (ckb::cell_data_size(input) != 80) || !ckb::cell_has_type(input) || (ckb::cell_capacity(input) != ckb::cell_capacity(output)) {
+            return invalid;
+        }
+        ckb::require_cell_lock_hash(input, wallet);
+        ckb::require_cell_type_script_hash_type(input, terms.share_code, 4);
+        ckb::require_cell_type_args32(input, scope.0);
+        let prior = ckb::input::<ShareData>(14).data.amount;
+        if prior < terms.shares as u128 {
+            return invalid;
+        }
+        if prior == terms.shares as u128 {
+            if ckb::cell_has_type(output) || (ckb::cell_data_size(output) != 0) {
+                return invalid;
+            }
+        } else {
+            if !share_output(14, terms.share_code, scope, prior - terms.shares as u128) {
+                return invalid;
+            }
+        }
+    }
+    return quote;
+}
+
+private fn adjustment_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash, owner: Hash,
+terms: InventoryShareTerms, profile: u64) -> Hash {
+    let changing_supply = (profile == 3) && ((intent.mode == 20) || (intent.mode == 21));
+    let lock = inventory_roles(deployment, pool, profile, changing_supply);
     if lock == Hash::zero() {
         return Hash::zero();
     }
-    let config = ckb::input::<InventoryConfig>(11).data;
-    let wallet = inventory_authority(intent, new InventoryDelta { charge: 0, rebate: 0 }, deployment, return_deltas);
+    let config = prior_terms(profile);
+    let wallet = inventory_authority(intent, new InventoryDelta { charge: 0, rebate: 0 }, deployment, profile);
     if wallet == Hash::zero() {
         return Hash::zero();
     }
-    if intent.mode < 22 {
-        if !(wallet == owner) {
-            return Hash::zero();
-        }
+    if (intent.mode < 22) && !changing_supply && (wallet != owner) {
+        return Hash::zero();
     }
-    if intent.mode >= 23 {
-        if !(wallet == config.authority) {
-            return Hash::zero();
-        }
+    if (intent.mode >= 23) && (wallet != config.authority) {
+        return Hash::zero();
     }
     let old = ckb::input::<InventoryBook>(0).data;
     let next = ckb::output::<InventoryBook>(0).data;
-    if !(ckb::cell_capacity(source::input(0)) == ckb::cell_capacity(source::output(0))) {
+    if (ckb::cell_capacity(source::input(0)) != ckb::cell_capacity(source::output(0))) || (old.reserve_a != next.reserve_a) {
         return Hash::zero();
     }
-    if !(old.reserve_a == next.reserve_a) {
-        return Hash::zero();
+    let add = intent.mode == 20;
+    let mut fee_a: u64 = 0;
+    let mut fee_b: u64 = 0;
+    if changing_supply {
+        let quote = share_delta(terms, pool, wallet, old.inventory_b, add);
+        if !quote.accepted || (quote.stock_b != intent.specified) {
+            return Hash::zero();
+        }
+        fee_a = quote.fee_a;
+        fee_b = quote.fee_b;
     }
-    let a = liquidity_lane(0, config.asset_a, lock, wallet, old.reserve_a, next.reserve_a);
-    let b = liquidity_lane(1, config.asset_b, lock, wallet, old.inventory_b, next.inventory_b);
+    let a_in = if add { fee_a } else { 0 };
+    let a_out = if add { 0 } else { fee_a };
+    let b_in = if add { fee_b } else { 0 };
+    let b_out = if add { 0 } else { fee_b };
+    let a = liquidity_lane(0, config.asset_a, lock, wallet, old.reserve_a, next.reserve_a, a_in, a_out);
+    let b = liquidity_lane(1, config.asset_b, lock, wallet, old.inventory_b, next.inventory_b, b_in, b_out);
     if !a.valid || !b.valid || (a.extension_in != 0) {
         return Hash::zero();
+    }
+    if changing_supply {
+        if add {
+            if (a_in > terms.a_limit) || (b.debit + b_in > intent.limit) {
+                return Hash::zero();
+            }
+        } else {
+            if (a_out < terms.a_limit) || (b.payout + b_out < intent.limit) {
+                return Hash::zero();
+            }
+        }
     }
     return ckb::hash_data_packed(new InventoryAdjustment {
         accepted: true, inventory: next.inventory, remaining_b: next.inventory_b,
