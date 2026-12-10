@@ -770,6 +770,13 @@ impl CliParser {
                     .arg(Arg::new("environment").long("environment").value_name("NAME").conflicts_with("metadata").help("Select a locked CKB dependency environment when compiling INPUT"))
                     .arg(Arg::new("artifact").long("artifact").value_name("NAME").help("Select a named source artifact or match a policy declaration in metadata"))
                     .arg(
+                        Arg::new("entry-action")
+                            .long("entry-action")
+                            .value_name("ACTION")
+                            .conflicts_with_all(["artifact", "metadata"])
+                            .help("Compile the selected source Action as the exact executable entry"),
+                    )
+                    .arg(
                         Arg::new("metadata")
                             .long("metadata")
                             .value_name("FILE")

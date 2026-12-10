@@ -2083,3 +2083,104 @@ action mint(witness amount: u64, witness owner: Address) -> Token {
     assert!(stderr.contains("generated builder deployment identity verification failed"), "{stderr}");
     assert!(stderr.contains("not active"), "{stderr}");
 }
+
+#[test]
+fn cellc_gen_builder_matches_an_explicit_frozen_action_build() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cell.toml"),
+        r#"
+[package]
+cellscript_version = ">=0.33.0-alpha.2"
+edition = "2027"
+name = "scoped-builder"
+version = "0.1.0"
+
+[build]
+target = "riscv64-elf"
+target_profile = "ckb"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("src/main.cell"),
+        r#"
+module scoped_builder;
+
+action first(witness amount: u64) {
+    require amount == 7;
+}
+
+public action second(witness amount: u128) {
+    require amount == 9;
+}
+"#,
+    )
+    .unwrap();
+    lock_package(root);
+    let lock = std::fs::read(root.join("Cell.lock")).unwrap();
+    let run = |args: &[&str]| cellc_command().current_dir(root).args(args).arg("--json").output().unwrap();
+    let report = |args: &[&str]| {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let build = report(&["build", "--frozen", "--entry-action", "second"]);
+    let frozen_builder = |mode: &str, output: &str| {
+        let mut args = vec![
+            "gen-builder", "--frozen", "--target", "typescript", "--entry-action", "second", "--output", output,
+        ];
+        if mode == "independent" {
+            args.extend(["--artifact-assurance", mode]);
+        }
+        report(&args)
+    };
+    let developer = frozen_builder("compiled", "developer");
+    let architect = frozen_builder("independent", "architect");
+    assert_eq!(developer["artifact_assurance"], "not-requested");
+    assert_eq!(architect["artifact_assurance"], "emitted");
+    for generated in [developer, architect] {
+        assert_eq!(generated["actions"], serde_json::json!(["second"]));
+        assert_eq!(generated["artifact_hash"], build["artifact_hash"]);
+        assert_eq!(generated["source_lock_frozen"], true);
+    }
+    let manifest = |output: &str| {
+        serde_json::from_slice::<serde_json::Value>(
+            &std::fs::read(root.join(output).join("cellscript-builder-manifest.json")).unwrap(),
+        )
+        .unwrap()
+    };
+    let developer = manifest("developer");
+    let architect = manifest("architect");
+    assert!(developer["verified_bundle_id"].is_null());
+    assert!(architect["verified_bundle_id"].is_string());
+    for field in ["artifact_hash", "interface_hash", "runtime_abi_hash", "entry_witness_contract", "actions"] {
+        assert!(!developer[field].is_null(), "missing {field}");
+        assert_eq!(developer[field], architect[field], "{field}");
+    }
+
+    let filter_only = report(&["gen-builder", "--frozen", "--target", "typescript", "--action", "second", "--output", "filtered"]);
+    assert_eq!(filter_only["actions"], serde_json::json!(["second"]));
+    assert_ne!(filter_only["artifact_hash"], build["artifact_hash"]);
+    assert_eq!(std::fs::read(root.join("Cell.lock")).unwrap(), lock);
+
+    for conflict in [
+        ["--artifact", "named"],
+        ["--metadata", build["metadata"].as_str().unwrap()],
+        ["--action", "first"],
+    ] {
+        let result = run(&[
+            "gen-builder", "--target", "typescript", "--entry-action", "second",
+            "--output", "invalid", conflict[0], conflict[1],
+        ]);
+        assert!(!result.status.success(), "{conflict:?}");
+        assert!(!root.join("invalid").exists());
+    }
+}

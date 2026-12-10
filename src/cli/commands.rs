@@ -622,6 +622,7 @@ pub struct ActionBuildArgs {
 #[derive(Debug, Default)]
 pub struct GenBuilderArgs {
     pub input: Option<PathBuf>,
+    pub entry_action: Option<String>,
     pub artifact: Option<String>,
     pub metadata: Option<PathBuf>,
     pub artifact_assurance: Option<crate::ArtifactAssurance>,

@@ -338,6 +338,11 @@ The builder summary records `source_lock_frozen` for frozen compilation.
 `lockfile_verified` reports validation against a saved `[package_build]`
 identity supplied separately through `--lockfile`.
 
+Use `gen-builder --frozen --entry-action NAME --target typescript` for the
+same executable produced by `build --entry-action NAME`. The `--action`
+flag filters which Action APIs the builder exports. Named artifacts use
+`--artifact NAME` for both commands.
+
 Important policy flags:
 
 | Flag | Purpose |

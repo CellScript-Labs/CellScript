@@ -494,6 +494,7 @@ impl CliParser {
             },
             Some(("gen-builder", m)) => Command::GenBuilder(GenBuilderArgs {
                 input: m.get_one::<String>("input").map(PathBuf::from),
+                entry_action: m.get_one::<String>("entry-action").cloned(),
                 artifact: m.get_one::<String>("artifact").cloned(),
                 metadata: m.get_one::<String>("metadata").map(PathBuf::from),
                 artifact_assurance: artifact_assurance(m),

@@ -2636,6 +2636,18 @@ signature placeholder length when planning the envelope. These checks move a
 known runtime failure into the builder. The VM decoder, witness placement and
 signed trailing proof continue to use their established formats.
 
+### Unified observation record budget
+
+The complete price observation fixture fails at checked-module projection
+for `concentrated-swap` when it selects `verify_unified`. The same V2400
+failure occurs at the parent of the matched treasury change and at the
+treasury revision. A frozen standalone build emitted a 269,976-byte
+ELF and a 5,033,985-byte lowering record. The standalone production
+checker rejected the record against its existing 4,194,304-byte limit.
+The checked artifact path for the unified observation fixture remains
+open. Its machine checks and projection must pass under the same
+limits as the accepted fixtures.
+
 ### Tagged dispatch for a linked range quote
 
 The fixed-group single-entry and tagged artifacts spend one `QuoteMarker`
@@ -3518,10 +3530,14 @@ witness parameters in Developer and Architect modes. Both preserved
 the lock. Its `--action verify` flag filters the generated API after
 package compilation. The package ELF measured 50,512 bytes. A frozen
 build with `--entry-action verify` reproduced the deployed 50,848-byte
-ELF byte for byte with the same witness ABI. Generating a builder
-directly from a frozen source package for that exact deployed entry
-needs a way to select the build's entry scope in the generator. The
-node fixture generates the SDK from the deployed entry's metadata.
+ELF byte for byte with the same witness ABI. The source SDK generator
+now accepts `--entry-action verify` and calls the same scoped compiler
+entry. Both assurance modes generated the vault SDK with the deployed
+ELF hash, interface hash, runtime ABI and witness contract. The
+Developer SDK retained frozen-source assurance and the Architect SDK
+carried a verified bundle identity. The lock stayed byte-identical.
+The `--action` filter and named-artifact workflow keep their existing
+behavior.
 
 | Custody | Developer node report SHA-256 | Architect node report SHA-256 |
 | --- | --- | --- |

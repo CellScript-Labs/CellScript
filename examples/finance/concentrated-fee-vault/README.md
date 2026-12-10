@@ -29,3 +29,8 @@ remain live. The governor has authority over rate updates.
 The [SDK example](../../ckb-sdk-builder/README.md#concentrated-protocol-treasury)
 runs this package alongside in-pool custody on a pinned CKB node. It exercises
 standard CKB capacity funding and two Type-backed reserve assets.
+
+Generate the SDK from the frozen vault package with
+`cellc gen-builder --frozen --entry-action verify --target typescript`.
+It selects the same executable as `cellc build --frozen --entry-action verify`.
+Select `--artifact-assurance independent` for Architect evidence.

@@ -8,8 +8,9 @@ use super::{
 };
 use crate::error::{CompileError, Result};
 use crate::{
-    compile_path, ArtifactAssurance, ArtifactFormat, CompileMetadata, CompileOptions, ExecutableSurfacePolicy, ENTRY_WITNESS_ABI,
-    ENTRY_WITNESS_PLACEMENT_ABI, ENTRY_WITNESS_PLACEMENT_FIELD, ENTRY_WITNESS_PLACEMENT_SOURCE,
+    compile_path, compile_path_with_entry_action, ArtifactAssurance, ArtifactFormat, CompileMetadata, CompileOptions,
+    ExecutableSurfacePolicy, ENTRY_WITNESS_ABI, ENTRY_WITNESS_PLACEMENT_ABI, ENTRY_WITNESS_PLACEMENT_FIELD,
+    ENTRY_WITNESS_PLACEMENT_SOURCE,
 };
 use camino::Utf8Path;
 use colored::Colorize;
@@ -330,6 +331,8 @@ impl CommandExecutor {
             crate::package::with_resolution_options(resolution, || {
                 if let Some(name) = args.artifact.as_deref() {
                     crate::compile_path_with_artifact_name(input, options, name, ExecutableSurfacePolicy::DenyFailClosed)
+                } else if let Some(action) = args.entry_action.as_deref() {
+                    compile_path_with_entry_action(input, options, action)
                 } else {
                     compile_path(input, options)
                 }
@@ -350,7 +353,7 @@ impl CommandExecutor {
 
         let metadata_hash = hash_json_value("metadata", &metadata)?;
         let requested_action = args.action.as_deref();
-        let action = if args.artifact.is_some() && metadata.runtime.policy_artifact.is_none() {
+        let action = if args.entry_action.is_some() || (args.artifact.is_some() && metadata.runtime.policy_artifact.is_none()) {
             Some(single_artifact_action(&metadata, requested_action)?)
         } else {
             requested_action
