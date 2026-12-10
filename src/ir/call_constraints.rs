@@ -12,7 +12,10 @@ use super::{
     type_visit::visit_instruction_variable_accesses,
     BlockId, IrBody, IrConst, IrInstruction, IrItem, IrModule, IrOperand, IrParam, IrTerminator, IrType,
 };
-use crate::ast::{BinaryOp, UnaryOp};
+use crate::{
+    ast::{BinaryOp, UnaryOp},
+    runtime_errors::CellScriptRuntimeError,
+};
 
 const PASSES: usize = 8;
 const WORK_BUDGET: usize = 250_000;
@@ -361,11 +364,20 @@ pub(crate) fn specialize_direct_branches(module: &mut IrModule) -> bool {
             continue;
         }
         let protected = local_rewrite_anchors(body, &HashSet::new());
+        let numeric_failures = body
+            .blocks
+            .iter()
+            .filter(|block| block.runtime_error == Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid))
+            .map(|block| block.id)
+            .collect::<HashSet<_>>();
         let mut candidate = body.clone();
         for block in &mut candidate.blocks {
             if !protected.contains(&block.id)
                 && let Some(&value) = known.get(&block.id)
-                && let IrTerminator::Branch { cond, .. } = &mut block.terminator
+                && let IrTerminator::Branch { cond, else_block, .. } = &mut block.terminator
+                // The independent checker proves a surviving narrowing move from its
+                // executable range guard. Caller facts are not part of that record.
+                && !(value && numeric_failures.contains(else_block))
             {
                 *cond = IrOperand::Const(IrConst::Bool(value));
             }

@@ -150,3 +150,48 @@ fn bounded_scalar_inventory_covers_named_catalogs_and_complete_programs() {
         }
     }
 }
+
+#[test]
+fn selected_entry_preserves_checked_narrowing_with_known_call_bound() {
+    let root = tempfile::tempdir().unwrap();
+    let source = camino::Utf8Path::from_path(root.path()).unwrap().join("main.cell");
+    std::fs::write(
+        &source,
+        r#"
+module known_call_bound;
+
+private fn indexed_amount(tag: u64) -> u64 {
+    let amount = ckb::cell_capacity(source::output(0));
+    let narrow = tag as u8;
+    return amount + (narrow as u64);
+}
+
+public action verify(witness first: bool, witness expected: u64) -> u64 {
+    let tag: u64 = if first { 2 } else { 3 };
+    let first_amount = indexed_amount(tag);
+    let second_amount = indexed_amount(4);
+    require first_amount + second_amount == expected;
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let compile = |assurance| {
+        cellscript::compile_file_with_entry_action(
+            &source,
+            CompileOptions { target: Some("riscv64-elf".into()), artifact_assurance: assurance, ..Default::default() },
+            "verify",
+        )
+        .unwrap()
+    };
+    let compiled = compile(cellscript::ArtifactAssurance::Compiled);
+    let independent = compile(cellscript::ArtifactAssurance::Independent);
+    assert_eq!(compiled.artifact_bytes, independent.artifact_bytes);
+    let valid = Fixture::from_result(independent);
+    let helper = valid.record.typed_semantics.entries.iter().find(|entry| entry.name.ends_with("indexed_amount")).unwrap();
+    assert!(helper
+        .blocks
+        .iter()
+        .any(|block| { block.runtime_error.as_ref().is_some_and(|error| error.name == "numeric-or-discriminant-invalid") }));
+    valid.check().unwrap();
+}

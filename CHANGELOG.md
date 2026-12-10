@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Selected-entry call-bound specialization retains a checked narrowing's
+executable range guard while the typed conversion remains in the helper.
+Developer and Architect compile the same ELF and the independent checker
+can reconstruct the narrowing from the output. Artifact cache generation
+v355 refreshes affected compile products.
+
 Independent cache admission binds the complete physical frame of
 scalar forwarding Actions, including passed literals, the Boolean
 assertion and its failure edge. This admits a compact Action layout
