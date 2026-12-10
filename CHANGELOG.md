@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Explicit action and Lock builds propagate checked unsigned bounds and
+Boolean constants through direct helper calls. The compiler removes
+unreachable helper blocks when resolved effects and proof bindings are
+preserved. Artifact cache generation v342 refreshes the affected output.
+
 Fixed typed Cell views accept directly embedded named records with the
 same packed field contract as fixed record arrays. Reads copy the record
 into owned storage and the independent checker reconstructs its exact

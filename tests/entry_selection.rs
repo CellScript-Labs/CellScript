@@ -461,6 +461,59 @@ public action other(witness value: Unrelated) { require value.value > 0; }
 }
 
 #[test]
+fn selected_entry_joins_helper_argument_ranges_and_rechecks_mutation() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = Utf8Path::from_path(directory.path()).unwrap().join("main.cell");
+    std::fs::write(
+        &input,
+        r#"
+module scoped_argument_bounds;
+private fn classify(mode: u64, turn: bool) -> u64 {
+    let mut current = mode;
+    if turn {
+        current = 24;
+    }
+    if current >= 24 {
+        return 41;
+    }
+    return 0;
+}
+private fn guarded(mode: u64, turn: bool) -> u64 {
+    if mode >= 24 {
+        return 7;
+    }
+    return classify(mode, turn);
+}
+public action selected(witness mode: u64) -> u64 {
+    if mode > 23 { return 7; }
+    return guarded(mode, false) + guarded(mode, false);
+}
+public action mixed(witness mode: u64) -> u64 {
+    if mode > 23 { return 7; }
+    return guarded(mode, false) + guarded(mode, true);
+}
+public lock open(witness mode: u64) {
+    if mode >= 24 { return false; }
+    guarded(mode, false) == 0 && guarded(mode, false) == 0
+}
+"#,
+    )
+    .unwrap();
+    let elf = options("riscv64-elf");
+    for (name, admitted) in [("selected", 0), ("mixed", 41)] {
+        let result = compile_file_with_entry_action(&input, elf.clone(), name).unwrap();
+        assert_contract(&result, "action", name);
+        for (mode, expected) in [(0, admitted), (23, admitted), (24, 7), (u64::MAX, 7)] {
+            assert_execution(&result, "action", name, Some(mode), expected);
+        }
+    }
+    let lock = compile_file_with_entry_lock(&input, elf, "open").unwrap();
+    assert_contract(&lock, "lock", "open");
+    assert_execution(&lock, "lock", "open", Some(23), 0);
+    assert_execution(&lock, "lock", "open", Some(24), 5);
+}
+
+#[test]
 fn specialization_marker_is_reserved_by_the_source_generic_kernel() {
     for declaration in [
         "struct Note__mono__not_hex { value: u64 }",

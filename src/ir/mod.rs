@@ -24,6 +24,7 @@ mod tail_values;
 mod aggregate_expressions;
 mod branch_threading;
 mod branches;
+pub(crate) mod call_constraints;
 mod cell_operations;
 mod cell_patterns;
 mod checks;

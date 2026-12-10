@@ -698,14 +698,31 @@ Architect ELFs with source bindings.
 | Developer | `fc0785eae25c813691bfe92d6f87c2e568ad8ca58b1d7bae00c40939ef522c41` |
 | Architect | `8e2c985e9412cfe9186ca701748aa3fcff2bac4d66ded82f82867d39789073ba` |
 
-Rebuilding the ordinary `verify` entry with the same pinned compiler,
-deployment sources and flags grew its ELF from 161,464 to 165,968 bytes.
-The entry rejects the delegated modes before executing the shared swap
-helper, yet the ELF still contains the pinned SighashAll hash used
-only by delegation. Propagating the admitted mode range into the
-helper is a general code-generation optimization candidate. The
-delegated payment works with the current grammar and lock-authoritative
-package resolver.
+Rebuilding the ordinary `verify` entry with the same pinned compiler and
+flags after adding delegated settlement grew its ELF from 161,464 to
+165,968 bytes. The entry rejects delegated modes before calling the shared
+swap evaluator. Constant branch lowering alone reduced the new ELF to
+165,912 bytes because the backend still emitted the unreachable blocks,
+including the SighashAll constant.
+
+The compiler now propagates the ordinary entry's checked `0..=23` mode
+range into the shared evaluator and drops the unreachable blocks. It
+joins bounds from every reachable call site, forgets facts on writes,
+and preserves the original resolved effect contract and protected
+proof sites. The independent checker verifies both ELFs and the exact
+locked source set with its existing requirements. The deployment, receipt
+format and custody authorization use the same source. The compiler
+change requires no grammar or package-resolution changes.
+
+| Entry | v341 ELF bytes | v342 ELF bytes | SighashAll constant in v342 |
+| --- | ---: | ---: | --- |
+| Ordinary `verify` | 165,968 | 161,520 | Absent |
+| Delegated `verify_delegated` | 165,968 | 165,688 | Present |
+
+The Developer and Architect builds of `verify` emit byte-identical
+ELFs from the same frozen lock. The Developer build reports that
+independent assurance was not requested. Architect production admission
+checks the ELF and all seven locked source units.
 
 [Receipt ABI and reproduction](../../../examples/finance/concentrated-swap/README.md#pay-the-second-order-from-first-order-proceeds)
 

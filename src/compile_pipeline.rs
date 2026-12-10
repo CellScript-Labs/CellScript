@@ -102,6 +102,17 @@ fn prepare_compile_ir_with_arena_inlining(
     // Artifact selection resolves physical source/group bindings. Reconstruct
     // those facts before representation-only IR optimization.
     let scoped_facts = effects::populate(&mut ir)?;
+    if replay_helpers
+        && options.diagnostics.enabled(OptimizationPass::ConstantFolding)
+        && matches!(entry_scope, Some(CompileEntryScope::Action(_) | CompileEntryScope::Lock(_)))
+    {
+        let mut specialized = ir.clone();
+        if ir::call_constraints::specialize_direct_branches(&mut specialized)
+            && effects::infer_ir(&specialized).is_ok_and(|inferred| inferred == scoped_facts)
+        {
+            ir = specialized;
+        }
+    }
     if replay_helpers {
         // Select the entry's concrete nominal layouts before storage erasure
         // can remove their last executable use.
