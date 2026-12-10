@@ -7,6 +7,8 @@ entry = "src/main.cell"
 
 [dependencies]
 finance_concentrated_deployment = { path = "../concentrated-deployment" }
+finance_concentrated_fee_deployment = { path = "../concentrated-fee-deployment" }
+finance_concentrated_fee_policy = { path = "../concentrated-fee-policy" }
 finance_concentrated_math = { path = "../concentrated-math" }
 finance_concentrated_position = { path = "../concentrated-position" }
 finance_concentrated_position_accounting = { path = "../concentrated-position-accounting" }

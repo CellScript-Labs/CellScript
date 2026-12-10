@@ -17,6 +17,7 @@ mod concentrated_positions;
 #[path = "../examples/finance_client/concentrated_range_settlement.rs"]
 mod concentrated_range_settlement;
 #[path = "../examples/finance_client/concentrated_settlement.rs"]
+#[allow(dead_code)]
 mod concentrated_settlement;
 #[path = "../examples/finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
@@ -364,7 +365,7 @@ fn first_position_and_active_donations_follow_the_signed_pool_lineage() {
     let mut assets = [issue(&mut ledger, &programs.asset, 0x41, owner), issue(&mut ledger, &programs.asset, 0x42, owner)];
     assets.sort_by_key(|(ty, _)| hash(ty));
     let [(a, a_point), (b, b_point)] = assets;
-    let key = PoolKey { assets: [a, b], network: NETWORK, deployment: programs.deployment, fee: 30, spacing: 60 };
+    let key = PoolKey { assets: [a, b], network: NETWORK, deployment: programs.deployment, fee: 30, fee_policy: None, spacing: 60 };
     let genesis_funding = ledger.seed_funding(owner, 1);
     let opening_wallet = Wallet { owner, assets: [a_point, b_point] };
     let (created, script) = genesis(&programs, &ledger, &key, &opening_wallet, &genesis_funding, 0, None);
@@ -674,7 +675,7 @@ fn independent_pool_origins_and_reserves_execute_under_shared_code() {
         assets.sort_by_key(|(ty, _)| hash(ty));
         let [(a, a_point), (b, b_point)] = assets;
         let wallet = Wallet { owner, assets: [a_point, b_point] };
-        let key = PoolKey { assets: [a, b], network: NETWORK, deployment: programs.deployment, fee, spacing };
+        let key = PoolKey { assets: [a, b], network: NETWORK, deployment: programs.deployment, fee, fee_policy: None, spacing };
         let funding = ledger.seed_funding(owner, 1);
         profiles.push((wallet, key, funding));
     }

@@ -336,6 +336,7 @@ pub(crate) fn run(
         network: node.network_domain,
         deployment: programs.settlement().committed,
         fee,
+        fee_policy: None,
         spacing,
     };
     let source_key = key(&source, 30, 120);

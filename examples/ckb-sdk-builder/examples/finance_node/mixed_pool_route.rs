@@ -161,6 +161,7 @@ pub(crate) fn run(
         network: node.network_domain,
         deployment: range.settlement().committed,
         fee: 30,
+        fee_policy: None,
         spacing: 60,
     };
     let middle_slot = usize::from(key.assets[1] == m);

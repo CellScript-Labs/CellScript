@@ -408,14 +408,29 @@ fn advance(
     if script.as_ref().is_some_and(|script| script.code_hash() == contracts.receipt_code && script.hash_type().as_slice() == [4]) {
         let output = output?;
         let data = tx.outputs_data().get(companion)?.raw_data();
-        let (mode, request) = read_order(contracts.receipt, &data, pool, script_hash(&output.lock()), key.fee)?;
+        let (mode, mut request) = read_order(contracts.receipt, &data, pool, script_hash(&output.lock()), key.fee)?;
         if script? != receipt_script(pool, &prior.state, contracts.receipt_code.clone()) {
             return None;
         }
         let witness_index = tx.inputs().len().max(tx.outputs().len()).checked_add(state_output)?;
         let proof = witness_output(tx, witness_index)??;
+        let governed = (36..=39).contains(&mode);
+        if governed != key.fee_policy.is_some() {
+            return None;
+        }
+        let proof = if governed {
+            // The pool's receipt has already authenticated the version and
+            // effective rate against the signed transaction's policy CellDep.
+            request.fee_bps = u64::from_le_bytes(proof.get(8..16)?.try_into().ok()?);
+            if request.fee_bps > key.fee {
+                return None;
+            }
+            proof.get(16..)?
+        } else {
+            proof.as_ref()
+        };
         if (4..32).contains(&mode) {
-            let transcript = PairProof::parse(&proof, key.fee)?;
+            let transcript = PairProof::parse(proof, key.fee)?;
             if (mode >= 16) != transcript.second_opening.is_some()
                 || (24..=27).contains(&mode) != transcript.payment.is_some()
                 || (28..=31).contains(&mode) != transcript.forfeiture.is_some()
@@ -451,7 +466,7 @@ fn advance(
             return (plan.successor == balances && matches).then_some(plan.index);
         }
         let plan = prepare_swap(pool, prior.balances, prior.index, request)?;
-        return (plan.successor == balances && same_swap_proof(&proof, &plan.proof)).then_some(plan.index);
+        return (plan.successor == balances && same_swap_proof(proof, &plan.proof)).then_some(plan.index);
     }
     if let Some(range) = &contracts.range_receipts
         && tx
@@ -603,7 +618,7 @@ fn read_order(layout: &FixedCellContract, data: &[u8], pool: Digest, owner: Dige
         return None;
     }
     let mode = u64::from_le_bytes(field(&fields, "mode")?);
-    if mode > 35 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
+    if mode > 39 || (12..=15).contains(&mode) || (20..=23).contains(&mode) {
         return None;
     }
     let request = request_from_order(

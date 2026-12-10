@@ -48,6 +48,9 @@ mod price_observation;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
 pub(super) use price_observation::run as run_price_observation;
+#[path = "concentrated_governed_fees.rs"]
+mod governed_fees;
+pub(super) use governed_fees::run as run_governed_fees;
 #[path = "concentrated_claim_batch.rs"]
 mod claim_batch;
 #[path = "concentrated_swap_batch.rs"]
@@ -76,6 +79,7 @@ pub struct Programs {
     swap: Rc<Program>,
     funding: Option<Rc<Program>>,
     claims: Option<Program>,
+    fee_policy: Option<Program>,
 }
 
 impl Programs {
@@ -126,6 +130,17 @@ impl Programs {
         }
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);
         let mut claims = None;
+        let fee_policy = if swap_entry == Some("verify_governed") {
+            let policy = compile("concentrated-fee-policy", true)?;
+            let literal = ckb_hash::blake2b_256(policy.code()).iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
+            fs::write(
+                finance.join("concentrated-fee-deployment/src/lib.cell"),
+                format!("module finance_concentrated_fee_deployment;\npublic fn fee_policy_code_hash() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"),
+            )?;
+            Some(policy)
+        } else {
+            None
+        };
         let (asset, reserve, state_lock, swap, funding) = if let Some(shared) = shared {
             (shared.asset.clone(), shared.reserve.clone(), shared.state_lock.clone(), shared.swap.clone(), shared.funding.clone())
         } else {
@@ -157,7 +172,7 @@ impl Programs {
                 node,
                 &artifacts,
             )?);
-            let funding = (!unified)
+            let funding = (!unified && fee_policy.is_none())
                 .then(|| {
                     Program::compile_entry(
                         &finance.join("concentrated-swap"),
@@ -201,9 +216,17 @@ impl Programs {
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool_name =
             migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
-        let pool = Program::compile(&finance.join("concentrated-pool"), &pool_name, true, cellc, node, &artifacts)?;
+        let pool_entry = if fee_policy.is_some() { "verify_governed" } else { "verify" };
+        let pool = Program::compile_entry(
+            &finance.join("concentrated-pool"),
+            &pool_name,
+            EntrySelection::Action(pool_entry.into()),
+            cellc,
+            node,
+            &artifacts,
+        )?;
         ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
-        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding, claims })
+        Ok(Self { asset, reserve, state_lock, pool, position, swap, funding, claims, fee_policy })
     }
 
     pub fn all(&self) -> Vec<&Program> {
@@ -211,6 +234,7 @@ impl Programs {
             .into_iter()
             .chain(self.funding.as_deref())
             .chain(self.claims.as_ref())
+            .chain(self.fee_policy.as_ref())
             .collect()
     }
 
@@ -954,7 +978,7 @@ fn genesis(
     assets.sort_by_key(|(asset, _)| script_hash(asset));
     let [(a, a_point), (b, b_point)] = assets;
     let deployment = programs.settlement().committed;
-    let key = PoolKey { assets: [a, b], network: node.network_domain, deployment, fee, spacing };
+    let key = PoolKey { assets: [a, b], network: node.network_domain, deployment, fee, fee_policy: None, spacing };
 
     genesis_from_assets(
         node,
@@ -976,6 +1000,18 @@ fn genesis_from_assets(
     assets: [packed::OutPoint; 2],
     label: &str,
 ) -> Result<Pool> {
+    genesis_from_assets_with_policy(node, programs, wallet, state_index, (key, None), assets, label)
+}
+
+fn genesis_from_assets_with_policy(
+    node: &mut Backend,
+    programs: &Programs,
+    wallet: &mut Wallet,
+    state_index: usize,
+    (key, policy): (PoolKey, Option<packed::CellDep>),
+    assets: [packed::OutPoint; 2],
+    label: &str,
+) -> Result<Pool> {
     let funding = wallet.funding()?;
     let origin = packed::CellInput::new_builder().previous_output(funding.clone()).build();
     let identity = key.genesis_script(programs.pool.script(&[]).code_hash(), &origin, state_index as u64);
@@ -990,6 +1026,7 @@ fn genesis_from_assets(
     witnesses.push(programs.pool.witness(&[Arg::U64(0), Arg::U64(state_index as u64)])?);
     let [a, b] = assets;
     let tx = node.build(&[funding, a, b], outputs, change, witnesses)?;
+    let tx = if let Some(policy) = policy { tx.as_advanced_builder().cell_dep(policy).build() } else { tx };
     let (signed, admission) = submit(node, programs, &tx)?;
     let points = node.complete_submitted(&signed, label, admission)?;
     let (state, data) = node.refresh(&points[state_index])?;

@@ -1,4 +1,4 @@
-//! Pool identity and live candidate checks for the fixed-fee profile.
+//! Pool identity and live candidate checks for concentrated deployments.
 
 use super::concentrated_positions::FeeAccount;
 use cellscript::{
@@ -163,6 +163,7 @@ pub struct PoolKey {
     pub network: Digest,
     pub deployment: Digest,
     pub fee: u64,
+    pub fee_policy: Option<Digest>,
     pub spacing: u64,
 }
 
@@ -186,12 +187,12 @@ impl PoolKey {
             ("asset_b", script_hash(&self.assets[1]).to_vec()),
             ("network", self.network.to_vec()),
             ("deployment", self.deployment.to_vec()),
-            ("hook", vec![0; 32]),
+            ("hook", self.fee_policy.unwrap_or([0; 32]).to_vec()),
             ("version", 2u64.to_le_bytes().to_vec()),
-            ("fee_mode", 0u64.to_le_bytes().to_vec()),
+            ("fee_mode", u64::from(self.fee_policy.is_some()).to_le_bytes().to_vec()),
             ("fee_bps", self.fee.to_le_bytes().to_vec()),
             ("tick_spacing", self.spacing.to_le_bytes().to_vec()),
-            ("hook_permissions", 0u64.to_le_bytes().to_vec()),
+            ("hook_permissions", u64::from(self.fee_policy.is_some()).to_le_bytes().to_vec()),
         ]
     }
 
@@ -274,6 +275,7 @@ impl PoolKey {
             || self.deployment == [0; 32]
             || script_hash(&self.assets[0]) >= script_hash(&self.assets[1])
             || self.fee > 1000
+            || self.fee_policy == Some([0; 32])
             || !(1..=4096).contains(&self.spacing)
             || data.len() != STATE_BYTES
             || data[..KEY_BYTES] != self.bytes()

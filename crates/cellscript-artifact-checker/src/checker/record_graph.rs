@@ -85,6 +85,21 @@ pub(super) fn validate_declared_limits(declared: &DeclaredLimits, budgets: &Chec
     Ok(())
 }
 
+const LIFECYCLE_LABELS_PER_BLOCK: usize = 16;
+
+fn executable_lifecycle_label_count(labels: &[String]) -> usize {
+    let co_located_branch_markers = labels
+        .windows(2)
+        .filter(|pair| {
+            let begin = &pair[0];
+            begin.starts_with(".Lallocated_branch_")
+                && begin.strip_suffix("_begin").is_some_and(|stem| pair[1].strip_suffix("_end") == Some(stem))
+        })
+        .count()
+        * 2;
+    labels.len() - co_located_branch_markers
+}
+
 pub(super) fn validate_counts(
     record: &VerifiedLoweringRecord,
     source_map: &SourceArtifactMap,
@@ -94,6 +109,16 @@ pub(super) fn validate_counts(
     ensure_count("blocks", record.blocks.len(), budgets.blocks)?;
     ensure_count("edges", record.edges.len(), budgets.edges)?;
     ensure_count("proof records", record.proof_records.len(), budgets.proof_records)?;
+    // Optimized source jumps can retain begin/end aliases at the same PC.
+    // Bound the total work by the original worst case across machine blocks.
+    let lifecycle_labels =
+        record.blocks.iter().fold(0usize, |count, block| count.saturating_add(block.allocated_lifecycle_labels.len()));
+    if lifecycle_labels > record.blocks.len().saturating_mul(LIFECYCLE_LABELS_PER_BLOCK) {
+        return Err(CheckerError::new(
+            CheckerRejectionCode::V2400BudgetExceeded,
+            "total allocated lifecycle labels exceed the machine-block budget",
+        ));
+    }
     ensure_count("verifier failure exits", record.verifier_failure_exits.len(), budgets.blocks)?;
     ensure_count("source-map intervals", source_map.intervals.len(), budgets.source_map_intervals)?;
     if artifact_declared_too_large(record.artifact_size_bytes, budgets.artifact_bytes) {
@@ -299,8 +324,8 @@ pub(super) fn validate_block_abi(
             "invalid or excessive allocated allocation labels",
         ));
     }
-    if block.allocated_lifecycle_labels.len() > 16
-        || !strictly_sorted(&block.allocated_lifecycle_labels)
+    if !strictly_sorted(&block.allocated_lifecycle_labels)
+        || executable_lifecycle_label_count(&block.allocated_lifecycle_labels) > LIFECYCLE_LABELS_PER_BLOCK
         || block.allocated_lifecycle_labels.iter().any(|label| {
             label.len() > 128
                 || ![
@@ -547,4 +572,21 @@ pub(super) fn deepest_call_depth<'a>(
     active.remove(current);
     depth_memo.insert(current, deepest);
     Ok(deepest)
+}
+
+#[cfg(test)]
+mod lifecycle_label_tests {
+    use super::executable_lifecycle_label_count;
+
+    #[test]
+    fn complete_shared_address_branch_markers_do_not_charge_executable_density() {
+        let mut labels = (0..8)
+            .flat_map(|block| [format!(".Lallocated_branch_{block}_1_begin"), format!(".Lallocated_branch_{block}_1_end")])
+            .collect::<Vec<_>>();
+        labels.extend([".Lallocated_scalar_0_0_1_end".into(), ".Lallocated_scalar_8_0_2_begin".into()]);
+        assert_eq!(labels.len(), 18);
+        assert_eq!(executable_lifecycle_label_count(&labels), 2);
+        labels.remove(0);
+        assert_eq!(executable_lifecycle_label_count(&labels), 3);
+    }
 }

@@ -192,7 +192,7 @@ fn concentrated_history_weights_squared_prices_signed_ticks_and_active_liquidity
     let asset = |tag: u8| packed::Script::new_builder().code_hash([tag; 32].pack()).hash_type(4u8).build();
     let mut assets = [asset(3), asset(4)];
     assets.sort_by_key(script_hash);
-    let key = PoolKey { assets, network: [5; 32], deployment: [6; 32], fee: 30, spacing: 60 };
+    let key = PoolKey { assets, network: [5; 32], deployment: [6; 32], fee: 30, fee_policy: None, spacing: 60 };
     let creation_input = packed::CellInput::new_builder().previous_output(packed::OutPoint::new([7; 32].pack(), 0)).build();
     let pool_type = key.genesis_script([8; 32].pack(), &creation_input, 0);
     let state_lock = packed::Script::new_builder()

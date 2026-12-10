@@ -175,7 +175,7 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
-    /// Qualify paired Developer and Architect governed fee extension node runs.
+    /// Qualify paired Developer and Architect governed fee node runs.
     CheckFinanceFeeAssurance {
         developer_dir: PathBuf,
         architect_dir: PathBuf,

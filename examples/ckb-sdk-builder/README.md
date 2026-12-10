@@ -669,6 +669,22 @@ batch. The paired tool reads the signed predecessor and output Cells,
 reconciles both vaults and reserve pairs, and compares actual node evidence
 across assurance modes.
 
+### Governed concentrated fees
+
+Use `--lane concentrated-governed-fees` in two fresh run directories
+with the Developer default and the Architect's `--artifact-assurance independent`.
+Compare the directories with `check-finance-fee-assurance` and the exact
+`cellc` binary used by both runs.
+
+A governor opens a fee policy under a standard signing Lock. A trader
+opens a pool that binds it, funds two positions, and signs a cross-tick
+trade. The governor then updates the schedule. The next two trades
+exercise the scoped exact-output rate and updated base rate. The node
+checks candidates with a changed governor, stale signed revision and
+missing policy dependency. The paired tool reconciles actual LP fees,
+asset movements, effective rates and tick roots from the signed Cells
+and witnesses.
+
 ### Concentrated pool node fixture
 
 ```bash

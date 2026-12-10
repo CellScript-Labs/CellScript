@@ -287,6 +287,21 @@ transaction across distinct pools and vaults.
 
 [Node fixture and assurance](../../ckb-sdk-builder/README.md#atomic-claim-funded-concentrated-swaps)
 
+## Governed LP swap fees
+
+The `verify_governed` receipt selects modes 36 through 39 for A-to-B
+and B-to-A exact input followed by the two exact-output variants.
+Its witness tape starts with two little-endian `u64` words for the
+policy revision and applied fee in basis points. The ordinary
+authenticated tick tape follows. The selected receipt checks both
+words against the pool's live [fee policy](../concentrated-fee-policy/README.md)
+and runs the same tick and wallet accounting used by fixed-rate swaps.
+
+Each step accrues its integer fee to the active LP positions. Pool
+principal and the actual payout are reconciled against the signed
+wallet and reserve Cells. Protocol, extension, claim and idle surplus
+balances stay in their existing scopes.
+
 ## Verification
 
 ```sh

@@ -64,8 +64,14 @@ impl Fixture {
     fn new() -> Self {
         let mut assets = [script(7), script(8)];
         assets.sort_by_key(script_hash);
-        let keys =
-            [1, 2].map(|byte| PoolKey { assets: assets.clone(), network: NETWORK, deployment: [byte; 32], fee: 30, spacing: 10 });
+        let keys = [1, 2].map(|byte| PoolKey {
+            assets: assets.clone(),
+            network: NETWORK,
+            deployment: [byte; 32],
+            fee: 30,
+            fee_policy: None,
+            spacing: 10,
+        });
         Self { keys, pools: [script(3), script(4)], positions: [script(5), script(6)] }
     }
 

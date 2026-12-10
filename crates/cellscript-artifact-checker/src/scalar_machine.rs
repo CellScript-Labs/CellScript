@@ -268,7 +268,9 @@ pub(crate) fn validate(
     allocated: &crate::allocated_values::machine::Checked,
 ) -> Result<(), CheckerError> {
     if !record.typed_semantics.entries.iter().any(covered_entry)
-        && !record.blocks.iter().any(|block| block.allocated_lifecycle_labels.iter().any(|label| label.starts_with(PREFIX)))
+        && !record.blocks.iter().any(|block| {
+            block.allocated_lifecycle_labels.iter().any(|label| label.starts_with(PREFIX) || label.starts_with(".Lallocated_branch_"))
+        })
     {
         return Ok(());
     }

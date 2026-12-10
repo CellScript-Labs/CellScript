@@ -42,7 +42,8 @@ impl<'a> PoolFixture<'a> {
         let mut assets = [issue(&mut ledger, &programs.asset, 0x41, ALICE), issue(&mut ledger, &programs.asset, 0x42, ALICE)];
         assets.sort_by_key(|(ty, _)| hash(ty));
         let [(a, a_point), (b, b_point)] = assets;
-        let key = PoolKey { assets: [a, b], network: NETWORK, deployment: programs.deployment, fee: 30, spacing: 60 };
+        let key =
+            PoolKey { assets: [a, b], network: NETWORK, deployment: programs.deployment, fee: 30, fee_policy: None, spacing: 60 };
         let payment = ledger.seed_funding(ALICE, 1);
         let recipients = [ALICE, BOB];
         let mut outputs: Vec<_> = recipients

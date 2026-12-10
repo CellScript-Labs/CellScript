@@ -3,6 +3,9 @@ module finance_concentrated_swap;
 use finance_claims::{ClaimData, ClaimVault};
 use finance_concentrated_claim_deployment::range_claim_code_hash;
 
+use finance_concentrated_fee_deployment::fee_policy_code_hash;
+use finance_concentrated_fee_policy::authenticated_fee;
+
 use finance_concentrated_math::{
     sqrt_price_at_tick,
     swap_step
@@ -45,6 +48,8 @@ private const DELEGATED_PAIR_HEADER_BYTES: u64 = 128;
 private const DONATING_PAIR_HEADER_BYTES: u64 = 136;
 
 private const FORFEIT_PAIR_HEADER_BYTES: u64 = 144;
+
+private const GOVERNED_HEADER_BYTES: u64 = 16;
 
 private const FORFEIT_TERMS_VERSION: u64 = 1;
 
@@ -175,6 +180,19 @@ public action verify_claim_funding(witness input_index: u64, witness output_inde
     }
 }
 
+public action verify_governed(witness input_index: u64, witness output_index: u64) {
+    let inputs = ckb::cell_count(source::group_input(0));
+    let outputs = ckb::cell_count(source::group_output(0));
+    if inputs == 0 {
+        require outputs == 1;
+        require ckb::cell_data_size(source::group_output(0)) == 104;
+        require valid_swap(input_index, output_index, false, false, 39);
+    } else {
+        require (inputs == 1) && (outputs == 0);
+        require valid_refund(input_index, output_index);
+    }
+}
+
 public action verify_funding(witness input_index: u64, witness output_index: u64) {
     let inputs = ckb::cell_count(source::group_input(0));
     let outputs = ckb::cell_count(source::group_output(0));
@@ -222,6 +240,9 @@ private fn valid_swap(input_index: u64, output_index: u64, mixed: bool, unified:
         ckb::output::<SwapReceipt>(receipt_index).data.mode
     };
     if ((mode > maximum_mode) || (range_swap_mode(mode) != mixed) || ((mode >= 4) && (input_index > 27)) || (mixed && ((input_index > 26) || (output_index > 24)))) {
+        return false;
+    }
+    if (maximum_mode == 39) && (mode < 36) {
         return false;
     }
     let pool = Hash::from_bytes(ckb::cell_data_bytes32(receipt_view, 0));
@@ -538,10 +559,11 @@ private fn check_execution(input_index: u64, output_index: u64, receipt_index: u
 mode: u64, mixed: bool, unified: bool) -> bool {
     let delegated = (mode >= 24) && (mode <= 27);
     let forfeiting = (mode >= 28) && (mode <= 31);
-    let claim_funded = mode >= 32;
+    let claim_funded = (mode >= 32) && (mode <= 35);
+    let governed = mode >= 36;
     let migrating = mixed && (mode >= 20);
-    let paired = (mode >= 4) && (!mixed) && (!claim_funded);
-    let separate_owners = (mode >= 16) && (!migrating) && (!claim_funded);
+    let paired = (mode >= 4) && (!mixed) && (!claim_funded) && (!governed);
+    let separate_owners = (mode >= 16) && (!migrating) && (!claim_funded) && (!governed);
     let donating = (mode >= 8) && (mode <= 11);
     let mut a_to_b = (mode % 2) == 0;
     let mut exact_input = mode % 4 < 2;
@@ -614,11 +636,25 @@ mode: u64, mixed: bool, unified: bool) -> bool {
         TWO_OWNER_PAIR_HEADER_BYTES
     } else if paired {
         PAIR_HEADER_BYTES
+    } else if governed {
+        GOVERNED_HEADER_BYTES
     } else {
         0
     };
     if (tape.size <= header_bytes) {
         return false;
+    }
+    let mut fee_bps = previous.fee_bps;
+    if governed {
+        if (previous.fee_mode != 1) || (previous.hook_permissions != 1) {
+            return false;
+        }
+        let decision = authenticated_fee(previous.hook, fee_policy_code_hash(), previous.network, fee_bps, !exact_input);
+        if !decision.accepted || (decision.revision != witness::u64_le(source_view, beginning)) ||
+            (decision.bps != witness::u64_le(source_view, beginning + 8)) {
+            return false;
+        }
+        fee_bps = decision.bps;
     }
     let payment = if delegated {
         witness::u64_le(source_view, beginning + TWO_OWNER_PAIR_HEADER_BYTES) as u128
@@ -801,7 +837,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
                 return false;
             }
         } else {
-            let step = swap_step(price, target, liquidity, remaining, previous.fee_bps, a_to_b, exact_input);
+            let step = swap_step(price, target, liquidity, remaining, fee_bps, a_to_b, exact_input);
             let input = step.net_in + step.fee;
             let consumed = if exact_input {
                 input
@@ -840,7 +876,7 @@ mode: u64, mixed: bool, unified: bool) -> bool {
             // Descending arrives on the right side. Update the boundary only
             // if the order can move at least one price unit into its left side.
             crossed = (!a_to_b) || ((price > price_limit) && can_move_left(price, updated, remaining,
-            previous.fee_bps, exact_input));
+            fee_bps, exact_input));
             if (crossed) {
                 if (!check_witness_swap_crossing(pool, boundary, candidate, proof_index, offset + 586,
                 growth_a, growth_b, next_root)) {

@@ -78,6 +78,16 @@ pub fn claim_funded_receipt_fields(pool: Digest, owner: Digest, request: Request
     fields
 }
 
+pub fn governed_receipt_fields(pool: Digest, owner: Digest, request: Request) -> [(&'static str, Vec<u8>); 6] {
+    let mut fields = receipt_fields(pool, owner, request);
+    fields[2].1 = (order_words(request).0 + 36).to_le_bytes().to_vec();
+    fields
+}
+
+pub fn governed_swap_proof(revision: u64, fee_bps: u64, tape: &[u8]) -> Vec<u8> {
+    [revision.to_le_bytes().as_slice(), fee_bps.to_le_bytes().as_slice(), tape].concat()
+}
+
 pub struct ClaimFundedOrder {
     pub inputs: [packed::OutPoint; 6],
     pub pool: Digest,

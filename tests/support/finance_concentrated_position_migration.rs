@@ -320,6 +320,7 @@ fn migration_fixture(unified: bool) -> MigrationFixture {
         network: NETWORK,
         deployment: programs.deployment,
         fee,
+        fee_policy: None,
         spacing: 60,
     };
     let mut first = PositionedPool::open(

@@ -1,0 +1,257 @@
+//! Exercise signed fee updates and operation-scoped rates against a live pool.
+
+use super::*;
+use crate::concentrated_settlement::{
+    governed_receipt_fields, governed_swap_proof, prepare_swap, receipt_script, swap_witnesses, SwapWitness, STEPS,
+};
+
+const CEILING: u64 = 900;
+const BUDGET: CommitBudget = CommitBudget { cycles: 6_000_000, transaction_bytes: 8192, witness_bytes: 4096 };
+
+struct Policy {
+    point: packed::OutPoint,
+    identity: packed::Script,
+    revision: u64,
+    rates: [u64; 2],
+}
+
+fn policy_data(program: &Program, network: [u8; 32], revision: u64, [base, exact_output]: [u64; 2]) -> Result<Vec<u8>> {
+    program.data(
+        "FeePolicy",
+        &[
+            ("network", network.to_vec()),
+            ("revision", revision.to_le_bytes().to_vec()),
+            ("base_bps", base.to_le_bytes().to_vec()),
+            ("exact_output_bps", exact_output.to_le_bytes().to_vec()),
+        ],
+    )
+}
+
+impl Policy {
+    fn open(node: &mut Backend, programs: &Programs, program: &Program, governor: &mut Wallet) -> Result<Self> {
+        let funding = governor.funding()?;
+        let input = packed::CellInput::new_builder().previous_output(funding.clone()).build();
+        let origin = ckb_hash::blake2b_256([input.as_slice(), &0u64.to_le_bytes()].concat());
+        let identity = program.script(&origin);
+        let owner = node.owner(governor.key);
+        let rates = [0, 0];
+        let outputs = vec![
+            cell(owner.clone(), Some(identity.clone()), policy_data(program, node.network_domain, 0, rates)?),
+            cell(owner, None, vec![]),
+        ];
+        let tx = node.build(&[funding], outputs, 1, vec![program.witness(&[Arg::U64(0), Arg::U64(0)])?])?;
+        let points = bundle::submit_checked_with_budget(node, &programs.all(), &tx, "range-fee-open-policy", &BUDGET)?;
+        Ok(Self { point: points[0].clone(), identity, revision: 0, rates })
+    }
+
+    fn update(
+        &mut self,
+        node: &mut Backend,
+        programs: &Programs,
+        program: &Program,
+        [governor, trader]: [&mut Wallet; 2],
+        rates: [u64; 2],
+    ) -> Result<()> {
+        let owner = node.owner(governor.key);
+        let revision = self.revision + 1;
+        let current = node.refresh(&self.point)?.0;
+        let outputs =
+            vec![(current, Bytes::from(policy_data(program, node.network_domain, revision, rates)?)), cell(owner, None, vec![])];
+        let tx =
+            node.build(&[self.point.clone(), governor.funding()?], outputs, 1, vec![program.witness(&[Arg::U64(0), Arg::U64(0)])?])?;
+        let mut changed = tx.outputs().into_iter().collect::<Vec<_>>();
+        changed[0] = changed[0].clone().as_builder().lock(node.owner(trader.key)).build();
+        node.reject(&tx.as_advanced_builder().set_outputs(changed).build(), program, "range-fee-rejects-governor-change", 47)?;
+        let points = bundle::submit_checked_with_budget(node, &programs.all(), &tx, "range-fee-update-policy", &BUDGET)?;
+        self.point = points[0].clone();
+        self.revision = revision;
+        self.rates = rates;
+        Ok(())
+    }
+
+    fn dependency(&self) -> packed::CellDep {
+        packed::CellDep::new_builder().out_point(self.point.clone()).build()
+    }
+}
+
+struct Trader {
+    wallet: Wallet,
+    assets: [packed::OutPoint; 2],
+    state: packed::OutPoint,
+}
+
+impl Trader {
+    fn swap(
+        &mut self,
+        node: &mut Backend,
+        programs: &Programs,
+        pool: &Pool,
+        policy: &Policy,
+        mut request: Request,
+        stale_revision: Option<u64>,
+    ) -> Result<Value> {
+        let live = node.refresh(&policy.point)?;
+        ensure!(
+            live.0.type_().to_opt().as_ref() == Some(&policy.identity)
+                && live.1.as_ref()
+                    == policy_data(
+                        programs.fee_policy.as_ref().context("missing fee policy")?,
+                        node.network_domain,
+                        policy.revision,
+                        policy.rates
+                    )?,
+            "live fee schedule differs from the quoted policy"
+        );
+        request.fee_bps = policy.rates[usize::from(matches!(request.amount, Amount::ExactOutput { .. }))];
+        let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
+        ensure!(observed.state == self.state, "range fee order has a stale pool predecessor");
+        let identity = script_hash(&pool.identity);
+        let opening = Snapshot {
+            price: observed.balances.price,
+            liquidity: observed.balances.liquidity,
+            principal: observed.balances.principal,
+            fee_inventory: observed.balances.position_fees,
+            growth: observed.balances.growth,
+        };
+        let oracle = range::quote_swap(opening, observed.index.swap_ticks(), request).context("unquotable independent fee swap")?;
+        let plan = prepare_swap(identity, observed.balances, observed.index, request).context("unquotable governed swap")?;
+        ensure!(
+            (plan.input, plan.output, plan.successor.principal, plan.successor.position_fees, plan.successor.growth)
+                == (oracle.gross_input, oracle.output, oracle.state.principal, oracle.state.fee_inventory, oracle.state.growth),
+            "governed swap differs from the independent quote"
+        );
+
+        let owner = node.owner(self.wallet.key);
+        let bought = usize::from(request.direction == Direction::AToB);
+        let sold = 1 - bought;
+        let funds = value(node, &self.assets[sold])?;
+        let mut outputs = pool_cells(programs, pool, plan.successor)?;
+        let receipt = receipt_script(identity, &self.state, programs.swap.script(&[]).code_hash());
+        outputs.push(cell(
+            owner.clone(),
+            Some(receipt),
+            programs.swap.data("SwapReceipt", &governed_receipt_fields(identity, script_hash(&owner), request))?,
+        ));
+        outputs.push(token_cell(&programs.asset, node, &pool.key.assets[bought], self.wallet.key, u128::from(plan.output))?);
+        let refund = funds.checked_sub(u128::from(plan.input)).context("insufficient governed funding")?;
+        outputs.push(token_cell(&programs.asset, node, &pool.key.assets[sold], self.wallet.key, refund)?);
+        let expected = outputs.clone();
+        outputs.push(cell(owner, None, vec![]));
+        let coords = [Arg::U64(0), Arg::U64(0)];
+        let inputs = [
+            self.state.clone(),
+            packed::OutPoint::new(self.state.tx_hash(), 1u32),
+            packed::OutPoint::new(self.state.tx_hash(), 2u32),
+            self.assets[sold].clone(),
+            self.wallet.funding()?,
+        ];
+        let build = |revision| -> Result<_> {
+            let proof = governed_swap_proof(revision, request.fee_bps, &plan.proof);
+            let entries = SwapWitness {
+                state_input: 0,
+                state_output: 0,
+                pool_entry: programs.pool.witness(&coords)?,
+                receipt_entry: programs.swap.witness(&coords)?,
+                range_entries: None,
+                proof: &proof,
+            };
+            let witnesses = swap_witnesses([entries], inputs.len(), outputs.len())
+                .map_err(|error| anyhow::anyhow!("governed swap proof slots: {error:?}"))?;
+            node.build(&inputs, outputs.clone(), expected.len(), witnesses)
+        };
+        let raw = build(policy.revision)?;
+        let tx = raw.as_advanced_builder().cell_dep(policy.dependency()).build();
+        if let Some(old) = stale_revision {
+            let stale = build(old)?.as_advanced_builder().cell_dep(policy.dependency()).build();
+            node.reject(&stale, &programs.swap, "range-fee-rejects-stale-revision", 5)?;
+            node.reject(&raw, &programs.swap, "range-fee-rejects-missing-policy", 5)?;
+        }
+        let (signed, admission) = submit_with_budget(node, programs, &tx, BUDGET)?;
+        let label = match request.amount {
+            Amount::ExactOutput { .. } => "range-fee-exact-output-override",
+            Amount::ExactInput { .. } if policy.revision == 0 => "range-fee-initial-base",
+            Amount::ExactInput { .. } => "range-fee-updated-base",
+        };
+        let points = node.complete_submitted(&signed, label, admission)?;
+        for (point, output) in points.iter().zip(expected) {
+            ensure!(node.refresh(point)? == output, "governed swap final Cell differs from the signed quote");
+        }
+        self.state = points[0].clone();
+        self.assets[sold] = points[5].clone();
+        let replay = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
+        ensure!(
+            replay.state == self.state && replay.balances == plan.successor,
+            "governed tick history differs from the signed quote"
+        );
+        let accrued = plan.successor.position_fees[sold] - observed.balances.position_fees[sold];
+        Ok(json!({"revision":policy.revision,"bps":request.fee_bps,"gross":plan.input,"payout":plan.output,
+            "lp_fee":accrued,"crossings":plan.crossings,"tick_root":prefixed(&replay.balances.root)}))
+    }
+}
+
+pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
+    let policy_program = programs.fee_policy.as_ref().context("missing governed fee deployment")?;
+    let [trader, issuer, governor, ..] = node.key_labels[..] else { anyhow::bail!("missing fixture signers") };
+    let [mut trader, mut issuer, mut governor] = deploy_and_fund(node, &programs.all(), [(trader, 14), (issuer, 3), (governor, 5)])?;
+    let mut policy = Policy::open(node, programs, policy_program, &mut governor)?;
+    let a = issue_asset(&programs.asset, node, trader.key, trader.key, trader.funding()?, "range-fee-issue-a")?;
+    let b = issue_asset(&programs.asset, node, issuer.key, trader.key, issuer.funding()?, "range-fee-issue-b")?;
+    let mut assets = [a, b];
+    assets.sort_by_key(|(asset, _)| script_hash(asset));
+    let [(a, a_point), (b, b_point)] = assets;
+    let key = PoolKey {
+        assets: [a, b],
+        network: node.network_domain,
+        deployment: programs.settlement().committed,
+        fee: CEILING,
+        fee_policy: Some(script_hash(&policy.identity)),
+        spacing: 60,
+    };
+    let pool = genesis_from_assets_with_policy(
+        node,
+        programs,
+        &mut trader,
+        0,
+        (key, Some(policy.dependency())),
+        [a_point, b_point],
+        "range-fee-genesis",
+    )?;
+    let initial = [
+        pool.state.clone(),
+        packed::OutPoint::new(pool.state.tx_hash(), 1),
+        packed::OutPoint::new(pool.state.tx_hash(), 2),
+        pool.assets[0].clone(),
+        pool.assets[1].clone(),
+    ];
+    let layout = fixed_cell_contracts(&programs.pool.metadata)?.remove("PoolState").context("missing pool state layout")?;
+    let position = open_position(node, programs, &pool, &mut trader, &initial, &layout, "range-fee-open-position")?;
+    let funding = trader.funding()?;
+    let adjacent =
+        [&position.cells[0], &position.cells[1], &position.cells[2], &position.funding_cells[0], &position.funding_cells[1], &funding]
+            .map(Clone::clone);
+    let points = swap_transcript::fund_adjacent_range(
+        node,
+        programs,
+        &pool,
+        &trader,
+        adjacent,
+        position.position.boundaries[1],
+        "range-fee-adjacent-position",
+    )?;
+    let mut trader = Trader { wallet: trader, assets: [points[4].clone(), points[5].clone()], state: points[0].clone() };
+    let request = |direction, amount, tick| Request {
+        direction,
+        amount,
+        price_limit: range::price_at_tick(tick).expect("fixture tick"),
+        fee_bps: 0,
+        step_limit: STEPS,
+    };
+    let buy = Amount::ExactInput { gross: 100, minimum_output: 1 };
+    let first = trader.swap(node, programs, &pool, &policy, request(Direction::BToA, buy, 4186), None)?;
+    policy.update(node, programs, policy_program, [&mut governor, &mut trader.wallet], [300, 900])?;
+    let sell = Amount::ExactOutput { output: 24, maximum_input: 75 };
+    let second = trader.swap(node, programs, &pool, &policy, request(Direction::AToB, sell, 4070), Some(0))?;
+    let third = trader.swap(node, programs, &pool, &policy, request(Direction::BToA, buy, 4176), None)?;
+    ensure!(first["lp_fee"] == 0 && second["lp_fee"].as_u64().unwrap_or(0) > 0 && third["lp_fee"].as_u64().unwrap_or(0) > 0);
+    Ok(json!({"governed_fees":[first,second,third]}))
+}

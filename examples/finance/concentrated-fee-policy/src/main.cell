@@ -1,0 +1,100 @@
+module finance_concentrated_fee_policy;
+
+private const POLICY_BYTES: u64 = 56;
+private const MAX_BPS: u64 = 1000;
+
+public resource FeePolicy has store {
+    network: Hash,
+    revision: u64,
+    base_bps: u64,
+    exact_output_bps: u64,
+}
+
+private struct PolicyOrigin has fixed, serializable {
+    since: u64,
+    tx_hash: Hash,
+    index: u32,
+    output_index: u64,
+}
+
+public struct AppliedFee has fixed {
+    accepted: bool,
+    revision: u64,
+    bps: u64,
+}
+
+public action verify(witness input_index: u64, witness output_index: u64) {
+    require valid_policy(input_index, output_index);
+}
+
+private fn valid_policy(input_index: u64, output_index: u64) -> bool {
+    if (output_index >= ckb::cell_count(source::output(0))) || (ckb::cell_count(source::group_output(0)) != 1) {
+        return false;
+    }
+    let output = source::output(output_index);
+    ckb::require_cell_type_hash(output, ckb::current_script_hash());
+    if ckb::cell_data_size(output) != POLICY_BYTES {
+        return false;
+    }
+    let next = ckb::output::<FeePolicy>(output_index).data;
+    let sighash_all = Hash::from_bytes(b"\x70\x9f\x3f\xda\x12\xf5\x61\xcf\xac\xf9\x22\x73\xc5\x7a\x98\xfe\xde\x18\x8a\x3f\x1a\x59\xb1\xf8\x88\xd1\x13\xf9\xcc\xe0\x86\x49");
+    ckb::require_cell_lock_script_hash_type(output, sighash_all, 4);
+    if (next.network == Hash::zero()) || (next.base_bps > MAX_BPS) || (next.exact_output_bps > MAX_BPS) {
+        return false;
+    }
+    let count = ckb::cell_count(source::group_input(0));
+    if count == 0 {
+        let first = source::input(0);
+        let identity = ckb::hash_data_packed(new PolicyOrigin {
+            since: ckb::input_since_at(first),
+            tx_hash: ckb::input_out_point_tx_hash(first),
+            index: ckb::input_out_point_index(first),
+            output_index: output_index,
+        });
+        ckb::require_cell_type_args32(output, identity.0);
+        return (input_index == 0) && (next.revision == 0);
+    }
+    if (count != 1) || (input_index >= ckb::cell_count(source::input(0))) {
+        return false;
+    }
+    let input = source::input(input_index);
+    ckb::require_cell_type_hash(input, ckb::current_script_hash());
+    ckb::require_cell_lock_hash(input, ckb::cell_lock_hash(output));
+    if (ckb::cell_data_size(input) != POLICY_BYTES) || (ckb::cell_capacity(input) != ckb::cell_capacity(output)) {
+        return false;
+    }
+    let prior = ckb::input::<FeePolicy>(input_index).data;
+    return (prior.network == next.network) && (next.revision > prior.revision) && (next.revision - prior.revision == 1);
+}
+
+public fn authenticated_fee(identity: Hash, code: Hash, network: Hash, ceiling: u64, exact_output: bool) -> AppliedFee {
+    let rejected = new AppliedFee { accepted: false, revision: 0, bps: 0 };
+    if (identity == Hash::zero()) || (code == Hash::zero()) || (ceiling > MAX_BPS) {
+        return rejected;
+    }
+    let count = ckb::cell_count(source::cell_dep(0));
+    if count > 32 {
+        return rejected;
+    }
+    for index in 0..count {
+        let policy = source::cell_dep(index);
+        if ckb::cell_has_type(policy) && (ckb::cell_type_hash(policy) == identity) {
+            ckb::require_cell_type_script_hash_type(policy, code, 4);
+            if (ckb::cell_data_size(policy) != POLICY_BYTES) ||
+                (Hash::from_bytes(ckb::cell_data_bytes32(policy, 0)) != network) {
+                return rejected;
+            }
+            let base = ckb::cell_data_u64_le(policy, 40);
+            let override = ckb::cell_data_u64_le(policy, 48);
+            if (base > ceiling) || (override > ceiling) {
+                return rejected;
+            }
+            return new AppliedFee {
+                accepted: true,
+                revision: ckb::cell_data_u64_le(policy, 32),
+                bps: if exact_output { override } else { base },
+            };
+        }
+    }
+    return rejected;
+}

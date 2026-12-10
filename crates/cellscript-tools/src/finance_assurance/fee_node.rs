@@ -5,8 +5,15 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
+#[path = "range_fee_node.rs"]
+mod range;
+
 pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_live_claims: bool) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
+    if developer["selected_lane"] == "concentrated-governed-fees" {
+        ensure!(!require_live_claims, "this lane collects concentrated LP accrual evidence");
+        return range::check(developer_dir, architect_dir, &developer, &architect, cellc);
+    }
     let extension = match developer["selected_lane"].as_str() {
         Some("fee-extension") => true,
         Some("fee-treasury") => false,

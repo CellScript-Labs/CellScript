@@ -98,6 +98,23 @@ The [swap receipt](../concentrated-swap/README.md) verifies the wallet trade
 and the tick traversal against the same pool predecessor and successor. The
 pool continues to check both reserves and the exact custody transition.
 
+## Governed fee profile
+
+The optional `verify_governed` Pool Type binds the full Type hash of a
+live [fee policy](../concentrated-fee-policy/README.md) in the immutable
+pool key. The key also commits the network, fee ceiling and permission
+for an operation-scoped exact-output rate. Pool creation checks the
+policy's code, network and both configured rates. The state layout is
+the same 504-byte layout used by fixed-fee pools.
+
+The pool pins the governed swap receipt as its swap verifier. Each
+receipt verifies the live policy's version and applied rate from the
+signed transaction's CellDeps. It applies that rate to every swap
+step and allocates the fees to the active LP positions. The governor
+can revise the rate schedule through the policy Cell's own signing
+Lock and Type. The pool's principal, reserves and positions keep
+their existing owners and settlement rules.
+
 ## Reproduce
 
 Compile the asset Type, reserve Lock, concentrated state Lock, position

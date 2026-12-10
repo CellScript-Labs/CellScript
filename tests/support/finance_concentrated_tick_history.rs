@@ -41,10 +41,14 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_policy(None)
+    }
+
+    fn with_policy(fee_policy: Option<Digest>) -> Self {
         let mut assets = [script([1; 32], &[0]), script([1; 32], &[1])];
         assets.sort_by_key(script_hash);
         let codes = [[1u8; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
-        let key = PoolKey { assets, network: [6; 32], deployment: ckb_blake2b256(&codes.concat()), fee: 30, spacing: 60 };
+        let key = PoolKey { assets, network: [6; 32], deployment: ckb_blake2b256(&codes.concat()), fee: 30, fee_policy, spacing: 60 };
         let first_input = packed::CellInput::new_builder().previous_output(packed::OutPoint::new([7; 32].pack(), 0)).build();
         let pool_type = key.genesis_script([8; 32].pack(), &first_input, STATE_OUTPUT as u64);
         let state_lock = script([3; 32], &script_hash(&pool_type));
@@ -385,5 +389,57 @@ fn resumes_nonempty_on_disk_checkpoint_past_the_genesis_replay_limit() {
     assert!(matches!(
         TickSnapshot::resume(&f.source, &f.key, &contracts, tip, repaired_checksum, load),
         Err(PoolHistoryError::TickCheckpoint)
+    ));
+}
+
+#[test]
+fn governed_history_replays_the_applied_rate_within_the_pool_ceiling() {
+    use concentrated_settlement::{governed_receipt_fields, governed_swap_proof};
+
+    let f = Fixture::with_policy(Some([12; 32]));
+    let pool = script_hash(&f.source.pool_type);
+    let owner = script_hash(&f.owner);
+    let request = Request {
+        amount: Amount::ExactInput { gross: 2_000, minimum_output: 1 },
+        direction: Direction::BToA,
+        price_limit: price_at_tick(4196).unwrap(),
+        fee_bps: 12,
+        step_limit: STEPS,
+    };
+    let position = PositionOpening { pool, owner, boundaries: [4036, 4156], liquidity: 50_000 };
+    let order = governed_receipt_fields(pool, owner, request);
+    let contracts = TickContracts {
+        pool: &contract(&f.key.state_fields(f.initial)),
+        position: &contract(&position.fields()),
+        receipt: &contract(&order),
+        reserve_code: [2; 32].pack(),
+        position_code: [4; 32].pack(),
+        receipt_code: [5; 32].pack(),
+        range_receipts: None,
+    };
+    let empty = TickIndex::reconstruct(pool, [0; 32], []).unwrap();
+    let (opened, first, index) = f.funding(&f.source.creation, f.initial, empty, position.boundaries);
+    let (funded, active, index) = f.funding(&point(&opened), first, index, [4156, 4276]);
+    let plan = prepare_swap(pool, active, index, request).unwrap();
+    assert_eq!(plan.crossings, [4156]);
+    let candidate = f.successor(
+        &point(&funded),
+        plan.successor,
+        receipt_script(pool, &point(&funded), contracts.receipt_code.clone()),
+        packed_fields(order),
+    );
+    let slot = candidate.inputs().len().max(candidate.outputs().len()) + STATE_OUTPUT;
+    let funding = block(Some(&f.first), 20, vec![opened, funded]);
+    let swapped = put_proof(&candidate, slot, &governed_swap_proof(4, 12, &plan.proof));
+    let admitted = block(Some(&funding), 30, vec![swapped.clone()]);
+    let replay = f.replay(&contracts, reference(&admitted), &[&f.first, &funding, &admitted]).unwrap();
+    assert_eq!(replay.state, point(&swapped));
+    assert_eq!(replay.balances, plan.successor);
+
+    let changed = put_proof(&candidate, slot, &governed_swap_proof(4, f.key.fee + 1, &plan.proof));
+    let invalid = block(Some(&funding), 31, vec![changed]);
+    assert!(matches!(
+        f.replay(&contracts, reference(&invalid), &[&f.first, &funding, &invalid]),
+        Err(PoolHistoryError::TickTransition { revision: 3 })
     ));
 }
