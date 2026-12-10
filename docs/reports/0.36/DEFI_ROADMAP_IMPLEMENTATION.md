@@ -724,6 +724,22 @@ ELFs from the same frozen lock. The Developer build reports that
 independent assurance was not requested. Architect production admission
 checks the ELF and all seven locked source units.
 
+The pinned CKB 0.207.0 node confirms 45 commits for each entry and
+rejects the unpaid delegated settlement before submission in both
+assurance modes. Each pair agrees on the bytes of its seven deployed
+ELFs and signed transactions, the available cycle counts and the closing
+wallet balances. The two-wallet ordinary transaction uses 7,000,255
+cycles, 7,208 transaction bytes and 3,745 witness bytes. The delegated
+transaction keeps its v341 wallet balances, 7,115 transaction bytes and
+3,753 witness bytes. Its cycle count falls from 6,946,416 to 6,922,718.
+The two Developer bundles replay from frozen sources. Standalone
+production checks verify all seven Architect ELFs in each lane.
+
+| Node lane | Developer report SHA-256 | Architect report SHA-256 |
+| --- | --- | --- |
+| Ordinary two-wallet settlement | `516a449f810e25a702d9554a13ac9d0557b0eadcc809930f972dca7bcafea3fe` | `116fe92be13638b97c8e467ff125a04644811868072607eb4eb54be8cbf46ec6` |
+| Delegated payment | `13eff90d845646740ec6e9971eced47eeb542516ba7fd5063f9434f145fd7434` | `f4e2043f98960bb33ccd73ada3df8b7363eca3339a13d8b9d004cb72196b6382` |
+
 [Receipt ABI and reproduction](../../../examples/finance/concentrated-swap/README.md#pay-the-second-order-from-first-order-proceeds)
 
 ### Quotes for swaps and position funding in one pool
