@@ -218,7 +218,11 @@ impl CellIndex {
 
     /// Test whether this branch still retains the supplied block coordinate.
     pub fn retains(&self, block: BlockRef) -> bool {
-        self.floor == Some(block) || self.journal.iter().any(|entry| entry.block == block)
+        self.retained_blocks().any(|retained| retained == block)
+    }
+
+    pub(super) fn retained_blocks(&self) -> impl DoubleEndedIterator<Item = BlockRef> + '_ {
+        self.floor.into_iter().chain(self.journal.iter().map(|entry| entry.block))
     }
 
     fn apply_transactions(&mut self, block: &BlockView, reference: BlockRef, undo: &mut Vec<Undo>) -> Result<(), IndexError> {

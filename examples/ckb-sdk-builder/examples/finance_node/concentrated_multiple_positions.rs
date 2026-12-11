@@ -281,6 +281,20 @@ pub(super) fn commit_donation(
     amounts: [u64; 2],
     label: &str,
 ) -> Result<(Vec<packed::OutPoint>, PoolBalances)> {
+    let (tx, next) = donation_candidate(node, programs, pool, live, (wallet, funding), amounts)?;
+    let (signed, admission) = submit(node, programs, &tx)?;
+    let spent = node.complete_submitted(&signed, label, admission)?;
+    Ok((spent, next))
+}
+
+pub(super) fn donation_candidate(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    live: &LivePosition,
+    (wallet, funding): (&mut Wallet, &[packed::OutPoint; 2]),
+    amounts: [u64; 2],
+) -> Result<(TransactionView, PoolBalances)> {
     let current = live.balances;
     let quote = quote_donation(current.growth, current.liquidity, amounts).context("shared-range donation")?;
     let next = PoolBalances {
@@ -299,9 +313,7 @@ pub(super) fn commit_donation(
     inputs.extend(funding.iter().cloned());
     inputs.push(wallet.funding()?);
     let tx = node.build(&inputs, outputs, 5, vec![programs.pool.witness(&[Arg::U64(0), Arg::U64(0)])?])?;
-    let (signed, admission) = submit(node, programs, &tx)?;
-    let spent = node.complete_submitted(&signed, label, admission)?;
-    Ok((spent, next))
+    Ok((tx, next))
 }
 
 fn mint_peer(

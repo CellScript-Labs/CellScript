@@ -978,11 +978,13 @@ and derives the fee growth and first Position accrual from the donation.
 
 The Position lanes discover both pools from their two admitted keys and
 deployed Type code. The catalog recovers each genesis OutPoint and both
-live reserves. The fixture builds the same quote from explicit origins
-at both tips and requires equal inputs, deployed code, tick roots, tape
-and wallet balances. It signs and submits the catalog-based quote. The
-archive checker binds both discovery results to the signed genesis and
-predecessor transactions and checks the confirmed block coordinates.
+live reserves. The node rewinds the first donation and re-includes the
+same signed bytes on a replacement branch. At each observed tip, the SDK
+compares a full origin scan with reuse from the preceding catalog and
+records the origin block reads. It also compares the final quote with
+explicitly supplied origins before signing. The archive checker binds
+the creation and predecessor transactions, both branch coordinates and
+the reported block counts. [Reorganization results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#catalog-origin-reuse-across-a-chain-reorganization)
 
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \

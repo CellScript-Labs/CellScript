@@ -12,6 +12,10 @@ default. This path checks the locked source closure, typed metadata and exact
 signed transaction. Architect acceptance adds independent artifact admission and
 standalone production verification of the exact deployed ELFs. The paired
 finance gates require equivalent signed bytes and node results across profiles.
+The maintainer's December 11, 2026 scope update makes executable evidence the
+acceptance basis for the roadmap and waives manual review requirements for
+this programme. The recorded transaction checks and resource limits still
+apply.
 
 ## Existing implementation and acceptance evidence
 
@@ -6414,10 +6418,10 @@ observations to the exact committed state and reserve predecessors.
 Discovery removes the caller's need to supply creation coordinates. Its
 cost includes a shared Cell index and a bounded origin lookup. The index
 resumes from a confirmed checkpoint when the donation replaces one pool.
-The origin lookup still walks the selected branch to the oldest matching
-creation on each call. An application with known, older origins can start
-tick replay directly. The catalog reuses the existing compiler metadata,
-source grammar, ABI and locked packages.
+In this comparison the origin lookup walked the selected branch to the
+oldest matching creation on each call. An application with known, older
+origins can start tick replay directly. The catalog uses the existing
+compiler metadata, source grammar, ABI and locked packages.
 
 The cold index at height 568 fetched 569 blocks. The recovery at height
 571 fetched three blocks. The separate origin lookup read 31 and 34
@@ -6442,6 +6446,59 @@ production verification of 16 deployed ELFs across the two receipt designs.
 | Complete replay | `b2a8dc7c2b43a6f6f16113d80acc28037687d2474f2a67ee7ed2b84962e60607` | `41e3b56f3a692c2e08b7003f18b1682711f338563b7e9a273a0de5e2fb465229` |
 
 [SDK catalog interface](../../../examples/finance_client/README.md#discover-concentrated-pools-by-key)
+
+### Catalog origin reuse across a chain reorganization
+
+The catalog refresh matches exact retained block coordinates in the
+previous and selected branch indexes. It reuses a creation record when
+the creation is at or below their newest retained common block and the
+current pool key, Type and Lock match. Origins outside that proof use the
+bounded branch walk. The new snapshot still reconstructs live state,
+checks both reserve Cells, and checks its tip before returning.
+
+The two-pool Position fixture commits a donation, rewinds to the
+pre-donation tip, and re-includes the byte-identical donation on a different
+branch. It observes the original predecessors on rollback, invalidates
+the orphaned quote, and compares the full origin scan and reused origins
+at each tip. The two paths agree on pool provenance, reserve predecessors,
+tick roots, settlement tape and wallet balances.
+
+| Tip in the test | Index block reads | Full origin scan | Origin reads with reuse |
+| --- | ---: | ---: | ---: |
+| Initial, height 568 | 569 | 31 | Cold discovery |
+| Donation on the first branch, height 571 | 3 | 34 | 0 |
+| Rollback to height 568 | 0 | 31 | 0 |
+| Donation on the replacement branch, height 572 | 4 | 35 | 0 |
+
+The read counts separate shared Cell index replay from the origin lookup.
+They measure origin discovery work. The four runs on CKB 0.207.0, commit
+`f7fa4436737756f97a24e254f22c13a36316ecea`, each recorded 20 canonical
+commitments and six dry-run rejections. Both receipt designs produced the
+same deployed ELFs and final signed settlement bytes as their prior
+catalog runs. Partitioned verification consumed 17,065,443 cycles and
+complete replay consumed 19,827,878 cycles. Each settlement contained
+18,121 signed bytes, including 8,624 witness bytes. The fixture ceilings
+remained 28,000,000 cycles, 20,480 signed bytes and 13,312 witness bytes.
+The paired checker completed 26 frozen-source replays and independently
+verified 16 deployed ELFs. The solvency checker reconciled 20 committed
+balance sheets and six non-advancing rejections per design. The archive
+checker rejected missing reorganization evidence, a substituted orphan
+block, shortened scan counts and a substituted rollback predecessor.
+The preceding full-scan node archives also passed the updated paired
+checker. This change uses the existing compiler, grammar, ABI, and
+package resolution contract.
+
+| Receipt design | Developer node report SHA-256 | Architect node report SHA-256 |
+| --- | --- | --- |
+| Partitioned | `44701f705bb82f7d190a5f55c2724b13ec05840ea19e97ae133d33a53e414794` | `be09feee6db5f29c811827e2569c0ca1dcd09b61fba6f1aebefc717369c34461` |
+| Complete replay | `f606b2cf9be66342e00f78d88b9633c6178509da855e75c398fd1b1b5719b25c` | `a02e2b19dfac81cee2f78620a42b7abf2012d33923d778a6c3deff0bed9e4cca` |
+
+The solvency report SHA-256 digests are
+`5bfa5a51df60acef655cfc2ef8afeb84c3cebb3284552445e19083dd9204cc95`
+for partitioned verification and
+`5644ae45f13ba8b9496e03bb373f96cb2ae854789b6fc44df6cb4eb3258a2a95`
+for complete replay.
+[Node commands](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 
 ### Deployment constants for exact lifecycle callbacks
 

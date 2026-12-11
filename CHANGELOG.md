@@ -5,6 +5,8 @@
 The concentrated pool SDK discovers confirmed pools from admitted keys
 and the deployed Type code. It recovers each pool's genesis OutPoint,
 checks both live reserves, and feeds the existing tick and quote builders.
+Catalog refresh can reuse creation records proved on the shared history
+of the previous and current confirmed chains.
 
 The ordered two-pool Position settlement now rebuilds its original
 commands after a competing donation replaces one pool's live Cells.

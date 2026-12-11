@@ -359,6 +359,13 @@ Type from the confirmed seed input, output slot and key. Exceeding either
 limit returns an error. For an older pool with provenance you already
 hold, pass its [`PoolSource`](pool_history.rs) directly to tick replay.
 
+Pass the previous `Catalog` to `CatalogDeployment::refresh` to reuse
+creation records at or before a block still retained on both verified
+branches. For a new pool or an origin beyond that proof, refresh uses the
+same bounded origin lookup as discovery. Both paths check the current
+state, reserve Cells and selected tip. Read the immutable snapshot through
+`Catalog::origin()` and `Catalog::pools()`.
+
 Use the returned source and key with
 [`read_ticks_paginated`](concentrated_tick_history.rs) at the catalog tip.
 After matching the authenticated tick state to the discovered Cells, pass

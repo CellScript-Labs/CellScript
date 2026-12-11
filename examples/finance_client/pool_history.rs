@@ -19,6 +19,7 @@ pub const MAX_REPLAY_BLOCKS: usize = 4096;
 const STATE_BYTES: usize = 264;
 const CONFIGURATION_END: usize = 208;
 
+#[derive(Clone)]
 pub struct PoolSource {
     pub network: Hash,
     pub pool_type: packed::Script,

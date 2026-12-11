@@ -23,6 +23,11 @@ claimed. This decision does not waive independent human security review or
 other evidence requirements. An independent human reviewer remains unassigned;
 the required review disposition and actual results remain separate.
 
+On 2026-12-11 the maintainer waived manual review requirements for DeFi
+roadmap acceptance. The roadmap uses executable node, replay and artifact
+evidence under its updated scope.
+[Roadmap implementation record](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)
+
 The maintainer requested no gates or CI for this work. Focused checks and their
 exact source state are recorded individually. This instruction is not a passing
 gate receipt and does not authorise a release or public deployment. Other

@@ -40,10 +40,22 @@ pub struct CatalogPool {
 }
 
 pub struct Catalog {
-    pub origin: ChainSnapshot,
-    pub pools: BTreeMap<Digest, CatalogPool>,
+    origin: ChainSnapshot,
+    pools: BTreeMap<Digest, CatalogPool>,
+    branch: Vec<BlockRef>,
     pub index_recovery: Recovery,
     pub origin_blocks: usize,
+    pub reused_origins: usize,
+}
+
+impl Catalog {
+    pub fn origin(&self) -> ChainSnapshot {
+        self.origin
+    }
+
+    pub fn pools(&self) -> &BTreeMap<Digest, CatalogPool> {
+        &self.pools
+    }
 }
 
 impl CatalogDeployment<'_> {
@@ -55,6 +67,30 @@ impl CatalogDeployment<'_> {
         checkpoints: &CheckpointStore,
         admitted: &[PoolKey],
         limits: CatalogLimits,
+    ) -> Result<Catalog> {
+        self.discover_at(client, checkpoints, admitted, limits, None)
+    }
+
+    /// Reuse proven origins at or below a shared block on the indexed branches.
+    /// Discover any remaining origins with the same bounded branch walk as a cold query.
+    pub fn refresh(
+        &self,
+        client: &CkbRpcClient,
+        checkpoints: &CheckpointStore,
+        admitted: &[PoolKey],
+        limits: CatalogLimits,
+        previous: &Catalog,
+    ) -> Result<Catalog> {
+        self.discover_at(client, checkpoints, admitted, limits, Some(previous))
+    }
+
+    fn discover_at(
+        &self,
+        client: &CkbRpcClient,
+        checkpoints: &CheckpointStore,
+        admitted: &[PoolKey],
+        limits: CatalogLimits,
+        previous: Option<&Catalog>,
     ) -> Result<Catalog> {
         let network = admitted.first().context("pool catalog requires admitted keys")?.network;
         ensure!(limits.pools > 0 && limits.origin_blocks > 0, "pool catalog needs positive pool and origin bounds");
@@ -86,11 +122,32 @@ impl CatalogDeployment<'_> {
             ensure!(selected.insert(pool, (key, identity, state, balances)).is_none(), "ambiguous live pool identity");
         }
 
-        let targets = selected.iter().map(|(pool, (key, identity, state, _))| (*pool, (*key, identity, *state))).collect();
-        let (mut sources, origin_blocks) = find_origins(targets, tip, limits.origin_blocks, |hash| {
+        let mut sources = BTreeMap::new();
+        if let Some(previous) = previous.filter(|previous| previous.origin.genesis == network)
+            && let Some(common) = previous.branch.iter().rev().find(|block| index.retains(**block))
+        {
+            for (pool, (key, identity, state, _)) in &selected {
+                if let Some(prior) = previous.pools.get(pool)
+                    && prior.key.bytes() == key.bytes()
+                    && prior.source.pool_type == *identity
+                    && prior.source.state_lock == state.output.lock()
+                    && prior.source.creation_block.height <= common.height.min(state.created_in.height)
+                {
+                    sources.insert(*pool, prior.source.clone());
+                }
+            }
+        }
+        let reused_origins = sources.len();
+        let targets = selected
+            .iter()
+            .filter(|(pool, _)| !sources.contains_key(*pool))
+            .map(|(pool, (key, identity, state, _))| (*pool, (*key, identity, *state)))
+            .collect();
+        let (found, origin_blocks) = find_origins(targets, tip, limits.origin_blocks, |hash| {
             let bytes = client.get_packed_block(H256::from(hash))?.context("missing confirmed pool history block")?;
             Ok(packed::Block::from_compatible_slice(bytes.as_bytes())?.into_view_without_reset_header())
         })?;
+        sources.extend(found);
         let mut pools = BTreeMap::new();
         for (pool, (key, _, state, balances)) in selected {
             let cells = [
@@ -106,7 +163,8 @@ impl CatalogDeployment<'_> {
         let observations = pools.values().flat_map(|pool| pool.cells.iter().cloned()).collect::<Vec<_>>();
         let freshness = observe_freshness(client, origin, &observations)?;
         ensure!(freshness == QuoteFreshness::Current, "pool catalog is stale: {freshness:?}");
-        Ok(Catalog { origin, pools, index_recovery, origin_blocks })
+        let branch = index.retained_blocks().collect();
+        Ok(Catalog { origin, pools, branch, index_recovery, origin_blocks, reused_origins })
     }
 }
 

@@ -146,7 +146,7 @@ fn check_live_quote(
         if quote.get("catalog").is_some()
             || report["application_compiled_source_hashes"]["finance_client/concentrated_pool_catalog.rs"].is_string()
         {
-            catalog::check(cases, quote, donation)?;
+            catalog::check(cases, quote, donation, report)?;
         }
     } else {
         ensure!(

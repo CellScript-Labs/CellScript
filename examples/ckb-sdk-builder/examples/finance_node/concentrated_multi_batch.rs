@@ -67,8 +67,8 @@ impl<'a> BatchSources<'a> {
         let mut pools = Vec::new();
         for pool in self.pools {
             let opening = if let Some(catalog) = catalog {
-                ensure!(catalog.origin == origin, "catalog and batch funding observations use different tips");
-                let mut candidates = catalog.pools.values().filter(|observed| observed.key.bytes() == pool.key.bytes());
+                ensure!(catalog.origin() == origin, "catalog and batch funding observations use different tips");
+                let mut candidates = catalog.pools().values().filter(|observed| observed.key.bytes() == pool.key.bytes());
                 let observed = candidates.next().context("no discovered pool for the wallet's admitted key")?;
                 ensure!(candidates.next().is_none(), "the fixture requires a unique discovered pool for each key");
                 let ticks = with_deployed_tick_contracts(programs, |contracts| {
@@ -120,19 +120,19 @@ impl<'a> BatchSources<'a> {
     }
 }
 
-fn discover_pools(node: &Backend, programs: &Programs, keys: &[PoolKey]) -> Result<Catalog> {
-    CatalogDeployment {
+fn discover_pools(node: &Backend, programs: &Programs, keys: &[PoolKey], previous: Option<&Catalog>) -> Result<Catalog> {
+    let deployment = CatalogDeployment {
         pool_code: programs.pool.script(&[]).code_hash().unpack(),
         state_lock: programs.state_lock.script(&[]).code_hash().unpack(),
         reserve_lock: programs.reserve.script(&[]).code_hash().unpack(),
         metadata: &programs.pool.metadata,
+    };
+    let checkpoints = index_store(&node.run_dir)?;
+    let limits = CatalogLimits { rollback_depth: 64, index_blocks: 4096, origin_blocks: 128, pools: 8 };
+    match previous {
+        Some(previous) => deployment.refresh(&node.rpc, &checkpoints, keys, limits, previous),
+        None => deployment.discover(&node.rpc, &checkpoints, keys, limits),
     }
-    .discover(
-        &node.rpc,
-        &index_store(&node.run_dir)?,
-        keys,
-        CatalogLimits { rollback_depth: 64, index_blocks: 4096, origin_blocks: 128, pools: 8 },
-    )
 }
 
 fn compare_quote(known: &BatchQuote, discovered: &BatchQuote) -> Result<()> {
@@ -148,17 +148,20 @@ fn compare_quote(known: &BatchQuote, discovered: &BatchQuote) -> Result<()> {
     Ok(())
 }
 
+fn block_record(block: BlockRef) -> Value {
+    json!({"hash":prefixed(&block.hash), "height":block.height})
+}
+
 fn catalog_record(catalog: &Catalog) -> Value {
-    let block = |block: BlockRef| json!({"hash":prefixed(&block.hash), "height":block.height});
     let pools = catalog
-        .pools
+        .pools()
         .values()
         .map(|pool| {
             json!({
                 "type":prefixed(pool.source.pool_type.as_slice()),
                 "creation":prefixed(pool.source.creation.as_slice()),
-                "creation_block":block(pool.source.creation_block),
-                "state_block":block(pool.state_block),
+                "creation_block":block_record(pool.source.creation_block),
+                "state_block":block_record(pool.state_block),
                 "inputs":pool.cells.iter().map(|cell| prefixed(cell.out_point.as_slice())).collect::<Vec<_>>(),
             })
         })
@@ -166,9 +169,90 @@ fn catalog_record(catalog: &Catalog) -> Value {
     json!({
         "pools":pools,
         "origin_blocks":catalog.origin_blocks,
+        "reused_origins":catalog.reused_origins,
         "index_blocks":catalog.index_recovery.fetched_blocks,
-        "resumed_from":catalog.index_recovery.resumed_from.map(block),
+        "resumed_from":catalog.index_recovery.resumed_from.map(block_record),
     })
+}
+
+fn compare_catalog_refresh(
+    node: &mut Backend,
+    programs: &Programs,
+    sources: &BatchSources<'_>,
+    keys: &[PoolKey],
+    previous: &Catalog,
+    original: &BatchQuote,
+) -> Result<(Catalog, BatchQuote, Value)> {
+    let cached = discover_pools(node, programs, keys, Some(previous))?;
+    let full = discover_pools(node, programs, keys, None)?;
+    let quote = sources.opening(node, programs, Some(&cached))?.rebuild(original)?;
+    compare_quote(&sources.opening(node, programs, Some(&full))?.rebuild(original)?, &quote)?;
+    let mut evidence = catalog_record(&cached);
+    ensure!(
+        cached.origin() == full.origin()
+            && cached.reused_origins == full.pools().len()
+            && cached.origin_blocks == 0
+            && evidence["pools"] == catalog_record(&full)["pools"],
+        "cached catalog differs from the full branch scan"
+    );
+    evidence["full_scan_blocks"] = json!(full.origin_blocks);
+    Ok((cached, quote, evidence))
+}
+
+fn reorg_donation(
+    node: &mut Backend,
+    programs: &Programs,
+    sources: &BatchSources<'_>,
+    keys: &[PoolKey],
+    initial: &Catalog,
+    original: &BatchQuote,
+    candidate: &TransactionView,
+) -> Result<(Catalog, BatchQuote, Vec<packed::OutPoint>, Value)> {
+    let common = current_tip(node)?;
+    let live_before = node.live.clone();
+    let (signed, admission) = submit(node, programs, candidate)?;
+    let orphan_outputs = node.complete_submitted(&signed, DONATION_CASE, admission)?;
+    let orphan = node.records.pop().context("missing first donation commitment")?;
+    let orphan_tip = current_tip(node)?;
+    let (orphan_catalog, orphan_quote, orphan_evidence) = compare_catalog_refresh(node, programs, sources, keys, initial, original)?;
+    ensure!(orphan_quote.inputs().take(3).eq(&orphan_outputs[..3]), "first branch did not consume the donation outputs");
+
+    node.node.rpc("truncate", vec![json!(prefixed(&common.hash))])?;
+    node.node.wait_tx_pool_tip("multi-pool rollback")?;
+    ensure!(current_tip(node)? == common, "multi-pool reorg restored a different tip");
+    node.live = live_before;
+    let (_, rolled_quote, rolled_evidence) = compare_catalog_refresh(node, programs, sources, keys, &orphan_catalog, original)?;
+    compare_quote(original, &rolled_quote)?;
+    ensure!(orphan_quote.freshness(&node.rpc)? == QuoteFreshness::TipChanged(common), "orphaned quote did not report the rollback");
+
+    node.node.generate_block()?;
+    node.node.wait_tx_pool_tip("multi-pool replacement branch")?;
+    let (replacement, admission) = submit(node, programs, candidate)?;
+    ensure!(signed.data().as_slice() == replacement.data().as_slice(), "re-signed donation changed bytes on the replacement branch");
+    let outputs = node.complete_submitted(&replacement, DONATION_CASE, admission)?;
+    let tip = current_tip(node)?;
+    ensure!(
+        tip != orphan_tip
+            && node.rpc.get_block_hash(orphan_tip.height.into())? != Some(H256::from(orphan_tip.hash))
+            && outputs == orphan_outputs,
+        "multi-pool replacement did not orphan the original block and reinclude the exact donation"
+    );
+    let (catalog, quote, replacement_evidence) = compare_catalog_refresh(node, programs, sources, keys, &orphan_catalog, original)?;
+    ensure!(
+        quote.execution.tape == orphan_quote.execution.tape
+            && quote.inputs().eq(orphan_quote.inputs())
+            && quote.dependencies().eq(orphan_quote.dependencies()),
+        "the replacement branch changed the re-included settlement"
+    );
+    let evidence = json!({
+        "initial":catalog_record(initial), "refreshed":replacement_evidence,
+        "reorg":{
+            "common":block_record(common), "orphan_tip":block_record(orphan_tip), "replacement_tip":block_record(tip),
+            "orphan_commitment":orphan["commitment"], "donation_hash":orphan["serialized_transaction_hash"],
+            "orphaned":orphan_evidence, "restored":rolled_evidence,
+        },
+    });
+    Ok((catalog, quote, outputs, evidence))
 }
 
 fn fund_donor(
@@ -387,41 +471,31 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         fee: &seed[wallet_count],
     };
     let admitted_keys = pools.each_ref().map(|pool| pool.key.clone());
-    let initial_catalog = with_positions.then(|| discover_pools(node, programs, &admitted_keys)).transpose()?;
+    let initial_catalog = with_positions.then(|| discover_pools(node, programs, &admitted_keys, None)).transpose()?;
     let first_quote = sources.opening(node, programs, initial_catalog.as_ref())?.quote(&operations)?;
     if initial_catalog.is_some() {
         compare_quote(&sources.opening(node, programs, None)?.quote(&operations)?, &first_quote)?;
     }
     ensure!(first_quote.freshness(&node.rpc)? == QuoteFreshness::Current, "multi-pool quote was stale at discovery");
-    let replaced = if let Some(donor) = donor_funding {
-        let (successors, _) = multiple_positions::commit_donation(
-            node,
-            programs,
-            &pools[0],
-            &positions[0],
-            (&mut issuer_c, &donor),
-            DONATION,
-            DONATION_CASE,
-        )?;
+    let (refreshed_catalog, quote, replaced, catalog_evidence) = if let Some(donor) = donor_funding {
+        let (candidate, _) =
+            multiple_positions::donation_candidate(node, programs, &pools[0], &positions[0], (&mut issuer_c, &donor), DONATION)?;
+        let initial = initial_catalog.as_ref().context("missing original position catalog")?;
+        let (catalog, quote, successors, evidence) =
+            reorg_donation(node, programs, &sources, &admitted_keys, initial, &first_quote, &candidate)?;
         for spent in first_quote.inputs().take(3) {
             let cell = node.rpc.get_live_cell_with_include_tx_pool(spent.clone().into(), true, true)?;
             ensure!(cell.status != "live", "competing donation left a quoted pool Cell live");
         }
-        Some(successors)
+        (Some(catalog), quote, Some(successors), Some(evidence))
     } else {
         node.node.generate_block()?;
-        None
+        (None, sources.opening(node, programs, None)?.rebuild(&first_quote)?, None, None)
     };
     let changed = first_quote.freshness(&node.rpc)?;
     ensure!(matches!(changed, QuoteFreshness::TipChanged(_)), "multi-pool quote accepted an advanced tip: {changed:?}");
-    let refreshed_catalog = with_positions.then(|| discover_pools(node, programs, &admitted_keys)).transpose()?;
-    let quote = sources.opening(node, programs, refreshed_catalog.as_ref())?.rebuild(&first_quote)?;
-    if let Some(catalog) = &refreshed_catalog {
+    if refreshed_catalog.is_some() {
         compare_quote(&sources.opening(node, programs, None)?.rebuild(&first_quote)?, &quote)?;
-        ensure!(
-            catalog.index_recovery.resumed_from == Some(BlockRef { hash: first_quote.origin.tip, height: first_quote.origin.height }),
-            "rebuilt discovery did not resume from the initial confirmed index"
-        );
     }
     if let Some(successors) = &replaced {
         ensure!(
@@ -601,8 +675,8 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "tape":prefixed(&first_quote.execution.tape),
         });
     }
-    if let (Some(initial), Some(refreshed)) = (&initial_catalog, &refreshed_catalog) {
-        observation["catalog"] = json!({"initial":catalog_record(initial), "refreshed":catalog_record(refreshed)});
+    if let Some(evidence) = catalog_evidence {
+        observation["catalog"] = evidence;
     }
     node.records.last_mut().context("missing committed multi-pool settlement evidence")?["live_batch_quote"] = observation;
 
