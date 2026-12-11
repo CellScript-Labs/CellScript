@@ -60,6 +60,26 @@ pub fn quote_mixed_swaps(claim: &ClaimSwapLeg, wallet: &WalletSwapLeg) -> Result
     Ok((claim, WalletSwapQuote { swap, balances }))
 }
 
+/// Compose a token Claim purchase of native CKB with a wallet trade in
+/// another native pool. The Claim prefix has a holder-owned payout storage
+/// input and a holder funding input in addition to the ordinary six roles.
+pub fn quote_mixed_native_swaps(
+    claim: &ClaimSwapLeg,
+    native_claim_inputs: &[OutPoint; 2],
+    wallet: &WalletSwapLeg,
+) -> Result<(ClaimSwapQuote, WalletSwapQuote)> {
+    ensure!(
+        claim.assets[0] == [0; 32] && claim.assets[1] != [0; 32] && claim.direction == Direction::BForA,
+        "the native Claim prefix must purchase CKB with a token Claim"
+    );
+    let mut inputs = HashSet::new();
+    ensure!(
+        claim.inputs.iter().chain(native_claim_inputs).chain(&wallet.inputs).all(|point| inputs.insert(point)),
+        "mixed native swaps repeat an OutPoint"
+    );
+    quote_mixed_swaps(claim, wallet)
+}
+
 fn quote_claim_swap(leg: &ClaimSwapLeg) -> Result<ClaimSwapQuote> {
     let sold = if leg.direction == Direction::AForB { 0 } else { 1 };
     ensure!(leg.assets[sold] == leg.collateral, "claim does not fund the sold asset");
@@ -155,5 +175,28 @@ mod tests {
         wallet.maximum_input = 550;
         wallet.inputs[5] = claim.inputs[0].clone();
         assert!(quote_mixed_swaps(&claim, &wallet).unwrap_err().to_string().contains("repeat an OutPoint"));
+    }
+
+    #[test]
+    fn native_plan_checks_the_payout_storage_and_funding_outpoints() {
+        let mut claim = leg(3, Direction::BForA);
+        claim.assets[0] = [0; 32];
+        let other = leg(5, Direction::AForB);
+        let mut wallet = WalletSwapLeg {
+            inputs: other.inputs,
+            pool: other.pool,
+            balances: [600, 25],
+            before: other.before,
+            direction: Direction::AForB,
+            output: 200,
+            maximum_input: 550,
+        };
+        let storage = [OutPoint::new([7; 32].into(), 0), OutPoint::new([7; 32].into(), 1)];
+        assert!(quote_mixed_native_swaps(&claim, &storage, &wallet).is_ok());
+        let original = std::mem::replace(&mut wallet.inputs[3], storage[0].clone());
+        assert!(quote_mixed_native_swaps(&claim, &storage, &wallet).unwrap_err().to_string().contains("repeat an OutPoint"));
+        wallet.inputs[3] = original;
+        claim.assets[0] = [8; 32];
+        assert!(quote_mixed_native_swaps(&claim, &storage, &wallet).is_err());
     }
 }

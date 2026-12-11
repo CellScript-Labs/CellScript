@@ -191,6 +191,7 @@ use std::{
 enum ClaimSwapBatch {
     ClaimsOnly,
     Mixed,
+    NativeMixed,
 }
 
 impl ClaimSwapBatch {
@@ -198,6 +199,7 @@ impl ClaimSwapBatch {
         match self {
             Self::ClaimsOnly => "claim-swap-batch",
             Self::Mixed => "mixed-claim-swap",
+            Self::NativeMixed => "native-mixed-claim-swap",
         }
     }
 }
@@ -552,6 +554,7 @@ impl Options {
                     value.claim_swap_batch = match next.as_str() {
                         "claim-swap-batch" => Some(ClaimSwapBatch::ClaimsOnly),
                         "mixed-claim-swap" => Some(ClaimSwapBatch::Mixed),
+                        "native-mixed-claim-swap" => Some(ClaimSwapBatch::NativeMixed),
                         _ => None,
                     };
                     value.backed_claims = next == "backed-claims" || value.claim_swap_batch.is_some();
@@ -571,7 +574,7 @@ impl Options {
                         "concentrated-funded-genesis" => false,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "route-hook-child" | "route-hook-receipt" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.concentrated_migration.is_some() || value.mixed_pool_route.is_some() || value.price_observation || value.native_claim_campaign || value.range_campaign || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-funded-genesis, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-funded-genesis, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, native-mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -866,6 +869,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/migration_policy.rs", include_str!("finance_node/migration_policy.rs")),
         ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
         ("finance_node/native_pool.rs", include_str!("finance_node/native_pool.rs")),
+        ("finance_node/native_mixed_swap.rs", include_str!("finance_node/native_mixed_swap.rs")),
         ("finance_node/native_pool_retirement.rs", include_str!("finance_node/native_pool_retirement.rs")),
         ("finance_node/native_pool_storage.rs", include_str!("finance_node/native_pool_storage.rs")),
         ("finance_node/native_claim_campaign.rs", include_str!("finance_node/native_claim_campaign.rs")),
@@ -1399,13 +1403,16 @@ fn execute(options: &Options) -> Result<()> {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
             }
             if let Some(batch) = options.claim_swap_batch {
-                for program in [&programs.pool.escrow, &programs.pool.route] {
-                    protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
+                if !matches!(batch, ClaimSwapBatch::NativeMixed) {
+                    for program in [&programs.pool.escrow, &programs.pool.route] {
+                        protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
+                    }
                 }
                 eprintln!("[finance-node] comparing sequential and atomic settlement for {}", batch.lane());
                 return match batch {
                     ClaimSwapBatch::ClaimsOnly => backed_claims::run_swap_batch(&mut node, &programs),
                     ClaimSwapBatch::Mixed => backed_claims::run_mixed_swap_batch(&mut node, &programs),
+                    ClaimSwapBatch::NativeMixed => backed_claims::run_native_mixed(&mut node, &programs),
                 };
             }
             eprintln!("[finance-node] exercising typed-asset and native claims, exchange and pool settlement");

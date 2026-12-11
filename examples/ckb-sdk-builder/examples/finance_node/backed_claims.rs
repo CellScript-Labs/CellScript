@@ -2,7 +2,7 @@
 
 #[path = "claim_swap_batch.rs"]
 mod claim_swap_batch;
-pub(super) use claim_swap_batch::{run as run_swap_batch, run_mixed as run_mixed_swap_batch};
+pub(super) use claim_swap_batch::{run as run_swap_batch, run_mixed as run_mixed_swap_batch, run_native_mixed};
 
 #[path = "signed_claim.rs"]
 mod signed_claim;

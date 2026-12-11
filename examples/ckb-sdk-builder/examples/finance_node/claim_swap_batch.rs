@@ -9,6 +9,10 @@ use serde::Serialize;
 mod mixed;
 pub(crate) use mixed::run as run_mixed;
 
+#[path = "native_mixed_swap.rs"]
+mod native;
+pub(crate) use native::run as run_native_mixed;
+
 const CLAIM_AMOUNT: u128 = 600;
 const MAXIMUM_INPUT: u128 = 550;
 const BUDGET: CommitBudget = CommitBudget { cycles: 10_000_000, transaction_bytes: 12_288, witness_bytes: 2048 };

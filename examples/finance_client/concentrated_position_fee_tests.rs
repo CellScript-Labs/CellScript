@@ -12,6 +12,7 @@ fn pool(root: [u8; 32], growth: [u128; 2]) -> PoolBalances {
         root,
         principal: [100; 2],
         position_fees: [7, 8],
+        protocol_fees: [0; 2],
         growth,
         surplus: [3; 2],
         revision: 7,

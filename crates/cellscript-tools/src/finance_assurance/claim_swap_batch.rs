@@ -182,7 +182,7 @@ fn compare_case(dev: &Value, arc: &Value, name: &str) -> Result<bool> {
     Ok(has_bundle)
 }
 
-fn check_rejection(case: &Value, verifier: &str, source: &str, exit: i64) -> Result<()> {
+pub(super) fn check_rejection(case: &Value, verifier: &str, source: &str, exit: i64) -> Result<()> {
     ensure!(
         case["status"] == "node-dry-run-rejected"
             && case["submitted"] == false

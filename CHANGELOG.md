@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+A bounded native swap plan combines a backed token Claim purchase of
+CKB with a separate wallet-funded exact-output trade. The pinned-node
+fixture compares atomic and sequential settlement and replays both
+legs from the signed Cells.
+
 Single-entry builds recompute the executable helper closure after call-bound
 specialization removes a branch. Every retained callable keeps its resolved
 effects, and helpers with no remaining call sites leave the ELF. Artifact cache

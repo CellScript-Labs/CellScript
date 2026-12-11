@@ -654,6 +654,33 @@ debits with a separate integer search and reconciles the actual signed
 outputs, both reserve pairs, LP supplies and retained owner capacity.
 The same Script deployments govern the sequential and atomic plans.
 
+### Native Claim and wallet swaps
+
+Use `--lane native-mixed-claim-swap` with the two node commands above
+and fresh run directories. Keep one copied compiler binary for both
+assurance modes. Run the paired solvency check on the two directories.
+
+```bash
+cargo run --locked -p cellscript-tools -- check-finance-solvency \
+  target/finance-node/native-mixed-compiled \
+  target/finance-node/native-mixed-independent \
+  --cellc /absolute/path/to/copied/cellc \
+  --output target/finance-node/native-mixed-solvency.json
+```
+
+One holder spends a backed token Claim to receive exactly 10 CKB of
+principal. The holder separately funds the payout Cell's occupied
+capacity and keeps the remaining Claim and its storage capacity.
+A second holder spends wallet CKB to receive exactly 5,000 tokens
+from another pool. Both trades sign their gross input caps and exact
+outputs. A third wallet pays the network fee and receives its change.
+
+The fixture compares a single transaction with two sequential
+transactions. The native Claim retains its existing prefix and the
+wallet trade selects its own absolute input and output positions.
+The replay recomputes the least affordable gross input for each payout
+and checks both reserves, both holders, Claim backing and capacity.
+
 ### Atomic Claim-funded concentrated swaps
 
 Use `--lane concentrated-claim-batch` in the two-mode commands above.

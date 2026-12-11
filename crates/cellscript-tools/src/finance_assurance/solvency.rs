@@ -4,6 +4,7 @@ mod accounts;
 mod extension_campaign;
 mod migration_campaign;
 mod native_campaign;
+mod native_mixed;
 pub(super) mod range_campaign;
 mod route_campaign;
 pub(crate) use extension_campaign::compare as compare_extension_campaign;
@@ -28,6 +29,7 @@ type Live = BTreeMap<packed::OutPoint, Cell>;
 const LANES: &[&str] = &[
     "backed-claims",
     "native-claim-campaign",
+    "native-mixed-claim-swap",
     "range-campaign-split",
     "range-campaign-unified",
     "extension-campaign-child",
@@ -452,6 +454,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let extension = extension.then(|| super::fee_node::check_extension_campaign(&developer, &steps)).transpose()?;
     let funded_genesis =
         (lane == "concentrated-funded-genesis").then(|| check_funded_genesis(&developer, &architect, &steps)).transpose()?;
+    let native_mixed = (lane == "native-mixed-claim-swap")
+        .then(|| native_mixed::check(developer_dir, &developer, &architect, &rejected))
+        .transpose()?;
 
     let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
     let requested = hashes.values().map(|hash| hash.as_str().context("missing deployed program hash")).collect::<Result<Vec<_>>>()?;
@@ -493,6 +498,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         "verified_artifacts": executables.into_iter().map(|(hash, point)| (hash, hex0x(point.as_slice()))).collect::<BTreeMap<_, _>>(),
         "anchored_capacity_shannons": ledger.anchored_capacity,
         "native_campaign":campaign,
+        "native_mixed_swaps":native_mixed,
         "range_campaign":range,
         "route_campaign":route,
         "migration_campaign":migration,
