@@ -233,6 +233,18 @@ and 4156. The same commit reproduced all 17 signed transactions in the
 five previously migrated paths using the shared builder. Their paired
 checks also passed the independent accounting and artifact replays.
 
+The Work Order integration also reran `concentrated-claim-batch`
+on CellScript `d2ba7d57735e3e98df7ed321654951b2678f2e6d`. Each
+mode reproduced all 18 signed commitments from the earlier run. The
+paired checker reconciled the signed ledger, replayed 11 frozen
+Developer bundles and verified eight Architect ELFs. The Recipe
+settlement used 9,358,405 cycles, 11,931 transaction bytes
+and 5,183 witness bytes. The node report SHA-256 digests were
+`357626555ae54d28748eefd85a9fe69564b96452d72294b8fb1d8c7c1fc761cf`
+for Developer and
+`3eb9da7938fe09d84650dfc55ac43a32932c2285cecb2e2310e85118d2342800`
+for Architect.
+
 ## Ordered multi-pool settlement
 
 The ordered fixture gives each command an Action with named
