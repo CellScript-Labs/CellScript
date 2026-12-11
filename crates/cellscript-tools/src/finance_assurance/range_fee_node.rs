@@ -355,6 +355,13 @@ fn trade(
         "effective rate or revision differs from the signed policy dependency"
     );
     check_live_fee_quote(case, &raw, policy, pool_input, before, rate)?;
+    let route = &case["live_fee_quote"];
+    if !route["route_amounts"].is_null() || !route["route_protocol_fee"].is_null() {
+        ensure!(
+            route["route_amounts"] == json!([gross, amount_out]) && route["route_protocol_fee"] == json!(accrued),
+            "live governed route amounts or protocol fee differ from signed settlement"
+        );
+    }
     if let Some(terms) = policy.treasury {
         let max_cut = (fee + accrued) * u128::from(terms.share) / 10_000;
         let steps = (tape.len() - header) / 1066;
@@ -568,11 +575,19 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     }
     let fee_code = &developer["protocol_elf_hashes"]["concentrated-fee-policy"];
     let has_live_reader = developer["application_compiled_source_hashes"]["finance_client/concentrated_fee_quotes.rs"].is_string();
+    let has_governed_route = developer["application_compiled_source_hashes"]["finance_client/governed_route.rs"].is_string();
     let committed = |name: &str| {
         let case = cases.get(name).copied().context("missing governed fee settlement")?;
         ensure!(replays.contains(&case), "{name}: missing paired committed governed bundle");
         if has_live_reader && matches!(name, INITIAL | OVERRIDE | UPDATED | EXTENSION_A | EXTENSION_B) {
             ensure!(case["live_fee_quote"].is_object(), "{name}: missing live fee quote");
+        }
+        if has_governed_route && !pays_extension && matches!(name, INITIAL | OVERRIDE | UPDATED) {
+            let route = &case["live_fee_quote"];
+            ensure!(
+                route["route_amounts"].is_array() && route["route_protocol_fee"].is_number(),
+                "{name}: missing live governed route amounts or protocol fee"
+            );
         }
         Ok(case)
     };

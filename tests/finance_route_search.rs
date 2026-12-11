@@ -1,6 +1,12 @@
+#[path = "../examples/finance_client/concentrated_pool.rs"]
+#[allow(dead_code)]
+mod concentrated_pool;
 #[path = "../examples/finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
+#[path = "../examples/finance_client/concentrated_settlement.rs"]
+#[allow(dead_code)]
+mod concentrated_settlement;
 #[path = "../examples/finance_client/concentrated_swaps.rs"]
 #[allow(dead_code)]
 mod concentrated_swaps;
@@ -21,6 +27,7 @@ mod swap_fees;
 
 use ckb_types::{packed, prelude::*};
 use quote::{Direction, PoolState};
+use route_search::governed::{FeeCustody, FeePolicyBinding, GovernedBook};
 use route_search::{
     discover, discover_direct_split, discover_split, ChainSnapshot, Costs, IndexedPool, PoolModel, RoutePlan, RoutePlanError, Search,
     SearchError, SplitSearch, Trade, Unavailable,
@@ -339,6 +346,11 @@ fn supports_concentrated_estimates_with_root_coordinate_and_explicit_price_limit
     assert_eq!(skipped.unavailable, expected);
     assert!(skipped.best.is_none());
 
+    let range_first = IndexedPool { currencies: [A, B], ..pool.clone() };
+    let portfolios = [range_first, fixed_pool(11, [B, C], 100_000, 1)];
+    let oversized = request(Trade::ExactInput { gross: 5000, minimum_output: 1 });
+    assert!(discover(CHAIN, &portfolios, oversized).unwrap().best.is_none(), "first leg must consume the whole routed order");
+
     let range_pool = IndexedPool { currencies: [B, C], ..pool };
     let portfolios = [fixed_pool(10, [A, B], 100_000, 1), range_pool];
     let wanted = request(Trade::ExactOutput { output: 1200, maximum_input: 2000 });
@@ -348,6 +360,77 @@ fn supports_concentrated_estimates_with_root_coordinate_and_explicit_price_limit
     assert_eq!(mixed.legs[1].tick_root, Some(root));
     let oversized = request(Trade::ExactInput { gross: 8000, minimum_output: 1 });
     assert!(discover(CHAIN, &portfolios, oversized).unwrap().best.is_none(), "second leg must consume the entire intermediate amount");
+}
+
+#[test]
+fn governed_routes_bind_policy_and_preserve_price_limited_debits() {
+    let leaves = [
+        (4036, concentrated_tick_index::Tick { gross: 100_000, net: 100_000, growth_outside: [0; 2] }),
+        (4156, concentrated_tick_index::Tick { gross: 100_000, net: -100_000, growth_outside: [0; 2] }),
+    ];
+    let root = hex::decode("d4475c985f6b3e055d2300d495dca07c76f66fd318fb6928c654208999aa6d93").unwrap().try_into().unwrap();
+    let ticks = concentrated_tick_index::TickIndex::reconstruct([20; 32], root, leaves).unwrap();
+    let balances = concentrated_pool::PoolBalances {
+        price: 1 << 32,
+        tick: 4096,
+        liquidity: 300_000,
+        root,
+        principal: [1_000_000; 2],
+        position_fees: [0; 2],
+        protocol_fees: [0; 2],
+        growth: [0; 2],
+        surplus: [0; 2],
+        revision: 0,
+    };
+    let costs = fixed_pool(20, [A, C], 100_000, 1).costs;
+    let exact_input = Trade::ExactInput { gross: 5000, minimum_output: 4000 };
+    let exact_output = Trade::ExactOutput { output: 1000, maximum_input: 2000 };
+    for (custody, share_bps) in
+        [(FeeCustody::PositionFees, 0), (FeeCustody::InPoolTreasury, 2500), (FeeCustody::IndependentTreasury, 2500)]
+    {
+        let book = GovernedBook {
+            origin: CHAIN,
+            pool: [20; 32],
+            predecessor: out_point(20),
+            currencies: [A, C],
+            balances,
+            ticks: &ticks,
+            rates: [30, 900],
+            limits: [4_218_353_309, 4_372_972_750],
+            step_limit: 4,
+            policy: FeePolicyBinding { state: out_point(21), executable: out_point(22), revision: 9, share_bps, custody },
+        };
+        let pool = book.indexed_pool(costs);
+        let market = [pool.clone(), fixed_pool(12, [A, C], 50_000, 1)];
+        let mut route = discover(CHAIN, &market, request(exact_input)).unwrap().best.unwrap();
+        assert_eq!(route.amounts, [4249, 4165]);
+        assert_eq!(route.legs[0].tick_root, Some(root));
+        assert_eq!(route.legs[0].predecessor, out_point(20));
+        let exact_in = route.legs[0].governed.as_ref().unwrap();
+        assert_eq!(exact_in.policy, book.policy);
+        assert_eq!(exact_in.request.fee_bps, 30);
+        assert_eq!(RoutePlan::from(&route).validate([A, C], exact_input), Ok(()));
+        route.legs[0].governed.as_mut().unwrap().request.amount =
+            concentrated_swaps::Amount::ExactInput { gross: 6000, minimum_output: 4000 };
+        assert_eq!(RoutePlan::from(&route).validate([A, C], exact_input), Err(RoutePlanError::TradeLimit));
+
+        let route = discover(CHAIN, &market, request(exact_output)).unwrap().best.unwrap();
+        let exact_out = route.legs[0].governed.as_ref().unwrap();
+        assert_eq!(RoutePlan::from(&route).validate([A, C], exact_output), Ok(()));
+        assert_eq!(exact_out.request.fee_bps, 900);
+        assert_eq!(exact_out.amounts[1], 1000);
+        assert_eq!(exact_out.protocol_fee > 0, share_bps > 0);
+        let retained = if custody == FeeCustody::InPoolTreasury { exact_out.protocol_fee } else { 0 };
+        assert_eq!(exact_out.successor.protocol_fees, [retained, 0]);
+
+        let after_update = ChainSnapshot { tip: [6; 32], height: CHAIN.height + 1, ..CHAIN };
+        let stale = discover(after_update, std::slice::from_ref(&pool), request(exact_output)).unwrap();
+        assert!(stale.best.is_none());
+        assert_eq!(stale.unavailable, [([20; 32], Unavailable::IncompleteFeePolicyState)]);
+        let split = discover_direct_split(CHAIN, &market, split_request(exact_output)).unwrap();
+        assert!(split.best.is_none());
+        assert_eq!(split.unavailable, [([20; 32], Unavailable::StandaloneSettlementRequired)]);
+    }
 }
 
 #[test]

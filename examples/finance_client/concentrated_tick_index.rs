@@ -144,7 +144,7 @@ impl RangeLiquidityUpdate {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TickIndex {
     pool: Digest,
     root: Digest,

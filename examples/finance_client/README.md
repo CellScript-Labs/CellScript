@@ -159,12 +159,15 @@ up to 1,024 paths. It reports when that budget truncates the search. Quotes
 carry the supplied chain and reference block, the chosen predecessor
 OutPoints, and tick roots for concentrated legs. Exact-output paths quote
 backward, and both modes require each intermediate amount to be consumed
-by the following leg. The rank uses output net of estimated network fees,
-or input plus estimated network fees. The caller supplies the conversion
-rate. Occupied capacity, witness bytes and cycles have separate quote
-budgets. Incomplete snapshots, tick indexes from a different pool or root,
-and unsupported extension configurations are returned as named unavailable
-entries. The routine works on the supplied snapshot set.
+by the following leg. A multi-hop exact-input path also spends the
+entire input specified for that path. The rank uses output net of
+estimated network fees, or input plus estimated network fees. At
+equal fee-adjusted output, exact-input routes favor lower net input.
+The caller supplies the conversion rate. Occupied capacity, witness bytes
+and cycles have separate quote budgets. Incomplete snapshots, tick indexes
+from a different pool or root, and unsupported extension configurations
+are returned as named unavailable entries. The routine works on the supplied
+snapshot set.
 
 `discover_split` quotes two simple paths between the same currencies.
 Each path may use up to four pools. The paths must use distinct pool
@@ -224,13 +227,21 @@ selects the current policy on the confirmed branch. The reader checks
 the code hash, governor Lock, network, both rates against the pool
 ceiling, and the beneficiary and share for treasury policies.
 
-Use `FeePolicyQuote::price` to select the base rate for exact input or
-the scoped rate for exact output. Read the pool and tick state at
-`FeePolicyQuote::origin`, pass the priced request to the existing swap
-builder, attach `dependency()`, and call `freshness` before signing.
-The quote retains the policy revision and both state and executable
-OutPoints. A policy update may make the quote stale while the pool
-OutPoint remains live.
+Read the pool and tick state at `FeePolicyQuote::origin` and pass the
+authenticated snapshot to `FeePolicyQuote::route_book`. Register its
+`indexed_pool` with route discovery. A governed leg uses the settlement
+planner and carries the base or exact-output rate, policy revision,
+state and executable OutPoints, actual debit and credit, and custody
+accounting. For exact input the original gross limit stays in the order
+and the quote reports the debit at the price limit.
+
+Register pools with an admitted standalone governed or treasury swap
+receipt. Governed legs compete with ordinary paths. Mixed and split
+settlement need receipts that bind each leg's policy and custody.
+A standalone builder can use `FeePolicyQuote::price` directly.
+Attach the selected policy dependency and call `freshness` before
+signing. A policy update can spend the quoted dependency while the pool
+OutPoint stays live.
 [Governed fee fixture](../ckb-sdk-builder/README.md#governed-concentrated-fees)
 
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and

@@ -1,12 +1,16 @@
 //! Read the current fee policy of an admitted concentrated pool.
 
 use super::{
-    cell_index::{CellIndex, Filter},
+    cell_index::{BlockRef, CellIndex, Filter},
     cell_index_recovery::CheckpointStore,
-    concentrated_pool::{script_hash, Digest, PoolFeePolicy, PoolKey},
+    concentrated_pool::{script_hash, Digest, PoolFeePolicy, PoolKey, KEY_BYTES},
     concentrated_swaps::{Amount, Request},
+    concentrated_tick_history::TickSnapshot,
     route_quote_rpc::{observe_freshness, QuoteFreshness},
-    route_search::ChainSnapshot,
+    route_search::{
+        governed::{FeeCustody, FeePolicyBinding, GovernedBook},
+        ChainSnapshot,
+    },
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use cellscript::{ckb_blake2b256, fixed_cell_builder::fixed_cell_contracts, CompileMetadata};
@@ -32,6 +36,7 @@ pub struct FeePolicyQuote {
     pub treasury: Option<TreasuryQuote>,
     rates: [u64; 2],
     cells: [ProtocolBundleLiveCellObservation; 2],
+    key: [u8; KEY_BYTES],
 }
 
 impl FeePolicyQuote {
@@ -51,6 +56,45 @@ impl FeePolicyQuote {
 
     pub fn freshness(&self, client: &CkbRpcClient) -> Result<QuoteFreshness> {
         Ok(observe_freshness(client, self.origin, &self.cells)?)
+    }
+
+    pub fn route_book<'a>(
+        &self,
+        key: &PoolKey,
+        pool: &packed::Script,
+        observed: &'a TickSnapshot,
+        limits: [u128; 2],
+        step_limit: usize,
+    ) -> Result<GovernedBook<'a>> {
+        let pool = script_hash(pool);
+        let tip = BlockRef { hash: self.origin.tip, height: self.origin.height };
+        ensure!(
+            self.key == key.bytes() && observed.matches_pool(pool, key, tip),
+            "fee quote and tick snapshot must describe the same pool key and confirmed tip"
+        );
+        let custody = match key.fee_policy.context("pool does not commit a governed fee policy")? {
+            PoolFeePolicy::Governed(_) => FeeCustody::PositionFees,
+            PoolFeePolicy::Treasury(_) => FeeCustody::InPoolTreasury,
+            PoolFeePolicy::ExternalTreasury(_) => FeeCustody::IndependentTreasury,
+        };
+        Ok(GovernedBook {
+            origin: self.origin,
+            pool,
+            predecessor: observed.state.clone(),
+            currencies: key.assets.each_ref().map(script_hash),
+            balances: observed.balances,
+            ticks: &observed.index,
+            rates: self.rates,
+            limits,
+            step_limit,
+            policy: FeePolicyBinding {
+                state: self.cells[0].out_point.clone(),
+                executable: self.cells[1].out_point.clone(),
+                revision: self.revision,
+                share_bps: self.treasury.map_or(0, |treasury| treasury.share_bps),
+                custody,
+            },
+        })
     }
 }
 
@@ -134,6 +178,6 @@ impl FeePolicyDeployment<'_> {
             ensure!((1..=10_000).contains(&share_bps) && beneficiary != [0; 32], "invalid treasury terms");
             Some(TreasuryQuote { share_bps, beneficiary })
         };
-        Ok(FeePolicyQuote { origin, revision, rates, treasury, cells: [cell, self.code.clone()] })
+        Ok(FeePolicyQuote { origin, revision, rates, treasury, cells: [cell, self.code.clone()], key: key.bytes() })
     }
 }

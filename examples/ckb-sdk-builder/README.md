@@ -689,8 +689,12 @@ The SDK discovers the policy by the Type committed in the pool and
 reads its current rates from the live Cell. Both the fee policy and tick
 history use the same confirmed tip. A governor update replaces the
 quoted policy OutPoint, and the next trade observes the successor before
-signing. The report binds the quote's policy, pool and tick root to the
-signed transaction.
+signing. Bounded route discovery selects the standalone governed leg and
+passes the exact order and policy revision to the builder. The builder
+checks the debit, credit, protocol fee and successor against the
+settlement proof before signing. The paired tool reconciles reported
+route amounts, policy OutPoints, applied rate and protocol accrual with
+the signed transaction.
 
 ### Concentrated protocol treasury
 

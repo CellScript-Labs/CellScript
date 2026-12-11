@@ -10,6 +10,9 @@ use std::{
 #[path = "inventory_route.rs"]
 pub mod inventory;
 use inventory::{InventoryEffects, InventoryPricing, InventorySnapshot};
+#[path = "governed_route.rs"]
+pub mod governed;
+use governed::{GovernedBook, GovernedPricing};
 
 pub type Identity = [u8; 32];
 const MAX_ROUTE_HOPS: usize = 4;
@@ -50,6 +53,7 @@ impl Costs {
 pub enum Unavailable {
     IncompletePoolState,
     IncompleteTickState,
+    IncompleteFeePolicyState,
     IncompleteExtensionState,
     UnsupportedExtension,
     StandaloneSettlementRequired,
@@ -59,6 +63,7 @@ pub enum Unavailable {
 pub enum PoolModel<'a> {
     ConstantProduct(quote::PoolState),
     Concentrated { state: range::Snapshot, ticks: &'a TickIndex, root: Identity, limits: [u128; 2], fee_bps: u64, step_limit: usize },
+    Governed(&'a GovernedBook<'a>),
     Inventory { snapshot: &'a InventorySnapshot, effects: InventoryEffects },
     Unavailable(Unavailable),
 }
@@ -79,9 +84,14 @@ impl IndexedPool<'_> {
             PoolModel::Concentrated { ticks, root, .. } if !ticks.matches(self.identity, root) => {
                 Some(Unavailable::IncompleteTickState)
             }
+            PoolModel::Governed(book) => book.unavailable(origin, self),
             PoolModel::Inventory { snapshot, .. } if !snapshot.matches(origin, self) => Some(Unavailable::IncompleteExtensionState),
             _ => None,
         }
+    }
+
+    fn standalone(&self) -> bool {
+        matches!(self.model, PoolModel::Inventory { .. } | PoolModel::Governed(_))
     }
 }
 
@@ -112,6 +122,7 @@ pub struct Leg {
     pub amounts: [u64; 2],
     pub tick_root: Option<Identity>,
     pub inventory: Option<InventoryPricing>,
+    pub governed: Option<GovernedPricing>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -203,6 +214,7 @@ impl RoutePlan<'_> {
         let mut predecessors = BTreeSet::new();
         let mut amounts = [0u64; 2];
         let mut inventory = None;
+        let mut governed = false;
         for path in self.paths {
             if path.len() > MAX_ROUTE_HOPS {
                 return Err(RoutePlanError::Bounds);
@@ -227,6 +239,22 @@ impl RoutePlan<'_> {
                     }
                     inventory = Some(&pricing.quote.fees);
                 }
+                if let Some(pricing) = &leg.governed {
+                    if self.paths.len() != 1 || path.len() != 1 || leg.tick_root.is_none() || leg.inventory.is_some() {
+                        return Err(RoutePlanError::Bounds);
+                    }
+                    let ordered = match pricing.request.amount {
+                        range::Amount::ExactInput { gross, minimum_output } => Trade::ExactInput { gross, minimum_output },
+                        range::Amount::ExactOutput { output, maximum_input } => Trade::ExactOutput { output, maximum_input },
+                    };
+                    if ordered != trade {
+                        return Err(RoutePlanError::TradeLimit);
+                    }
+                    if pricing.amounts != leg.amounts {
+                        return Err(RoutePlanError::AmountMismatch);
+                    }
+                    governed = true;
+                }
                 if !currencies.insert(leg.currencies[1]) {
                     return Err(RoutePlanError::RepeatedCurrency);
                 }
@@ -248,6 +276,7 @@ impl RoutePlan<'_> {
         }
         let funded = |cap: u64| match inventory {
             Some(fees) => fees.gross_debit.checked_add(fees.unused_input) == Some(u128::from(cap)),
+            None if governed => amounts[0] <= cap,
             None => amounts[0] == cap,
         };
         let admitted = match trade {
@@ -277,7 +306,7 @@ fn oriented_quote(pool: &IndexedPool<'_>, asset_in: Identity, trade: Trade) -> O
         Trade::ExactInput { gross, .. } => (gross, false),
         Trade::ExactOutput { output, .. } => (output, true),
     };
-    let (input, output, root, inventory) = match pool.model {
+    let (input, output, root, inventory, governed) = match pool.model {
         PoolModel::ConstantProduct(state) => {
             let direction = if slot == 0 { quote::Direction::AForB } else { quote::Direction::BForA };
             let quoted = if exact_output {
@@ -286,7 +315,7 @@ fn oriented_quote(pool: &IndexedPool<'_>, asset_in: Identity, trade: Trade) -> O
                 quote::swap_exact_in(state, direction, u128::from(amount), 1)
             }
             .ok()?;
-            (u64::try_from(quoted.amount_in).ok()?, u64::try_from(quoted.amount_out).ok()?, None, None)
+            (u64::try_from(quoted.amount_in).ok()?, u64::try_from(quoted.amount_out).ok()?, None, None, None)
         }
         PoolModel::Concentrated { state, ticks, root, limits, fee_bps, step_limit } => {
             let amount = if exact_output {
@@ -300,11 +329,16 @@ fn oriented_quote(pool: &IndexedPool<'_>, asset_in: Identity, trade: Trade) -> O
             if !quoted.meets_amount(amount) {
                 return None;
             }
-            (quoted.gross_input, quoted.output, Some(root), None)
+            (quoted.gross_input, quoted.output, Some(root), None, None)
+        }
+        PoolModel::Governed(book) => {
+            let priced = book.quote(asset_in, trade)?;
+            let [input, output] = priced.amounts;
+            (input, output, Some(book.balances.root), None, Some(priced))
         }
         PoolModel::Inventory { snapshot, effects } => {
             let priced = snapshot.quote_with_effects(asset_in, trade, effects).ok()?;
-            (u64::try_from(priced.quote.fees.gross_debit).ok()?, u64::try_from(priced.quote.output).ok()?, None, Some(priced))
+            (u64::try_from(priced.quote.fees.gross_debit).ok()?, u64::try_from(priced.quote.output).ok()?, None, Some(priced), None)
         }
         PoolModel::Unavailable(_) => return None,
     };
@@ -315,6 +349,7 @@ fn oriented_quote(pool: &IndexedPool<'_>, asset_in: Identity, trade: Trade) -> O
         amounts: [input, output],
         tick_root: root,
         inventory,
+        governed,
     })
 }
 
@@ -333,13 +368,18 @@ fn quote_path(
 }
 
 fn quote_legs(pools: &BTreeMap<Identity, &IndexedPool<'_>>, path: &[(Identity, Identity)], trade: Trade) -> Option<Vec<Leg>> {
+    if let &[(identity, asset)] = path
+        && pools[&identity].standalone()
+    {
+        return Some(vec![oriented_quote(pools[&identity], asset, trade)?]);
+    }
     let mut legs = Vec::with_capacity(path.len());
     match trade {
         Trade::ExactInput { gross, minimum_output } => {
             let mut amount = gross;
             for (identity, asset_in) in path {
                 let leg = oriented_quote(pools[identity], *asset_in, Trade::ExactInput { gross: amount, minimum_output: 1 })?;
-                if !legs.is_empty() && leg.amounts[0] != amount {
+                if path.len() > 1 && leg.amounts[0] != amount {
                     return None;
                 }
                 amount = leg.amounts[1];
@@ -386,11 +426,7 @@ fn compare(candidate: &Route, current: &Route, trade: Trade) -> Ordering {
         None => 0,
     };
     let spend = (u128::from(current.amounts[0]) + rebate(candidate)).cmp(&(u128::from(candidate.amounts[0]) + rebate(current)));
-    let standalone = [candidate, current].iter().any(|route| route.legs.first().is_some_and(|leg| leg.inventory.is_some()));
     let amount = match trade {
-        _ if !standalone => {
-            amount_rank(candidate.amounts, candidate.fees_in_ranking_units, current.amounts, current.fees_in_ranking_units, trade)
-        }
         Trade::ExactInput { .. } => {
             amount_rank(candidate.amounts, candidate.fees_in_ranking_units, current.amounts, current.fees_in_ranking_units, trade)
                 .then(spend)
@@ -451,7 +487,7 @@ pub fn discover_split(
         market
             .pools
             .values()
-            .filter(|pool| matches!(pool.model, PoolModel::Inventory { .. }) && pool.unavailable(origin).is_none())
+            .filter(|pool| pool.standalone() && pool.unavailable(origin).is_none())
             .map(|pool| (pool.identity, Unavailable::StandaloneSettlementRequired)),
     );
     market.unavailable.sort_by_key(|(pool, _)| *pool);
@@ -581,7 +617,7 @@ fn find_paths(
             if path.currencies.contains(&next) {
                 continue;
             }
-            if matches!(pool.model, PoolModel::Inventory { .. }) && (!standalone || !path.legs.is_empty() || next != currencies[1]) {
+            if pool.standalone() && (!standalone || !path.legs.is_empty() || next != currencies[1]) {
                 continue;
             }
             if examined == maximum_examined {

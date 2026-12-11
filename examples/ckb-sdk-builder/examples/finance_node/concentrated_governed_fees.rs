@@ -13,6 +13,7 @@ use crate::{
         treasury_swap_proof, SwapWitness, STEPS,
     },
     route_quote_rpc::{observe_freshness, QuoteFreshness},
+    route_search::{discover, governed::GovernedPricing, Costs, RoutePlan, Search, Trade},
 };
 use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
 
@@ -162,6 +163,61 @@ fn policy_tip(quote: &FeePolicyQuote) -> BlockRef {
     BlockRef { hash: quote.origin.tip, height: quote.origin.height }
 }
 
+fn quote_route(
+    node: &Backend,
+    policy: &FeePolicyQuote,
+    pool: &Pool,
+    observed: &TickSnapshot,
+    request: Request,
+) -> Result<GovernedPricing> {
+    let book = policy.route_book(&pool.key, &pool.identity, observed, [request.price_limit; 2], request.step_limit)?;
+    let costs = Costs {
+        fee_shannons: crate::backend::FEE,
+        occupied_shannons: 1_000_000_000_000,
+        witness_bytes: BUDGET.witness_bytes as u64,
+        cycles: BUDGET.cycles,
+    };
+    let market = book.indexed_pool(costs);
+    let side = usize::from(request.direction == Direction::BToA);
+    let trade = match request.amount {
+        Amount::ExactInput { gross, minimum_output } => Trade::ExactInput { gross, minimum_output },
+        Amount::ExactOutput { output, maximum_input } => Trade::ExactOutput { output, maximum_input },
+    };
+    let search = Search {
+        currency_in: market.currencies[side],
+        currency_out: market.currencies[1 - side],
+        trade,
+        maximum_hops: 1,
+        maximum_examined: 1,
+        costs,
+        fee_units_per_shannon: (0, 1),
+    };
+    let mut route = node
+        .measure_quote("concentrated-governed-route", || {
+            discover(policy.origin, &[market], search).map_err(|error| anyhow::anyhow!("governed route: {error:?}"))
+        })?
+        .best
+        .context("no governed route satisfies the order")?;
+    RoutePlan::from(&route)
+        .validate([search.currency_in, search.currency_out], trade)
+        .map_err(|error| anyhow::anyhow!("governed route plan: {error:?}"))?;
+    let leg = route.legs.pop().context("missing governed route leg")?;
+    let pricing = leg.governed.context("missing governor policy binding")?;
+    let [policy_cell, code] = policy.observations();
+    ensure!(
+        leg.pool == script_hash(&pool.identity)
+            && leg.predecessor == observed.state
+            && leg.tick_root == Some(observed.balances.root)
+            && pricing.policy.state == policy_cell.out_point
+            && pricing.policy.executable == code.out_point
+            && pricing.policy.revision == policy.revision
+            && pricing.policy.share_bps == policy.treasury.map_or(0, |terms| terms.share_bps)
+            && pricing.request == policy.price(request),
+        "governed route selected different pool, policy or order coordinates"
+    );
+    Ok(pricing)
+}
+
 struct Trader {
     wallet: Wallet,
     assets: [packed::OutPoint; 2],
@@ -188,9 +244,10 @@ impl Default for SwapTerms {
 impl Trader {
     fn swap(&mut self, node: &mut Backend, programs: &Programs, pool: &Pool, request: Request, terms: SwapTerms) -> Result<Value> {
         let policy = quote_fee_policy(node, programs, pool)?;
-        let request = policy.price(request);
         let observed = observe_ticks(node, programs, pool, policy_tip(&policy), TickRead::Cold)?;
         ensure!(observed.state == self.state, "range fee order has a stale pool predecessor");
+        let routed = self.extension.is_none().then(|| quote_route(node, &policy, pool, &observed, request)).transpose()?;
+        let request = routed.as_ref().map_or_else(|| policy.price(request), |pricing| pricing.request);
         let identity = script_hash(&pool.identity);
         let opening = Snapshot {
             price: observed.balances.price,
@@ -205,6 +262,12 @@ impl Trader {
         let external = self.vault.is_some();
         let plan = prepare_treasury_swap(identity, observed.balances, observed.index, request, share, external)
             .context("unquotable governed swap")?;
+        ensure!(
+            routed.as_ref().is_none_or(|quote| quote.amounts == [plan.input, plan.output]
+                && quote.successor == plan.successor
+                && quote.protocol_fee == plan.protocol_fee),
+            "governed route differs from the executable settlement proof"
+        );
         ensure!(
             (plan.input, plan.output, plan.successor.principal, plan.successor.position_fees, plan.successor.growth)
                 == (oracle.gross_input, oracle.output, oracle.state.principal, oracle.state.fee_inventory, oracle.state.growth),
@@ -311,8 +374,19 @@ impl Trader {
             node.build(&inputs, outputs.clone(), expected.len(), witnesses)
         };
         let command = extension_trade.as_ref().map(|trade| trade.settlement.witness);
-        let raw = build(node, policy.revision, command)?;
-        let tx = raw.as_advanced_builder().cell_dep(policy.dependency()).build();
+        let revision = routed.as_ref().map_or(policy.revision, |quote| quote.policy.revision);
+        let mut dependency = policy.dependency();
+        if let Some(quote) = &routed {
+            dependency = dependency.as_builder().out_point(quote.policy.state.clone()).build();
+        }
+        let raw = build(node, revision, command)?;
+        let tx = raw.as_advanced_builder().cell_dep(dependency).build();
+        if let Some(quote) = &routed {
+            ensure!(
+                tx.cell_deps().into_iter().any(|dep| dep.out_point() == quote.policy.executable && dep.dep_type().as_slice() == [0]),
+                "governed route executable is missing from the signed transaction dependencies"
+            );
+        }
         if let Some(old) = terms.stale_revision {
             let stale = build(node, old, command)?.as_advanced_builder().cell_dep(policy.dependency()).build();
             node.reject(&stale, &programs.swap, "range-fee-rejects-stale-revision", 5)?;
@@ -397,6 +471,8 @@ impl Trader {
             "policy":prefixed(policy_cell.out_point.as_slice()),"policy_executable":prefixed(executable.out_point.as_slice()),
             "revision":policy.revision,"rate_bps":request.fee_bps,"share_bps":share,
             "beneficiary":policy.treasury.map(|treasury| prefixed(&treasury.beneficiary)),
+            "route_amounts":routed.as_ref().map(|quote|quote.amounts),
+            "route_protocol_fee":routed.as_ref().map(|quote|quote.protocol_fee),
         });
         for (point, output) in points.iter().zip(expected) {
             ensure!(node.refresh(point)? == output, "governed swap final Cell differs from the signed quote");

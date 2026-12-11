@@ -4,7 +4,7 @@ use super::{
     cell_index::BlockRef,
     concentrated_extension_pair as extension_pair, concentrated_multi_batch as multi_batch,
     concentrated_ordered_batch as ordered_batch,
-    concentrated_pool::{script_hash, Digest, PoolBalances, PoolFeePolicy, PoolKey, PositionOpening, SettlementDeployment},
+    concentrated_pool::{script_hash, Digest, PoolBalances, PoolFeePolicy, PoolKey, PositionOpening, SettlementDeployment, KEY_BYTES},
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
     concentrated_range_settlement::{replay_range_funding, RangeTape},
     concentrated_settlement::{
@@ -87,9 +87,14 @@ pub struct TickSnapshot {
     pool: Digest,
     state_block: BlockRef,
     data_hash: Digest,
+    key: [u8; KEY_BYTES],
 }
 
 impl TickSnapshot {
+    pub(super) fn matches_pool(&self, pool: Digest, key: &PoolKey, tip: BlockRef) -> bool {
+        self.pool == pool && self.tip == tip && self.key == key.bytes()
+    }
+
     pub fn replay<E: From<PoolHistoryError>>(
         source: &PoolSource,
         key: &PoolKey,
@@ -224,6 +229,7 @@ impl TickSnapshot {
             pool,
             state_block: actual,
             data_hash: ckb_blake2b256(&data),
+            key: key.bytes(),
         })
     }
 
@@ -280,6 +286,7 @@ impl TickSnapshot {
                 pool: pool_hash,
                 state_block: state.block,
                 data_hash: ckb_blake2b256(state.data),
+                key: key.bytes(),
             });
             Ok(())
         })?;
