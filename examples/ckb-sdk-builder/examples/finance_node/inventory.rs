@@ -11,6 +11,7 @@ use super::{
         DeploymentCode, LiquidityDeployment, PermissionPolicy, QuoteDelivery, ShareDeployment,
     },
     protocol::{deploy_and_fund, issue_asset, token_cell, value},
+    recipe_builder,
     route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{
         discover,
@@ -54,6 +55,8 @@ mod governed;
 mod inventory_permissions;
 #[path = "inventory_liquidity.rs"]
 mod liquidity;
+#[path = "inventory_recipe.rs"]
+mod recipe;
 #[path = "inventory_returns.rs"]
 mod returns;
 #[path = "inventory_shares.rs"]
@@ -523,6 +526,7 @@ fn genesis_with_permissions(
 
 struct Candidate {
     transaction: TransactionView,
+    recipe: Option<recipe_builder::Candidate>,
     balances: [u128; 10],
     rebate: Option<deferred_rebate::EncodedTerms>,
     observed: Option<(ObservedInventory, InventoryPricing)>,
@@ -820,8 +824,13 @@ fn build_execution(
     } else {
         None
     };
+    let recipe = if programs.profile == Profile::ReturnDeltas {
+        Some(recipe::compose(node, &programs.controller, callback.as_ref(), trade.mode, &inputs, &outputs, entry)?)
+    } else {
+        None
+    };
     let transaction = node.build(&inputs, outputs, 13, witnesses)?;
-    Ok(Candidate { transaction, balances: quote.balances, rebate, observed: None })
+    Ok(Candidate { transaction, recipe, balances: quote.balances, rebate, observed: None })
 }
 
 fn redirect(tx: &TransactionView, from: usize, to: usize, asset: &Program) -> Result<TransactionView> {
@@ -972,21 +981,29 @@ fn confirm(
     label: &str,
 ) -> Result<[u128; 10]> {
     let (curve, next, quote) = successor;
-    let points = if let Some((observed, _)) = &candidate.observed {
-        let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, &candidate.transaction)?;
-        ensure!(
-            prepared.observed_inputs.len() == observed.inputs.len()
-                && prepared
-                    .observed_inputs
-                    .iter()
-                    .zip(&observed.inputs)
-                    .all(|(actual, expected)| actual.out_point == expected.out_point
-                        && actual.output == expected.output
-                        && actual.data == expected.data),
-            "inventory builder resolved inputs outside the admitted quote"
-        );
-        ensure!(observed.freshness(node)? == QuoteFreshness::Current, "inventory quote changed before signing");
-        bundle::submit_prepared_with_budget(node, installed, prepared, label, &BUDGET)?
+    let points = if candidate.observed.is_some() || candidate.recipe.is_some() {
+        let prepared = match &candidate.recipe {
+            Some(recipe) => recipe.prepare(node, installed, &candidate.transaction)?,
+            None => bundle::prepare(&node.run_dir.join("artifacts"), installed, node, &candidate.transaction)?,
+        };
+        if let Some((observed, _)) = &candidate.observed {
+            ensure!(
+                prepared.observed_inputs.len() == observed.inputs.len()
+                    && prepared
+                        .observed_inputs
+                        .iter()
+                        .zip(&observed.inputs)
+                        .all(|(actual, expected)| actual.out_point == expected.out_point
+                            && actual.output == expected.output
+                            && actual.data == expected.data),
+                "inventory builder resolved inputs outside the admitted quote"
+            );
+            ensure!(observed.freshness(node)? == QuoteFreshness::Current, "inventory quote changed before signing");
+        }
+        match &candidate.recipe {
+            Some(recipe) => recipe.submit(node, installed, prepared, &candidate.transaction, label, &BUDGET)?,
+            None => bundle::submit_prepared_with_budget(node, installed, prepared, label, &BUDGET)?,
+        }
     } else {
         submit_checked_with_budget(node, installed, &candidate.transaction, label, &BUDGET)?
     };

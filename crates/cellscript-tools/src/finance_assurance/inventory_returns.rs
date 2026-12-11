@@ -334,13 +334,17 @@ pub(super) fn reconcile(
 
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
     let mut cases = BTreeMap::new();
+    let mut architect_results = BTreeMap::new();
     let mut previous = BTreeMap::new();
     let mut replay = Vec::new();
+    let source = "finance_node/inventory_recipe.rs";
+    let has_recipe = [developer, architect].iter().any(|run| run["application_compiled_source_hashes"][source].is_string());
     for (dev, arc) in paired_cases(developer, architect)? {
         let name = dev["case"].as_str().context("missing inventory return case")?;
         ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: signed node evidence differs");
         if name.contains("-reject-") || name.starts_with("inventory-returns-") {
             ensure!(cases.insert(name, dev).is_none(), "{name}: duplicate inventory result case");
+            architect_results.insert(name, arc);
         }
         if compare_bundle(dev, arc, name)? {
             replay.push(dev);
@@ -358,6 +362,26 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
             let name = format!("{prefix}-{operation}");
             let case = *cases.get(name.as_str()).context("missing inventory return settlement")?;
             ensure!(case["status"] == "node-committed" && replay.contains(&case), "{name}: missing paired committed result");
+            if has_recipe {
+                let receipt = delivery == "receipt";
+                super::claim_swap_batch::compare_recipe(case, architect_results[name.as_str()], &name, 1 + usize::from(receipt), 0)?;
+                let actions = &case["recipe"]["definition"]["actions"];
+                let effect = if matches!(operation, "after-add" | "after-remove") { operation } else { "after-swap" };
+                let adjustment = json!({"action":effect,"port":"adjustment"});
+                ensure!(
+                    actions[effect]["requires"] == json!([{"action":"inventory","port":"book"}])
+                        && actions["settlement"]["requires"][0] == adjustment
+                        && if receipt {
+                            actions["quote-receipt"]["requires"] == json!([adjustment])
+                                && actions["settlement"]["requires"][1] == json!({"action":"quote-receipt","port":"quote"})
+                        } else {
+                            actions["quote-receipt"].is_null()
+                        },
+                    "{name}: Recipe does not connect the booked successor and its adjustment"
+                );
+                let before = if effect == "after-swap" { json!([{"action":"before-swap","port":"adjustment"}]) } else { json!([]) };
+                ensure!(actions["inventory"]["requires"] == before, "{name}: unexpected before-swap Recipe dependency");
+            }
             postings.push(reconcile(case, delivery, &previous, &developer["protocol_elf_hashes"]).with_context(|| name.clone())?);
             let admission = &case["node_admission"];
             let cycles = &admission["tx_pool"]["cycles"];

@@ -6,8 +6,8 @@ use super::{
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::protocol_bundle::{
-    recipe::{Recipe, RecipeAction, RecipePlan, RecipeRole},
-    ResolvedProtocolBundle,
+    recipe::{Recipe, RecipeAction, RecipeEntry, RecipePlan, RecipeRole},
+    ProtocolCellLocation, ProtocolEntryIdentity, ProtocolEntryKind, ProtocolScriptRole, ResolvedProtocolBundle,
 };
 use cellscript_ckb_adapter::ProtocolBundleSignedTransactionEvidence;
 use ckb_types::{core::TransactionView, packed, prelude::Entity};
@@ -15,6 +15,27 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 type WitnessEncoder<'a> = Box<dyn FnOnce(&Backend, &RecipePlan, &mut [Option<packed::WitnessArgs>]) -> Result<()> + 'a>;
+
+pub(super) fn group_entry(
+    program: &Program,
+    location: ProtocolCellLocation,
+    port: &str,
+    script: &packed::Script,
+) -> Result<RecipeEntry> {
+    let (kind, script_role) = if program.action {
+        (ProtocolEntryKind::Action, ProtocolScriptRole::Type)
+    } else {
+        (ProtocolEntryKind::Lock, ProtocolScriptRole::Lock)
+    };
+    Ok(RecipeEntry {
+        location,
+        port: port.into(),
+        slot_action: None,
+        entry: ProtocolEntryIdentity { kind, name: program.entry.clone() },
+        script_role,
+        script: bundle::script_identity(script)?,
+    })
+}
 
 #[derive(Default)]
 pub(super) struct RecipeBuilder<'a> {
@@ -79,7 +100,17 @@ impl<'a> RecipeBuilder<'a> {
         )?;
         children.push("fee".into());
         self.action("batch", RecipeAction { children, ..Default::default() }, [], [])?;
-        let definition = Recipe { roots: vec!["batch".into()], actions: self.actions, typed_results: BTreeMap::new() };
+        self.materialize(node, "batch", RecipeRole::new("fee", "change"), build_witnesses)
+    }
+
+    pub(super) fn materialize(
+        self,
+        node: &Backend,
+        root: &str,
+        change: RecipeRole,
+        build_witnesses: impl FnOnce(&RecipePlan, usize, usize) -> Result<Vec<packed::WitnessArgs>>,
+    ) -> Result<Candidate> {
+        let definition = Recipe { roots: vec![root.into()], actions: self.actions, typed_results: BTreeMap::new() };
         let layout = definition.plan()?;
         let inputs = layout.bind_inputs(self.inputs)?;
         let outputs = layout.bind_outputs(self.outputs)?;
@@ -98,7 +129,7 @@ impl<'a> RecipeBuilder<'a> {
                 witnesses[index] = witness;
             }
         }
-        let transaction = node.build(&inputs, outputs, layout.output_index("fee", "change")?, witnesses)?;
+        let transaction = node.build(&inputs, outputs, layout.output_index(&change.action, &change.port)?, witnesses)?;
         Ok(Candidate { transaction, definition, layout })
     }
 }

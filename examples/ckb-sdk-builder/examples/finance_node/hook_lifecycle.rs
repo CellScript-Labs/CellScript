@@ -2,7 +2,7 @@
 
 use super::{
     backend::{cell, prefixed, Backend, Cell, Program},
-    bundle, hook_lifecycle_deployment,
+    hook_lifecycle_deployment,
     protocol::{self, Pool, Programs, SwapAmount, Wallet},
     quote::{Direction, PoolState},
     CommitBudget,
@@ -17,6 +17,9 @@ use ckb_types::{
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
+
+#[path = "hook_lifecycle_recipe.rs"]
+mod recipe;
 
 const BUDGET: CommitBudget = CommitBudget { cycles: 10_000_000, transaction_bytes: 8_192, witness_bytes: 1_024 };
 
@@ -305,8 +308,10 @@ pub(super) fn run(
         let bad = hook_data(&state, &pool, index as u64 + 1, index as u64, wrong)?;
         let reordered = attach(node, &tx, hook.as_ref(), (successor.0.clone(), bad.into()))?;
         node.reject(&reordered, &state, &format!("lifecycle-{label}-rejects-phase-order"), 5)?;
-        let accepted = attach(node, &tx, hook.as_ref(), successor)?;
-        let points = bundle::submit_checked_with_budget(node, &installed, &accepted, &format!("lifecycle-{label}"), &BUDGET)?;
+        let candidate = recipe::compose(node, [&programs.pool, &state, &hold], &tx, operation, hook.as_ref(), successor.clone())?;
+        let reference = attach(node, &tx, hook.as_ref(), successor)?;
+        let prepared = candidate.prepare(node, &installed, &reference)?;
+        let points = candidate.submit(node, &installed, prepared, &reference, &format!("lifecycle-{label}"), &BUDGET)?;
         hook = points.last().cloned();
         pool.points = points[..3].to_vec();
         pool.state = next;

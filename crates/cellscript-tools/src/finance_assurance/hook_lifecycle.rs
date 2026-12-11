@@ -189,12 +189,26 @@ fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -
     );
     let mut cases = BTreeMap::new();
     let mut replay = Vec::new();
+    let source = "finance_node/hook_lifecycle_recipe.rs";
+    let has_recipe = [&developer, &architect].iter().any(|run| run["application_compiled_source_hashes"][source].is_string());
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing lifecycle case")?;
         ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: signed node evidence differs");
         ensure!(cases.insert(name, dev).is_none(), "duplicate lifecycle case {name}");
         if compare_bundle(dev, arc, name)? {
             replay.push(dev);
+            if has_recipe && let Some(operation) = name.strip_prefix("lifecycle-") {
+                super::claim_swap_batch::compare_recipe(dev, arc, name, 1, if operation == "initialise" { 1 } else { 2 })?;
+                let actions = &dev["recipe"]["definition"]["actions"];
+                ensure!(
+                    actions["pool"]["requires"] == json!([{"action":"before","port":"checked"}])
+                        && actions["after"]["requires"] == json!([{"action":"pool","port":"pool"}])
+                        && actions["hook"]["requires"]
+                            == json!([{"action":"before","port":"checked"},{"action":"after","port":"checked"}])
+                        && actions["lifecycle"]["requires"] == json!([{"action":"hook","port":"state"}]),
+                    "{name}: Recipe does not connect the ordered phases to the Hook state"
+                );
+            }
         }
     }
     let mut metrics = serde_json::Map::new();

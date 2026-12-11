@@ -186,7 +186,7 @@ fn compare_case(dev: &Value, arc: &Value, name: &str) -> Result<bool> {
 pub(super) fn compare_recipe(dev: &Value, arc: &Value, name: &str, types: usize, locks: usize) -> Result<()> {
     ensure!(dev["recipe"]["definition"] == arc["recipe"]["definition"], "{name}: Recipe definitions differ");
     let definition: Recipe =
-        serde_json::from_value(dev["recipe"]["definition"].clone()).with_context(|| format!("{name}: missing Claim Recipe"))?;
+        serde_json::from_value(dev["recipe"]["definition"].clone()).with_context(|| format!("{name}: missing Recipe"))?;
     let entries = definition.actions.values().filter_map(|action| action.entry.as_ref());
     let type_count = entries.clone().filter(|entry| entry.script_role == ProtocolScriptRole::Type).count();
     let lock_count = entries.filter(|entry| entry.script_role == ProtocolScriptRole::Lock).count();
