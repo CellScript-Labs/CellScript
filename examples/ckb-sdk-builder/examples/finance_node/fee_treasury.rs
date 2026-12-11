@@ -5,7 +5,7 @@ use super::{
     fee_claims::{FeeClaim, FeeClaimDeployment, FeeClaimTerms},
     fee_deployment::{FeeDeployment, FeeProgram, RateRoute, TreasuryTerms, LOCK_ENTRY},
     native_capacity::{quote_native_swap, AmountMode, LiquidityChange},
-    native_pool::{self, submit_checked, wallet_output, wallet_principal, Pool, CKB},
+    native_pool::{self, wallet_output, wallet_principal, Pool, BUDGET, CKB},
     native_pool_cells::native_output,
     pool_discovery::index_store,
     protocol::{self, Programs, Wallet},
@@ -33,6 +33,8 @@ const SHARE_BPS: u64 = 2_500;
 
 #[path = "fee_treasury/extension.rs"]
 mod extension;
+#[path = "fee_treasury/recipe.rs"]
+mod recipe;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Lane {
@@ -358,7 +360,12 @@ fn initialise(
         genesis.outputs.extend(cells.clone());
     }
     let tx = node.build(&genesis.inputs, genesis.outputs, 7, genesis.witnesses)?;
-    let output = submit_checked(node, &modules.installed(programs), &tx, "fee-treasury-initialise")?;
+    let output = recipe::initialise(node, programs, modules, tx)?.submit(
+        node,
+        &modules.installed(programs),
+        "fee-treasury-initialise",
+        &BUDGET,
+    )?;
     pool.observe(node, &output, pool.state, 0)?;
     let custody = Custody {
         policy_point: output[8].clone(),
@@ -393,7 +400,12 @@ fn update_rate(
         CellScriptRuntimeError::ScriptRoleMismatch.code() as i64,
     )?;
     let transaction = node.build(&[governor.funding()?, custody.policy_point.clone()], outputs, 1, vec![])?;
-    let out = submit_checked(node, &modules.installed(programs), &transaction, "fee-treasury-governed-rate-update")?;
+    let out = recipe::update_rate(node, modules, transaction)?.submit(
+        node,
+        &modules.installed(programs),
+        "fee-treasury-governed-rate-update",
+        &BUDGET,
+    )?;
     custody.policy = next;
     custody.policy_point = out[0].clone();
     custody.observe(node, modules, pool)
@@ -608,7 +620,7 @@ fn trade(
             CellScriptRuntimeError::AssertionFailed.code() as i64,
         )?;
     }
-    let out = submit_checked(node, &modules.installed(programs), &tx, case.label)?;
+    let out = recipe::swap(node, programs, modules, tx)?.submit(node, &modules.installed(programs), case.label, &BUDGET)?;
     observe_trade(node, modules, pool, custody, trader, &out, candidate)
 }
 
@@ -692,7 +704,12 @@ fn collect(
         }
         let case = if index == 0 { "fee-treasury-partial-collection" } else { "fee-treasury-final-collection" };
         ensure!(before.claim.freshness(&node.rpc)? == QuoteFreshness::Current, "protocol fee claim changed before signing");
-        let out = submit_checked(node, &modules.installed(programs), &tx, case)?;
+        let out = recipe::treasury_payout(node, programs, modules, recipe::Payout::ProtocolCollection, tx)?.submit(
+            node,
+            &modules.installed(programs),
+            case,
+            &BUDGET,
+        )?;
         let after = discover_claim(node, pool, &programs.pool, &modules.hold, state_and_vault, terms)?;
         ensure!(
             after.claim.amounts == treasury.balance

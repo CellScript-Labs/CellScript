@@ -1,13 +1,13 @@
 //! Lay out the existing native pool storage page and its wallet funding.
 
-use super::{Backend, Program, StorageOperation, TransactionView};
+use super::{Backend, Program, StorageOperation};
 use crate::recipe_builder::{group_entry, transaction_cells, ComparedCandidate, RecipeBuilder};
 use anyhow::{ensure, Result};
 use cellscript::protocol_bundle::{
     recipe::{RecipeAction, RecipeRole},
     ProtocolCellLocation::{Input, Output},
 };
-use ckb_types::packed;
+use ckb_types::{core::TransactionView, packed};
 
 pub(super) fn compose(
     node: &Backend,

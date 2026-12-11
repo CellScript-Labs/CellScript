@@ -903,6 +903,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/hook_lifecycle_recipe.rs", include_str!("finance_node/hook_lifecycle_recipe.rs")),
         ("finance_client/hook_lifecycle_deployment.rs", include_str!("../../finance_client/hook_lifecycle_deployment.rs")),
         ("finance_node/fee_treasury/extension.rs", include_str!("finance_node/fee_treasury/extension.rs")),
+        ("finance_node/fee_treasury/recipe.rs", include_str!("finance_node/fee_treasury/recipe.rs")),
         ("finance_client/fee_claims.rs", include_str!("../../finance_client/fee_claims.rs")),
         ("finance_client/fee_deployment.rs", include_str!("../../finance_client/fee_deployment.rs")),
         ("finance_client/swap_fees.rs", include_str!("../../finance_client/swap_fees.rs")),

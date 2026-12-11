@@ -1,12 +1,13 @@
 //! Bind a native pool drain, its payouts, and the staged release of the state Cell.
 
-use super::{Backend, Design, Pool, Programs, TransactionView};
+use super::{Backend, Design, Pool, Programs};
 use crate::recipe_builder::{group_entry, transaction_cells, ComparedCandidate, RecipeBuilder};
 use anyhow::{ensure, Result};
 use cellscript::protocol_bundle::{
     recipe::{RecipeAction, RecipeRole},
     ProtocolCellLocation::Input,
 };
+use ckb_types::core::TransactionView;
 
 pub(super) fn drain(
     node: &Backend,

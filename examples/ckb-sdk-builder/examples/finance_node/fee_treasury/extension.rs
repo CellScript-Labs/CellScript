@@ -2,7 +2,6 @@
 
 use super::super::{
     backend::{cell, Backend, Cell, Program},
-    bundle::submit_checked_with_budget,
     fee_claims::{FeeClaim, FeeClaimTerms},
     fee_deployment::ExtensionTerms,
     native_capacity::{AmountMode, LiquidityChange},
@@ -14,7 +13,7 @@ use super::super::{
     CommitBudget,
 };
 use super::{
-    discover_claim, empty_token_vault, fee_program, initialise, move_capacity, native_vault, observe_trade, occupied, retain,
+    discover_claim, empty_token_vault, fee_program, initialise, move_capacity, native_vault, observe_trade, occupied, recipe, retain,
     trade_candidate, update_rate, ClaimObservation, Custody as ProtocolCustody, FeePrograms, Trade, TradeCandidate, Wallet, CKB,
     SHARE_BPS,
 };
@@ -403,7 +402,13 @@ impl Lifecycle<'_> {
         }
         let label = if withdrawing { "fee-extension-withdraw-owned-liability" } else { "fee-extension-prefund-independent-vaults" };
         ensure!(before.claim.freshness(&node.rpc)? == QuoteFreshness::Current, "extension fee claim changed before signing");
-        let out = submit_checked_with_budget(node, &self.modules.installed(self.finance), &tx, label, &BUDGET)?;
+        let operation = if withdrawing { recipe::Payout::ExtensionWithdrawal } else { recipe::Payout::ExtensionPrefund };
+        let out = recipe::treasury_payout(node, self.finance, self.modules, operation, tx)?.submit(
+            node,
+            &self.modules.installed(self.finance),
+            label,
+            &BUDGET,
+        )?;
         self.extension.advance(&out, Balance { amounts, ..self.extension.balance });
         let after = self.discover(node)?;
         ensure!(
@@ -499,7 +504,12 @@ impl Lifecycle<'_> {
             )?;
         }
         ensure!(indexed.claim.freshness(&node.rpc)? == QuoteFreshness::Current, "extension adjustment backing changed before signing");
-        let out = submit_checked_with_budget(node, &self.modules.installed(self.finance), &tx, trade.label, &BUDGET)?;
+        let out = recipe::swap(node, self.finance, self.modules, tx)?.submit(
+            node,
+            &self.modules.installed(self.finance),
+            trade.label,
+            &BUDGET,
+        )?;
         let record = node.records.last_mut().context("missing extension swap receipt")?;
         record["extension_settlement"] = json!({"gross":gross,"received":received,"protocol_cut":protocol_cut,
             "wallet_balances":candidate.wallet_balances,"vault_balances":balance.amounts,"fee_claim":indexed.evidence});

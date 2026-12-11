@@ -11,7 +11,6 @@ mod recipe;
 use super::{
     backed_claims,
     backend::{cell, Backend, Cell, Program},
-    bundle::submit_checked_with_budget,
     native_capacity::{
         measure, quote_native_liquidity, quote_native_swap, AmountMode, LiquidityChange, LiquidityQuote, NativeReserve,
         ReserveCommitments,
@@ -24,11 +23,11 @@ use super::{
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::EntryWitnessArg;
-use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
+use ckb_types::{bytes::Bytes, packed, prelude::*};
 use serde_json::json;
 
 pub(super) const CKB: u128 = 100_000_000;
-const BUDGET: CommitBudget = CommitBudget { cycles: 5_000_000, transaction_bytes: 8192, witness_bytes: 1024 };
+pub(super) const BUDGET: CommitBudget = CommitBudget { cycles: 5_000_000, transaction_bytes: 8192, witness_bytes: 1024 };
 
 fn programs(programs: &Programs) -> [&Program; 5] {
     [&programs.asset, &programs.reserve, &programs.lp, &programs.minimum, &programs.pool]
@@ -102,15 +101,6 @@ pub(super) fn wallet_output(node: &Backend, owner: u8, amount: u128) -> Result<C
 pub(super) fn wallet_principal(node: &Backend, point: &packed::OutPoint) -> Result<u128> {
     let (output, data) = node.live.get(point).context("native wallet input missing")?;
     Ok(measure(output, data.len()).map_err(|error| anyhow::anyhow!("{error:?}"))?.available.into())
-}
-
-pub(super) fn submit_checked(
-    node: &mut Backend,
-    installed: &[&Program],
-    tx: &TransactionView,
-    label: &str,
-) -> Result<Vec<packed::OutPoint>> {
-    submit_checked_with_budget(node, installed, tx, label, &BUDGET)
 }
 
 pub(super) fn initialise(node: &mut Backend, programs: &Programs, token: packed::Script, provider: &mut Wallet) -> Result<Pool> {

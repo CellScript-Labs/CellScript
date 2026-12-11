@@ -4,6 +4,7 @@ use super::super::backend::{prefixed, FEE};
 use super::*;
 use cellscript::package::frozen_interface::EntrySelection;
 use cellscript::runtime_errors::CellScriptRuntimeError;
+use ckb_types::core::TransactionView;
 use std::{collections::BTreeMap, path::Path};
 
 #[path = "../../../finance_client/native_pool_storage.rs"]
