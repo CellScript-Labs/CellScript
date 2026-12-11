@@ -150,6 +150,8 @@ mod protocol;
 mod quote;
 #[path = "finance_node/recipe_builder.rs"]
 mod recipe_builder;
+#[path = "finance_node/recipe_draft.rs"]
+mod recipe_draft;
 #[path = "../../finance_client/recovery.rs"]
 #[allow(dead_code)]
 mod recovery;
@@ -867,6 +869,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/claim_swap_batch.rs", include_str!("finance_node/claim_swap_batch.rs")),
         ("finance_node/claim_swap_recipe.rs", include_str!("finance_node/claim_swap_recipe.rs")),
         ("finance_node/recipe_builder.rs", include_str!("finance_node/recipe_builder.rs")),
+        ("finance_node/recipe_draft.rs", include_str!("finance_node/recipe_draft.rs")),
         ("protocol_bundle/recipe.rs", include_str!("../../../src/protocol_bundle/recipe.rs")),
         ("protocol_bundle/recipe/results.rs", include_str!("../../../src/protocol_bundle/recipe/results.rs")),
         ("finance_node/mixed_claim_swap.rs", include_str!("finance_node/mixed_claim_swap.rs")),
@@ -1029,6 +1032,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_governed_fees.rs", include_str!("finance_node/concentrated_governed_fees.rs")),
         ("finance_node/concentrated_extension.rs", include_str!("finance_node/concentrated_extension.rs")),
         ("finance_node/concentrated_fee_claims.rs", include_str!("finance_node/concentrated_fee_claims.rs")),
+        ("finance_node/concentrated_fee_recipe.rs", include_str!("finance_node/concentrated_fee_recipe.rs")),
         ("finance_node/concentrated_fee_vault.rs", include_str!("finance_node/concentrated_fee_vault.rs")),
         ("finance_client/concentrated_swaps.rs", include_str!("../../finance_client/concentrated_swaps.rs")),
         ("finance_client/concentrated_tick_index.rs", include_str!("../../finance_client/concentrated_tick_index.rs")),

@@ -112,7 +112,7 @@ impl Policy {
             cell(owner, None, vec![]),
         ];
         let tx = node.build(&[funding], outputs, 1, vec![program.witness(&[Arg::U64(0), Arg::U64(0)])?])?;
-        let points = bundle::submit_checked_with_budget(node, &programs.all(), &tx, "range-fee-open-policy", &BUDGET)?;
+        let points = fee_recipe::policy(node, program, false, tx)?.submit(node, &programs.all(), "range-fee-open-policy", &BUDGET)?;
         Ok(Self { point: points[0].clone(), identity, revision: 0, rates, treasury })
     }
 
@@ -136,7 +136,7 @@ impl Policy {
         let mut changed = tx.outputs().into_iter().collect::<Vec<_>>();
         changed[0] = changed[0].clone().as_builder().lock(node.owner(trader.key)).build();
         node.reject(&tx.as_advanced_builder().set_outputs(changed).build(), program, "range-fee-rejects-governor-change", 47)?;
-        let points = bundle::submit_checked_with_budget(node, &programs.all(), &tx, "range-fee-update-policy", &BUDGET)?;
+        let points = fee_recipe::policy(node, program, true, tx)?.submit(node, &programs.all(), "range-fee-update-policy", &BUDGET)?;
         self.point = points[0].clone();
         self.revision = revision;
         self.rates = rates;
@@ -395,7 +395,7 @@ impl Trader {
         let revision = routed.policy.revision;
         let dependency = policy.dependency().as_builder().out_point(routed.policy.state.clone()).build();
         let raw = build(node, revision, command)?;
-        let tx = raw.as_advanced_builder().cell_dep(dependency).build();
+        let tx = raw.as_advanced_builder().cell_dep(dependency.clone()).build();
         let contains_code = |point: &packed::OutPoint| {
             tx.cell_deps().into_iter().any(|dep| dep.out_point() == *point && dep.dep_type().as_slice() == [0])
         };
@@ -484,13 +484,22 @@ impl Trader {
             let freshness = quote.freshness(&node.rpc)?;
             ensure!(freshness == QuoteFreshness::Current, "extension vault changed before signing: {freshness:?}");
         }
-        let (signed, admission) = submit_with_budget(node, programs, &tx, BUDGET)?;
         let label = terms.label.unwrap_or(match request.amount {
             Amount::ExactOutput { .. } => "range-fee-exact-output-override",
             Amount::ExactInput { .. } if policy.revision == 0 => "range-fee-initial-base",
             Amount::ExactInput { .. } => "range-fee-updated-base",
         });
-        let points = node.complete_submitted(&signed, label, admission)?;
+        let custody = if claim_funding {
+            fee_recipe::Custody::ClaimExtension
+        } else if extension_trade.is_some() {
+            fee_recipe::Custody::Extension
+        } else if vault_deposit.is_some() {
+            fee_recipe::Custody::IndependentDeposit
+        } else {
+            fee_recipe::Custody::PoolOnly
+        };
+        let candidate = fee_recipe::swap(node, programs, custody, dependency, tx)?;
+        let points = fee_recipe::commit(node, programs, candidate, label, &BUDGET)?;
         let [policy_cell, executable] = policy.observations();
         node.records.last_mut().context("missing live fee quote case")?["live_fee_quote"] = json!({
             "reference":{"genesis":prefixed(&policy.origin.genesis),"block_hash":prefixed(&policy.origin.tip),
@@ -937,8 +946,9 @@ fn collect(
             5,
         )?;
     }
-    let (signed, admission) = submit_with_budget(node, programs, &tx, BUDGET)?;
-    let points = node.complete_submitted(&signed, collection.label(), admission)?;
+    let payout = if deposit.is_some() { fee_recipe::CollectionPayout::Claims(amounts) } else { fee_recipe::CollectionPayout::Wallet };
+    let candidate = fee_recipe::collect(node, programs, false, payout, policy.dependency(), tx)?;
+    let points = fee_recipe::commit(node, programs, candidate, collection.label(), &BUDGET)?;
     for (point, output) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == output, "protocol collection differs from signed output");
     }

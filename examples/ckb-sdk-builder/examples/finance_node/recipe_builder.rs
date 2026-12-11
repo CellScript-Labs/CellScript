@@ -123,14 +123,25 @@ impl<'a> RecipeBuilder<'a> {
         extra_deps: &[packed::CellDep],
         reference: TransactionView,
     ) -> Result<ComparedCandidate> {
+        self.compare_reference_with_dependencies(node, root, change, reference, |deps| {
+            deps.chain(extra_deps.iter().cloned()).collect()
+        })
+    }
+
+    pub(super) fn compare_reference_with_dependencies(
+        self,
+        node: &Backend,
+        root: &str,
+        change: RecipeRole,
+        reference: TransactionView,
+        select: impl FnOnce(packed::CellDepVecIterator) -> Vec<packed::CellDep>,
+    ) -> Result<ComparedCandidate> {
         let headers = reference.header_deps().into_iter().collect::<Vec<_>>();
         let mut recipe = self.materialize_with_headers(node, root, change, &headers, |_, _, _| {
             reference.witnesses().into_iter().map(|bytes| Ok(packed::WitnessArgs::from_slice(&bytes.raw_data())?)).collect()
         })?;
-        if !extra_deps.is_empty() {
-            let deps = recipe.transaction.cell_deps().into_iter().chain(extra_deps.iter().cloned()).collect();
-            recipe.transaction = recipe.transaction.as_advanced_builder().set_cell_deps(deps).build();
-        }
+        let deps = select(recipe.transaction.cell_deps().into_iter());
+        recipe.transaction = recipe.transaction.as_advanced_builder().set_cell_deps(deps).build();
         recipe.check_reference(&reference)?;
         Ok(ComparedCandidate { recipe, reference })
     }

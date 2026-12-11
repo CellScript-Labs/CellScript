@@ -262,8 +262,8 @@ impl Vault {
         inputs.extend(holdings.clone());
         inputs.push(authority.funding()?);
         let tx = node.build(&inputs, outputs, 5, vec![witness(programs, 0, 0)?])?;
-        let (signed, admission) = submit_programs(node, &programs.all(), &tx, budget)?;
-        let points = node.complete_submitted(&signed, name, admission)?;
+        let candidate = fee_recipe::manage(node, programs, deposit, tx)?;
+        let points = fee_recipe::commit(node, programs, candidate, name, budget)?;
         self.advance(node, programs, &points[..3], balances)?;
         holdings.clone_from_slice(&points[3..5]);
         let wallet = [value(node, &holdings[0])?, value(node, &holdings[1])?];

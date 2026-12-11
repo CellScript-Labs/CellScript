@@ -1,103 +1,39 @@
 //! Compose governed native swaps and the existing fee custody operations.
 
-use super::{Backend, Cell, FeePrograms, Program, Programs, TransactionView};
-use crate::recipe_builder::{group_entry, transaction_cells, ComparedCandidate, RecipeBuilder};
-use anyhow::{ensure, Context, Result};
+use super::{Backend, FeePrograms, Program, Programs, TransactionView};
+use crate::{recipe_builder::ComparedCandidate, recipe_draft::Draft};
+use anyhow::{Context, Result};
 use cellscript::protocol_bundle::{
-    recipe::{RecipeAction, RecipeEntry, RecipeRole},
-    ProtocolCellLocation::{self, Input, Output},
+    recipe::{RecipeAction, RecipeRole},
+    ProtocolCellLocation::{Input, Output},
 };
-use ckb_types::packed;
 
 const POOL_CELLS: &[&str] = &["state", "native-reserve", "token-reserve"];
 const CUSTODY_CELLS: &[&str] = &["state", "native-vault", "token-vault"];
 const WALLET_ASSETS: &[&str] = &["native", "token"];
 
-struct Draft<'a> {
-    node: &'a Backend,
-    reference: TransactionView,
-    inputs: Vec<packed::OutPoint>,
-    outputs: Vec<Cell>,
-    next_input: usize,
-    next_output: usize,
-    children: Vec<String>,
-    recipe: RecipeBuilder<'a>,
+fn open_treasury(draft: &mut Draft<'_>, name: &str, state: &Program) -> Result<()> {
+    let entry = draft.entry(state, Output, 0, "state")?;
+    draft.place(
+        name,
+        &[],
+        CUSTODY_CELLS,
+        RecipeAction { requires: vec![RecipeRole::new("pool", "state")], entry: Some(entry), ..Default::default() },
+    )
 }
 
-impl<'a> Draft<'a> {
-    fn new(node: &'a Backend, reference: TransactionView) -> Self {
-        let (inputs, outputs) = transaction_cells(&reference);
-        Self {
-            node,
-            reference,
-            inputs,
-            outputs,
-            next_input: 0,
-            next_output: 0,
-            children: Vec::new(),
-            recipe: RecipeBuilder::default(),
-        }
-    }
-
-    fn entry(&self, program: &Program, location: ProtocolCellLocation, offset: usize, port: &str) -> Result<RecipeEntry> {
-        let cell = match location {
-            Input => {
-                let point = self.inputs.get(self.next_input + offset).context("missing fee Recipe input")?;
-                &self.node.live.get(point).context("missing fee Recipe predecessor")?.0
-            }
-            Output => &self.outputs.get(self.next_output + offset).context("missing fee Recipe output")?.0,
-        };
-        let script = if program.action { cell.type_().to_opt().context("missing fee Recipe Type Script")? } else { cell.lock() };
-        group_entry(program, location, port, &script)
-    }
-
-    fn place(&mut self, name: &str, inputs: &[&str], outputs: &[&str], mut action: RecipeAction) -> Result<()> {
-        let next_input = self.next_input + inputs.len();
-        let next_output = self.next_output + outputs.len();
-        action.inputs = inputs.iter().map(|port| (*port).into()).collect();
-        action.outputs = outputs.iter().map(|port| (*port).into()).collect();
-        self.recipe.action(
-            name,
-            action,
-            self.inputs.get(self.next_input..next_input).context("incomplete fee Recipe inputs")?.iter().cloned(),
-            self.outputs.get(self.next_output..next_output).context("incomplete fee Recipe outputs")?.iter().cloned(),
-        )?;
-        self.next_input = next_input;
-        self.next_output = next_output;
-        self.children.push(name.into());
-        Ok(())
-    }
-
-    fn bind_group(&mut self, name: &str, owner: &str, mut entry: RecipeEntry) -> Result<()> {
-        entry.slot_action = Some(owner.into());
-        self.place(name, &[], &[], RecipeAction { entry: Some(entry), ..Default::default() })
-    }
-
-    fn open_treasury(&mut self, name: &str, state: &Program) -> Result<()> {
-        let entry = self.entry(state, Output, 0, "state")?;
-        self.place(
-            name,
-            &[],
-            CUSTODY_CELLS,
-            RecipeAction { requires: vec![RecipeRole::new("pool", "state")], entry: Some(entry), ..Default::default() },
-        )
-    }
-
-    fn treasury(&mut self, name: &str, vault_name: &str, state: &Program, vault: &Program, requires: Vec<RecipeRole>) -> Result<()> {
-        let entry = self.entry(state, Input, 0, "state")?;
-        let lock = self.entry(vault, Input, 1, "native-vault")?;
-        self.place(name, CUSTODY_CELLS, CUSTODY_CELLS, RecipeAction { entry: Some(entry), requires, ..Default::default() })?;
-        self.bind_group(vault_name, name, lock)
-    }
-
-    fn finish(mut self, root: &str, change: RecipeRole) -> Result<ComparedCandidate> {
-        ensure!(
-            self.next_input == self.inputs.len() && self.next_output == self.outputs.len(),
-            "fee Recipe does not account for every signed Cell"
-        );
-        self.recipe.action(root, RecipeAction { children: self.children, ..Default::default() }, [], [])?;
-        self.recipe.compare_reference(self.node, root, change, self.reference)
-    }
+fn treasury(
+    draft: &mut Draft<'_>,
+    name: &str,
+    vault_name: &str,
+    state: &Program,
+    vault: &Program,
+    requires: Vec<RecipeRole>,
+) -> Result<()> {
+    let entry = draft.entry(state, Input, 0, "state")?;
+    let lock = draft.entry(vault, Input, 1, "native-vault")?;
+    draft.place(name, CUSTODY_CELLS, CUSTODY_CELLS, RecipeAction { entry: Some(entry), requires, ..Default::default() })?;
+    draft.bind_group(vault_name, name, lock)
 }
 
 pub(super) fn initialise(
@@ -140,9 +76,9 @@ pub(super) fn initialise(
         &["state"],
         RecipeAction { entry: Some(policy), requires: vec![RecipeRole::new("pool", "state")], ..Default::default() },
     )?;
-    draft.open_treasury("protocol-treasury", &modules.state)?;
+    open_treasury(&mut draft, "protocol-treasury", &modules.state)?;
     if let Some(extension) = &modules.extension {
-        draft.open_treasury("extension-treasury", &extension.state)?;
+        open_treasury(&mut draft, "extension-treasury", &extension.state)?;
     }
     draft.finish("initialise-governed-pool", RecipeRole::new("refund", "change"))
 }
@@ -205,7 +141,8 @@ pub(super) fn swap(
         RecipeAction { entry: Some(policy), requires: vec![pool_state.clone()], ..Default::default() },
     )?;
     draft.bind_group("policy-holder", "fee-policy", hold)?;
-    draft.treasury(
+    treasury(
+        &mut draft,
         "protocol-treasury",
         "protocol-vault",
         &modules.state,
@@ -213,7 +150,8 @@ pub(super) fn swap(
         vec![pool_state.clone(), RecipeRole::new("fee-policy", "state")],
     )?;
     if let Some(extension) = &modules.extension {
-        draft.treasury(
+        treasury(
+            &mut draft,
             "extension-treasury",
             "extension-vault",
             &extension.state,
@@ -251,7 +189,7 @@ pub(super) fn treasury_payout(
     draft.place(actor, &["funding"], &[], RecipeAction::default())?;
     let hold = draft.entry(&modules.hold, Input, 0, "state")?;
     let asset = draft.entry(&programs.asset, Input, 2, "token-vault")?;
-    draft.treasury("treasury", "vault", state, vault, Vec::new())?;
+    treasury(&mut draft, "treasury", "vault", state, vault, Vec::new())?;
     draft.bind_group("treasury-holder", "treasury", hold)?;
     draft.bind_group("token-asset", "treasury", asset)?;
     draft.place(

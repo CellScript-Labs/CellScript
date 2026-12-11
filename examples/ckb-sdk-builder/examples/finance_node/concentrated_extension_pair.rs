@@ -341,13 +341,13 @@ pub(super) fn settle_mixed(
         )?;
     }
     quote.verify_candidate(&tx, &node.rpc)?;
-    let (signed, admission) = submit_with_budget(node, programs, &tx, PAIR_BUDGET)?;
     let label = campaign_label.unwrap_or(if claim_slot == 0 {
         "range-mixed-extension-claim-first"
     } else {
         "range-mixed-extension-wallet-first"
     });
-    let points = node.complete_submitted(&signed, label, admission)?;
+    let candidate = fee_recipe::pair(node, programs, Some(claim), quote.policy.clone(), tx)?;
+    let points = fee_recipe::commit(node, programs, candidate, label, &PAIR_BUDGET)?;
     node.records.last_mut().context("missing committed extension pair report")?["live_pair_quote"] =
         evidence(&quote, market.ticks.balances.root);
 
@@ -496,9 +496,9 @@ fn settle(
         node.reject(&reordered, extension::vault_program(programs)?, "range-extension-pair-rejects-early-rebate", 5)?;
     }
     quote.verify_candidate(&tx, &node.rpc)?;
-    let (signed, admission) = submit_with_budget(node, programs, &tx, PAIR_BUDGET)?;
     let label = if terms.revision == 0 { "range-extension-pair-opposite" } else { "range-extension-pair-ordered-backing" };
-    let points = node.complete_submitted(&signed, label, admission)?;
+    let candidate = fee_recipe::pair(node, programs, None, quote.policy.clone(), tx)?;
+    let points = fee_recipe::commit(node, programs, candidate, label, &PAIR_BUDGET)?;
     node.records.last_mut().context("missing committed extension pair report")?["live_pair_quote"] =
         evidence(&quote, market.ticks.balances.root);
 

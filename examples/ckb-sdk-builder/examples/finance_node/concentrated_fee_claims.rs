@@ -49,8 +49,8 @@ impl<'a> FeeClaims<'a> {
             // joins an existing Asset Type group.
             outputs.extend([node.refresh(seed)?, cell(node.owner(beneficiary.key), None, vec![])]);
             let tx = node.build(&[origin, seed.clone()], outputs, 3, vec![witness(claims, 0, 0, false)?])?;
-            let (signed, admission) = submit_programs(node, &programs.all(), &tx, &budget)?;
-            let points = node.complete_submitted(&signed, label, admission)?;
+            let candidate = fee_recipe::claim(node, programs, fee_recipe::ClaimOperation::Open, tx)?;
+            let points = fee_recipe::commit(node, programs, candidate, label, &budget)?;
             *seed = points[2].clone();
             let position =
                 Position { asset: asset.clone(), layout, points: [points[0].clone(), points[1].clone()], supply: 0, revision: 0 };
@@ -132,9 +132,9 @@ impl<'a> FeeClaims<'a> {
                 let inputs = [vault.points[0].clone(), vault.points[1].clone(), ticket, beneficiary.funding()?];
                 let args = witness(self.custody.claims, 0, 0, false)?;
                 let tx = node.build(&inputs, outputs, 4, vec![args.clone(), packed::WitnessArgs::default(), args])?;
-                let (signed, admission) = submit_programs(node, &programs.all(), &tx, &budget)?;
                 let label = format!("range-fee-redeem-claim-{}", redemptions.len() + 1);
-                let points = node.complete_submitted(&signed, &label, admission)?;
+                let candidate = fee_recipe::claim(node, programs, fee_recipe::ClaimOperation::Redeem, tx)?;
+                let points = fee_recipe::commit(node, programs, candidate, &label, &budget)?;
                 for (point, output) in points.iter().zip(expected) {
                     ensure!(node.refresh(point)? == output, "fee Claim redemption diverged from the signed output");
                 }

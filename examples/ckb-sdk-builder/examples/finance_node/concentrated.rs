@@ -59,6 +59,8 @@ mod extension;
 mod extension_claims;
 #[path = "concentrated_fee_claims.rs"]
 mod fee_claims;
+#[path = "concentrated_fee_recipe.rs"]
+mod fee_recipe;
 #[path = "concentrated_fee_vault.rs"]
 mod fee_vault;
 #[path = "concentrated_governed_fees.rs"]
@@ -1216,18 +1218,28 @@ fn genesis_from_assets_with_policy(
     let [a, b] = assets;
     let tx = node.build(&[funding, a, b], outputs, change, witnesses)?;
     let inactive_claim = programs.claims.as_ref().filter(|program| program.entry == "verify_reserve_deposit");
-    let tx = if let Some(program) = inactive_claim {
+    let inactive_claim_point = inactive_claim
+        .map(|program| node.code_points.get(&program.name).cloned().context("missing deployed fee Claim code"))
+        .transpose()?;
+    let tx = if let Some(point) = &inactive_claim_point {
         // The vault pins Claim code for a later collection. Genesis executes
         // no Claim group and needs only the pool, asset and fee deployments.
-        let point = node.code_points.get(&program.name).context("missing deployed fee Claim code")?;
         let deps = tx.cell_deps().into_iter().filter(|dep| dep.out_point() != *point).collect::<Vec<_>>();
         tx.as_advanced_builder().set_cell_deps(deps).build()
     } else {
         tx
     };
-    let tx = if let Some(policy) = policy { tx.as_advanced_builder().cell_dep(policy).build() } else { tx };
-    let (signed, admission) = submit(node, programs, &tx)?;
-    let points = node.complete_submitted(&signed, label, admission)?;
+    let points = if let Some(policy) = policy {
+        let tx = tx.as_advanced_builder().cell_dep(policy.clone()).build();
+        let custody =
+            if extension_authority.is_some() { Some(extension::vault_program(programs)?) } else { programs.fee_vault.as_ref() };
+        let candidate = fee_recipe::genesis(node, programs, custody, policy, inactive_claim_point, tx)?;
+        let budget = CommitBudget { cycles: 5_000_000, transaction_bytes: 4096, witness_bytes: 512 };
+        fee_recipe::commit(node, programs, candidate, label, &budget)?
+    } else {
+        let (signed, admission) = submit(node, programs, &tx)?;
+        node.complete_submitted(&signed, label, admission)?
+    };
     let (state, data) = node.refresh(&points[state_index])?;
     let observed = key
         .inspect_candidate(node.network_domain, &identity, &programs.state_lock.script(&[]).code_hash(), &state, &data)

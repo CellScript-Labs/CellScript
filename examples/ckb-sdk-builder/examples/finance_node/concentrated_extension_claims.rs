@@ -29,20 +29,18 @@ impl Funding {
     ) -> Result<Self> {
         let custody = terms(programs)?;
         let (layout, opening) = custody.open_candidate(node, asset, holder, origin.clone())?;
-        let points = bundle::submit_checked_with_budget(
+        let points = fee_recipe::claim(node, programs, fee_recipe::ClaimOperation::Open, opening)?.submit(
             node,
             &programs.all(),
-            &opening,
             &format!("range-extension-open-claim-{side}"),
             budget,
         )?;
         let mut vault =
             Position { asset: asset.clone(), layout, points: [points[0].clone(), points[1].clone()], supply: 0, revision: 0 };
         let (supply, deposit) = custody.deposit_candidate(node, &vault, holder, points[2].clone(), amount)?;
-        let points = bundle::submit_checked_with_budget(
+        let points = fee_recipe::claim(node, programs, fee_recipe::ClaimOperation::Deposit, deposit)?.submit(
             node,
             &programs.all(),
-            &deposit,
             &format!("range-extension-fund-claim-{side}"),
             budget,
         )?;
@@ -94,7 +92,8 @@ impl Funding {
         let mut inputs = self.inputs().to_vec();
         inputs.push(holder.funding()?);
         let tx = node.build(&inputs, outputs, 4, terms(programs)?.witness(&[(0, 0, 0), (2, 0, 0)])?)?;
-        let points = bundle::submit_checked_with_budget(node, &programs.all(), &tx, label, budget)?;
+        let points =
+            fee_recipe::claim(node, programs, fee_recipe::ClaimOperation::Redeem, tx)?.submit(node, &programs.all(), label, budget)?;
         self.vault.continue_at(&points, 0);
         observe_vault(node, &self.vault)?;
         ensure!(

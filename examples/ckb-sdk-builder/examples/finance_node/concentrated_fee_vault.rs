@@ -184,8 +184,9 @@ impl Vault {
             let over = build(node, &inputs, [paid[0] + 1, paid[1]])?;
             node.reject(&over, vault, "range-treasury-rejects-excess-collection", 5)?;
         }
-        let (signed, admission) = submit_with_budget(node, programs, &tx, budget)?;
-        let points = node.complete_submitted(&signed, collection.label(), admission)?;
+        let payout = if deposit.is_some() { fee_recipe::CollectionPayout::Claims(paid) } else { fee_recipe::CollectionPayout::Wallet };
+        let candidate = fee_recipe::collect(node, programs, true, payout, dependency, tx)?;
+        let points = fee_recipe::commit(node, programs, candidate, collection.label(), &budget)?;
         for (point, expected) in points.iter().zip(&outputs[..change]) {
             ensure!(&node.refresh(point)? == expected, "protocol vault payment differs from the signed output");
         }
