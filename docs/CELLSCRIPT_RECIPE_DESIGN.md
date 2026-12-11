@@ -276,6 +276,48 @@ frozen sources and verified 46 Architect ELF instances.
 
 [Reproduction and architecture comparison](../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 
+## Lifecycle Hooks and inventory accounting
+
+The lifecycle Recipe connects the before phase to the pool transition,
+the pool result to the after phase, and both phases to the Hook State
+successor. It binds the pool Lock, Hook State Type and carried state's
+Lock to their named Cells. The exact-child and receipt routes use the
+same Recipe with their respective compiled entries.
+
+The inventory Recipe binds the book, reserves, wallets and fee vaults
+to named ports. A swap consumes the before-swap adjustment and exposes
+the booked successor to the after-swap phase. A liquidity adjustment
+selects the post-add or post-remove phase. Receipt delivery publishes
+the quote in an additional typed output. The SDK places the existing
+entry witness at the book, wallet and authority ports. The bound change
+port keeps its position when a receipt follows it.
+
+The pinned-node campaign used CellScript commit
+`4bc464c192e961e1f58ae700cc6a62186e0ec285`, CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust v5.1.0
+at `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. The baseline is
+CellScript commit `5126290ceceb6cf45e8831802c48a30b11c26a30`.
+Both Developer and Architect matched the baseline across all 77
+committed transactions, including the 37 assembled by Recipe.
+The comparison covered the signed transaction bytes, input Cells,
+deployed ELF hashes, capacity accounting and node cycles.
+
+The paired checker reconciled all eight Hook transitions across both
+routes. The pool closed with reserves of 111,995 A and 540,128 B after
+eight Hook state updates. The inventory checker reconstructed each
+return and reconciled the same book, wallet and vault postings across
+the direct, exact-child and receipt routes. The campaign replayed 43
+Developer bundles from frozen sources and independently verified 29
+Architect ELF instances.
+
+| Lane | Recipe transactions | Maximum cycles | Maximum signed bytes | Maximum witness bytes | Ceilings in the same order |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Hook lifecycle, exact child | 8 | 3,587,727 | 3,624 | 373 | 10,000,000 / 8,192 / 1,024 |
+| Hook lifecycle, receipt | 8 | 3,320,669 | 3,550 | 373 | 10,000,000 / 8,192 / 1,024 |
+| Inventory returns, all three routes | 21 | 3,892,968 | 4,981 | 678 | 5,000,000 / 8,192 / 1,024 |
+
+[Hook lifecycle commands](../examples/ckb-sdk-builder/README.md#check-only-pool-lifecycle-hooks) · [Inventory return commands](../examples/ckb-sdk-builder/README.md#inventory-return-delta-permissions)
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and

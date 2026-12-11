@@ -77,7 +77,7 @@ pub(super) fn compose(
             entry: Some(group_entry(state, if prior.is_some() { Input } else { Output }, "state", &hook_type)?),
             ..Default::default()
         },
-        prior.cloned().into_iter(),
+        prior.cloned(),
         [successor],
     )?;
     recipe.action(
