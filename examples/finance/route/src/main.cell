@@ -169,7 +169,7 @@ private fn check_route_pool(index: u64, identity: Hash, controller: Hash, first:
     return (before == 1) && (after == 1);
 }
 
-private fn check_route(mode: u64, intent_index: u64, authorizer_index: u64) -> bool {
+public fn check_route(mode: u64, intent_index: u64, authorizer_index: u64) -> bool {
     let inputs = ckb::cell_count(source::input(0));
     let outputs = ckb::cell_count(source::output(0));
     if (mode > RETURN_TO_AUTHORIZER) || (inputs > 32) || (outputs > 32) || (intent_index >= inputs) || (authorizer_index >= inputs) {

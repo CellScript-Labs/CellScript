@@ -1559,6 +1559,38 @@ ordered phase commitments and reconciles wallet and reserve balances.
 It replays Developer admissions from frozen sources and independently
 verifies the deployed Architect ELFs.
 
+### One manager across two pools
+
+Use the [pinned-node prerequisites](#disposable-financial-node-example) and
+run each lane with a fresh directory for each assurance mode.
+
+```bash
+for delivery in child receipt; do
+  for assurance in compiled independent; do
+    cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+      --ckb-repo /absolute/path/to/pinned-ckb-source \
+      --ckb-bin /absolute/path/to/pinned-ckb \
+      --cellc /absolute/path/to/cellc \
+      --lane "route-hook-${delivery}" --artifact-assurance "${assurance}" \
+      --run-dir "target/route-hook-${delivery}-${assurance}"
+  done
+done
+
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-route-hook \
+  target/route-hook-child-compiled target/route-hook-child-independent \
+  target/route-hook-receipt-compiled target/route-hook-receipt-independent \
+  --cellc target/debug/cellc
+```
+
+The comparison reconstructs the ordered approval, reserve lineage, fee
+rounding and asset movements from the signed transactions. It compares both
+reserve legs under the same caps and checks that the original trader
+recovers the funded X after a rejected route. It also replays frozen Developer
+bundles and verifies Architect artifacts through the standalone checker.
+
+[Hook contract and transaction roles](../finance/route-hook/README.md)
+
 ### Atomic concentrated Position migration
 
 ```bash

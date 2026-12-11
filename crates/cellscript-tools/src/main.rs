@@ -211,6 +211,15 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Compare the same two-pool hook under exact-child and receipt Type delivery.
+    CompareFinanceRouteHook {
+        child_developer: PathBuf,
+        child_architect: PathBuf,
+        receipt_developer: PathBuf,
+        receipt_architect: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Compare partitioned and complete curve replay for the signed multi-pool batch.
     CompareFinanceOrderedBatchArchitectures {
         partitioned_developer: PathBuf,
@@ -676,6 +685,18 @@ fn main() -> ExitCode {
                 &type_architect,
                 &child_developer,
                 &child_architect,
+                &cellc,
+            ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CompareFinanceRouteHook { child_developer, child_architect, receipt_developer, receipt_architect, cellc } => {
+            match finance_assurance::route_hook::compare(
+                &child_developer,
+                &child_architect,
+                &receipt_developer,
+                &receipt_architect,
                 &cellc,
             ) {
                 Ok(()) => ExitCode::SUCCESS,

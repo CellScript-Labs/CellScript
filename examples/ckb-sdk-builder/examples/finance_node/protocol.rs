@@ -21,17 +21,27 @@ pub struct Programs {
     pub escrow: Program,
     pub order: Option<Program>,
     pub route: Program,
+    pub(super) route_hook: Option<super::route_guard::Hook>,
     pub settlement: Option<Program>,
     pub allocation: Option<Program>,
 }
 impl Programs {
     pub fn compile(root: &Path, run: &Path, cellc: &Path, backend: &Backend, include_orders: bool) -> Result<Self> {
-        Self::compile_profile(root, run, cellc, backend, include_orders, None)
+        Self::compile_profile(root, run, cellc, backend, include_orders, None, None)
     }
 
     pub(super) fn compile_retirable_native(root: &Path, cellc: &Path, backend: &Backend, owner: u8, atomic: bool) -> Result<Self> {
         let authority = backend.owner(owner).calc_script_hash().unpack();
-        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, Some((authority, atomic)))
+        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, Some((authority, atomic)), None)
+    }
+
+    pub(super) fn compile_hooked_route(
+        root: &Path,
+        cellc: &Path,
+        backend: &Backend,
+        delivery: super::route_hook::Delivery,
+    ) -> Result<Self> {
+        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, None, Some(delivery))
     }
 
     fn compile_profile(
@@ -41,6 +51,7 @@ impl Programs {
         backend: &Backend,
         include_orders: bool,
         retirement: Option<([u8; 32], bool)>,
+        route_delivery: Option<super::route_hook::Delivery>,
     ) -> Result<Self> {
         let packages = run.join("packages");
         copy_package(&root.join("examples/finance"), &packages.join("finance"))?;
@@ -132,15 +143,22 @@ impl Programs {
             false,
         )?;
         let order = include_orders.then(|| compile("order", false)).transpose()?;
-        let route = compile("route", false)?;
+        let (route, route_hook) = if let Some(delivery) = route_delivery {
+            let (controller, hook) =
+                super::route_guard::Hook::compile(&packages.join("finance"), cellc, backend, &artifacts, delivery)?;
+            (controller, Some(hook))
+        } else {
+            (compile("route", false)?, None)
+        };
         let settlement = include_orders.then(|| compile("settlement", false)).transpose()?;
-        Ok(Self { asset, reserve, lp, minimum, pool, escrow, order, route, settlement, allocation })
+        Ok(Self { asset, reserve, lp, minimum, pool, escrow, order, route, route_hook, settlement, allocation })
     }
     pub fn all(&self) -> Vec<&Program> {
         let mut programs = vec![&self.asset, &self.reserve, &self.lp, &self.minimum, &self.pool, &self.escrow, &self.route];
         programs.extend(self.order.as_ref());
         programs.extend(self.settlement.as_ref());
         programs.extend(self.allocation.as_ref());
+        programs.extend(self.route_hook.as_ref().map(|hook| &hook.callback));
         programs
     }
 }

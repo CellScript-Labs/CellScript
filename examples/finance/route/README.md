@@ -47,3 +47,6 @@ and verifies actual complete transactions with generated data/witness encoding
 and formal ProtocolBundle construction. Reports distinguish local VM evidence,
 node acceptance, frozen budgets and optional external reproduction. This
 package does not by itself establish the latter three.
+
+The [two-pool check-only hook](../route-hook/README.md) composes this verifier
+with one signed manager and a separate policy for the ordered pool pair.

@@ -141,6 +141,10 @@ mod recovery;
 mod resource_limits;
 #[path = "finance_node/route.rs"]
 mod route;
+#[path = "finance_node/route_guard.rs"]
+mod route_guard;
+#[path = "../../finance_client/route_hook.rs"]
+mod route_hook;
 #[path = "../../finance_client/route_quote_rpc.rs"]
 mod route_quote_rpc;
 #[path = "../../finance_client/route_search.rs"]
@@ -303,6 +307,7 @@ struct Options {
     concentrated_migration: Option<concentrated::MigrationLane>,
     mixed_pool_route: Option<concentrated::MixedRouteLane>,
     split_route: bool,
+    route_hook: Option<route_hook::Delivery>,
     fee_tiers: bool,
     fee_treasury: Option<fee_treasury::Lane>,
     hook_lifecycle: Option<hook_lifecycle::Route>,
@@ -365,6 +370,7 @@ impl Options {
             concentrated_migration: None,
             mixed_pool_route: None,
             split_route: false,
+            route_hook: None,
             fee_tiers: false,
             fee_treasury: None,
             hook_lifecycle: None,
@@ -460,6 +466,7 @@ impl Options {
                         _ => None,
                     };
                     value.split_route = next == "split-route";
+                    value.route_hook = route_hook::Delivery::from_lane(&next);
                     value.mixed_pool_route = concentrated::MixedRouteLane::from_name(&next);
                     value.fee_tiers = next == "fee-tiers";
                     value.fee_treasury = match next.as_str() {
@@ -510,9 +517,9 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
-                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
+                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "route-hook-child" | "route-hook-receipt" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -650,6 +657,8 @@ impl Options {
             "lp-portfolio"
         } else if self.split_route {
             "split-route"
+        } else if let Some(delivery) = self.route_hook {
+            delivery.lane()
         } else if let Some(lane) = self.mixed_pool_route {
             lane.name()
         } else if self.fee_tiers {
@@ -771,6 +780,8 @@ fn application_source_hashes() -> Value {
         ("finance_node/pool_discovery.rs", include_str!("finance_node/pool_discovery.rs")),
         ("finance_node/route.rs", include_str!("finance_node/route.rs")),
         ("finance_node/split_route.rs", include_str!("finance_node/split_route.rs")),
+        ("finance_node/route_guard.rs", include_str!("finance_node/route_guard.rs")),
+        ("finance_client/route_hook.rs", include_str!("../../finance_client/route_hook.rs")),
         ("finance_node/signed_intent.rs", include_str!("finance_node/signed_intent.rs")),
         ("finance_node/signed_batch.rs", include_str!("finance_node/signed_batch.rs")),
         ("finance_node/signed_claim.rs", include_str!("finance_node/signed_claim.rs")),
@@ -1360,7 +1371,11 @@ fn execute(options: &Options) -> Result<()> {
             }
             return Ok(());
         }
-        let programs = protocol::Programs::compile(&options.root, &node.run_dir, &options.cellc, &node, options.include_orders)?;
+        let programs = if let Some(delivery) = options.route_hook {
+            protocol::Programs::compile_hooked_route(&options.root, &options.cellc, &node, delivery)?
+        } else {
+            protocol::Programs::compile(&options.root, &node.run_dir, &options.cellc, &node, options.include_orders)?
+        };
         for program in programs.all() {
             protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
         }
@@ -1384,6 +1399,9 @@ fn execute(options: &Options) -> Result<()> {
         let (mut wallet, mut secondary) = protocol::bootstrap(&programs, &mut node)?;
         eprintln!("[finance-node] issuing two genuinely enforcing assets");
         let assets = protocol::issue_assets(&programs, &mut node, &mut wallet, &mut secondary)?;
+        if options.route_hook.is_some() {
+            return route::run(&programs, &mut node, &mut wallet, assets);
+        }
         if options.fee_tiers {
             eprintln!("[finance-node] comparing signed fixed-fee swaps and actual reserve accounting");
             return fee_tiers::run(&mut node, &programs, &mut wallet, &mut secondary, assets);

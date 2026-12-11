@@ -1,0 +1,14 @@
+[package]
+cellscript_version = ">=0.33.0-alpha.2"
+edition = "2027"
+name = "finance_route_hook"
+version = "0.1.0"
+entry = "src/main.cell"
+
+[dependencies]
+finance_layouts = { path = "../layouts" }
+finance_route = { path = "../route" }
+
+[build]
+target = "riscv64-elf"
+target_profile = "ckb"

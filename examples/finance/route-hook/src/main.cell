@@ -1,0 +1,113 @@
+module finance_route_hook;
+
+use finance_layouts::ReserveData;
+use finance_route::RouteIntent;
+
+private const FIRST_MAX_BPS: u128 = 125;
+private const SECOND_MAX_BPS: u128 = 250;
+
+public resource RouteHookReceipt has store {
+    operation: Hash,
+}
+
+private struct LegOrigin has fixed, serializable {
+    pool: Hash,
+    tx_hash: Hash,
+    index: u32,
+    before_data: Hash,
+    after_data: Hash,
+}
+
+private struct RouteApproval has fixed, serializable {
+    version: u64,
+    network: Hash,
+    route: Hash,
+    mode: u64,
+    manager: Hash,
+    manager_tx: Hash,
+    manager_index: u32,
+    first: LegOrigin,
+    second: LegOrigin,
+}
+
+private fn leg_origin(index: u64) -> LegOrigin {
+    let before = source::input(index);
+    return new LegOrigin {
+        pool: ckb::cell_type_hash(before),
+        tx_hash: ckb::input_out_point_tx_hash(before),
+        index: ckb::input_out_point_index(before),
+        before_data: ckb::cell_data_hash_field(before),
+        after_data: ckb::cell_data_hash_field(source::output(index)),
+    };
+}
+
+public fn route_approval(mode: u64) -> Hash {
+    let manager = source::input(10);
+    let anchor = ckb::header_dep(0);
+    return ckb::hash_data_packed(new RouteApproval {
+        version: 1,
+        network: anchor.hash,
+        route: ckb::cell_lock_hash(source::input(8)),
+        mode,
+        manager: ckb::cell_lock_hash(manager),
+        manager_tx: ckb::input_out_point_tx_hash(manager),
+        manager_index: ckb::input_out_point_index(manager),
+        first: leg_origin(0),
+        second: leg_origin(3),
+    });
+}
+
+private fn within_budget(state: u64, reserve: u64, pool: Hash, asset: Hash, bps: u128) -> bool {
+    ckb::require_cell_type_hash(source::input(state), pool);
+    ckb::require_cell_type_hash(source::output(state), pool);
+    ckb::require_cell_type_hash(source::input(reserve), asset);
+    ckb::require_cell_type_hash(source::output(reserve), asset);
+    let before = ckb::input::<ReserveData>(reserve).data.amount;
+    let after = ckb::output::<ReserveData>(reserve).data.amount;
+    return (after <= 1000000000000) && (after > before) && ((after - before) * 10000 <= before * bps);
+}
+
+private fn approved_selector() -> u64 {
+    if ckb::cell_count(source::input(0)) != 11 {
+        return 0;
+    }
+    let entry = witness::bounded_entry(source::input(6), 32);
+    if (entry.size != 32) || (witness::u64_le(entry, 0) != 0x0031764752415343) {
+        return 0;
+    }
+    let mode = witness::u64_le(entry, 8);
+    if (mode > 1) || (witness::u64_le(entry, 16) != 8) || (witness::u64_le(entry, 24) != 9) {
+        return 0;
+    }
+    let route = ckb::input::<RouteIntent>(8).data;
+    if (route.pool_a == route.pool_b) || !within_budget(0, 1, route.pool_a, route.asset_x, FIRST_MAX_BPS) ||
+        !within_budget(3, 4, route.pool_b, route.asset_y, SECOND_MAX_BPS) {
+        return 0;
+    }
+    return mode + 1;
+}
+
+public action child() -> u64 {
+    let selector = approved_selector();
+    let result = if selector == 0 { Hash::zero() } else { route_approval(selector - 1) };
+    let fd = inherited_fd(0);
+    require pipe_write_packed(fd, result) == 0;
+    require close(fd) == 0;
+    return 0;
+}
+
+public action receipt() -> u64 {
+    let consumed = ckb::cell_count(source::group_input(0));
+    let produced = ckb::cell_count(source::group_output(0));
+    if (consumed == 1) && (produced == 0) {
+        return 0;
+    }
+    require (consumed == 0) && (produced == 1);
+    let selector = approved_selector();
+    require selector != 0;
+    let output = source::group_output(0);
+    ckb::require_cell_type_args32(output, ckb::cell_lock_hash(source::input(8)).0);
+    require ckb::cell_data_size(output) == 32;
+    require ckb::group_output::<RouteHookReceipt>(0).data.operation == route_approval(selector - 1);
+    return 0;
+}

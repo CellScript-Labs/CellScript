@@ -113,8 +113,15 @@ fn initialise_pool(
     Ok(pool)
 }
 
-fn prepare(programs: &Programs, node: &mut Backend, pools: &[Pool; 2], user: &mut Wallet, mode: u64) -> Result<Intent> {
-    let (maximum, desired) = if mode == 0 { (1000u128, 10000u128) } else { (1200, 12000) };
+struct RouteRequest {
+    mode: u64,
+    maximum: u128,
+    desired: u128,
+    over_budget: bool,
+}
+
+fn prepare(programs: &Programs, node: &mut Backend, pools: &[Pool; 2], user: &mut Wallet, request: &RouteRequest) -> Result<Intent> {
+    let RouteRequest { mode, maximum, desired, .. } = *request;
     let data = programs.route.data(
         "RouteIntent",
         &[
@@ -177,12 +184,14 @@ fn execute_route(
     node: &mut Backend,
     pools: &mut [Pool; 2],
     user: &mut Wallet,
-    mode: u64,
+    request: RouteRequest,
     tails: &[packed::OutPoint],
+    manager: Option<packed::OutPoint>,
 ) -> Result<()> {
+    let mode = request.mode;
     let known = [pools[0].points.clone(), pools[1].points.clone(), vec![user.a.clone()]].concat();
     let clock = super::operations::Clock::start(node, programs, &known)?;
-    let intent = prepare(programs, node, pools, user, mode)?;
+    let intent = prepare(programs, node, pools, user, &request)?;
     let rejection_clock = super::operations::Clock::start(node, programs, &pools[0].points)?;
     let legs = pools.each_ref().map(|pool| quote::RouteLeg {
         pool_id: pool.identity.calc_script_hash().unpack(),
@@ -192,9 +201,9 @@ fn execute_route(
         direction: quote::Direction::AForB,
     });
     let quoted = if mode == 0 {
-        node.measure_quote("two-pool-route-exact-input", || quote::route_exact_in(legs, 1000, 10000))?
+        node.measure_quote("two-pool-route-exact-input", || quote::route_exact_in(legs, request.maximum, request.desired))?
     } else {
-        node.measure_quote("two-pool-route-exact-output", || quote::route_exact_out(legs, 12000, 1200))?
+        node.measure_quote("two-pool-route-exact-output", || quote::route_exact_out(legs, request.desired, request.maximum))?
     };
     let quotations = quoted.legs;
     if quotations[0].amount_out != quotations[1].amount_in {
@@ -240,8 +249,14 @@ fn execute_route(
             Arg::Hash([0; 32]),
         ])
     };
-    let inputs = [pools[0].points.clone(), pools[1].points.clone(), intent.points.clone(), vec![authority]].concat();
-    let unsigned = node.build(
+    let mut inputs = [pools[0].points.clone(), pools[1].points.clone(), intent.points.clone(), vec![authority.clone()]].concat();
+    let approval = if let Some(hook) = &programs.route_hook {
+        Some(hook.append_manager(node, &mut inputs, &mut outputs, manager.context("missing route manager funding")?, mode)?)
+    } else {
+        None
+    };
+    let headers = approval.map_or_else(Vec::new, |_| vec![node.network_domain.pack()]);
+    let unsigned = node.build_with_header_deps(
         &inputs,
         outputs,
         8,
@@ -254,7 +269,18 @@ fn execute_route(
             programs.asset.witness(&[])?,
             programs.route.witness(&[Arg::U64(mode), Arg::U64(8), Arg::U64(9)])?,
         ],
+        &headers,
     )?;
+    let unsigned = if let Some(hook) = &programs.route_hook { hook.bind_dependency(node, &unsigned)? } else { unsigned };
+    if request.over_budget {
+        let hook = programs.route_hook.as_ref().context("missing policy for the over-budget route")?;
+        anyhow::ensure!(spent * 10_000 > pools[0].state.reserve_a * 125, "fixture does not exceed the first pool's policy");
+        hook.reject_budget(node, &programs.route, &unsigned)?;
+        return recover_rejected_intent(programs, node, user, intent, &pools[0].assets[0], authority);
+    }
+    if let Some(hook) = programs.route_hook.as_ref().filter(|_| mode == 0) {
+        hook.check_mutations(node, &programs.route, &unsigned)?;
+    }
     let unsigned = if node.c4 {
         let input_prefix = unsigned.inputs().len();
         let output_prefix = unsigned.outputs().len();
@@ -308,8 +334,8 @@ fn execute_route(
             },
             owner: intent.controller.clone(),
             recipient: intent.controller.clone(),
-            debits: vec![bound(&pools[0].assets[0], if mode == 0 { 1000 } else { 1200 })],
-            credits: vec![bound(&pools[1].assets[1], if mode == 0 { 10000 } else { 12000 })],
+            debits: vec![bound(&pools[0].assets[0], request.maximum)],
+            credits: vec![bound(&pools[1].assets[1], request.desired)],
             subjects: vec![
                 RecoverySubject::Lock(intent.controller.clone()),
                 RecoverySubject::Type(pools[0].identity.clone()),
@@ -323,6 +349,9 @@ fn execute_route(
     let record = node.records.last_mut().context("missing routed commitment")?;
     record["route_flows"] = json!({"amount_mode":if mode==0{"exact-input"}else{"exact-output"},"spent_x":spent.to_string(),"intermediate_y":quotations[0].amount_out.to_string(),
         "received_z":received.to_string(),"taker_y_input":false,"new_output_used_as_input":false,"pool_identities":[prefixed(pools[0].identity.as_slice()),prefixed(pools[1].identity.as_slice())]});
+    if let Some(approval) = approval {
+        record["route_hook"] = json!({"approval": prefixed(&approval), "manager": prefixed(inputs[10].as_slice())});
+    }
     for (index, pool) in pools.iter_mut().enumerate() {
         pool.points = points[index * 3..index * 3 + 3].to_vec();
         pool.state = quotations[index].next;
@@ -370,21 +399,51 @@ fn execute_route(
     Ok(())
 }
 
+fn recover_rejected_intent(
+    programs: &Programs,
+    node: &mut Backend,
+    user: &mut Wallet,
+    intent: Intent,
+    asset: &packed::Script,
+    authority: packed::OutPoint,
+) -> Result<()> {
+    let balance = protocol::value(node, &intent.points[0])?;
+    let mut inputs = intent.points;
+    inputs.push(authority);
+    let tx = node.build(
+        &inputs,
+        vec![protocol::token(programs, node, asset, user.key, balance)?, cell(node.owner(user.key), None, vec![])],
+        1,
+        vec![programs.route.witness(&[Arg::U64(2), Arg::U64(2), Arg::U64(3)])?],
+    )?;
+    let points = bundle::submit_checked_with_budget(
+        node,
+        &programs.all(),
+        &tx,
+        "route-hook-authorizer-recovers-the-rejected-intent",
+        &super::CommitBudget { cycles: 12_000_000, transaction_bytes: 8192, witness_bytes: 1024 },
+    )?;
+    user.a = points[0].clone();
+    anyhow::ensure!(protocol::value(node, &user.a)? == balance, "rejected route did not refund the full X position");
+    Ok(())
+}
+
 pub fn run(programs: &Programs, node: &mut Backend, provider: &mut Wallet, assets: [packed::Script; 2]) -> Result<()> {
     eprintln!("[finance-node] genuine third issuer and separate X-only route authorizer");
     let key = node.key_labels[2];
-    let inputs = (0..9).map(|_| provider.funding()).collect::<Result<Vec<_>>>()?;
-    let mut outputs = (0..8)
+    let funding = if programs.route_hook.is_some() { 10 } else { 8 };
+    let inputs = (0..=funding).map(|_| provider.funding()).collect::<Result<Vec<_>>>()?;
+    let mut outputs = (0..funding)
         .map(|_| {
             let cell = cell(node.owner(key), None, vec![]);
             (cell.0.as_builder().capacity(10 * CELL_CAPACITY).build(), cell.1)
         })
         .collect::<Vec<_>>();
     outputs.push(cell(node.owner(provider.key), None, vec![]));
-    let unsigned = node.build(&inputs, outputs, 8, vec![])?;
+    let unsigned = node.build(&inputs, outputs, funding, vec![])?;
     let points = node.commit(&node.sign(&unsigned)?, "real-signed-route-authorizer-capacity-funding")?;
     let mut user =
-        Wallet { key, funding: points[..8].to_vec(), a: packed::OutPoint::default(), b: packed::OutPoint::default(), lp: None };
+        Wallet { key, funding: points[..funding].to_vec(), a: packed::OutPoint::default(), b: packed::OutPoint::default(), lp: None };
     let z = programs.asset.script(node.owner(key).calc_script_hash().as_slice());
     let funding = user.funding()?;
     let unsigned = node.build(
@@ -430,7 +489,21 @@ pub fn run(programs: &Programs, node: &mut Backend, provider: &mut Wallet, asset
         } else {
             vec![]
         };
-        execute_route(programs, node, &mut pools, &mut user, mode, &tails)?;
+        let manager = programs.route_hook.as_ref().map(|_| provider.funding()).transpose()?;
+        let (maximum, desired) = if mode == 0 { (1000, 10000) } else { (1200, 12000) };
+        execute_route(
+            programs,
+            node,
+            &mut pools,
+            &mut user,
+            RouteRequest { mode, maximum, desired, over_budget: false },
+            &tails,
+            manager,
+        )?;
+    }
+    if programs.route_hook.is_some() {
+        let request = RouteRequest { mode: 0, maximum: 1600, desired: 10000, over_budget: true };
+        execute_route(programs, node, &mut pools, &mut user, request, &[], Some(provider.funding()?))?;
     }
     let total = protocol::sum_amounts(node.live.values().filter(|(output, _)| output.type_().to_opt().as_ref() == Some(&z)))?;
     if total != 1_000_000 {
