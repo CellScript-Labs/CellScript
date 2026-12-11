@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Transaction-absolute Type artifacts with action-defined coverage can select
+tagged actions through `policy-witness-v1`. Each tag decodes its own witness
+parameters. The standalone checker binds the selected action and its absolute
+Cell roles, while fixed-group artifacts retain exact layout and group counts.
+
 The Rust builder can encode an ordinary fixed Molecule struct from named
 fields and compiler metadata for schema-backed entry witnesses. Cell data
 and witness structs use the same field-size and canonical encoding rules.

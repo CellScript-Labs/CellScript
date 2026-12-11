@@ -627,7 +627,7 @@ for worked examples.
 | Context | Bindings | Coverage | Layout | Supported dispatch |
 | --- | --- | --- | --- | --- |
 | Type group | `group-relative` | `fixed-group` | One named Cell-backed schema | `single-entry`, `policy-witness-v1` |
-| Type group | `transaction-absolute` | `action-defined` | Layouts used by the action | `single-entry` |
+| Type group | `transaction-absolute` | `action-defined` | Layouts used by the action | `single-entry`, `policy-witness-v1` |
 | Lock group | `group-relative` | `authorization-only` | No Type-group layout | `single-entry` |
 
 Fixed coverage checks the complete current Type group. The compiler derives
@@ -662,6 +662,11 @@ coverage = "action-defined"
 dispatch = "single-entry"
 entry = "verify"
 ```
+
+Use `policy-witness-v1` and an `actions` table to give each action-defined
+operation its own numeric tag and witness parameters. Each selected body
+continues to check its complete transaction obligations. The artifact omits
+`layout` because each action owns its transaction coordinates and coverage.
 
 ## Explicit Lock Script group
 

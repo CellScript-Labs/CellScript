@@ -157,11 +157,14 @@ fn raw_policy_declaration_and_outer_abi_mutations_reject_after_rebinding() {
 #[test]
 fn typed_policy_counts_payload_identity_and_selector_require_concrete_evidence() {
     let fixture = Fixture::new(CellScriptEdition::Edition2027);
-    for mutation in ["input-count", "output-count", "payload-schema", "selector-content", "selector-label", "unknown", "wrapper"] {
+    for mutation in [
+        "input-count", "output-count", "missing-count", "payload-schema", "selector-content", "selector-label", "unknown", "wrapper",
+    ] {
         let mut changed = fixture.clone();
         match mutation {
-            "input-count" => changed.policy_mut().variants[0].input_count = 1,
-            "output-count" => changed.policy_mut().variants[0].output_count = 2,
+            "input-count" => changed.policy_mut().variants[0].input_count = Some(1),
+            "output-count" => changed.policy_mut().variants[0].output_count = Some(2),
+            "missing-count" => changed.policy_mut().variants[0].input_count = None,
             "payload-schema" => changed.policy_mut().variants[0].payload_schema_hash = "unbound-params".into(),
             "selector-label" => changed.policy_mut().selector_node_id = "caller-chosen-label".into(),
             "selector-content" => {

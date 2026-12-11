@@ -283,8 +283,8 @@ fn assert_imported_contract(metadata: &CompileMetadata, inline: bool) {
         policy.variants.iter().map(|variant| (variant.tag, variant.entry_id.as_str())).collect::<Vec<_>>(),
         [(10, "action:mint"), (40, "action:burn")]
     );
-    assert_eq!((policy.variants[0].input_count, policy.variants[0].output_count), (0, 1));
-    assert_eq!((policy.variants[1].input_count, policy.variants[1].output_count), (1, 0));
+    assert_eq!((policy.variants[0].input_count, policy.variants[0].output_count), (Some(0), Some(1)));
+    assert_eq!((policy.variants[1].input_count, policy.variants[1].output_count), (Some(1), Some(0)));
     assert!(policy.common_checks.is_empty());
     let helper = typed.entries.iter().find(|entry| entry.name == POSITIVE_HELPER);
     assert_eq!(helper.is_none(), inline);

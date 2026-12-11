@@ -7007,11 +7007,9 @@ use 3,469 witness bytes. Their transaction sizes differ by 37 bytes
 because the unified deployment has one fewer code dependency.
 Both paths use the existing compiler, grammar, ABI and package resolver.
 
-The [transaction-absolute Type profile](../../CELLSCRIPT_AUTHORING_GRAMMAR.md#explicit-type-script-group)
-uses a single entry for action-defined coverage. In the opt-in migration
-deployment, an ordinary fee collection therefore carries a 352-byte
-zero-filled order with its four-byte length prefix. A branch-specific ABI
-for this profile would remove those unused bytes from ordinary operations.
+These deployments use a single transaction-absolute entry. An ordinary fee
+collection in the migration deployment carries a 352-byte zero-filled
+order with its four-byte length prefix.
 
 | Seed | Receipt deployment | Ordered signed transaction digest |
 | --- | --- | --- |
@@ -7032,3 +7030,28 @@ stale migration's command digest and one fee collection amount when the
 same edit appeared in both assurance reports.
 
 [Replay the paired node histories](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-position-migration-campaign)
+
+#### Tagged dispatch for transaction-absolute actions
+
+The compiler and standalone checker now accept `policy-witness-v1` for
+[action-defined coverage](../../CELLSCRIPT_POLICY_WITNESS_ABI.md). The
+tag selects the ordinary positional decoder for that action. Absolute Cell
+coordinates and explicit checks stay in the selected action body. Fixed-group
+variants continue to bind the chosen resource and both exact counts.
+
+Two fixture actions share one Type artifact and have different payload
+widths. The paired CKB-VM run compares each action against its single-entry
+build using the same inner bytes and absolute positions after an unrelated
+Cell. Both dispatches agree on valid transitions, incorrect output data and
+extra group members. Tagged dispatch rejects an unknown tag and a missing
+payload. The independent checker rejects an action-defined variant that
+claims fixed cardinality and a fixed-group variant that omits a count.
+
+A package probe split the existing Position export into ordinary and
+migration actions using the existing verifier functions. Compilation reached
+`valid_migration`, where the retained helper rules rejected transaction
+reads with `E2101`. The deployed migration also compares digests of both
+complete entry payloads under a 512-byte bound. Tagged records bind different
+Script hashes. A tagged design needs to preserve the current order-equality
+check by validating both selected inner payloads. The paired pinned-node
+cost results above cover the existing single-entry deployments.

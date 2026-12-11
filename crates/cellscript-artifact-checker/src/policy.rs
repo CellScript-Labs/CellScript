@@ -1,4 +1,4 @@
-//! Parser-free checks for the bounded, single-resource policy dispatch record.
+//! Parser-free checks for the bounded Type policy dispatch record.
 //!
 //! These checks bind the selector, exports, fixed Cell roles and callable
 //! boundaries to the typed record. The bundle checker separately decodes the
@@ -71,8 +71,11 @@ pub struct PolicyWitnessVariant {
     pub tag: u32,
     pub entry_id: String,
     pub payload_schema_hash: String,
-    pub input_count: u32,
-    pub output_count: u32,
+    /// Exact cardinality for fixed-group coverage, absent for action-defined coverage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_count: Option<u32>,
 }
 
 fn invalid(message: impl Into<String>) -> CheckerError {
@@ -374,7 +377,6 @@ fn policy_metadata_projection(
 ) -> Result<serde_json::Value, CheckerError> {
     let cells =
         typed.foundation.entry_contract.cells.as_ref().ok_or_else(|| invalid("policy dispatch requires an entry Cell contract"))?;
-    let layout = cells.layout.as_ref().ok_or_else(|| invalid("fixed-group coverage requires a layout"))?;
     let mut actions = Vec::new();
     for variant in &contract.variants {
         let entry = action_entry(typed, &variant.entry_id)?;
@@ -389,10 +391,12 @@ fn policy_metadata_projection(
         "context": { "kind": "type-group" },
         "bindings": cells.bindings,
         "coverage": cells.coverage,
-        "layout": layout.schema,
         "dispatch": "policy-witness-v1",
         "actions": actions,
     });
+    if let Some(layout) = &cells.layout {
+        declaration["layout"] = serde_json::json!(layout.schema);
+    }
     // ArtifactDeclaration deliberately omits an empty common-check list.
     if !common_checks.is_empty() {
         declaration["common_checks"] = serde_json::json!(common_checks);
@@ -425,7 +429,14 @@ pub(crate) fn validate_policy_contract(contract: &PolicyWitnessContract, typed: 
     if contract.variants.windows(2).any(|pair| pair[0].tag >= pair[1].tag) {
         return Err(invalid("policy dispatch tags must be unique and numerically sorted"));
     }
-    let layout = fixed_group_layout(typed)?;
+    let layout = match &typed.foundation.entry_contract.cells {
+        Some(EntryCellContract {
+            bindings: EntryCellBindings::TransactionAbsolute,
+            coverage: EntryCoverage::ActionDefined,
+            layout: None,
+        }) => None,
+        _ => Some(fixed_group_layout(typed)?),
+    };
     let selector = ValueProvenance::EntryWitness {
         placement_abi: POLICY_PLACEMENT_ABI.to_string(),
         payload_abi: POLICY_PAYLOAD_ABI.to_string(),
@@ -442,9 +453,8 @@ pub(crate) fn validate_policy_contract(contract: &PolicyWitnessContract, typed: 
             "policy selector must be the canonical policy EntryWitness root, not an arbitrary label or derived value",
         ));
     }
-    // Reuse the parser-free binding/provenance projection checks. The policy
-    // restrictions below additionally reject absolute, bounded and aliased
-    // group roles that ordinary single-entry compilation may legitimately use.
+    // Reuse the parser-free binding/provenance projection checks. Fixed-group
+    // restrictions additionally constrain the automatic coverage proof.
     crate::bindings::validate(typed)?;
     let names = typed.entries.iter().map(|entry| (entry.name.as_str(), entry)).collect::<BTreeMap<_, _>>();
     if names.len() != typed.entries.len() {
@@ -463,9 +473,16 @@ pub(crate) fn validate_policy_contract(contract: &PolicyWitnessContract, typed: 
         if entry.return_type != "unit" {
             return Err(invalid(format!("policy export '{}' must use the Unit action status contract", entry.id)));
         }
-        let (inputs, outputs) = validate_fixed_bindings(entry, layout, typed)?;
-        if inputs != variant.input_count || outputs != variant.output_count || (inputs == 0 && outputs == 0) {
-            return Err(invalid(format!("policy export '{}' group counts do not match its fixed roles", entry.id)));
+        if let Some(layout) = layout {
+            let (inputs, outputs) = validate_fixed_bindings(entry, layout, typed)?;
+            if variant.input_count != Some(inputs) || variant.output_count != Some(outputs) || (inputs == 0 && outputs == 0) {
+                return Err(invalid(format!("policy export '{}' group counts do not match its fixed roles", entry.id)));
+            }
+        } else if variant.input_count.is_some()
+            || variant.output_count.is_some()
+            || entry.cell_bindings.iter().any(|binding| binding.membership == CellBindingMembership::CurrentTypeGroup)
+        {
+            return Err(invalid(format!("action-defined policy export '{}' claims fixed group coverage", entry.id)));
         }
         validate_export_calls(entry, typed, &names, &mut checked_callees)?;
     }
@@ -1035,8 +1052,8 @@ mod tests {
                 tag,
                 entry_id: entry.id.clone(),
                 payload_schema_hash: canonical_hash("cellscript-policy-variant-payload-v1", &entry.params).unwrap(),
-                input_count,
-                output_count,
+                input_count: Some(input_count),
+                output_count: Some(output_count),
             });
             typed.entries.push(entry);
         }
@@ -1197,7 +1214,7 @@ mod tests {
                 "layout" => {
                     typed.foundation.entry_contract.cells.as_mut().unwrap().layout.as_mut().unwrap().layout_hash = "label".to_string()
                 }
-                "count" => contract.variants[1].input_count += 1,
+                "count" => contract.variants[1].input_count = contract.variants[1].input_count.map(|count| count + 1),
                 "empty" => contract.variants.clear(),
                 "too-many" => contract.variants.resize(65, contract.variants[0].clone()),
                 _ => unreachable!(),

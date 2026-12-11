@@ -119,9 +119,6 @@ impl ArtifactDeclaration {
             let entry = self.entry.as_deref().ok_or_else(|| policy_error("single-entry requires an entry"))?;
             return validate_name(entry, "artifact entry");
         }
-        if self.coverage != EntryCoverage::FixedGroup {
-            return Err(policy_error("policy-witness-v1 requires fixed-group coverage"));
-        }
         if self.entry.is_some() {
             return Err(policy_error("policy-witness-v1 declares tagged actions; use the actions list"));
         }
@@ -280,9 +277,10 @@ pub(crate) fn project_ir_to_artifact(ir: &IrModule, declaration: &ArtifactDeclar
     }
     // The policy schema participates in group membership even if a particular
     // action does not materialize every declared field.
-    let resource = declaration.layout.as_deref().expect("validated fixed group layout");
-    retained.insert(("type", resource.to_string()));
-    external_types.insert(resource.to_string());
+    if let Some(resource) = &declaration.layout {
+        retained.insert(("type", resource.clone()));
+        external_types.insert(resource.clone());
+    }
     let mut scoped = ir.clone();
     scoped.items.retain(|item| retained.contains(&item_key(item)));
     scoped.external_type_defs.retain(|item| external_types.contains(&item.name));

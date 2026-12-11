@@ -1,4 +1,4 @@
-//! Fixed-role Type Group binding for an explicitly selected artifact policy.
+//! Type-group entry binding for an explicitly selected artifact policy.
 //!
 //! This pass does not change ordinary entry compilation. It validates the
 //! retained callable graph before committing any export binding changes. A
@@ -46,8 +46,8 @@ pub(crate) fn bind_artifact_policy(module: &mut IrModule, declaration: &Artifact
     if declaration.dispatch != ArtifactDispatch::PolicyWitnessV1 {
         return Err(policy_error("the policy adapter requires policy-witness-v1 dispatch"));
     }
-    let resource = declaration.layout.as_deref().expect("validated fixed group layout");
-    let cell_types = fixed_group_types(module, resource)?;
+    let layout = declaration.layout.as_deref();
+    let cell_types = cell_types_for_entry(module, layout)?;
     let actions = module
         .items
         .iter()
@@ -74,7 +74,16 @@ pub(crate) fn bind_artifact_policy(module: &mut IrModule, declaration: &Artifact
         let action = actions
             .get(export.action.as_str())
             .ok_or_else(|| policy_error(format!("export '{}' must name a retained action", export.action)))?;
-        staged.insert(export.action.clone(), fixed_group_bindings(action, resource, &cell_types)?);
+        let bindings = if let Some(resource) = layout {
+            fixed_group_bindings(action, resource, &cell_types)?
+        } else {
+            validate_unit_export(action)?;
+            if action.body.cell_bindings.iter().any(|binding| binding.membership == IrCellMembership::CurrentTypeGroup) {
+                return Err(policy_error(format!("action '{}' has fixed group roles under action-defined coverage", action.name)));
+            }
+            action.body.cell_bindings.clone()
+        };
+        staged.insert(export.action.clone(), bindings);
     }
     if exports.is_empty() {
         return Err(policy_error("a policy artifact requires at least one exported action"));
@@ -134,7 +143,7 @@ pub(crate) fn bind_single_entry_cells(module: &mut IrModule, declaration: &Artif
     let group_bindings = declaration
         .layout
         .as_deref()
-        .map(|layout| fixed_group_bindings(action, layout, &fixed_group_types(module, layout)?))
+        .map(|layout| fixed_group_bindings(action, layout, &cell_types_for_entry(module, Some(layout))?))
         .transpose()?;
     let IrItem::Action(action) = &mut module.items[index] else { unreachable!("selected an action above") };
     if let Some(bindings) = group_bindings {
@@ -148,7 +157,7 @@ fn resolved_entry_cells(declaration: &ArtifactDeclaration) -> IrEntryCells {
     IrEntryCells { bindings: declaration.bindings, coverage: declaration.coverage, layout: declaration.layout.clone() }
 }
 
-fn fixed_group_types<'a>(module: &'a IrModule, resource: &str) -> Result<BTreeSet<&'a str>> {
+fn cell_types_for_entry<'a>(module: &'a IrModule, fixed_layout: Option<&str>) -> Result<BTreeSet<&'a str>> {
     let schemas = module
         .items
         .iter()
@@ -162,10 +171,12 @@ fn fixed_group_types<'a>(module: &'a IrModule, resource: &str) -> Result<BTreeSe
     for schema in schemas {
         if cell_backed_kind(schema.kind) {
             cell_types.insert(schema.name.as_str());
-            matching += usize::from(schema.name == resource);
+            matching += usize::from(fixed_layout == Some(schema.name.as_str()));
         }
     }
-    if matching != 1 {
+    if let Some(resource) = fixed_layout
+        && matching != 1
+    {
         return Err(policy_error(format!("fixed-group layout '{resource}' must identify exactly one concrete Cell-backed schema")));
     }
     Ok(cell_types)
@@ -186,7 +197,7 @@ fn fixed_group_bindings(action: &IrAction, resource: &str, cell_types: &BTreeSet
 }
 
 fn policy_error(message: impl Into<String>) -> CompileError {
-    CompileError::without_span(format!("fixed Type group entry: {}", message.into())).with_code(crate::error::DiagnosticCode::E2101)
+    CompileError::without_span(format!("Type group entry: {}", message.into())).with_code(crate::error::DiagnosticCode::E2101)
 }
 
 fn cell_backed_kind(kind: IrTypeKind) -> bool {
@@ -226,10 +237,15 @@ fn lifecycle_instruction(instruction: &IrInstruction) -> bool {
     )
 }
 
-fn validate_fixed_action(action: &IrAction, resource: &str, cell_types: &BTreeSet<&str>) -> Result<()> {
+fn validate_unit_export(action: &IrAction) -> Result<()> {
     if action.return_type.as_ref().is_some_and(|ty| !matches!(ty, IrType::Unit)) {
         return Err(policy_error(format!("export action '{}' must use the Unit action status contract", action.name)));
     }
+    Ok(())
+}
+
+fn validate_fixed_action(action: &IrAction, resource: &str, cell_types: &BTreeSet<&str>) -> Result<()> {
+    validate_unit_export(action)?;
     if !action.body.bounded_collection_ops.is_empty() {
         return Err(policy_error(format!("action '{}' mixes a fixed group policy with bounded Cell operations", action.name)));
     }

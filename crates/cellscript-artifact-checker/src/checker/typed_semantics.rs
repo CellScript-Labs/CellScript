@@ -12,6 +12,8 @@ fn validate_entry_cells(typed: &TypedSemanticRecord) -> Result<(), CheckerError>
             {
                 crate::policy::action_entry(typed, &contract.exact_entry)?;
             }
+            (EntryDispatchContract::PolicyWitnessV1(_), EntryCoverage::ActionDefined)
+                if type_context && cells.bindings == EntryCellBindings::TransactionAbsolute && cells.layout.is_none() => {}
             (EntryDispatchContract::SingleEntry, EntryCoverage::FixedGroup) if type_context => {
                 let layout = crate::policy::fixed_group_layout(typed)?;
                 let entry = crate::policy::action_entry(typed, &contract.exact_entry)?;

@@ -27,25 +27,22 @@ pub(super) fn build_entry_contract(
         .map(|variant| {
             let entry_id = format!("action:{}", variant.action);
             let entry = entries.iter().find(|entry| entry.id == entry_id).expect("policy export was resolved before metadata");
-            let input_count = entry
-                .cell_bindings
-                .iter()
-                .filter(|binding| binding.source == CellBindingSource::GroupInput)
-                .map(|binding| binding.ordinal)
-                .collect::<BTreeSet<_>>()
-                .len() as u32;
-            let output_count = entry
-                .cell_bindings
-                .iter()
-                .filter(|binding| binding.source == CellBindingSource::GroupOutput)
-                .map(|binding| binding.ordinal)
-                .collect::<BTreeSet<_>>()
-                .len() as u32;
+            let group_count = |source| {
+                (declaration.coverage == crate::artifact::EntryCoverage::FixedGroup).then(|| {
+                    entry
+                        .cell_bindings
+                        .iter()
+                        .filter(|binding| binding.source == source)
+                        .map(|binding| binding.ordinal)
+                        .collect::<BTreeSet<_>>()
+                        .len() as u32
+                })
+            };
             PolicyWitnessVariant {
                 tag: variant.tag,
                 entry_id,
-                input_count,
-                output_count,
+                input_count: group_count(CellBindingSource::GroupInput),
+                output_count: group_count(CellBindingSource::GroupOutput),
                 payload_schema_hash: canonical_hash("cellscript-policy-variant-payload-v1", &entry.params)
                     .expect("policy parameter schema is serializable"),
             }

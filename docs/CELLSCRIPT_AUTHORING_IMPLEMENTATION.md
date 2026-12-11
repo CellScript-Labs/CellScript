@@ -218,8 +218,11 @@ evidence, separate from the classification and static-site checks.
 
 ## Bounded persistent Type policy
 
-An explicit package `[[artifacts]]` declaration selects a concrete resource,
-numeric action tags, `policy-witness-v1` dispatch and ordered common checks.
+An explicit package `[[artifacts]]` declaration selects a Type group, Cell
+binding profile, numeric action tags, `policy-witness-v1` dispatch and ordered
+common checks. Fixed-group coverage selects one concrete resource.
+Action-defined coverage keeps each action's absolute Cell bindings and
+omits the layout and per-variant fixed counts.
 There is no inferred selector, implicit export from source order, or builder
 choice that can replace a stored Cell's verifier. Package, in-memory and virtual
 source APIs use the same checked policy resolver; executable and metadata-only
@@ -238,8 +241,9 @@ rejects occupied `input_type`, and must occur before signing.
 
 Metadata schema 79, `cellscript-typed-semantics-v16` and
 `cellscript-semantic-foundation-v8` bind the declared policy, selector provenance,
-resource layout, variant payload schemas, fixed counts and ordered common
-checks. Runtime metadata also binds `cellscript-ckb-runtime-view-v1`, the
+variant payload schemas and ordered common checks. Fixed-group declarations
+also bind the resource layout and each variant's exact counts. Runtime metadata
+binds `cellscript-ckb-runtime-view-v1`, the
 closed typed CKB view contract used by 0.30 runtime field access. Lowering
 record v16 retains separate terminal-failure sites and requires the exact current
 nested versions. The parser-free checker also derives builder encoding flags

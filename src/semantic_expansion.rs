@@ -72,9 +72,13 @@ pub fn render(metadata: &CompileMetadata) -> Result<String> {
         lines.push(format!("  limits records=1..{} witness-bytes<={}", policy.max_records, policy.max_witness_bytes));
         lines.push("  variants (numeric tag order)".to_string());
         for variant in &policy.variants {
+            let coverage = match (variant.input_count, variant.output_count) {
+                (Some(inputs), Some(outputs)) => format!("group-inputs={inputs} group-outputs={outputs}"),
+                _ => "coverage=action-defined".to_string(),
+            };
             lines.push(format!(
-                "    tag {} -> {} payload-schema={} group-inputs={} group-outputs={}",
-                variant.tag, variant.entry_id, variant.payload_schema_hash, variant.input_count, variant.output_count,
+                "    tag {} -> {} payload-schema={} {coverage}",
+                variant.tag, variant.entry_id, variant.payload_schema_hash,
             ));
         }
         if policy.common_checks.is_empty() {

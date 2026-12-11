@@ -64,13 +64,20 @@ each selected member and rejects a member that does not declare it.
 
 Authoring-v7 uses `action` for every exported operation. The fixed-role
 form declares `input`, `output`, and `witness` ports in the signature.
-This dispatcher supports group-relative bindings and fixed-group coverage.
-Each variant has its own input and output counts under the selected layout.
-Typed transaction views and CellDep reads can check additional relationships.
+With group-relative bindings and fixed-group coverage, each variant has its
+own input and output counts under the selected layout. Typed transaction views
+and CellDep reads can check additional relationships.
 Actions can use `replace`, `pool`, `retire`, and `fresh` along with ordinary
-checked statements. Configure `dispatch = "single-entry"` and `entry = "..."`
-to select the ordinary entry payload. Tagged dispatch uses the `actions` table
-above and its existing witness envelope.
+checked statements.
+
+With `bindings = "transaction-absolute"` and `coverage = "action-defined"`,
+omit `layout`. Each action keeps its ordinary Cell coordinates and is
+responsible for checking the transaction, including any required Script
+membership, cardinality and correspondence. The typed policy contract and
+public interface omit each variant's fixed group counts for this coverage.
+Both coverage modes use the same envelope and encode the chosen action's
+parameters in its positional payload. Configure `dispatch = "single-entry"`
+and `entry = "..."` to expose that payload directly.
 
 Build writes the selected artifact and sidecars to the usual package output
 paths; selecting a different artifact replaces those build products. Policy
@@ -96,8 +103,9 @@ selected-artifact path emits metadata or the semantic foundation only: it does
 not generate ELF, assembly, build sidecars, or a machine artifact hash. An
 explicit `--output` writes only the requested inspection document. The human
 expansion lists the canonical numeric tag-to-entry mapping, payload schema
-hashes, exact group input/output counts, ordered common checks, selector, and
-bounds. It reads the checked dispatch record, not all retained actions, so
+hashes, coverage, ordered common checks, selector and bounds. Fixed-group
+variants list their exact input and output counts. The command reads the
+checked dispatch record, not all retained actions, so
 common checks and helper dependencies cannot appear as selectable variants.
 The rendering is a view, not a hash input. Omitting `--artifact` retains the
 existing default-entry behavior and diagnostics.

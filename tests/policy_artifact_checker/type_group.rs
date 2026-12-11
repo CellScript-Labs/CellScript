@@ -20,9 +20,12 @@ fn type_group_fixture(opt: cellscript::CompilerDiagnostics) -> TypeGroupFixture 
     type_group_fixture_with(EXTERNAL_SOURCE, opt, args)
 }
 fn type_group_fixture_with(source: &str, opt: cellscript::CompilerDiagnostics, args: Vec<u8>) -> TypeGroupFixture {
+    type_group_fixture_for(external_fixture(source, opt), args)
+}
+
+fn type_group_fixture_for(fixture: Fixture, args: Vec<u8>) -> TypeGroupFixture {
     use cellscript::policy_witness::{encode_policy_witness_bundle, PolicyScriptRole, PolicyWitnessRecord};
     use ckb_testtool::ckb_types::{bytes::Bytes, core::TransactionBuilder, packed, prelude::*};
-    let fixture = external_fixture(source, opt);
     let (creation, script) = receipt_deployment(&fixture, vec![17]);
     let receipt = fixed_policy_receipt(&fixture, vec![17]).unwrap();
     let raw = packed::RawTransaction::from_slice(&creation).unwrap();
@@ -80,6 +83,37 @@ fn type_group_fixture_with(source: &str, opt: cellscript::CompilerDiagnostics, a
             },
         ],
     }
+}
+
+#[test]
+fn direct_action_defined_policy_group_uses_its_own_receipt_profile() {
+    use cellscript_artifact_checker::{EntryCellBindings, EntryCoverage};
+    let source = r#"
+module absolute_direct_policy;
+resource Token has store { amount: u64, }
+action burn(witness value: u64) {
+    require ckb::cell_count(source::group_input(0)) == 1;
+    require ckb::cell_count(source::group_output(0)) == 0;
+    ckb::require_cell_type_hash(source::input(1), ckb::current_script_hash());
+    require ckb::input::<Token>(1).data.amount <= value;
+}
+"#;
+    let mut selected = declaration();
+    selected.actions.retain(|action| action.action == "burn");
+    selected.common_checks.clear();
+    selected.bindings = EntryCellBindings::TransactionAbsolute;
+    selected.coverage = EntryCoverage::ActionDefined;
+    selected.layout = None;
+    let fixture = Fixture::new_source_with(source, CellScriptEdition::Edition2027, cellscript::CompilerDiagnostics::default(), selected);
+    let mut args = b"CSARGv1\0".to_vec();
+    args.extend_from_slice(&7u64.to_le_bytes());
+    let group = check_type_group(&type_group_fixture_for(fixture, args)).unwrap();
+    let proof: Value = serde_json::from_slice(&group.canonical_bytes().unwrap()).unwrap();
+    assert_eq!(proof["profile"], "data2-direct-supplied-type-action-defined-policy-group-v1");
+    assert_eq!(proof["vm_execution_claimed"], false);
+    assert_eq!(group.group_inputs(), &[1]);
+    assert!(group.group_outputs().is_empty());
+    assert_eq!(group.selected_tag(), 40);
 }
 fn check_type_group(f: &TypeGroupFixture) -> Result<cellscript_artifact_checker::code_origin::CheckedDirectTypeGroup, CheckerError> {
     use cellscript_artifact_checker::code_origin::{

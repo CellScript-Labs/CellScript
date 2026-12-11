@@ -391,10 +391,16 @@ impl Projector<'_> {
                     EntryDispatchContract::SingleEntry if entry.id == contract.exact_entry => json!({"kind":"single-entry"}),
                     EntryDispatchContract::PolicyWitnessV1(policy) => {
                         match policy.variants.iter().find(|variant| variant.entry_id == entry.id) {
-                            Some(variant) => json!({"kind":"policy-variant","tag":variant.tag,
-                                "input_count":variant.input_count,"output_count":variant.output_count,
-                                "max_records":policy.max_records,"max_witness_bytes":policy.max_witness_bytes,
-                                "common_checks":policy.common_checks,"unknown_selector":policy.unknown_selector}),
+                            Some(variant) => {
+                                let mut dispatch = json!({"kind":"policy-variant","tag":variant.tag,
+                                    "max_records":policy.max_records,"max_witness_bytes":policy.max_witness_bytes,
+                                    "common_checks":policy.common_checks,"unknown_selector":policy.unknown_selector});
+                                if let (Some(inputs), Some(outputs)) = (variant.input_count, variant.output_count) {
+                                    dispatch["input_count"] = json!(inputs);
+                                    dispatch["output_count"] = json!(outputs);
+                                }
+                                dispatch
+                            }
                             None => json!({"kind":"retained-helper"}),
                         }
                     }

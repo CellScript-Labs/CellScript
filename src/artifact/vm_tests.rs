@@ -611,6 +611,92 @@ fn same_policy_bytes_select_all_four_group_cardinalities_at_nonzero_indices() {
 }
 
 #[test]
+fn transaction_absolute_policy_dispatch_preserves_action_defined_checks() {
+    let source = r#"
+module absolute_policy_vm;
+resource Token has store { amount: u64, }
+action keep(witness amount: u64) {
+    require ckb::cell_count(source::group_input(0)) == 1;
+    require ckb::cell_count(source::group_output(0)) == 1;
+    ckb::require_cell_type_hash(source::input(1), ckb::current_script_hash());
+    ckb::require_cell_type_hash(source::output(1), ckb::current_script_hash());
+    require ckb::input::<Token>(1).data.amount == amount;
+    require ckb::output::<Token>(1).data.amount == amount;
+}
+action divide(witness first: u64, witness second: u64) {
+    require ckb::cell_count(source::group_input(0)) == 1;
+    require ckb::cell_count(source::group_output(0)) == 2;
+    ckb::require_cell_type_hash(source::input(1), ckb::current_script_hash());
+    ckb::require_cell_type_hash(source::output(1), ckb::current_script_hash());
+    ckb::require_cell_type_hash(source::output(2), ckb::current_script_hash());
+    require ckb::input::<Token>(1).data.amount == first + second;
+    require ckb::output::<Token>(1).data.amount == first;
+    require ckb::output::<Token>(2).data.amount == second;
+}
+"#;
+    let mut declaration = declaration();
+    declaration.bindings = EntryCellBindings::TransactionAbsolute;
+    declaration.coverage = EntryCoverage::ActionDefined;
+    declaration.layout = None;
+    declaration.common_checks.clear();
+    declaration.actions = vec![ArtifactAction { tag: 10, action: "keep".into() }, ArtifactAction { tag: 20, action: "divide".into() }];
+    let compile = |declaration| compile_artifact(source, options(), declaration, ExecutableSurfacePolicy::DenyFailClosed).unwrap();
+    let tagged = compile(declaration.clone());
+    let lowering = tagged.verified_lowering_record.as_ref().unwrap();
+    let mut typed = lowering.typed_semantics.clone();
+    let cellscript_artifact_checker::EntryDispatchContract::PolicyWitnessV1(dispatch) = &mut typed.foundation.entry_contract.dispatch
+    else {
+        panic!("expected the verified dispatch contract");
+    };
+    assert!(dispatch.variants.iter().all(|variant| variant.input_count.is_none() && variant.output_count.is_none()));
+    dispatch.variants[0].input_count = Some(1);
+    let metadata = serde_json::to_value(&tagged.metadata).unwrap();
+    assert!(cellscript_artifact_checker::validate_policy_metadata(&metadata, &typed).is_err());
+
+    for export in &declaration.actions {
+        let mut single = declaration.clone();
+        single.entry = Some(export.action.clone());
+        single.dispatch = ArtifactDispatch::SingleEntry;
+        single.actions.clear();
+        let single = compile(single);
+        let arguments = match export.tag {
+            10 => vec![EntryWitnessArg::U64(7)],
+            20 => vec![EntryWitnessArg::U64(3), EntryWitnessArg::U64(4)],
+            _ => unreachable!(),
+        };
+        let encode = |compiled: &CompileResult| {
+            compiled
+                .metadata
+                .actions
+                .iter()
+                .find(|action| action.name == export.action)
+                .unwrap()
+                .entry_witness_args(&arguments)
+                .unwrap()
+        };
+        let inner = encode(&tagged);
+        assert_eq!(inner, encode(&single));
+        let wrap = |script: &packed::Script, tag, payload| encode_policy_witness_bundle(&[record(script, tag, payload)]).unwrap();
+        let valid_outputs: &[u64] = if export.tag == 10 { &[7] } else { &[3, 4] };
+        let invalid_outputs: &[u64] = if export.tag == 10 { &[6] } else { &[4, 3] };
+        for (inputs, outputs, expected) in
+            [(&[7][..], valid_outputs, true), (&[7][..], invalid_outputs, false), (&[7, 7][..], valid_outputs, false)]
+        {
+            assert_eq!(execute(&single, Case::new(export.tag, inputs, outputs), |_, _, _| inner.clone()).is_ok(), expected);
+            assert_eq!(
+                execute(&tagged, Case::new(export.tag, inputs, outputs), |_, script, _| wrap(script, export.tag, inner.clone()))
+                    .is_ok(),
+                expected
+            );
+        }
+        for (tag, payload) in [(30, inner.clone()), (export.tag, Vec::new())] {
+            let rejected = execute(&tagged, Case::new(export.tag, &[7], valid_outputs), |_, script, _| wrap(script, tag, payload));
+            assert_exit(rejected.unwrap_err(), 25);
+        }
+    }
+}
+
+#[test]
 fn optimized_policy_dispatch_keeps_variant_and_common_check_obligations() {
     {
         let diagnostics = crate::CompilerDiagnostics::default();

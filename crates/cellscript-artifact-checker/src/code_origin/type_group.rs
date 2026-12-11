@@ -3,7 +3,7 @@
 use super::{molecule, CheckedDirectCodeDependency, SuppliedDependencyCell};
 use crate::fixed_policy_receipt::CheckedFixedPolicyReceipt;
 use crate::{
-    canonical_bytes, canonical_hash, ckb_blake2b256, hex_encode, CheckerBudgets, CheckerError, CheckerRejectionCode,
+    canonical_bytes, canonical_hash, ckb_blake2b256, hex_encode, CheckerBudgets, CheckerError, CheckerRejectionCode, EntryCoverage,
     EntryDispatchContract,
 };
 use serde::Serialize;
@@ -203,7 +203,8 @@ pub fn check_direct_type_group(
 /// Derive an entire Lock or Type group from the selected receipt's actual
 /// entry role. Lock outputs never form an executable group. Single-entry
 /// witnesses use the independently checked CSARG decoder, while policy
-/// variants retain their exact tag and cardinality checks.
+/// variants retain their exact tag checks and the cardinality required by
+/// fixed-group coverage.
 pub fn check_direct_script_group(
     receipt: &CheckedFixedPolicyReceipt,
     dependency: CheckedDirectCodeDependency,
@@ -220,6 +221,7 @@ pub fn check_direct_script_group(
         EntryDispatchContract::SingleEntry => None,
         _ => return Err(invalid("requires an independently checked fixed dispatch")),
     };
+    let action_defined = entry.cells.as_ref().is_some_and(|cells| cells.coverage == EntryCoverage::ActionDefined);
     let lock = entry.script_role == "lock";
     if !matches!(entry.script_role.as_str(), "type" | "lock") {
         return Err(invalid("receipt has no executable Script group role"));
@@ -310,7 +312,10 @@ pub fn check_direct_script_group(
             .iter()
             .find(|variant| variant.tag == tag)
             .ok_or_else(|| invalid("selected tag is outside the checked artifact dispatch"))?;
-        if group_inputs.len() != variant.input_count as usize || group_outputs.len() != variant.output_count as usize {
+        if !action_defined
+            && (Some(group_inputs.len()) != variant.input_count.map(|count| count as usize)
+                || Some(group_outputs.len()) != variant.output_count.map(|count| count as usize))
+        {
             return Err(invalid("selected Type group cardinality differs from the checked action; bind every group Cell"));
         }
         (tag, args)
@@ -320,7 +325,9 @@ pub fn check_direct_script_group(
     decoder.check_payload(tag, args)?;
     let record = Record {
         schema: "cellscript-direct-type-group-v1",
-        profile: if contract.is_some() {
+        profile: if contract.is_some() && action_defined {
+            "data2-direct-supplied-type-action-defined-policy-group-v1"
+        } else if contract.is_some() {
             "data2-direct-supplied-type-policy-group-v1"
         } else if lock {
             "direct-supplied-single-lock-group-v1"
