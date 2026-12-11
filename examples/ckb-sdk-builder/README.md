@@ -1758,7 +1758,9 @@ Use `concentrated-mixed-extension-type` for Type delivery, then run
 verified settlement economics. The solvency command also accepts
 `concentrated-multi-position-batch` and
 `concentrated-multi-position-batch-replay`, which have their own
-`compare-finance-ordered-batch-architectures` command, and `backed-claims`.
+`compare-finance-ordered-batch-architectures` command. Select `native-pool`
+for the ordinary wallet and LP transitions or `backed-claims` for the
+standalone vault and ticket lifecycle.
 
 Each checkpoint replays the exact signed transaction and derives the live
 Cell set from prior outputs. The accounting model independently checks

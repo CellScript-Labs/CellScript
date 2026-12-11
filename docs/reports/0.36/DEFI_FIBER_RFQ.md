@@ -232,3 +232,17 @@ Developer bytes and passed standalone production and source verification.
 | --- | --- | --- |
 | Node | `73546cb115d5e1dac99feb723ac02aba96b9449fbeb6755bfc3f1c23337f7f8c` | `0e32f6c0bd29d15d5ea54d979c932861bf83f7f5b1e757bf99a6c96136dc3176` |
 | RFQ | `1aa2e577708e7dc2c92c558d3ee10adfb5e2698fcf34c75a0ff5a66204738404` | `6c92d958793cefeb73a3a04a792ea57ba9d77934b5f8846b102f530f0022617d` |
+
+The same lane exercised the standalone native pool Recipe on
+`d00ab83f76e8ea3c65cd7162dfbabc8ecaf7784f`. In each mode the
+Recipe rebuilt the signed rebalance from the actual closure outputs.
+The independent ledger again matched the 3,980-unit restock and
+402,400,703-shannon pool debit. Both frozen Developer bundles and all
+five deployed Architect ELFs verified. The settlement used 3,017,794
+Developer cycles and 2,978,971 Architect cycles, with 2,438 signed
+bytes and 313 witness bytes in both modes. The Node report SHA-256
+digests were
+`c3233417b2f476408e67eced5296d25f910e10cdc9403200d23b4308ec9d885c`
+for Developer and
+`e1b7a31b95539c8f43bcb9be1c904345319e54c0b28976b0cf3605702c258078`
+for Architect.

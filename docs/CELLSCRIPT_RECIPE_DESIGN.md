@@ -67,6 +67,68 @@ horizon and named external assumptions. A one-transaction plan by itself
 establishes one-step feasibility.
 [#109 role compatibility](https://github.com/CellScript-Labs/CellScript/issues/109) · [#110 resource feasibility](https://github.com/CellScript-Labs/CellScript/issues/110) · [#133 producer results](https://github.com/CellScript-Labs/CellScript/issues/133)
 
+## Native wallet operations and standalone Claims
+
+For native CKB and token swaps, the Recipe names the pool predecessor,
+both reserves, both wallet assets and the fee change. The pool controller
+gets its state coordinates from the planned slots. The existing quote
+supplies the wallet and reserve amounts for both directions and both
+amount modes. Liquidity provision and withdrawal also select the LP
+Type group. On a partial withdrawal the wallet payout requires the
+remaining share output. On a complete withdrawal it requires the burn
+recorded by the LP action.
+
+The Claim lifecycle uses the same layout and group admission path.
+Opening selects the created vault. A deposit binds the vault successor
+and issued ticket, and a transfer binds the recipient and remainder
+from the spent ticket. Redemption binds the spent vault and ticket to
+the payout and residual holding or storage refund. Native backing
+travels in the vault Cell. Typed backing occupies its own reserve Cell.
+The two-asset exchange places two redemption legs in one Recipe and
+requires both payouts. Each leg derives the witness coordinates for its
+vault and ticket separately.
+[Native pool Recipes](../examples/ckb-sdk-builder/examples/finance_node/native_pool_recipe.rs) · [Claim lifecycle Recipes](../examples/ckb-sdk-builder/examples/finance_node/claim_lifecycle_recipe.rs)
+
+Both lanes ran in Developer and Architect mode from CellScript
+`d00ab83f76e8ea3c65cd7162dfbabc8ecaf7784f`, with CKB at
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. The corresponding
+baseline used CellScript `0d669073223797d8f7bd6b16405a4151f75c1b9f`.
+Every signed transaction, observed input Cell, deployed ELF hash and
+transaction-pool cycle measurement matched its baseline.
+
+| Node lane | Signed commitments per mode | Recipe transactions | Peak Recipe cycles | Peak signed bytes | Peak witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native pool | 22 | 11 | 3,098,554 | 2,810 | 329 |
+| Backed Claims | 27 | 15 | 3,965,590 | 3,429 | 394 |
+
+The wallet and LP transitions kept the 5,000,000-cycle ceiling. Claim
+transitions kept the 7,000,000-cycle ceiling. Both use limits of 8,192
+signed bytes and 1,024 witness bytes. The independent solvency check
+replayed the complete signed histories. It also replayed 16 and 19
+frozen Developer bundles, respectively, and verified seven Architect
+ELFs in each lane.
+
+| Node report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Native pool | `ea0bac400c148d2ad79afa399193c7a6527456bc808613b7009a436294eedb59` | `e365811d319c13296333f3ddc0c58d4ecee4c8cd7119c1d7afabf62c68be182e` |
+| Backed Claims | `249aecf817844a70dc95dd68ec8db628363d0424c51a89be35283fb92b42e1d8` | `ec57a0495b93b5e4c19c1a3c6879708603c2f44f4baa82a44a67050b3a8ebabe` |
+
+The same revision passed the generated native Claim campaign at seed
+8231, with 54 signed commitments and 16 Recipe transactions per mode.
+The independent ledger replayed all campaign postings, 39 frozen
+Developer bundles and seven deployed Architect ELFs. The CKB-VM
+campaign test also passed for seeds 8231 and 4410178. The mixed native
+swap and sweep recovery fixture replayed 26 signed commitments and
+two rejected candidates. It reproduced 14 Developer bundles and
+verified seven Architect ELFs. The generated campaign report SHA-256
+digests were
+`7aff9431c007994a2695cfeec61641b888d39ef98c7087af0f0125fb4133a1b4`
+for Developer and
+`6fc26106e3d61f8e614b89b2d1a741c866defa3da906eea8c92159e8c3a9592e`
+for Architect. The recovery solvency report SHA-256 was
+`0926e86d941464d5a3223a166d971d6aec24c33ea3156e4ecf08103e9461303e`.
+
 ## Claim swap implementation
 
 The SDK's `claim-swap-batch` lane builds both sequential settlements and
