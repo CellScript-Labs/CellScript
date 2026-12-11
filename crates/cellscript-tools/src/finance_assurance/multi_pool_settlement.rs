@@ -1,5 +1,7 @@
 //! Compare the same signed postings under the two deployed receipt architectures.
 
+mod replacement;
+
 use super::{
     delegated_settlement::{reserve_amount, value, word},
     ordered_settlement::{credit, debit, output, signed, witness, Cell, MAX_AMOUNT, SIGNING_CODE},
@@ -12,6 +14,7 @@ const SETTLE: &str = "multi-batch-settle-two-pools";
 const PREDECESSORS: [&str; 3] = ["multi-batch-fund-first-range", "multi-batch-fund-second-range", "multi-batch-fund-wallets"];
 const VAULT_PREDECESSORS: [&str; 2] = ["multi-batch-fund-first-claim", "multi-batch-fund-second-claim"];
 const POSITION_TRANSFER: &str = "multi-batch-transfer-second-position";
+const DONATION_CASE: &str = "multi-batch-replace-first-pool-with-donation";
 const POSITION_REJECTIONS: [&str; 2] = ["multi-batch-rejects-position-proof", "multi-batch-rejects-position-successor"];
 const CLAIM_REJECTION: &str = "multi-batch-rejects-extra-claim-residual";
 const REJECTIONS: [&str; 3] =
@@ -47,6 +50,13 @@ fn linked_inputs(
             Ok(signed(case)?.raw())
         })
         .collect::<Result<Vec<_>>>()?;
+    let replacement = cases
+        .get(DONATION_CASE)
+        .map(|case| -> Result<_> {
+            ensure!(positions == 2 && case["status"] == "node-committed", "unexpected competing Position donation");
+            Ok(signed(case)?.raw())
+        })
+        .transpose()?;
     let records = settled["inputs"].as_array().context("missing resolved input Cells")?;
     let first_position = 18 + 3 * claims;
     let expected_inputs = first_position + positions + 1;
@@ -57,7 +67,8 @@ fn linked_inputs(
         .enumerate()
         .map(|(slot, (input, record))| {
             let (tx, index) = match slot {
-                0..6 => (&prior[slot / 3], slot % 3),
+                0..3 => (replacement.as_ref().unwrap_or(&prior[0]), slot),
+                3..6 => (&prior[1], slot % 3),
                 6..18 => (&prior[2], slot - 6),
                 index if index == expected_inputs - 1 => (&prior[2], 12),
                 index if index == first_position => (&prior[0], 3),
@@ -126,12 +137,19 @@ fn check_live_quote(
     check_quote_reference(case, reference, &network)?;
     check_quote_reference(case, stale, &network)?;
     let stale_height = stale["block_number"].as_u64().context("missing earlier quote height")?;
-    ensure!(
-        quote["refresh"] == "tip-changed"
-            && stale_height.checked_add(1) == reference["block_number"].as_u64()
-            && stale["block_hash"] != reference["block_hash"],
-        "live multi-pool quote lacks the observed stale-then-refreshed tip"
-    );
+    ensure!(stale["block_hash"] != reference["block_hash"], "retired quote reused the rebuilt block hash");
+    if let Some(donation) = cases.get(DONATION_CASE) {
+        ensure!(quote["refresh"] == "pool-replaced", "missing observed pool replacement before signing");
+        let funding = cases.get(PREDECESSORS[2]).context("missing committed original wallet funding")?;
+        replacement::check_tips(funding, donation, stale, reference)?;
+    } else {
+        ensure!(
+            quote["refresh"] == "tip-changed"
+                && quote.get("retired").is_none()
+                && stale_height.checked_add(1) == reference["block_number"].as_u64(),
+            "live multi-pool quote lacks the observed stale-then-refreshed tip"
+        );
+    }
     Ok(())
 }
 
@@ -169,6 +187,9 @@ fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, mode:
             && (positions == 0 || word(&tape, 32)? == positions as u64),
         "incorrect multi-pool tape header"
     );
+    if cases.contains_key(DONATION_CASE) {
+        replacement::check(cases, &case["live_batch_quote"], &raw, &inputs, &tape, end)?;
+    }
     let asset = |slot: usize| inputs[slot].0.type_().to_opt().context("missing signed reserve Type");
     let assets = [asset(1)?, asset(2)?, asset(5)?];
     ensure!(asset(4)? == assets[1], "pools do not share the exact intermediate asset");

@@ -967,11 +967,14 @@ and funds a second owner's Position. Its comparison follows the actual
 Position predecessors, checks the funding order and reconciles the final
 Position balances with the wallet, Claim and reserve postings.
 
-All three multi-pool lanes derive their quote from the live Cells
-after wallet and Claim funding. They advance the tip, reject the
-expired quote, and rebuild the original operations on the new tip.
-The paired checker binds the supplied quote to the signed input
-OutPoints, executable CellDeps, tick roots and ordered witness.
+The multi-pool lanes derive their quotes from live Cells. The wallet and
+Claim examples exercise a tip advance. In the Position example, a
+separately funded donor replaces the first pool state and both reserve
+Cells after the quote. The SDK rebuilds the original commands with the
+same wallets, Claims, Positions, fee input and deployed executables.
+It rejects the earlier transcript against the rebuilt plan before
+signing. The paired checker binds both quotes to the signed predecessors
+and derives the fee growth and first Position accrual from the donation.
 
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \

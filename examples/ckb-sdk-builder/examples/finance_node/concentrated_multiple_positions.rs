@@ -265,6 +265,22 @@ fn donate(
     amounts: [u64; 2],
     label: &str,
 ) -> Result<()> {
+    let (spent, next) = commit_donation(node, programs, pool, live, (wallet, &live.funding_cells), amounts, label)?;
+    live.cells[..3].clone_from_slice(&spent[..3]);
+    live.funding_cells = [spent[3].clone(), spent[4].clone()];
+    live.balances = next;
+    Ok(())
+}
+
+pub(super) fn commit_donation(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    live: &LivePosition,
+    (wallet, funding): (&mut Wallet, &[packed::OutPoint; 2]),
+    amounts: [u64; 2],
+    label: &str,
+) -> Result<(Vec<packed::OutPoint>, PoolBalances)> {
     let current = live.balances;
     let quote = quote_donation(current.growth, current.liquidity, amounts).context("shared-range donation")?;
     let next = PoolBalances {
@@ -275,20 +291,17 @@ fn donate(
     };
     let mut outputs = pool_cells(programs, pool, next)?;
     for (asset, donation) in amounts.into_iter().enumerate() {
-        let change = value(node, &live.funding_cells[asset])?.checked_sub(u128::from(donation)).context("donor balance")?;
+        let change = value(node, &funding[asset])?.checked_sub(u128::from(donation)).context("donor balance")?;
         outputs.push(token_cell(&programs.asset, node, &pool.key.assets[asset], wallet.key, change)?);
     }
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
     let mut inputs = live.cells[..3].to_vec();
-    inputs.extend(live.funding_cells.iter().cloned());
+    inputs.extend(funding.iter().cloned());
     inputs.push(wallet.funding()?);
     let tx = node.build(&inputs, outputs, 5, vec![programs.pool.witness(&[Arg::U64(0), Arg::U64(0)])?])?;
     let (signed, admission) = submit(node, programs, &tx)?;
     let spent = node.complete_submitted(&signed, label, admission)?;
-    live.cells[..3].clone_from_slice(&spent[..3]);
-    live.funding_cells = [spent[3].clone(), spent[4].clone()];
-    live.balances = next;
-    Ok(())
+    Ok((spent, next))
 }
 
 fn mint_peer(

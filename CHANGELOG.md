@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The ordered two-pool Position settlement now rebuilds its original
+commands after a competing donation replaces one pool's live Cells.
+The paired verifier traces the replacement and independently calculates
+the fees owed to the affected Position.
+
 RISC-V output omits unused type descriptors. Record schemas remain in
 typed metadata and the independent verifier still checks field access
 against the actual instructions. Artifact cache generation v357 refreshes

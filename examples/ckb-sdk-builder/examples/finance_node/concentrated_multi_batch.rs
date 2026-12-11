@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     backed_claims::{observe_vault, ClaimPrograms, Position as ClaimVault},
     concentrated_multi_batch::{self as batch, Action, Operation},
-    concentrated_multi_batch_quotes::{BatchQuote, ClaimInput, Opening, PoolInput, PositionInput},
+    concentrated_multi_batch_quotes::{ClaimInput, Opening, PoolInput, PositionInput},
     concentrated_pool::PositionCell,
     concentrated_settlement::{receipt_script, STEPS},
     live_settlement_cells::sibling,
@@ -13,6 +13,10 @@ use crate::{
 };
 
 use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation as LiveCell;
+
+const DONATION: [u64; 2] = [7, 11];
+const DONOR_FUNDING: u128 = 100;
+const DONATION_CASE: &str = "multi-batch-replace-first-pool-with-donation";
 
 const BUDGET: CommitBudget = CommitBudget { cycles: 28_000_000, transaction_bytes: 20_480, witness_bytes: 13_312 };
 
@@ -55,15 +59,15 @@ fn observe_cell(node: &mut Backend, point: &packed::OutPoint) -> Result<LiveCell
     Ok(LiveCell { out_point: point.clone(), output, data })
 }
 
-impl BatchSources<'_> {
-    fn quote(&self, node: &mut Backend, programs: &Programs, operations: &[Operation]) -> Result<BatchQuote> {
+impl<'a> BatchSources<'a> {
+    fn opening(&self, node: &mut Backend, programs: &'a Programs) -> Result<Opening<'a>> {
         let tip = current_tip(node)?;
         let ticks = [
             observe_ticks(node, programs, &self.pools[0], tip, TickRead::Cold)?,
             observe_ticks(node, programs, &self.pools[1], tip, TickRead::Cold)?,
         ];
         let mut pools = Vec::new();
-        for (pool, snapshot) in self.pools.iter().zip(&ticks) {
+        for (pool, snapshot) in self.pools.iter().zip(ticks) {
             let cells = [
                 observe_cell(node, &snapshot.state)?,
                 observe_cell(node, &sibling(&snapshot.state, 1)?)?,
@@ -89,7 +93,7 @@ impl BatchSources<'_> {
             dependencies.push(observe_cell(node, &point)?);
         }
         let fee = observe_cell(node, self.fee)?;
-        Opening {
+        Ok(Opening {
             origin: ChainSnapshot { genesis: node.network_domain, tip: tip.hash, height: tip.height, confirmed: true },
             codes: programs.deployment_codes(),
             position_metadata: &programs.position.metadata,
@@ -100,9 +104,30 @@ impl BatchSources<'_> {
             positions,
             fee,
             dependencies,
-        }
-        .quote(operations)
+        })
     }
+}
+
+fn fund_donor(
+    node: &mut Backend,
+    programs: &Programs,
+    trader: &mut Wallet,
+    donor: u8,
+    assets: &[packed::Script],
+    funding: [packed::OutPoint; 2],
+) -> Result<([packed::OutPoint; 2], packed::OutPoint)> {
+    let mut outputs = Vec::new();
+    for (asset, point) in assets.iter().zip(&funding) {
+        outputs.push(token_cell(&programs.asset, node, asset, donor, DONOR_FUNDING)?);
+        let change = value(node, point)?.checked_sub(DONOR_FUNDING).context("missing competing donor inventory")?;
+        outputs.push(token_cell(&programs.asset, node, asset, trader.key, change)?);
+    }
+    outputs.push(cell(node.owner(trader.key), None, vec![]));
+    let inputs = [funding[0].clone(), funding[1].clone(), trader.funding()?];
+    let unsigned = node.build(&inputs, outputs, 4, vec![])?;
+    let (tx, admission) = submit_with_budget(node, programs, &unsigned, BUDGET)?;
+    let points = node.complete_submitted(&tx, "multi-batch-fund-competing-donor", admission)?;
+    Ok(([points[0].clone(), points[2].clone()], points[3].clone()))
 }
 
 pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
@@ -197,12 +222,19 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         Some(positions[1].funding_cells[1].clone()),
     ];
     let mut funded_claims = Vec::new();
+    let mut donor_funding = None;
     if let Some(custody) = &custody {
         let first_origin = seed_assets[0].take().context("missing A for Claim backing")?;
         let second_origin = seed_assets[1].take().context("missing B for Claim backing")?;
-        let (first, _) = fund_claim(node, programs, custody, &mut trader, (&assets[0], first_origin), 22, "first")?;
+        let (first, remaining_a) = fund_claim(node, programs, custody, &mut trader, (&assets[0], first_origin), 22, "first")?;
         let (second, change) = fund_claim(node, programs, custody, &mut trader, (&assets[1], second_origin), 10, "second")?;
         seed_assets[1] = Some(change);
+        if with_positions {
+            let remaining_b = seed_assets[2].take().context("missing independent B funding")?;
+            let (funding, change) = fund_donor(node, programs, &mut trader, issuer_c.key, &assets[..2], [remaining_a, remaining_b])?;
+            donor_funding = Some(funding);
+            seed_assets[2] = Some(change);
+        }
         funded_claims.extend([first, second]);
     }
     let seed_balance = |slot: usize| seed_assets[slot].as_ref().map_or(Ok(0), |point| value(node, point));
@@ -291,19 +323,47 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         claims: &funded_claims,
         fee: &seed[wallet_count],
     };
-    let first_quote = sources.quote(node, programs, &operations)?;
+    let first_quote = sources.opening(node, programs)?.quote(&operations)?;
     ensure!(first_quote.freshness(&node.rpc)? == QuoteFreshness::Current, "multi-pool quote was stale at discovery");
-    node.node.generate_block()?;
+    let replaced = if let Some(donor) = donor_funding {
+        let (successors, _) = multiple_positions::commit_donation(
+            node,
+            programs,
+            &pools[0],
+            &positions[0],
+            (&mut issuer_c, &donor),
+            DONATION,
+            DONATION_CASE,
+        )?;
+        for spent in first_quote.inputs().take(3) {
+            let cell = node.rpc.get_live_cell_with_include_tx_pool(spent.clone().into(), true, true)?;
+            ensure!(cell.status != "live", "competing donation left a quoted pool Cell live");
+        }
+        Some(successors)
+    } else {
+        node.node.generate_block()?;
+        None
+    };
     let changed = first_quote.freshness(&node.rpc)?;
     ensure!(matches!(changed, QuoteFreshness::TipChanged(_)), "multi-pool quote accepted an advanced tip: {changed:?}");
-    let quote = sources.quote(node, programs, &operations)?;
-    ensure!(
-        first_quote.origin.height.checked_add(1) == Some(quote.origin.height)
-            && first_quote.inputs().eq(quote.inputs())
-            && first_quote.dependencies().eq(quote.dependencies())
-            && first_quote.execution.tape == quote.execution.tape,
-        "refresh changed the original intent, funding or tape"
-    );
+    let quote = sources.opening(node, programs)?.rebuild(&first_quote)?;
+    if let Some(successors) = &replaced {
+        ensure!(
+            quote.inputs().take(3).eq(&successors[..3])
+                && quote.inputs().skip(3).eq(first_quote.inputs().skip(3))
+                && first_quote.pool_roots == quote.pool_roots
+                && quote.execution.tape != first_quote.execution.tape
+                && quote.execution.positions[0].account.owed > first_quote.execution.positions[0].account.owed,
+            "competing donation did not reprice Position fees under the original commands"
+        );
+    } else {
+        ensure!(
+            first_quote.origin.height.checked_add(1) == Some(quote.origin.height)
+                && first_quote.inputs().eq(quote.inputs())
+                && first_quote.execution.tape == quote.execution.tape,
+            "tip refresh changed the live opening or tape"
+        );
+    }
     let opening = &quote.opening;
     let claims = &quote.claims;
     let plan = &quote.execution;
@@ -311,7 +371,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let mut early = operations;
     let early_row = usize::from(with_positions);
     early.swap(early_row, early_row + 1);
-    let reason = sources.quote(node, programs, &early).err();
+    let reason = sources.opening(node, programs)?.quote(&early).err();
     ensure!(
         reason.is_some_and(|error| error.to_string() == "unquotable ordered settlement from the live inputs"),
         "multi-pool quote accepted future credit"
@@ -432,6 +492,18 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     }
 
     let candidate = build(node, outputs, &plan.tape)?;
+    if replaced.is_some() {
+        let retired_tape = packed::WitnessArgs::new_builder()
+            .output_type(Some(Bytes::copy_from_slice(&first_quote.execution.tape)).pack())
+            .build()
+            .as_bytes()
+            .pack();
+        let mut witnesses = candidate.witnesses().into_iter().collect::<Vec<_>>();
+        *witnesses.last_mut().context("missing terminal batch witness")? = retired_tape;
+        let stale = candidate.as_advanced_builder().set_witnesses(witnesses).build();
+        let error = quote.verify_candidate(&stale, &node.rpc).err().context("rebuilt quote accepted the retired transcript")?;
+        ensure!(error.to_string() == "multi-pool candidate differs from the quoted transcript", "unexpected stale tape diagnostic");
+    }
     quote.verify_candidate(&candidate, &node.rpc)?;
     let (signed, admission) = submit_with_budget(node, programs, &candidate, BUDGET)?;
     let points = node.complete_submitted(&signed, "multi-batch-settle-two-pools", admission)?;
@@ -439,14 +511,21 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         json!({"genesis":prefixed(&origin.genesis),"block_hash":prefixed(&origin.tip),
         "block_number":origin.height,"confirmed":origin.confirmed})
     };
-    node.records.last_mut().context("missing committed multi-pool settlement evidence")?["live_batch_quote"] = json!({
+    let mut observation = json!({
         "reference":reference(quote.origin), "stale_reference":reference(first_quote.origin),
-        "refresh":"tip-changed",
+        "refresh":if replaced.is_some() { "pool-replaced" } else { "tip-changed" },
         "inputs":quote.inputs().map(|point| prefixed(point.as_slice())).collect::<Vec<_>>(),
         "code_dependencies":quote.dependencies().map(|point| prefixed(point.as_slice())).collect::<Vec<_>>(),
         "tick_roots":quote.pool_roots.iter().map(|root| prefixed(root)).collect::<Vec<_>>(),
         "tape_hash":prefixed(&ckb_hash::blake2b_256(&quote.execution.tape)),
     });
+    if replaced.is_some() {
+        observation["retired"] = json!({
+            "inputs":first_quote.inputs().map(|point| prefixed(point.as_slice())).collect::<Vec<_>>(),
+            "tape":prefixed(&first_quote.execution.tape),
+        });
+    }
+    node.records.last_mut().context("missing committed multi-pool settlement evidence")?["live_batch_quote"] = observation;
 
     for (point, output) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == output, "committed multi-pool Cell differs from signed transaction");

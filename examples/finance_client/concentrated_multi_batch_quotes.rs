@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct PoolInput<'a> {
     pub identity: &'a Script,
     pub key: &'a PoolKey,
-    pub ticks: &'a TickSnapshot,
+    pub ticks: TickSnapshot,
     pub cells: [LiveCell; 3],
 }
 
@@ -63,6 +63,7 @@ pub struct BatchQuote {
     pub claims: Vec<ClaimOpening>,
     pub pool_roots: Vec<Identity>,
     pub execution: Execution,
+    operations: Vec<Operation>,
     inputs: Vec<LiveCell>,
     dependencies: Vec<LiveCell>,
 }
@@ -107,6 +108,32 @@ impl BatchQuote {
 }
 
 impl Opening<'_> {
+    /// Replay the original commands against authenticated successor pools.
+    /// All non-pool inputs and deployed executables stay bound to the order.
+    pub fn rebuild(self, previous: &BatchQuote) -> Result<BatchQuote> {
+        let quote = self.quote(&previous.operations)?;
+        let market_count = previous.execution.markets.len();
+        let same_cells = |before: &[LiveCell], after: &[LiveCell]| {
+            before.len() == after.len()
+                && before.iter().zip(after).all(|(a, b)| a.out_point == b.out_point && a.output == b.output && a.data == b.data)
+        };
+        ensure!(
+            quote.origin.genesis == previous.origin.genesis
+                && quote.execution.markets.len() == market_count
+                && quote.execution.markets.iter().zip(&previous.execution.markets).all(|(a, b)| {
+                    a.pool == b.pool
+                        && a.assets == b.assets
+                        && a.deployment == b.deployment
+                        && a.fee == b.fee
+                        && a.spacing == b.spacing
+                })
+                && same_cells(&previous.inputs[market_count * 3..], &quote.inputs[market_count * 3..])
+                && same_cells(&previous.dependencies, &quote.dependencies),
+            "multi-pool rebuild changed the bound markets, funding or code"
+        );
+        Ok(quote)
+    }
+
     pub fn quote(self, operations: &[Operation]) -> Result<BatchQuote> {
         let Self { origin, codes, position_metadata, pools, owners, wallets, claims, positions, fee, dependencies } = self;
         ensure!(
@@ -145,7 +172,7 @@ impl Opening<'_> {
                     && u8::from(pool.identity.hash_type()) == 4,
                 "multi-pool quote differs from a fixed-fee deployment or its confirmed tick snapshot"
             );
-            require_pool_opening(pool.identity, &key.assets, pool.ticks, &pool.cells)?;
+            require_pool_opening(pool.identity, &key.assets, &pool.ticks, &pool.cells)?;
             require_pool_locks(&pool.cells, hash, key, codes[1], codes[2])?;
             executables.insert(pool.identity.code_hash().unpack());
             markets.push(Market {
@@ -229,7 +256,16 @@ impl Opening<'_> {
             batch::prepare(markets, opening.clone(), operations)
         }
         .context("unquotable ordered settlement from the live inputs")?;
-        Ok(BatchQuote { origin, opening, claims: claim_openings, pool_roots, execution, inputs, dependencies })
+        Ok(BatchQuote {
+            origin,
+            opening,
+            claims: claim_openings,
+            pool_roots,
+            execution,
+            operations: operations.to_vec(),
+            inputs,
+            dependencies,
+        })
     }
 }
 
