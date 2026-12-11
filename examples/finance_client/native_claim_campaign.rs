@@ -1,14 +1,22 @@
-use super::*;
+use super::quote;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::{
+    io::Write,
+    process::{Command as Process, Stdio},
+};
 
-pub(super) const OPENING: [u128; 2] = [500 * CKB, 500_000];
+const CKB: u128 = 100_000_000;
+pub const OPENING: [u128; 2] = [500 * CKB, 500_000];
 const MAX_COMMANDS: usize = 40;
-pub(super) const CLOSE_ID: u32 = MAX_COMMANDS as u32;
+pub const CLOSE_ID: u32 = MAX_COMMANDS as u32;
+pub const ORACLE: &str = include_str!("../../tests/support/finance_model.mjs");
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case", tag = "operation")]
-pub(super) enum Action {
+pub enum Action {
     ExactInput { native_sold: bool, amount: u64 },
     ExactOutput { native_sold: bool, amount: u64 },
     Deposit,
@@ -17,7 +25,7 @@ pub(super) enum Action {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-pub(super) struct Command {
+pub struct Command {
     pub id: u32,
     pub owner: usize,
     #[serde(flatten)]
@@ -25,13 +33,13 @@ pub(super) struct Command {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(super) struct Plan {
+pub struct Plan {
     pub seed: u64,
     pub commands: Vec<Command>,
 }
 
 impl Plan {
-    pub(super) fn generate(seed: u64) -> Self {
+    pub fn generate(seed: u64) -> Self {
         // A fixed SplitMix64 stream keeps archived seeds portable.
         let mut word = seed;
         let mut next = || {
@@ -65,7 +73,7 @@ impl Plan {
         Self { seed, commands }
     }
 
-    pub(super) fn valid_commands(&self) -> bool {
+    pub fn valid_commands(&self) -> bool {
         if self.commands.len() > MAX_COMMANDS {
             return false;
         }
@@ -105,16 +113,19 @@ impl Plan {
     }
 }
 
-pub(super) struct Posting {
+pub struct Posting {
     pub step: Value,
     pub wallet_delta: [i128; 2],
     pub claim_debit: [u128; 2],
     pub lp: u128,
 }
 
-pub(super) type Difference = (u32, &'static str);
+pub type Difference = (u32, &'static str);
 
-pub(super) fn quote_plan(plan: &Plan) -> Result<Vec<Posting>, Difference> {
+pub fn quote_plan(plan: &Plan) -> Result<Vec<Posting>, Difference> {
+    if !plan.valid_commands() {
+        return Err((CLOSE_ID, "invalid-plan"));
+    }
     let mut state = quote::initialise(OPENING[0], OPENING[1], 30, 1).unwrap().next;
     let mut owned = [0; 2];
     let mut operations = Vec::new();
@@ -190,7 +201,10 @@ pub(super) fn quote_plan(plan: &Plan) -> Result<Vec<Posting>, Difference> {
         operations.push(request);
         state = next;
     }
-    let reference = model_with_reserves(OPENING, &operations);
+    let reference = reference_trace(&operations).map_err(|error| {
+        eprintln!("{error:#}");
+        (CLOSE_ID, "independent-model")
+    })?;
     for (index, posting) in proposals.iter().enumerate() {
         if posting.step != reference[index + 1] {
             return Err((plan.commands[index].id, "independent-price"));
@@ -199,32 +213,18 @@ pub(super) fn quote_plan(plan: &Plan) -> Result<Vec<Posting>, Difference> {
     Ok(proposals)
 }
 
-pub(super) fn shrink(mut plan: Plan, mut reproduces: impl FnMut(&Plan) -> bool) -> (Plan, usize) {
-    let mut attempts = 0;
-    let mut parts = 2usize;
-    while !plan.commands.is_empty() {
-        let chunk = plan.commands.len().div_ceil(parts);
-        let mut reduced = false;
-        for start in (0..plan.commands.len()).step_by(chunk) {
-            let end = (start + chunk).min(plan.commands.len());
-            let mut candidate = plan.clone();
-            candidate.commands.drain(start..end);
-            if candidate.valid_commands() {
-                attempts += 1;
-                if reproduces(&candidate) {
-                    plan = candidate;
-                    parts = parts.saturating_sub(1).max(2);
-                    reduced = true;
-                    break;
-                }
-            }
-        }
-        if !reduced {
-            if chunk == 1 {
-                break;
-            }
-            parts = (parts * 2).min(plan.commands.len());
-        }
-    }
-    (plan, attempts)
+fn reference_trace(operations: &[Value]) -> Result<Value> {
+    let mut child = Process::new("node")
+        .args(["--input-type=module", "-e", ORACLE])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("launch the independent BigInt model")?;
+    let [a, b] = OPENING.map(|amount| amount.to_string());
+    let request = json!({"a":a,"b":b,"fee":"30","operations":operations});
+    child.stdin.take().context("model stdin")?.write_all(&serde_json::to_vec(&request)?)?;
+    let output = child.wait_with_output()?;
+    anyhow::ensure!(output.status.success(), "independent BigInt model: {}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).context("decode the independent BigInt trace")
 }

@@ -3,7 +3,7 @@ use crate::finance_native_pool::seed_wallet;
 use serde_json::json;
 use std::fs;
 
-#[path = "finance_native_campaign_plan.rs"]
+#[path = "../../examples/finance_client/native_claim_campaign.rs"]
 mod plan;
 use plan::{Action, Command, Difference, Plan, Posting};
 
@@ -442,11 +442,41 @@ fn write_archive(path: &Path, basis: &Basis, plan: &Plan, run: &Run, failure: Op
     fs::write(path.join("campaign.json"), serde_json::to_vec_pretty(&record).unwrap()).unwrap();
 }
 
+fn shrink(mut plan: Plan, mut reproduces: impl FnMut(&Plan) -> bool) -> (Plan, usize) {
+    let mut attempts = 0;
+    let mut parts = 2usize;
+    while !plan.commands.is_empty() {
+        let chunk = plan.commands.len().div_ceil(parts);
+        let mut reduced = false;
+        for start in (0..plan.commands.len()).step_by(chunk) {
+            let end = (start + chunk).min(plan.commands.len());
+            let mut candidate = plan.clone();
+            candidate.commands.drain(start..end);
+            if candidate.valid_commands() {
+                attempts += 1;
+                if reproduces(&candidate) {
+                    plan = candidate;
+                    parts = parts.saturating_sub(1).max(2);
+                    reduced = true;
+                    break;
+                }
+            }
+        }
+        if !reduced {
+            if chunk == 1 {
+                break;
+            }
+            parts = (parts * 2).min(plan.commands.len());
+        }
+    }
+    (plan, attempts)
+}
+
 fn retain_failure(root: &Path, basis: &Basis, plan: &Plan, run: &Run, failure: &Failure, probe: Option<u32>) -> Plan {
     write_archive(&root.join("original"), basis, plan, run, Some(failure), probe);
     let reproduces = |other: &Failure| other.signature == failure.signature && other.detail == failure.detail;
     let (small, attempts) =
-        plan::shrink(plan.clone(), |candidate| execute(basis, candidate, probe).1.is_some_and(|error| reproduces(&error)));
+        shrink(plan.clone(), |candidate| execute(basis, candidate, probe).1.is_some_and(|error| reproduces(&error)));
     let (run, reproduced) = execute(basis, &small, probe);
     let reduced = reproduced.filter(reproduces).expect("reduced plan must reproduce the same failure");
     write_archive(&root.join("reduced"), basis, &small, &run, Some(&reduced), probe);

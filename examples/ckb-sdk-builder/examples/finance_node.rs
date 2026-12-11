@@ -103,6 +103,8 @@ mod migration;
 #[path = "../../finance_client/native_capacity.rs"]
 #[allow(dead_code)]
 mod native_capacity;
+#[path = "../../finance_client/native_claim_campaign.rs"]
+mod native_claim_plan;
 #[path = "finance_node/native_pool.rs"]
 mod native_pool;
 #[path = "../../finance_client/native_pool.rs"]
@@ -319,6 +321,8 @@ struct Options {
     inventory_shares: bool,
     native_settlement: bool,
     native_pool: bool,
+    native_claim_campaign: bool,
+    native_campaign_seed: Option<u64>,
     native_pool_retirement: Option<native_pool::retirement::Design>,
     native_pool_storage: bool,
     backed_claims: bool,
@@ -382,6 +386,8 @@ impl Options {
             inventory_shares: false,
             native_settlement: false,
             native_pool: false,
+            native_claim_campaign: false,
+            native_campaign_seed: None,
             native_pool_retirement: None,
             native_pool_storage: false,
             backed_claims: false,
@@ -416,6 +422,7 @@ impl Options {
                         _ => bail!("--artifact-assurance expects compiled or independent"),
                     }
                 }
+                "--native-campaign-seed" => value.native_campaign_seed = Some(next.parse()?),
                 "--bip340-elf" => value.bip340_elf = Some(next.into()),
                 "--fee-bps" => value.fee = next.parse()?,
                 "--pool-nonce" => value.nonce = next.parse()?,
@@ -492,6 +499,7 @@ impl Options {
                         || value.inventory_shares;
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
+                    value.native_claim_campaign = next == "native-claim-campaign";
                     value.native_pool_retirement = match next.as_str() {
                         "native-pool-retirement" => Some(native_pool::retirement::Design::Staged),
                         "native-pool-atomic-retirement" => Some(native_pool::retirement::Design::Atomic),
@@ -518,8 +526,8 @@ impl Options {
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "route-hook-child" | "route-hook-receipt" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
-                        _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_claim_campaign || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -535,6 +543,9 @@ impl Options {
         if value.observe_index && !value.operations {
             bail!("--observe-index requires the operations reorg fixture");
         }
+        if value.native_campaign_seed.is_some() && !value.native_claim_campaign {
+            bail!("--native-campaign-seed requires --lane native-claim-campaign");
+        }
         if value.observe_history && !value.operations {
             bail!("--observe-history requires the operations reorg fixture");
         }
@@ -548,6 +559,7 @@ impl Options {
             || value.inventory
             || value.native_settlement
             || value.native_pool
+            || value.native_claim_campaign
             || value.native_pool_retirement.is_some()
             || value.native_pool_storage
             || value.backed_claims
@@ -625,6 +637,8 @@ impl Options {
             "concentrated-pool"
         } else if self.native_settlement {
             "native-settlement"
+        } else if self.native_claim_campaign {
+            "native-claim-campaign"
         } else if self.native_pool {
             "native-pool"
         } else if let Some(design) = self.native_pool_retirement {
@@ -771,6 +785,9 @@ fn application_source_hashes() -> Value {
         ("finance_node/native_pool.rs", include_str!("finance_node/native_pool.rs")),
         ("finance_node/native_pool_retirement.rs", include_str!("finance_node/native_pool_retirement.rs")),
         ("finance_node/native_pool_storage.rs", include_str!("finance_node/native_pool_storage.rs")),
+        ("finance_node/native_claim_campaign.rs", include_str!("finance_node/native_claim_campaign.rs")),
+        ("finance_client/native_claim_campaign.rs", include_str!("../../finance_client/native_claim_campaign.rs")),
+        ("tests/support/finance_model.mjs", native_claim_plan::ORACLE),
         ("finance_client/native_pool.rs", include_str!("../../finance_client/native_pool.rs")),
         ("finance_client/native_pool_storage.rs", include_str!("../../finance_client/native_pool_storage.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
@@ -1153,7 +1170,13 @@ fn consolidate_wallet(
 
 fn execute(options: &Options) -> Result<()> {
     let started = Instant::now();
-    let (fee, a, b) = if options.inventory { (u64::from(inventory::RATE), 65, 90) } else { (options.fee, options.a, options.b) };
+    let (fee, a, b) = if options.inventory {
+        (u64::from(inventory::RATE), 65, 90)
+    } else if options.native_claim_campaign {
+        (30, native_claim_plan::OPENING[0], native_claim_plan::OPENING[1])
+    } else {
+        (options.fee, options.a, options.b)
+    };
     let profile = resource_limits::Profile {
         name: if options.second { "second" } else { "reference" }.into(),
         lane: options.lane().into(),
@@ -1245,10 +1268,19 @@ fn execute(options: &Options) -> Result<()> {
             eprintln!("[finance-node] validating native capacity and signed mixed settlements");
             return native_settlement::run(&mut node, &asset);
         }
-        if options.native_pool {
-            let programs = backed_claims::Programs::compile(&node, &options.root, &options.cellc)?;
+        if options.native_pool || options.native_claim_campaign {
+            let programs = if options.native_claim_campaign {
+                backed_claims::Programs::compile_campaign(&node, &options.root, &options.cellc)?
+            } else {
+                backed_claims::Programs::compile(&node, &options.root, &options.cellc)?
+            };
             for program in programs.all() {
                 protocol_elf_hashes.insert(program.name.clone(), backend::prefixed(&ckb_hash::blake2b_256(program.code())));
+            }
+            if options.native_claim_campaign {
+                let seed = options.native_campaign_seed.unwrap_or(0x2027);
+                eprintln!("[finance-node] replaying the generated native Claim campaign with seed {seed}");
+                return backed_claims::native_claim_campaign::run(&mut node, &programs, seed);
             }
             eprintln!("[finance-node] exercising native CKB pool custody and LP settlement");
             return native_pool::run(&mut node, &programs);

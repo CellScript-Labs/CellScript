@@ -8,6 +8,8 @@ pub(super) use claim_swap_batch::{run as run_swap_batch, run_mixed as run_mixed_
 mod signed_claim;
 pub(super) use signed_claim::run as run_signed_intent;
 
+#[path = "native_claim_campaign.rs"]
+pub(super) mod native_claim_campaign;
 #[path = "native_claims.rs"]
 mod native_claims;
 #[path = "native_pool_swaps.rs"]
@@ -63,6 +65,15 @@ pub(super) fn pin_claim_deployment(
 impl Programs {
     pub fn compile(node: &Backend, root: &Path, cellc: &Path) -> Result<Self> {
         let pool = protocol::Programs::compile(root, &node.run_dir, cellc, node, false)?;
+        Self::with_pool(node, cellc, pool)
+    }
+
+    pub(super) fn compile_campaign(node: &Backend, root: &Path, cellc: &Path) -> Result<Self> {
+        let pool = protocol::Programs::compile_lifecycle(root, cellc, node)?;
+        Self::with_pool(node, cellc, pool)
+    }
+
+    fn with_pool(node: &Backend, cellc: &Path, pool: protocol::Programs) -> Result<Self> {
         let finance = node.run_dir.join("packages/finance");
         let artifacts = node.run_dir.join("artifacts");
         let compile = |name, action| Program::compile(&finance.join(name), name, action, cellc, node, &artifacts);

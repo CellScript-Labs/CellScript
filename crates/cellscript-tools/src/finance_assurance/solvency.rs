@@ -1,6 +1,7 @@
 //! Reconstruct finite signed node histories before checking financial obligations.
 
 mod accounts;
+mod native_campaign;
 
 use super::{
     delegated_settlement::{reserve_amount, word},
@@ -18,6 +19,7 @@ type Live = BTreeMap<packed::OutPoint, Cell>;
 
 const LANES: &[&str] = &[
     "backed-claims",
+    "native-claim-campaign",
     "concentrated-mixed-extension-child",
     "concentrated-mixed-extension-type",
     "concentrated-multi-position-batch",
@@ -204,6 +206,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
     let mut steps = Vec::new();
     let mut rejected = Vec::new();
     let mut replay = Vec::new();
+    let mut campaign = (lane == "native-claim-campaign").then(native_campaign::Campaign::default);
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing campaign case name")?;
         ensure!(dev["case"] == arc["case"] && dev["status"] == arc["status"], "{name}: paired case order differs");
@@ -219,6 +222,11 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
                 let step =
                     ledger.commit(dev, &tx, &programs, &network, bootstrap).with_context(|| format!("{name}: campaign ledger"))?;
                 steps.push(step);
+                if let Some(campaign) = &mut campaign {
+                    campaign
+                        .committed(name, dev, &tx, &ledger.live, &programs)
+                        .with_context(|| format!("{name}: signed lifecycle"))?;
+                }
                 if bootstrap {
                     archive.insert(name, dev);
                 }
@@ -244,11 +252,18 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
                     "witness_bytes": witness_size(&tx),
                 }));
             }
-            Some("matched") => {}
+            Some("matched") => {
+                if let Some(campaign) = &mut campaign {
+                    ensure!(dev == arc, "{name}: paired native campaign observations differ");
+                    campaign.observe(dev, &ledger.live, &programs, &steps).with_context(|| format!("{name}: lifecycle posting"))?;
+                }
+            }
             other => anyhow::bail!("{name}: unsupported campaign observation {other:?}"),
         }
     }
     ensure!(!replay.is_empty() && !ledger.issued.is_empty(), "campaign lacks signed financial evidence");
+
+    let campaign = campaign.map(native_campaign::Campaign::finish).transpose()?;
 
     let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
     let requested = hashes.values().map(|hash| hash.as_str().context("missing deployed program hash")).collect::<Result<Vec<_>>>()?;
@@ -282,12 +297,14 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
         "compiler_binary_hash": developer["compiler_binary_hash"],
         "application_binary_hash": developer["application_binary_hash"],
         "model_blake2b": hex0x(&ckb_blake2b256(include_bytes!("solvency/accounts.rs"))?),
+        "native_campaign_model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("solvency/native_campaign.rs"))?),
         "replay_blake2b": hex0x(&ckb_blake2b256(include_bytes!("solvency.rs"))?),
         "developer_report_blake2b": digest(developer_dir)?,
         "architect_report_blake2b": digest(architect_dir)?,
         "frozen_bundle_replays": replay.len(),
         "verified_artifacts": executables.into_iter().map(|(hash, point)| (hash, hex0x(point.as_slice()))).collect::<BTreeMap<_, _>>(),
         "anchored_capacity_shannons": ledger.anchored_capacity,
+        "native_campaign":campaign,
         "steps": steps,
         "rejected": rejected,
     });

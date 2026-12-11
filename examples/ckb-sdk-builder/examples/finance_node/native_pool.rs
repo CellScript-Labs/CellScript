@@ -113,7 +113,7 @@ pub(super) fn submit_checked(
     submit_checked_with_budget(node, installed, tx, label, &BUDGET)
 }
 
-fn initialise(node: &mut Backend, programs: &Programs, token: packed::Script, provider: &mut Wallet) -> Result<Pool> {
+pub(super) fn initialise(node: &mut Backend, programs: &Programs, token: packed::Script, provider: &mut Wallet) -> Result<Pool> {
     let (mut pool, transaction) = initialise_candidate(node, programs, token, provider, false)?;
     let tx = node.build(&transaction.inputs, transaction.outputs, 7, transaction.witnesses)?;
     let points = submit(node, programs, &tx, "native-pool-initialise-real-reserves")?;
@@ -246,6 +246,18 @@ pub(super) fn liquidity(
     change: LiquidityChange,
     governed: bool,
 ) -> Result<[packed::OutPoint; 2]> {
+    liquidity_named(node, programs, pool, wallet, change, governed, None)
+}
+
+pub(super) fn liquidity_named(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &mut Pool,
+    wallet: &mut Wallet,
+    change: LiquidityChange,
+    governed: bool,
+    case: Option<&str>,
+) -> Result<[packed::OutPoint; 2]> {
     let native = pool.native(node)?;
     let (quoted, _) = node.measure_quote("native-pool-liquidity", || {
         quote_native_liquidity(native, pool.state.reserve_b, pool.state.total_lp, pool.state.fee_bps, change)
@@ -298,7 +310,7 @@ pub(super) fn liquidity(
     let change_index = outputs.len();
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
     let tx = node.build(&inputs, outputs, change_index, vec![liquidity_witness(&programs.pool, entry, governed)?])?;
-    let points = submit(node, programs, &tx, label)?;
+    let points = submit(node, programs, &tx, case.unwrap_or(label))?;
     let assets = [points[3].clone(), points[4].clone()];
     node.refresh(&assets[0])?;
     node.refresh(&assets[1])?;
@@ -315,13 +327,31 @@ pub(super) fn liquidity(
 }
 
 pub(super) fn fund_wallets(node: &mut Backend, asset: &Program, provider: &mut Wallet, trader: &mut Wallet) -> Result<packed::Script> {
+    fund_wallets_with_inventory(node, asset, provider, trader, [600_000, 400_000])
+}
+
+pub(super) fn fund_wallets_with_inventory(
+    node: &mut Backend,
+    asset: &Program,
+    provider: &mut Wallet,
+    trader: &mut Wallet,
+    inventory: [u128; 2],
+) -> Result<packed::Script> {
     let funding = provider.funding()?;
-    let (token, issued) = protocol::issue_asset(asset, node, provider.key, provider.key, funding, "native-pool-issue-token")?;
+    let (token, issued) = protocol::issue_asset_amount(
+        asset,
+        node,
+        provider.key,
+        provider.key,
+        funding,
+        "native-pool-issue-token",
+        inventory.iter().sum(),
+    )?;
     let outputs = vec![
         wallet_output(node, provider.key, 2_000 * CKB)?,
         wallet_output(node, trader.key, 2_000 * CKB)?,
-        protocol::token_cell(asset, node, &token, provider.key, 600_000)?,
-        protocol::token_cell(asset, node, &token, trader.key, 400_000)?,
+        protocol::token_cell(asset, node, &token, provider.key, inventory[0])?,
+        protocol::token_cell(asset, node, &token, trader.key, inventory[1])?,
         cell(node.owner(provider.key), None, vec![]),
     ];
     let tx = node.build(&[issued, provider.funding()?], outputs, 4, vec![])?;

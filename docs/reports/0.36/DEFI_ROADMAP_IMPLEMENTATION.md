@@ -6588,7 +6588,7 @@ transactions. The fixture selects the existing pool lifecycle entry to
 admit donations and pins the Claim program to that exact executable.
 Each owner redeems both remaining Claims in one signed closing transaction.
 
-The [campaign generator](../../../tests/support/finance_native_campaign_plan.rs)
+The [campaign generator](../../../examples/finance_client/native_claim_campaign.rs)
 uses a fixed SplitMix64 stream. The SDK quotes the selected commands and
 the independent [BigInt model](../../../tests/support/finance_model.mjs)
 checks every reserve transition, payment, fee rounding and share change.
@@ -6640,6 +6640,53 @@ CELLSCRIPT_FINANCE_ARCHIVE=target/finance-native-campaigns/0000000000002027 \
   archived_financial_transactions_replay_from_bound_bytes_in_fresh_contexts -- --ignored
 ```
 
-This is signed local CKB-VM evidence. Pinned-node evidence for
-these generated histories and generated campaigns that include concentrated
-tick crossing, extensions or multihop execution remain open.
+#### Pinned-node replay
+
+The disposable node runs the same two plans with the same BigInt oracle and
+the same lifecycle Lock entry. Developer mode compiles the frozen source.
+Architect mode independently verifies its artifacts and complete transaction
+bundles. Both use real owner signatures and wait for the node to commit the
+transactions before measuring the resulting Cells.
+
+The archive checker reconstructs balances from signed transaction bytes in
+block order. It binds each reserve to its own controller and parent state.
+For an untyped native reserve it checks that physical capacity minus
+occupied capacity equals declared principal. It accounts for Claim backing,
+pool principal, storage and fees separately. Each wallet posting is traced
+through its signed OutPoints, and the pool witness binds the command,
+amount limits and owner. Both closing transactions must consume the
+holder's own tickets, pay their exact value and return their full capacity.
+
+The pinned CKB binary was built from
+`f7fa4436737756f97a24e254f22c13a36316ecea` with ckb-sdk-rust v5.1.0 at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Each run committed 54
+transactions, including the 28 generated commands and two atomic closings.
+For each seed, Developer and Architect committed the same signed transaction
+bytes and measured the same Script costs. All four runs matched the VM
+histories at every checkpoint, including both owners' wallet deltas,
+Claim balances and LP shares, pool reserves, and the payouts and storage
+refunds at closing. Each run reconciled 3,262 CKB of tracked principal and
+20,000,000 token units. The largest generated transaction was 3,316 bytes
+with a 401-byte witness total.
+
+| Seed | Peak generated cycles in either mode | Ordered signed transaction digest |
+| --- | ---: | --- |
+| `0x2027` | 3,387,326 | `facc28e81751d8e5eea8cb76a9e9971e94d305251030bddd4bb310160f3284c8` |
+| `0x434b42` | 3,382,997 | `7b5d1bb6e15b3bc4bd9202fc464dce38dddef69f2666ce5383a63b885801c341` |
+
+The digest is CKB BLAKE2b-256 over the ordered 32-byte signed transaction
+hashes, including setup and closing transactions. Each paired archive
+reconstructed all 54 committed balance sheets, replayed 37 frozen Developer
+bundles and independently verified all seven deployed Architect ELFs. The
+closed vaults held zero native Claim backing in both final balance sheets.
+
+The checker previously assumed that every pool reserve had an asset Type.
+The new capacity check removes that limitation using the existing reserve
+Lock and custody data. The campaign uses the existing lifecycle entry,
+witness ABI, grammar and package interfaces. Developer and Architect are
+two assurance modes for this same protocol architecture.
+
+[Run the paired node replay](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-native-claim-campaign)
+
+Generated campaigns that include concentrated tick crossing, extensions
+or multihop execution remain open.

@@ -1630,6 +1630,36 @@ cost for a rejected candidate.
 
 [Financial model and evidence scope](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#stateful-differential-solvency)
 
+### Replay a generated native Claim campaign
+
+Run the same seed in both assurance modes against the pinned disposable
+node. Use a fresh run directory for each invocation.
+
+```bash
+seed=8231
+run_root="target/finance-node/native-claim-campaign-$seed"
+for assurance in compiled independent; do
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /absolute/path/to/pinned-ckb-source \
+    --ckb-bin /absolute/path/to/pinned-ckb \
+    --cellc /absolute/path/to/cellc \
+    --lane native-claim-campaign --native-campaign-seed "$seed" \
+    --artifact-assurance "$assurance" --run-dir "$run_root/$assurance"
+done
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-solvency "$run_root/compiled" "$run_root/independent" \
+  --cellc "$run_root/compiled/toolchain/cellc" --output "$run_root/solvency.json"
+```
+
+Use seed `4410178` for the second archived plan. The node and CKB-VM tests
+use the same generator and BigInt model. Each node report records the
+generated plan and the amounts observed after every signed transaction.
+The solvency replay checks the live pool principal, LP supply and both
+holders' tracked wallets and Claims against those postings. Native wallet
+deltas use each fixture's opening balance as their baseline.
+
+[Campaign results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#generated-native-claim-campaign)
+
 ### Measure archived Script rejection costs
 
 After both pinned-node runs exit, export each run's canonical blocks with

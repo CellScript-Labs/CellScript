@@ -25,14 +25,25 @@ pub struct Programs {
     pub settlement: Option<Program>,
     pub allocation: Option<Program>,
 }
+enum PoolProfile {
+    Standard,
+    Lifecycle,
+    Retirement { authority: [u8; 32], atomic: bool },
+    HookedRoute(super::route_hook::Delivery),
+}
+
 impl Programs {
     pub fn compile(root: &Path, run: &Path, cellc: &Path, backend: &Backend, include_orders: bool) -> Result<Self> {
-        Self::compile_profile(root, run, cellc, backend, include_orders, None, None)
+        Self::compile_profile(root, run, cellc, backend, include_orders, PoolProfile::Standard)
+    }
+
+    pub(super) fn compile_lifecycle(root: &Path, cellc: &Path, backend: &Backend) -> Result<Self> {
+        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, PoolProfile::Lifecycle)
     }
 
     pub(super) fn compile_retirable_native(root: &Path, cellc: &Path, backend: &Backend, owner: u8, atomic: bool) -> Result<Self> {
         let authority = backend.owner(owner).calc_script_hash().unpack();
-        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, Some((authority, atomic)), None)
+        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, PoolProfile::Retirement { authority, atomic })
     }
 
     pub(super) fn compile_hooked_route(
@@ -41,7 +52,7 @@ impl Programs {
         backend: &Backend,
         delivery: super::route_hook::Delivery,
     ) -> Result<Self> {
-        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, None, Some(delivery))
+        Self::compile_profile(root, &backend.run_dir, cellc, backend, false, PoolProfile::HookedRoute(delivery))
     }
 
     fn compile_profile(
@@ -50,8 +61,7 @@ impl Programs {
         cellc: &Path,
         backend: &Backend,
         include_orders: bool,
-        retirement: Option<([u8; 32], bool)>,
-        route_delivery: Option<super::route_hook::Delivery>,
+        profile: PoolProfile,
     ) -> Result<Self> {
         let packages = run.join("packages");
         copy_package(&root.join("examples/finance"), &packages.join("finance"))?;
@@ -61,7 +71,7 @@ impl Programs {
             Program::compile(&packages.join("finance").join(name), name, action, cellc, backend, &artifacts)
                 .with_context(|| format!("compile the {name} package for the private node"))
         };
-        if let Some((authority, _)) = retirement {
+        if let PoolProfile::Retirement { authority, .. } = profile {
             let literal = authority.iter().map(|byte| format!("\\x{byte:02x}")).collect::<String>();
             fs::write(
                 packages.join("finance/retirement-authority/src/lib.cell"),
@@ -69,7 +79,7 @@ impl Programs {
             )?;
         }
         let asset = compile("asset", true)?;
-        let atomic = retirement.is_some_and(|(_, atomic)| atomic);
+        let atomic = matches!(profile, PoolProfile::Retirement { atomic: true, .. });
         let [reserve, lp, minimum] = if atomic {
             let policy = packages.join("finance/atomic-retirement-policy");
             [
@@ -95,7 +105,7 @@ impl Programs {
             [
                 compile("reserve", false)?,
                 compile("lp", true)?,
-                compile(if retirement.is_some() { "retirable-minimum" } else { "minimum" }, false)?,
+                compile(if matches!(profile, PoolProfile::Retirement { .. }) { "retirable-minimum" } else { "minimum" }, false)?,
             ]
         };
         let escrow = compile("escrow", false)?;
@@ -134,16 +144,21 @@ impl Programs {
         } else {
             None
         };
-        let pool = compile(
-            match retirement {
-                None => "pool",
-                Some((_, false)) => "native-pool-retirement",
-                Some((_, true)) => "native-pool-atomic-retirement",
-            },
-            false,
-        )?;
+        let pool = match profile {
+            PoolProfile::Lifecycle => Program::compile_entry(
+                &packages.join("finance/pool"),
+                "pool",
+                EntrySelection::Lock("verify_lifecycle".into()),
+                cellc,
+                backend,
+                &artifacts,
+            )?,
+            PoolProfile::Retirement { atomic: false, .. } => compile("native-pool-retirement", false)?,
+            PoolProfile::Retirement { atomic: true, .. } => compile("native-pool-atomic-retirement", false)?,
+            PoolProfile::Standard | PoolProfile::HookedRoute(_) => compile("pool", false)?,
+        };
         let order = include_orders.then(|| compile("order", false)).transpose()?;
-        let (route, route_hook) = if let Some(delivery) = route_delivery {
+        let (route, route_hook) = if let PoolProfile::HookedRoute(delivery) = profile {
             let (controller, hook) =
                 super::route_guard::Hook::compile(&packages.join("finance"), cellc, backend, &artifacts, delivery)?;
             (controller, Some(hook))
@@ -334,8 +349,20 @@ pub fn issue_asset(
     funding: packed::OutPoint,
     name: &str,
 ) -> Result<(packed::Script, packed::OutPoint)> {
+    issue_asset_amount(program, backend, issuer, recipient, funding, name, 1_000_000)
+}
+
+pub(super) fn issue_asset_amount(
+    program: &Program,
+    backend: &mut Backend,
+    issuer: u8,
+    recipient: u8,
+    funding: packed::OutPoint,
+    name: &str,
+    amount: u128,
+) -> Result<(packed::Script, packed::OutPoint)> {
     let asset = program.script(backend.owner(issuer).calc_script_hash().as_slice());
-    let outputs = vec![token_cell(program, backend, &asset, recipient, 1_000_000)?, cell(backend.owner(issuer), None, vec![])];
+    let outputs = vec![token_cell(program, backend, &asset, recipient, amount)?, cell(backend.owner(issuer), None, vec![])];
     let unsigned = backend.build(&[funding], outputs, 1, vec![program.witness(&[])?])?;
     let points = backend.commit(&backend.sign(&unsigned)?, name)?;
     Ok((asset, points[0].clone()))

@@ -5,13 +5,18 @@ use quote::{Direction, PoolState, SwapQuote};
 
 const CKB: u128 = 100_000_000;
 
-struct Swap {
-    input: SwapAmount,
-    quote: SwapQuote,
-    label: &'static str,
+pub(super) struct Swap<'a> {
+    pub(super) input: SwapAmount,
+    pub(super) quote: SwapQuote,
+    pub(super) label: &'a str,
 }
 
-fn swap_plan(mut state: PoolState) -> Result<Vec<Swap>> {
+pub(super) struct Settlement {
+    pub(super) ticket: packed::OutPoint,
+    pub(super) payout: packed::OutPoint,
+}
+
+fn swap_plan(mut state: PoolState) -> Result<Vec<Swap<'static>>> {
     let operations = [
         (Direction::AForB, SwapAmount::ExactInput { gross: 20 * CKB, minimum_output: 1 }, "native-pool-native-claim-exact-input"),
         (Direction::BForA, SwapAmount::ExactInput { gross: 8_000, minimum_output: 1 }, "native-pool-token-claim-exact-input"),
@@ -34,15 +39,15 @@ fn swap_plan(mut state: PoolState) -> Result<Vec<Swap>> {
     Ok(plan)
 }
 
-fn native_sale(
+pub(super) fn native_sale(
     node: &mut Backend,
     programs: &Programs,
     pool: &mut NativePool,
     holder: &mut Wallet,
     vault: &mut NativeVault,
     claim: &packed::OutPoint,
-    swap: &Swap,
-) -> Result<packed::OutPoint> {
+    swap: &Swap<'_>,
+) -> Result<Settlement> {
     let quote = swap.quote;
     let sold = u64::try_from(quote.amount_in)?;
     let next = vault.supply.checked_sub(sold).context("native vault principal")?;
@@ -70,18 +75,18 @@ fn native_sale(
     ensure!(value(node, &points[1])? == quote.amount_out, "token purchase amount differs");
     ensure!(measured(&node.refresh(&points[2])?)?.total == capacity, "native claim capacity differs");
     pool.observe(node, &points[3..], quote.next, revision)?;
-    Ok(points[2].clone())
+    Ok(Settlement { ticket: points[2].clone(), payout: points[1].clone() })
 }
 
-fn token_sale(
+pub(super) fn token_sale(
     node: &mut Backend,
     programs: &Programs,
     pool: &mut NativePool,
     holder: &mut Wallet,
     vault: &mut Position,
     claim: &packed::OutPoint,
-    swap: &Swap,
-) -> Result<packed::OutPoint> {
+    swap: &Swap<'_>,
+) -> Result<Settlement> {
     let quote = swap.quote;
     let payout = wallet_output(node, holder.key, quote.amount_out)?;
     let storage = fund_payment_storage(node, holder, measured(&payout)?.occupied)?;
@@ -101,7 +106,7 @@ fn token_sale(
     observe_vault(node, vault)?;
     ensure!(wallet_principal(node, &points[2])? == quote.amount_out, "native purchase amount differs");
     pool.observe(node, &points[4..], quote.next, revision)?;
-    Ok(points[3].clone())
+    Ok(Settlement { ticket: points[3].clone(), payout: points[2].clone() })
 }
 
 pub(crate) fn run(
@@ -120,9 +125,9 @@ pub(crate) fn run(
     let mut token_ticket = deposit(node, programs, &mut token, holder, funding, token_debit)?[2].clone();
     for swap in &plan {
         if swap.quote.direction == Direction::AForB {
-            native_ticket = native_sale(node, programs, pool, holder, &mut native, &native_ticket, swap)?;
+            native_ticket = native_sale(node, programs, pool, holder, &mut native, &native_ticket, swap)?.ticket;
         } else {
-            token_ticket = token_sale(node, programs, pool, holder, &mut token, &token_ticket, swap)?;
+            token_ticket = token_sale(node, programs, pool, holder, &mut token, &token_ticket, swap)?.ticket;
         }
     }
     ensure!(native.supply == 0 && token.supply == 0 && pool.state.total_lp == starting_lp, "native claim settlement supply differs");

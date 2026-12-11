@@ -41,7 +41,7 @@ pub(super) fn capacity(cell: &Cell) -> u128 {
     u128::from(u64::from(cell.0.capacity()))
 }
 
-fn occupied(cell: &Cell) -> Result<u128> {
+pub(super) fn occupied(cell: &Cell) -> Result<u128> {
     let script_bytes = |script: &packed::Script| 33 + script.args().raw_data().len();
     let bytes = 8 + script_bytes(&cell.0.lock()) + cell.0.type_().to_opt().as_ref().map_or(0, script_bytes) + cell.1.len();
     let occupied = bytes as u128 * SHANNONS;
@@ -55,7 +55,7 @@ fn add(map: &mut Balances, key: Hash, credit: u128) -> Result<()> {
     Ok(())
 }
 
-fn asset_amount(cell: &Cell) -> Result<u128> {
+pub(super) fn asset_amount(cell: &Cell) -> Result<u128> {
     ensure!(matches!(cell.1.len(), 16 | 112), "unknown fungible asset layout");
     amount(&cell.1, 0)
 }
@@ -97,6 +97,7 @@ struct RangeBalance {
 struct CapacityAccounts {
     occupied_shannons: u128,
     native_claim_backing_shannons: u128,
+    native_pool_principal_shannons: u128,
     other_unoccupied_shannons: u128,
 }
 
@@ -151,6 +152,7 @@ pub(super) struct Snapshot {
     pub(super) capacity_shannons: u128,
     pub(super) occupied_shannons: u128,
     native_claim_backing_shannons: u128,
+    native_pool_principal_shannons: u128,
     other_unoccupied_shannons: u128,
     capacity_by_lock: BTreeMap<String, CapacityAccounts>,
     pub(super) assets: BTreeMap<String, u128>,
@@ -183,11 +185,18 @@ impl Reserves<'_> {
         let slot = u32::from(parent.index()).checked_add(offset).context("reserve sibling outside OutPoint range")?;
         let point = packed::OutPoint::new(parent.tx_hash(), slot);
         let cell = self.live.get(&point).context("missing live reserve sibling")?;
-        let ty = cell.0.type_().to_opt().context("missing reserve asset Type")?;
-        ensure!(
-            self.programs.role(&ty) == Some("asset") && ty.calc_script_hash() == *asset && asset_amount(cell)? == expected,
-            "physical reserve does not equal its own declared accounts"
-        );
+        if *asset == Hash::default() {
+            ensure!(
+                cell.0.type_().is_none() && capacity(cell) - occupied(cell)? == expected,
+                "native reserve does not equal its declared principal"
+            );
+        } else {
+            let ty = cell.0.type_().to_opt().context("missing reserve asset Type")?;
+            ensure!(
+                self.programs.role(&ty) == Some("asset") && ty.calc_script_hash() == *asset && asset_amount(cell)? == expected,
+                "physical reserve does not equal its own declared accounts"
+            );
+        }
         let lock = cell.0.lock();
         let data = &cell.1;
         ensure!(
@@ -237,6 +246,12 @@ pub(super) fn snapshot(programs: &Programs, live: &Live, issued: &Balances, netw
             custody.insert(point.clone());
         }
         let ty = cell.0.type_().to_opt();
+        if lock_role == Some("reserve") && ty.is_none() {
+            let principal = total - occupied;
+            sheet.native_pool_principal_shannons += principal;
+            capacity.native_pool_principal_shannons += principal;
+            capacity.other_unoccupied_shannons -= principal;
+        }
         let kind = ty.as_ref().and_then(|ty| programs.role(ty));
         let data = &cell.1;
         let Some(ty) = ty else { continue };
@@ -365,13 +380,42 @@ pub(super) fn snapshot(programs: &Programs, live: &Live, issued: &Balances, netw
     ensure!(actual_shares == declared_shares, "live LP shares do not reconcile with their own pool");
     sheet.assets = assets.into_iter().map(|(id, total)| (hex0x(id.as_slice()), total)).collect();
     sheet.share_supply = actual_shares.into_iter().map(|(id, total)| (hex0x(id.as_slice()), total)).collect();
-    sheet.other_unoccupied_shannons = sheet.capacity_shannons - sheet.occupied_shannons - sheet.native_claim_backing_shannons;
+    sheet.other_unoccupied_shannons =
+        sheet.capacity_shannons - sheet.occupied_shannons - sheet.native_claim_backing_shannons - sheet.native_pool_principal_shannons;
     Ok(sheet)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_reserve_requires_physical_principal() -> Result<()> {
+        let code = Hash::from_slice(&[1; 32])?;
+        let programs = Programs(BTreeMap::from([(code.clone(), "reserve".to_owned())]));
+        let origin = Hash::from_slice(&[2; 32])?;
+        let owner = packed::CellOutput::default();
+        let asset = Hash::default();
+        let mut data = 100u128.to_le_bytes().to_vec();
+        data.extend(origin.as_slice());
+        data.extend(owner.lock().calc_script_hash().as_slice());
+        data.extend(asset.as_slice());
+        let args = ckb_types::bytes::Bytes::copy_from_slice(&ckb_blake2b256(&data[16..])?);
+        let lock = packed::Script::new_builder().code_hash(code).hash_type(4u8).args(args.pack()).build();
+        let storage = (8 + 33 + 32 + data.len()) as u64 * SHANNONS as u64;
+        let reserve = |principal| packed::CellOutput::new_builder().lock(lock.clone()).capacity(storage + principal).build();
+        let parent = packed::OutPoint::new(origin.clone(), 0);
+        let child = packed::OutPoint::new(origin.clone(), 1);
+        let mut live = Live::new();
+        live.insert(child.clone(), (reserve(100), data.clone()));
+        let check = |live: &Live| {
+            Reserves { programs: &programs, live, allocated: Default::default() }.take(&parent, 1, &owner, &origin, &asset, 100)
+        };
+        check(&live)?;
+        live.insert(child, (reserve(99), data));
+        assert!(check(&live).is_err_and(|error| error.to_string().contains("native reserve does not equal")));
+        Ok(())
+    }
 
     #[test]
     fn equal_native_totals_cannot_cover_a_different_vault() -> Result<()> {
