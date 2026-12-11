@@ -55,7 +55,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement for the original, return-delta and shared-LP profiles. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. The [governed fee reader](#live-concentrated-fee-policy-quotes) prices from the current policy Cell and joins the authenticated tick state at the same tip. [Bounded discovery for governed swaps](#governed-quotes-in-bounded-route-discovery) carries the exact order and dependencies through signing for all three custody profiles. [Live extension charge and rebate routes](#live-concentrated-extension-routes) cover the single-swap wallet and Claim receipts under both extension architectures. [Live ordered extension quotes](#live-ordered-extension-batch-quotes) also cover both wallet and mixed wallet-Claim pairs. [Live multi-pool ledger quotes](#live-multi-pool-ledger-quotes) cover wallet, Claim and Position openings and re-quote the original transcript when the tip advances. Other extension policies still need their own quote coverage. |
 | [#78](https://github.com/CellScript-Labs/CellScript/issues/78) | The [same-manager route hook](#same-manager-hook-across-two-pools) composes a public check-only extension with two separately held pools. Exact-child and Type receipt delivery have matched signed-node evidence. Independent human review of the broader extension corpus remains open. |
-| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconciles physical reserves, Position liquidity, Claim backing and occupied CKB at each signed checkpoint. The [native Claim campaign](#generated-native-claim-campaign) shrinks a failing signed history. The [concentrated range campaign](#pinned-node-concentrated-liquidity-replay) compares split and unified receipts. The [mixed extension campaign](#generated-mixed-extension-campaign) compares exact child and receipt Type delivery. The [two-hop route campaign](#generated-two-hop-route-campaign) checks exhaustive splits and stale quotes under distinct signers. |
+| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconciles physical reserves, Position liquidity, Claim backing and occupied CKB at each signed checkpoint. The [native Claim campaign](#generated-native-claim-campaign) shrinks a failing signed history. The [concentrated range campaign](#pinned-node-concentrated-liquidity-replay) compares split and unified receipts. The [mixed extension campaign](#generated-mixed-extension-campaign) compares exact child and receipt Type delivery. The [two-hop route campaign](#generated-two-hop-route-campaign) checks exhaustive splits. The [Position migration campaign](#generated-position-migration-campaign) checks repeated-pool commands, stale rebuilds and owner fee collection. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -6956,5 +6956,79 @@ commitment, including setup.
 
 [Replay the paired node histories](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-two-hop-route-campaign)
 
-Generated histories that combine repeated-pool commands and authorized
-migrations with the route and recovery cases remain open for FIN-29.
+### Generated Position migration campaign
+
+Two issued assets fund an export Position and an import Position in
+separate deployments. A generated plan executes two source donations,
+two destination transactions with ordered swaps and donations, three
+partial migrations and a full source exit. The four migrations exercise
+exact input, explicit skip and exact output. The owner collects whole-unit
+fees from both Positions. The source finishes with zero shares, no
+initialized ticks and its fractional fee carry still attached to its
+original Type.
+
+The competing trader has a separate Lock and token balance. The trader's
+first ordered pair consumes the quoted destination predecessor. The
+owner abandons the unsigned candidate and rebuilds with the same command
+and published permit. The source predecessor and both Position identities
+carry through the rebuild. Each migration uses its source withdrawal to
+fund the optional rebalance and target deposit.
+
+The [independent ledger](../../../tests/support/finance_position_migration_campaign.mjs)
+computes the two swap prefixes, withdrawal and deposit rounding, reserve
+principal, fee growth, whole fees and fractional carry. It reconciles both
+wallets and all reserve accounts at every checkpoint. The archive
+checker reconstructs the balance sheets and tick roots from signed Cells,
+binds the permit and order witnesses and checks each owner's payment.
+The two deployments use the same published terms and resource ceilings.
+Rebalanced migrations have a limit of 12,000,000 cycles, 16,384 transaction
+bytes and 8,192 witness bytes. Funding-only operations use 6,000,000 cycles,
+12,288 transaction bytes and 4,096 witness bytes.
+
+CKB was pinned to `f7fa4436737756f97a24e254f22c13a36316ecea` and
+ckb-sdk-rust v5.1.0 to `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`.
+Each history committed 22 transactions, including 10 generated operations.
+Both receipt deployments matched the independent ledger for each seed.
+The owner collected [64, 43] source fees for seed `8231` and [72, 36] for
+seed `4410178`, and [5, 6] destination fees for both. Each pool held [1, 1]
+whole units of fee rounding residue after collection. The source also
+held [3, 3] or [2, 2] units of principal rounding residue, respectively.
+
+| Seed | Split peak rebalance cycles | Unified peak rebalance cycles | Split total rebalance cycles | Unified total rebalance cycles |
+| --- | ---: | ---: | ---: | ---: |
+| `8231` | 5,031,922 | 4,911,406 | 14,938,773 | 14,588,998 |
+| `4410178` | 5,026,375 | 4,911,229 | 14,933,303 | 14,536,560 |
+
+Across the six rebalanced migrations, the unified receipt used 2.50%
+fewer cycles. Each transaction went from 10,810 to 10,423 bytes, and
+its witnesses went from 5,063 to 5,019 bytes. One Type group validates
+both destination checks in the unified deployment. Both skip migrations
+use 3,469 witness bytes. Their transaction sizes differ by 37 bytes
+because the unified deployment has one fewer code dependency.
+Both paths use the existing compiler, grammar, ABI and package resolver.
+
+The [transaction-absolute Type profile](../../CELLSCRIPT_AUTHORING_GRAMMAR.md#explicit-type-script-group)
+uses a single entry for action-defined coverage. In the opt-in migration
+deployment, an ordinary fee collection therefore carries a 352-byte
+zero-filled order with its four-byte length prefix. A branch-specific ABI
+for this profile would remove those unused bytes from ordinary operations.
+
+| Seed | Receipt deployment | Ordered signed transaction digest |
+| --- | --- | --- |
+| `8231` | Split | `05296134bb427ab621354411f5cc2e13be03523e61913fd7b1049d256c350a9e` |
+| `8231` | Unified | `5257273e7eb8c97a708677fbbf0e5defe94e3b803110a396835fcd8677af8616` |
+| `4410178` | Split | `f9b584552556b7cc54d9b2adfdf517f71f99742094b1f33b4e47df539c0ef1d7` |
+| `4410178` | Unified | `d2fc51ae49242fae296199eaf01654b15d516a872271868da857fc725b152b9a` |
+
+The digest hashes the ordered CKB BLAKE2b-256 hashes of all signed
+commitments, including setup.
+
+Developer and Architect committed identical signed transactions per seed
+and deployment. Each paired replay rebuilt all 22 balance sheets and
+reproduced 15 frozen Developer bundles. Standalone verification qualified
+ten deployed ELFs for split receipts and nine for unified receipts.
+The archive checker rejected edits to the published permit OutPoint, the
+stale migration's command digest and one fee collection amount when the
+same edit appeared in both assurance reports.
+
+[Replay the paired node histories](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-position-migration-campaign)

@@ -2,10 +2,12 @@
 
 mod accounts;
 mod extension_campaign;
+mod migration_campaign;
 mod native_campaign;
 pub(super) mod range_campaign;
 mod route_campaign;
 pub(crate) use extension_campaign::compare as compare_extension_campaign;
+pub(crate) use migration_campaign::compare as compare_migration_campaign;
 pub(crate) use range_campaign::compare as compare_range_campaign;
 pub(crate) use route_campaign::compare as compare_route_campaign;
 
@@ -32,6 +34,8 @@ const LANES: &[&str] = &[
     "extension-campaign-type",
     "route-campaign-split",
     "route-campaign-unified",
+    "migration-campaign-split",
+    "migration-campaign-unified",
     "concentrated-mixed-extension-child",
     "concentrated-mixed-extension-type",
     "concentrated-multi-position-batch",
@@ -220,6 +224,8 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut replay = Vec::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
     let mut route = lane.starts_with("route-campaign-").then(|| route_campaign::Campaign::new(root, &developer)).transpose()?;
+    let mut migration =
+        lane.starts_with("migration-campaign-").then(|| migration_campaign::Campaign::new(root, &developer, &network)).transpose()?;
     let extension = lane.starts_with("extension-campaign-");
     let mut campaign = (lane == "native-claim-campaign").then(native_campaign::Campaign::default);
     for (dev, arc) in paired_cases(&developer, &architect)? {
@@ -239,7 +245,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 }
                 check_commitment(dev, &mut dev_tip)?;
                 check_commitment(arc, &mut arc_tip)?;
-                let bootstrap = name.starts_with(BOOTSTRAP) || (route.is_some() && route_campaign::deployment(name));
+                let bootstrap = name.starts_with(BOOTSTRAP)
+                    || (route.is_some() && route_campaign::deployment(name))
+                    || (migration.is_some() && migration_campaign::deployment(name));
                 ensure!(!bootstrap || !kicked_off, "bootstrap funding appeared after campaign execution");
                 kicked_off |= !bootstrap;
                 let tx = validate_signed(dev)?;
@@ -250,6 +258,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 }
                 if let Some(route) = &mut route {
                     route.committed(name, dev, arc, &tx)?;
+                }
+                if let Some(migration) = &mut migration {
+                    migration.committed(name, dev, arc, &tx)?;
                 }
                 steps.push(step);
                 if let Some(campaign) = &mut campaign {
@@ -307,6 +318,17 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                         .observe(dev, arc, &ledger.live, steps.last().context("route observation precedes signed history")?, &programs)
                         .with_context(|| format!("{name}: signed route history"))?;
                 }
+                if let Some(migration) = &mut migration {
+                    migration
+                        .observe(
+                            dev,
+                            arc,
+                            &ledger.live,
+                            steps.last().context("migration observation precedes signed history")?,
+                            &programs,
+                        )
+                        .with_context(|| format!("{name}: signed migration history"))?;
+                }
             }
             other => anyhow::bail!("{name}: unsupported campaign observation {other:?}"),
         }
@@ -315,6 +337,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
 
     let range = range.map(range_campaign::Campaign::finish).transpose()?;
     let route = route.map(route_campaign::Campaign::finish).transpose()?;
+    let migration = migration.map(migration_campaign::Campaign::finish).transpose()?;
     let campaign = campaign.map(native_campaign::Campaign::finish).transpose()?;
     let extension = extension.then(|| super::fee_node::check_extension_campaign(&developer, &steps)).transpose()?;
 
@@ -360,6 +383,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         "native_campaign":campaign,
         "range_campaign":range,
         "route_campaign":route,
+        "migration_campaign":migration,
         "range_campaign_model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("solvency/range_campaign.rs"))?),
         "range_campaign_limits":lane.starts_with("range-campaign-").then(|| json!({"cycles":10_000_000,"transaction_bytes":12_288,"witness_bytes":8_192})),
         "extension_campaign":extension,

@@ -251,6 +251,13 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Compare qualified generated migration histories under split and unified receipts.
+    CompareFinanceMigrationCampaign {
+        split: PathBuf,
+        unified: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Compare partitioned and complete curve replay for the signed multi-pool batch.
     CompareFinanceOrderedBatchArchitectures {
         partitioned_developer: PathBuf,
@@ -754,6 +761,12 @@ fn main() -> ExitCode {
         }
         Command::CompareFinanceRouteCampaign { split, unified, output } => {
             match finance_assurance::solvency::compare_route_campaign(&split, &unified, &output) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CompareFinanceMigrationCampaign { split, unified, output } => {
+            match finance_assurance::solvency::compare_migration_campaign(&split, &unified, &output) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

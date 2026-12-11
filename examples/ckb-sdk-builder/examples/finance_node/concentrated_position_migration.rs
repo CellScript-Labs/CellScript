@@ -10,6 +10,10 @@ use cellscript::{ckb_blake2b256, runtime_errors::CellScriptRuntimeError};
 use ckb_types::core::Capacity;
 use std::collections::BTreeMap;
 
+#[path = "concentrated_migration_campaign.rs"]
+mod campaign;
+pub(crate) use campaign::ORACLE as MIGRATION_CAMPAIGN_ORACLE;
+
 const BUDGET: CommitBudget = CommitBudget { cycles: 6_000_000, transaction_bytes: 12_288, witness_bytes: 4_096 };
 const SWAP_BUDGET: CommitBudget = CommitBudget { cycles: 12_000_000, transaction_bytes: 16_384, witness_bytes: 8_192 };
 
@@ -18,6 +22,8 @@ pub(crate) enum MigrationLane {
     Skip,
     Split,
     Unified,
+    CampaignSplit,
+    CampaignUnified,
 }
 
 impl MigrationLane {
@@ -26,7 +32,13 @@ impl MigrationLane {
             Self::Skip => "concentrated-position-migration",
             Self::Split => "concentrated-position-migration-split",
             Self::Unified => "concentrated-position-migration-unified",
+            Self::CampaignSplit => "migration-campaign-split",
+            Self::CampaignUnified => "migration-campaign-unified",
         }
+    }
+
+    pub(crate) fn campaign(self) -> bool {
+        matches!(self, Self::CampaignSplit | Self::CampaignUnified)
     }
 }
 
@@ -60,7 +72,8 @@ fn compile_opt_in(
             literal(minimum.script(&[]).code_hash().as_slice())
         ),
     )?;
-    Programs::compile_deployment(node, &finance, cellc, lane == MigrationLane::Unified, Some(entry), shared)
+    let unified = matches!(lane, MigrationLane::Unified | MigrationLane::CampaignUnified);
+    Programs::compile_deployment(node, &finance, cellc, unified, Some(entry), shared)
 }
 
 struct Leg<'a> {
@@ -114,7 +127,7 @@ impl<'a> Leg<'a> {
         })
     }
 
-    fn donate(&mut self, node: &mut Backend, wallet: &mut Wallet, donated: [u64; 2]) -> Result<()> {
+    fn donate(&mut self, node: &mut Backend, wallet: &mut Wallet, donated: [u64; 2], label: &str) -> Result<()> {
         let prior = self.position.balances;
         let change = quote_donation(prior.growth, prior.liquidity, donated).context("invalid migration donation")?;
         let next = PoolBalances {
@@ -139,8 +152,7 @@ impl<'a> Leg<'a> {
         let inputs =
             self.position.cells[..3].iter().chain(&self.position.funding_cells).chain([&funding]).cloned().collect::<Vec<_>>();
         let tx = node.build(&inputs, outputs, 5, vec![self.programs.pool.witness(&[Arg::U64(0), Arg::U64(0)])?])?;
-        let points =
-            bundle::submit_checked_with_budget(node, &self.programs.all(), &tx, "position-migration-active-donation", &BUDGET)?;
+        let points = bundle::submit_checked_with_budget(node, &self.programs.all(), &tx, label, &BUDGET)?;
         self.position.cells[..3].clone_from_slice(&points[..3]);
         self.position.funding_cells = [points[3].clone(), points[4].clone()];
         self.position.balances = next;
@@ -287,12 +299,13 @@ pub(crate) fn run(
     root: &Path,
     cellc: &Path,
     elf_hashes: &mut BTreeMap<String, String>,
-    lane: MigrationLane,
+    (lane, seed): (MigrationLane, u64),
 ) -> Result<()> {
     let packages = node.run_dir.join("packages/minimum");
     copy_package(&root.join("examples/finance/minimum"), &packages)?;
     let minimum = Program::compile(&packages, "minimum", false, cellc, node, &node.run_dir.join("artifacts"))?;
-    let funding = [(node.key_labels[0], 23), (node.key_labels[1], 3)];
+    let funding =
+        [(node.key_labels[0], if lane.campaign() { 26 } else { 23 }), (node.key_labels[1], if lane.campaign() { 5 } else { 3 })];
     let [mut owner, mut issuer] = deploy_and_fund(node, &[&minimum], funding)?;
     let permit_funding = owner.funding()?;
     let permit = type_id_for_output(&permit_funding, 0);
@@ -325,11 +338,17 @@ pub(crate) fn run(
     let mut outputs = Vec::new();
     for _ in 0..2 {
         for asset in &assets {
-            outputs.push(token_cell(&source.asset, node, asset, owner.key, 500_000)?);
+            outputs.push(token_cell(&source.asset, node, asset, owner.key, if lane.campaign() { 490_000 } else { 500_000 })?);
         }
     }
+    if lane.campaign() {
+        for asset in &assets {
+            outputs.push(token_cell(&source.asset, node, asset, issuer.key, 20_000)?);
+        }
+    }
+    let change = outputs.len();
     outputs.push(cell(node.owner(owner.key), None, vec![]));
-    let split = node.build(&[a_point, b_point, owner.funding()?], outputs, 4, vec![])?;
+    let split = node.build(&[a_point, b_point, owner.funding()?], outputs, change, vec![])?;
     let points = bundle::submit_checked_with_budget(node, &installed, &split, "position-migration-shared-wallet-assets", &BUDGET)?;
     let key = |programs: &Programs, fee, spacing| PoolKey {
         assets: assets.clone(),
@@ -343,7 +362,12 @@ pub(crate) fn run(
     let target_key = key(&target, 45, 60);
     let mut first = Leg::open(node, &source, &mut owner, source_key, [points[0].clone(), points[1].clone()])?;
     let mut second = Leg::open(node, &target, &mut owner, target_key, [points[2].clone(), points[3].clone()])?;
-    first.donate(node, &mut owner, [61, 31])?;
+    if lane.campaign() {
+        [issuer.a, issuer.b] = [points[4].clone(), points[5].clone()];
+        let authorization = campaign::Authorization { minimum: &minimum, funding: permit_funding, permit };
+        return campaign::run(node, &installed, [first, second], [owner, issuer], authorization, (root, seed));
+    }
+    first.donate(node, &mut owner, [61, 31], "position-migration-active-donation")?;
     let deposit = 1_200;
     let state = second.position.balances;
     let [lower, upper] = second.position.position.boundaries;
@@ -419,7 +443,7 @@ pub(crate) fn run(
     let refund_verifiers: &[&Program] = if rebalance.is_some() { &receipt } else { &auth };
     node.reject_one_of(&rejected, refund_verifiers, "position-migration-redirects-refund", role_error)?;
 
-    second.donate(node, &mut owner, [20, 15])?;
+    second.donate(node, &mut owner, [20, 15], "position-migration-active-donation")?;
     let stale = node.submit_stale_original(&signed)?;
     let command = order.encode().context("invalid signed migration command")?;
     let retained = Order::decode(&command).context("could not recover the original migration command")?;

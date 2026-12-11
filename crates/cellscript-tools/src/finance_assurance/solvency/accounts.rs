@@ -23,7 +23,11 @@ impl Programs {
 
     pub(super) fn role(&self, script: &packed::Script) -> Option<&str> {
         (script.hash_type().as_slice() == [4]).then_some(())?;
-        self.0.get(&script.code_hash()).map(String::as_str)
+        self.0.get(&script.code_hash()).map(|name| match name.as_str() {
+            "concentrated-migration-export-pool" | "concentrated-migration-import-pool" => "concentrated-pool",
+            "concentrated-migration-export-position" | "concentrated-migration-import-position" => "concentrated-position",
+            role => role,
+        })
     }
 }
 

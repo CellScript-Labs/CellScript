@@ -309,6 +309,7 @@ struct Options {
     unified_range_receipt: bool,
     price_observation: bool,
     concentrated_migration: Option<concentrated::MigrationLane>,
+    migration_campaign_seed: Option<u64>,
     mixed_pool_route: Option<concentrated::MixedRouteLane>,
     route_campaign_seed: Option<u64>,
     split_route: bool,
@@ -379,6 +380,7 @@ impl Options {
             unified_range_receipt: false,
             price_observation: false,
             concentrated_migration: None,
+            migration_campaign_seed: None,
             mixed_pool_route: None,
             route_campaign_seed: None,
             split_route: false,
@@ -436,6 +438,7 @@ impl Options {
                 }
                 "--extension-campaign-seed" => value.extension_campaign_seed = Some(next.parse()?),
                 "--route-campaign-seed" => value.route_campaign_seed = Some(next.parse()?),
+                "--migration-campaign-seed" => value.migration_campaign_seed = Some(next.parse()?),
                 "--range-campaign-seed" => value.range_campaign_seed = Some(next.parse()?),
                 "--native-campaign-seed" => value.native_campaign_seed = Some(next.parse()?),
                 "--bip340-elf" => value.bip340_elf = Some(next.into()),
@@ -495,6 +498,8 @@ impl Options {
                         "concentrated-position-migration" => Some(concentrated::MigrationLane::Skip),
                         "concentrated-position-migration-split" => Some(concentrated::MigrationLane::Split),
                         "concentrated-position-migration-unified" => Some(concentrated::MigrationLane::Unified),
+                        "migration-campaign-split" => Some(concentrated::MigrationLane::CampaignSplit),
+                        "migration-campaign-unified" => Some(concentrated::MigrationLane::CampaignUnified),
                         _ => None,
                     };
                     value.split_route = next == "split-route";
@@ -551,7 +556,7 @@ impl Options {
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "route-hook-child" | "route-hook-receipt" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
-                        _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_claim_campaign || value.range_campaign || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
+                        _ if value.concentrated_migration.is_some() || value.mixed_pool_route.is_some() || value.price_observation || value.native_claim_campaign || value.range_campaign || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
                         _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
@@ -573,6 +578,10 @@ impl Options {
         }
         if value.route_campaign_seed.is_some() && !value.mixed_pool_route.is_some_and(concentrated::MixedRouteLane::campaign) {
             bail!("--route-campaign-seed requires a route-campaign lane");
+        }
+        if value.migration_campaign_seed.is_some() && !value.concentrated_migration.is_some_and(concentrated::MigrationLane::campaign)
+        {
+            bail!("--migration-campaign-seed requires a migration-campaign lane");
         }
         if value.range_campaign_seed.is_some() && !value.range_campaign {
             bail!("--range-campaign-seed requires a range-campaign lane");
@@ -806,6 +815,7 @@ fn application_source_hashes() -> Value {
         ("tests/support/finance_concentrated_campaign.mjs", concentrated_campaign::ORACLE),
         ("tests/support/finance_concentrated_reference_math.mjs", concentrated_campaign::REFERENCE_MATH),
         ("tests/support/finance_mixed_route_campaign.mjs", concentrated::ROUTE_CAMPAIGN_ORACLE),
+        ("tests/support/finance_position_migration_campaign.mjs", concentrated::MIGRATION_CAMPAIGN_ORACLE),
         ("finance_node/concentrated_multiple_positions.rs", include_str!("finance_node/concentrated_multiple_positions.rs")),
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
         ("finance_node/fee_treasury.rs", include_str!("finance_node/fee_treasury.rs")),
@@ -859,6 +869,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/signed_claim_intent.rs", include_str!("../../finance_client/signed_claim_intent.rs")),
         ("finance_node/concentrated_position_intent.rs", include_str!("finance_node/concentrated_position_intent.rs")),
         ("finance_node/concentrated_position_migration.rs", include_str!("finance_node/concentrated_position_migration.rs")),
+        ("finance_node/concentrated_migration_campaign.rs", include_str!("finance_node/concentrated_migration_campaign.rs")),
         ("finance_node/mixed_pool_route.rs", include_str!("finance_node/mixed_pool_route.rs")),
         ("finance_node/mixed_route_transaction.rs", include_str!("finance_node/mixed_route_transaction.rs")),
         ("finance_node/mixed_route_campaign.rs", include_str!("finance_node/mixed_route_campaign.rs")),
@@ -1387,7 +1398,13 @@ fn execute(options: &Options) -> Result<()> {
             return concentrated::run_position_intent(&mut node, &programs, &options.cellc, verifier, &mut protocol_elf_hashes);
         }
         if let Some(lane) = options.concentrated_migration {
-            return concentrated::run_position_migration(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
+            return concentrated::run_position_migration(
+                &mut node,
+                &options.root,
+                &options.cellc,
+                &mut protocol_elf_hashes,
+                (lane, options.migration_campaign_seed.unwrap_or(0x2027)),
+            );
         }
         if let Some(lane) = options.mixed_pool_route {
             return concentrated::run_mixed_pool_route(
