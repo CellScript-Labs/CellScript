@@ -129,6 +129,53 @@ for Developer and
 for Architect. The recovery solvency report SHA-256 was
 `0926e86d941464d5a3223a166d971d6aec24c33ea3156e4ecf08103e9461303e`.
 
+### Claim principal in single-pool settlement
+
+The constant-product swap Recipe requires the principal released by a
+native or typed Claim. The release binds the vault and ticket Type
+groups. The pool Lock consumes the released principal in the same
+transaction, and the wallet receives the quoted asset. The liquidity
+Recipe requires one principal from each of two Claims. The LP Type
+group consumes the funded pool successor and issues the shares required
+by the root Action.
+
+The existing quote and witness encoders use the Recipe's named input
+and output coordinates. The generated campaign also builds joint
+closure of the native and token vaults through the paired redemption
+Recipe. Each vault retains its own payout and residual or capacity
+return. The builder compares unsigned and signed serialization with the
+positional construction before node admission.
+[Claim-funded pool Recipe](../examples/ckb-sdk-builder/examples/finance_node/claim_pool_recipe.rs) · [Claim lifecycle Recipe](../examples/ckb-sdk-builder/examples/finance_node/claim_lifecycle_recipe.rs)
+
+The node runs used CellScript `be15764a0548968598783a70db33fe58211d995c`
+with CKB and SDK at the pins above. The signed baseline is CellScript
+`d00ab83f76e8ea3c65cd7162dfbabc8ecaf7784f`. Both modes reproduced the
+signed transactions, observed inputs, transaction-pool cycles and
+deployed ELF hashes. The fixed native pool ran both exact amount
+modes with each backing asset. The backed Claims fixture swapped
+in both directions. The two-Claim deposit spent
+1,000 and 4,993 units of the underlying assets and issued 2,234 LP
+shares. The generated campaign at seed 8231 added 16 Claim-funded
+swaps and two joint vault closures.
+
+| Node lane | Signed commitments per mode | Total Recipe transactions per mode | Added Recipe transactions | Peak added cycles | Peak added signed bytes | Peak added witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native pool | 22 | 15 | 4 | 3,362,547 | 3,316 | 401 |
+| Backed Claims | 27 | 18 | 3 | 3,895,219 | 4,503 | 505 |
+| Generated native Claims | 54 | 34 | 18 | 3,370,235 | 3,316 | 401 |
+
+The added paths use ceilings of 7,000,000 cycles, 8,192 signed bytes
+and 1,024 witness bytes. The independent solvency checker reconciled
+all three signed histories, including both campaign closures. It
+replayed 16, 19 and 39 Developer bundles from frozen sources and
+verified seven Architect ELFs in each lane.
+
+| Node report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Native pool | `4b748c5ccf787b960ef2b7ec591903d216cf56f3266868e5289a50aa6b2f9934` | `9ff1ef0ea1a64806dbb1bf86f9d69f2c0d485e1a252d9005fc796eea5351e999` |
+| Backed Claims | `176cd268b8445acd9444dbc7bf56d1f186356a1f9fa68eb6628208f63dbaa153` | `a568d2d415f28e670d87555255954b7d066afc253866b5ba16857c7ee49b89b8` |
+| Generated native Claims | `bba8ea65196741a963cd1392ee29e320f1ad02ff44395e9d0b6e52c787b4083c` | `af8eb788b2bad116050ae6c6f11047322645c7a6251a42a692967dc5b1c09e7a` |
+
 ## Claim swap implementation
 
 The SDK's `claim-swap-batch` lane builds both sequential settlements and
@@ -663,6 +710,17 @@ The two node report SHA-256 digests were
 `8f1597ef25df9da137085adbd7663afa52b361e6537a1efe1099cb9c76d511d6`
 for Developer and
 `b5e6c4ca7f0f87a5d5ca284eb2c78400cd34d5d28e1379c7f6952fbaa9a659d2`
+for Architect.
+
+The same Work Order pair ran on
+`be15764a0548968598783a70db33fe58211d995c`. Both modes reproduced the
+signed split and measured 1,663,569 cycles in CKB-VM and on the pinned
+node. The paired checker replayed the frozen Developer bundle and
+independently verified the three Architect ELFs. The node report
+SHA-256 digests were
+`6d7dc5b85d9d1f4aac3ace7ca158aa7a18bba1dd62faa3e4872e67ea0d543c05`
+for Developer and
+`d18714c89a7beb2f0ad13ae002c595844a5661af5334ed86af1de95f757604a9`
 for Architect.
 
 ## Acceptance sequence
