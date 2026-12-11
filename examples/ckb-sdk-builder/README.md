@@ -739,6 +739,9 @@ The fixture creates two concentrated pools and two vaults with 600 units
 of backing each. Distinct Claim holders sign opposite-direction exact-input
 orders with a maximum debit of 100 units per trade. Each order crosses an
 authenticated tick. A third wallet funds capacity and the network fee.
+Recipe places the redemption, pool successor and output-only receipt
+for each order. The existing range encoder uses the layout's coordinates
+to place both receipt witnesses and both trailing proofs.
 The node checks a signed redirected payout before admitting the valid
 batch. The paired tool reads the signed predecessor and output Cells,
 reconciles both vaults and reserve pairs, and compares actual node evidence

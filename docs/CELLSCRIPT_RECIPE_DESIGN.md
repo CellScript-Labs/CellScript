@@ -196,6 +196,43 @@ purchase paid 558,694,624 shannons for 5,000 tokens, up from 506,570,216
 shannons under the same 800,000,000-shannon cap. The Claim payout and
 both wallet sweep outputs matched the original approved amounts.
 
+## Claim-funded concentrated swaps
+
+Each exchange requires a Claim redemption, a concentrated pool swap and
+an output-only swap receipt. Recipe binds the payout and residual Claim
+to the redemption, the pool successor and reserves to the swap, and
+the receipt to its own Type group. The receipt reads the named payout
+and pool successor.
+
+The witness builder gets each swap's actual input and output coordinates
+from the Recipe layout. The existing range encoder places the receipt
+witness and the trailing tick proof using those coordinates. The shared
+builder combines that vector with the Claim entry witnesses. The fixture
+compares the signed bytes with the original positional builder, and its
+paired replay recomputes Claim balances, pool reserves and authenticated
+tick crossings from the committed transaction.
+[Reproduction and paired oracle](../examples/ckb-sdk-builder/README.md#atomic-claim-funded-concentrated-swaps)
+
+Developer and Architect ran the same fixture at CellScript
+`074169a480ae8f21aa346ccda32631204d57ba35` on CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea` with CKB SDK v5.1.0 at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. The committed transaction
+matched the signed bytes from `c112f9ebc7fb3e76db331c733b758427bf68dd93`
+in both modes. Its 11,931 signed bytes, 5,183 witness bytes and
+9,358,405 tx-pool cycles stayed within the existing ceilings of 12,288
+bytes, 8,192 witness bytes and 12,000,000 cycles.
+
+The hash of the signed transaction was
+`0xb2e9ac474649f009b5c349af08141ff04fc0f9808b69c970aeb4e2359f396532`.
+Paired assurance replayed 11 Developer bundles from frozen source and
+verified 8 Architect ELFs.
+
+Each Claim spent 58 units to receive 52 units, leaving 542 units in
+the residual Claim and its vault. The two trades crossed ticks 4036
+and 4156. The same commit reproduced all 17 signed transactions in the
+five previously migrated paths using the shared builder. Their paired
+checks also passed the independent accounting and artifact replays.
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and
