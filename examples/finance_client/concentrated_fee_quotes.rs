@@ -94,6 +94,7 @@ impl FeePolicyQuote {
                 share_bps: self.treasury.map_or(0, |treasury| treasury.share_bps),
                 custody,
             },
+            extension: None,
         })
     }
 }

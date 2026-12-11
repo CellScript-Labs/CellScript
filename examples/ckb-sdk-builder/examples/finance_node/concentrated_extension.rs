@@ -1,8 +1,13 @@
 //! Exact deployment and signed custody for concentrated extension fees.
 
 use super::*;
-use crate::swap_fees::{constant_product_extension_settlement, ExtensionAdjustment, ExtensionSettlement};
+use crate::{
+    concentrated_extension_quotes::{ExtensionDeployment, ExtensionQuote},
+    pool_discovery::index_store,
+    route_search::ChainSnapshot,
+};
 use cellscript::package::{CkbTrustedExternalVerifierConfig, PackageManager};
+use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
 
 pub(super) const MAXIMUM_CHARGE: u64 = 10;
 pub(super) const MAXIMUM_REBATE: u64 = 12;
@@ -182,12 +187,6 @@ pub(super) struct Vault {
     revision: u64,
 }
 
-pub(super) struct Trade {
-    pub(super) balances: [u128; 2],
-    pub(super) settlement: ExtensionSettlement,
-    pub(super) refund: u128,
-}
-
 impl Vault {
     pub(super) fn connect(node: &mut Backend, programs: &Programs, pool: &Pool, owner: u8) -> Result<Self> {
         let scope = Scope::new(programs, &pool.key, &pool.identity, node.owner(owner))?;
@@ -197,36 +196,43 @@ impl Vault {
         Ok(vault)
     }
 
-    pub(super) fn prepare(
+    pub(super) fn observe_quote(
         &self,
-        asset: usize,
-        wallet: u128,
-        gross: u128,
-        cap: u128,
-        adjustment: ExtensionAdjustment,
-    ) -> Result<Trade> {
-        let settlement = constant_product_extension_settlement(gross, cap, adjustment)
-            .map_err(|error| anyhow::anyhow!("extension terms: {error:?}"))?;
-        let mut balances = self.balances;
-        balances[asset] = match adjustment {
-            ExtensionAdjustment::None => balances[asset],
-            ExtensionAdjustment::Charge(amount) => {
-                ensure!(amount <= u128::from(MAXIMUM_CHARGE), "extension charge exceeds approved cap");
-                balances[asset].checked_add(amount).context("extension balance overflow")?
-            }
-            ExtensionAdjustment::Rebate(amount) => {
-                ensure!(amount <= u128::from(MAXIMUM_REBATE), "extension rebate exceeds approved cap");
-                balances[asset].checked_sub(amount).context("extension rebate is not prefunded")?
-            }
+        node: &mut Backend,
+        programs: &Programs,
+        pool: &Pool,
+        origin: ChainSnapshot,
+    ) -> Result<ExtensionQuote> {
+        let deployment = programs.extension.as_ref().context("missing extension deployment")?;
+        let mut read_code = |program: &Program| -> Result<ProtocolBundleLiveCellObservation> {
+            let point = node.code_points.get(&program.name).context("extension code was not deployed")?.clone();
+            ensure!(
+                node.deps.iter().any(|dep| dep.out_point() == point && dep.dep_type().as_slice() == [0]),
+                "extension code is outside the admitted dependencies"
+            );
+            let (output, data) = node.refresh(&point)?;
+            Ok(ProtocolBundleLiveCellObservation { out_point: point, output, data })
         };
-        let refund = wallet
-            .checked_sub(settlement.upfront_debit)
-            .context("wallet must fund the full upfront debit")?
-            .checked_add(settlement.rebate)
-            .context("extension refund overflow")?;
-        let maximum = u128::from(crate::concentrated_positions::MAX_AMOUNT);
-        ensure!(balances[asset] <= maximum && refund <= maximum, "extension balance exceeds the asset range");
-        Ok(Trade { balances, settlement, refund })
+        let vault_code = read_code(&deployment.vault)?;
+        let child_code = deployment.child.as_ref().map(read_code).transpose()?;
+        let quote = ExtensionDeployment {
+            pool: &pool.identity,
+            key: &pool.key,
+            authority: &self.scope.owner,
+            vault_code: &vault_code,
+            child_code: child_code.as_ref(),
+            vault_metadata: &deployment.vault.metadata,
+            reserve_metadata: &programs.reserve.metadata,
+            position_code: ckb_hash::blake2b_256(programs.position.code()),
+            receipt_code: ckb_hash::blake2b_256(programs.swap.code()),
+            entry: &deployment.vault.entry,
+        }
+        .discover(origin, &node.rpc, &index_store(&node.run_dir)?, 64, 4096)?;
+        ensure!(
+            quote.vault.cells == self.points && quote.vault.revision == self.revision && quote.vault.balances == self.balances,
+            "the indexed extension custody differs from the committed fixture lineage"
+        );
+        Ok(quote)
     }
 
     pub(super) fn successor(&self, node: &Backend, programs: &Programs, balances: [u128; 2]) -> Result<[Cell; 3]> {

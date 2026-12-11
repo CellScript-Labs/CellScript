@@ -53,7 +53,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [live fee quote](#live-concentrated-position-fee-quotes) follows the current Position and reserve Cells into the collection builder. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. [Shared subscriptions](#non-custodial-position-subscriptions) give multiple local subscribers versioned snapshots with branch continuity. The subscription profile uses best-effort off-chain delivery. Independent integrator evidence remains open. |
 | [#75](https://github.com/CellScript-Labs/CellScript/issues/75) | The [migration client](../../../examples/finance_client/liquidity_migration.rs) plans a withdrawal, optional rebalance and redeposit with exact intermediate balances. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration) executes prefunded migrations across two and three distinct pools. The [fixed-fee same-pool plan](#signed-same-pool-liquidity-migration) reuses withdrawal proceeds with one pool successor and authenticates either a selected swap or a skip. The [destination-pool plan](#signed-migration-with-a-destination-pool-rebalance) performs all three steps with one successor per pool and no token prefunding. The [authorized policy lane](#authorized-migration-between-deployed-pool-policies) settles fixed-fee share migration between distinct export and import ELFs. The [concentrated Position command and permit](#concentrated-position-migration-command-and-permit) quote both live ranges and pass paired CKB-VM admission tests. The [atomic skip branch](#signed-atomic-concentrated-migration-without-a-swap) settles both funding transitions in signed CKB-VM transactions and on the pinned CKB node in both assurance modes. The [selected swap](#selected-destination-swap-in-a-concentrated-position-migration) also settles on the pinned node under both receipt architectures and both assurance modes. The [atomic Claim swap plan](#atomic-exact-output-claim-swaps) compares two exact-output trades and their refunds against sequential settlement. Other command families remain open. |
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
-| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement for the original, return-delta and shared-LP profiles. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. The [governed fee reader](#live-concentrated-fee-policy-quotes) prices from the current policy Cell and joins the authenticated tick state at the same tip. [Bounded discovery for governed swaps](#governed-quotes-in-bounded-route-discovery) carries the exact order and dependencies through signing for all three custody profiles. Further extension policies remain open. |
+| [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement for the original, return-delta and shared-LP profiles. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. The [governed fee reader](#live-concentrated-fee-policy-quotes) prices from the current policy Cell and joins the authenticated tick state at the same tip. [Bounded discovery for governed swaps](#governed-quotes-in-bounded-route-discovery) carries the exact order and dependencies through signing for all three custody profiles. [Live extension charge and rebate routes](#live-concentrated-extension-routes) cover the single-swap wallet and Claim receipts under both extension architectures. Batches and other extension policies need separate quote coverage. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -3608,6 +3608,73 @@ governed report.
 | Independent vault | `95c19d871afe2884d15bb0be99f6210d3ab90e20bc30dd23b9c84384c78f3537` | `f9b4230b8fbc8a9359e673df28cbd140b6d12d6b9c0395f0f011f09c441a36d6` |
 
 [Route and fee policy APIs](../../../examples/finance_client/README.md) · [Pinned-node fixture](../../../examples/ckb-sdk-builder/README.md#governed-concentrated-fees)
+
+#### Live concentrated extension routes
+
+Single-swap route discovery joins the current fee policy, authenticated
+ticks and extension custody at the same confirmed tip. The SDK reads the
+vault and both physical reserves from the scoped Cell index. It checks
+the exact pool and asset commitments, generated layouts, authority and
+Reserve Locks. The quote retains the vault revision, three spent
+OutPoints and exact verifier dependencies. The child route also binds
+the declared result adapter and the deployed child's data hash.
+
+The offer carries an explicit adjustment, the available funding and the
+upfront debit cap. Pool price and amount bounds apply to the pool
+transition. The signed debit cap applies to gross swap input plus any
+extension charge, and a rebate can only draw from the sold asset's
+current vault reserve. Discovery ranks by net spend after any rebate.
+The builder preserves the existing wallet and Claim settlement layouts
+and rechecks the observed custody and code Cells before signing.
+
+The Type and child routes use the same SDK calculation and signing
+inputs. The Type checks the adjustment within its Script group. The
+child route checks the delegated result against the same adjustment
+contract. The evidence checker reads the exact signed command, payer
+funding and physical reserve transitions. It locates the reported
+executables in the committed deployment transactions and matches their
+OutPoints to the signed CellDeps. The existing compiler, grammar,
+artifact verifier, ABI and package resolution cover this integration.
+
+The Type and child fixtures signed the same limits and extension
+commands for both funding sources. All five trades agree on pool debit,
+payout, upfront debit and rebate. A later exact-output order spent six
+units upfront and returned four from its prefunded extension reserve.
+
+| Order | Pool debit | Payout | Upfront debit | Rebate |
+| --- | ---: | ---: | ---: | ---: |
+| Initial exact input | 62 | 52 | 67 | 0 |
+| Exact-output override | 28 | 24 | 28 | 7 |
+| Updated exact input | 24 | 18 | 24 | 0 |
+| Exact input on asset A | 72 | 68 | 75 | 0 |
+| Exact output on asset B | 6 | 5 | 6 | 4 |
+
+The child adds 37 signed bytes per swap for its direct dependency.
+Relative to the Type, it adds 104,420 to 146,466 cycles for wallet
+funding and 71,252 to 162,548 cycles for Claim funding. The largest
+child Claim transaction uses 8,041 bytes, and the highest measured
+cycle count is 5,888,628. The fixture caps swaps at 8,192 bytes and
+6,000,000 cycles. These costs measure the separate verifier and result
+check under the same signed obligations.
+
+Eight runs on pinned CKB 0.207.0 and CKB SDK Rust v5.1.0 committed
+40 routed swaps. Within each funding and verifier profile, both
+assurance modes produced the same ELF hashes, signed swaps, quote
+amounts and custody bindings. Each run records its own reference
+blocks. The paired checks replayed 68 Developer bundles from frozen
+sources and independently verified 36 Architect ELFs. The checker
+rejected two report changes made in both assurance modes. It matched
+the child dependency against the deployment transactions and the
+upfront debit against signed funding and custody movements.
+
+| Funding and verifier | Developer report SHA-256 | Architect report SHA-256 |
+| --- | --- | --- |
+| Wallet, Type | `393ce79d4d3ca052e5f29bec120c2303100186748cdd432c6b9ff715d543ceca` | `666fb6f8aa3e7aaa5c1ff1b93ba499c35d5d2152383774515ad43acf255d28e6` |
+| Wallet, child | `08194bc0277604ff2905f6fb3f53c7850e14a11debf413d4a9d696f5c61dd01c` | `7ca447d95c52b113e4708536af09bb723525af303338b3c9a273e54aa7e61a5c` |
+| Claim, Type | `aa9384205ac7253c585af308c8da4a2f56987eeb5fa7c1c5d5fb5560fc61413c` | `2b44c21a9b09131d9bf2fb23fe823b338a4616574babda040ad0a7ee675116eb` |
+| Claim, child | `da48420ba7e2f2e4ae37cb60b454a0032f8ba2314a71ee737d635f00d9d4c8bf` | `23b956d62fa05246f7676de0ded2b16fbf918d84afab1f988e97091a9bea22b9` |
+
+[Live extension quote API](../../../examples/finance_client/README.md) · [Matched node commands](../../../examples/ckb-sdk-builder/README.md#concentrated-extension-fee-settlement)
 
 ### Concentrated protocol fee custody
 

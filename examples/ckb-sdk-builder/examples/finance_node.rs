@@ -29,6 +29,8 @@ mod claim_swap_plan;
 mod concentrated;
 #[path = "../../finance_client/concentrated_extension_pair.rs"]
 mod concentrated_extension_pair;
+#[path = "../../finance_client/concentrated_extension_quotes.rs"]
+mod concentrated_extension_quotes;
 #[path = "../../finance_client/concentrated_fee_quotes.rs"]
 mod concentrated_fee_quotes;
 #[path = "../../finance_client/concentrated_history.rs"]
@@ -772,6 +774,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
         ("finance_client/cell_index_recovery.rs", include_str!("../../finance_client/cell_index_recovery.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
+        ("finance_client/concentrated_extension_quotes.rs", include_str!("../../finance_client/concentrated_extension_quotes.rs")),
         ("finance_client/concentrated_fee_quotes.rs", include_str!("../../finance_client/concentrated_fee_quotes.rs")),
         ("finance_client/concentrated_position_fees.rs", include_str!("../../finance_client/concentrated_position_fees.rs")),
         ("finance_client/concentrated_extension_pair.rs", include_str!("../../finance_client/concentrated_extension_pair.rs")),

@@ -3,9 +3,11 @@
 use super::{ChainSnapshot, Costs, Identity, IndexedPool, PoolModel, Trade, Unavailable};
 use crate::{
     concentrated_pool::PoolBalances,
+    concentrated_positions::MAX_AMOUNT,
     concentrated_settlement::prepare_treasury_swap,
     concentrated_swaps::{Amount, Direction, Request},
     concentrated_tick_index::TickIndex,
+    swap_fees::{constant_product_extension_settlement, ExtensionAdjustment, ExtensionSettlement},
 };
 use ckb_types::packed::OutPoint;
 
@@ -26,12 +28,80 @@ pub struct FeePolicyBinding {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExtensionVault {
+    pub(crate) origin: ChainSnapshot,
+    pub(crate) pool: Identity,
+    pub(crate) currencies: [Identity; 2],
+    pub(crate) cells: [OutPoint; 3],
+    pub(crate) executable: OutPoint,
+    pub(crate) child: Option<OutPoint>,
+    pub(crate) authority: Identity,
+    pub(crate) revision: u64,
+    pub(crate) balances: [u128; 2],
+    pub(crate) maximum_charge: u64,
+    pub(crate) maximum_rebate: u64,
+}
+
+/// The trader and extension authority supply the agreed adjustment and upfront cap.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ExtensionOffer {
+    pub payer: Identity,
+    pub available: u128,
+    pub maximum_debit: u128,
+    pub adjustment: ExtensionAdjustment,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExtensionPricing {
+    pub vault: ExtensionVault,
+    pub offer: ExtensionOffer,
+    pub settlement: ExtensionSettlement,
+    pub balances: [u128; 2],
+    pub refund: u128,
+}
+
+impl ExtensionVault {
+    fn quote(&self, sold: usize, gross: u64, offer: ExtensionOffer) -> Option<ExtensionPricing> {
+        let admitted = match offer.adjustment {
+            ExtensionAdjustment::None => true,
+            ExtensionAdjustment::Charge(amount) => amount <= u128::from(self.maximum_charge),
+            ExtensionAdjustment::Rebate(amount) => amount <= u128::from(self.maximum_rebate),
+        };
+        let maximum = u128::from(MAX_AMOUNT);
+        if !admitted || offer.payer == self.authority || offer.available > maximum {
+            return None;
+        }
+        let gross = u128::from(gross);
+        let settlement = constant_product_extension_settlement(gross, offer.maximum_debit, offer.adjustment).ok()?;
+        let mut balances = self.balances;
+        balances[sold] = balances[sold].checked_add(settlement.upfront_debit.checked_sub(gross)?)?.checked_sub(settlement.rebate)?;
+        let refund = offer.available.checked_sub(settlement.upfront_debit)?.checked_add(settlement.rebate)?;
+        (balances[sold] <= maximum && refund <= maximum).then(|| ExtensionPricing {
+            vault: self.clone(),
+            offer,
+            settlement,
+            balances,
+            refund,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GovernedPricing {
     pub policy: FeePolicyBinding,
     pub request: Request,
     pub amounts: [u64; 2],
     pub successor: PoolBalances,
     pub protocol_fee: u128,
+    pub extension: Option<ExtensionPricing>,
+}
+
+impl GovernedPricing {
+    pub(super) fn route_amounts(&self) -> Option<[u64; 2]> {
+        let [gross, payout] = self.amounts;
+        let upfront = self.extension.as_ref().map_or(u128::from(gross), |price| price.settlement.upfront_debit);
+        Some([u64::try_from(upfront).ok()?, payout])
+    }
 }
 
 #[derive(Debug)]
@@ -46,6 +116,7 @@ pub struct GovernedBook<'a> {
     pub(crate) limits: [u128; 2],
     pub(crate) step_limit: usize,
     pub(crate) policy: FeePolicyBinding,
+    pub(crate) extension: Option<(ExtensionVault, ExtensionOffer)>,
 }
 
 impl GovernedBook<'_> {
@@ -57,6 +128,18 @@ impl GovernedBook<'_> {
             model: PoolModel::Governed(self),
             costs,
         }
+    }
+
+    pub fn with_extension(mut self, vault: &ExtensionVault, offer: ExtensionOffer) -> Result<Self, Unavailable> {
+        if self.policy.custody != FeeCustody::InPoolTreasury
+            || vault.origin != self.origin
+            || vault.pool != self.pool
+            || vault.currencies != self.currencies
+        {
+            return Err(Unavailable::IncompleteExtensionState);
+        }
+        self.extension = Some((vault.clone(), offer));
+        Ok(self)
     }
 
     pub(super) fn unavailable(&self, origin: ChainSnapshot, pool: &IndexedPool<'_>) -> Option<Unavailable> {
@@ -92,12 +175,17 @@ impl GovernedBook<'_> {
             self.policy.share_bps,
             self.policy.custody == FeeCustody::IndependentTreasury,
         )?;
+        let extension = match &self.extension {
+            Some((vault, offer)) => Some(vault.quote(side, plan.input, *offer)?),
+            None => None,
+        };
         Some(GovernedPricing {
             policy: self.policy.clone(),
             request,
             amounts: [plan.input, plan.output],
             successor: plan.successor,
             protocol_fee: plan.protocol_fee,
+            extension,
         })
     }
 }

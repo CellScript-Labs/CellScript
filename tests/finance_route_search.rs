@@ -27,7 +27,7 @@ mod swap_fees;
 
 use ckb_types::{packed, prelude::*};
 use quote::{Direction, PoolState};
-use route_search::governed::{FeeCustody, FeePolicyBinding, GovernedBook};
+use route_search::governed::{ExtensionOffer, ExtensionVault, FeeCustody, FeePolicyBinding, GovernedBook};
 use route_search::{
     discover, discover_direct_split, discover_split, ChainSnapshot, Costs, IndexedPool, PoolModel, RoutePlan, RoutePlanError, Search,
     SearchError, SplitSearch, Trade, Unavailable,
@@ -399,6 +399,7 @@ fn governed_routes_bind_policy_and_preserve_price_limited_debits() {
             limits: [4_218_353_309, 4_372_972_750],
             step_limit: 4,
             policy: FeePolicyBinding { state: out_point(21), executable: out_point(22), revision: 9, share_bps, custody },
+            extension: None,
         };
         let pool = book.indexed_pool(costs);
         let market = [pool.clone(), fixed_pool(12, [A, C], 50_000, 1)];
@@ -431,6 +432,110 @@ fn governed_routes_bind_policy_and_preserve_price_limited_debits() {
         assert!(split.best.is_none());
         assert_eq!(split.unavailable, [([20; 32], Unavailable::StandaloneSettlementRequired)]);
     }
+}
+
+#[test]
+fn extension_routes_bind_separate_pool_and_wallet_caps_and_rank_funded_rebates() {
+    use swap_fees::ExtensionAdjustment::{Charge, Rebate};
+
+    let root = hex::decode("d4475c985f6b3e055d2300d495dca07c76f66fd318fb6928c654208999aa6d93").unwrap().try_into().unwrap();
+    let ticks = concentrated_tick_index::TickIndex::reconstruct(
+        [20; 32],
+        root,
+        [
+            (4036, concentrated_tick_index::Tick { gross: 100_000, net: 100_000, growth_outside: [0; 2] }),
+            (4156, concentrated_tick_index::Tick { gross: 100_000, net: -100_000, growth_outside: [0; 2] }),
+        ],
+    )
+    .unwrap();
+    let balances = concentrated_pool::PoolBalances {
+        price: 1 << 32,
+        tick: 4096,
+        liquidity: 300_000,
+        root,
+        principal: [1_000_000; 2],
+        position_fees: [0; 2],
+        protocol_fees: [0; 2],
+        growth: [0; 2],
+        surplus: [0; 2],
+        revision: 0,
+    };
+    let book = || GovernedBook {
+        origin: CHAIN,
+        pool: [20; 32],
+        predecessor: out_point(20),
+        currencies: [A, C],
+        balances,
+        ticks: &ticks,
+        rates: [30, 900],
+        limits: [4_218_353_309, 4_372_972_750],
+        step_limit: 4,
+        policy: FeePolicyBinding {
+            state: out_point(21),
+            executable: out_point(22),
+            revision: 9,
+            share_bps: 2500,
+            custody: FeeCustody::InPoolTreasury,
+        },
+        extension: None,
+    };
+    let vault = ExtensionVault {
+        origin: CHAIN,
+        pool: [20; 32],
+        currencies: [A, C],
+        cells: [out_point(23), out_point(24), out_point(25)],
+        executable: out_point(26),
+        child: Some(out_point(27)),
+        authority: [28; 32],
+        revision: 7,
+        balances: [12, 0],
+        maximum_charge: 10,
+        maximum_rebate: 12,
+    };
+    let costs = fixed_pool(20, [A, C], 100_000, 1).costs;
+    let original = discover(CHAIN, &[book().indexed_pool(costs)], request(Trade::ExactOutput { output: 1000, maximum_input: 2000 }))
+        .unwrap()
+        .best
+        .unwrap()
+        .amounts[0];
+    let trade = Trade::ExactOutput { output: 1000, maximum_input: original };
+    let charge = ExtensionOffer { payer: [29; 32], available: 2000, maximum_debit: u128::from(original) + 8, adjustment: Charge(8) };
+    let quote = |offer| {
+        let book = book().with_extension(&vault, offer).unwrap();
+        discover(CHAIN, &[book.indexed_pool(costs)], request(trade)).unwrap().best
+    };
+    let charged = quote(charge).unwrap();
+    let extension = charged.legs[0].governed.as_ref().unwrap().extension.as_ref().unwrap();
+    assert_eq!(charged.amounts, [original + 8, 1000]);
+    assert_eq!(extension.balances, [20, 0]);
+    assert_eq!(extension.vault, vault);
+    assert_eq!(RoutePlan::from(&charged).validate([A, C], trade), Ok(()));
+    assert!(quote(ExtensionOffer { maximum_debit: u128::from(original) + 7, ..charge }).is_none());
+    assert!(quote(ExtensionOffer { available: u128::from(original), ..charge }).is_none());
+    assert!(quote(ExtensionOffer { adjustment: Charge(11), ..charge }).is_none());
+    assert!(quote(ExtensionOffer { payer: vault.authority, ..charge }).is_none());
+    assert!(quote(ExtensionOffer { adjustment: Rebate(13), ..charge }).is_none());
+
+    let rebate = ExtensionOffer { adjustment: Rebate(12), ..charge };
+    let booked = book().with_extension(&vault, rebate).unwrap();
+    let competitor = (90_000..100_000)
+        .find_map(|reserve| {
+            let other = fixed_pool(12, [A, C], reserve, 1);
+            let quoted = discover(CHAIN, std::slice::from_ref(&other), request(trade)).unwrap().best?;
+            (quoted.amounts[0] == original - 6).then_some(other)
+        })
+        .unwrap();
+    let market = [booked.indexed_pool(costs), competitor];
+    let discounted = discover(CHAIN, &market, request(trade)).unwrap().best.unwrap();
+    let extension = discounted.legs[0].governed.as_ref().unwrap().extension.as_ref().unwrap();
+    assert_eq!(discounted.amounts, [original, 1000]);
+    assert_eq!(extension.settlement.rebate, 12);
+    assert_eq!(extension.balances, [0, 0]);
+
+    let reversed = Search { currency_in: C, currency_out: A, ..request(Trade::ExactOutput { output: 1000, maximum_input: 2000 }) };
+    assert!(discover(CHAIN, &market[..1], reversed).unwrap().best.is_none());
+    let stale = ExtensionVault { origin: ChainSnapshot { tip: [7; 32], ..CHAIN }, ..vault.clone() };
+    assert_eq!(book().with_extension(&stale, rebate).unwrap_err(), Unavailable::IncompleteExtensionState);
 }
 
 #[test]

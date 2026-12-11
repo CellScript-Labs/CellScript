@@ -244,6 +244,24 @@ signing. A policy update can spend the quoted dependency while the pool
 OutPoint stays live.
 [Governed fee fixture](../ckb-sdk-builder/README.md#governed-concentrated-fees)
 
+[Single-swap extension discovery](concentrated_extension_quotes.rs) reads
+the unique live vault for the admitted pool and extension executable. It
+opens both sibling reserves through the scoped Cell index and checks
+their generated data layouts, asset Types, Reserve Locks and backing.
+The snapshot retains the vault revision and the executable and child
+OutPoints at the same confirmed tip as the fee policy and tick state.
+
+Use `GovernedBook::with_extension` with the discovered vault and the
+agreed `ExtensionOffer`. The offer specifies the trader, available
+sold-asset funding, the upfront debit cap and an adjustment. The order
+retains its own pool input or output limits. The route reports the
+upfront debit before any rebate, ranks by net spend and checks the
+adjustment against the live caps and sold-asset reserve. Wallet
+settlement returns unused funding and rebate together. Claim
+settlement reduces the live backing by the upfront debit and pays any
+rebate separately. Resolve the selected Cells and recheck freshness
+before signing. [Wallet and Claim fixtures](../ckb-sdk-builder/README.md#concentrated-extension-fee-settlement)
+
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and
 data with the node's transaction-pool view. It rechecks the tip after the

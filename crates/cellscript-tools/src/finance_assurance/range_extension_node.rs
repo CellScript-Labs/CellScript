@@ -115,6 +115,7 @@ impl Ledger {
         sold: usize,
         proof: &[u8],
         claim: Option<&mut claims::Ledger>,
+        route: &Value,
     ) -> Result<(u128, Value)> {
         let raw = tx.raw();
         let (pool, receipt_slot, holder, vault_input, vault_output) = if claim.is_some() { (3, 7, 2, 6, 9) } else { (0, 3, 3, 5, 6) };
@@ -170,6 +171,24 @@ impl Ledger {
             );
             observation["wallet_opening"] = json!(wallet);
             observation["wallet_closing"] = json!(refund);
+        }
+        if !route.is_null() {
+            let funding = reserve_amount(&inputs[holder].1)?;
+            let refund =
+                funding.checked_sub(upfront).and_then(|amount| amount.checked_add(rebate)).context("invalid route funding")?;
+            ensure!(
+                route["cells"] == json!(self.tip.each_ref().map(|point| hex0x(point.as_slice())))
+                    && route["revision"] == word(vault, 240)?
+                    && hex_field(route, "payer")? == inputs[holder].0.lock().calc_script_hash().as_slice()
+                    && route["opening"] == json!(opening)
+                    && route["closing"] == json!(closing)
+                    && route["upfront_debit"] == json!(upfront)
+                    && route["rebate"] == json!(rebate)
+                    && route["funding"] == json!(funding)
+                    && route["refund"] == json!(refund)
+                    && hex_field(route, "command")? == proof[24..56],
+                "live extension route differs from signed custody, adjustment, or funding"
+            );
         }
         self.advance(&raw, inputs, (vault_input, vault_output), closing)?;
         Ok((gross, observation))

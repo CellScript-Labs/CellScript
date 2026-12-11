@@ -776,6 +776,13 @@ balances and collect protocol fees under the independently declared beneficiary.
 The comparison checks actual signed Cells and witness amounts, reconciles the
 LP and protocol balances, and reports cycles and signed bytes.
 
+The single-swap builder selects the route using the live extension vault
+and its sibling reserves at the pool's quoted tip. It verifies the
+selected CellDeps and checks custody freshness before signing. The paired
+tool recovers the exact extension executable coordinates from deployment
+transactions and reconciles the route's upfront cap, debit, rebate and
+vault balances against the signed transaction.
+
 [Application contract and signed layouts](../finance/concentrated-extension/README.md)
 
 For a second comparison with Claim funding, use the same four-run procedure

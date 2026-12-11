@@ -13,7 +13,11 @@ use crate::{
         treasury_swap_proof, SwapWitness, STEPS,
     },
     route_quote_rpc::{observe_freshness, QuoteFreshness},
-    route_search::{discover, governed::GovernedPricing, Costs, RoutePlan, Search, Trade},
+    route_search::{
+        discover,
+        governed::{ExtensionOffer, GovernedPricing},
+        Costs, RoutePlan, Search, Trade,
+    },
 };
 use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
 
@@ -169,8 +173,15 @@ fn quote_route(
     pool: &Pool,
     observed: &TickSnapshot,
     request: Request,
+    extension: Option<(&crate::concentrated_extension_quotes::ExtensionQuote, ExtensionOffer)>,
 ) -> Result<GovernedPricing> {
     let book = policy.route_book(&pool.key, &pool.identity, observed, [request.price_limit; 2], request.step_limit)?;
+    let book = match extension {
+        Some((quote, offer)) => {
+            book.with_extension(&quote.vault, offer).map_err(|error| anyhow::anyhow!("governed extension: {error:?}"))?
+        }
+        None => book,
+    };
     let costs = Costs {
         fee_shannons: crate::backend::FEE,
         occupied_shannons: 1_000_000_000_000,
@@ -246,8 +257,22 @@ impl Trader {
         let policy = quote_fee_policy(node, programs, pool)?;
         let observed = observe_ticks(node, programs, pool, policy_tip(&policy), TickRead::Cold)?;
         ensure!(observed.state == self.state, "range fee order has a stale pool predecessor");
-        let routed = self.extension.is_none().then(|| quote_route(node, &policy, pool, &observed, request)).transpose()?;
-        let request = routed.as_ref().map_or_else(|| policy.price(request), |pricing| pricing.request);
+        let owner = node.owner(self.wallet.key);
+        let bought = usize::from(request.direction == Direction::AToB);
+        let sold = 1 - bought;
+        let claim = self.claims.as_ref().map(|claims| &claims[sold]);
+        let funding = claim.map_or(&self.assets[sold], |claim| &claim.ticket);
+        let funds = value(node, funding)?;
+        let live_extension =
+            self.extension.as_ref().map(|vault| vault.observe_quote(node, programs, pool, policy.origin)).transpose()?;
+        let offer = ExtensionOffer {
+            payer: script_hash(&owner),
+            available: funds,
+            maximum_debit: terms.maximum_wallet_debit,
+            adjustment: terms.adjustment,
+        };
+        let routed = quote_route(node, &policy, pool, &observed, request, live_extension.as_ref().map(|quote| (quote, offer)))?;
+        let request = routed.request;
         let identity = script_hash(&pool.identity);
         let opening = Snapshot {
             price: observed.balances.price,
@@ -263,9 +288,9 @@ impl Trader {
         let plan = prepare_treasury_swap(identity, observed.balances, observed.index, request, share, external)
             .context("unquotable governed swap")?;
         ensure!(
-            routed.as_ref().is_none_or(|quote| quote.amounts == [plan.input, plan.output]
-                && quote.successor == plan.successor
-                && quote.protocol_fee == plan.protocol_fee),
+            routed.amounts == [plan.input, plan.output]
+                && routed.successor == plan.successor
+                && routed.protocol_fee == plan.protocol_fee,
             "governed route differs from the executable settlement proof"
         );
         ensure!(
@@ -274,21 +299,11 @@ impl Trader {
             "governed swap differs from the independent quote"
         );
 
-        let owner = node.owner(self.wallet.key);
-        let bought = usize::from(request.direction == Direction::AToB);
-        let sold = 1 - bought;
-        let claim = self.claims.as_ref().map(|claims| &claims[sold]);
         let claim_funding = claim.is_some();
         let (state_input, state_output, vault_input, vault_output) = if claim_funding { (3, 4, 6, 9) } else { (0, 0, 5, 6) };
-        let funding = claim.map_or(&self.assets[sold], |claim| &claim.ticket);
-        let funds = value(node, funding)?;
-        let extension_trade = self
-            .extension
-            .as_ref()
-            .map(|vault| vault.prepare(sold, funds, u128::from(plan.input), terms.maximum_wallet_debit, terms.adjustment))
-            .transpose()?;
-        let rebate = extension_trade.as_ref().map_or(0, |trade| trade.settlement.rebate);
-        let debit = extension_trade.as_ref().map_or(u128::from(plan.input), |trade| trade.settlement.upfront_debit);
+        let extension_trade = routed.extension.as_ref();
+        let rebate = extension_trade.map_or(0, |trade| trade.settlement.rebate);
+        let debit = extension_trade.map_or(u128::from(plan.input), |trade| trade.settlement.upfront_debit);
         let refund = funds.checked_sub(debit).context("insufficient governed funding")?;
         let mut inputs = Vec::new();
         let mut outputs = Vec::new();
@@ -315,7 +330,7 @@ impl Trader {
         outputs.push(cell(owner.clone(), Some(receipt), programs.swap.data("SwapReceipt", &order)?));
         if !claim_funding {
             outputs.push(payout);
-            let wallet_change = extension_trade.as_ref().map_or(refund, |trade| trade.refund);
+            let wallet_change = extension_trade.map_or(refund, |trade| trade.refund);
             outputs.push(token_cell(&programs.asset, node, &pool.key.assets[sold], self.wallet.key, wallet_change)?);
         } else {
             outputs.push(if rebate == 0 {
@@ -333,7 +348,7 @@ impl Trader {
             outputs.extend(vault.successor(programs, balances)?);
             vault_deposit = Some(balances);
         }
-        if let Some((vault, trade)) = self.extension.as_ref().zip(extension_trade.as_ref()) {
+        if let Some((vault, trade)) = self.extension.as_ref().zip(extension_trade) {
             inputs.extend_from_slice(&vault.points);
             outputs.extend(vault.successor(node, programs, trade.balances)?);
         }
@@ -373,18 +388,24 @@ impl Trader {
             }
             node.build(&inputs, outputs.clone(), expected.len(), witnesses)
         };
-        let command = extension_trade.as_ref().map(|trade| trade.settlement.witness);
-        let revision = routed.as_ref().map_or(policy.revision, |quote| quote.policy.revision);
-        let mut dependency = policy.dependency();
-        if let Some(quote) = &routed {
-            dependency = dependency.as_builder().out_point(quote.policy.state.clone()).build();
-        }
+        let command = extension_trade.map(|trade| trade.settlement.witness);
+        let revision = routed.policy.revision;
+        let dependency = policy.dependency().as_builder().out_point(routed.policy.state.clone()).build();
         let raw = build(node, revision, command)?;
         let tx = raw.as_advanced_builder().cell_dep(dependency).build();
-        if let Some(quote) = &routed {
+        let contains_code = |point: &packed::OutPoint| {
+            tx.cell_deps().into_iter().any(|dep| dep.out_point() == *point && dep.dep_type().as_slice() == [0])
+        };
+        ensure!(
+            contains_code(&routed.policy.executable),
+            "governed route executable is missing from the signed transaction dependencies"
+        );
+        if let Some(price) = extension_trade {
             ensure!(
-                tx.cell_deps().into_iter().any(|dep| dep.out_point() == quote.policy.executable && dep.dep_type().as_slice() == [0]),
-                "governed route executable is missing from the signed transaction dependencies"
+                inputs[vault_input..vault_input + 3] == price.vault.cells
+                    && contains_code(&price.vault.executable)
+                    && price.vault.child.as_ref().is_none_or(contains_code),
+                "extension route inputs or executables differ from the signed transaction"
             );
         }
         if let Some(old) = terms.stale_revision {
@@ -392,7 +413,7 @@ impl Trader {
             node.reject(&stale, &programs.swap, "range-fee-rejects-stale-revision", 5)?;
             node.reject(&raw, &programs.swap, "range-fee-rejects-missing-policy", 5)?;
         }
-        if let Some((vault, trade)) = self.extension.as_ref().zip(extension_trade.as_ref()) {
+        if let Some((vault, trade)) = self.extension.as_ref().zip(extension_trade) {
             let verifier = extension::vault_program(programs)?;
             let variant = |node: &Backend, command| -> Result<_> {
                 Ok(build(node, policy.revision, Some(command))?.as_advanced_builder().cell_dep(policy.dependency()).build())
@@ -456,6 +477,10 @@ impl Trader {
         }
         let freshness = policy.freshness(&node.rpc)?;
         ensure!(freshness == QuoteFreshness::Current, "pool fee policy changed before signing: {freshness:?}");
+        if let Some(quote) = &live_extension {
+            let freshness = quote.freshness(&node.rpc)?;
+            ensure!(freshness == QuoteFreshness::Current, "extension vault changed before signing: {freshness:?}");
+        }
         let (signed, admission) = submit_with_budget(node, programs, &tx, BUDGET)?;
         let label = terms.label.unwrap_or(match request.amount {
             Amount::ExactOutput { .. } => "range-fee-exact-output-override",
@@ -471,8 +496,18 @@ impl Trader {
             "policy":prefixed(policy_cell.out_point.as_slice()),"policy_executable":prefixed(executable.out_point.as_slice()),
             "revision":policy.revision,"rate_bps":request.fee_bps,"share_bps":share,
             "beneficiary":policy.treasury.map(|treasury| prefixed(&treasury.beneficiary)),
-            "route_amounts":routed.as_ref().map(|quote|quote.amounts),
-            "route_protocol_fee":routed.as_ref().map(|quote|quote.protocol_fee),
+            "route_amounts":routed.amounts,
+            "route_protocol_fee":routed.protocol_fee,
+            "route_extension":extension_trade.map(|price| json!({
+                "cells":price.vault.cells.each_ref().map(|point| prefixed(point.as_slice())),
+                "executable":prefixed(price.vault.executable.as_slice()),
+                "child":price.vault.child.as_ref().map(|point| prefixed(point.as_slice())),
+                "revision":price.vault.revision,"payer":prefixed(&price.offer.payer),
+                "opening":price.vault.balances,"closing":price.balances,
+                "upfront_debit":price.settlement.upfront_debit,"rebate":price.settlement.rebate,
+                "funding":price.offer.available,"refund":price.refund,
+                "command":prefixed(&price.settlement.witness),
+            })),
         });
         for (point, output) in points.iter().zip(expected) {
             ensure!(node.refresh(point)? == output, "governed swap final Cell differs from the signed quote");

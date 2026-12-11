@@ -273,7 +273,8 @@ fn trade(
     let (specified, limit) = (u128::from(word(order, 72)?), u128::from(word(order, 80)?));
     let tape = witness_args(&tx, shape.0.max(shape.1) + pool_output)?.output_type().to_opt().context("missing fee tape")?.raw_data();
     let (gross, adjustment) = if let Some((extension, claim)) = extension {
-        let (gross, observation) = extension.trade(&tx, &inputs, sold, &tape, claim)?;
+        let route = &case["live_fee_quote"]["route_extension"];
+        let (gross, observation) = extension.trade(&tx, &inputs, sold, &tape, claim, route)?;
         (gross, Some(observation))
     } else {
         (reserve_amount(balance)?.checked_sub(reserve_amount(change)?).context("wallet balance increased")?, None)
@@ -496,6 +497,34 @@ fn collection(case: &Value, previous: &Value, policy: &Policy, ledger: Option<&m
     Ok(json!({"opening":opening,"paid":amounts,"closing":closing,"tick_root":hex0x(&after[240..272])}))
 }
 
+fn extension_executables(cases: &BTreeMap<&str, &Value>, programs: &Value) -> Result<(packed::OutPoint, Option<packed::OutPoint>)> {
+    let vault = programs["concentrated-extension"].as_str().context("missing deployed extension executable hash")?;
+    let child = programs["concentrated-extension-child"].as_str();
+    let mut found = BTreeMap::new();
+    for (name, case) in cases {
+        if !name.starts_with(BOOTSTRAP) {
+            continue;
+        }
+        ensure!(case["status"] == "node-committed", "missing confirmed extension deployment");
+        let raw = signed(case)?.raw();
+        for (slot, data) in raw.outputs_data().into_iter().enumerate() {
+            let data = data.raw_data();
+            if data.is_empty() {
+                continue;
+            }
+            let digest = hex0x(&crate::crypto::ckb_blake2b256(&data)?);
+            if digest == vault || Some(digest.as_str()) == child {
+                let point = packed::OutPoint::new(raw.calc_tx_hash(), u32::try_from(slot)?);
+                ensure!(found.insert(digest, point).is_none(), "multiple deployed copies of an extension executable");
+            }
+        }
+    }
+    Ok((
+        found.remove(vault).context("missing deployed extension executable")?,
+        child.map(|hash| found.remove(hash).context("missing deployed child executable")).transpose()?,
+    ))
+}
+
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
     let lane = developer["selected_lane"].as_str().context("missing concentrated fee lane")?;
     if matches!(lane, "concentrated-extension-pair-type" | "concentrated-extension-pair-child") {
@@ -576,13 +605,18 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     let fee_code = &developer["protocol_elf_hashes"]["concentrated-fee-policy"];
     let has_live_reader = developer["application_compiled_source_hashes"]["finance_client/concentrated_fee_quotes.rs"].is_string();
     let has_governed_route = developer["application_compiled_source_hashes"]["finance_client/governed_route.rs"].is_string();
+    let has_extension_route =
+        developer["application_compiled_source_hashes"]["finance_client/concentrated_extension_quotes.rs"].is_string();
     let committed = |name: &str| {
         let case = cases.get(name).copied().context("missing governed fee settlement")?;
         ensure!(replays.contains(&case), "{name}: missing paired committed governed bundle");
         if has_live_reader && matches!(name, INITIAL | OVERRIDE | UPDATED | EXTENSION_A | EXTENSION_B) {
             ensure!(case["live_fee_quote"].is_object(), "{name}: missing live fee quote");
         }
-        if has_governed_route && !pays_extension && matches!(name, INITIAL | OVERRIDE | UPDATED) {
+        if has_governed_route
+            && (!pays_extension || has_extension_route)
+            && matches!(name, INITIAL | OVERRIDE | UPDATED | EXTENSION_A | EXTENSION_B)
+        {
             let route = &case["live_fee_quote"];
             ensure!(
                 route["route_amounts"].is_array() && route["route_protocol_fee"].is_number(),
@@ -606,6 +640,7 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         );
     }
     if pays_extension {
+        let executables = has_extension_route.then(|| extension_executables(&cases, &developer["protocol_elf_hashes"])).transpose()?;
         let mut ledger = extension::Ledger::open(committed(GENESIS)?, &first, &developer["protocol_elf_hashes"])?;
         let prefund_case = committed(PREFUND)?;
         let prefund = ledger.manage(prefund_case, committed("range-extension-seed-wallet")?, [1, 3], [8, 40])?;
@@ -630,6 +665,19 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         ] {
             let case = committed(name)?;
             let raw = signed(case)?.raw();
+            if let Some((vault, child)) = &executables {
+                let route = &case["live_fee_quote"]["route_extension"];
+                let dependency = |point: &packed::OutPoint| {
+                    raw.cell_deps().into_iter().any(|dep| dep.out_point() == *point && dep.dep_type().as_slice() == [0])
+                };
+                ensure!(
+                    hex_field(route, "executable")? == vault.as_slice()
+                        && route["child"] == json!(child.as_ref().map(|point| hex0x(point.as_slice())))
+                        && dependency(vault)
+                        && child.as_ref().is_none_or(dependency),
+                    "{name}: live extension executables differ from the deployed signed dependencies"
+                );
+            }
             let predecessor = signed(previous)?.raw();
             let previous_hash = predecessor.calc_tx_hash();
             let offset = if claim_extension { 3 } else { 0 };
@@ -965,6 +1013,14 @@ pub(super) fn compare_extension(type_route: &Value, child_route: &Value) -> Resu
         let a = case(type_route, name)?;
         let b = case(child_route, name)?;
         if matches!(name, INITIAL | OVERRIDE | UPDATED | EXTENSION_A | EXTENSION_B) {
+            let command = |case: &Value| -> Result<_> {
+                let tx = signed(case)?;
+                let raw = tx.raw();
+                let slot = raw.inputs().len().max(raw.outputs().len()) + if claim { 4 } else { 0 };
+                let tape = witness_args(&tx, slot)?.output_type().to_opt().context("missing signed extension tape")?.raw_data();
+                Ok(tape.get(24..56).context("truncated extension command")?.to_vec())
+            };
+            ensure!(command(a)? == command(b)?, "{name}: the extension routes signed different adjustments or wallet caps");
             let a = signed(a)?.raw();
             let b = signed(b)?.raw();
             let output = |raw: &packed::RawTransaction, index| -> Result<_> {

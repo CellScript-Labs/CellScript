@@ -214,7 +214,7 @@ impl RoutePlan<'_> {
         let mut predecessors = BTreeSet::new();
         let mut amounts = [0u64; 2];
         let mut inventory = None;
-        let mut governed = false;
+        let mut governed = None;
         for path in self.paths {
             if path.len() > MAX_ROUTE_HOPS {
                 return Err(RoutePlanError::Bounds);
@@ -250,10 +250,10 @@ impl RoutePlan<'_> {
                     if ordered != trade {
                         return Err(RoutePlanError::TradeLimit);
                     }
-                    if pricing.amounts != leg.amounts {
+                    if pricing.route_amounts() != Some(leg.amounts) {
                         return Err(RoutePlanError::AmountMismatch);
                     }
-                    governed = true;
+                    governed = Some(pricing);
                 }
                 if !currencies.insert(leg.currencies[1]) {
                     return Err(RoutePlanError::RepeatedCurrency);
@@ -274,15 +274,16 @@ impl RoutePlan<'_> {
         if amounts != self.amounts {
             return Err(RoutePlanError::AmountMismatch);
         }
+        let pool_input = governed.map_or(amounts[0], |pricing| pricing.amounts[0]);
         let funded = |cap: u64| match inventory {
             Some(fees) => fees.gross_debit.checked_add(fees.unused_input) == Some(u128::from(cap)),
-            None if governed => amounts[0] <= cap,
+            None if governed.is_some() => pool_input <= cap,
             None => amounts[0] == cap,
         };
         let admitted = match trade {
             Trade::ExactInput { gross, minimum_output } => funded(gross) && amounts[1] >= minimum_output,
             Trade::ExactOutput { output, maximum_input } => {
-                amounts[1] == output && amounts[0] <= maximum_input && (inventory.is_none() || funded(maximum_input))
+                amounts[1] == output && pool_input <= maximum_input && (inventory.is_none() || funded(maximum_input))
             }
         };
         admitted.then_some(()).ok_or(RoutePlanError::TradeLimit)
@@ -333,7 +334,7 @@ fn oriented_quote(pool: &IndexedPool<'_>, asset_in: Identity, trade: Trade) -> O
         }
         PoolModel::Governed(book) => {
             let priced = book.quote(asset_in, trade)?;
-            let [input, output] = priced.amounts;
+            let [input, output] = priced.route_amounts()?;
             (input, output, Some(book.balances.root), None, Some(priced))
         }
         PoolModel::Inventory { snapshot, effects } => {
@@ -418,12 +419,15 @@ fn amount_rank(candidate: [u64; 2], candidate_fee: u128, current: [u64; 2], curr
 }
 
 fn compare(candidate: &Route, current: &Route, trade: Trade) -> Ordering {
-    let rebate = |route: &Route| match route.legs.first().and_then(|leg| leg.inventory.as_ref()) {
-        Some(priced) => match priced.quote.fees.extension {
-            ExtensionAdjustment::Rebate(amount) => amount,
+    let rebate = |route: &Route| {
+        let Some(leg) = route.legs.first() else { return 0 };
+        if let Some(price) = leg.governed.as_ref().and_then(|pricing| pricing.extension.as_ref()) {
+            return price.settlement.rebate;
+        }
+        match leg.inventory.as_ref().map(|priced| priced.quote.fees.extension) {
+            Some(ExtensionAdjustment::Rebate(amount)) => amount,
             _ => 0,
-        },
-        None => 0,
+        }
     };
     let spend = (u128::from(current.amounts[0]) + rebate(candidate)).cmp(&(u128::from(candidate.amounts[0]) + rebate(current)));
     let amount = match trade {
