@@ -142,6 +142,14 @@ run. Both Developer frozen-source bundle reports reproduced, and
 standalone production verification checked all five deployed Architect
 ELFs. The ordinary native-pool lane also passed on its CKB 0.207.0 pin.
 
+A paired rerun on CellScript `7dff15783da85e7d642bf5ae498538161875013d`
+reconciled the same four fills, the 3,980-unit replenishment and the
+402,400,703-shannon input from the signed Cells. Its Developer and
+Architect rebalance transactions used the closing wallet OutPoints from
+their respective Fiber peers. Each signed transaction occupied 2,438
+bytes, with 313 witness bytes. All five deployed ELFs matched byte for
+byte. Developer measured 3,024,131 cycles and Architect measured 2,995,769.
+
 | Evidence SHA-256 | Developer | Architect |
 | --- | --- | --- |
 | Node report | `36bd20675bcd3a0e950b9118ac9f251440e366c467eac0da7c16dcfce4de6f6c` | `913987b8d4064a152b134cede72407d69d3541c7ce4052d8cb861094251aff93` |
