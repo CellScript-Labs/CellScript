@@ -3,6 +3,7 @@
 mod accounts;
 mod constant_routes;
 mod extension_campaign;
+mod funded_route;
 mod migration_campaign;
 mod native_campaign;
 mod native_mixed;
@@ -35,6 +36,9 @@ const LANES: &[&str] = &[
     "native-pool",
     "split-route",
     "fee-tiers",
+    "pool-route",
+    "route-hook-child",
+    "route-hook-receipt",
     "native-mixed-claim-swap",
     "native-mixed-claim-sweep",
     "native-mixed-sweep-recovery",
@@ -342,6 +346,8 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut replay = Vec::new();
     let mut routed_settlements = BTreeSet::new();
     let route_cases = constant_routes::cases(lane);
+    let funded = matches!(lane, "pool-route" | "route-hook-child" | "route-hook-receipt");
+    let mut funded_recipes = BTreeMap::<&str, usize>::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
     let standalone_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_SOURCE].is_string();
     let composed_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_POOL_SOURCE].is_string();
@@ -388,6 +394,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 ensure!(!bootstrap || !kicked_off, "bootstrap funding appeared after campaign execution");
                 kicked_off |= !bootstrap;
                 let tx = validate_signed(dev)?;
+                if funded && funded_route::check(lane, name, dev, arc, &tx)? {
+                    *funded_recipes.entry(name).or_default() += 1;
+                }
                 if route_cases.contains(&name) {
                     ensure!(routed_settlements.insert(name), "{name}: repeated routed settlement");
                     constant_routes::check_case(name, dev, arc, &mut ledger, &mut replay)?;
@@ -442,7 +451,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 }));
             }
             Some("matched") => {
-                if extension || !route_cases.is_empty() || matches!(lane, "backed-claims" | "native-pool") {
+                if extension || funded || !route_cases.is_empty() || matches!(lane, "backed-claims" | "native-pool") {
                     ensure!(dev == arc, "{name}: paired financial observations differ");
                 }
                 if let Some(range) = &mut range {
@@ -478,11 +487,45 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                         .with_context(|| format!("{name}: signed migration history"))?;
                 }
             }
+            Some("original-committed-depth-observed")
+                if lane == "pool-route" && name == "durable-unknown-submission-follows-original-actual-node-transaction" =>
+            {
+                ensure!(
+                    dev["new_economic_operation_executed"] == false
+                        && arc["new_economic_operation_executed"] == false
+                        && dev["original_transaction_hash"] == arc["original_transaction_hash"]
+                        && steps.last().is_some_and(|step| step["transaction_hash"] == dev["original_transaction_hash"]),
+                    "recovery observation differs from the recorded posting"
+                );
+            }
+            Some("conflict-observed") if lane == "pool-route" && name == "two-builders-one-authentic-pool-predecessor" => {
+                ensure!(
+                    dev["new_economic_retry_executed"] == false
+                        && arc["new_economic_retry_executed"] == false
+                        && dev["shared_pool_predecessor"] == arc["shared_pool_predecessor"],
+                    "pool observation differs from the recorded posting"
+                );
+            }
             other => anyhow::bail!("{name}: unsupported campaign observation {other:?}"),
         }
     }
     ensure!(!replay.is_empty() && !ledger.issued.is_empty(), "campaign lacks signed financial evidence");
     ensure!(routed_settlements.len() == route_cases.len(), "constant-product route coverage is incomplete");
+    if funded {
+        let hooked = lane.starts_with("route-hook-");
+        for (case, required) in [
+            (funded_route::FUND, 2 + usize::from(hooked)),
+            (funded_route::INPUT, 1),
+            (funded_route::OUTPUT, 1),
+            (funded_route::UNWRAP, 2),
+            (funded_route::REFUND, usize::from(hooked)),
+        ] {
+            ensure!(
+                funded_recipes.get(case).copied().unwrap_or_default() == required,
+                "{case}: incomplete funded route Recipe evidence"
+            );
+        }
+    }
 
     let range = range.map(range_campaign::Campaign::finish).transpose()?;
     let route = route.map(route_campaign::Campaign::finish).transpose()?;

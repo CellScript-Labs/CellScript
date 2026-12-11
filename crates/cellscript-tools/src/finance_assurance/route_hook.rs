@@ -16,10 +16,10 @@ const OVER_BUDGET: &str = "route-hook-rejects-excess-reserve-growth";
 const RECOVER: &str = "route-hook-authorizer-recovers-the-rejected-intent";
 
 #[derive(PartialEq, Eq)]
-struct Posting {
+pub(super) struct Posting {
     inputs: [u128; 4],
     outputs: [u128; 4],
-    movement: [u128; 3],
+    pub(super) movement: [u128; 3],
 }
 
 fn amount(cells: &[Cell], slot: usize) -> Result<u128> {
@@ -164,10 +164,29 @@ fn reconcile(
             "receipt differs from the exact ordered two-pool approval"
         );
     }
+    let posting = routed_posting(&inputs, &outputs, mode)?;
+    let [x, y, _] = posting.movement;
+    let inside_limits = x * 10_000 <= posting.inputs[0] * 125 && y * 10_000 <= posting.inputs[2] * 250;
+    ensure!(inside_limits == approved, "policy outcome differs from the two independently scoped caps");
+    if approved {
+        let observed = &case["route_hook"];
+        ensure!(
+            observed["approval"] == hex0x(&approval) && observed["manager"] == hex0x(manager_origin.as_slice()),
+            "reported approval differs from the actual route operation"
+        );
+    }
+    Ok(posting)
+}
+
+pub(super) fn routed_posting(inputs: &[Cell], outputs: &[Cell], mode: u64) -> Result<Posting> {
+    ensure!(inputs.len() >= 10 && outputs.len() >= 11, "missing funded route Cells");
+    let bounds = &inputs[8];
+    ensure!(bounds.1.len() == 328 && mode <= 1, "unexpected route descriptor or amount mode");
+    let route = bounds.0.lock();
     let reserves =
         |cells: &[Cell]| -> Result<[u128; 4]> { Ok([amount(cells, 1)?, amount(cells, 2)?, amount(cells, 4)?, amount(cells, 5)?]) };
-    let before = reserves(&inputs)?;
-    let after = reserves(&outputs)?;
+    let before = reserves(inputs)?;
+    let after = reserves(outputs)?;
     let x = after[0].checked_sub(before[0]).context("first sold reserve did not grow")?;
     let y = before[1].checked_sub(after[1]).context("first bought reserve did not pay")?;
     let z = before[3].checked_sub(after[3]).context("second bought reserve did not pay")?;
@@ -175,8 +194,8 @@ fn reconcile(
     ensure!(
         movement.iter().all(|value| *value > 0)
             && after[2] == before[2] + y
-            && amount(&inputs, 6)? == amount(&outputs, 6)? + x
-            && amount(&outputs, 7)? == z
+            && amount(inputs, 6)? == amount(outputs, 6)? + x
+            && amount(outputs, 7)? == z
             && inputs[6].0.lock() == route
             && outputs[6].0.lock() == route
             && outputs[7].0.lock() == route,
@@ -188,15 +207,6 @@ fn reconcile(
         "route settles outside signed bounds"
     );
     price(before, movement, [word(&inputs[0].1, 192)?.into(), word(&inputs[3].1, 192)?.into()], mode)?;
-    let inside_limits = x * 10_000 <= before[0] * 125 && y * 10_000 <= before[2] * 250;
-    ensure!(inside_limits == approved, "policy outcome differs from the two independently scoped caps");
-    if approved {
-        let observed = &case["route_hook"];
-        ensure!(
-            observed["approval"] == hex0x(&approval) && observed["manager"] == hex0x(manager_origin.as_slice()),
-            "reported approval differs from the actual route operation"
-        );
-    }
     Ok(Posting { inputs: before, outputs: after, movement })
 }
 

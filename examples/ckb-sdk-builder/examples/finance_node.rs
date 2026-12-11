@@ -937,6 +937,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/operations_limits.rs", include_str!("finance_node/operations_limits.rs")),
         ("finance_node/pool_discovery.rs", include_str!("finance_node/pool_discovery.rs")),
         ("finance_node/route.rs", include_str!("finance_node/route.rs")),
+        ("finance_node/funded_route_recipe.rs", include_str!("finance_node/funded_route_recipe.rs")),
         ("finance_node/split_route.rs", include_str!("finance_node/split_route.rs")),
         ("finance_node/route_guard.rs", include_str!("finance_node/route_guard.rs")),
         ("finance_client/route_hook.rs", include_str!("../../finance_client/route_hook.rs")),

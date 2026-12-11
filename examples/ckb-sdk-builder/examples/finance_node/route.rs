@@ -2,16 +2,20 @@
 
 use super::{
     backend::{cell, prefixed, Backend, CELL_CAPACITY, FEE},
-    bundle, checked_operation,
+    bundle, checked_operation, checked_operation_for_programs,
     protocol::{self, Pool, Programs, Wallet},
     quote,
+    recipe_builder::Candidate,
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use cellscript::EntryWitnessArg as Arg;
 use cellscript_ckb_adapter::recovery::RecoverySubject;
 use ckb_types::{core::TransactionView, packed, prelude::*};
 use serde_json::json;
+
+#[path = "funded_route_recipe.rs"]
+mod recipe;
 
 fn bound(asset: &packed::Script, amount: u128) -> AssetAmountBound {
     AssetAmountBound { asset: asset.clone(), encoding: AmountEncoding::U128Le, amount }
@@ -35,7 +39,13 @@ struct Action {
     single_action: bool,
 }
 
-fn submit(node: &mut Backend, programs: &Programs, tx: &TransactionView, action: Action) -> Result<Vec<packed::OutPoint>> {
+fn submit(
+    node: &mut Backend,
+    programs: &Programs,
+    reference: &TransactionView,
+    recipe: Option<&Candidate>,
+    action: Action,
+) -> Result<Vec<packed::OutPoint>> {
     let id = ckb_hash::blake2b_256([action.label.as_bytes(), action.identity.as_slice()].concat());
     let intent = FinanceIntent::new(FinanceIntentParameters {
         operation_id: id.into(),
@@ -50,7 +60,10 @@ fn submit(node: &mut Backend, programs: &Programs, tx: &TransactionView, action:
         maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
     })?;
     if action.single_action {
-        let observed = tx
+        let recipe = recipe.context("missing route funding Recipe")?;
+        recipe.check_reference(reference)?;
+        let observed = recipe
+            .transaction
             .inputs()
             .into_iter()
             .map(|input| {
@@ -62,15 +75,25 @@ fn submit(node: &mut Backend, programs: &Programs, tx: &TransactionView, action:
                 }
             })
             .collect::<Vec<_>>();
-        intent.verify_candidate(tx, &observed)?;
-        let points = node.commit(&node.sign(tx)?, action.label)?;
+        intent.verify_candidate(&recipe.transaction, &observed)?;
+        let signed = node.sign(&recipe.transaction)?;
+        ensure!(signed.data().as_slice() == node.sign(reference)?.data().as_slice(), "Recipe changed the signed route funding");
+        let points = node.commit(&signed, action.label)?;
+        recipe.record_settlement(node, serde_json::Value::Null)?;
         node.records.last_mut().context("missing single action commitment")?["application_policy"] = json!({
             "candidate_constraints":"checked-against-actual-resolved-inputs-and-packed-outputs",
             "adapter_path":"ordinary-single-action","custom_groups":1,
             "protocol_bundle_evidence":"not-applicable-fewer-than-two-custom-groups","durable_recovery_journal":"not-used-for-this-funding-step"});
         return Ok(points);
     }
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
+    let installed = programs.all();
+    if let Some(recipe) = recipe {
+        let prepared = recipe.prepare(node, &installed, reference)?;
+        let points = checked_operation_for_programs(node, &installed, &prepared, intent, action.label, None, Some(reference))?;
+        recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())?;
+        return Ok(points);
+    }
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &installed, node, reference)?;
     checked_operation(node, programs, &prepared, intent, action.label)
 }
 
@@ -87,6 +110,7 @@ fn initialise_pool(
         node,
         programs,
         &unsigned,
+        None,
         Action {
             label: "initialise-authentic-route-pool",
             owner: node.owner(wallet.key),
@@ -145,25 +169,24 @@ fn prepare(programs: &Programs, node: &mut Backend, pools: &[Pool; 2], user: &mu
     let funding = user.funding()?;
     let held = protocol::value(node, &user.a)?;
     let capacity = cell(controller.clone(), None, vec![]);
-    let unsigned = node.build(
-        &[user.a.clone(), funding],
-        vec![
-            cell(
-                controller.clone(),
-                Some(pools[0].assets[0].clone()),
-                programs.asset.data("AssetData", &[("amount", held.to_le_bytes().to_vec())])?,
-            ),
-            (capacity.0.as_builder().capacity(5 * CELL_CAPACITY).build(), capacity.1),
-            cell(controller.clone(), None, data.clone()),
-            cell(node.owner(user.key), None, vec![]),
-        ],
-        3,
-        vec![programs.asset.witness(&[])?],
-    )?;
+    let inputs = [user.a.clone(), funding];
+    let outputs = [
+        cell(
+            controller.clone(),
+            Some(pools[0].assets[0].clone()),
+            programs.asset.data("AssetData", &[("amount", held.to_le_bytes().to_vec())])?,
+        ),
+        (capacity.0.as_builder().capacity(5 * CELL_CAPACITY).build(), capacity.1),
+        cell(controller.clone(), None, data.clone()),
+        cell(node.owner(user.key), None, vec![]),
+    ];
+    let opened = recipe::fund(node, programs, &inputs, &outputs)?;
+    let unsigned = node.build(&inputs, outputs.into(), 3, vec![programs.asset.witness(&[])?])?;
     let points = submit(
         node,
         programs,
         &unsigned,
+        Some(&opened),
         Action {
             label: "fund-authenticated-x-only-route-intent",
             owner: node.owner(user.key),
@@ -177,6 +200,20 @@ fn prepare(programs: &Programs, node: &mut Backend, pools: &[Pool; 2], user: &mu
         },
     )?;
     Ok(Intent { controller, data, points: points[..3].to_vec() })
+}
+
+fn pool_witness(programs: &Programs, mode: u64, q: quote::SwapQuote, [input, output]: [u64; 2]) -> Result<packed::WitnessArgs> {
+    programs.pool.witness(&[
+        Arg::U64(if mode == 0 { 5 } else { 7 }),
+        Arg::U64(input),
+        Arg::U64(output),
+        Arg::U128(q.amount_in),
+        Arg::U128(if mode == 0 { 0 } else { q.amount_out }),
+        Arg::U128(0),
+        Arg::U128(0),
+        Arg::U128(if mode == 0 { q.amount_out } else { 0 }),
+        Arg::Hash([0; 32]),
+    ])
 }
 
 fn execute_route(
@@ -235,20 +272,6 @@ fn execute_route(
         cell(intent.controller.clone(), None, intent.data.clone()),
         node.live[&authority].clone(),
     ]);
-    let args = |index: usize| {
-        let q = quotations[index];
-        programs.pool.witness(&[
-            Arg::U64(if mode == 0 { 5 } else { 7 }),
-            Arg::U64((index * 3) as u64),
-            Arg::U64((index * 3) as u64),
-            Arg::U128(q.amount_in),
-            Arg::U128(if mode == 0 { 0 } else { q.amount_out }),
-            Arg::U128(0),
-            Arg::U128(0),
-            Arg::U128(if mode == 0 { q.amount_out } else { 0 }),
-            Arg::Hash([0; 32]),
-        ])
-    };
     let mut inputs = [pools[0].points.clone(), pools[1].points.clone(), intent.points.clone(), vec![authority.clone()]].concat();
     let approval = if let Some(hook) = &programs.route_hook {
         Some(hook.append_manager(node, &mut inputs, &mut outputs, manager.context("missing route manager funding")?, mode)?)
@@ -258,13 +281,13 @@ fn execute_route(
     let headers = approval.map_or_else(Vec::new, |_| vec![node.network_domain.pack()]);
     let unsigned = node.build_with_header_deps(
         &inputs,
-        outputs,
+        outputs.clone(),
         8,
         vec![
-            args(0)?,
+            pool_witness(programs, mode, quotations[0], [0, 0])?,
             programs.asset.witness(&[])?,
             programs.asset.witness(&[])?,
-            args(1)?,
+            pool_witness(programs, mode, quotations[1], [3, 3])?,
             packed::WitnessArgs::default(),
             programs.asset.witness(&[])?,
             programs.route.witness(&[Arg::U64(mode), Arg::U64(8), Arg::U64(9)])?,
@@ -322,10 +345,16 @@ fn execute_route(
         programs,
         if mode == 0 { "c3-exact-input-late-reject-recipient" } else { "c3-exact-output-late-reject-recipient" },
     )?;
+    let routed = recipe::settle(
+        node,
+        programs,
+        recipe::Settlement { inputs: &inputs, outputs: &outputs, tails, headers: &headers, quotations: &quotations, mode },
+    )?;
     let points = submit(
         node,
         programs,
         &unsigned,
+        Some(&routed),
         Action {
             label: if mode == 0 {
                 "actual-two-distinct-pool-exact-input-route"
@@ -360,13 +389,16 @@ fn execute_route(
     let authority = user.funding()?;
     let x = protocol::value(node, &points[6])?;
     let z = protocol::value(node, &points[7])?;
+    let release_inputs = [points[8].clone(), points[6].clone(), points[7].clone(), points[9].clone(), authority];
+    let release_outputs = [
+        protocol::token(programs, node, &pools[0].assets[0], user.key, x)?,
+        protocol::token(programs, node, &pools[1].assets[1], user.key, z)?,
+        cell(node.owner(user.key), None, vec![]),
+    ];
+    let released = recipe::release(node, programs, &release_inputs, &release_outputs, true)?;
     let unsigned = node.build(
-        &[points[8].clone(), points[6].clone(), points[7].clone(), points[9].clone(), authority],
-        vec![
-            protocol::token(programs, node, &pools[0].assets[0], user.key, x)?,
-            protocol::token(programs, node, &pools[1].assets[1], user.key, z)?,
-            cell(node.owner(user.key), None, vec![]),
-        ],
+        &release_inputs,
+        release_outputs.into(),
         2,
         vec![
             programs.route.witness(&[Arg::U64(2), Arg::U64(3), Arg::U64(4)])?,
@@ -378,6 +410,7 @@ fn execute_route(
         node,
         programs,
         &unsigned,
+        Some(&released),
         Action {
             label: "actual-route-authorizer-unwraps-residual-assets-and-capacity",
             owner: intent.controller.clone(),
@@ -410,15 +443,15 @@ fn recover_rejected_intent(
     let balance = protocol::value(node, &intent.points[0])?;
     let mut inputs = intent.points;
     inputs.push(authority);
-    let tx = node.build(
-        &inputs,
-        vec![protocol::token(programs, node, asset, user.key, balance)?, cell(node.owner(user.key), None, vec![])],
-        1,
-        vec![programs.route.witness(&[Arg::U64(2), Arg::U64(2), Arg::U64(3)])?],
-    )?;
-    let points = bundle::submit_checked_with_budget(
+    let outputs = [protocol::token(programs, node, asset, user.key, balance)?, cell(node.owner(user.key), None, vec![])];
+    let released = recipe::release(node, programs, &inputs, &outputs, false)?;
+    let tx = node.build(&inputs, outputs.into(), 1, vec![programs.route.witness(&[Arg::U64(2), Arg::U64(2), Arg::U64(3)])?])?;
+    let installed = programs.all();
+    let prepared = released.prepare(node, &installed, &tx)?;
+    let points = released.submit(
         node,
-        &programs.all(),
+        &installed,
+        prepared,
         &tx,
         "route-hook-authorizer-recovers-the-rejected-intent",
         &super::CommitBudget { cycles: 12_000_000, transaction_bytes: 8192, witness_bytes: 1024 },
