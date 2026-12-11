@@ -273,6 +273,17 @@ impl ComparedCandidate {
         self.recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())
     }
 
+    pub(super) fn submit(
+        &self,
+        node: &mut Backend,
+        installed: &[&Program],
+        label: &str,
+        budget: &CommitBudget,
+    ) -> Result<Vec<packed::OutPoint>> {
+        let prepared = self.prepare(node, installed)?;
+        self.recipe.submit(node, installed, prepared, &self.reference, label, budget)
+    }
+
     pub(super) fn execute(
         &self,
         node: &mut Backend,

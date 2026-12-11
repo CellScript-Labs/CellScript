@@ -26,8 +26,11 @@ use super::{
     bundle,
     claim_accounting::{estimate, Action, Holding, Operation, Vault, VaultBalances, WalletAsset},
     claim_cells::{hash, ClaimCells, ClaimDeployment},
+    pool_operation_recipe::{compose, Operation as PoolOperation},
     protocol::{self, deploy_and_fund, issue_asset, token_cell, value, Pool, SwapAmount, Wallet},
-    quote, CommitBudget,
+    quote,
+    recipe_builder::ComparedCandidate,
+    CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::EntryWitnessArg::U64;
@@ -351,7 +354,8 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     alice.b = pool_funding;
     let assets = [a.asset.clone(), b.asset.clone()];
     let (mut pool, opening) = protocol::initialise(&programs.pool, node, &mut alice, assets, 30, 1, 100_000, 500_000)?;
-    let created = submit(node, programs, &opening, "claims-create-authentic-constant-product-pool")?;
+    let candidate = compose(node, &programs.pool, &pool, PoolOperation::Initialise, opening)?;
+    let created = submit_recipe(node, programs, &candidate, "claims-create-authentic-constant-product-pool")?;
     pool.points = created[..3].to_vec();
     swap_claim(node, programs, &mut pool, &mut a, &mut alice, &swapped[3], 123)?;
     swap_claim(node, programs, &mut pool, &mut b, &mut bob, &swapped[7], 325)?;
@@ -556,15 +560,40 @@ pub(super) fn observe_vault(node: &mut Backend, vault: &Position) -> Result<Vaul
 }
 
 fn submit(node: &mut Backend, programs: &Programs, tx: &TransactionView, label: &str) -> Result<Vec<packed::OutPoint>> {
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
-    let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    let installed = programs.all();
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &installed, node, tx)?;
+    let (signed, signing) = prepared.sign(&installed, node)?;
+    submit_prepared(node, &prepared, &signed, &signing, label)
+}
+
+fn submit_recipe(
+    node: &mut Backend,
+    programs: &Programs,
+    candidate: &ComparedCandidate,
+    label: &str,
+) -> Result<Vec<packed::OutPoint>> {
+    let installed = programs.all();
+    let prepared = candidate.prepare(node, &installed)?;
+    let (signed, signing) = candidate.sign(node, &installed, &prepared)?;
+    let points = submit_prepared(node, &prepared, &signed, &signing, label)?;
+    candidate.record(node, &prepared)?;
+    Ok(points)
+}
+
+fn submit_prepared(
+    node: &mut Backend,
+    prepared: &bundle::Prepared,
+    signed: &TransactionView,
+    signing: &cellscript_ckb_adapter::ProtocolBundleSignedTransactionEvidence,
+    label: &str,
+) -> Result<Vec<packed::OutPoint>> {
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
-    let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
-    let pool = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
-    BUDGET.check(&signed, dry.aggregate_cycles.max(pool.tx_pool_cycles))?;
-    let submission = acceptance.submit_signed_protocol_bundle(&signed, &signing, &pool)?;
+    let dry = acceptance.dry_run_signed_protocol_bundle(signed, &prepared.materialization, signing)?;
+    let pool = acceptance.test_signed_protocol_bundle(signed, &prepared.materialization, signing, &dry)?;
+    BUDGET.check(signed, dry.aggregate_cycles.max(pool.tx_pool_cycles))?;
+    let submission = acceptance.submit_signed_protocol_bundle(signed, signing, &pool)?;
     node.complete_submitted(
-        &signed,
+        signed,
         label,
         json!({"formal_bundle":prepared.report,"signing":signing,"signed_node_execution":dry,"tx_pool":pool,"submission":submission}),
     )

@@ -88,7 +88,9 @@ fn initialise(
 ) -> Result<Pool> {
     let (fee, nonce, [a, b]) = configuration;
     let (mut pool, tx) = protocol::initialise_with_controller(programs, controller, node, wallet, assets, fee, nonce, a, b)?;
-    let points = bundle::submit_checked_with_budget(node, entries, &tx, "initialise-pool-with-migration-policy", &BUDGET)?;
+    use crate::pool_operation_recipe::{initialise as genesis_recipe, Entries};
+    let candidate = genesis_recipe(node, Entries { controller: (controller, &pool.controller), lp: (&programs.lp, &pool.lp) }, tx)?;
+    let points = candidate.submit(node, entries, "initialise-pool-with-migration-policy", &BUDGET)?;
     pool.points = points[..3].to_vec();
     wallet.a = points[3].clone();
     wallet.b = points[4].clone();

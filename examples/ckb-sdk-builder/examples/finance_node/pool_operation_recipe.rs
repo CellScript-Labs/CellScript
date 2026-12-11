@@ -1,7 +1,7 @@
 //! Bind the ordinary pool, wallet and LP groups to a standalone Recipe.
 
 use super::{
-    backend::Backend,
+    backend::{Backend, Program},
     protocol::{Pool, Programs},
     recipe_builder::{group_entry, ComparedCandidate, RecipeBuilder},
 };
@@ -10,7 +10,7 @@ use cellscript::protocol_bundle::{
     recipe::{RecipeAction, RecipeRole},
     ProtocolCellLocation::{Input, Output},
 };
-use ckb_types::core::TransactionView;
+use ckb_types::{core::TransactionView, packed};
 
 #[derive(Clone, Copy)]
 pub(super) enum Operation {
@@ -27,6 +27,19 @@ pub(super) fn compose(
     operation: Operation,
     reference: TransactionView,
 ) -> Result<ComparedCandidate> {
+    compose_bound(node, Entries { controller: (&programs.pool, &pool.controller), lp: (&programs.lp, &pool.lp) }, operation, reference)
+}
+
+pub(super) struct Entries<'a> {
+    pub(super) controller: (&'a Program, &'a packed::Script),
+    pub(super) lp: (&'a Program, &'a packed::Script),
+}
+
+pub(super) fn initialise(node: &Backend, entries: Entries<'_>, reference: TransactionView) -> Result<ComparedCandidate> {
+    compose_bound(node, entries, Operation::Initialise, reference)
+}
+
+fn compose_bound(node: &Backend, entries: Entries<'_>, operation: Operation, reference: TransactionView) -> Result<ComparedCandidate> {
     let mut recipe = RecipeBuilder::default();
     let (inputs, outputs) = super::recipe_builder::transaction_cells(&reference);
     let (pool_head, wallet_inputs, lp_input) = match (operation, inputs.as_slice()) {
@@ -47,7 +60,7 @@ pub(super) fn compose(
         RecipeAction {
             inputs: pool_ports[..pool_head.len()].to_vec(),
             outputs: pool_ports.to_vec(),
-            entry: Some(group_entry(&programs.pool, Input, "state", &pool.controller)?),
+            entry: Some(group_entry(entries.controller.0, Input, "state", entries.controller.1)?),
             ..Default::default()
         },
         pool_head.iter().cloned(),
@@ -69,7 +82,7 @@ pub(super) fn compose(
                 outputs: share_outputs.iter().map(|port| (*port).into()).collect(),
                 results: share_outputs.is_empty().then(|| "burn".into()).into_iter().collect(),
                 requires: requires.clone(),
-                entry: Some(group_entry(&programs.lp, if lp_input.is_some() { Input } else { Output }, "shares", &pool.lp)?),
+                entry: Some(group_entry(entries.lp.0, if lp_input.is_some() { Input } else { Output }, "shares", entries.lp.1)?),
                 ..Default::default()
             },
             lp_input,

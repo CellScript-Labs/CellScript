@@ -2,7 +2,8 @@
 
 use super::{
     backend::{cell, prefixed, Backend, CELL_CAPACITY, FEE},
-    bundle, checked_operation, checked_operation_for_programs,
+    checked_operation_for_programs,
+    pool_operation_recipe::{compose, Operation},
     protocol::{self, Pool, Programs, Wallet},
     quote,
     recipe_builder::Candidate,
@@ -43,7 +44,7 @@ fn submit(
     node: &mut Backend,
     programs: &Programs,
     reference: &TransactionView,
-    recipe: Option<&Candidate>,
+    recipe: &Candidate,
     action: Action,
 ) -> Result<Vec<packed::OutPoint>> {
     let id = ckb_hash::blake2b_256([action.label.as_bytes(), action.identity.as_slice()].concat());
@@ -60,7 +61,6 @@ fn submit(
         maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
     })?;
     if action.single_action {
-        let recipe = recipe.context("missing route funding Recipe")?;
         recipe.check_reference(reference)?;
         let observed = recipe
             .transaction
@@ -87,14 +87,10 @@ fn submit(
         return Ok(points);
     }
     let installed = programs.all();
-    if let Some(recipe) = recipe {
-        let prepared = recipe.prepare(node, &installed, reference)?;
-        let points = checked_operation_for_programs(node, &installed, &prepared, intent, action.label, None, Some(reference))?;
-        recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())?;
-        return Ok(points);
-    }
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &installed, node, reference)?;
-    checked_operation(node, programs, &prepared, intent, action.label)
+    let prepared = recipe.prepare(node, &installed, reference)?;
+    let points = checked_operation_for_programs(node, &installed, &prepared, intent, action.label, None, Some(reference))?;
+    recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())?;
+    Ok(points)
 }
 
 fn initialise_pool(
@@ -106,11 +102,12 @@ fn initialise_pool(
 ) -> Result<Pool> {
     let (a, b, fee, nonce) = if second { (200_000, 600_000, 50, 102) } else { (100_000, 500_000, 30, 101) };
     let (mut pool, unsigned) = protocol::initialise(programs, node, wallet, assets, fee, nonce, a, b)?;
+    let candidate = compose(node, programs, &pool, Operation::Initialise, unsigned)?;
     let points = submit(
         node,
         programs,
-        &unsigned,
-        None,
+        &candidate.reference,
+        &candidate.recipe,
         Action {
             label: "initialise-authentic-route-pool",
             owner: node.owner(wallet.key),
@@ -186,7 +183,7 @@ fn prepare(programs: &Programs, node: &mut Backend, pools: &[Pool; 2], user: &mu
         node,
         programs,
         &unsigned,
-        Some(&opened),
+        &opened,
         Action {
             label: "fund-authenticated-x-only-route-intent",
             owner: node.owner(user.key),
@@ -354,7 +351,7 @@ fn execute_route(
         node,
         programs,
         &unsigned,
-        Some(&routed),
+        &routed,
         Action {
             label: if mode == 0 {
                 "actual-two-distinct-pool-exact-input-route"
@@ -410,7 +407,7 @@ fn execute_route(
         node,
         programs,
         &unsigned,
-        Some(&released),
+        &released,
         Action {
             label: "actual-route-authorizer-unwraps-residual-assets-and-capacity",
             owner: intent.controller.clone(),

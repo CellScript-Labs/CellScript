@@ -171,6 +171,8 @@ mod settlement;
 #[path = "../../finance_client/settlement_batch.rs"]
 #[allow(dead_code)]
 mod settlement_batch;
+#[path = "finance_node/share_holdings_recipe.rs"]
+mod share_holdings_recipe;
 #[path = "../../finance_client/share_portfolio.rs"]
 #[allow(dead_code)]
 mod share_portfolio;
@@ -970,6 +972,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/signed_intent.rs", include_str!("../../finance_client/signed_intent.rs")),
         ("finance_node/temporal.rs", include_str!("finance_node/temporal.rs")),
         ("finance_node/portfolio.rs", include_str!("finance_node/portfolio.rs")),
+        ("finance_node/share_holdings_recipe.rs", include_str!("finance_node/share_holdings_recipe.rs")),
         ("finance_node/settlement.rs", include_str!("finance_node/settlement.rs")),
         ("finance_node/allocation.rs", include_str!("finance_node/allocation.rs")),
         ("finance_node/resource_limits.rs", include_str!("finance_node/resource_limits.rs")),

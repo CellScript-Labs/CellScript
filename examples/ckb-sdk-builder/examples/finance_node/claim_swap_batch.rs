@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::claim_swap_plan::{quote_claim_swaps, ClaimSwapLeg, ClaimSwapQuote, MAX_LEGS};
+use crate::pool_operation_recipe::{compose, Operation};
 use cellscript::runtime_errors::CellScriptRuntimeError;
 use serde::Serialize;
 
@@ -77,7 +78,8 @@ fn open_pools(
 ) -> Result<[Pool; 2]> {
     let mut open = |fee, nonce, a, b| -> Result<Pool> {
         let (mut pool, tx) = protocol::initialise(&programs.pool, node, provider, assets.clone(), fee, nonce, a, b)?;
-        let points = submit(node, programs, &tx, "claim-swap-initialise-and-provide")?;
+        let candidate = compose(node, &programs.pool, &pool, Operation::Initialise, tx)?;
+        let points = submit_recipe(node, programs, &candidate, "claim-swap-initialise-and-provide")?;
         pool.points = points[..3].to_vec();
         provider.a = points[3].clone();
         provider.b = points[4].clone();

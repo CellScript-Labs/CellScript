@@ -300,7 +300,15 @@ pub(super) fn run(
     }
     let assets = protocol::issue_assets(programs, node, &mut owner, &mut delegate)?;
     let (mut pool, create) = protocol::initialise(programs, node, &mut owner, assets, 30, 1, 100_000, 500_000)?;
-    let outputs = node.commit(&node.sign(&create)?, "bootstrap-live-pool-for-the-matched-intent-paths")?;
+    let genesis =
+        crate::pool_operation_recipe::compose(node, programs, &pool, crate::pool_operation_recipe::Operation::Initialise, create)?;
+    let prepared = genesis.prepare(node, &admitted)?;
+    let (signed, signing) = genesis.sign(node, &admitted, &prepared)?;
+    let outputs = node.commit(&signed, "bootstrap-live-pool-for-the-matched-intent-paths")?;
+    genesis.record(node, &prepared)?;
+    let record = node.records.last_mut().context("missing intent pool genesis")?;
+    record["formal_bundle"] = prepared.report;
+    record["signing"] = serde_json::to_value(signing)?;
     pool.points = outputs[..3].to_vec();
     owner.a = outputs[3].clone();
     owner.b = outputs[4].clone();

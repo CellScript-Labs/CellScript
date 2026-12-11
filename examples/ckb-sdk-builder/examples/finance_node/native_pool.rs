@@ -17,6 +17,7 @@ use super::{
         ReserveCommitments,
     },
     native_pool_cells::{native_output, NativePoolCells, NativePoolDeployment},
+    pool_operation_recipe::{initialise as genesis_recipe, Entries},
     protocol::{self, Programs, Wallet},
     quote::{self, Direction, PoolState},
     CommitBudget,
@@ -103,10 +104,6 @@ pub(super) fn wallet_principal(node: &Backend, point: &packed::OutPoint) -> Resu
     Ok(measure(output, data.len()).map_err(|error| anyhow::anyhow!("{error:?}"))?.available.into())
 }
 
-fn submit(node: &mut Backend, deployment: &Programs, tx: &TransactionView, label: &str) -> Result<Vec<packed::OutPoint>> {
-    submit_checked(node, &programs(deployment), tx, label)
-}
-
 pub(super) fn submit_checked(
     node: &mut Backend,
     installed: &[&Program],
@@ -119,7 +116,13 @@ pub(super) fn submit_checked(
 pub(super) fn initialise(node: &mut Backend, programs: &Programs, token: packed::Script, provider: &mut Wallet) -> Result<Pool> {
     let (mut pool, transaction) = initialise_candidate(node, programs, token, provider, false)?;
     let tx = node.build(&transaction.inputs, transaction.outputs, 7, transaction.witnesses)?;
-    let points = submit(node, programs, &tx, "native-pool-initialise-real-reserves")?;
+    let candidate = genesis_recipe(
+        node,
+        Entries { controller: (&programs.pool, &pool.cells.controller), lp: (&programs.lp, &pool.cells.lp) },
+        tx,
+    )?;
+    let installed = self::programs(programs);
+    let points = candidate.submit(node, &installed, "native-pool-initialise-real-reserves", &BUDGET)?;
     pool.observe(node, &points, pool.state, 0)?;
     Ok(pool)
 }

@@ -2,12 +2,13 @@
 
 use super::{
     backend::{cell, prefixed, Backend, CELL_CAPACITY, FEE},
-    operations,
+    bundle, operations,
     pool_operation_recipe::{compose, Operation},
     protocol,
     protocol::{Pool, Programs, Wallet},
     recipe_builder::ComparedCandidate,
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
+    share_holdings_recipe::{compose as holdings_recipe, Operation as Holdings},
     share_portfolio::{Continuity, ShareHolding, SharePortfolio, ShareScope, ShareSubscription, ShareUpdate},
     CommitBudget,
 };
@@ -48,7 +49,8 @@ pub fn run(
         1,
         vec![programs.lp.witness(&[])?],
     )?;
-    second.lp = Some(node.commit_with_budget(&node.sign(&tx)?, "portfolio-merge-share-cells", Some(&BUDGET))?[0].clone());
+    let merged = holdings_recipe(node, programs, &pool, Holdings::Merge, tx)?;
+    second.lp = Some(merged.submit(node, &programs.all(), "portfolio-merge-share-cells", &BUDGET)?[0].clone());
     let merged = observer.poll(node, &pool, "merged")?;
     ensure!(merged[1].total == amount && merged[1].removed.len() == 2 && merged[1].added.len() == 1, "merge should preserve shares");
 
@@ -94,8 +96,13 @@ fn transfer_with_reorg(
         2,
         vec![programs.lp.witness(&[])?],
     )?;
-    let signed = node.sign(&tx)?;
-    node.commit_with_budget(&signed, "portfolio-transfer", Some(&BUDGET))?;
+    let transfer = holdings_recipe(node, programs, pool, Holdings::Transfer, tx)?;
+    let installed = programs.all();
+    let prepared = transfer.prepare(node, &installed)?;
+    let (signed, signing) = transfer.sign(node, &installed, &prepared)?;
+    let bundle_hash = prepared.report["offline_report"]["bundle_hash"].clone();
+    bundle::commit_prepared(node, prepared, signed.clone(), signing, "portfolio-transfer", &BUDGET)?;
+    transfer.recipe.record_settlement(node, bundle_hash.clone())?;
     let first_inclusion = observer.poll(node, pool, "transfer-first-inclusion")?;
     ensure!(
         first_inclusion[0].total == circulating - TRANSFERRED
@@ -119,6 +126,7 @@ fn transfer_with_reorg(
     node.live = before_live;
     node.node.rpc("generate_block", vec![])?;
     let points = node.commit_with_budget(&signed, "portfolio-reinclude-identical-transfer", Some(&BUDGET))?;
+    transfer.recipe.record_settlement(node, bundle_hash)?;
     let replaced = observer.poll(node, pool, "transfer-reincluded")?;
     let current = replaced[1].added.first().context("missing reincluded share Cell")?;
     ensure!(

@@ -4,6 +4,7 @@ use super::{
     backend::{cell, prefixed, Backend, CELL_CAPACITY, FEE},
     order,
     order_composition_recipe::{self, submit},
+    pool_operation_recipe::{compose, Operation},
     protocol::{self, Programs, Wallet},
     quote,
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntentParameters},
@@ -57,10 +58,11 @@ pub fn run(
     node.deps.push(packed::CellDep::new_builder().out_point(code_point).build());
 
     let (mut pool, unsigned) = protocol::initialise(programs, node, provider, assets.clone(), 30, 201, 20_000, 100_000)?;
+    let opening = compose(node, programs, &pool, Operation::Initialise, unsigned)?;
     let points = submit(
         node,
         programs,
-        &unsigned,
+        &opening.reference,
         FinanceIntentParameters {
             operation_id: id("c1-create-pool", &pool.identity),
             operation: "actual-c1-pool-initialisation".into(),
@@ -80,7 +82,7 @@ pub fn run(
             maximum_capacity_debit_shannons: 3 * CELL_CAPACITY + FEE,
             maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
         },
-        None,
+        Some(&opening.recipe),
         false,
     )?;
     pool.points = points[..3].to_vec();
