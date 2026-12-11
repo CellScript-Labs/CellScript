@@ -2,8 +2,9 @@
 
 use super::{
     super::{
+        bootstrap_executables, check_quote_reference,
         delegated_settlement::{reserve_amount, word},
-        hex0x, hex_field, offline_report,
+        hex0x, hex_field, offline_report, BOOTSTRAP,
     },
     *,
 };
@@ -31,7 +32,6 @@ const POLICY_UPDATE: &str = "range-fee-update-policy";
 const PARTIAL_COLLECTION: &str = "range-treasury-partial-collection";
 const SINGLE_COLLECTION: &str = "range-treasury-single-asset-collection";
 const FINAL_COLLECTION: &str = "range-treasury-final-collection";
-const BOOTSTRAP: &str = "disposable-miner-bootstrap-code-deployment-and-untyped-signed-wallet-funding";
 const SIGNING_CODE: &str = "0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -163,22 +163,6 @@ fn check_live_fee_quote(
         "live fee quote differs from the signed pool, policy dependency or applied rate"
     );
     check_quote_reference(case, &quote["reference"], &policy.network)
-}
-
-fn check_quote_reference(case: &Value, reference: &Value, network: &[u8; 32]) -> Result<()> {
-    let committed = case["commitment"]["block_number"]
-        .as_str()
-        .and_then(|height| height.strip_prefix("0x"))
-        .and_then(|height| u64::from_str_radix(height, 16).ok())
-        .context("missing fee commitment height")?;
-    ensure!(
-        reference["confirmed"] == true
-            && hex_field(reference, "genesis")? == network.as_slice()
-            && hex_field(reference, "block_hash")?.len() == 32
-            && reference["block_number"].as_u64().is_some_and(|height| height < committed),
-        "live fee quote lacks a confirmed reference before commitment"
-    );
-    Ok(())
 }
 
 fn witness_args(tx: &packed::Transaction, index: usize) -> Result<packed::WitnessArgs> {
@@ -508,29 +492,6 @@ fn extension_executables(cases: &BTreeMap<&str, &Value>, programs: &Value) -> Re
         found.remove(vault).context("missing deployed extension executable")?,
         child.map(|hash| found.remove(hash).context("missing deployed child executable")).transpose()?,
     ))
-}
-
-fn bootstrap_executables(cases: &BTreeMap<&str, &Value>, hashes: &[&str]) -> Result<BTreeMap<String, packed::OutPoint>> {
-    let mut found = BTreeMap::new();
-    for (name, case) in cases {
-        if !name.starts_with(BOOTSTRAP) {
-            continue;
-        }
-        ensure!(case["status"] == "node-committed", "missing confirmed extension deployment");
-        let raw = signed(case)?.raw();
-        for (slot, data) in raw.outputs_data().into_iter().enumerate() {
-            let data = data.raw_data();
-            if data.is_empty() {
-                continue;
-            }
-            let digest = hex0x(&crate::crypto::ckb_blake2b256(&data)?);
-            if hashes.contains(&digest.as_str()) {
-                let point = packed::OutPoint::new(raw.calc_tx_hash(), u32::try_from(slot)?);
-                ensure!(found.insert(digest, point).is_none(), "multiple deployed copies of an extension executable");
-            }
-        }
-    }
-    Ok(found)
 }
 
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {

@@ -12,6 +12,7 @@ use crate::{
         prepare_protocol_collection, prepare_treasury_swap, receipt_script, swap_witnesses, treasury_receipt_fields,
         treasury_swap_proof, SwapWitness, STEPS,
     },
+    live_settlement_cells::sibling as reserve_sibling,
     route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{
         discover,
@@ -835,11 +836,6 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         report["claim_redemptions"] = json!(claims.redeem(node, programs, &mut beneficiary, BUDGET)?);
     }
     Ok(report)
-}
-
-fn reserve_sibling(state: &packed::OutPoint, offset: u32) -> Result<packed::OutPoint> {
-    let index = u32::from(state.index()).checked_add(offset).context("invalid pool reserve index")?;
-    Ok(packed::OutPoint::new(state.tx_hash(), index))
 }
 
 fn collect(

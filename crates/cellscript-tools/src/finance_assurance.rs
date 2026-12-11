@@ -8,6 +8,7 @@ use std::{
 };
 
 use anyhow::{ensure, Context, Result};
+use ckb_types::packed;
 use serde_json::Value;
 
 use crate::crypto::{ckb_blake2b256, hex0x};
@@ -29,6 +30,8 @@ mod ordered_settlement;
 pub mod price_observation;
 pub mod tick_recovery;
 pub mod wallet_deadlines;
+
+const BOOTSTRAP: &str = "disposable-miner-bootstrap-code-deployment-and-untyped-signed-wallet-funding";
 
 const RUN_IDENTITY_FIELDS: &[&str] = &[
     "ckb_binary_hash",
@@ -57,6 +60,45 @@ fn read_report(path: &Path) -> Result<Value> {
 fn hex_field(record: &Value, field: &str) -> Result<Vec<u8>> {
     let value = record[field].as_str().and_then(|value| value.strip_prefix("0x")).with_context(|| format!("missing {field} bytes"))?;
     Ok(hex::decode(value)?)
+}
+
+fn bootstrap_executables(cases: &BTreeMap<&str, &Value>, hashes: &[&str]) -> Result<BTreeMap<String, packed::OutPoint>> {
+    let mut found = BTreeMap::new();
+    for (name, case) in cases {
+        if !name.starts_with(BOOTSTRAP) {
+            continue;
+        }
+        ensure!(case["status"] == "node-committed", "missing confirmed program deployment");
+        let raw = ordered_settlement::signed(case)?.raw();
+        for (slot, data) in raw.outputs_data().into_iter().enumerate() {
+            let data = data.raw_data();
+            if data.is_empty() {
+                continue;
+            }
+            let digest = hex0x(&ckb_blake2b256(&data)?);
+            if hashes.contains(&digest.as_str()) {
+                let point = packed::OutPoint::new(raw.calc_tx_hash(), u32::try_from(slot)?);
+                ensure!(found.insert(digest, point).is_none(), "multiple deployed copies of a quoted executable");
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn check_quote_reference(case: &Value, reference: &Value, network: &[u8; 32]) -> Result<()> {
+    let committed = case["commitment"]["block_number"]
+        .as_str()
+        .and_then(|height| height.strip_prefix("0x"))
+        .and_then(|height| u64::from_str_radix(height, 16).ok())
+        .context("missing quote settlement height")?;
+    ensure!(
+        reference["confirmed"] == true
+            && hex_field(reference, "genesis")? == network.as_slice()
+            && hex_field(reference, "block_hash")?.len() == 32
+            && reference["block_number"].as_u64().is_some_and(|height| height < committed),
+        "live quote lacks a confirmed reference before commitment"
+    );
+    Ok(())
 }
 
 fn verified(report: &Value) -> bool {

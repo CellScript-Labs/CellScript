@@ -273,6 +273,14 @@ balance can fund a rebate. Before signing, verify the candidate spends
 the quoted Cells and resolve their data and dependencies again at the
 same confirmed tip.
 
+The [multi-pool ledger quote](concentrated_multi_batch_quotes.rs) resolves
+all pool, wallet, Claim and Position openings at one confirmed tip for
+the selected exact deployment. Construct the batch from its quoted
+input order and tape. Before signing, check the candidate's inputs,
+executable dependencies and witness against the quote, and check the
+live Cells again. When the tip advances, quote the original operations
+again against the current openings.
+
 
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and

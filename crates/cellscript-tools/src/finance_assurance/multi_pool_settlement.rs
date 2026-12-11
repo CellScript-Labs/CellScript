@@ -78,6 +78,63 @@ fn linked_inputs(
         .collect()
 }
 
+fn check_live_quote(
+    case: &Value,
+    cases: &BTreeMap<&str, &Value>,
+    report: &Value,
+    raw: &packed::RawTransaction,
+    inputs: &[Cell],
+    tape: &[u8],
+) -> Result<()> {
+    let quote = &case["live_batch_quote"];
+    ensure!(quote.is_object(), "missing live multi-pool quote");
+    let points = raw.inputs().into_iter().map(|input| hex0x(input.previous_output().as_slice())).collect::<Vec<_>>();
+    let roots = [0, 3].map(|slot| inputs[slot].1.get(240..272).map(hex0x));
+    ensure!(
+        quote["inputs"] == json!(points)
+            && roots.iter().all(Option::is_some)
+            && quote["tick_roots"] == json!(roots)
+            && hex_field(quote, "tape_hash")? == ckb_blake2b256(tape)?,
+        "live multi-pool quote differs from the signed inputs, tick roots or ordered tape"
+    );
+
+    let programs = report["protocol_elf_hashes"].as_object().context("missing deployed multi-pool executables")?;
+    let hashes = programs
+        .values()
+        .map(|hash| hash.as_str().context("missing exact multi-pool executable hash"))
+        .collect::<Result<BTreeSet<_>>>()?;
+    let deployed = bootstrap_executables(cases, &hashes.iter().copied().collect::<Vec<_>>())?;
+    let expected = deployed.values().map(|point| hex0x(point.as_slice())).collect::<BTreeSet<_>>();
+    let quoted = quote["code_dependencies"].as_array().context("missing quoted executable dependencies")?;
+    let points = quoted
+        .iter()
+        .map(|point| point.as_str().map(str::to_owned).context("missing quoted dependency coordinate"))
+        .collect::<Result<BTreeSet<_>>>()?;
+    ensure!(
+        deployed.len() == hashes.len()
+            && quoted.len() == expected.len()
+            && points == expected
+            && deployed
+                .values()
+                .all(|point| raw.cell_deps().into_iter().any(|dep| dep.out_point() == *point && dep.dep_type().as_slice() == [0])),
+        "live multi-pool quote names different deployed dependencies"
+    );
+
+    let network = hex_field(report, "genesis_header_hash")?.try_into().ok().context("missing multi-pool genesis hash")?;
+    let reference = &quote["reference"];
+    let stale = &quote["stale_reference"];
+    check_quote_reference(case, reference, &network)?;
+    check_quote_reference(case, stale, &network)?;
+    let stale_height = stale["block_number"].as_u64().context("missing earlier quote height")?;
+    ensure!(
+        quote["refresh"] == "tip-changed"
+            && stale_height.checked_add(1) == reference["block_number"].as_u64()
+            && stale["block_hash"] != reference["block_hash"],
+        "live multi-pool quote lacks the observed stale-then-refreshed tip"
+    );
+    Ok(())
+}
+
 fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, mode: u64) -> Result<Postings> {
     let tx = signed(case)?;
     let raw = tx.raw();
@@ -88,6 +145,9 @@ fn reconcile(case: &Value, cases: &BTreeMap<&str, &Value>, report: &Value, mode:
     ensure!(raw.outputs().len() == output_count && raw.outputs_data().len() == output_count, "incorrect multi-pool output layout");
     let outputs = (0..output_count).map(|slot| output(&raw, slot)).collect::<Result<Vec<_>>>()?;
     let tape = witness(&tx, output_count)?.output_type().to_opt().context("missing multi-pool tape")?.raw_data();
+    if report["application_compiled_source_hashes"]["finance_client/concentrated_multi_batch_quotes.rs"].is_string() {
+        check_live_quote(case, cases, report, &raw, &inputs, &tape)?;
+    }
     let (header, magic) = match mode {
         75 => (40, b"CSBATCH4"),
         74 => (32, b"CSBATCH3"),
@@ -505,11 +565,13 @@ fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -
         73
     };
     let mut cases = BTreeMap::new();
+    let mut architect_cases = BTreeMap::new();
     let mut replay = Vec::new();
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing multi-pool case name")?;
         ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: signed node evidence differs");
         ensure!(cases.insert(name, dev).is_none(), "duplicate case {name}");
+        architect_cases.insert(name, arc);
         if compare_bundle(dev, arc, name)? {
             ensure!(dev["status"] == "node-committed", "{name}: missing committed bundle");
             replay.push(dev);
@@ -544,6 +606,10 @@ fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -
     ensure!(replay.contains(&settled), "settlement lacks paired admission");
     ensure!(developer["concentrated_pools"] == architect["concentrated_pools"], "paired tick recovery or balances differ");
     let postings = reconcile(settled, &cases, &developer, mode)?;
+    ensure!(
+        postings == reconcile(architect_cases[SETTLE], &architect_cases, &architect, mode)?,
+        "paired assurance realized different signed postings"
+    );
     qualify_pair(developer_dir, architect_dir, &developer, &architect, &replay, cellc, DeveloperReplay::Shared)?;
     let cycles = settled["node_admission"]["signed_node_execution"]["aggregate_cycles"].as_u64().context("missing cycles")?;
     Ok((postings, json!({"cycles":cycles,"signed_bytes":settled["transaction_bytes"],"witness_bytes":settled["witness_bytes"]})))

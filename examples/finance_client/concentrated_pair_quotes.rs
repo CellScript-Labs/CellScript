@@ -1,7 +1,6 @@
 //! Price one ordered extension receipt using confirmed policy, ticks and funding.
 
 use super::{
-    claim_accounting::Asset,
     claim_cells::ClaimCells,
     concentrated_extension_pair::{self as pair, ClaimOrder, Execution, Order, Terms},
     concentrated_extension_quotes::ExtensionQuote,
@@ -9,6 +8,7 @@ use super::{
     concentrated_pool::{script_hash, PoolFeePolicy, PoolKey},
     concentrated_swaps::{Direction, Request},
     concentrated_tick_history::TickSnapshot,
+    live_settlement_cells::{claim_opening, require_pool_opening, wallet_amount},
     route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{
         governed::{ExtensionVault, SettlementShape},
@@ -100,21 +100,7 @@ impl Market<'_> {
             "ordered extension quote requires matching in-pool treasury, ticks and extension custody"
         );
 
-        let state = &pool_inputs[0];
-        ensure!(
-            state.output.type_().to_opt().as_ref() == Some(pool) && ticks.matches_opening(&state.out_point, &state.data),
-            "ordered extension quote pool input differs from the authenticated tick opening"
-        );
-        for (asset, reserve) in pool_inputs[1..].iter().enumerate() {
-            let sibling = u32::from(state.out_point.index()).checked_add(asset as u32 + 1).context("pool reserve index overflow")?;
-            ensure!(
-                reserve.out_point == OutPoint::new(state.out_point.tx_hash(), sibling)
-                    && reserve.output.type_().to_opt().as_ref() == Some(&key.assets[asset])
-                    && reserve.data.len() == 112
-                    && Some(amount(&reserve.data)?) == ticks.balances.reserve_amount(asset),
-                "ordered extension quote pool reserve differs from the authenticated opening"
-            );
-        }
+        require_pool_opening(pool, &key.assets, ticks, &pool_inputs)?;
 
         let mut inputs = Vec::with_capacity(11);
         let ([a, b], claim) = match funding {
@@ -129,15 +115,15 @@ impl Market<'_> {
             Funding::Mixed { wallet, claim, layout, position } => {
                 ensure!(vault.shape == SettlementShape::MixedPair, "mixed quote requires the admitted wallet-Claim extension");
                 let sold = usize::from(requests[position.index()].request.direction == Direction::BToA);
-                let (holder, ticket, backing) = claim_opening(&claim, layout, key.network, &key.assets[sold])?;
+                let authenticated = claim_opening(&claim, layout, key.network, &key.assets[sold])?;
                 let mut opening = [0; 2];
-                opening[sold] = ticket;
+                opening[sold] = authenticated.ticket;
                 let mut owners = [wallet_opening(&wallet, &key.assets)?; 2];
-                owners[position.index()] = (holder, opening);
+                owners[position.index()] = (authenticated.owner, opening);
                 inputs.extend(claim);
                 inputs.extend(pool_inputs);
                 inputs.extend(wallet);
-                (owners, Some((position, backing)))
+                (owners, Some((position, authenticated.backing)))
             }
         };
         ensure!(a.0 != b.0 && a.0 != vault.authority && b.0 != vault.authority, "each order needs its own funding owner");
@@ -187,50 +173,8 @@ impl Market<'_> {
     }
 }
 
-fn amount(data: &[u8]) -> Result<u128> {
-    Ok(u128::from_le_bytes(*data.first_chunk::<16>().context("missing funding or reserve amount")?))
-}
-
 fn wallet_opening(cells: &[LiveCell; 2], assets: &[Script; 2]) -> Result<(Identity, [u128; 2])> {
     let owner = cells[0].output.lock();
-    let mut balances = [0; 2];
-    for (slot, cell) in cells.iter().enumerate() {
-        ensure!(cell.output.lock() == owner, "wallet funding must have one owner");
-        match cell.output.type_().to_opt() {
-            Some(asset) if asset == assets[slot] && cell.data.len() == 16 => balances[slot] = amount(&cell.data)?,
-            None if cell.data.is_empty() => {}
-            _ => anyhow::bail!("wallet funding is outside the ordered asset pair"),
-        }
-    }
-    Ok((script_hash(&owner), balances))
-}
-
-fn claim_opening(
-    [state, reserve, ticket]: &[LiveCell; 3],
-    layout: &ClaimCells,
-    network: Identity,
-    sold: &Script,
-) -> Result<(Identity, u128, u128)> {
-    ensure!(
-        layout.identity().network == network
-            && layout.identity().asset == Asset::Typed(script_hash(sold))
-            && state.output.type_().to_opt().as_ref() == Some(&layout.vault_type)
-            && state.output.lock() == layout.state_lock
-            && reserve.output.type_().to_opt().as_ref() == Some(sold)
-            && reserve.output.lock() == layout.reserve_lock
-            && ticket.output.type_().to_opt().as_ref() == Some(&layout.claim_type)
-            && ticket.data.len() == 16,
-        "Claim funding differs from its admitted vault, ticket or sold asset"
-    );
-    let slot = u32::from(state.out_point.index()).checked_add(1).context("Claim reserve index overflow")?;
-    let backing = amount(&reserve.data)?;
-    let revision = u64::from_le_bytes(*state.data.last_chunk::<8>().context("missing live Claim revision")?);
-    let bytes = |fields: &[(&str, Vec<u8>)]| fields.iter().flat_map(|(_, data)| data.iter().copied()).collect::<Vec<_>>();
-    ensure!(
-        reserve.out_point == OutPoint::new(state.out_point.tx_hash(), slot)
-            && state.data.as_ref() == bytes(&layout.vault_fields(backing, revision))
-            && reserve.data.as_ref() == bytes(&layout.reserve_fields(backing)),
-        "Claim funding is not backed by its live sibling reserve"
-    );
-    Ok((script_hash(&ticket.output.lock()), amount(&ticket.data)?, backing))
+    let [a, b] = [0, 1].map(|slot| wallet_amount(&cells[slot], &owner, &assets[slot]));
+    Ok((script_hash(&owner), [a?, b?]))
 }

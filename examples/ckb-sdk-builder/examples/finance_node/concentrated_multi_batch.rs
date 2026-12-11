@@ -3,11 +3,16 @@
 use super::*;
 use crate::{
     backed_claims::{observe_vault, ClaimPrograms, Position as ClaimVault},
-    concentrated_multi_batch::{self as batch, Action, ClaimCredit, Market, Operation, PositionInputs, PositionLane},
+    concentrated_multi_batch::{self as batch, Action, Operation},
+    concentrated_multi_batch_quotes::{BatchQuote, ClaimInput, Opening, PoolInput, PositionInput},
     concentrated_pool::PositionCell,
-    concentrated_range_settlement::PositionFunding,
     concentrated_settlement::{receipt_script, STEPS},
+    live_settlement_cells::sibling,
+    route_quote_rpc::QuoteFreshness,
+    route_search::ChainSnapshot,
 };
+
+use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation as LiveCell;
 
 const BUDGET: CommitBudget = CommitBudget { cycles: 28_000_000, transaction_bytes: 20_480, witness_bytes: 13_312 };
 
@@ -34,6 +39,70 @@ fn fund_claim(
     vault.continue_at(&funded, supply);
     ensure!(observe_vault(node, &vault)?.balances.claim_backing == supply, "Claim deposit differs from live backing");
     Ok((FundedClaim { vault, ticket: funded[2].clone() }, funded[3].clone()))
+}
+
+struct BatchSources<'a> {
+    pools: &'a [Pool; 2],
+    positions: &'a [LivePosition],
+    owners: &'a [packed::Script],
+    wallets: &'a [packed::OutPoint],
+    claims: &'a [FundedClaim],
+    fee: &'a packed::OutPoint,
+}
+
+fn observe_cell(node: &mut Backend, point: &packed::OutPoint) -> Result<LiveCell> {
+    let (output, data) = node.refresh(point)?;
+    Ok(LiveCell { out_point: point.clone(), output, data })
+}
+
+impl BatchSources<'_> {
+    fn quote(&self, node: &mut Backend, programs: &Programs, operations: &[Operation]) -> Result<BatchQuote> {
+        let tip = current_tip(node)?;
+        let ticks = [
+            observe_ticks(node, programs, &self.pools[0], tip, TickRead::Cold)?,
+            observe_ticks(node, programs, &self.pools[1], tip, TickRead::Cold)?,
+        ];
+        let mut pools = Vec::new();
+        for (pool, snapshot) in self.pools.iter().zip(&ticks) {
+            let cells = [
+                observe_cell(node, &snapshot.state)?,
+                observe_cell(node, &sibling(&snapshot.state, 1)?)?,
+                observe_cell(node, &sibling(&snapshot.state, 2)?)?,
+            ];
+            pools.push(PoolInput { identity: &pool.identity, key: &pool.key, ticks: snapshot, cells });
+        }
+        let wallets = self.wallets.iter().map(|point| observe_cell(node, point)).collect::<Result<Vec<_>>>()?;
+        let mut claims = Vec::new();
+        for claim in self.claims {
+            let [state, reserve] = &claim.vault.points;
+            let cells = [observe_cell(node, state)?, observe_cell(node, reserve)?, observe_cell(node, &claim.ticket)?];
+            claims.push(ClaimInput { layout: &claim.vault.layout, asset: &claim.vault.asset, owner: 0, cells });
+        }
+        let mut positions = Vec::new();
+        for (lane, position) in self.positions.iter().enumerate() {
+            let cell = observe_cell(node, &position.cells[3])?;
+            positions.push(PositionInput { pool: lane, owner: lane, identity: &position.script, cell });
+        }
+        let mut dependencies = Vec::new();
+        for program in programs.all() {
+            let point = node.code_points.get(&program.name).context("missing deployed multi-pool executable")?.clone();
+            dependencies.push(observe_cell(node, &point)?);
+        }
+        let fee = observe_cell(node, self.fee)?;
+        Opening {
+            origin: ChainSnapshot { genesis: node.network_domain, tip: tip.hash, height: tip.height, confirmed: true },
+            codes: programs.deployment_codes(),
+            position_metadata: &programs.position.metadata,
+            pools,
+            owners: self.owners,
+            wallets,
+            claims,
+            positions,
+            fee,
+            dependencies,
+        }
+        .quote(operations)
+    }
 }
 
 pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
@@ -98,7 +167,6 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     };
     let mut positions = [open(&pools[0], "multi-batch-fund-first-range")?, open(&pools[1], "multi-batch-fund-second-range")?];
     let with_positions = programs.position.entry == "verify_ordered";
-    let mut position_lanes = Vec::new();
     if with_positions {
         let other = &mut positions[1];
         let (output, data) = node.refresh(&other.cells[3])?;
@@ -114,40 +182,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "multi-batch-transfer-second-position",
         )?;
         other.position.owner = script_hash(&locks[1]);
-        position_lanes.extend(positions.iter().enumerate().map(|(index, live)| PositionLane {
-            owner: index,
-            pool: index,
-            identity: script_hash(&live.script),
-            state: PositionFunding { opening: live.position, account: live.account },
-        }));
     }
-    let snapshots = [
-        observe_ticks(node, programs, &pools[0], current_tip(node)?, TickRead::Cold)?,
-        observe_ticks(node, programs, &pools[1], current_tip(node)?, TickRead::Cold)?,
-    ];
-    let markets = || -> Result<Vec<_>> {
-        pools
-            .iter()
-            .zip(&positions)
-            .zip(&snapshots)
-            .map(|((pool, position), snapshot)| {
-                ensure!(snapshot.state == position.cells[0], "multi-pool predecessor changed");
-                let pool_hash = script_hash(&pool.identity);
-                let index = TickIndex::reconstruct(pool_hash, snapshot.balances.root, snapshot.index.initialized())
-                    .map_err(|error| anyhow::anyhow!("multi-batch tick index: {error:?}"))?;
-                Ok(Market {
-                    pool: pool_hash,
-                    assets: pool.key.assets.each_ref().map(script_hash),
-                    fee: pool.key.fee,
-                    spacing: pool.key.spacing,
-                    deployment: pool.key.deployment,
-                    balances: snapshot.balances,
-                    index,
-                })
-            })
-            .collect()
-    };
-
     let assets = [a, b, c];
     let custody = programs.claims.as_ref().map(|claims| ClaimPrograms {
         asset: &programs.asset,
@@ -170,20 +205,8 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         seed_assets[1] = Some(change);
         funded_claims.extend([first, second]);
     }
-    let claims = funded_claims
-        .iter()
-        .map(|claim| -> Result<_> {
-            Ok(ClaimCredit {
-                owner: 0,
-                asset: script_hash(&claim.vault.asset),
-                vault: script_hash(&claim.vault.layout.vault_type),
-                ticket: value(node, &claim.ticket)?,
-                supply: claim.vault.supply,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
     let seed_balance = |slot: usize| seed_assets[slot].as_ref().map_or(Ok(0), |point| value(node, point));
-    let opening =
+    let seed_opening =
         vec![vec![seed_balance(0)?, 0, 0], vec![0; 3], vec![0; 3], vec![0, seed_balance(1)? + seed_balance(2)?, seed_balance(3)?]];
     let wallet_cells = |node: &Backend, balances: &[Vec<u128>]| -> Result<Vec<Cell>> {
         let mut outputs = Vec::new();
@@ -200,7 +223,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         }
         Ok(outputs)
     };
-    let mut wallets = wallet_cells(node, &opening)?;
+    let mut wallets = wallet_cells(node, &seed_opening)?;
     let wallet_count = wallets.len();
     wallets.push(cell(locks[0].clone(), None, vec![]));
     let mut seed_inputs = seed_assets.into_iter().flatten().collect::<Vec<_>>();
@@ -230,7 +253,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         Operation { owner: 3, action: Action::Forfeit { pool: 0, side: 1, amount: 1 } },
         Operation { owner: 1, action: Action::Donate { pool: 1, amounts: [0, 1] } },
     ];
-    let with_claims = !claims.is_empty();
+    let with_claims = !funded_claims.is_empty();
     let funding = |index: usize, change, liquidity| Operation {
         owner: index,
         action: Action::FundPosition { pool: index, position: index, change, liquidity },
@@ -260,26 +283,39 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     } else {
         wallet_operations
     };
-    let prepare = |operations: &[Operation]| -> Result<Option<batch::Execution>> {
-        Ok(if with_positions {
-            batch::prepare_batch(
-                markets()?,
-                opening.clone(),
-                operations,
-                &claims,
-                Some(PositionInputs { positions: &position_lanes, codes: programs.deployment_codes() }),
-            )
-        } else if with_claims {
-            batch::prepare_with_claims(markets()?, opening.clone(), operations, &claims)
-        } else {
-            batch::prepare(markets()?, opening.clone(), operations)
-        })
+    let sources = BatchSources {
+        pools: &pools,
+        positions: if with_positions { &positions } else { &[] },
+        owners: &locks,
+        wallets: &seed[..wallet_count],
+        claims: &funded_claims,
+        fee: &seed[wallet_count],
     };
-    let plan = prepare(&operations)?.context("unquotable multi-pool settlement")?;
+    let first_quote = sources.quote(node, programs, &operations)?;
+    ensure!(first_quote.freshness(&node.rpc)? == QuoteFreshness::Current, "multi-pool quote was stale at discovery");
+    node.node.generate_block()?;
+    let changed = first_quote.freshness(&node.rpc)?;
+    ensure!(matches!(changed, QuoteFreshness::TipChanged(_)), "multi-pool quote accepted an advanced tip: {changed:?}");
+    let quote = sources.quote(node, programs, &operations)?;
+    ensure!(
+        first_quote.origin.height.checked_add(1) == Some(quote.origin.height)
+            && first_quote.inputs().eq(quote.inputs())
+            && first_quote.dependencies().eq(quote.dependencies())
+            && first_quote.execution.tape == quote.execution.tape,
+        "refresh changed the original intent, funding or tape"
+    );
+    let opening = &quote.opening;
+    let claims = &quote.claims;
+    let plan = &quote.execution;
+    let inputs = quote.inputs().cloned().collect::<Vec<_>>();
     let mut early = operations;
     let early_row = usize::from(with_positions);
     early.swap(early_row, early_row + 1);
-    ensure!(prepare(&early)?.is_none(), "multi-pool quote accepted future credit");
+    let reason = sources.quote(node, programs, &early).err();
+    ensure!(
+        reason.is_some_and(|error| error.to_string() == "unquotable ordered settlement from the live inputs"),
+        "multi-pool quote accepted future credit"
+    );
 
     let mut outputs = Vec::new();
     let receipt_code = programs.swap.script(&[]).code_hash();
@@ -287,7 +323,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         outputs.extend(pool_cells(programs, &pools[index], market.balances)?);
         outputs.push(cell(
             locks[0].clone(),
-            Some(receipt_script(market.pool, &positions[index].cells[0], receipt_code.clone())),
+            Some(receipt_script(market.pool, &inputs[index * 3], receipt_code.clone())),
             programs.swap.data(
                 "SwapReceipt",
                 &batch::receipt_fields(market.pool, script_hash(&locks[0]), opening.len(), operations.len(), plan.mode),
@@ -297,10 +333,15 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     outputs.extend(wallet_cells(node, &plan.closing)?);
     let claim_output = outputs.len();
     if let Some(custody) = &custody {
-        for (claim, removed) in funded_claims.iter().zip(&plan.redeemed) {
+        for ((claim, opening), removed) in funded_claims.iter().zip(claims).zip(&plan.redeemed) {
             let vault = &claim.vault;
-            outputs.extend(custody.vault_cells(&vault.layout, &vault.asset, vault.supply - removed, vault.revision + 1)?);
-            let remaining = value(node, &claim.ticket)? - removed;
+            outputs.extend(custody.vault_cells(
+                &vault.layout,
+                &vault.asset,
+                opening.backing - removed,
+                opening.revision.checked_add(1).context("Claim revision overflow")?,
+            )?);
+            let remaining = opening.ticket - removed;
             outputs.push(if remaining == 0 {
                 cell(locks[0].clone(), None, vec![])
             } else {
@@ -316,18 +357,9 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     }
     let expected = outputs.clone();
     outputs.push(cell(locks[0].clone(), None, vec![]));
-    let mut inputs = positions.iter().flat_map(|position| position.cells[..3].iter().cloned()).collect::<Vec<_>>();
-    inputs.extend_from_slice(&seed[..wallet_count]);
-    let claim_input = inputs.len();
-    for claim in &funded_claims {
-        inputs.extend(claim.vault.points.clone());
-        inputs.push(claim.ticket.clone());
-    }
-    let position_input = inputs.len();
-    for live in &positions[..position_lanes.len()] {
-        inputs.push(live.cells[3].clone());
-    }
-    inputs.push(seed[wallet_count].clone());
+    let claim_input = pools.len() * 3 + wallet_count;
+    let position_input = claim_input + funded_claims.len() * 3;
+    let position_count = plan.positions.len();
     let build = |node: &Backend, outputs: Vec<Cell>, proof: &[u8]| -> Result<TransactionView> {
         let mut witnesses = vec![packed::WitnessArgs::default(); outputs.len()];
         for index in 0..pools.len() {
@@ -346,7 +378,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
                 witnesses[slot] = claim_witnesses[slot].clone();
             }
         }
-        for (lane, witness) in witnesses.iter_mut().skip(position_input).take(position_lanes.len()).enumerate() {
+        for (lane, witness) in witnesses.iter_mut().skip(position_input).take(position_count).enumerate() {
             *witness =
                 programs.position.witness(&[Arg::U64((position_input + lane) as u64), Arg::U64((position_output + lane) as u64)])?;
         }
@@ -354,7 +386,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         node.build(&inputs, outputs, expected.len(), witnesses)
     };
     let claim_header = if with_claims { 8 + claims.len() * 16 } else { 0 };
-    let position_header = if with_positions { 8 + position_lanes.len() * 16 + 160 } else { 0 };
+    let position_header = if with_positions { 8 + position_count * 16 + 160 } else { 0 };
     let table = batch::HEADER_BYTES + 3 * 32 + pools.len() * 16 + opening.len() * 3 * 16 + claim_header + position_header;
     let mut verifiers: Vec<&Program> = vec![&programs.swap];
     verifiers.extend(programs.claims.iter());
@@ -400,13 +432,27 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     }
 
     let candidate = build(node, outputs, &plan.tape)?;
+    quote.verify_candidate(&candidate, &node.rpc)?;
     let (signed, admission) = submit_with_budget(node, programs, &candidate, BUDGET)?;
     let points = node.complete_submitted(&signed, "multi-batch-settle-two-pools", admission)?;
+    let reference = |origin: ChainSnapshot| {
+        json!({"genesis":prefixed(&origin.genesis),"block_hash":prefixed(&origin.tip),
+        "block_number":origin.height,"confirmed":origin.confirmed})
+    };
+    node.records.last_mut().context("missing committed multi-pool settlement evidence")?["live_batch_quote"] = json!({
+        "reference":reference(quote.origin), "stale_reference":reference(first_quote.origin),
+        "refresh":"tip-changed",
+        "inputs":quote.inputs().map(|point| prefixed(point.as_slice())).collect::<Vec<_>>(),
+        "code_dependencies":quote.dependencies().map(|point| prefixed(point.as_slice())).collect::<Vec<_>>(),
+        "tick_roots":quote.pool_roots.iter().map(|root| prefixed(root)).collect::<Vec<_>>(),
+        "tape_hash":prefixed(&ckb_hash::blake2b_256(&quote.execution.tape)),
+    });
+
     for (point, output) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == output, "committed multi-pool Cell differs from signed transaction");
     }
     let mut pool_states = Vec::new();
-    for (index, market) in plan.markets.into_iter().enumerate() {
+    for (index, market) in plan.markets.iter().enumerate() {
         let observed = observe_ticks(node, programs, &pools[index], current_tip(node)?, TickRead::Cold)?;
         ensure!(
             observed.state == points[4 * index]
@@ -418,10 +464,10 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "principal":observed.balances.principal,"lp":observed.balances.position_fees,"surplus":observed.balances.surplus}));
     }
     let mut claim_states = Vec::new();
-    for (index, (claim, removed)) in funded_claims.into_iter().zip(plan.redeemed).enumerate() {
+    for (index, (claim, removed)) in funded_claims.into_iter().zip(plan.redeemed.iter().copied()).enumerate() {
         let output = claim_output + 3 * index;
         let mut vault = claim.vault;
-        let backing = vault.supply - removed;
+        let backing = claims[index].backing - removed;
         vault.continue_at(&points[output..], backing);
         ensure!(observe_vault(node, &vault)?.balances.claim_backing == backing, "released Claim differs from its live backing");
         claim_states.push(json!({"released":removed,"supply":backing,"residual":claims[index].ticket-removed}));

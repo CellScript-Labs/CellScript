@@ -866,6 +866,12 @@ and funds a second owner's Position. Its comparison follows the actual
 Position predecessors, checks the funding order and reconciles the final
 Position balances with the wallet, Claim and reserve postings.
 
+All three multi-pool lanes derive their quote from the live Cells
+after wallet and Claim funding. They advance the tip, reject the
+expired quote, and rebuild the original operations on the new tip.
+The paired checker binds the supplied quote to the signed input
+OutPoints, executable CellDeps, tick roots and ordered witness.
+
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
   --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \

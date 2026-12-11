@@ -37,6 +37,8 @@ mod concentrated_fee_quotes;
 mod concentrated_history;
 #[path = "../../finance_client/concentrated_multi_batch.rs"]
 mod concentrated_multi_batch;
+#[path = "../../finance_client/concentrated_multi_batch_quotes.rs"]
+mod concentrated_multi_batch_quotes;
 #[path = "../../finance_client/concentrated_ordered_batch.rs"]
 mod concentrated_ordered_batch;
 #[path = "../../finance_client/concentrated_pair_quotes.rs"]
@@ -94,6 +96,8 @@ mod inventory_deployment;
 #[path = "../../finance_client/liquidity_migration.rs"]
 #[allow(dead_code)]
 mod liquidity_migration;
+#[path = "../../finance_client/live_settlement_cells.rs"]
+mod live_settlement_cells;
 #[path = "finance_node/migration.rs"]
 mod migration;
 #[path = "../../finance_client/native_capacity.rs"]
@@ -779,10 +783,12 @@ fn application_source_hashes() -> Value {
         ("finance_client/concentrated_extension_quotes.rs", include_str!("../../finance_client/concentrated_extension_quotes.rs")),
         ("finance_client/concentrated_fee_quotes.rs", include_str!("../../finance_client/concentrated_fee_quotes.rs")),
         ("finance_client/concentrated_pair_quotes.rs", include_str!("../../finance_client/concentrated_pair_quotes.rs")),
+        ("finance_client/live_settlement_cells.rs", include_str!("../../finance_client/live_settlement_cells.rs")),
         ("finance_client/concentrated_position_fees.rs", include_str!("../../finance_client/concentrated_position_fees.rs")),
         ("finance_client/concentrated_extension_pair.rs", include_str!("../../finance_client/concentrated_extension_pair.rs")),
         ("finance_client/concentrated_ordered_batch.rs", include_str!("../../finance_client/concentrated_ordered_batch.rs")),
         ("finance_client/concentrated_multi_batch.rs", include_str!("../../finance_client/concentrated_multi_batch.rs")),
+        ("finance_client/concentrated_multi_batch_quotes.rs", include_str!("../../finance_client/concentrated_multi_batch_quotes.rs")),
         ("finance_client/concentrated_history.rs", include_str!("../../finance_client/concentrated_history.rs")),
         ("finance_client/pool_history.rs", include_str!("../../finance_client/pool_history.rs")),
         ("finance_client/price_consumer.rs", include_str!("../../finance_client/price_consumer.rs")),
