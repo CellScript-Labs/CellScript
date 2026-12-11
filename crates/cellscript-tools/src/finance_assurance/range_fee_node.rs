@@ -3,7 +3,7 @@
 use super::{
     super::{
         delegated_settlement::{reserve_amount, word},
-        hex0x, hex_field,
+        hex0x, hex_field, offline_report,
     },
     *,
 };
@@ -31,6 +31,7 @@ const POLICY_UPDATE: &str = "range-fee-update-policy";
 const PARTIAL_COLLECTION: &str = "range-treasury-partial-collection";
 const SINGLE_COLLECTION: &str = "range-treasury-single-asset-collection";
 const FINAL_COLLECTION: &str = "range-treasury-final-collection";
+const BOOTSTRAP: &str = "disposable-miner-bootstrap-code-deployment-and-untyped-signed-wallet-funding";
 const SIGNING_CODE: &str = "0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -130,6 +131,49 @@ fn require_policy(raw: &packed::RawTransaction, policy: &Policy) -> Result<()> {
     ensure!(
         raw.cell_deps().into_iter().any(|dep| dep.out_point() == policy.tip && dep.dep_type().as_slice() == [0]),
         "missing current policy CellDep"
+    );
+    Ok(())
+}
+
+fn check_live_fee_quote(
+    case: &Value,
+    raw: &packed::RawTransaction,
+    policy: &Policy,
+    pool_input: usize,
+    prior: &[u8],
+    rate: u64,
+) -> Result<()> {
+    let quote = &case["live_fee_quote"];
+    // Previous node reports had signed policy evidence without an SDK observation.
+    if quote.is_null() {
+        return Ok(());
+    }
+    let pool = raw.inputs().get(pool_input).context("missing quoted pool predecessor")?.previous_output();
+    let code = packed::OutPoint::from_slice(&hex_field(quote, "policy_executable")?)?;
+    ensure!(
+        hex_field(quote, "pool")? == pool.as_slice()
+            && hex_field(quote, "tick_root")? == prior[240..272]
+            && hex_field(quote, "policy")? == policy.tip.as_slice()
+            && code != policy.tip
+            && raw.cell_deps().into_iter().any(|dep| dep.out_point() == code && dep.dep_type().as_slice() == [0])
+            && quote["revision"] == policy.revision
+            && quote["rate_bps"] == rate
+            && quote["share_bps"] == policy.treasury.map_or(0, |terms| terms.share)
+            && quote["beneficiary"] == json!(policy.treasury.map(|terms| hex0x(&terms.beneficiary))),
+        "live fee quote differs from the signed pool, policy dependency or applied rate"
+    );
+    let reference = &quote["reference"];
+    let committed = case["commitment"]["block_number"]
+        .as_str()
+        .and_then(|height| height.strip_prefix("0x"))
+        .and_then(|height| u64::from_str_radix(height, 16).ok())
+        .context("missing fee commitment height")?;
+    ensure!(
+        reference["confirmed"] == true
+            && hex_field(reference, "genesis")? == policy.network
+            && hex_field(reference, "block_hash")?.len() == 32
+            && reference["block_number"].as_u64().is_some_and(|height| height < committed),
+        "live fee quote lacks a confirmed reference before commitment"
     );
     Ok(())
 }
@@ -310,6 +354,7 @@ fn trade(
             && (tape.len() - header).is_multiple_of(1066),
         "effective rate or revision differs from the signed policy dependency"
     );
+    check_live_fee_quote(case, &raw, policy, pool_input, before, rate)?;
     if let Some(terms) = policy.treasury {
         let max_cut = (fee + accrued) * u128::from(terms.share) / 10_000;
         let steps = (tape.len() - header) / 1066;
@@ -522,13 +567,29 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         );
     }
     let fee_code = &developer["protocol_elf_hashes"]["concentrated-fee-policy"];
+    let has_live_reader = developer["application_compiled_source_hashes"]["finance_client/concentrated_fee_quotes.rs"].is_string();
     let committed = |name: &str| {
         let case = cases.get(name).copied().context("missing governed fee settlement")?;
         ensure!(replays.contains(&case), "{name}: missing paired committed governed bundle");
+        if has_live_reader && matches!(name, INITIAL | OVERRIDE | UPDATED | EXTENSION_A | EXTENSION_B) {
+            ensure!(case["live_fee_quote"].is_object(), "{name}: missing live fee quote");
+        }
         Ok(case)
     };
     let first = policy(committed(POLICY_OPEN)?, None, fee_code, treasury)?;
-    let updated = policy(committed(POLICY_UPDATE)?, Some(&first), fee_code, treasury)?;
+    let policy_update = committed(POLICY_UPDATE)?;
+    let updated = policy(policy_update, Some(&first), fee_code, treasury)?;
+    let refresh = &policy_update["live_policy_refresh"];
+    ensure!(!has_live_reader || refresh.is_object(), "missing live policy replacement observation");
+    if !refresh.is_null() {
+        ensure!(
+            hex_field(refresh, "retired")? == first.tip.as_slice()
+                && hex_field(refresh, "current")? == updated.tip.as_slice()
+                && refresh["revision"] == updated.revision
+                && refresh["old_dependency"] == "unavailable",
+            "policy refresh differs from the signed policy replacement"
+        );
+    }
     if pays_extension {
         let mut ledger = extension::Ledger::open(committed(GENESIS)?, &first, &developer["protocol_elf_hashes"])?;
         let prefund_case = committed(PREFUND)?;
@@ -702,17 +763,32 @@ pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()
 
     let outcomes = |report: &Value| -> Result<BTreeMap<String, String>> {
         let mut cases = BTreeMap::new();
+        let mut bootstrap = 0;
         for case in report["cases"].as_array().context("missing custody cases")? {
             let name = case["case"].as_str().context("missing case name")?.to_owned();
             let status = case["status"].as_str().context("missing case status")?.to_owned();
+            if name.starts_with(BOOTSTRAP) {
+                bootstrap += 1;
+                let expected = if bootstrap == 1 { BOOTSTRAP.to_owned() } else { format!("{BOOTSTRAP}-part-{bootstrap}") };
+                ensure!(
+                    cases.is_empty()
+                        && name == expected
+                        && status == "node-committed"
+                        && offline_report(case).is_none()
+                        && signed(case)?.raw().outputs().into_iter().all(|output| output.type_().to_opt().is_none()),
+                    "invalid custody deployment and wallet funding case"
+                );
+                continue;
+            }
             ensure!(cases.insert(name, status).is_none(), "repeated custody case");
         }
+        ensure!(bootstrap > 0, "missing custody deployment and wallet funding");
         Ok(cases)
     };
     let in_pool_outcomes = outcomes(in_pool)?;
     ensure!(in_pool_outcomes == outcomes(independent)?, "the custody lanes must cover the same node cases and outcomes");
     ensure!(
-        in_pool_outcomes.values().filter(|status| *status == "node-committed").count() == if pays_claims { 22 } else { 13 }
+        in_pool_outcomes.values().filter(|status| *status == "node-committed").count() == if pays_claims { 21 } else { 12 }
             && in_pool_outcomes.values().filter(|status| *status == "node-dry-run-rejected").count() == 6,
         "incomplete custody comparison"
     );

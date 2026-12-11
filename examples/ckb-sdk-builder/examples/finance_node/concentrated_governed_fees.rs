@@ -5,13 +5,16 @@ use super::{
     *,
 };
 use crate::{
+    concentrated_fee_quotes::{FeePolicyDeployment, FeePolicyQuote},
     concentrated_pool::PoolFeePolicy,
     concentrated_settlement::{
         collection_receipt_fields, extension_receipt_fields, extension_swap_proof, governed_receipt_fields, governed_swap_proof,
         prepare_protocol_collection, prepare_treasury_swap, receipt_script, swap_witnesses, treasury_receipt_fields,
         treasury_swap_proof, SwapWitness, STEPS,
     },
+    route_quote_rpc::{observe_freshness, QuoteFreshness},
 };
+use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
 
 use crate::swap_fees::ExtensionAdjustment;
 
@@ -137,6 +140,28 @@ impl Policy {
     }
 }
 
+fn quote_fee_policy(node: &mut Backend, programs: &Programs, pool: &Pool) -> Result<FeePolicyQuote> {
+    let program = programs.fee_policy.as_ref().context("missing fee policy")?;
+    let out_point = node.code_points.get(&program.name).context("fee policy code Cell was not deployed")?.clone();
+    ensure!(
+        node.deps.iter().any(|dep| dep.out_point() == out_point && dep.dep_type().as_slice() == [0]),
+        "fee policy code Cell is outside the admitted dependencies"
+    );
+    let (output, data) = node.refresh(&out_point)?;
+    let code = ProtocolBundleLiveCellObservation { out_point, output, data };
+    FeePolicyDeployment { code: &code, metadata: &program.metadata, signing_code: node.secp_code.as_slice().try_into()? }.discover(
+        &pool.key,
+        &node.rpc,
+        &index_store(&node.run_dir)?,
+        64,
+        4096,
+    )
+}
+
+fn policy_tip(quote: &FeePolicyQuote) -> BlockRef {
+    BlockRef { hash: quote.origin.tip, height: quote.origin.height }
+}
+
 struct Trader {
     wallet: Wallet,
     assets: [packed::OutPoint; 2],
@@ -161,30 +186,10 @@ impl Default for SwapTerms {
 }
 
 impl Trader {
-    fn swap(
-        &mut self,
-        node: &mut Backend,
-        programs: &Programs,
-        pool: &Pool,
-        policy: &Policy,
-        mut request: Request,
-        terms: SwapTerms,
-    ) -> Result<Value> {
-        let live = node.refresh(&policy.point)?;
-        ensure!(
-            live.0.type_().to_opt().as_ref() == Some(&policy.identity)
-                && live.1.as_ref()
-                    == policy_data(
-                        programs.fee_policy.as_ref().context("missing fee policy")?,
-                        node.network_domain,
-                        policy.revision,
-                        policy.rates,
-                        policy.treasury,
-                    )?,
-            "live fee schedule differs from the quoted policy"
-        );
-        request.fee_bps = policy.rates[usize::from(matches!(request.amount, Amount::ExactOutput { .. }))];
-        let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
+    fn swap(&mut self, node: &mut Backend, programs: &Programs, pool: &Pool, request: Request, terms: SwapTerms) -> Result<Value> {
+        let policy = quote_fee_policy(node, programs, pool)?;
+        let request = policy.price(request);
+        let observed = observe_ticks(node, programs, pool, policy_tip(&policy), TickRead::Cold)?;
         ensure!(observed.state == self.state, "range fee order has a stale pool predecessor");
         let identity = script_hash(&pool.identity);
         let opening = Snapshot {
@@ -375,6 +380,8 @@ impl Trader {
                 node.reject(&variant(node, noncanonical)?, verifier, "range-extension-rejects-noncanonical-zero", 5)?;
             }
         }
+        let freshness = policy.freshness(&node.rpc)?;
+        ensure!(freshness == QuoteFreshness::Current, "pool fee policy changed before signing: {freshness:?}");
         let (signed, admission) = submit_with_budget(node, programs, &tx, BUDGET)?;
         let label = terms.label.unwrap_or(match request.amount {
             Amount::ExactOutput { .. } => "range-fee-exact-output-override",
@@ -382,6 +389,15 @@ impl Trader {
             Amount::ExactInput { .. } => "range-fee-updated-base",
         });
         let points = node.complete_submitted(&signed, label, admission)?;
+        let [policy_cell, executable] = policy.observations();
+        node.records.last_mut().context("missing live fee quote case")?["live_fee_quote"] = json!({
+            "reference":{"genesis":prefixed(&policy.origin.genesis),"block_hash":prefixed(&policy.origin.tip),
+                "block_number":policy.origin.height,"confirmed":policy.origin.confirmed},
+            "pool":prefixed(observed.state.as_slice()),"tick_root":prefixed(&observed.balances.root),
+            "policy":prefixed(policy_cell.out_point.as_slice()),"policy_executable":prefixed(executable.out_point.as_slice()),
+            "revision":policy.revision,"rate_bps":request.fee_bps,"share_bps":share,
+            "beneficiary":policy.treasury.map(|treasury| prefixed(&treasury.beneficiary)),
+        });
         for (point, output) in points.iter().zip(expected) {
             ensure!(node.refresh(point)? == output, "governed swap final Cell differs from the signed quote");
         }
@@ -597,34 +613,46 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         node,
         programs,
         &pool,
-        &policy,
         request(Direction::BToA, buy, 4186),
         SwapTerms {
             adjustment: if extension_owner.is_some() { ExtensionAdjustment::Charge(5) } else { ExtensionAdjustment::None },
             ..Default::default()
         },
     )?;
+    let prior_policy = quote_fee_policy(node, programs, &pool)?;
     policy.update(node, programs, policy_program, [&mut governor, &mut trader.wallet], [300, 900])?;
+    let updated_policy = quote_fee_policy(node, programs, &pool)?;
+    let retired = prior_policy.dependency().out_point();
+    ensure!(
+        matches!(prior_policy.freshness(&node.rpc)?, QuoteFreshness::TipChanged(_))
+            && observe_freshness(&node.rpc, updated_policy.origin, prior_policy.observations())?
+                == QuoteFreshness::InputUnavailable(retired.clone())
+            && prior_policy.revision.checked_add(1) == Some(updated_policy.revision)
+            && updated_policy.dependency() == policy.dependency(),
+        "fee discovery did not replace the spent policy dependency"
+    );
+    node.records.last_mut().context("missing updated fee policy case")?["live_policy_refresh"] = json!({
+        "retired":prefixed(retired.as_slice()),"current":prefixed(updated_policy.dependency().out_point().as_slice()),
+        "revision":updated_policy.revision,"old_dependency":"unavailable",
+    });
     let sell = Amount::ExactOutput { output: 24, maximum_input: 75 };
     let second = trader.swap(
         node,
         programs,
         &pool,
-        &policy,
         request(Direction::AToB, sell, 4070),
         SwapTerms {
-            stale_revision: Some(0),
+            stale_revision: Some(prior_policy.revision),
             adjustment: if extension_owner.is_some() { ExtensionAdjustment::Rebate(7) } else { ExtensionAdjustment::None },
             ..Default::default()
         },
     )?;
-    let third = trader.swap(node, programs, &pool, &policy, request(Direction::BToA, buy, 4176), SwapTerms::default())?;
+    let third = trader.swap(node, programs, &pool, request(Direction::BToA, buy, 4176), SwapTerms::default())?;
     if let Some((mut signer, mut holdings, prefund)) = extension_wallet {
         let fourth = trader.swap(
             node,
             programs,
             &pool,
-            &policy,
             request(Direction::AToB, buy, 4070),
             SwapTerms {
                 adjustment: ExtensionAdjustment::Charge(3),
@@ -637,7 +665,6 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             node,
             programs,
             &pool,
-            &policy,
             request(Direction::BToA, reverse, 4176),
             SwapTerms {
                 adjustment: ExtensionAdjustment::Rebate(4),

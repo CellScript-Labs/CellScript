@@ -29,6 +29,8 @@ mod claim_swap_plan;
 mod concentrated;
 #[path = "../../finance_client/concentrated_extension_pair.rs"]
 mod concentrated_extension_pair;
+#[path = "../../finance_client/concentrated_fee_quotes.rs"]
+mod concentrated_fee_quotes;
 #[path = "../../finance_client/concentrated_history.rs"]
 mod concentrated_history;
 #[path = "../../finance_client/concentrated_multi_batch.rs"]
@@ -706,6 +708,7 @@ fn application_source_hashes() -> Value {
         ("support/frozen_artifact.rs", include_str!("support/frozen_artifact.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
+        ("finance_node/concentrated_governed_fees.rs", include_str!("finance_node/concentrated_governed_fees.rs")),
         ("finance_node/concentrated_price_observation.rs", include_str!("finance_node/concentrated_price_observation.rs")),
         ("finance_node/concentrated_price_escrow.rs", include_str!("finance_node/concentrated_price_escrow.rs")),
         ("finance_node/concentrated_multiple_positions.rs", include_str!("finance_node/concentrated_multiple_positions.rs")),
@@ -770,6 +773,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
         ("finance_client/cell_index_recovery.rs", include_str!("../../finance_client/cell_index_recovery.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
+        ("finance_client/concentrated_fee_quotes.rs", include_str!("../../finance_client/concentrated_fee_quotes.rs")),
         ("finance_client/concentrated_position_fees.rs", include_str!("../../finance_client/concentrated_position_fees.rs")),
         ("finance_client/concentrated_extension_pair.rs", include_str!("../../finance_client/concentrated_extension_pair.rs")),
         ("finance_client/concentrated_ordered_batch.rs", include_str!("../../finance_client/concentrated_ordered_batch.rs")),

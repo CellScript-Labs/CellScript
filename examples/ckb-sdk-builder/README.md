@@ -685,6 +685,13 @@ missing policy dependency. The paired tool reconciles actual LP fees,
 asset movements, effective rates and tick roots from the signed Cells
 and witnesses.
 
+The SDK discovers the policy by the Type committed in the pool and
+reads its current rates from the live Cell. Both the fee policy and tick
+history use the same confirmed tip. A governor update replaces the
+quoted policy OutPoint, and the next trade observes the successor before
+signing. The report binds the quote's policy, pool and tick root to the
+signed transaction.
+
 ### Concentrated protocol treasury
 
 Run `--lane concentrated-protocol-treasury` in fresh Developer and

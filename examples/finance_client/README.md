@@ -216,6 +216,23 @@ The pricing record carries both vault OutPoints, the authority and
 configuration OutPoints, and the selected controller and callback hashes.
 [Live return-delta fixtures](../ckb-sdk-builder/README.md#inventory-return-delta-permissions)
 
+For a concentrated pool with governed rates,
+[`FeePolicyDeployment::discover`](concentrated_fee_quotes.rs) looks up the
+complete policy Type hash committed in the admitted pool key. Supply the
+deployed executable Cell and its metadata. The shared Cell index
+selects the current policy on the confirmed branch. The reader checks
+the code hash, governor Lock, network, both rates against the pool
+ceiling, and the beneficiary and share for treasury policies.
+
+Use `FeePolicyQuote::price` to select the base rate for exact input or
+the scoped rate for exact output. Read the pool and tick state at
+`FeePolicyQuote::origin`, pass the priced request to the existing swap
+builder, attach `dependency()`, and call `freshness` before signing.
+The quote retains the policy revision and both state and executable
+OutPoints. A policy update may make the quote stale while the pool
+OutPoint remains live.
+[Governed fee fixture](../ckb-sdk-builder/README.md#governed-concentrated-fees)
+
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and
 data with the node's transaction-pool view. It rechecks the tip after the
