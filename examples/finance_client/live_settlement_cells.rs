@@ -1,12 +1,19 @@
 //! Check live predecessor Cells reused by the signed settlement planners.
 
 use super::{
-    claim_accounting::Asset, claim_cells::ClaimCells, concentrated_pool::script_hash, concentrated_tick_history::TickSnapshot,
+    claim_accounting::Asset,
+    claim_cells::ClaimCells,
+    concentrated_pool::{script_hash, PoolBalances},
+    concentrated_tick_history::TickSnapshot,
     route_search::Identity,
 };
 use anyhow::{ensure, Context, Result};
+use cellscript::ckb_blake2b256;
 use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation as LiveCell;
-use ckb_types::packed::{OutPoint, Script};
+use ckb_types::{
+    packed::{OutPoint, Script},
+    prelude::Entity,
+};
 
 pub(crate) fn sibling(point: &OutPoint, offset: u32) -> Result<OutPoint> {
     let slot = u32::from(point.index()).checked_add(offset).context("invalid sibling Cell index")?;
@@ -73,13 +80,44 @@ pub(crate) fn require_pool_opening(
         state.output.type_().to_opt().as_ref() == Some(pool) && ticks.matches_opening(&state.out_point, &state.data),
         "quoted pool input differs from the authenticated tick opening"
     );
-    for (asset, reserve) in pool_inputs[1..].iter().enumerate() {
+    require_pool_reserves(assets, &ticks.balances, pool_inputs)
+}
+
+pub(super) fn require_pool_reserves(assets: &[Script; 2], balances: &PoolBalances, [state, a, b]: &[LiveCell; 3]) -> Result<()> {
+    for (asset, reserve) in [a, b].into_iter().enumerate() {
         ensure!(
             reserve.out_point == sibling(&state.out_point, asset as u32 + 1)?
                 && reserve.output.type_().to_opt().as_ref() == Some(&assets[asset])
                 && reserve.data.len() == 112
-                && Some(amount(&reserve.data)?) == ticks.balances.reserve_amount(asset),
+                && Some(amount(&reserve.data)?) == balances.reserve_amount(asset),
             "quoted pool reserve differs from the authenticated opening"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn require_pool_locks(
+    cells: &[LiveCell; 3],
+    pool: Identity,
+    assets: &[Script; 2],
+    reserve_code: Identity,
+    state_code: Identity,
+) -> Result<()> {
+    let exact_data2 = |script: &Script, code: Identity| u8::from(script.hash_type()) == 4 && script.code_hash().as_slice() == code;
+    let state = cells[0].output.lock();
+    ensure!(
+        exact_data2(&state, state_code) && state.args().raw_data().as_ref() == pool,
+        "pool Lock differs from the admitted deployment"
+    );
+    let controller = script_hash(&state);
+    for (cell, asset) in cells[1..].iter().zip(assets) {
+        let binding = [pool, controller, script_hash(asset)].concat();
+        let lock = cell.output.lock();
+        ensure!(
+            exact_data2(&lock, reserve_code)
+                && lock.args().raw_data().as_ref() == ckb_blake2b256(&binding)
+                && cell.data.get(16..) == Some(binding.as_slice()),
+            "pool reserve differs from the admitted Lock and asset domain"
         );
     }
     Ok(())

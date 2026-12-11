@@ -1371,6 +1371,10 @@ fn with_tick_contracts<T>(
         creation: pool.state.clone(),
         creation_block: pool.creation_block,
     };
+    with_deployed_tick_contracts(programs, |contracts| read(&source, contracts))
+}
+
+fn with_deployed_tick_contracts<T>(programs: &Programs, read: impl FnOnce(&TickContracts<'_>) -> Result<T>) -> Result<T> {
     let layout = |program: &Program, name| {
         fixed_cell_contracts(&program.metadata)?.remove(name).with_context(|| format!("missing {name} layout"))
     };
@@ -1403,5 +1407,5 @@ fn with_tick_contracts<T>(
                 .map(|(program, layout)| FundingReceiptContract { layout, code: program.script(&[]).code_hash() }),
         }),
     };
-    read(&source, &contracts)
+    read(&contracts)
 }

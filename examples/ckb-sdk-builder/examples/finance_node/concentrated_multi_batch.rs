@@ -4,8 +4,9 @@ use super::*;
 use crate::{
     backed_claims::{observe_vault, ClaimPrograms, Position as ClaimVault},
     concentrated_multi_batch::{self as batch, Action, Operation},
-    concentrated_multi_batch_quotes::{ClaimInput, Opening, PoolInput, PositionInput},
+    concentrated_multi_batch_quotes::{BatchQuote, ClaimInput, Opening, PoolInput, PositionInput},
     concentrated_pool::PositionCell,
+    concentrated_pool_catalog::{Catalog, CatalogDeployment, CatalogLimits},
     concentrated_settlement::{receipt_script, STEPS},
     live_settlement_cells::sibling,
     route_quote_rpc::QuoteFreshness,
@@ -60,20 +61,31 @@ fn observe_cell(node: &mut Backend, point: &packed::OutPoint) -> Result<LiveCell
 }
 
 impl<'a> BatchSources<'a> {
-    fn opening(&self, node: &mut Backend, programs: &'a Programs) -> Result<Opening<'a>> {
+    fn opening(&self, node: &mut Backend, programs: &'a Programs, catalog: Option<&'a Catalog>) -> Result<Opening<'a>> {
         let tip = current_tip(node)?;
-        let ticks = [
-            observe_ticks(node, programs, &self.pools[0], tip, TickRead::Cold)?,
-            observe_ticks(node, programs, &self.pools[1], tip, TickRead::Cold)?,
-        ];
+        let origin = ChainSnapshot { genesis: node.network_domain, tip: tip.hash, height: tip.height, confirmed: true };
         let mut pools = Vec::new();
-        for (pool, snapshot) in self.pools.iter().zip(ticks) {
-            let cells = [
-                observe_cell(node, &snapshot.state)?,
-                observe_cell(node, &sibling(&snapshot.state, 1)?)?,
-                observe_cell(node, &sibling(&snapshot.state, 2)?)?,
-            ];
-            pools.push(PoolInput { identity: &pool.identity, key: &pool.key, ticks: snapshot, cells });
+        for pool in self.pools {
+            let opening = if let Some(catalog) = catalog {
+                ensure!(catalog.origin == origin, "catalog and batch funding observations use different tips");
+                let mut candidates = catalog.pools.values().filter(|observed| observed.key.bytes() == pool.key.bytes());
+                let observed = candidates.next().context("no discovered pool for the wallet's admitted key")?;
+                ensure!(candidates.next().is_none(), "the fixture requires a unique discovered pool for each key");
+                let ticks = with_deployed_tick_contracts(programs, |contracts| {
+                    Ok(read_ticks_paginated(&observed.source, &observed.key, contracts, tip, COLD_REPLAY, &node.rpc)?)
+                })?;
+                ensure!(ticks.balances == observed.balances, "discovered balances differ from authenticated tick history");
+                PoolInput { identity: &observed.source.pool_type, key: &observed.key, ticks, cells: observed.cells.clone() }
+            } else {
+                let ticks = observe_ticks(node, programs, pool, tip, TickRead::Cold)?;
+                let cells = [
+                    observe_cell(node, &ticks.state)?,
+                    observe_cell(node, &sibling(&ticks.state, 1)?)?,
+                    observe_cell(node, &sibling(&ticks.state, 2)?)?,
+                ];
+                PoolInput { identity: &pool.identity, key: &pool.key, ticks, cells }
+            };
+            pools.push(opening);
         }
         let wallets = self.wallets.iter().map(|point| observe_cell(node, point)).collect::<Result<Vec<_>>>()?;
         let mut claims = Vec::new();
@@ -94,7 +106,7 @@ impl<'a> BatchSources<'a> {
         }
         let fee = observe_cell(node, self.fee)?;
         Ok(Opening {
-            origin: ChainSnapshot { genesis: node.network_domain, tip: tip.hash, height: tip.height, confirmed: true },
+            origin,
             codes: programs.deployment_codes(),
             position_metadata: &programs.position.metadata,
             pools,
@@ -106,6 +118,57 @@ impl<'a> BatchSources<'a> {
             dependencies,
         })
     }
+}
+
+fn discover_pools(node: &Backend, programs: &Programs, keys: &[PoolKey]) -> Result<Catalog> {
+    CatalogDeployment {
+        pool_code: programs.pool.script(&[]).code_hash().unpack(),
+        state_lock: programs.state_lock.script(&[]).code_hash().unpack(),
+        reserve_lock: programs.reserve.script(&[]).code_hash().unpack(),
+        metadata: &programs.pool.metadata,
+    }
+    .discover(
+        &node.rpc,
+        &index_store(&node.run_dir)?,
+        keys,
+        CatalogLimits { rollback_depth: 64, index_blocks: 4096, origin_blocks: 128, pools: 8 },
+    )
+}
+
+fn compare_quote(known: &BatchQuote, discovered: &BatchQuote) -> Result<()> {
+    ensure!(
+        known.origin == discovered.origin
+            && known.inputs().eq(discovered.inputs())
+            && known.dependencies().eq(discovered.dependencies())
+            && known.pool_roots == discovered.pool_roots
+            && known.execution.tape == discovered.execution.tape
+            && known.execution.closing == discovered.execution.closing,
+        "catalog and explicit pool origins produced different settlement quotes"
+    );
+    Ok(())
+}
+
+fn catalog_record(catalog: &Catalog) -> Value {
+    let block = |block: BlockRef| json!({"hash":prefixed(&block.hash), "height":block.height});
+    let pools = catalog
+        .pools
+        .values()
+        .map(|pool| {
+            json!({
+                "type":prefixed(pool.source.pool_type.as_slice()),
+                "creation":prefixed(pool.source.creation.as_slice()),
+                "creation_block":block(pool.source.creation_block),
+                "state_block":block(pool.state_block),
+                "inputs":pool.cells.iter().map(|cell| prefixed(cell.out_point.as_slice())).collect::<Vec<_>>(),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "pools":pools,
+        "origin_blocks":catalog.origin_blocks,
+        "index_blocks":catalog.index_recovery.fetched_blocks,
+        "resumed_from":catalog.index_recovery.resumed_from.map(block),
+    })
 }
 
 fn fund_donor(
@@ -323,7 +386,12 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         claims: &funded_claims,
         fee: &seed[wallet_count],
     };
-    let first_quote = sources.opening(node, programs)?.quote(&operations)?;
+    let admitted_keys = pools.each_ref().map(|pool| pool.key.clone());
+    let initial_catalog = with_positions.then(|| discover_pools(node, programs, &admitted_keys)).transpose()?;
+    let first_quote = sources.opening(node, programs, initial_catalog.as_ref())?.quote(&operations)?;
+    if initial_catalog.is_some() {
+        compare_quote(&sources.opening(node, programs, None)?.quote(&operations)?, &first_quote)?;
+    }
     ensure!(first_quote.freshness(&node.rpc)? == QuoteFreshness::Current, "multi-pool quote was stale at discovery");
     let replaced = if let Some(donor) = donor_funding {
         let (successors, _) = multiple_positions::commit_donation(
@@ -346,7 +414,15 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     };
     let changed = first_quote.freshness(&node.rpc)?;
     ensure!(matches!(changed, QuoteFreshness::TipChanged(_)), "multi-pool quote accepted an advanced tip: {changed:?}");
-    let quote = sources.opening(node, programs)?.rebuild(&first_quote)?;
+    let refreshed_catalog = with_positions.then(|| discover_pools(node, programs, &admitted_keys)).transpose()?;
+    let quote = sources.opening(node, programs, refreshed_catalog.as_ref())?.rebuild(&first_quote)?;
+    if let Some(catalog) = &refreshed_catalog {
+        compare_quote(&sources.opening(node, programs, None)?.rebuild(&first_quote)?, &quote)?;
+        ensure!(
+            catalog.index_recovery.resumed_from == Some(BlockRef { hash: first_quote.origin.tip, height: first_quote.origin.height }),
+            "rebuilt discovery did not resume from the initial confirmed index"
+        );
+    }
     if let Some(successors) = &replaced {
         ensure!(
             quote.inputs().take(3).eq(&successors[..3])
@@ -371,7 +447,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     let mut early = operations;
     let early_row = usize::from(with_positions);
     early.swap(early_row, early_row + 1);
-    let reason = sources.opening(node, programs)?.quote(&early).err();
+    let reason = sources.opening(node, programs, refreshed_catalog.as_ref())?.quote(&early).err();
     ensure!(
         reason.is_some_and(|error| error.to_string() == "unquotable ordered settlement from the live inputs"),
         "multi-pool quote accepted future credit"
@@ -524,6 +600,9 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             "inputs":first_quote.inputs().map(|point| prefixed(point.as_slice())).collect::<Vec<_>>(),
             "tape":prefixed(&first_quote.execution.tape),
         });
+    }
+    if let (Some(initial), Some(refreshed)) = (&initial_catalog, &refreshed_catalog) {
+        observation["catalog"] = json!({"initial":catalog_record(initial), "refreshed":catalog_record(refreshed)});
     }
     node.records.last_mut().context("missing committed multi-pool settlement evidence")?["live_batch_quote"] = observation;
 

@@ -425,7 +425,7 @@ fn field<const N: usize>(fields: &BTreeMap<&str, &[u8]>, name: &str) -> Option<[
     (*fields.get(name)?).try_into().ok()
 }
 
-fn read_balances(layout: &FixedCellContract, data: &[u8]) -> Option<PoolBalances> {
+pub(super) fn read_balances(layout: &FixedCellContract, data: &[u8]) -> Option<PoolBalances> {
     let fields = layout.decode_fields(data).ok()?;
     let wide = |name| Some(u128::from_le_bytes(field(&fields, name)?));
     let price = wide("sqrt_price")?;

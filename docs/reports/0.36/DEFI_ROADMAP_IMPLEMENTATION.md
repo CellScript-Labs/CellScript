@@ -6394,6 +6394,55 @@ resolution.
 
 [Run the paired Position recovery comparison](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 
+### Key-based concentrated pool discovery
+
+The FIN-27 SDK can find confirmed concentrated pools from the complete
+admitted keys and the deployed pool Type code. The shared Cell index
+records the live PoolState Cells. A bounded walk of the selected branch
+recovers the exact creation transactions and derives each origin-bound
+pool Type from its seed input, output slot and key. The catalog checks
+each live reserve against its corresponding asset, Lock, sibling OutPoint
+and balance. It rechecks the tip and Cell bytes before returning.
+
+The Position fixture runs the same tick replay and settlement planner
+with discovery and with explicit origins. At both tips it compares the
+predecessors, executable dependencies, tick roots, ordered tape and final
+wallet balances. It submits the catalog-based quote. The archive checker
+derives the pool Types from the signed creation transactions and ties both
+observations to the exact committed state and reserve predecessors.
+
+Discovery removes the caller's need to supply creation coordinates. Its
+cost includes a shared Cell index and a bounded origin lookup. The index
+resumes from a confirmed checkpoint when the donation replaces one pool.
+The origin lookup still walks the selected branch to the oldest matching
+creation on each call. An application with known, older origins can start
+tick replay directly. The catalog reuses the existing compiler metadata,
+source grammar, ABI and locked packages.
+
+The cold index at height 568 fetched 569 blocks. The recovery at height
+571 fetched three blocks. The separate origin lookup read 31 and 34
+blocks, respectively, and recovered the same creations at heights 538
+and 541. The explicit-origin path skips those discovery reads. All four
+catalog-based settlements matched the signed bytes from the earlier
+runs that supplied the origins directly. They committed 20 transactions
+and rejected six signed dry-run candidates per run. The ordered settlement
+measured 17,065,443 cycles for partitioned verification and 19,827,878
+cycles for complete replay. Both used 18,121 signed bytes and 8,624 witness
+bytes. The checker rejected archived copies with a substituted live
+predecessor, a wrong recovery height, or a shortened origin scan.
+The initial partitioned pair passed 13 frozen-source replays and
+independently verified eight deployed ELFs. The earlier explicit-origin
+archives passed the updated paired checker under both receipt designs.
+The initial catalog run directory was removed during the complete-pair
+archive replay.
+
+| Receipt design | Developer node report SHA-256 | Architect node report SHA-256 |
+| --- | --- | --- |
+| Partitioned | `4b28b70b0cdadc76e68b23726e508627837cc3e9e2402eea423e6fb761700313` | `6705e250e9537ea4f2c045074f7706e4cf917ee30508ff4b479584971a72500f` |
+| Complete replay | `98e3fb2a6de9edd2b5674c644f15d2faa26bcea65d11b428b0671016992ee505` | `bf946459bf7dcc758099d245bddd866da58663c24bbe5956587e84fa45b9ff38` |
+
+[SDK catalog interface](../../../examples/finance_client/README.md#discover-concentrated-pools-by-key)
+
 ### Deployment constants for exact lifecycle callbacks
 
 The lifecycle deployment needs two immutable child code hashes. The

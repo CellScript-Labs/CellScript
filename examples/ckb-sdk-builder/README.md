@@ -976,6 +976,14 @@ It rejects the earlier transcript against the rebuilt plan before
 signing. The paired checker binds both quotes to the signed predecessors
 and derives the fee growth and first Position accrual from the donation.
 
+The Position lanes discover both pools from their two admitted keys and
+deployed Type code. The catalog recovers each genesis OutPoint and both
+live reserves. The fixture builds the same quote from explicit origins
+at both tips and requires equal inputs, deployed code, tick roots, tape
+and wallet balances. It signs and submits the catalog-based quote. The
+archive checker binds both discovery results to the signed genesis and
+predecessor transactions and checks the confirmed block coordinates.
+
 ```bash
 cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
   --ckb-repo /path/to/pinned/ckb --ckb-bin /path/to/pinned/ckb-binary \

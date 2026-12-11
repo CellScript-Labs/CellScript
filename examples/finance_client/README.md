@@ -341,6 +341,31 @@ and compares the pool state, reserves and LP Cells against a clean replay.
 The split-route fixture uses the same store to discover the live pool
 successor after a competing swap.
 
+### Discover concentrated pools by key
+
+[`CatalogDeployment::discover`](concentrated_pool_catalog.rs) takes the
+deployed pool Type and Lock code hashes, matching pool metadata, and the
+complete keys the client admits. A key binds the chain, both asset Scripts,
+settlement deployment, fee policy and tick spacing. The query finds every
+live pool with an admitted key up to the requested pool limit. Distinct
+genesis origins may share a key, so select the exact returned Type before
+approving a trade.
+
+The discovery result includes a confirmed tip, the creation OutPoint and
+block for each pool, its live state and both sibling reserves, and the
+decoded balances. Set separate block limits for index recovery and origin
+lookup. The lookup follows the selected branch and derives each genesis
+Type from the confirmed seed input, output slot and key. Exceeding either
+limit returns an error. For an older pool with provenance you already
+hold, pass its [`PoolSource`](pool_history.rs) directly to tick replay.
+
+Use the returned source and key with
+[`read_ticks_paginated`](concentrated_tick_history.rs) at the catalog tip.
+After matching the authenticated tick state to the discovered Cells, pass
+them to the quote builder. The quote path then rechecks funding, code and
+pool freshness before signing. Discovery supplies state and provenance.
+The selected fee and extension quote modules price each admitted policy.
+
 [`FeeClaimDeployment`](fee_claims.rs) discovers the live protocol or
 extension treasury for an admitted pool. Supply the exact pool, state and
 vault Scripts, ordered asset identities, recipient and fee terms, and the

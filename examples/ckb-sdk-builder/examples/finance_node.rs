@@ -47,6 +47,8 @@ mod concentrated_ordered_batch;
 mod concentrated_pair_quotes;
 #[path = "../../finance_client/concentrated_pool.rs"]
 mod concentrated_pool;
+#[path = "../../finance_client/concentrated_pool_catalog.rs"]
+mod concentrated_pool_catalog;
 #[path = "../../finance_client/concentrated_position_fees.rs"]
 mod concentrated_position_fees;
 #[path = "../../finance_client/concentrated_position_migration.rs"]
@@ -921,6 +923,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/cell_index_rpc.rs", include_str!("../../finance_client/cell_index_rpc.rs")),
         ("finance_client/cell_index_recovery.rs", include_str!("../../finance_client/cell_index_recovery.rs")),
         ("finance_client/concentrated_pool.rs", include_str!("../../finance_client/concentrated_pool.rs")),
+        ("finance_client/concentrated_pool_catalog.rs", include_str!("../../finance_client/concentrated_pool_catalog.rs")),
         ("finance_client/concentrated_extension_quotes.rs", include_str!("../../finance_client/concentrated_extension_quotes.rs")),
         ("finance_client/concentrated_fee_quotes.rs", include_str!("../../finance_client/concentrated_fee_quotes.rs")),
         ("finance_client/concentrated_pair_quotes.rs", include_str!("../../finance_client/concentrated_pair_quotes.rs")),

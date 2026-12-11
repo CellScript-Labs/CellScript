@@ -1,5 +1,6 @@
 //! Compare the same signed postings under the two deployed receipt architectures.
 
+mod catalog;
 mod replacement;
 
 use super::{
@@ -142,6 +143,11 @@ fn check_live_quote(
         ensure!(quote["refresh"] == "pool-replaced", "missing observed pool replacement before signing");
         let funding = cases.get(PREDECESSORS[2]).context("missing committed original wallet funding")?;
         replacement::check_tips(funding, donation, stale, reference)?;
+        if quote.get("catalog").is_some()
+            || report["application_compiled_source_hashes"]["finance_client/concentrated_pool_catalog.rs"].is_string()
+        {
+            catalog::check(cases, quote, donation)?;
+        }
     } else {
         ensure!(
             quote["refresh"] == "tip-changed"
@@ -588,9 +594,17 @@ fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -
     let mut cases = BTreeMap::new();
     let mut architect_cases = BTreeMap::new();
     let mut replay = Vec::new();
+    let signed_observation = |case: &Value| {
+        let mut observation = execution_observation(case.clone());
+        // Catalog coordinates are checked against each run's commitments in reconcile.
+        if let Some(quote) = observation.get_mut("live_batch_quote").and_then(Value::as_object_mut) {
+            quote.remove("catalog");
+        }
+        observation
+    };
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing multi-pool case name")?;
-        ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: signed node evidence differs");
+        ensure!(signed_observation(dev) == signed_observation(arc), "{name}: signed node evidence differs");
         ensure!(cases.insert(name, dev).is_none(), "duplicate case {name}");
         architect_cases.insert(name, arc);
         if compare_bundle(dev, arc, name)? {

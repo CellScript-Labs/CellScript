@@ -8,7 +8,7 @@ use super::{
     concentrated_pool::{script_hash, PoolKey, PositionCell, SettlementDeployment},
     concentrated_range_settlement::PositionFunding,
     concentrated_tick_history::TickSnapshot,
-    live_settlement_cells::{claim_opening, require_pool_opening, wallet_amount, ClaimOpening},
+    live_settlement_cells::{claim_opening, require_pool_locks, require_pool_opening, wallet_amount, ClaimOpening},
     route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{ChainSnapshot, Identity},
 };
@@ -173,7 +173,7 @@ impl Opening<'_> {
                 "multi-pool quote differs from a fixed-fee deployment or its confirmed tick snapshot"
             );
             require_pool_opening(pool.identity, &key.assets, &pool.ticks, &pool.cells)?;
-            require_pool_locks(&pool.cells, hash, key, codes[1], codes[2])?;
+            require_pool_locks(&pool.cells, hash, &key.assets, codes[1], codes[2])?;
             executables.insert(pool.identity.code_hash().unpack());
             markets.push(Market {
                 pool: hash,
@@ -271,30 +271,4 @@ impl Opening<'_> {
 
 fn exact_data2(script: &Script, code: Identity) -> bool {
     u8::from(script.hash_type()) == 4 && script.code_hash().as_slice() == code
-}
-
-fn require_pool_locks(
-    cells: &[LiveCell; 3],
-    pool: Identity,
-    key: &PoolKey,
-    reserve_code: Identity,
-    state_code: Identity,
-) -> Result<()> {
-    let state = cells[0].output.lock();
-    ensure!(
-        exact_data2(&state, state_code) && state.args().raw_data().as_ref() == pool,
-        "pool Lock differs from the admitted deployment"
-    );
-    let controller = script_hash(&state);
-    for (cell, asset) in cells[1..].iter().zip(&key.assets) {
-        let binding = [pool, controller, script_hash(asset)].concat();
-        let lock = cell.output.lock();
-        ensure!(
-            exact_data2(&lock, reserve_code)
-                && lock.args().raw_data().as_ref() == ckb_blake2b256(&binding)
-                && cell.data[16..] == binding,
-            "pool reserve differs from the admitted Lock and asset domain"
-        );
-    }
-    Ok(())
 }
