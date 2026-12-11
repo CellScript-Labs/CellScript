@@ -450,6 +450,75 @@ frozen sources and verified 46 Architect ELF instances.
 
 [Reproduction and architecture comparison](../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 
+### Mixed constant-product and concentrated routes
+
+Each path binds the constant-product Lock, the concentrated pool Type,
+and the output-only swap receipt Type. A forward path makes the first
+pool's proceeds a required result for the second leg. Reversing the
+route reverses that dependency. The Recipe keeps the existing transaction
+layout for both directions. The concentrated leg draws its gross input
+from a dedicated wallet Cell, and each path in a split route binds a
+distinct payment. The receipt follows the concentrated pool successor,
+and the final wallet settlement requires every path.
+
+The quote and tick proof determine amounts and outputs. Their existing
+encoders take the pool coordinates from the Recipe plan. The builder
+compares unsigned and signed bytes with the original positional
+construction before submission through the existing recovery journal.
+On a competing fill, the generated fixture retires the unsigned draft
+and builds the second holder's Recipe from the confirmed pool
+replacements.
+[Mixed route Recipe](../examples/ckb-sdk-builder/examples/finance_node/mixed_route_recipe.rs) · [Fixed route reproduction](../examples/ckb-sdk-builder/README.md#mixed-constant-product-and-concentrated-routes) · [Generated campaign](../examples/ckb-sdk-builder/README.md#replay-a-generated-two-hop-route-campaign)
+
+The pinned-node campaign built CellScript
+`1b2fff39ccc2514511760f322aeb0ead6666e8ff`, with CKB at
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. The signed baseline used
+CellScript `be15764a0548968598783a70db33fe58211d995c`. The fixed routes
+exercise forward and reverse trades in both exact amount modes. The
+split fixture includes a trade outside the capacity of any individual
+path. The generated campaigns use seed 8231 and two wallet holders.
+Each mode reproduced all 118 signed commitments, the observed input
+Cells, node cycle counts and deployed ELF hashes. The retired unsigned
+draft had the same raw transaction hash and the same pool predecessors
+as its baseline in each receipt design.
+
+| Route fixture | Signed commitments per mode | Recipe transactions per mode | Peak cycles | Peak signed bytes | Peak witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single path, split receipt | 14 | 4 | 4,068,934 | 6,601 | 1,627 |
+| Single path, unified receipt | 14 | 4 | 4,114,263 | 6,601 | 1,627 |
+| Two paths, split receipt | 20 | 5 | 7,177,715 | 12,663 | 3,237 |
+| Two paths, unified receipt | 20 | 5 | 7,185,764 | 12,663 | 3,237 |
+| Generated campaign, split receipt | 25 | 8 | 7,158,837 | 12,663 | 3,237 |
+| Generated campaign, unified receipt | 25 | 8 | 7,183,003 | 12,663 | 3,237 |
+
+The single-path limits are 12,000,000 cycles, 12,288 signed bytes and
+4,096 witness bytes. Two-path settlements use 22,000,000 cycles, 24,576
+signed bytes and 8,192 witness bytes. The fixed fixtures also exercise
+missing intermediate funding and insufficient distinct payment Cells
+before signing.
+
+The fixed route checks matched authenticated settlements across the
+two receipt designs for all nine cases. They replayed 18 frozen
+Developer bundles and verified 46 Architect ELF instances. The
+independent campaign ledger decoded the signed inputs and outputs
+for all eight settlements in each receipt design. It reconciled both
+holders and all four pools, including the settlement rebuilt after
+the competing fill. It replayed 17 frozen Developer bundles for each
+design and verified 12 Architect ELFs for split receipts and 11 for
+unified receipts. The cross-design comparison matched the two holders'
+balances and the four pool trajectories. Its SHA-256 digest was
+`b552948c19a7d0daccc23416e9f4d2a4282266d0ce7361ebf803ff3df3c77be1`.
+
+| Node report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Single path, split receipt | `337b8900d1c7887803f85694432f20bc66333f00265b5cac38df043095624960` | `52be2d80512014bd093f224dd4f99c8f59fa1e222b4f7f37db40ed02956a1f30` |
+| Single path, unified receipt | `6943d70f8926470f7b5517308de46dfdda2d4cc996153b77da983ba77f1928c0` | `2a37f333a7c7bc83127353fd56cfe93ea39701e6d5f1fd82ab85e01d60f0fa5d` |
+| Two paths, split receipt | `2dceceb2ef4f1c8411d7facf6f8a624efb328045c640aacf1916a7143635b941` | `bbb7b6d219b0fd2eced76fa42d58de39de7c3693eb4aa55f4c95c7af2406e2b2` |
+| Two paths, unified receipt | `f2facf62fdf9c266f8546a642a50d7100f221c84cf65b88bec893f2b052a1e88` | `ebe9e74ed464d359b5ef4d9d740c549d7c852dd54c9b0c2ab038358ddaed9a04` |
+| Generated campaign, split receipt | `808794bcc522f1a89b6a04244352bb6dcc661d798d3dc4817ad95c865c0403fd` | `7bb2c78611ec984084f4519fef445f2d3fe1b7d31fc450a155698dddc2453485` |
+| Generated campaign, unified receipt | `9d87da1a4c49658a0f461e0be2a46684213664378e38bd74fc10dc8b20a182ad` | `de360b6392ae88322e5a6f195607ab4e64a0f68f9af7f1ce7c046b32b2529c71` |
+
 ## Lifecycle Hooks and inventory accounting
 
 The lifecycle Recipe connects the before phase to the pool transition,
