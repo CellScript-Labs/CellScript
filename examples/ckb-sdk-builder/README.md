@@ -2181,6 +2181,10 @@ cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node 
 Use the [delegated Claim package](../finance/signed-claim-intent/README.md)
 for the witness layout and verifier build. Inspect `finance-node-report.json`
 for the paired transaction hashes, exact cycle counts and final live reserve.
+Run the lane with Developer defaults and with `--artifact-assurance independent`.
+Pass those run directories to `cellscript-tools check-finance-delegated-settlement-assurance`
+with the same `--cellc` binary to reconcile the signed payouts, Claim backing
+and nonce successors and replay each committed Recipe settlement.
 
 ### Delegated native CKB claim redemption
 

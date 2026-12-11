@@ -318,6 +318,54 @@ Architect ELF instances.
 
 [Hook lifecycle commands](../examples/ckb-sdk-builder/README.md#check-only-pool-lifecycle-hooks) · [Inventory return commands](../examples/ckb-sdk-builder/README.md#inventory-return-delta-permissions)
 
+## Signed Intent settlement
+
+The swap Recipe binds the pool and reserve Cells to the pool entry and
+the mandate and custody Cells to the Intent entry. The pool successor
+provides the payout, and the payout is required by the nonce successor.
+The Claim Recipe binds the vault and ticket to their separate Type
+groups. It connects the redemption payout to a nonce successor whose
+output sits after the residual ticket or capacity return.
+
+Both layouts feed the existing witness bytes and genesis HeaderDep
+into the common Recipe builder. They compare the materialized
+transaction against the domain builder before and after signing. The
+same layout applies to registered settlement, detached settlement,
+and rebuilding against a confirmed replacement pool or vault.
+
+The pinned-node campaign used CellScript commit
+`84b9ef2a17c6c50055c0b65df7ae2e859094c24f`, CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust v5.1.0
+at `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. The comparison
+baseline is CellScript commit `4bc464c192e961e1f58ae700cc6a62186e0ec285`.
+Developer and Architect reproduced all 26 signed commitments across
+the two lanes, including the five Recipe settlements. The deployed
+ELFs, preflight cycles and observed input Cells matched the baseline.
+Each run derived its non-genesis HeaderDep controls from its own chain
+and checked the expected rejection.
+
+The paired checker recomputed the swap payouts from the signed
+reserves, followed the Claim vault and mandate predecessors and
+reconciled the final ticket-capacity refund. It completed eight
+Developer frozen-source replays and independently checked 13
+Architect ELF instances. The shared wallet-deadline flow passed
+another four replays and 11 ELF checks.
+
+| Intent settlement | Payout | Cycles | Signed bytes | Witness bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Swap, detached after repricing | 9,741 B | 7,796,422 | 3,400 | 413 |
+| Swap, registered | 9,367 B | 4,153,696 | 3,400 | 413 |
+| Claim, detached after vault replacement | 2,500 | 6,745,865 | 2,709 | 305 |
+| Claim, registered | 2,500 | 3,087,623 | 2,709 | 305 |
+| Claim, final redemption | 3,000 | 6,734,462 | 2,608 | 305 |
+
+The fixtures enforce 10,000,000 cycles, 8,192 serialized transaction
+bytes and 1,024 witness bytes. The Claim vault finishes with 3,500
+units of backing for the remaining independent ticket. The owner
+recovers the full capacity of the exhausted mandate ticket.
+
+[Swap replay](../examples/ckb-sdk-builder/README.md#signed-swap-intents) · [Claim replay](../examples/ckb-sdk-builder/README.md#delegated-typed-asset-claim-redemption)
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and
