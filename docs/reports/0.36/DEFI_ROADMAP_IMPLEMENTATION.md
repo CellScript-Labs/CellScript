@@ -55,7 +55,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement for the original, return-delta and shared-LP profiles. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. The [governed fee reader](#live-concentrated-fee-policy-quotes) prices from the current policy Cell and joins the authenticated tick state at the same tip. [Bounded discovery for governed swaps](#governed-quotes-in-bounded-route-discovery) carries the exact order and dependencies through signing for all three custody profiles. [Live extension charge and rebate routes](#live-concentrated-extension-routes) cover the single-swap wallet and Claim receipts under both extension architectures. [Live ordered extension quotes](#live-ordered-extension-batch-quotes) also cover both wallet and mixed wallet-Claim pairs. [Live multi-pool ledger quotes](#live-multi-pool-ledger-quotes) cover wallet, Claim and Position openings and re-quote the original transcript when the tip advances. Other extension policies still need their own quote coverage. |
 | [#78](https://github.com/CellScript-Labs/CellScript/issues/78) | The [same-manager route hook](#same-manager-hook-across-two-pools) composes a public check-only extension with two separately held pools. Exact-child and Type receipt delivery have matched signed-node evidence. Independent human review of the broader extension corpus remains open. |
-| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconstructs committed Cell histories and reconciles physical reserves, position liquidity, Claim backing and occupied CKB at each checkpoint. [Exact signed Script replay](#script-costs-through-first-rejection) verifies costs through the first rejection in six paired profiles. The admitted profiles and remaining oracle work are recorded below. |
+| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconstructs committed Cell histories and reconciles physical reserves, position liquidity, Claim backing and occupied CKB at each checkpoint. [Exact signed Script replay](#script-costs-through-first-rejection) verifies costs through the first rejection in six paired profiles. The [generated native Claim campaign](#generated-native-claim-campaign) also reduces a failing signed sequence to its required liquidity predecessor and withdrawal. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -6514,8 +6514,9 @@ aggregate backing.
 This model covers the listed finite histories and the current fixed record
 layouts. Complete tick-index reconstruction, pricing and operation-order
 checks are covered by the existing profile-specific comparisons. A
-generated long-sequence oracle across all profiles and automatic
-counterexample shrinking remain open. [Script replay](#script-costs-through-first-rejection)
+[Generated sequences and shrinking](#generated-native-claim-campaign) now
+cover the native pool and its backed Claims. Other profiles still need
+generated long histories. [Script replay](#script-costs-through-first-rejection)
 records late rejection ceilings for three paired architecture comparisons.
 This tooling uses the existing compiler, grammar, ABI and package formats.
 
@@ -6575,3 +6576,70 @@ dependency to load the archived chain specification. The existing
 compiler, grammar, ABI and package formats support these measurements.
 
 [Export and replay commands](../../../examples/ckb-sdk-builder/README.md#measure-archived-script-rejection-costs)
+
+### Generated native Claim campaign
+
+Two seeded campaigns each execute 28 ordered commands against authenticated
+native CKB and typed token reserves in a constant-product pool. Both owners
+hold independently backed native and token Claims. Each round interleaves
+four Claim-funded swaps, one donation and an LP deposit and withdrawal.
+Both swap directions and both amount modes execute with ordinary signed
+transactions. The fixture selects the existing pool lifecycle entry to
+admit donations and pins the Claim program to that exact executable.
+Each owner redeems both remaining Claims in one signed closing transaction.
+
+The [campaign generator](../../../tests/support/finance_native_campaign_plan.rs)
+uses a fixed SplitMix64 stream. The SDK quotes the selected commands and
+the independent [BigInt model](../../../tests/support/finance_model.mjs)
+checks every reserve transition, payment, fee rounding and share change.
+The [execution harness](../../../tests/support/finance_native_campaign.rs)
+then signs each candidate and runs every required Script group in CKB-VM.
+It measures the actual pool principal, every holder's wallet and Claim
+backing, and live LP supply. It also checks the sum of assets across the
+pool, holder wallets and vaults. Storage capacity is accounted for
+separately from spendable principal. Closing checks return each Claim's
+capacity to the holder and leave zero principal in its vault.
+
+Both seeds conserved 3,262 CKB of tracked principal and 20,000,000 token
+units throughout the generated trades. Each archive contains 53 accepted
+transactions and one rejected setup candidate. Both owners finished with
+zero Claim supply and no LP shares from the generated deposits. The
+highest accepted cost was 3,387,353 cycles under the 7,000,000-cycle
+campaign ceiling. A separate archive replay reproduced all 108 transaction
+verdicts in fresh VM contexts.
+
+| Seed | VM transaction archive ID |
+| --- | --- |
+| `0x2027` | `6f6e0c1a859da2c2cdaadda03bd5ae1d5b9450c4cba520631f45169cab43d336` |
+| `0x434b42` | `c028a861c2e323cb5b901672820e220cbcb47e9de8db6bb77818f400cb59ab1d` |
+
+The reducer removes contiguous blocks of commands and reruns each admissible
+candidate from the same signed opening state. It preserves the failing
+command and invariant. Smaller candidates regenerate their quotes, Cells
+and signatures. The original and reduced prefixes retain each signed
+candidate and its input Cells when the failure reaches transaction
+construction. In ten replay attempts, an injected one-shannon observation
+fault reduced from 28 commands to the deposit and withdrawal required to
+reproduce the mismatch. CKB-VM accepts both signed withdrawals in that
+exercise.
+
+```bash
+cargo test --locked -p cellscript --test finance_protocol \
+  generated_native_claim_campaign_replays_and_shrinks_signed_histories
+```
+
+The archives are written under `target/finance-native-campaigns`. A real
+failure retains a `reduced-plan.json` beside the original and reduced
+archives. Set `CELLSCRIPT_FINANCE_NATIVE_PLAN` to that plan and rerun the
+same test. Replays write to a path keyed by the plan hash. To restore the
+archived transaction bytes in a fresh VM context, run the archive replay.
+
+```bash
+CELLSCRIPT_FINANCE_ARCHIVE=target/finance-native-campaigns/0000000000002027 \
+  cargo test --locked -p cellscript --test finance_archive_replay \
+  archived_financial_transactions_replay_from_bound_bytes_in_fresh_contexts -- --ignored
+```
+
+This is signed local CKB-VM evidence. Pinned-node evidence for
+these generated histories and generated campaigns that include concentrated
+tick crossing, extensions or multihop execution remain open.

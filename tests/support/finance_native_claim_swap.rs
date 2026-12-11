@@ -2,6 +2,9 @@ use super::*;
 use crate::finance_native_pool::{initialise_native, native, occupied, principal, seed_wallets, NativePool};
 use claim_cells::NativeClaimCells;
 
+#[path = "finance_native_campaign.rs"]
+mod campaign;
+
 const CKB: u128 = 100_000_000;
 
 struct NativeVault {
@@ -21,29 +24,35 @@ fn set_capacity(mut cell: Cell, capacity: u64) -> Cell {
     cell
 }
 
-fn native_claim_change(cells: &NativeClaimCells, claims: &Program, amount: u128, capacity: u64) -> Cell {
+fn native_claim_change(cells: &NativeClaimCells, claims: &Program, owner: u8, amount: u128, capacity: u64) -> Cell {
     if amount == 0 {
-        return set_capacity(native(HOLDER, 0), capacity);
+        return set_capacity(native(owner, 0), capacity);
     }
     let data = claims.data("ClaimData", &[("amount", amount.to_le_bytes().to_vec())]);
-    set_capacity(cell(owner_lock(HOLDER), Some(cells.claim_type.clone()), data), capacity)
+    set_capacity(cell(owner_lock(owner), Some(cells.claim_type.clone()), data), capacity)
 }
 
-fn issue_native_claims(programs: &ClaimPrograms, ledger: &mut Ledger, origin: packed::OutPoint, supply: u128) -> NativeVault {
+fn issue_native_claims(
+    programs: &ClaimPrograms,
+    ledger: &mut Ledger,
+    origin: packed::OutPoint,
+    owner: u8,
+    supply: u128,
+) -> (NativeVault, packed::OutPoint) {
     let claims = &programs.claims;
     let cells = programs.deployment.open_native(&origin, 0).unwrap();
     let entry = claims.witness(&[Arg::U64(0), Arg::U64(0)]);
-    let genesis = ledger.build(&[origin], vec![native_state(&cells, claims, 0, 0), native(HOLDER, 0)], 1, vec![entry.clone()]);
+    let genesis = ledger.build(&[origin], vec![native_state(&cells, claims, 0, 0), native(owner, 0)], 1, vec![entry.clone()]);
     let opened = ledger.commit(&genesis, "open-native-claim-vault-for-amm");
-    let ticket = native_claim_change(&cells, claims, supply, ledger::CELL_CAPACITY);
+    let ticket = native_claim_change(&cells, claims, owner, supply, ledger::CELL_CAPACITY);
     let storage = occupied(&ticket);
     let change = principal(ledger, &opened[1]) - supply - u128::from(storage);
-    let funding = ledger.seed_funding(HOLDER, 802);
+    let funding = ledger.seed_funding(owner, 802);
     let outputs =
-        vec![native_state(&cells, claims, supply, 1), set_capacity(ticket, storage), native(HOLDER, change), native(HOLDER, 0)];
+        vec![native_state(&cells, claims, supply, 1), set_capacity(ticket, storage), native(owner, change), native(owner, 0)];
     let deposit = ledger.build(&[opened[0].clone(), opened[1].clone(), funding], outputs, 3, vec![entry.clone(), entry]);
     let points = ledger.commit(&deposit, "issue-native-claim-from-real-capacity");
-    NativeVault { cells, point: points[0].clone(), ticket: points[1].clone(), supply }
+    (NativeVault { cells, point: points[0].clone(), ticket: points[1].clone(), supply }, points[2].clone())
 }
 
 fn payout_storage(ledger: &mut Ledger, owner: u8, nonce: u32) -> packed::OutPoint {
@@ -99,7 +108,7 @@ fn spend_native(
     let mut outputs = vec![
         native_state(&vault.cells, claims, remaining, revision),
         payment,
-        native_claim_change(&vault.cells, claims, remaining, capacity),
+        native_claim_change(&vault.cells, claims, HOLDER, remaining, capacity),
     ];
     outputs.extend(pool.outputs(programs, swap.step, pool.revision + 1));
     outputs.push(native(HOLDER, 0));
@@ -111,7 +120,7 @@ fn spend_native(
     if !swap.exact_output {
         let mut short = outputs.clone();
         short[0] = native_state(&vault.cells, claims, remaining + 1, revision);
-        short[2] = native_claim_change(&vault.cells, claims, remaining + 1, capacity);
+        short[2] = native_claim_change(&vault.cells, claims, HOLDER, remaining + 1, capacity);
         let tx = ledger.build(&inputs, short, 6, entries.clone());
         ledger.reject(&tx, &["Inputs[0].Type"], "native-vault-burn-must-match-actual-amm-credit");
         let mut wrong = outputs.clone();
@@ -190,7 +199,7 @@ fn claims_fund_both_directions_and_amount_modes_of_a_native_pool() {
     let mut pool = initialise_native(&programs, &mut ledger, token.clone(), native_provider, funding[0].clone(), &trace[0]);
     let native_supply = number(&trace[1], "input") + number(&trace[3], "input");
     let token_supply = number(&trace[2], "input") + number(&trace[4], "input");
-    let mut a = issue_native_claims(&deployment, &mut ledger, native_holder, native_supply);
+    let (mut a, _) = issue_native_claims(&deployment, &mut ledger, native_holder, HOLDER, native_supply);
     let mut b = open_and_fund(&token, &funding[1], token_supply, 804, &programs, &deployment, &mut ledger);
     spend_native(&mut ledger, &programs, claims, &mut pool, &mut a, Swap { step: &trace[1], exact_output: false, ordinal: 810 });
     spend_token(&mut ledger, &programs, claims, &mut pool, &mut b, Swap { step: &trace[2], exact_output: false, ordinal: 812 });

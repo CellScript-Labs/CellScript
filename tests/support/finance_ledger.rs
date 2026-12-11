@@ -180,6 +180,7 @@ pub fn cell(lock: packed::Script, type_script: Option<packed::Script>, data: Vec
     (packed::CellOutput::new_builder().capacity(CELL_CAPACITY).lock(lock).type_(type_script.pack()).build(), Bytes::from(data))
 }
 
+#[derive(Clone)]
 pub struct Ledger {
     pub context: Context,
     pub live: HashMap<packed::OutPoint, Cell>,
@@ -290,7 +291,7 @@ impl Ledger {
         (inputs, outputs)
     }
 
-    fn record(&self, tx: &TransactionView, name: &str) -> Value {
+    pub(crate) fn record(&self, tx: &TransactionView, name: &str) -> Value {
         let hex = |value: &[u8]| hex::encode(value);
         json!({
             "case": name,
@@ -322,8 +323,17 @@ impl Ledger {
     }
 
     pub fn commit(&mut self, tx: &TransactionView, name: &str) -> Vec<packed::OutPoint> {
+        self.try_commit(tx, name, EXPLORATORY_CYCLES).unwrap_or_else(|error| panic!("{name}: {error:?}"))
+    }
+
+    pub fn try_commit(
+        &mut self,
+        tx: &TransactionView,
+        name: &str,
+        cycles_limit: u64,
+    ) -> Result<Vec<packed::OutPoint>, ckb_testtool::ckb_error::Error> {
         self.capacity(tx);
-        let cycles = self.context.verify_tx(tx, EXPLORATORY_CYCLES).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let cycles = self.context.verify_tx(tx, cycles_limit)?;
         let mut record = self.record(tx, name);
         record["outcome"] = json!("accepted");
         record["transaction_cycles"] = json!(cycles);
@@ -331,7 +341,8 @@ impl Ledger {
         for input in tx.inputs() {
             self.live.remove(&input.previous_output()).expect("accepted input must still be locally live");
         }
-        tx.outputs()
+        Ok(tx
+            .outputs()
             .into_iter()
             .enumerate()
             .map(|(index, output)| {
@@ -341,7 +352,7 @@ impl Ledger {
                 assert!(self.live.insert(point.clone(), (output, data)).is_none());
                 point
             })
-            .collect()
+            .collect())
     }
 
     pub fn reject(&mut self, tx: &TransactionView, groups: &[&str], name: &str) {

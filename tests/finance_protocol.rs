@@ -71,6 +71,10 @@ impl Programs {
     }
 
     fn compile_with_genesis(genesis: [u8; 32]) -> Self {
+        Self::compile_pool_entry(genesis, "verify")
+    }
+
+    fn compile_pool_entry(genesis: [u8; 32], pool_entry: &'static str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
         let root = directory.path();
@@ -95,7 +99,7 @@ impl Programs {
             deployment.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
         }
         std::fs::write(root.join("finance/deployment/src/lib.cell"), deployment).unwrap();
-        let pool = compile("pool", false);
+        let pool = Program::compile_entry_with_genesis(&root.join("finance/pool"), "pool", false, pool_entry, genesis);
         Self { _directory: directory, evidence_namespace: "pool", asset, reserve, lp, minimum, pool }
     }
 
