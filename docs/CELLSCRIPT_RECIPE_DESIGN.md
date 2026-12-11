@@ -1,0 +1,101 @@
+# Declarative Recipe composition
+
+Recipe is a developer-facing description of the business Actions needed to
+construct one CKB transaction. Its output is a concrete ProtocolBundle that
+uses the existing artifact admission, transaction materialization and wallet
+signing path. The finance SDK already derives Script groups, physical claims
+and witness fields from a completed transaction. Recipe moves the choice of
+Actions, resource bindings and required results ahead of that step.
+[ProtocolBundle contract](CELLSCRIPT_PROTOCOL_BUNDLE.md) · [Current finance bundle builder](../examples/ckb-sdk-builder/examples/finance_node/bundle.rs)
+
+## Actions and their results
+
+A Recipe names Action instances and their required children. Each instance
+selects a concrete entry through its existing package, artifact and deployment
+identity. The compiler-generated interface and checked typed roles supply
+the names and schemas available to that instance. A required child names
+the instance and expected result. Separate dependencies let more than one
+instance refer to the same predecessor or verified result.
+
+The parent and child relation expresses the operation's business structure.
+The dependency graph determines which logical values must be resolved first.
+For example, an intent settlement can require one pool swap and one wallet
+payout. The swap's computed payout constrains the same physical output
+that the wallet payout observes. The swap quote remains the responsibility
+of the existing domain math. A business Action can also project into a
+component of one already supported group entry, such as a row of an ordered
+settlement tape. That projection needs evidence from the concrete entry
+and its decoded plan or receipt.
+
+Canton's exercise nodes carry required consequences and an exercise result.
+The corresponding CKB projection selects live inputs, final outputs,
+witness fields and the actual executing Script groups. A business
+intermediate value can exist inside a computation. Only terminal values
+with physical Cell roles become CKB outputs. Existing compiled entries
+and Script groups retain their interpretation of local authorization.
+[Canton exercise nodes](https://github.com/digital-asset/canton/blob/main/community/daml-lf/transaction/src/main/scala/com/digitalasset/daml/lf/transaction/Node.scala)
+
+## Resolution contract
+
+1. Load the existing checked artifact evidence and select each Action.
+   Read typed roles, layouts, ProofPlan and EffectFacts from the admitted
+   sources. Bind each logical value to its compatible resource, schema,
+   Script identity and lifecycle role.
+2. Resolve the finite candidate inputs and the required aliases,
+   disjointness, exact positions and amount allocations. Shared reads can
+   refer to one Cell. An exclusive amount has one allocation, even when
+   several predicates observe its containing Cell. Retain the checked
+   role or explicit application relationship behind each binding decision.
+3. Build the existing ordered transaction skeleton and its witness,
+   dependency and policy claims. Retain which Script group or verified
+   entry result discharges each required child. A result from another
+   group needs the exact physical binding available to that path, tied to
+   the concrete producer Script, CellDep, operation and consumed bytes.
+4. Apply the applicable ordinary ProtocolBundle assurance mode. The CKB
+   adapter resolves the actual live inputs and artifacts, and the signed
+   transaction exercises all executing groups. The planning report records
+   its resource bounds separately from the measured node resources.
+
+Matching, cardinality, exact positions and bounded integer allocations
+are the first decision fragment. Report a compatible assignment, a
+conflict with its relevant inputs, or unknown for an opaque predicate
+or an unsupported dynamic role. Within this
+fragment, a construction fits only if the resolved Cell, witness,
+dependency and cost bounds also fit the selected fixture profile.
+An exit path requires explicit transitions, an initial state, finite
+horizon and named external assumptions. A one-transaction plan by itself
+establishes one-step feasibility.
+[#109 role compatibility](https://github.com/CellScript-Labs/CellScript/issues/109) · [#110 resource feasibility](https://github.com/CellScript-Labs/CellScript/issues/110) · [#133 producer results](https://github.com/CellScript-Labs/CellScript/issues/133)
+
+## Acceptance sequence
+
+Start with an existing signed financial composition and the matching
+independent oracle. Express its required Actions and resource bindings
+through Recipe, then reproduce its signed transaction and actual node
+result under both Developer and Architect assurance. Extend the same
+projection through the recorded roadmap families.
+
+| Existing roadmap family | Required Recipe comparison |
+| --- | --- |
+| Ordinary swaps and concentrated liquidity | Exact amounts, pool revisions, range changes, reserve Cells and wallet outputs |
+| Claim redemption and composed claim swaps | Ticket debits, released backing, fees where applicable, and residual claims |
+| Hooks and custom accounting | Required hook result, exact participant group and agreed accounting against the signed transaction |
+| Signed Intents | Existing intent entry, nonce successor and result binding for the selected settlement |
+| Multi-user and multi-pool settlement | Reused intermediate proceeds and exact independent wallet, reserve and fee ledgers |
+| Position migration | Source and destination state continuity, with the selected rebalance or explicit skip |
+
+Use a non-financial state transition with a required child result from a
+separate group to exercise the same projection. Bind the exact producer
+and selected output, and qualify the composed transaction in CKB-VM
+and on the pinned node. The bounded comparison covers a valid shared
+read and split allocation, a missing child, contradictory exact roles,
+an overlapping exclusive allocation and a resource ceiling. Exercise
+an opaque role separately so the planning result records unknown.
+
+The complete regression follows the existing finance acceptance matrix.
+For each migrated fixture, record the Recipe and produced ProtocolBundle,
+compare exact Cells and signed bytes for equivalent candidates, reconcile
+the independent ledger, and retain the existing two-mode artifact and
+resource evidence. The business calculations remain in their existing
+domain components throughout the builder migration.
+[DeFi acceptance record](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)

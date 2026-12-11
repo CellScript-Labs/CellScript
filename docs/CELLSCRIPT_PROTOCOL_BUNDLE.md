@@ -1,5 +1,8 @@
 # CellScript ProtocolBundle v1
 
+The [Recipe design](CELLSCRIPT_RECIPE_DESIGN.md) describes authoring and
+planning nested business Actions for this transaction boundary.
+
 Status: 0.30 development contract for issues
 [#9](https://github.com/CellScript-Labs/CellScript/issues/9) and
 [#10](https://github.com/CellScript-Labs/CellScript/issues/10), plus the exact
