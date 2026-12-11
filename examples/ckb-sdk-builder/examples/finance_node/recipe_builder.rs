@@ -218,9 +218,12 @@ impl Candidate {
     /// Record the reference hash after submitting the byte-compared transaction.
     pub(super) fn record_settlement(&self, node: &mut Backend, bundle_hash: serde_json::Value) -> Result<()> {
         let record = node.records.last_mut().context("missing committed Recipe settlement")?;
-        record["recipe"] = json!({"definition":self.definition,"layout":self.layout,"bundle_hash":bundle_hash,
-            "reference_signed_hash":record["serialized_transaction_hash"]});
+        record["recipe"] = self.evidence(&bundle_hash, &record["serialized_transaction_hash"]);
         Ok(())
+    }
+
+    pub(super) fn evidence(&self, bundle_hash: &serde_json::Value, signed_hash: &serde_json::Value) -> serde_json::Value {
+        json!({"definition":self.definition,"layout":self.layout,"bundle_hash":bundle_hash,"reference_signed_hash":signed_hash})
     }
 }
 

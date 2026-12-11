@@ -2,11 +2,12 @@
 
 use super::{
     backend::{cell, prefixed, Backend, Cell, CELL_CAPACITY, FEE},
-    bundle, checked_operation_with_budget, operations, pool_discovery,
+    bundle, checked_operation_for_programs, operations, pool_discovery,
     pool_discovery::Market,
     protocol,
     protocol::{Pool, Programs, SwapAmount, Wallet},
     quote::{self, Direction, SwapQuote},
+    recipe_builder::{group_entry, Candidate as RecipeCandidate, RecipeBuilder},
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
     route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{
@@ -16,6 +17,10 @@ use super::{
     CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
+use cellscript::protocol_bundle::{
+    recipe::{RecipeAction, RecipeRole},
+    ProtocolCellLocation::Input,
+};
 use cellscript_ckb_adapter::{recovery::RecoverySubject, CkbSdkAcceptance, ProtocolBundleLiveCellObservation};
 use ckb_types::{
     core::{Capacity, TransactionView},
@@ -31,6 +36,11 @@ const DIRECT_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 240_0
 const HOP_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 340_000_000_000, witness_bytes: 1024, cycles: 14_000_000 };
 const TWO_HOP_BRANCH_LIMITS: Costs =
     Costs { fee_shannons: FEE, occupied_shannons: 440_000_000_000, witness_bytes: 1280, cycles: 18_000_000 };
+const ROUTE: &str = "constant-product-route";
+const WALLET: &str = "wallet";
+const STATE: &str = "state";
+const PROCEEDS: &str = "proceeds";
+const RESERVES: [&str; 2] = ["reserve-a", "reserve-b"];
 
 pub(super) struct Execution {
     pub(super) trade: Trade,
@@ -281,7 +291,7 @@ fn prepare_route(
 ) -> Result<(Candidate, bundle::Prepared, FinanceIntent)> {
     let Settlement { quote, label, .. } = settlement;
     let ready = build(node, programs, pools, trader, assets, quote)?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &ready.transaction)?;
+    let prepared = ready.recipe.prepare(node, &programs.all(), &ready.reference)?;
     let (_, debit, credit) = trade_limits(quote.trade);
     let owner = node.owner(trader.key);
     let scope = ready.legs.iter().flat_map(|(index, _)| pools[*index].identity.as_slice()).copied().collect::<Vec<_>>();
@@ -340,18 +350,24 @@ fn preflight_single_path(
     let settlement = Settlement { quote, label: "single-path-matched-preflight", maximum_bytes: 16_384 };
     let (ready, prepared, intent) = prepare_route(node, programs, pools, trader, assets, settlement)?;
     intent.verify_candidate(&prepared.transaction, &prepared.observed_inputs)?;
-    let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    let (signed, signing) = RecipeCandidate::sign_compared(node, &programs.all(), &prepared, &ready.reference)?;
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
     settlement.budget().check(&signed, dry.aggregate_cycles)?;
     let pool = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
     ensure!(pool.tx_pool_cycles <= settlement.budget().cycles, "single-path alternative exceeded its cycle bound");
     let [input, output] = plan.amounts;
-    Ok(json!({"input":input.to_string(),"output":output.to_string(),"cycles":pool.tx_pool_cycles,
+    let signed_hash = json!(prefixed(&ckb_hash::blake2b_256(signed.data().as_slice())));
+    Ok(json!({"input":input.to_string(),"output":output.to_string(),"mode":trade_limits(split.trade).0,
+        "paths":route_paths(plan),"cycles":pool.tx_pool_cycles,
         "fee_shannons":pool.fee_shannons,"occupied_shannons":ready.occupied_shannons,
         "transaction":prefixed(signed.data().as_slice()),"transaction_bytes":signed.data().as_slice().len(),
         "witness_bytes":signed.witnesses().into_iter().map(|value| value.raw_data().len()).sum::<usize>(),
         "raw_transaction_hash":prefixed(signed.hash().as_slice()),"formal_bundle":prepared.report,"signed_dry_run":dry,
+        "inputs":prepared.observed_inputs.iter().map(|cell|json!({"out_point":prefixed(cell.out_point.as_slice()),
+            "output":prefixed(cell.output.as_slice()),"data":prefixed(&cell.data)})).collect::<Vec<_>>(),
+        "serialized_transaction_hash":signed_hash,
+        "recipe":ready.recipe.evidence(&prepared.report["offline_report"]["bundle_hash"], &signed_hash),
         "pool_admission":pool,"submitted":false}))
 }
 
@@ -370,7 +386,16 @@ fn settle(
     let (ready, prepared, intent) = prepare_route(node, programs, pools, trader, assets, settlement)?;
     let (mode, debit, credit) = trade_limits(trade);
     let unused_input = debit - spent;
-    let points = checked_operation_with_budget(node, programs, &prepared, intent, label, Some(settlement.budget()))?;
+    let points = checked_operation_for_programs(
+        node,
+        &programs.all(),
+        &prepared,
+        intent,
+        label,
+        Some(settlement.budget()),
+        Some(&ready.reference),
+    )?;
+    ready.recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())?;
     ensure!(trader.funding()? == ready.funding, "split committed with a different funding Cell");
     let wallet_base = ready.legs.len() * 3;
     for (slot, (index, leg)) in ready.legs.into_iter().enumerate() {
@@ -411,17 +436,30 @@ fn settle(
     Ok(json!({
         "mode":mode,
         "reference_block":{"hash":prefixed(&plan.origin.tip),"height":plan.origin.height,"confirmed":plan.origin.confirmed},
-        "paths":plan.paths.iter().map(|path| path.iter().map(|leg| json!({
-            "pool":prefixed(&leg.pool),"predecessor":prefixed(leg.predecessor.as_slice()),
-            "currencies":leg.currencies.each_ref().map(|id| prefixed(id)),
-            "input":leg.amounts[0],"output":leg.amounts[1],
-        })).collect::<Vec<_>>()).collect::<Vec<_>>(),
+        "paths":route_paths(plan),
         "input_cap":debit.to_string(),"output_floor":credit.to_string(),
         "actual_input":spent.to_string(),"actual_output":received.to_string(),"unspent_input_cap":unused_input.to_string(),
         "fee_shannons":plan.costs.fee_shannons,"planned_occupied_shannons":plan.costs.occupied_shannons,
         "actual_occupied_shannons":ready.occupied_shannons,"previous_quote_stale":true,
         "live_inputs_checked_before_signing":prepared.observed_inputs.len(),
     }))
+}
+
+fn route_paths(plan: RoutePlan<'_>) -> Vec<Vec<serde_json::Value>> {
+    plan.paths
+        .iter()
+        .map(|path| {
+            path.iter()
+                .map(|leg| {
+                    json!({
+                        "pool":prefixed(&leg.pool),"predecessor":prefixed(leg.predecessor.as_slice()),
+                        "currencies":leg.currencies.each_ref().map(|id| prefixed(id)),
+                        "input":leg.amounts[0],"output":leg.amounts[1],
+                    })
+                })
+                .collect()
+        })
+        .collect()
 }
 
 fn stale_and_rebuild(
@@ -442,14 +480,17 @@ fn stale_and_rebuild(
     let bound = BuildQuote { plan, inputs: &inputs, trade };
     let funding_count = trader.funding.len();
     let abandoned = build(node, programs, pools, trader, assets, bound)?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &abandoned.transaction)?;
+    let prepared = abandoned.recipe.prepare(node, &programs.all(), &abandoned.reference)?;
     require_current(node, initial.origin, &prepared.observed_inputs)?;
 
     let predecessor = pools[1].points[0].clone();
     let funding = competitor.funding()?;
     let (unsigned, _, _) = protocol::swap(programs, node, &pools[1], competitor, funding, 300, Direction::AForB)?;
     let signed = node.sign(&unsigned)?;
-    let hash = CkbSdkAcceptance::new(&node.rpc).send_transaction(&signed)?;
+    let acceptance = CkbSdkAcceptance::new(&node.rpc);
+    let estimate = acceptance.estimate_cycles(&signed)?;
+    let pool = acceptance.test_tx_pool_accept(&signed)?;
+    let hash = acceptance.send_transaction(&signed)?;
     ensure!(hash.as_bytes() == signed.hash().as_slice(), "node returned a different competing hash");
 
     let same_tip = observe_freshness(&node.rpc, initial.origin, &prepared.observed_inputs)?;
@@ -463,7 +504,11 @@ fn stale_and_rebuild(
         "stale quote changed wallet funding or missed the pool conflict"
     );
 
-    let points = node.complete_submitted(&signed, "split-competing-swap-committed", json!({"competing_hash":hash}))?;
+    let points = node.complete_submitted(
+        &signed,
+        "split-competing-swap-committed",
+        json!({"competing_hash":hash,"estimate_cycles":estimate,"tx_pool":pool}),
+    )?;
     competitor.a = points[3].clone();
     competitor.b = points[4].clone();
     let mined = observe_freshness(&node.rpc, initial.origin, &inputs)?;
@@ -471,7 +516,7 @@ fn stale_and_rebuild(
     ensure!(pools[1].points[0] == predecessor, "rebuild should begin with the cached predecessor");
     let label = "atomic-split-requoted-exact-output";
     execute(node, programs, pools, trader, assets, Execution { trade, hops: 1, label })?;
-    let original_hash = prefixed(abandoned.transaction.hash().as_slice());
+    let original_hash = prefixed(abandoned.reference.hash().as_slice());
     let original_status = node.node.rpc("get_transaction", vec![json!(original_hash)])?;
     ensure!(
         original_status.is_null() || original_status["tx_status"]["status"] == "unknown",
@@ -589,7 +634,8 @@ fn require_current(node: &Backend, origin: ChainSnapshot, inputs: &[ProtocolBund
 }
 
 struct Candidate {
-    transaction: TransactionView,
+    reference: TransactionView,
+    recipe: RecipeCandidate,
     legs: Vec<(usize, SwapQuote)>,
     occupied_shannons: u64,
     funding: packed::OutPoint,
@@ -600,6 +646,10 @@ struct BuildQuote<'a> {
     plan: RoutePlan<'a>,
     inputs: &'a [ProtocolBundleLiveCellObservation],
     trade: Trade,
+}
+
+fn leg_name(path: usize, leg: usize) -> String {
+    format!("path-{path}-leg-{leg}")
 }
 
 fn build(
@@ -619,7 +669,13 @@ fn build(
     let mut witnesses = Vec::new();
     let mut quotes = Vec::new();
     let mut witnessed_assets = BTreeSet::new();
-    for leg in plan.paths.iter().flatten() {
+    let mut recipe = RecipeBuilder::default();
+    let legs = plan
+        .paths
+        .iter()
+        .enumerate()
+        .flat_map(|(path, legs)| legs.iter().enumerate().map(move |(position, leg)| (path, position, leg)));
+    for (path, position, leg) in legs {
         let index = pool_index(pools, leg)?;
         let pool = &pools[index];
         ensure!(pool.points.first() == Some(&leg.predecessor) && leg.tick_root.is_none(), "route leg differs from its observed pool");
@@ -640,19 +696,44 @@ fn build(
         ensure!((quoted.amount_in, quoted.amount_out) == (input, output), "leg amounts changed before materialization");
         let base = inputs.len() as u64;
         inputs.extend_from_slice(&pool.points);
-        outputs.push(cell(
-            pool.controller.clone(),
-            Some(pool.identity.clone()),
-            protocol::pool_data(programs, node, pool, quoted.next, pool.revision + 1)?,
-        ));
-        outputs.push(protocol::reserve(programs, pool, 0, quoted.next.reserve_a)?);
-        outputs.push(protocol::reserve(programs, pool, 1, quoted.next.reserve_b)?);
+        let successors = [
+            cell(
+                pool.controller.clone(),
+                Some(pool.identity.clone()),
+                protocol::pool_data(programs, node, pool, quoted.next, pool.revision + 1)?,
+            ),
+            protocol::reserve(programs, pool, 0, quoted.next.reserve_a)?,
+            protocol::reserve(programs, pool, 1, quoted.next.reserve_b)?,
+        ];
+        let name = leg_name(path, position);
+        let ports = [STATE, RESERVES[0], RESERVES[1]].map(str::to_owned);
+        recipe.action(
+            &name,
+            RecipeAction {
+                inputs: ports.clone().into(),
+                outputs: ports.into(),
+                results: vec![PROCEEDS.into()],
+                requires: position.checked_sub(1).map(|prior| RecipeRole::new(leg_name(path, prior), PROCEEDS)).into_iter().collect(),
+                entry: Some(group_entry(&programs.pool, Input, STATE, &pool.controller)?),
+                ..Default::default()
+            },
+            pool.points.iter().cloned(),
+            successors.iter().cloned(),
+        )?;
+        outputs.extend(successors);
         witnesses.push(protocol::composed_swap_witness(programs, [base, base], direction, amount)?);
-        for asset in &pool.assets {
+        let [first, second] = pool.assets.each_ref().map(|asset| -> Result<_> {
             let hash: [u8; 32] = asset.calc_script_hash().unpack();
-            let witness = if witnessed_assets.insert(hash) { programs.asset.witness(&[])? } else { packed::WitnessArgs::default() };
-            witnesses.push(witness);
-        }
+            Ok(if witnessed_assets.insert(hash) { programs.asset.witness(&[])? } else { packed::WitnessArgs::default() })
+        });
+        let [first, second] = [first?, second?];
+        witnesses.extend([first.clone(), second.clone()]);
+        let slots = [STATE, RESERVES[0], RESERVES[1]].map(|port| RecipeRole::new(&name, port));
+        recipe.witnesses(slots, move |_, layout| {
+            let input = layout.input_index(&name, STATE)?;
+            let output = layout.output_index(&name, STATE)?;
+            Ok([protocol::composed_swap_witness(programs, [input.try_into()?, output.try_into()?], direction, amount)?, first, second])
+        });
         quotes.push((index, quoted));
     }
     ensure!(inputs.iter().eq(observed.iter().map(|cell| &cell.out_point)), "builder pool inputs differ from the quote observation");
@@ -677,15 +758,54 @@ fn build(
     let remainder = protocol::value(node, &trader.a)?.checked_sub(u128::from(plan.amounts[0])).context("insufficient wallet input")?;
     let proceeds =
         protocol::value(node, &trader.b)?.checked_add(u128::from(plan.amounts[1])).context("wallet output amount overflow")?;
-    outputs.push(protocol::token(programs, node, &assets[0], trader.key, remainder)?);
-    outputs.push(protocol::token(programs, node, &assets[1], trader.key, proceeds)?);
-    let change = outputs.len();
-    outputs.push(cell(node.owner(trader.key), None, vec![]));
+    let wallet = [
+        protocol::token(programs, node, &assets[0], trader.key, remainder)?,
+        protocol::token(programs, node, &assets[1], trader.key, proceeds)?,
+        cell(owner, None, vec![]),
+    ];
+    let mut children = Vec::new();
+    let mut required_paths = Vec::new();
+    for (index, path) in plan.paths.iter().enumerate() {
+        let name = format!("path-{index}");
+        let terminal = path.len().checked_sub(1).context("route Recipe requires a leg in each path")?;
+        recipe.action(
+            &name,
+            RecipeAction {
+                results: vec![PROCEEDS.into()],
+                children: (0..path.len()).map(|leg| leg_name(index, leg)).collect(),
+                requires: vec![RecipeRole::new(leg_name(index, terminal), PROCEEDS)],
+                ..Default::default()
+            },
+            [],
+            [],
+        )?;
+        required_paths.push(RecipeRole::new(&name, PROCEEDS));
+        children.push(name);
+    }
+    recipe.action(
+        WALLET,
+        RecipeAction {
+            inputs: ["asset-in", "asset-out", "funding"].map(str::to_owned).into(),
+            outputs: ["asset-in", "asset-out", "change"].map(str::to_owned).into(),
+            requires: required_paths,
+            ..Default::default()
+        },
+        [trader.a.clone(), trader.b.clone(), funding.clone()],
+        wallet.iter().cloned(),
+    )?;
+    children.push(WALLET.into());
+    let change = RecipeRole::new(WALLET, "change");
+    recipe.action(ROUTE, RecipeAction { children, requires: vec![change.clone()], ..Default::default() }, [], [])?;
+    let recipe = recipe.materialize(node, ROUTE, change, |_, _, _| Ok(Vec::new()))?;
+
+    // Keep the original positional construction as the byte reference.
+    let change = outputs.len() + 2;
+    outputs.extend(wallet);
     let occupied_shannons =
         outputs.iter().try_fold(0u64, |sum, cell| sum.checked_add(occupied(cell)?).context("route occupied capacity overflow"))?;
     ensure!(occupied_shannons <= plan.costs.occupied_shannons, "output occupied capacity exceeds split quote");
-    let transaction = node.build(&inputs, outputs, change, witnesses)?;
-    Ok(Candidate { transaction, legs: quotes, occupied_shannons, funding })
+    let reference = node.build(&inputs, outputs, change, witnesses)?;
+    Ok(Candidate { reference, recipe, legs: quotes, occupied_shannons, funding })
 }
 
 fn occupied(cell: &Cell) -> Result<u64> {

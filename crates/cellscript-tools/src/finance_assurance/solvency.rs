@@ -1,6 +1,7 @@
 //! Reconstruct finite signed node histories before checking financial obligations.
 
 mod accounts;
+mod constant_routes;
 mod extension_campaign;
 mod migration_campaign;
 mod native_campaign;
@@ -32,6 +33,8 @@ const LANES: &[&str] = &[
     "backed-claims",
     "native-claim-campaign",
     "native-pool",
+    "split-route",
+    "fee-tiers",
     "native-mixed-claim-swap",
     "native-mixed-claim-sweep",
     "native-mixed-sweep-recovery",
@@ -337,6 +340,8 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut steps = Vec::new();
     let mut rejected = Vec::new();
     let mut replay = Vec::new();
+    let mut routed_settlements = BTreeSet::new();
+    let route_cases = constant_routes::cases(lane);
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
     let standalone_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_SOURCE].is_string();
     let composed_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_POOL_SOURCE].is_string();
@@ -383,6 +388,10 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 ensure!(!bootstrap || !kicked_off, "bootstrap funding appeared after campaign execution");
                 kicked_off |= !bootstrap;
                 let tx = validate_signed(dev)?;
+                if route_cases.contains(&name) {
+                    ensure!(routed_settlements.insert(name), "{name}: repeated routed settlement");
+                    constant_routes::check_case(name, dev, arc, &mut ledger, &mut replay)?;
+                }
                 let step =
                     ledger.commit(dev, &tx, &programs, &network, bootstrap).with_context(|| format!("{name}: campaign ledger"))?;
                 if let Some(range) = &mut range {
@@ -433,7 +442,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 }));
             }
             Some("matched") => {
-                if extension || matches!(lane, "backed-claims" | "native-pool") {
+                if extension || !route_cases.is_empty() || matches!(lane, "backed-claims" | "native-pool") {
                     ensure!(dev == arc, "{name}: paired financial observations differ");
                 }
                 if let Some(range) = &mut range {
@@ -473,6 +482,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         }
     }
     ensure!(!replay.is_empty() && !ledger.issued.is_empty(), "campaign lacks signed financial evidence");
+    ensure!(routed_settlements.len() == route_cases.len(), "constant-product route coverage is incomplete");
 
     let range = range.map(range_campaign::Campaign::finish).transpose()?;
     let route = route.map(route_campaign::Campaign::finish).transpose()?;
