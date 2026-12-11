@@ -154,6 +154,48 @@ the same commit in both modes. All three signed transactions matched
 their archived bytes and tx-pool cycles. That pair passed 15 Developer
 frozen-source replays and 9 Architect ELF verifications.
 
+## Native CKB mixed settlement
+
+The native Claim exchange requires a redemption, a pool swap and a
+payout-funding step. The last step funds the payout Cell's occupied
+capacity and returns the holder's remaining capacity. A separate wallet
+swap keeps its own funding, asset and change slots. When a fixture
+includes wallet sweeps, each holder's sweep binds its approved input
+fragments and names its asset and change outputs.
+
+The same Recipe builder produces the sequential and atomic settlements
+and both unsigned drafts in the quote recovery fixture. It derives
+witness positions and sweep placement from the layout. The original
+builder supplies the byte reference before signing, and the existing
+solvency replay obtains the accounting from the signed Cells.
+[Native settlement reproduction](../examples/ckb-sdk-builder/README.md#native-claim-and-wallet-swaps)
+
+Developer and Architect ran the three native fixtures from CellScript
+`bf696bd10fb9e5a0ae9ab9536cb27f115e4533be` on CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea` with CKB SDK v5.1.0 at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Both modes reproduced
+all eleven signed settlement transactions from baseline
+`c112f9ebc7fb3e76db331c733b758427bf68dd93`. The input Cell observations,
+capacity reports and tx-pool cycles also matched.
+The independent solvency checks passed for all three fixtures. They
+replayed 11, 12 and 14 Developer bundles from frozen source,
+respectively, and verified seven Architect ELFs per fixture.
+
+| Atomic settlement | Signed bytes | Witness bytes | Tx-pool cycles |
+| --- | ---: | ---: | ---: |
+| Native Claim and wallet swap | 5,636 | 799 | 8,247,377 |
+| Claim close and wallet sweeps | 6,581 | 895 | 8,428,610 |
+| Sweeps after repricing | 6,581 | 895 | 8,451,814 |
+
+All three atomic transactions stayed within their existing limits of
+12,288 signed bytes, 2,048 witness bytes and 10,000,000 cycles.
+
+The recovery fixture reproduced both unsigned drafts. The old draft
+remained unsigned after the competing trades. The rebuilt wallet
+purchase paid 558,694,624 shannons for 5,000 tokens, up from 506,570,216
+shannons under the same 800,000,000-shannon cap. The Claim payout and
+both wallet sweep outputs matched the original approved amounts.
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and

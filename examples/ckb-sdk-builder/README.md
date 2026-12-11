@@ -683,10 +683,11 @@ from another pool. Both trades sign their gross input caps and exact
 outputs. A third wallet pays the network fee and receives its change.
 
 The fixture compares a single transaction with two sequential
-transactions. The native Claim retains its existing prefix and the
-wallet trade selects its own absolute input and output positions.
-The replay recomputes the least affordable gross input for each payout
-and checks both reserves, both holders, Claim backing and capacity.
+transactions. Recipe keeps the Claim exchange in the transaction prefix
+and supplies the wallet trade's absolute input and output positions to
+its witness encoder. The replay recomputes the least affordable gross
+input for each payout and checks both reserves, both holders, Claim
+backing and capacity.
 
 ### Native Claim close and wallet sweeps
 
@@ -698,8 +699,9 @@ The Claim closes at zero backing, and the original ticket capacity
 returns to its holder. Each signer also supplies three already-live
 wallet fragments. The SDK groups one native Cell and two Cells of the
 same exact token Type into one token output and one native change
-output for that signer. It checks the approved OutPoints, exact outputs,
-and minimum balances before signing. A separate sponsor pays the fee.
+output for that signer. Each Recipe sweep names those inputs and both
+outputs. The SDK checks the approved OutPoints, exact outputs and
+minimum balances before signing. A separate sponsor pays the fee.
 
 The staged path commits both trades and then sweeps the separately
 funded fragments. The atomic path performs all operations in one
