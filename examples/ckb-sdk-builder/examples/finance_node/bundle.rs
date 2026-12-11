@@ -6,7 +6,7 @@ use super::{
     CommitBudget,
 };
 use anyhow::{bail, ensure, Context, Result};
-use cellscript::protocol_bundle::{check_compiled_protocol_bundle, ProtocolBundleInput};
+use cellscript::protocol_bundle::{check_compiled_protocol_bundle, ProtocolBundleInput, ProtocolScriptIdentity};
 use cellscript_ckb_adapter::*;
 use ckb_sdk::{
     traits::{DefaultTransactionDependencyProvider, SecpCkbRawKeySigner, TransactionDependencyProvider},
@@ -23,6 +23,10 @@ use std::{
 };
 
 fn script(value: &packed::Script) -> Result<Value> {
+    Ok(serde_json::to_value(script_identity(value)?)?)
+}
+
+pub(super) fn script_identity(value: &packed::Script) -> Result<ProtocolScriptIdentity> {
     let hash_type = match value.hash_type().as_slice() {
         [0] => "data",
         [1] => "type",
@@ -30,7 +34,11 @@ fn script(value: &packed::Script) -> Result<Value> {
         [4] => "data2",
         _ => bail!("unsupported Script hash type"),
     };
-    Ok(json!({"code_hash":prefixed(value.code_hash().as_slice()),"hash_type":hash_type,"args":prefixed(&value.args().raw_data())}))
+    Ok(ProtocolScriptIdentity {
+        code_hash: prefixed(value.code_hash().as_slice()),
+        hash_type: hash_type.into(),
+        args: prefixed(&value.args().raw_data()),
+    })
 }
 fn point(value: &packed::OutPoint) -> Value {
     json!({"tx_hash":prefixed(value.tx_hash().as_slice()),"index":u32::from(value.index())})

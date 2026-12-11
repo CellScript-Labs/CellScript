@@ -1,6 +1,7 @@
 //! Compare admitted signed Claim swaps under both assurance and settlement modes.
 
 use super::*;
+use cellscript::protocol_bundle::{recipe::Recipe, ResolvedProtocolBundle};
 use cellscript::{CompileMetadata, EntryWitnessArg as Arg, LockMetadata};
 use ckb_types::{packed, prelude::*};
 use serde_json::json;
@@ -182,6 +183,31 @@ fn compare_case(dev: &Value, arc: &Value, name: &str) -> Result<bool> {
     Ok(has_bundle)
 }
 
+fn compare_recipe(dev: &Value, arc: &Value, name: &str, legs: usize) -> Result<()> {
+    ensure!(dev["recipe"]["definition"] == arc["recipe"]["definition"], "{name}: Recipe definitions differ");
+    let definition: Recipe =
+        serde_json::from_value(dev["recipe"]["definition"].clone()).with_context(|| format!("{name}: missing Claim Recipe"))?;
+    ensure!(
+        definition.actions.values().filter(|action| action.entry.is_some()).count() == 2 * legs,
+        "{name}: expected one Claim and one pool projection per leg"
+    );
+    let plan = definition.plan()?;
+    let layout = serde_json::to_value(&plan)?;
+    for record in [dev, arc] {
+        let report = offline_report(record).with_context(|| format!("{name}: missing checked Recipe bundle"))?;
+        let bundle: ResolvedProtocolBundle = serde_json::from_value(report["bundle"].clone())?;
+        plan.check_bundle(&bundle)?;
+        let recipe = &record["recipe"];
+        ensure!(
+            recipe["layout"] == layout
+                && recipe["bundle_hash"] == report["bundle_hash"]
+                && recipe["reference_signed_hash"] == record["serialized_transaction_hash"],
+            "{name}: Recipe layout, bundle or signed transaction differs from the recorded reference"
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn check_rejection(case: &Value, verifier: &str, source: &str, exit: i64) -> Result<()> {
     ensure!(
         case["status"] == "node-dry-run-rejected"
@@ -212,6 +238,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
     let mut rejected = BTreeSet::new();
     let mut reconciled = None;
     let mut opens = 0;
+    let recipe_source = "finance_node/claim_swap_recipe.rs";
+    // Archived pairs from before Recipe used the same settlement oracle.
+    let has_recipe = [&developer, &architect].iter().any(|run| run["application_compiled_source_hashes"][recipe_source].is_string());
 
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing Claim case")?;
@@ -228,6 +257,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
                 has_bundle && dev["capacity"]["fee_shannons"] == FEE && executions.insert(name, dev).is_none(),
                 "{name}: missing or duplicate committed swap"
             );
+            if has_recipe {
+                compare_recipe(dev, arc, name, 1 + usize::from(name == ATOMIC))?;
+            }
         }
         let rejection = match name {
             "claim-swap-batch-rejects-second-leg-cap" => Some(("pool", "Inputs[9].Lock", 5)),

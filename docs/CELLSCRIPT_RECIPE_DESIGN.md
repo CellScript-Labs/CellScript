@@ -10,11 +10,11 @@ Actions, resource bindings and required results ahead of that step.
 
 ## Actions and their results
 
-A Recipe names Action instances and their required children. Each instance
+A Recipe names Action instances and their required children. Each executing instance
 selects a concrete entry through its existing package, artifact and deployment
 identity. The compiler-generated interface and checked typed roles supply
-the names and schemas available to that instance. A required child names
-the instance and expected result. Separate dependencies let more than one
+the names and schemas available to that instance. A parent can require
+named results from its children. Separate dependencies let more than one
 instance refer to the same predecessor or verified result.
 
 The parent and child relation expresses the operation's business structure.
@@ -66,6 +66,29 @@ An exit path requires explicit transitions, an initial state, finite
 horizon and named external assumptions. A one-transaction plan by itself
 establishes one-step feasibility.
 [#109 role compatibility](https://github.com/CellScript-Labs/CellScript/issues/109) · [#110 resource feasibility](https://github.com/CellScript-Labs/CellScript/issues/110) · [#133 producer results](https://github.com/CellScript-Labs/CellScript/issues/133)
+
+## Claim swap implementation
+
+The SDK's `claim-swap-batch` lane builds both sequential settlements and
+the two-owner atomic settlement from a Recipe. Each exchange requires a
+Claim redemption and a pool swap. Their named slots determine the ordered
+inputs, outputs and witness coordinates. A plan tracks the physical
+layout and the required result order independently. The existing quote
+and witness encoders fill the slots.
+
+Each executing Action selects an entry and the deployed Script at a
+named slot. The plan checks these projections against the admitted
+ProtocolBundle. In the two-owner case, substituting the first holder's
+Claim Type for the second holder's Type fails this comparison even
+though they share the same verifier ELF. The SDK records the Recipe
+and layout alongside the checked bundle hash and the reference signed
+transaction hash.
+
+This first path uses explicit bindings. Its result references identify
+named output slots. The resolution contract above describes the next
+work needed for inferred roles and verified result sharing between
+separately executing Actions.
+[Claim swap reproduction and paired oracle](../examples/ckb-sdk-builder/README.md#atomic-exact-output-claim-swaps)
 
 ## Acceptance sequence
 

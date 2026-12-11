@@ -31,6 +31,7 @@ pub use open_handles::{
 #[cfg(not(feature = "wasm"))]
 mod compiled;
 mod policy_entry;
+pub mod recipe;
 mod selection;
 #[cfg(feature = "cli")]
 pub(crate) use compiled::CompiledProtocolBundleReplay;

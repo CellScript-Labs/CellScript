@@ -7,6 +7,8 @@ use serde::Serialize;
 
 #[path = "mixed_claim_swap.rs"]
 mod mixed;
+#[path = "claim_swap_recipe.rs"]
+mod recipe;
 pub(crate) use mixed::run as run_mixed;
 
 #[path = "native_mixed_swap.rs"]
@@ -138,6 +140,14 @@ struct SwapTransaction {
     witnesses: Vec<packed::WitnessArgs>,
 }
 
+fn claim_swap_outputs(node: &Backend, programs: &Programs, leg: &Leg, quote: &ClaimSwapQuote) -> Result<([Cell; 4], [Cell; 3])> {
+    let [state, reserve, change] = leg.vault.debit_claim(node, programs, leg.owner, &leg.ticket, quote.swap.amount_in)?;
+    let bought = usize::from(leg.direction == quote::Direction::AForB);
+    let payment = token_cell(&programs.pool.asset, node, &leg.pool.assets[bought], leg.owner, quote.swap.amount_out)?;
+    let successor = pool_successor(node, programs, &leg.pool, quote.swap.next, leg.pool.revision + 1)?;
+    Ok(([state, reserve, payment, change], successor))
+}
+
 impl SwapTransaction {
     fn append_claim(
         &mut self,
@@ -149,12 +159,10 @@ impl SwapTransaction {
     ) -> Result<()> {
         let input_base = self.inputs.len() as u64;
         let output_base = self.outputs.len() as u64;
-        let [state, reserve, change] = leg.vault.debit_claim(node, programs, leg.owner, &leg.ticket, quote.swap.amount_in)?;
-        let bought = usize::from(leg.direction == quote::Direction::AForB);
-        let payment = token_cell(&programs.pool.asset, node, &leg.pool.assets[bought], leg.owner, quote.swap.amount_out)?;
+        let (claim, pool) = claim_swap_outputs(node, programs, leg, quote)?;
         self.inputs.extend(snapshot.inputs.iter().cloned());
-        self.outputs.extend([state, reserve, payment, change]);
-        self.outputs.extend(pool_successor(node, programs, &leg.pool, quote.swap.next, leg.pool.revision + 1)?);
+        self.outputs.extend(claim);
+        self.outputs.extend(pool);
         self.witnesses.extend(programs.witness(&[(0, input_base, output_base), (2, input_base, output_base)])?);
         self.witnesses.push(protocol::composed_swap_witness(
             &programs.pool,
@@ -289,7 +297,11 @@ fn execute(node: &mut Backend, programs: &Programs, payer: &mut Wallet, legs: &m
     let plan = legs.iter().map(|leg| leg.snapshot(node, programs, MAXIMUM_INPUT)).collect::<Result<Vec<_>>>()?;
     let quotes = quote_claim_swaps(&plan)?;
     let capacities = legs.iter().map(|leg| Ok(u64::from(node.refresh(&leg.ticket)?.0.capacity()))).collect::<Result<Vec<_>>>()?;
-    let tx = candidate(node, programs, payer.key, payer.funding()?, legs, &plan, &quotes)?;
+    let fee = payer.funding()?;
+    let planned = recipe::candidate(node, programs, payer.key, fee.clone(), legs, &plan, &quotes)?;
+    let legacy = candidate(node, programs, payer.key, fee, legs, &plan, &quotes)?;
+    let tx = &planned.transaction;
+    ensure!(tx.data().as_slice() == legacy.data().as_slice(), "Recipe changed the unsigned Claim settlement");
     if legs.len() == MAX_LEGS {
         let mut cap_probe = legs[1].snapshot(node, programs, quotes[1].swap.amount_in - 1)?;
         ensure!(quote_claim_swaps(std::slice::from_ref(&cap_probe)).is_err(), "SDK admitted an insufficient exact-output cap");
@@ -298,9 +310,27 @@ fn execute(node: &mut Backend, programs: &Programs, payer: &mut Wallet, legs: &m
             quote_claim_swaps(&[legs[0].snapshot(node, programs, MAXIMUM_INPUT)?, cap_probe]).is_ok(),
             "valid path became unavailable after SDK rejection"
         );
-        reject_batch_changes(node, programs, &tx, legs, &quotes)?;
+        reject_batch_changes(node, programs, tx, legs, &quotes)?;
     }
-    let points = bundle::submit_checked_with_budget(node, &programs.all(), &tx, label, &BUDGET)?;
+    let installed = programs.all();
+    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &installed, node, tx)?;
+    let checked = &prepared.report["offline_report"];
+    let checked_bundle = serde_json::from_value(checked["bundle"].clone())?;
+    planned.layout.check_bundle(&checked_bundle)?;
+    if let [first, _] = legs {
+        let mut misbound = planned.definition.clone();
+        let entry =
+            misbound.actions.get_mut("redeem-1").and_then(|action| action.entry.as_mut()).context("missing second Claim Action")?;
+        entry.script = bundle::script_identity(&first.vault.layout.claim_type)?;
+        ensure!(misbound.plan()?.check_bundle(&checked_bundle).is_err(), "Recipe bound the second Claim to the first Claim's Script");
+    }
+    let bundle_hash = checked["bundle_hash"].clone();
+    let expected_signed = node.sign(&legacy)?;
+    let points = bundle::submit_prepared_with_budget(node, &installed, prepared, label, &BUDGET)?;
+    let committed = node.records.last_mut().context("missing committed Claim settlement")?;
+    ensure!(committed["transaction"] == prefixed(expected_signed.data().as_slice()), "Recipe changed the signed Claim settlement");
+    committed["recipe"] = json!({"definition":planned.definition,"layout":planned.layout,"bundle_hash":bundle_hash,
+        "reference_signed_hash":prefixed(&ckb_hash::blake2b_256(expected_signed.data().as_slice()))});
     legs.iter_mut()
         .zip(&quotes)
         .zip(capacities)
