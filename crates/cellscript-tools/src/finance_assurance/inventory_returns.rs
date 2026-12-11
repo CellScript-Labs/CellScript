@@ -14,7 +14,7 @@ const CASES: [&str; 7] =
 const SIGNED_FEE: u128 = 100_000_000;
 
 #[derive(PartialEq, Eq)]
-struct Posting {
+pub(super) struct Posting {
     book: Vec<u8>,
     balances: [u128; 10],
     quote: [u64; 10],
@@ -222,7 +222,12 @@ pub(super) fn check_live_quote(
     Ok(())
 }
 
-fn reconcile(case: &Value, delivery: &str, previous: &BTreeMap<Vec<u8>, packed::RawTransaction>, codes: &Value) -> Result<Posting> {
+pub(super) fn reconcile(
+    case: &Value,
+    delivery: &str,
+    previous: &BTreeMap<Vec<u8>, packed::RawTransaction>,
+    codes: &Value,
+) -> Result<Posting> {
     let tx = signed(case)?;
     let raw = tx.raw();
     let inputs = observed_inputs(&raw, case)?;

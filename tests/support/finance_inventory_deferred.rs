@@ -88,7 +88,7 @@ fn measure(fixture: &mut Fixture, tx: &TransactionView, label: &str) -> (Vec<pac
 }
 
 fn exercise(route: Delivery, root: &Path) -> (Vec<u128>, Vec<(u64, usize)>) {
-    let mut scenario = Fixture::build(root, route, false, Some(CHECK_ONLY | RETURN_AFTER_SWAP));
+    let mut scenario = Fixture::build(root, route, false, Some(CHECK_ONLY | RETURN_AFTER_SWAP), None);
     let parent = ["Inputs[0].Type", "Outputs[14].Type"];
     let buy = [1, 28, 2, 0, 0];
     let quote = model(PRIOR_SOLD, buy).unwrap();
@@ -146,7 +146,7 @@ fn exercise(route: Delivery, root: &Path) -> (Vec<u128>, Vec<(u64, usize)>) {
         &[&scenario.controller, &scenario.asset, &scenario.custody, &scenario.hook, scenario.rebate.as_ref().unwrap()],
     );
 
-    let mut check_only = Fixture::build(root, route, false, Some(CHECK_ONLY));
+    let mut check_only = Fixture::build(root, route, false, Some(CHECK_ONLY), None);
     let forbidden = check_only.deferred_swap(route, buy, model(PRIOR_SOLD, buy).unwrap(), 1).0;
     check_only.ledger.reject(&forbidden, &parent, "check-only-capability-cannot-create-a-funded-deferred-return");
     let control = check_only.deferred_swap(route, buy, model(PRIOR_SOLD, buy).unwrap(), 0).0;

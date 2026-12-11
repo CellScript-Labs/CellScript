@@ -6,6 +6,8 @@ use finance_inventory_hooks::{book_for_inventory, book_for_rate, digest, quote_p
 
 #[path = "finance_inventory_deferred.rs"]
 mod deferred;
+#[path = "finance_inventory_governed.rs"]
+mod governed;
 #[path = "../../examples/finance_client/inventory_deployment.rs"]
 mod inventory_deployment;
 #[path = "finance_inventory_liquidity.rs"]
@@ -103,18 +105,20 @@ struct Fixture {
 
 impl Fixture {
     fn new(root: &Path, route: Delivery, liquidity: bool) -> Self {
-        Self::build(root, route, liquidity, None)
+        Self::build(root, route, liquidity, None, None)
     }
 
-    fn build(root: &Path, route: Delivery, liquidity: bool, defer_permissions: Option<u64>) -> Self {
+    fn build(root: &Path, route: Delivery, liquidity: bool, defer_permissions: Option<u64>, governed_ceiling: Option<u64>) -> Self {
         let custody = Program::compile_entry(&root.join("inventory-settlement"), "inventory-custody", false, "hold");
         let asset = Program::compile(&root.join("asset"), "inventory-asset", true);
         let rebate = defer_permissions.map(|_| Program::compile(&root.join("deferred-rebate"), "deferred-rebate", false));
-        let entry = match (rebate.is_some(), route) {
-            (false, Delivery::Receipt) => "receipt",
-            (false, _) => "child",
-            (true, Delivery::Receipt) => "deferred_receipt",
-            (true, _) => "deferred_child",
+        let entry = match (rebate.is_some(), governed_ceiling.is_some(), route) {
+            (true, _, Delivery::Receipt) => "deferred_receipt",
+            (true, _, _) => "deferred_child",
+            (_, true, Delivery::Receipt) => "return_receipt",
+            (_, true, _) => "return_child",
+            (_, _, Delivery::Receipt) => "receipt",
+            (_, _, _) => "child",
         };
         let hook = Program::compile_entry(&root.join("inventory-hook"), "inventory-hook", true, entry);
         let adjustment = liquidity.then(|| {
@@ -122,7 +126,12 @@ impl Fixture {
                 &root.join("inventory-hook"),
                 "inventory-adjustment",
                 true,
-                if route == Delivery::Receipt { "adjustment_receipt" } else { "adjustment_child" },
+                match (governed_ceiling.is_some(), route) {
+                    (true, Delivery::Receipt) => "return_adjustment_receipt",
+                    (true, _) => "return_adjustment_child",
+                    (false, Delivery::Receipt) => "adjustment_receipt",
+                    (false, _) => "adjustment_child",
+                },
             )
         });
         let controller = if let Some(rebate) = &rebate {
@@ -135,6 +144,18 @@ impl Fixture {
             inventory_deployment::write_deferred_controller(&package, deploy, delivery(route, &hook, 3), digest(rebate.code()))
                 .unwrap();
             Program::compile(&package, "inventory-deferred-parent", true)
+        } else if let Some(ceiling) = governed_ceiling {
+            let package = root.join("inventory-governed-parent");
+            let governor = owner_lock(TRADER).calc_script_hash().unpack();
+            let deploy = DeploymentCode {
+                custody: digest(custody.code()),
+                asset: digest(asset.code()),
+                signer: owner_lock(TRADER).code_hash().unpack(),
+            };
+            let liquidity = LiquidityDeployment { owner: governor, delivery: delivery(route, adjustment.as_ref().unwrap(), 4) };
+            let policy = inventory_deployment::PermissionPolicy { governor, ceiling };
+            inventory_deployment::write_governed_controller(&package, deploy, delivery(route, &hook, 3), liquidity, policy).unwrap();
+            Program::compile(&package, "inventory-governed-parent", true)
         } else {
             compile_controller(root, &custody, &asset, &hook, route, adjustment.as_ref())
         };
@@ -159,14 +180,21 @@ impl Fixture {
                 ("asset_a", assets[0].calc_script_hash().as_slice().to_vec()),
                 ("asset_b", assets[1].calc_script_hash().as_slice().to_vec()),
                 ("authority", owner_lock(AUTHORITY).calc_script_hash().as_slice().to_vec()),
-                ("permissions", defer_permissions.unwrap_or(3).to_le_bytes().to_vec()),
+                ("permissions", governed_ceiling.or(defer_permissions).unwrap_or(3).to_le_bytes().to_vec()),
                 ("maximum_charge", 8u64.to_le_bytes().to_vec()),
                 ("maximum_rebate", 4u64.to_le_bytes().to_vec()),
             ],
         );
         let a_reserve = cumulative(PRIOR_SOLD) as u128;
         let b_reserve = (100 - PRIOR_SOLD) as u128;
-        let mut args = vec![Arg::U64(0); if rebate.is_some() { 8 } else { 5 }];
+        let order_words = if rebate.is_some() {
+            8
+        } else if governed_ceiling.is_some() {
+            7
+        } else {
+            5
+        };
+        let mut args = vec![Arg::U64(0); order_words];
         args.push(Arg::Hash([0; 32]));
         let genesis = ledger.build(
             &[funding, a_points[0].clone(), b_points[0].clone()],

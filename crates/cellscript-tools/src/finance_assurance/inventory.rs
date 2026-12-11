@@ -19,6 +19,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
     if developer["selected_lane"] == "inventory-deferred-rebates" {
         return super::inventory_deferred::check(developer_dir, architect_dir, &developer, &architect, cellc);
     }
+    if developer["selected_lane"] == "inventory-permission-updates" {
+        return super::inventory_governed::check(developer_dir, architect_dir, &developer, &architect, cellc);
+    }
     ensure!(developer["selected_lane"] == "inventory-settlement", "expected the inventory-settlement lane");
     let mut settlements = BTreeMap::new();
     let mut rejections = BTreeMap::new();

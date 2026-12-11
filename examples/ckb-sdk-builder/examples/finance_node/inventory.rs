@@ -7,8 +7,8 @@ use super::{
     concentrated_swaps::{Amount, Direction},
     inventory_curve::{Curve, CurveQuote, CurveSnapshot, FeeTerms},
     inventory_deployment::{
-        write_controller, write_deferred_controller, write_return_controller, write_share_controller, DeploymentCode,
-        LiquidityDeployment, QuoteDelivery, ShareDeployment,
+        write_controller, write_deferred_controller, write_governed_controller, write_return_controller, write_share_controller,
+        DeploymentCode, LiquidityDeployment, PermissionPolicy, QuoteDelivery, ShareDeployment,
     },
     protocol::{deploy_and_fund, issue_asset, token_cell, value},
     route_quote_rpc::{observe_freshness, QuoteFreshness},
@@ -48,6 +48,10 @@ const ADJUSTMENT_DEPENDENCY: usize = CHILD_DEPENDENCY + 1;
 mod deferred;
 #[path = "../../../finance_client/deferred_rebate.rs"]
 mod deferred_rebate;
+#[path = "inventory_governed.rs"]
+mod governed;
+#[path = "../../../finance_client/inventory_permissions.rs"]
+mod inventory_permissions;
 #[path = "inventory_liquidity.rs"]
 mod liquidity;
 #[path = "inventory_returns.rs"]
@@ -62,15 +66,16 @@ pub(super) enum Profile {
     ReturnDeltas,
     Shares,
     Deferred,
+    Governed,
 }
 
 impl Profile {
     fn liquidity(self) -> bool {
-        matches!(self, Self::Liquidity | Self::ReturnDeltas | Self::Shares)
+        matches!(self, Self::Liquidity | Self::ReturnDeltas | Self::Shares | Self::Governed)
     }
 
     fn return_deltas(self) -> bool {
-        matches!(self, Self::ReturnDeltas | Self::Shares | Self::Deferred)
+        matches!(self, Self::ReturnDeltas | Self::Shares | Self::Deferred | Self::Governed)
     }
 }
 
@@ -215,7 +220,17 @@ impl Programs {
             write_share_controller(&package, deployment, delivery, pins).map_err(anyhow::Error::from_boxed)?;
             Some(shares::Programs { share, minimum })
         } else {
-            if return_deltas {
+            if profile == Profile::Governed {
+                let permission = PermissionPolicy { governor: owner.unpack(), ceiling: governed::CEILING };
+                write_governed_controller(
+                    &package,
+                    deployment,
+                    delivery,
+                    liquidity.context("missing liquidity deployment")?,
+                    permission,
+                )
+                .map_err(anyhow::Error::from_boxed)?;
+            } else if return_deltas {
                 write_return_controller(&package, deployment, delivery, liquidity.context("missing liquidity deployment")?)
                     .map_err(anyhow::Error::from_boxed)?;
             } else {
@@ -551,7 +566,7 @@ impl ObservedInventory {
         let metadata = &programs.controller.metadata;
         let snapshot = match programs.profile {
             Profile::Swap | Profile::Liquidity => InventorySnapshot::inspect(origin, roles, deployment, metadata)?,
-            Profile::ReturnDeltas => {
+            Profile::ReturnDeltas | Profile::Governed => {
                 InventorySnapshot::inspect_profile(origin, roles, deployment, metadata, InventoryProfile::ReturnDeltas)?
             }
             Profile::Deferred => InventorySnapshot::inspect_profile(origin, roles, deployment, metadata, InventoryProfile::Deferred)?,
@@ -1058,8 +1073,11 @@ pub(super) fn run(
     let asset = Program::compile(&root.join("asset"), "inventory-asset", true, cellc, node, &artifacts)?;
     let genesis_dependencies = node.deps.clone();
     let mut reference = None;
-    let routes: &[Route] =
-        if profile == Profile::Deferred { &[Route::Child, Route::Receipt] } else { &[Route::Direct, Route::Child, Route::Receipt] };
+    let routes: &[Route] = if matches!(profile, Profile::Deferred | Profile::Governed) {
+        &[Route::Child, Route::Receipt]
+    } else {
+        &[Route::Direct, Route::Child, Route::Receipt]
+    };
     for &route in routes {
         node.deps.clone_from(&genesis_dependencies);
         let programs = Programs::compile(node, &root, cellc, &custody, &asset, route, profile)?;
@@ -1069,6 +1087,7 @@ pub(super) fn run(
         eprintln!("[finance-node] running inventory settlement route {}", route.name());
         let balances = match profile {
             Profile::Deferred => deferred::exercise(node, &programs, &asset, &custody, route)?,
+            Profile::Governed => governed::exercise(node, &programs, &asset, &custody, route)?,
             Profile::ReturnDeltas => returns::exercise(node, &programs, &asset, &custody, route, &genesis_dependencies)?,
             Profile::Shares => shares::exercise(node, &programs, &asset, &custody, route)?,
             Profile::Liquidity => liquidity::exercise(node, &programs, &asset, &custody, route)?,

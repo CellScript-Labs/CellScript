@@ -205,6 +205,72 @@ private fn valid_return_permissions(permissions: u64) -> bool {
         (!granted(permissions, RETURN_AFTER_REMOVE) || granted(permissions, AFTER_REMOVE));
 }
 
+public fn valid_initial_permissions(deployment: InventoryDeployment, governor: Hash, ceiling: u64) -> bool {
+    let origin = source::input(0);
+    ckb::require_cell_lock_script_hash_type(origin, deployment.signer, 4);
+    ckb::require_cell_lock_hash(origin, governor);
+    let config = next_terms(2);
+    return (governor != config.authority) && valid_return_permissions(ceiling) &&
+        ((config.permissions & ceiling) == config.permissions);
+}
+
+public fn update_inventory_permissions(deployment: InventoryDeployment, pool: Hash, governor: Hash, ceiling: u64,
+permissions: u64, revision: u64) -> bool {
+    if (ckb::cell_count(source::input(0)) != 13) || (ckb::cell_count(source::output(0)) != 13) {
+        return false;
+    }
+    ckb::require_cell_lock_script_hash_type(source::input(12), deployment.signer, 4);
+    if !plain_account(12, governor) || !valid_return_permissions(permissions) || ((permissions & ceiling) != permissions) {
+        return false;
+    }
+    let before = source::input(0);
+    let after = source::output(0);
+    let config = source::input(11);
+    let next_config = source::output(11);
+    let custody = custody_hash(deployment.custody, pool);
+    ckb::require_cell_lock_hash(before, custody);
+    ckb::require_cell_lock_hash(config, custody);
+    if (ckb::cell_data_size(before) != BOOK_BYTES) || (ckb::cell_data_size(after) != BOOK_BYTES) ||
+        (ckb::cell_data_size(config) != CONFIG_BYTES) || (ckb::cell_data_size(next_config) != CONFIG_BYTES) ||
+        ckb::cell_has_type(config) || (ckb::cell_capacity(before) != ckb::cell_capacity(after)) {
+        return false;
+    }
+    let old_book = ckb::input::<InventoryBook>(0).data;
+    let next_book = ckb::output::<InventoryBook>(0).data;
+    let prior = prior_terms(2);
+    let next = next_terms(2);
+    if (old_book.revision != revision) || (next_book.revision <= revision) || (next_book.revision - revision != 1) ||
+        (prior.permissions == permissions) || (next.permissions != permissions) ||
+        (ckb::cell_data_blake2b_span(before, 0, 64) != ckb::cell_data_blake2b_span(after, 0, 64)) ||
+        (ckb::cell_data_blake2b_span(config, 0, 96) != ckb::cell_data_blake2b_span(next_config, 0, 96)) ||
+        (ckb::cell_data_blake2b_span(config, 104, 16) != ckb::cell_data_blake2b_span(next_config, 104, 16)) {
+        return false;
+    }
+    let index = ckb::input_out_point_index(before) as u64;
+    if index > 4294967284 {
+        return false;
+    }
+    let anchor = ckb::input_out_point_tx_hash(before);
+    for slot in 1..12 {
+        let input = source::input(slot);
+        let output = source::output(slot);
+        if (slot != 3) && (slot != 4) {
+            ckb::require_input_out_point(input, anchor, index + slot);
+        }
+        ckb::require_cell_lock_hash(output, ckb::cell_lock_hash(input));
+        if (ckb::cell_capacity(input) != ckb::cell_capacity(output)) || (ckb::cell_has_type(input) != ckb::cell_has_type(output)) {
+            return false;
+        }
+        if ckb::cell_has_type(input) {
+            ckb::require_cell_type_hash(output, ckb::cell_type_hash(input));
+        }
+        if (slot != 11) && (ckb::cell_data_hash_field(input) != ckb::cell_data_hash_field(output)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 private fn valid_genesis(deployment: InventoryDeployment, pool: Hash, profile: u64) -> bool {
     let configuration_bytes = if profile == 3 { SHARE_CONFIG_BYTES } else { CONFIG_BYTES };
     let outputs = if profile == 3 { 15 } else { 13 };

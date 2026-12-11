@@ -1518,6 +1518,25 @@ cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
 
 [Deferred rebate custody and witness contract](../finance/deferred-rebate/README.md)
 
+### Governed inventory permissions
+
+Run `--lane inventory-permission-updates` with Developer defaults and again
+with `--artifact-assurance independent`. Both delivery paths revoke the
+after-swap and post-add returns, observe the old quote's expiry and check
+the denied rebate and charge against the live successor. A zero-return swap
+and the granted post-remove result execute during the revocation. The
+governor then restores the permissions and both previously denied results
+execute against the current book.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-inventory-assurance \
+  target/inventory-permission-developer target/inventory-permission-architect \
+  --cellc target/debug/cellc
+```
+
+[Governed permission contract](../finance/inventory-settlement/README.md#governed-return-permissions)
+
 ### Check-only pool lifecycle hooks
 
 Run `--lane hook-lifecycle-type` and `--lane hook-lifecycle-child` with the

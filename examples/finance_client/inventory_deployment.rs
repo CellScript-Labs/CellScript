@@ -20,6 +20,11 @@ pub struct LiquidityDeployment {
     pub delivery: QuoteDelivery,
 }
 
+pub struct PermissionPolicy {
+    pub governor: [u8; 32],
+    pub ceiling: u64,
+}
+
 #[allow(dead_code)] // Used by the shared inventory deployment.
 pub struct ShareDeployment {
     pub share_code: [u8; 32],
@@ -47,7 +52,7 @@ pub fn write_controller(
     delivery: QuoteDelivery,
     liquidity: Option<LiquidityDeployment>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    write_profile(package, deployment, delivery, liquidity, Profile::Wallet, None)
+    write_profile(package, deployment, delivery, liquidity, Profile::Wallet, None, None)
 }
 
 #[allow(dead_code)] // Used by the return-delta deployment lane.
@@ -57,7 +62,18 @@ pub fn write_return_controller(
     delivery: QuoteDelivery,
     liquidity: LiquidityDeployment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    write_profile(package, deployment, delivery, Some(liquidity), Profile::Returns, None)
+    write_profile(package, deployment, delivery, Some(liquidity), Profile::Returns, None, None)
+}
+
+#[allow(dead_code)] // Used by the governed inventory deployment lane.
+pub fn write_governed_controller(
+    package: &Path,
+    deployment: DeploymentCode,
+    delivery: QuoteDelivery,
+    liquidity: LiquidityDeployment,
+    permissions: PermissionPolicy,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    write_profile(package, deployment, delivery, Some(liquidity), Profile::Returns, None, Some(permissions))
 }
 
 #[allow(dead_code)] // Used by the shared inventory deployment.
@@ -68,7 +84,15 @@ pub fn write_share_controller(
     shares: ShareDeployment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let liquidity = LiquidityDeployment { owner: [0; 32], delivery: shares.delivery };
-    write_profile(package, deployment, delivery, Some(liquidity), Profile::Shares, Some((shares.share_code, shares.minimum_code)))
+    write_profile(
+        package,
+        deployment,
+        delivery,
+        Some(liquidity),
+        Profile::Shares,
+        Some((shares.share_code, shares.minimum_code)),
+        None,
+    )
 }
 
 #[allow(dead_code)] // Used by the deferred inventory deployment lane.
@@ -78,7 +102,7 @@ pub fn write_deferred_controller(
     delivery: QuoteDelivery,
     rebate_code: [u8; 32],
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
-    write_profile(package, deployment, delivery, None, Profile::Deferred(rebate_code), None)
+    write_profile(package, deployment, delivery, None, Profile::Deferred(rebate_code), None, None)
 }
 
 fn write_profile(
@@ -88,6 +112,7 @@ fn write_profile(
     liquidity: Option<LiquidityDeployment>,
     profile: Profile,
     share_codes: Option<([u8; 32], [u8; 32])>,
+    permissions: Option<PermissionPolicy>,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let return_deltas = profile != Profile::Wallet;
     fs::create_dir_all(package.join("src"))?;
@@ -212,6 +237,18 @@ target_profile = "ckb"
                 "require ckb::cell_count(source::output(0)) == 14; // OUTPUT_COUNT",
                 &format!("let rebate_outputs: u64 = if deferred > 0 {{ 1 }} else {{ 0 }};\n    require ckb::cell_count(source::output(0)) == {outputs} + rebate_outputs;"),
             )
+    } else {
+        template
+    };
+    let template = if let Some(permissions) = permissions {
+        let governor = literal(&permissions.governor);
+        let ceiling = permissions.ceiling;
+        template
+            .replace("// INVENTORY_INITIAL_PERMISSIONS", &format!("require valid_initial_permissions(deployment, {governor}, {ceiling});"))
+            .replace("// INVENTORY_PERMISSION_UPDATE", &format!(
+                "if mode == 30 {{\n        require (charge == 0) && (rebate == 0) && (after_charge == 0) && (after_rebate == 0) && (expected == Hash::zero());\n        require update_inventory_permissions(deployment, own, {governor}, {ceiling}, specified, limit);\n        return 0;\n    }}"
+            ))
+            .replace("// INVENTORY_IMPORTS", "use finance_inventory_settlement::{valid_initial_permissions, update_inventory_permissions};\n// INVENTORY_IMPORTS")
     } else {
         template
     };

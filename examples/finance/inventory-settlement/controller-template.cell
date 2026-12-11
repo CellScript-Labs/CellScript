@@ -35,10 +35,12 @@ witness rebate: u64, witness expected: Hash) -> u64 {
         });
         ckb::require_cell_type_args32(after, origin.0);
         require valid_inventory_genesis(deployment, own);
+        // INVENTORY_INITIAL_PERMISSIONS
         return 0;
     }
     require ckb::cell_count(source::group_input(0)) == 1;
     ckb::require_cell_type_hash(before, own);
+    // INVENTORY_PERMISSION_UPDATE
     require ckb::cell_count(source::input(0)) == 14;
     let intent = new InventoryIntent {
         mode,

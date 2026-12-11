@@ -169,3 +169,26 @@ funded Cell. It checks the signed swap limits on the liquid result and checks
 the deferred amount against its own reserve and authorization. The trader can
 subsequently redeem the Cell or cancel it together with the extension
 authority. [Deferred rebate settlement](../deferred-rebate/README.md)
+
+## Governed return permissions
+
+The governed deployment pins a governor Lock and an upper bound on the
+return-permission bitmap. The governor signs genesis and holds a distinct
+Lock from the extension authority. A permission update consumes the live
+book and its custody Cells, replaces the active bitmap, and advances the
+book revision. Every balance, Script identity, custody capacity, curve
+field, fee parameter, and adjustment cap is preserved. The governor funds
+the network fee through a separate signed capacity input.
+
+The existing 96-byte witness uses mode `30` for the update. Its
+`specified` word carries the new bitmap and its `limit` word carries the
+expected book revision. The charge, rebate, after-swap amounts and result
+hash are zero. An update needs a changed bitmap within the pinned ceiling
+and each enabled return bit needs its callback bit. Swap and liquidity
+entries continue to check the live bitmap, actual backing and signed
+economic limits using the existing return contracts.
+
+Resource-only updates execute the same custody and governance rules in
+both the exact-child and receipt Type deployments. The latter publishes a
+receipt for a priced operation. Both quote the successor configuration
+after the governor consumes the earlier book. [Pinned-node comparison](../../ckb-sdk-builder/README.md#governed-inventory-permissions)
