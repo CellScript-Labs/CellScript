@@ -55,7 +55,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement for the original, return-delta and shared-LP profiles. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. The [governed fee reader](#live-concentrated-fee-policy-quotes) prices from the current policy Cell and joins the authenticated tick state at the same tip. [Bounded discovery for governed swaps](#governed-quotes-in-bounded-route-discovery) carries the exact order and dependencies through signing for all three custody profiles. [Live extension charge and rebate routes](#live-concentrated-extension-routes) cover the single-swap wallet and Claim receipts under both extension architectures. [Live ordered extension quotes](#live-ordered-extension-batch-quotes) also cover both wallet and mixed wallet-Claim pairs. [Live multi-pool ledger quotes](#live-multi-pool-ledger-quotes) cover wallet, Claim and Position openings and re-quote the original transcript when the tip advances. Other extension policies still need their own quote coverage. |
 | [#78](https://github.com/CellScript-Labs/CellScript/issues/78) | The [same-manager route hook](#same-manager-hook-across-two-pools) composes a public check-only extension with two separately held pools. Exact-child and Type receipt delivery have matched signed-node evidence. Independent human review of the broader extension corpus remains open. |
-| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconstructs committed Cell histories and reconciles physical reserves, position liquidity, Claim backing and occupied CKB at each checkpoint. [Exact signed Script replay](#script-costs-through-first-rejection) verifies costs through the first rejection in six paired profiles. The [generated native Claim campaign](#generated-native-claim-campaign) also reduces a failing signed sequence to its required liquidity predecessor and withdrawal. |
+| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconciles physical reserves, Position liquidity, Claim backing and occupied CKB at each signed checkpoint. The [native Claim campaign](#generated-native-claim-campaign) shrinks a failing signed history. The [concentrated range campaign](#pinned-node-concentrated-liquidity-replay) compares split and unified receipts. The [mixed extension campaign](#generated-mixed-extension-campaign) compares exact child and receipt Type delivery through governed fee updates, tick crossings and redemption. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -6818,4 +6818,73 @@ in a single replay batch while checking each signed bundle independently.
 
 [Replay the paired node histories](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-concentrated-range-campaign)
 
-Generated campaigns with extensions and multihop execution remain open.
+### Generated mixed extension campaign
+
+Each seed opens two adjacent Positions and funds a separately backed Claim
+for each of two enforced fungible assets. Eight atomic settlements exercise
+both funding orders, both trade directions and amount modes, and extension
+charges and funded rebates. Every order crosses tick 4156.
+The governor changes the two fee rates twice. The run then withdraws the
+extension inventory, pays the treasury liability, and redeems both Claim
+tickets with their original storage capacity refunds. Position fee
+entitlements remain backed in the pool.
+
+The [BigInt ledger](../../../tests/support/finance_extension_campaign.mjs)
+tracks trader, Claim holder, extension authority and treasury balances.
+It independently computes the swap amounts and fee postings, checks the
+extension reserve after each leg, and attributes growth to the Positions
+that were active. The node harness compares these results with confirmed
+Cells and the tick index replayed from committed blocks.
+
+The archive checker rebuilds custody and capacity from the signed
+transactions. It binds each order to its signed terms and live policy,
+checks wallet and Claim funding and extension reserve movements in order,
+and rebuilds the tick root and Position accrual from the signed pools.
+It qualifies the exact child and receipt Type deliveries against the same
+economic history and the same ceilings of 12,000,000 cycles, 12,288
+transaction bytes, and 8,192 witness bytes per pair.
+
+The pinned CKB node used `f7fa4436737756f97a24e254f22c13a36316ecea`
+with ckb-sdk-rust v5.1.0 at `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`.
+Each history committed 29 signed transactions, including eight pairs and
+16 tick crossings. Both deliveries agreed at every checkpoint and
+conserved 1,000,000 units of each issued asset. The remaining Position
+entitlements were [8, 7] and [7, 7] units, with [17, 16] units retained
+in the pool's LP fee inventory.
+
+Developer and Architect committed identical signed transactions for each
+seed and delivery. Each archive replay reconstructed 29 balance sheets
+and replayed 25 frozen Developer bundles. The independent verifier checked
+ten deployed ELFs for exact child delivery and nine for receipt Type
+delivery. Both architectures rejected the two unauthorized policy update
+attempts and an excess treasury collection. The archive checker also
+rejected changes to both copies of the intermediate extension balance and
+the initialized tick growth.
+
+| Seed | Extension delivery | Ordered signed transaction digest |
+| --- | --- | --- |
+| `8231` | Exact child | `e82d401c44b5d6517c345e20231655b8611ab624aa50daa9cea24d0e99cc7e96` |
+| `8231` | Receipt Type | `1bfc7512ee0f87b75fbb7919af98c566b084084eac9af4ee76f3187277d4e221` |
+| `4410178` | Exact child | `21d959e767c1985624260ab568fe190f2c794d8e23655560f8d24a1ddfaef04e` |
+| `4410178` | Receipt Type | `e214e8eb35ac2a2f91fad66129c7dad5708f51c828b34e8e45683767659ae84e` |
+
+The digest hashes the ordered CKB BLAKE2b-256 hashes of the complete
+signed transactions, including setup.
+
+| Seed | Exact child peak cycles | Receipt Type peak cycles | Exact child total cycles | Receipt Type total cycles |
+| --- | ---: | ---: | ---: | ---: |
+| `8231` | 8,880,828 | 8,768,076 | 70,756,957 | 69,859,392 |
+| `4410178` | 8,865,565 | 8,763,480 | 70,763,191 | 69,918,751 |
+
+The receipt Type used 1.23% fewer cycles across the 16 pairs and removed
+one 37-byte code dependency from each pair. Peak transaction sizes were
+10,958 bytes for the exact child and 10,921 bytes for the receipt Type.
+Both reached a 5,159-byte peak witness total. This saving comes from the
+delivery architecture. Both paths use the existing compiler, grammar,
+witness ABI and package resolver. The tooling change extends independent
+replay from a fixed two-pair case to a generated history, including
+authenticated policy updates and full Claim redemption.
+
+[Replay the paired node histories](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-mixed-extension-campaign)
+
+Generated split and multihop histories remain open for FIN-29.

@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, path::Path};
 
 #[path = "range_fee_node.rs"]
 mod range;
+pub(super) use range::check_extension_campaign;
 
 pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_live_claims: bool) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;

@@ -1697,6 +1697,44 @@ economic posting against the VM history under the same resource ceilings.
 
 [Campaign results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#pinned-node-concentrated-liquidity-replay)
 
+### Replay a generated mixed extension campaign
+
+Run both extension deliveries with the same seed under both assurance
+modes. The plan uses Node.js for the independent BigInt ledger. Each run
+opens two Positions and two Claim vaults, crosses a shared boundary with
+both legs of every mixed pair, updates the signed fee policy twice, and
+settles the remaining extension, treasury and Claim liabilities. Use fresh
+run directories.
+
+```bash
+seed=8231
+run_root="target/finance-node/extension-campaign-$seed"
+for design in child type; do
+  for assurance in compiled independent; do
+    cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+      --ckb-repo /absolute/path/to/pinned-ckb-source \
+      --ckb-bin /absolute/path/to/pinned-ckb \
+      --cellc /absolute/path/to/cellc \
+      --lane "extension-campaign-$design" --extension-campaign-seed "$seed" \
+      --artifact-assurance "$assurance" --run-dir "$run_root/$design-$assurance"
+  done
+  cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+    check-finance-solvency "$run_root/$design-compiled" "$run_root/$design-independent" \
+    --cellc "$run_root/$design-compiled/toolchain/cellc" --output "$run_root/$design-solvency.json"
+done
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-extension-campaign "$run_root/child-solvency.json" "$run_root/type-solvency.json" \
+  --output "$run_root/comparison.json"
+```
+
+Use seed `4410178` for the second plan. The solvency reports record signed
+order terms, Claim and wallet debits, vault balances after the first leg,
+tick crossings and the replayed closing balance sheet. The comparison
+binds both reports by digest and measures the eight pair transactions
+under shared resource ceilings.
+
+[Campaign results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#generated-mixed-extension-campaign)
+
 ### Measure archived Script rejection costs
 
 After both pinned-node runs exit, export each run's canonical blocks with

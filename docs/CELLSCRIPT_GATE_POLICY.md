@@ -433,6 +433,10 @@ checkout available, these gates fetch the pinned sources into CellScript's
 ignored `target/` directory. `./scripts/checkout_novaseal.sh ../NovaSeal`
 creates a persistent sibling checkout at the same revision.
 
+The `profile-operator-fixtures` command uses the same checkout resolver for
+profile inputs and retains the recorded `proposals/novaseal/` hash paths.
+Its `--evidence-root` selects the directory for runtime reports.
+
 The NovaSeal-specific certification and release evidence tools retain their
 recorded relative paths. In a disposable CellScript integration workspace, run
 `./scripts/checkout_novaseal.sh proposals/novaseal` before running `release`

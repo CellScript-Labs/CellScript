@@ -326,6 +326,8 @@ struct Options {
     native_claim_campaign: bool,
     range_campaign: bool,
     range_campaign_seed: Option<u64>,
+    extension_campaign: bool,
+    extension_campaign_seed: Option<u64>,
     native_campaign_seed: Option<u64>,
     native_pool_retirement: Option<native_pool::retirement::Design>,
     native_pool_storage: bool,
@@ -393,6 +395,8 @@ impl Options {
             native_claim_campaign: false,
             range_campaign: false,
             range_campaign_seed: None,
+            extension_campaign: false,
+            extension_campaign_seed: None,
             native_campaign_seed: None,
             native_pool_retirement: None,
             native_pool_storage: false,
@@ -428,6 +432,7 @@ impl Options {
                         _ => bail!("--artifact-assurance expects compiled or independent"),
                     }
                 }
+                "--extension-campaign-seed" => value.extension_campaign_seed = Some(next.parse()?),
                 "--range-campaign-seed" => value.range_campaign_seed = Some(next.parse()?),
                 "--native-campaign-seed" => value.native_campaign_seed = Some(next.parse()?),
                 "--bip340-elf" => value.bip340_elf = Some(next.into()),
@@ -443,6 +448,7 @@ impl Options {
                     value.operations = next == "operations";
                     value.price_observation =
                         matches!(next.as_str(), "concentrated-observation-split" | "concentrated-observation-unified");
+                    value.extension_campaign = matches!(next.as_str(), "extension-campaign-type" | "extension-campaign-child");
                     value.concentrated_wallet_settlement = match next.as_str() {
                         "concentrated-delegated-payment" => Some(ConcentratedWalletSettlement::DelegatedPayment),
                         "concentrated-credit-forfeiture" => Some(ConcentratedWalletSettlement::CreditForfeiture),
@@ -465,8 +471,12 @@ impl Options {
                         "concentrated-claim-extension-child" => Some(ConcentratedWalletSettlement::ClaimExtensionChild),
                         "concentrated-extension-pair-type" => Some(ConcentratedWalletSettlement::ExtensionPairType),
                         "concentrated-extension-pair-child" => Some(ConcentratedWalletSettlement::ExtensionPairChild),
-                        "concentrated-mixed-extension-type" => Some(ConcentratedWalletSettlement::MixedExtensionPairType),
-                        "concentrated-mixed-extension-child" => Some(ConcentratedWalletSettlement::MixedExtensionPairChild),
+                        "concentrated-mixed-extension-type" | "extension-campaign-type" => {
+                            Some(ConcentratedWalletSettlement::MixedExtensionPairType)
+                        }
+                        "concentrated-mixed-extension-child" | "extension-campaign-child" => {
+                            Some(ConcentratedWalletSettlement::MixedExtensionPairChild)
+                        }
                         _ => None,
                     };
                     value.range_campaign = matches!(next.as_str(), "range-campaign-split" | "range-campaign-unified");
@@ -539,7 +549,7 @@ impl Options {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "route-hook-child" | "route-hook-receipt" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_claim_campaign || value.range_campaign || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -554,6 +564,9 @@ impl Options {
         }
         if value.observe_index && !value.operations {
             bail!("--observe-index requires the operations reorg fixture");
+        }
+        if value.extension_campaign_seed.is_some() && !value.extension_campaign {
+            bail!("--extension-campaign-seed requires an extension-campaign lane");
         }
         if value.range_campaign_seed.is_some() && !value.range_campaign {
             bail!("--range-campaign-seed requires a range-campaign lane");
@@ -636,7 +649,13 @@ impl Options {
     }
 
     fn lane(&self) -> &'static str {
-        if self.range_campaign {
+        if self.extension_campaign {
+            if matches!(self.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::MixedExtensionPairChild)) {
+                "extension-campaign-child"
+            } else {
+                "extension-campaign-type"
+            }
+        } else if self.range_campaign {
             if self.unified_range_receipt {
                 "range-campaign-unified"
             } else {
@@ -774,6 +793,8 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
         ("finance_node/concentrated_price_observation.rs", include_str!("finance_node/concentrated_price_observation.rs")),
         ("finance_node/concentrated_price_escrow.rs", include_str!("finance_node/concentrated_price_escrow.rs")),
+        ("finance_node/concentrated_extension_campaign.rs", include_str!("finance_node/concentrated_extension_campaign.rs")),
+        ("tests/support/finance_extension_campaign.mjs", concentrated::EXTENSION_CAMPAIGN_ORACLE),
         ("finance_node/concentrated_campaign.rs", include_str!("finance_node/concentrated_campaign.rs")),
         ("finance_client/concentrated_campaign.rs", include_str!("../../finance_client/concentrated_campaign.rs")),
         ("tests/support/finance_concentrated_campaign.mjs", concentrated_campaign::ORACLE),
@@ -1197,6 +1218,8 @@ fn execute(options: &Options) -> Result<()> {
     let started = Instant::now();
     let (fee, a, b) = if options.inventory {
         (u64::from(inventory::RATE), 65, 90)
+    } else if options.extension_campaign {
+        (900, 0, 0)
     } else if options.range_campaign {
         (30, 0, 0)
     } else if options.native_claim_campaign {
@@ -1423,7 +1446,9 @@ fn execute(options: &Options) -> Result<()> {
                 )
             ) {
                 eprintln!("[finance-node] executing governed fees in one concentrated pool");
-                concentrated_pools = Some(concentrated::run_governed_fees(&mut node, &programs)?);
+                let campaign =
+                    options.extension_campaign.then(|| (options.root.as_path(), options.extension_campaign_seed.unwrap_or(0x2027)));
+                concentrated_pools = Some(concentrated::run_governed_fees(&mut node, &programs, campaign)?);
             } else if options.price_observation {
                 eprintln!("[finance-node] checking the authenticated concentrated observation page");
                 concentrated_pools =

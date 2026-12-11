@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use crate::btc_anchor::public_btc_anchor_shape_matches_profile;
 use crate::crypto::{canonical_report_hash, ckb_blake2b256, hex0x, sha256_hex};
+use crate::novaseal_checkout::{self, EVIDENCE_PREFIX};
 use crate::shared::{lexical_path, stable_json_compact, stable_json_pretty};
 
 const REPORT_PERSON: &[u8] = b"NovaProfileFxV0";
@@ -25,7 +26,6 @@ struct ActionCase {
 #[derive(Clone, Copy)]
 struct ProfileCase {
     profile: &'static str,
-    root: &'static str,
     signed_type: &'static str,
     live_report: Option<&'static str>,
     public_btc_anchor: Option<&'static str>,
@@ -102,7 +102,6 @@ const FIBER_CASES: &[ActionCase] = &[ActionCase {
 const PROFILE_CASES: &[ProfileCase] = &[
     ProfileCase {
         profile: "fungible-xudt-profile-v0",
-        root: "proposals/novaseal/fungible-xudt-profile-v0",
         signed_type: "NovaFungibleXudtSignedIntentV0",
         live_report: Some("target/novaseal-fungible-xudt-devnet-stateful-live.json"),
         public_btc_anchor: None,
@@ -112,7 +111,6 @@ const PROFILE_CASES: &[ProfileCase] = &[
     },
     ProfileCase {
         profile: "rwa-receipt-profile-v0",
-        root: "proposals/novaseal/rwa-receipt-profile-v0",
         signed_type: "NovaRwaReceiptSignedIntentV0",
         live_report: Some("target/novaseal-rwa-receipt-devnet-stateful-live.json"),
         public_btc_anchor: None,
@@ -122,7 +120,6 @@ const PROFILE_CASES: &[ProfileCase] = &[
     },
     ProfileCase {
         profile: "btc-transaction-commitment-profile-v0",
-        root: "proposals/novaseal/btc-transaction-commitment-profile-v0",
         signed_type: "NovaBtcTransactionCommitmentSignedIntentV0",
         live_report: Some("target/novaseal-btc-transaction-commitment-devnet-stateful-live.json"),
         public_btc_anchor: Some("/commit_transaction/public_btc_anchor"),
@@ -132,7 +129,6 @@ const PROFILE_CASES: &[ProfileCase] = &[
     },
     ProfileCase {
         profile: "btc-utxo-seal-profile-v0",
-        root: "proposals/novaseal/btc-utxo-seal-profile-v0",
         signed_type: "NovaBtcUtxoSealSignedIntentV0",
         live_report: Some("target/novaseal-btc-utxo-seal-devnet-stateful-live.json"),
         public_btc_anchor: Some("/close_utxo_seal/public_btc_anchor"),
@@ -142,7 +138,6 @@ const PROFILE_CASES: &[ProfileCase] = &[
     },
     ProfileCase {
         profile: "dual-seal-profile-v0",
-        root: "proposals/novaseal/dual-seal-profile-v0",
         signed_type: "NovaDualSealSignedIntentV0",
         live_report: Some("target/novaseal-dual-seal-devnet-stateful-live.json"),
         public_btc_anchor: Some("/finalize_dual_seal/public_btc_anchor"),
@@ -152,7 +147,6 @@ const PROFILE_CASES: &[ProfileCase] = &[
     },
     ProfileCase {
         profile: "fiber-candidate-profile-v0",
-        root: "proposals/novaseal/fiber-candidate-profile-v0",
         signed_type: "NovaFiberCandidateSignedIntentV0",
         live_report: Some("target/novaseal-fiber-candidate-devnet-stateful-live.json"),
         public_btc_anchor: None,
@@ -197,7 +191,7 @@ fn file_set_hash(root: &Path, paths: &[PathBuf]) -> Result<String> {
         let relative =
             candidate.strip_prefix(root).with_context(|| format!("{} is outside {}", candidate.display(), root.display()))?;
         entries.push(json!({
-            "path": relative.to_string_lossy(),
+            "path": format!("{EVIDENCE_PREFIX}{}", relative.to_string_lossy()),
             "sha256": sha256_hex(&fs::read(candidate).with_context(|| format!("failed to read {}", candidate.display()))?),
         }));
     }
@@ -243,7 +237,7 @@ fn pointer(value: Option<&Value>, pointer: Option<&str>) -> Value {
 }
 
 fn build_case(root: &Path, evidence_root: &Path, profile: &ProfileCase, action_case: &ActionCase) -> Result<Value> {
-    let profile_root = root.join(profile.root);
+    let profile_root = root.join(profile.profile);
     let fixture_path = profile_root.join("fixtures").join(action_case.fixture);
     let fixture = read_json(&fixture_path)?;
     let source_hash = file_set_hash(root, &matching_files(&profile_root.join("src"), "cell")?)?;
@@ -395,7 +389,7 @@ fn build_report(root: &Path, evidence_root: &Path) -> Result<Value> {
 pub fn run(root: &Path, evidence_root: Option<&Path>, output: Option<&Path>, pretty: bool) -> Result<i32> {
     let default_output = root.join("target/novaseal-profile-operator-fixtures.json");
     let output = lexical_path(output.unwrap_or(&default_output));
-    let report = build_report(root, evidence_root.unwrap_or(root))?;
+    let report = build_report(&novaseal_checkout::root(root), evidence_root.unwrap_or(root))?;
     let parent = output.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
     fs::write(&output, format!("{}\n", stable_json_pretty(&report)?))

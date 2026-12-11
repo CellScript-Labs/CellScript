@@ -24,6 +24,8 @@ use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
 
 use crate::swap_fees::ExtensionAdjustment;
 
+#[path = "concentrated_extension_campaign.rs"]
+pub(crate) mod extension_campaign;
 #[path = "concentrated_extension_pair.rs"]
 mod extension_pair;
 
@@ -568,7 +570,7 @@ impl Trader {
     }
 }
 
-pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
+pub(crate) fn run(node: &mut Backend, programs: &Programs, campaign: Option<(&Path, u64)>) -> Result<Value> {
     let policy_program = programs.fee_policy.as_ref().context("missing governed fee deployment")?;
     let [trader, issuer, governor, beneficiary, ..] = node.key_labels[..] else { anyhow::bail!("missing fixture signers") };
     let treasury = (policy_program.entry == "verify_treasury")
@@ -589,7 +591,9 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         [
             (
                 trader,
-                if claim_extension {
+                if campaign.is_some() {
+                    30
+                } else if claim_extension {
                     22
                 } else if extension_owner.is_some() {
                     18
@@ -597,7 +601,16 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
                     14
                 },
             ),
-            (issuer, if mixed_extension { 6 } else { 3 }),
+            (
+                issuer,
+                if campaign.is_some() {
+                    12
+                } else if mixed_extension {
+                    6
+                } else {
+                    3
+                },
+            ),
             (governor, 5),
             (beneficiary, beneficiary_funding),
             (extension_owner.unwrap_or(beneficiary), if extension_owner.is_some() { 3 } else { 0 }),
@@ -685,7 +698,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             programs,
             &mut signer,
             &mut holdings,
-            [8, if pair_extension || mixed_extension { 0 } else { 40 }],
+            if campaign.is_some() { [20; 2] } else { [8, if pair_extension || mixed_extension { 0 } else { 40 }] },
             &BUDGET,
         )?;
         trader.extension = Some(vault);
@@ -698,7 +711,16 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
                 authority: signer,
                 authority_holdings: holdings,
             };
-            return if mixed_extension {
+            return if let Some((root, seed)) = campaign {
+                extension_campaign::run(
+                    node,
+                    programs,
+                    &pool,
+                    &mut policy,
+                    participants,
+                    (root, seed, [position.cells[3].clone(), points[3].clone()]),
+                )
+            } else if mixed_extension {
                 extension_pair::run_mixed(node, programs, &pool, &mut policy, participants, prefund)
             } else {
                 extension_pair::run(node, programs, &pool, &mut policy, participants, prefund)

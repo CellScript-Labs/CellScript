@@ -237,6 +237,13 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Compare generated mixed extension histories under identical state and resource limits.
+    CompareFinanceExtensionCampaign {
+        child: PathBuf,
+        receipt_type: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Compare partitioned and complete curve replay for the signed multi-pool batch.
     CompareFinanceOrderedBatchArchitectures {
         partitioned_developer: PathBuf,
@@ -728,6 +735,12 @@ fn main() -> ExitCode {
         }
         Command::CompareFinanceRangeCampaign { split, unified, vm_campaign, output } => {
             match finance_assurance::solvency::compare_range_campaign(&split, &unified, &vm_campaign, &output) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CompareFinanceExtensionCampaign { child, receipt_type, output } => {
+            match finance_assurance::solvency::compare_extension_campaign(&child, &receipt_type, &output) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

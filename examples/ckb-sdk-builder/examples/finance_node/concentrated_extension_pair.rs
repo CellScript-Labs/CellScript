@@ -179,14 +179,14 @@ pub(super) fn run_mixed(
         order(Direction::BToA, input, 4186, ExtensionAdjustment::Charge(5)),
         order(Direction::AToB, Amount::ExactOutput { output: 24, maximum_input: 75 }, 4070, ExtensionAdjustment::Rebate(7)),
     ];
-    let first_pair = settle_mixed(node, programs, pool, first, (second.key, &mut claim_a), ClaimOrder::Second, first_orders)?;
+    let first_pair = settle_mixed(node, programs, pool, first, (second.key, &mut claim_a), ClaimOrder::Second, (first_orders, None))?;
     let policy_program = programs.fee_policy.as_ref().context("missing mixed pair treasury policy")?;
     policy.update(node, programs, policy_program, [governor, &mut first.wallet], [300, 900])?;
     let second_orders = [
         order(Direction::BToA, input, 4176, ExtensionAdjustment::Charge(5)),
         order(Direction::BToA, Amount::ExactOutput { output: 5, maximum_input: 75 }, 4200, ExtensionAdjustment::Rebate(8)),
     ];
-    let second_pair = settle_mixed(node, programs, pool, first, (second.key, &mut claim_b), ClaimOrder::First, second_orders)?;
+    let second_pair = settle_mixed(node, programs, pool, first, (second.key, &mut claim_b), ClaimOrder::First, (second_orders, None))?;
     let vault = first.extension.as_mut().context("missing mixed pair extension vault")?;
     let withdrawal = vault.manage(node, programs, &mut authority, &mut authority_holdings, [0; 2], &BUDGET)?;
     let payee = Payee { beneficiary, governor, claims: None };
@@ -196,15 +196,14 @@ pub(super) fn run_mixed(
         "protocol_collections":[collection]}))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn settle_mixed(
+pub(super) fn settle_mixed(
     node: &mut Backend,
     programs: &Programs,
     pool: &Pool,
     trader: &mut Trader,
     (holder, funding): (u8, &mut extension_claims::Funding),
     claim: ClaimOrder,
-    orders: [(Request, SwapTerms); 2],
+    (orders, campaign_label): ([(Request, SwapTerms); 2], Option<&str>),
 ) -> Result<Value> {
     let pool_hash = script_hash(&pool.identity);
     let vault = trader.extension.as_mut().context("missing mixed extension vault")?;
@@ -286,7 +285,7 @@ fn settle_mixed(
     let expected = output(node, plan)?;
     let tx = build(node, expected.clone(), &plan.proof)?;
     let vault_program = extension::vault_program(programs)?;
-    if claim_slot == 1 {
+    if campaign_label.is_none() && claim_slot == 1 {
         let mut low = plan.proof.clone();
         let cap = u64::try_from(plan.adjustments[1].upfront_debit)?.checked_sub(1).context("missing Claim debit")?;
         low[208..216].copy_from_slice(&cap.to_le_bytes());
@@ -307,7 +306,7 @@ fn settle_mixed(
             "range-mixed-extension-rejects-second-rate",
             5,
         )?;
-    } else {
+    } else if campaign_label.is_none() {
         let mut reversed = requests;
         reversed[0].1.adjustment = ExtensionAdjustment::Rebate(8);
         reversed[1].1.adjustment = ExtensionAdjustment::Charge(5);
@@ -343,7 +342,11 @@ fn settle_mixed(
     }
     quote.verify_candidate(&tx, &node.rpc)?;
     let (signed, admission) = submit_with_budget(node, programs, &tx, PAIR_BUDGET)?;
-    let label = if claim_slot == 0 { "range-mixed-extension-claim-first" } else { "range-mixed-extension-wallet-first" };
+    let label = campaign_label.unwrap_or(if claim_slot == 0 {
+        "range-mixed-extension-claim-first"
+    } else {
+        "range-mixed-extension-wallet-first"
+    });
     let points = node.complete_submitted(&signed, label, admission)?;
     node.records.last_mut().context("missing committed extension pair report")?["live_pair_quote"] =
         evidence(&quote, market.ticks.balances.root);
@@ -362,13 +365,34 @@ fn settle_mixed(
         replay.state == trader.state && replay.balances == plan.successor && replay.index.initialized().eq(plan.index.initialized()),
         "mixed extension pair differs from confirmed tick replay"
     );
-    Ok(json!({"revision":terms.revision,"claim_order":claim_slot,"rates":orders.map(|order|order.request.fee_bps),
+    let mut result = json!({"revision":terms.revision,"claim_order":claim_slot,"rates":orders.map(|order|order.request.fee_bps),
         "amounts":plan.amounts,"upfront":plan.adjustments.map(|order|order.upfront_debit),
         "rebates":plan.adjustments.map(|order|order.rebate),"opening_wallet":wallet_opening,
         "closing_wallet":plan.wallets[wallet_slot],"opening_claim":[claim_opening[sold],opening_backing],
         "closing_claim":[closing.ticket,closing.backing],"claim_payout":plan.wallets[claim_slot][1-sold],"claim_rebate":closing.rebate,
         "opening_vault":terms.opening_vault,"closing_vault":plan.vault,"protocol":plan.protocol,
-        "lp_fee":plan.lp,"tick_root":prefixed(&replay.balances.root)}))
+        "lp_fee":plan.lp,"tick_root":prefixed(&replay.balances.root)});
+    if campaign_label.is_some() {
+        result.as_object_mut().context("expected mixed extension result")?.remove("tick_root");
+        result["after_first"] = json!(plan.vault_after_first);
+        result["crossings"] = json!(campaign_crossings(&market.ticks, &plan.proof)?);
+    }
+    Ok(result)
+}
+
+fn campaign_crossings(opening: &TickSnapshot, proof: &[u8]) -> Result<[Vec<u64>; 2]> {
+    let decoded = pair::Proof::parse(proof).context("missing ordered extension proof")?;
+    let mut root = opening.balances.root;
+    let mut crossed = [Vec::new(), Vec::new()];
+    for (leg, tape) in decoded.orders.tapes.into_iter().enumerate() {
+        for step in tape.chunks_exact(crate::concentrated_settlement::STEP_BYTES) {
+            let next = step[step.len() - 32..].try_into()?;
+            if std::mem::replace(&mut root, next) != next {
+                crossed[leg].push(u64::from_le_bytes(step[..8].try_into()?));
+            }
+        }
+    }
+    Ok(crossed)
 }
 
 fn settle(

@@ -281,15 +281,26 @@ pub(super) fn seed_wallet(
     (recipient, label): (u8, &str),
     budget: &CommitBudget,
 ) -> Result<[packed::OutPoint; 2]> {
-    const SEED: u128 = 200;
+    fund_wallet(node, programs, pool, trader, trader_assets, (recipient, label, 200), budget)
+}
+
+pub(super) fn fund_wallet(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    trader: &mut Wallet,
+    trader_assets: &mut [packed::OutPoint; 2],
+    (recipient, label, stock): (u8, &str, u128),
+    budget: &CommitBudget,
+) -> Result<[packed::OutPoint; 2]> {
     let mut inputs = trader_assets.to_vec();
     inputs.push(trader.funding()?);
     let mut outputs = Vec::new();
     for (asset, point) in pool.key.assets.iter().zip(trader_assets.iter()) {
-        let change = value(node, point)?.checked_sub(SEED).context("extension authority funding source")?;
+        let change = value(node, point)?.checked_sub(stock).context("extension authority funding source")?;
         outputs.extend([
             token_cell(&programs.asset, node, asset, trader.key, change)?,
-            token_cell(&programs.asset, node, asset, recipient, SEED)?,
+            token_cell(&programs.asset, node, asset, recipient, stock)?,
         ]);
     }
     outputs.push(cell(node.owner(trader.key), None, vec![]));

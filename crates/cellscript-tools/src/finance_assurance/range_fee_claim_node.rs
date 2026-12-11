@@ -183,20 +183,29 @@ impl Ledger {
     }
 
     pub(super) fn redeem(&mut self, case: &Value, policy: &Policy) -> Result<Value> {
+        let beneficiary = policy.treasury.context("missing beneficiary terms")?.beneficiary;
+        self.redeem_ticket(case, 0, &beneficiary, Some(false))
+    }
+
+    pub(super) fn redeem_extension(&mut self, case: &Value, asset: usize, holder: &packed::Script) -> Result<Value> {
+        let index = self.tickets.iter().position(|ticket| ticket.asset == asset).context("no live extension Claim to redeem")?;
+        self.redeem_ticket(case, index, holder.calc_script_hash().as_slice(), None)
+    }
+
+    fn redeem_ticket(&mut self, case: &Value, index: usize, holder: &[u8], from_reserve: Option<bool>) -> Result<Value> {
         let tx = signed(case)?;
         let raw = tx.raw();
         ensure!(raw.inputs().len() == 4 && raw.outputs().len() == 5, "unexpected fee Claim redemption layout");
         let inputs = resolved_inputs(case, &raw)?;
-        let ticket = self.tickets.pop_front().context("no live fee Claim to redeem")?;
+        let ticket = self.tickets.remove(index).context("no live fee Claim to redeem")?;
         let Ticket { asset, point: prior_point, cell: prior_ticket } = ticket;
         ensure!(
             raw.inputs().get(2).context("missing Claim input")?.previous_output() == prior_point && inputs[2] == prior_ticket,
             "redemption used a different issued Claim"
         );
         let owner = prior_ticket.0.lock();
-        let terms = policy.treasury.context("missing beneficiary terms")?;
         ensure!(
-            owner.calc_script_hash().as_slice() == terms.beneficiary
+            owner.calc_script_hash().as_slice() == holder
                 && owner.hash_type().as_slice() == [4]
                 && hex0x(owner.code_hash().as_slice()) == SIGNING_CODE
                 && inputs[3].0.lock() == owner
@@ -205,8 +214,8 @@ impl Ledger {
                 && witness_args(&tx, 2)?.lock().to_opt().is_some_and(|lock| lock.raw_data().len() == 65),
             "fee Claim holder did not sign the redemption"
         );
-        require_coordinates(&tx, 0, 0, 0, Some(false))?;
-        require_coordinates(&tx, 2, 0, 0, Some(false))?;
+        require_coordinates(&tx, 0, 0, 0, from_reserve)?;
+        require_coordinates(&tx, 2, 0, 0, from_reserve)?;
         let payment = output_cell(&raw, 2)?;
         let vault = &mut self.vaults[asset];
         let paid = reserve_amount(&payment.1)?;
@@ -228,7 +237,7 @@ impl Ledger {
             ensure!(residual.0.type_().is_none() && residual.1.is_empty(), "fully redeemed Claim must return plain capacity");
         } else {
             ensure!(residual.0 == prior_ticket.0 && residual.1 == remaining.to_le_bytes(), "incorrect fee Claim residual");
-            self.tickets.push_front(Ticket { asset, point: point(&raw, 3), cell: residual });
+            self.tickets.insert(index, Ticket { asset, point: point(&raw, 3), cell: residual });
         }
         vault.advance(&raw, &inputs, 0, 0, closing)?;
         Ok(json!({"asset":asset,"paid":paid,"remaining_ticket":remaining,"opening_supply":opening,"closing_supply":closing}))

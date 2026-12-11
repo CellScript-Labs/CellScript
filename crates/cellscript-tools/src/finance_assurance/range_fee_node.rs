@@ -16,6 +16,7 @@ mod claims;
 mod extension;
 #[path = "range_extension_pair_node.rs"]
 mod pair;
+pub(in crate::finance_assurance) use pair::check_campaign as check_extension_campaign;
 #[path = "range_fee_vault_node.rs"]
 mod vault;
 

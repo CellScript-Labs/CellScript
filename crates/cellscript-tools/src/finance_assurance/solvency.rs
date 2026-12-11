@@ -1,8 +1,10 @@
 //! Reconstruct finite signed node histories before checking financial obligations.
 
 mod accounts;
+mod extension_campaign;
 mod native_campaign;
-mod range_campaign;
+pub(super) mod range_campaign;
+pub(crate) use extension_campaign::compare as compare_extension_campaign;
 pub(crate) use range_campaign::compare as compare_range_campaign;
 
 use super::{
@@ -24,6 +26,8 @@ const LANES: &[&str] = &[
     "native-claim-campaign",
     "range-campaign-split",
     "range-campaign-unified",
+    "extension-campaign-child",
+    "extension-campaign-type",
     "concentrated-mixed-extension-child",
     "concentrated-mixed-extension-type",
     "concentrated-multi-position-batch",
@@ -211,6 +215,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
     let mut rejected = Vec::new();
     let mut replay = Vec::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
+    let extension = lane.starts_with("extension-campaign-");
     let mut campaign = (lane == "native-claim-campaign").then(native_campaign::Campaign::default);
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing campaign case name")?;
@@ -218,6 +223,15 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
         match dev["status"].as_str() {
             Some("node-committed") => {
                 compare_case(dev, arc, name)?;
+                if extension && !dev["live_pair_quote"].is_null() {
+                    ensure!(
+                        execution_observation(dev["live_pair_quote"].clone()) == execution_observation(arc["live_pair_quote"].clone()),
+                        "{name}: paired authenticated quote differs"
+                    );
+                    for case in [dev, arc] {
+                        check_quote_reference(case, &case["live_pair_quote"]["reference"], network.as_slice().try_into()?)?;
+                    }
+                }
                 check_commitment(dev, &mut dev_tip)?;
                 check_commitment(arc, &mut arc_tip)?;
                 let bootstrap = name.starts_with(BOOTSTRAP);
@@ -261,6 +275,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
                 }));
             }
             Some("matched") => {
+                if extension {
+                    ensure!(dev == arc, "{name}: paired extension campaign observations differ");
+                }
                 if let Some(range) = &mut range {
                     ensure!(dev == arc, "{name}: paired range campaign observations differ");
                     range
@@ -285,6 +302,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
 
     let range = range.map(range_campaign::Campaign::finish).transpose()?;
     let campaign = campaign.map(native_campaign::Campaign::finish).transpose()?;
+    let extension = extension.then(|| super::fee_node::check_extension_campaign(&developer, &steps)).transpose()?;
 
     let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
     let requested = hashes.values().map(|hash| hash.as_str().context("missing deployed program hash")).collect::<Result<Vec<_>>>()?;
@@ -329,6 +347,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
         "range_campaign":range,
         "range_campaign_model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("solvency/range_campaign.rs"))?),
         "range_campaign_limits":lane.starts_with("range-campaign-").then(|| json!({"cycles":10_000_000,"transaction_bytes":12_288,"witness_bytes":8_192})),
+        "extension_campaign":extension,
         "steps": steps,
         "rejected": rejected,
     });

@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[path = "range_extension_campaign_node.rs"]
+mod campaign;
+pub(in crate::finance_assurance) use campaign::check as check_campaign;
+
 const SEED_SECOND: &str = "range-extension-seed-second-trader";
 const OPPOSITE: &str = "range-extension-pair-opposite";
 const ORDERED: &str = "range-extension-pair-ordered-backing";

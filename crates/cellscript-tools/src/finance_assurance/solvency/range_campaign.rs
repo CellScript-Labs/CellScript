@@ -360,11 +360,11 @@ fn signed_cell<'a>(live: &'a Live, ty: &packed::Script) -> Result<&'a Cell> {
     Ok(cell)
 }
 
-fn wide(data: &[u8], offset: usize) -> Result<u128> {
+pub(in crate::finance_assurance) fn wide(data: &[u8], offset: usize) -> Result<u128> {
     reserve_amount(data.get(offset..).context("truncated signed account")?)
 }
 
-fn field_pair(data: &[u8], offset: usize) -> Result<[u128; 2]> {
+pub(in crate::finance_assurance) fn field_pair(data: &[u8], offset: usize) -> Result<[u128; 2]> {
     Ok([wide(data, offset)?, wide(data, offset + 16)?])
 }
 
@@ -377,7 +377,7 @@ fn pair(values: &Value) -> Result<[u128; 2]> {
     Ok([read(0_usize)?, read(1_usize)?])
 }
 
-fn tick_price(tick: u64) -> Result<u128> {
+pub(in crate::finance_assurance) fn tick_price(tick: u64) -> Result<u128> {
     ensure!(tick <= 8192, "range price tick exceeds its domain");
     let mut distance = tick.abs_diff(4096);
     let mut price = 1u128 << 60;
@@ -394,9 +394,9 @@ fn tick_price(tick: u64) -> Result<u128> {
     Ok(price >> 28)
 }
 
-type TickOutside = BTreeMap<u64, [u128; 2]>;
+pub(in crate::finance_assurance) type TickOutside = BTreeMap<u64, [u128; 2]>;
 
-fn tick_root(pool: &[u8], ticks: &Value) -> Result<([u8; 32], TickOutside)> {
+pub(in crate::finance_assurance) fn tick_root(pool: &[u8], ticks: &Value) -> Result<([u8; 32], TickOutside)> {
     let rows = ticks.as_array().context("missing generated tick index")?;
     ensure!(rows.len() <= 2 * POSITIONS, "too many signed range boundaries");
     let mut outside = BTreeMap::new();
@@ -436,7 +436,13 @@ fn tick_root(pool: &[u8], ticks: &Value) -> Result<([u8; 32], TickOutside)> {
     Ok((leaves.get(&0).copied().unwrap_or_default(), outside))
 }
 
-fn position_account(data: &[u8], [lower, upper]: [u64; 2], current: u64, growth: [u128; 2], ticks: &TickOutside) -> Result<Value> {
+pub(in crate::finance_assurance) fn position_account(
+    data: &[u8],
+    [lower, upper]: [u64; 2],
+    current: u64,
+    growth: [u128; 2],
+    ticks: &TickOutside,
+) -> Result<Value> {
     let low = ticks.get(&lower).context("missing lower tick")?;
     let high = ticks.get(&upper).context("missing upper tick")?;
     let liquidity = wide(data, 80)?;

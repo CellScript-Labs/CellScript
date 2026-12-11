@@ -78,6 +78,32 @@ impl Funding {
         Ok([state, reserve, (output.as_builder().capacity(capacity).build(), data)])
     }
 
+    pub(super) fn redeem(
+        &mut self,
+        node: &mut Backend,
+        programs: &Programs,
+        holder: &mut Wallet,
+        label: &str,
+        budget: &CommitBudget,
+    ) -> Result<u128> {
+        let amount = value(node, &self.ticket)?;
+        ensure!(amount > 0 && amount == self.backing(), "missing fully backed campaign Claim");
+        let [state, reserve, refund] = self.successor(node, programs, holder.key, amount)?;
+        let payment = token_cell(&programs.asset, node, &self.vault.asset, holder.key, amount)?;
+        let outputs = vec![state, reserve, payment, refund.clone(), cell(node.owner(holder.key), None, vec![])];
+        let mut inputs = self.inputs().to_vec();
+        inputs.push(holder.funding()?);
+        let tx = node.build(&inputs, outputs, 4, terms(programs)?.witness(&[(0, 0, 0), (2, 0, 0)])?)?;
+        let points = bundle::submit_checked_with_budget(node, &programs.all(), &tx, label, budget)?;
+        self.vault.continue_at(&points, 0);
+        observe_vault(node, &self.vault)?;
+        ensure!(
+            value(node, &points[2])? == amount && node.refresh(&points[3])? == refund,
+            "Claim redemption differs from the exact payout or storage refund"
+        );
+        Ok(amount)
+    }
+
     pub(super) fn confirm(&mut self, node: &mut Backend, points: &[packed::OutPoint], debit: u128) -> Result<()> {
         let closing = self.backing().checked_sub(debit).context("insufficient Claim backing")?;
         self.vault.continue_at(points, closing);

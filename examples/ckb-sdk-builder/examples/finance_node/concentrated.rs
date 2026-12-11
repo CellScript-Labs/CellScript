@@ -58,7 +58,7 @@ mod fee_claims;
 mod fee_vault;
 #[path = "concentrated_governed_fees.rs"]
 mod governed_fees;
-pub(super) use governed_fees::run as run_governed_fees;
+pub(super) use governed_fees::{extension_campaign::ORACLE as EXTENSION_CAMPAIGN_ORACLE, run as run_governed_fees};
 #[path = "concentrated_campaign.rs"]
 mod campaign;
 pub(super) use campaign::run as run_campaign;
