@@ -128,6 +128,7 @@ pub(crate) fn validate(
         (None, child_byte_calls)
     };
     let (record, elf) = normalized.as_ref().map_or((record, elf), |(record, elf)| (record, elf));
+    crate::entry_codec::verify_policy_read(record, elf)?;
     let cell_buffers = cells::validate(record, elf)?;
     let types = record.typed_semantics.types.iter().map(|ty| (ty.name.as_str(), ty)).collect();
     let words = elf.instructions.iter().map(|instruction| (instruction.address, instruction.word)).collect::<BTreeMap<_, _>>();

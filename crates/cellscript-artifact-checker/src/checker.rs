@@ -34,7 +34,7 @@ mod policy_dispatch;
 use policy_dispatch::*;
 pub(crate) use policy_dispatch::{
     block_for_address, entry_start, flow_targets, jump_targets_runtime_error, last_register_definition_before,
-    register_constant_before, stack_address_offset, unique_policy_block,
+    register_constant_before, stack_address_offset, unique_policy_block, validate_policy_scanner,
 };
 mod external_proof;
 mod kernel_relations;
@@ -974,9 +974,15 @@ fn validate_bounded_witness_runtime_access(access: &RuntimeAccess) -> Result<Opt
     }
     let mut contract = None;
     for owner in ["raw", "lock", "entry", "output_type"] {
-        for (suffix, width) in
-            [("size", None), ("u8", Some(1)), ("u32-le", Some(4)), ("u64-le", Some(8)), ("bytes32", Some(32)), ("blake2b", None)]
-        {
+        for (suffix, width) in [
+            ("size", None),
+            ("u8", Some(1)),
+            ("u32-le", Some(4)),
+            ("u64-le", Some(8)),
+            ("bytes32", Some(32)),
+            ("blake2b", None),
+            ("type-policy-args-blake2b", None),
+        ] {
             if access.operation == format!("witness-bounded-{owner}-{suffix}") {
                 contract = Some((owner, suffix, width));
             }
@@ -985,7 +991,9 @@ fn validate_bounded_witness_runtime_access(access: &RuntimeAccess) -> Result<Opt
     let Some((owner, suffix, width)) = contract else {
         return Err(metadata_binding_error(format!("bounded witness runtime operation '{}' is not canonical", access.operation)));
     };
-    if access.syscall != "LOAD_WITNESS"
+    let syscall =
+        if suffix == "type-policy-args-blake2b" && owner == "entry" { "LOAD_WITNESS+LOAD_CELL_BY_FIELD" } else { "LOAD_WITNESS" };
+    if access.syscall != syscall
         || access.source != "Witness"
         || access.binding != format!("witness::bounded_{owner}")
         || !matches!(
@@ -999,7 +1007,7 @@ fn validate_bounded_witness_runtime_access(access: &RuntimeAccess) -> Result<Opt
             access.operation
         )));
     }
-    let maximum = if matches!(suffix, "size" | "blake2b") {
+    let maximum = if matches!(suffix, "size" | "blake2b" | "type-policy-args-blake2b") {
         let range = &access.provenance.range;
         if range.kind != "bounded-range"
             || range.offset.kind != "static"
@@ -1660,6 +1668,7 @@ fn known_runtime_syscall(syscall: &str) -> bool {
             | "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_CELL_DATA+LOAD_INPUT_BY_FIELD"
             | "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_CELL_DATA+LOAD_INPUT_BY_FIELD/SOURCE_VIEW"
             | "LOAD_WITNESS"
+            | "LOAD_WITNESS+LOAD_CELL_BY_FIELD"
             | "LOAD_WITNESS_ARGS_LOCK"
             | "LOAD_WITNESS_ARGS_INPUT_TYPE"
             | "LOAD_WITNESS_ARGS_OUTPUT_TYPE"
@@ -1710,7 +1719,7 @@ fn runtime_syscall_allows_source(syscall: &str, source: &str, operation: &str) -
         "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_INPUT_BY_FIELD/SOURCE_VIEW"
         | "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_CELL_DATA+LOAD_INPUT_BY_FIELD/SOURCE_VIEW"
         | "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_CELL_DATA+LOAD_INPUT_BY_FIELD" => source == "Input/Output",
-        "LOAD_WITNESS" => source == "Witness",
+        "LOAD_WITNESS" | "LOAD_WITNESS+LOAD_CELL_BY_FIELD" => source == "Witness",
         "LOAD_WITNESS_ARGS_LOCK" | "LOAD_WITNESS_ARGS_INPUT_TYPE" => source == "GroupInput",
         "LOAD_WITNESS_ARGS_OUTPUT_TYPE" => source == "GroupOutput",
         "CAPACITY_POLICY" => source == "Output",

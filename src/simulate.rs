@@ -1042,6 +1042,7 @@ impl SimulateInterpreter {
                 | "witness::blake2b_select_chunks"
                 | "witness::bytes32"
                 | "witness::blake2b_span"
+                | "witness::type_policy_args_blake2b"
                 | "ckb::cell_data_blake2b_span"
                 | "ckb::raw_transaction_hash_without_cell_deps"
         ) {

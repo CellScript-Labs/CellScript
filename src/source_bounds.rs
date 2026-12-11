@@ -33,6 +33,21 @@ pub(crate) fn witness_maximum(
     Ok(maximum as u64)
 }
 
+pub(crate) fn witness_policy_tag(
+    call: &CallExpr,
+    module: &str,
+    resolver: Option<&ModuleResolver>,
+    local_constants: &HashMap<String, ConstDef>,
+    is_local_binding: impl Fn(&str) -> bool,
+) -> Result<u64> {
+    const NAME: &str = "witness::type_policy_args_blake2b";
+    let tag = unsigned_argument(NAME, call, (1, "tag"), module, resolver, local_constants, is_local_binding)?;
+    if tag > u128::from(u32::MAX) {
+        return Err(error(format!("{NAME} tag exceeds the policy witness u32 range"), call.span));
+    }
+    Ok(tag as u64)
+}
+
 pub(crate) fn child_result_width(
     name: &str,
     call: &CallExpr,

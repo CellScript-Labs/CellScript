@@ -986,9 +986,11 @@ pub(super) fn body_ckb_runtime_features(
                     features.insert("ckb-bounded-witness-view".to_string());
                     features.insert("ckb-witness-args".to_string());
                     features.insert("ckb-witness-read".to_string());
-                    if func.runtime_helper()
-                        == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedBlake2b)
-                    {
+                    if matches!(
+                        func.runtime_helper(),
+                        Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedBlake2b
+                            | cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedTypePolicyArgsBlake2b)
+                    ) {
                         features.insert("ckb-blake2b".to_string());
                     }
                     if func.runtime_helper()

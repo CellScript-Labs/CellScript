@@ -192,6 +192,7 @@ fn witness_read(
         H::CkbWitnessBoundedU64Le => "u64-le",
         H::CkbWitnessBoundedBytes32 => "bytes32",
         H::CkbWitnessBoundedBlake2b => "blake2b",
+        H::CkbWitnessBoundedTypePolicyArgsBlake2b => "type-policy-args-blake2b",
         _ => return Ok(None),
     };
     let operand = |index: usize| operation.operands.get(index).ok_or_else(|| reject("bounded witness operand is absent"));
@@ -203,7 +204,15 @@ fn witness_read(
     if constant(operand(1)?) != Some(ty.owner.tag()) || constant(operand(2)?) != Some(ty.maximum) {
         return Err(reject("bounded witness read differs from its typed view owner or maximum"));
     }
-    let offset = if matches!(suffix, "size" | "blake2b") {
+    if helper == H::CkbWitnessBoundedTypePolicyArgsBlake2b
+        && (ty.owner != crate::view_types::WitnessBytesOwner::Entry
+            || ty.maximum > 4_076
+            || operation.operands.len() != 4
+            || !constant(operand(3)?).is_some_and(|tag| u32::try_from(tag).is_ok()))
+    {
+        return Err(reject("Type policy witness digest requires a bounded entry view and an exact u32 tag"));
+    }
+    let offset = if matches!(suffix, "size" | "blake2b" | "type-policy-args-blake2b") {
         None
     } else {
         Some(witness_operand(operand(3)?, names).ok_or_else(|| reject("bounded witness offset has no typed operand"))?)

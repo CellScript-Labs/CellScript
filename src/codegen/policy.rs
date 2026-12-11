@@ -158,26 +158,7 @@ impl CodeGenerator {
     }
 
     fn emit_policy_validate_and_select_record(&mut self, fail: &str) {
-        let record_loop = self.fresh_label("policy_record");
-        let final_record = self.fresh_label("policy_final_record");
-        let have_end = self.fresh_label("policy_record_end");
-        let args_valid = self.fresh_label("policy_record_args_valid");
-        let key_loop = self.fresh_label("policy_key_order_loop");
-        let ordered = self.fresh_label("policy_key_ordered");
-        let hash_loop = self.fresh_label("policy_current_hash_loop");
-        let next_record = self.fresh_label("policy_next_record");
-
-        self.emit("# cellscript policy: validate full canonical bounded DynVec before any action executes");
-        self.emit_stack_load("t0", ENTRY_WITNESS_SIZE_OFFSET);
-        self.emit(format!("li t1, {}", POLICY_WITNESS_MAGIC.len() + 8 + POLICY_RECORD_FIXED_BYTES));
-        self.emit(format!("bltu t0, t1, {fail}"));
-        self.emit(format!("li t1, {MAX_POLICY_WITNESS_BUNDLE_BYTES}"));
-        self.emit(format!("bltu t1, t0, {fail}"));
-        for (index, byte) in POLICY_WITNESS_MAGIC.iter().enumerate() {
-            self.emit_stack_load_byte("t0", ENTRY_WITNESS_BUFFER_OFFSET + index);
-            self.emit(format!("li t1, {byte}"));
-            self.emit(format!("bne t0, t1, {fail}"));
-        }
+        self.emit_policy_bundle_header(fail);
 
         // Syscalls precede the scanner. No argument register is assumed live
         // across them. Require a complete current Script hash, not code_hash.
@@ -192,6 +173,33 @@ impl CodeGenerator {
         self.emit_stack_load("t0", POLICY_HASH_SIZE_OFFSET);
         self.emit("li t1, 32");
         self.emit(format!("bne t0, t1, {fail}"));
+        self.emit_policy_scan_type_record(fail);
+    }
+
+    fn emit_policy_bundle_header(&mut self, fail: &str) {
+        self.emit("# cellscript policy: validate full canonical bounded DynVec");
+        self.emit_stack_load("t0", ENTRY_WITNESS_SIZE_OFFSET);
+        self.emit(format!("li t1, {}", POLICY_WITNESS_MAGIC.len() + 8 + POLICY_RECORD_FIXED_BYTES));
+        self.emit(format!("bltu t0, t1, {fail}"));
+        self.emit(format!("li t1, {MAX_POLICY_WITNESS_BUNDLE_BYTES}"));
+        self.emit(format!("bltu t1, t0, {fail}"));
+        for (index, byte) in POLICY_WITNESS_MAGIC.iter().enumerate() {
+            self.emit_stack_load_byte("t0", ENTRY_WITNESS_BUFFER_OFFSET + index);
+            self.emit(format!("li t1, {byte}"));
+            self.emit(format!("bne t0, t1, {fail}"));
+        }
+    }
+
+    /// Use the already checked bundle header and complete Type Script hash.
+    fn emit_policy_scan_type_record(&mut self, fail: &str) {
+        let record_loop = self.fresh_label("policy_record");
+        let final_record = self.fresh_label("policy_final_record");
+        let have_end = self.fresh_label("policy_record_end");
+        let args_valid = self.fresh_label("policy_record_args_valid");
+        let key_loop = self.fresh_label("policy_key_order_loop");
+        let ordered = self.fresh_label("policy_key_ordered");
+        let hash_loop = self.fresh_label("policy_current_hash_loop");
+        let next_record = self.fresh_label("policy_next_record");
         self.emit_stack_store("zero", POLICY_FOUND_OFFSET);
 
         // Scanner ABI: a4=DynVec base, a7=end, a2=offset cursor,
@@ -304,6 +312,96 @@ impl CodeGenerator {
         self.emit(format!("bltu a2, a3, {record_loop}"));
         self.emit_stack_load("t0", POLICY_FOUND_OFFSET);
         self.emit(format!("beqz t0, {fail}"));
+    }
+
+    /// Hash the selected positional bytes of a Type policy record from the
+    /// same resolved Cell and witness coordinate. a0=view, a1=entry owner,
+    /// a2=maximum field bytes, a3=expected tag, a4=output.
+    pub(super) fn emit_runtime_policy_args_hash(&mut self, name: &str, enabled: bool) {
+        const EXPECTED_TAG: usize = POLICY_FOUND_OFFSET + 8;
+        const OUT: usize = EXPECTED_TAG + 8;
+        const INDEX: usize = OUT + 8;
+        const SOURCE: usize = INDEX + 8;
+        const FRAME: usize = (SOURCE + 16).next_multiple_of(16);
+        const RA: usize = FRAME - 8;
+        self.emit_global(name);
+        self.emit_label(name);
+        if !enabled {
+            self.emit(format!("li a0, {}", CellScriptRuntimeError::SyscallFailed.code()));
+            self.emit("ret");
+            return;
+        }
+        let fail = self.fresh_label("policy_args_hash_fail");
+        let done = self.fresh_label("policy_args_hash_done");
+        let loaded = self.fresh_label("policy_args_hash_witness_loaded");
+        let cell_hash = self.fresh_label("policy_args_hash_cell_hash");
+        let scan = self.fresh_label("policy_args_hash_scan");
+        let selected = self.fresh_label("policy_args_hash_selected");
+        let abi = self.runtime_abi();
+        self.emit_large_addi("sp", "sp", -(FRAME as i64));
+        self.emit_stack_store("ra", RA);
+        self.emit_stack_store("a3", EXPECTED_TAG);
+        self.emit_stack_store("a4", OUT);
+        self.emit(format!("li t0, {}", crate::ir::CKB_WITNESS_OWNER_ENTRY));
+        self.emit(format!("bne a1, t0, {fail}"));
+        self.emit(format!("call {}", RuntimeHelper::CellscriptWitnessBoundedResolve.symbol()));
+        self.emit(format!("bnez a4, {fail}"));
+        self.emit(format!("li t0, {MAX_POLICY_WITNESS_BUNDLE_BYTES}"));
+        self.emit(format!("bltu t0, a1, {fail}"));
+        self.emit_stack_store("a2", INDEX);
+        self.emit_stack_store("a3", SOURCE);
+        // The syscall overwrites the requested size with the remaining size.
+        // Keep the resolved field length separate, including with output_type.
+        self.emit_stack_store("a1", ENTRY_WITNESS_SIZE_OFFSET);
+        self.emit_stack_store("a1", POLICY_HASH_SIZE_OFFSET);
+        self.emit("mv a4, a3");
+        self.emit("mv a3, a2");
+        self.emit("mv a2, a0");
+        self.emit_sp_addi("a0", ENTRY_WITNESS_BUFFER_OFFSET);
+        self.emit_sp_addi("a1", ENTRY_WITNESS_SIZE_OFFSET);
+        self.emit(format!("li a7, {}", abi.load_witness));
+        self.emit("ecall");
+        self.emit(format!("beqz a0, {loaded}"));
+        self.emit(format!("li t0, {CKB_LENGTH_NOT_ENOUGH}"));
+        self.emit(format!("bne a0, t0, {fail}"));
+        self.emit_label(&loaded);
+        self.emit_stack_load("t0", ENTRY_WITNESS_SIZE_OFFSET);
+        self.emit_stack_load("t1", POLICY_HASH_SIZE_OFFSET);
+        self.emit(format!("bltu t0, t1, {fail}"));
+        self.emit_stack_store("t1", ENTRY_WITNESS_SIZE_OFFSET);
+        self.emit_policy_bundle_header(&fail);
+        self.emit_label(&cell_hash);
+        self.emit("li t0, 32");
+        self.emit_stack_store("t0", POLICY_HASH_SIZE_OFFSET);
+        self.emit_sp_addi("a0", POLICY_HASH_BUFFER_OFFSET);
+        self.emit_sp_addi("a1", POLICY_HASH_SIZE_OFFSET);
+        self.emit("li a2, 0");
+        self.emit_stack_load("a3", INDEX);
+        self.emit_stack_load("a4", SOURCE);
+        self.emit(format!("li a5, {CKB_CELL_FIELD_TYPE_HASH}"));
+        self.emit(format!("li a7, {}", abi.load_cell_by_field));
+        self.emit("ecall");
+        self.emit(format!("bnez a0, {fail}"));
+        self.emit_stack_load("t0", POLICY_HASH_SIZE_OFFSET);
+        self.emit("li t1, 32");
+        self.emit(format!("bne t0, t1, {fail}"));
+        self.emit_label(&scan);
+        self.emit_policy_scan_type_record(&fail);
+        self.emit_label(&selected);
+        self.emit_stack_load("t0", POLICY_TAG_OFFSET);
+        self.emit_stack_load("t1", EXPECTED_TAG);
+        self.emit(format!("bne t0, t1, {fail}"));
+        self.emit_stack_load("a0", POLICY_ARGS_POINTER_OFFSET);
+        self.emit_stack_load("a1", POLICY_ARGS_LENGTH_OFFSET);
+        self.emit_stack_load("a2", OUT);
+        self.emit("call __ckb_hash_blake2b_var");
+        self.emit(format!("j {done}"));
+        self.emit_label(&fail);
+        self.emit(format!("li a0, {}", CellScriptRuntimeError::EntryWitnessAbiInvalid.code()));
+        self.emit_label(&done);
+        self.emit_stack_load("ra", RA);
+        self.emit_large_addi("sp", "sp", FRAME as i64);
+        self.emit("ret");
     }
 }
 

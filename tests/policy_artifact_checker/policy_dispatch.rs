@@ -388,6 +388,37 @@ fn rebound_policy_machine_mutations_cannot_change_selector_dispatch_or_adapter_d
     }
 }
 #[test]
+fn peer_policy_witness_reader_binds_its_type_field_and_declared_tag() {
+    let source = SOURCE.replace(
+        "require amount > 0;",
+        "require amount > 0;\n    let peer = witness::bounded_entry(source::input(0), 512);\n    require witness::type_policy_args_blake2b(peer, 17) == ckb::current_script_hash();",
+    );
+    let valid = Fixture::new_source_with(
+        &source,
+        CellScriptEdition::Edition2027,
+        cellscript::CompilerDiagnostics::without_optimizations(),
+        declaration(),
+    );
+    let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+    let read_owner = "runtime:__ckb_witness_bounded_type_policy_args_blake2b";
+    for (owner, original, replacement, diagnosis) in [
+        ("action:mint", 0x0110_0693, 0x0120_0693, "tag differs"),
+        (read_owner, 0x0050_0793, 0x0030_0793, "Type hash field differs"),
+        ("runtime:__cellscript_witness_bounded_resolve", 0x004e_8513, 0x005e_8513, "instruction differs"),
+    ] {
+        let instruction = elf.instructions.iter().find(|instruction| {
+            instruction.word == original && valid.record.blocks.iter()
+                .any(|block| block.owner_entry == owner && block.range.contains(instruction.address))
+        }).unwrap();
+        let mut changed = valid.clone();
+        changed.replace_machine_word(instruction.address, replacement);
+        let error = changed.check().unwrap_err();
+        assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid, "{error}");
+        assert!(error.message.contains(diagnosis), "{error}");
+    }
+}
+
+#[test]
 fn fixed_coverage_machine_probe_must_use_the_resolved_role_count() {
     let mut fixture = Fixture::new(cellscript::CURRENT_EDITION);
     let first_end = fixture.record.blocks.iter().filter(|block| {

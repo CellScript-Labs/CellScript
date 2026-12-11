@@ -856,6 +856,9 @@ impl CodeGenerator {
                                 == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedBlake2b)
                                 && args.len() == 3)
                             || (func.runtime_helper()
+                                == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBoundedTypePolicyArgsBlake2b)
+                                && args.len() == 4)
+                            || (func.runtime_helper()
                                 == Some(
                                     cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbWitnessBlake2bSelectChunks,
                                 )

@@ -1224,19 +1224,11 @@ pub(super) fn validate_policy_dispatch_logical_machine_contract(
 
     let fail = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_witness_fail_")?;
     let done = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_entry_done_")?;
-    let record_loop = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_record_")?;
-    let args_valid = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_record_args_valid_")?;
-    let key_loop = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_key_order_loop_")?;
-    let ordered = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_key_ordered_")?;
-    let hash_loop = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_current_hash_loop_")?;
     let next_record = unique_policy_block(record, POLICY_WRAPPER_ENTRY_ID, ".Lpolicy_next_record_")?;
 
     validate_policy_entry_syscalls(record, elf, fail)?;
     validate_policy_envelope_machine_contract(record, elf, fail)?;
-    validate_policy_dynvec_machine_contract(elf, record_loop, fail)?;
-    validate_policy_record_layout_machine_contract(record, elf, args_valid, fail)?;
-    validate_policy_key_order_machine_contract(elf, args_valid, key_loop, ordered, fail)?;
-    validate_policy_selector_machine_contract(elf, record_loop, ordered, hash_loop, next_record, fail)?;
+    validate_policy_scanner(record, elf, POLICY_WRAPPER_ENTRY_ID, fail)?;
     validate_policy_tag_dispatch_machine_contract(record, elf, contract, next_record, fail, done)?;
     validate_policy_action_adapters(record, elf, contract)?;
 
@@ -1251,6 +1243,69 @@ pub(super) fn validate_policy_dispatch_logical_machine_contract(
         return Err(policy_machine_error("policy completion no longer restores the exact wrapper frame"));
     }
     Ok(())
+}
+
+/// Verify the complete bounded scanner independently of how the entry bytes
+/// and the matched Type hash were obtained. Return the exact scanned extent
+/// so the caller can compose its own input and output checks.
+pub(crate) fn validate_policy_scanner(
+    record: &VerifiedLoweringRecord,
+    elf: &ParsedElf,
+    owner: &str,
+    fail: &LoweringBlock,
+) -> Result<(u64, u64), CheckerError> {
+    let block = |prefix| unique_policy_block(record, owner, prefix);
+    let record_loop = block(".Lpolicy_record_")?;
+    let final_record = block(".Lpolicy_final_record_")?;
+    let record_end = block(".Lpolicy_record_end_")?;
+    let args_valid = block(".Lpolicy_record_args_valid_")?;
+    let key_loop = block(".Lpolicy_key_order_loop_")?;
+    let ordered = block(".Lpolicy_key_ordered_")?;
+    let hash_loop = block(".Lpolicy_current_hash_loop_")?;
+    let next_record = block(".Lpolicy_next_record_")?;
+    validate_policy_dynvec_machine_contract(elf, record_loop, fail)?;
+    let start = validate_policy_record_bounds(elf, record_loop, final_record, record_end, fail)?;
+    validate_policy_record_layout_machine_contract(elf, start, args_valid, fail)?;
+    validate_policy_key_order_machine_contract(elf, args_valid, key_loop, ordered, fail)?;
+    validate_policy_selector_machine_contract(elf, record_loop, ordered, hash_loop, next_record, fail)?;
+    Ok((record_loop.range.start - 160, next_record.range.start + 24))
+}
+
+fn validate_policy_record_bounds(
+    elf: &ParsedElf,
+    record_loop: &LoweringBlock,
+    final_record: &LoweringBlock,
+    record_end: &LoweringBlock,
+    fail: &LoweringBlock,
+) -> Result<u64, CheckerError> {
+    let words = instructions_from(elf, record_loop.range.start, 33)?;
+    if !matches_u32_le_load(words, 0, 5, 12, 0, 29)
+        || !is_addi(words[10].word, 12, 12, 4)
+        || !is_beq(words[11].word, 12, 13)
+        || !flow_targets(elf, words[11].address, final_record.range.start)
+        || !matches_u32_le_load(words, 12, 6, 12, 0, 29)
+        || !is_jal_zero(words[22].word)
+        || !flow_targets(elf, words[22].address, record_end.range.start)
+        || words[23].address != final_record.range.start
+        || !is_sub(words[23].word, 6, 17, 14)
+        || words[24].address != record_end.range.start
+        || !is_sub(words[24].word, 7, 13, 14)
+        || !is_bltu(words[25].word, 5, 7)
+        || !flow_targets(elf, words[25].address, fail.range.start)
+        || !is_bgeu(words[26].word, 5, 6)
+        || !flow_targets(elf, words[26].address, fail.range.start)
+        || !is_sub(words[27].word, 7, 17, 14)
+        || !is_bltu(words[28].word, 7, 6)
+        || !flow_targets(elf, words[28].address, fail.range.start)
+        || !is_sub(words[29].word, 7, 6, 5)
+        || !is_addi(words[30].word, 28, 0, POLICY_RECORD_FIXED_BYTES)
+        || !is_bltu(words[31].word, 7, 28)
+        || !flow_targets(elf, words[31].address, fail.range.start)
+        || !is_add(words[32].word, 15, 14, 5)
+    {
+        return Err(policy_machine_error("policy record offsets or bounded extent changed"));
+    }
+    Ok(words[32].address)
 }
 
 pub(crate) fn unique_policy_block<'a>(
@@ -1439,22 +1494,12 @@ pub(super) fn validate_policy_envelope_machine_contract(
     Ok(())
 }
 
-pub(super) fn validate_policy_record_layout_machine_contract(
-    record: &VerifiedLoweringRecord,
+fn validate_policy_record_layout_machine_contract(
     elf: &ParsedElf,
+    start: u64,
     args_valid: &LoweringBlock,
     fail: &LoweringBlock,
 ) -> Result<(), CheckerError> {
-    let start = elf
-        .instructions
-        .iter()
-        .find(|instruction| {
-            instruction.address < args_valid.range.start
-                && block_for_address(record, instruction.address).is_some_and(|block| block.owner_entry == POLICY_WRAPPER_ENTRY_ID)
-                && is_add(instruction.word, 15, 14, 5)
-        })
-        .map(|instruction| instruction.address)
-        .ok_or_else(|| policy_machine_error("missing policy record base calculation"))?;
     let words = instructions_from(elf, start, 102)?;
     if !matches_u32_le_load(words, 1, 28, 15, 0, 29)
         || !is_bne(words[11].word, 7, 28)
@@ -1607,7 +1652,7 @@ pub(super) fn validate_policy_selector_machine_contract(
     {
         return Err(policy_machine_error("policy selector no longer binds Type role and the complete current Script hash"));
     }
-    let words = instructions_from(elf, hash_loop.range.start, 56)?;
+    let words = instructions_from(elf, hash_loop.range.start, 50)?;
     if !is_lbu(words[0].word, 28, 5, 0)
         || !is_lbu(words[1].word, 29, 6, 0)
         || !is_bne(words[2].word, 28, 29)

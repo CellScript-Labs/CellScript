@@ -1241,17 +1241,22 @@ impl Proof<'_> {
                             }
                             state.forget(buffer, 32);
                             state.forget(size, 8);
-                        } else if callee == witness_bounded_bytes::OWNER {
+                        } else if matches!(callee.as_str(), witness_bounded_bytes::OWNER | witness_bounded_bytes::POLICY_OWNER) {
                             let call =
                                 self.bounded_witness_calls.get(&pc).ok_or_else(|| invalid("unbound bounded witness bytes32"))?;
                             if state.registers[11] != Value::Constant(call.field)
                                 || state.registers[12] != Value::Constant(call.maximum)
+                                || call.tag.is_some_and(|tag| state.registers[13] != Value::Constant(tag))
                             {
-                                return Err(invalid("bounded witness bytes32 machine field or maximum differs from its typed view"));
+                                return Err(invalid("bounded witness machine field, maximum or tag differs from its typed read"));
                             }
                             let buffer = write(state.registers[14], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
                             self.entry(witness_exact_hash::RESOLVER)?;
+                            if callee == witness_bounded_bytes::POLICY_OWNER && !self.done.contains(memory_hashes::MEMORY) {
+                                memory_hashes::validate(self.record, self.elf, memory_hashes::MEMORY)?;
+                                self.done.insert(memory_hashes::MEMORY.into());
+                            }
                         } else if callee == witness_bytes::OWNER {
                             let buffer = write(state.registers[13], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);

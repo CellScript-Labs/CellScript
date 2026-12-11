@@ -231,9 +231,15 @@ fn validate_bounded_witness_runtime_access(access: &CkbRuntimeAccessMetadata) ->
     }
     let mut contract = None;
     for owner in ["raw", "lock", "entry", "output_type"] {
-        for (suffix, width) in
-            [("size", None), ("u8", Some(1)), ("u32-le", Some(4)), ("u64-le", Some(8)), ("bytes32", Some(32)), ("blake2b", None)]
-        {
+        for (suffix, width) in [
+            ("size", None),
+            ("u8", Some(1)),
+            ("u32-le", Some(4)),
+            ("u64-le", Some(8)),
+            ("bytes32", Some(32)),
+            ("blake2b", None),
+            ("type-policy-args-blake2b", None),
+        ] {
             if access.operation == format!("witness-bounded-{owner}-{suffix}") {
                 contract = Some((owner, suffix, width));
             }
@@ -242,7 +248,9 @@ fn validate_bounded_witness_runtime_access(access: &CkbRuntimeAccessMetadata) ->
     let Some((owner, suffix, width)) = contract else {
         return Err(CompileError::without_span(format!("bounded witness runtime operation '{}' is not canonical", access.operation)));
     };
-    if access.syscall != "LOAD_WITNESS"
+    let syscall =
+        if suffix == "type-policy-args-blake2b" && owner == "entry" { "LOAD_WITNESS+LOAD_CELL_BY_FIELD" } else { "LOAD_WITNESS" };
+    if access.syscall != syscall
         || access.source != "Witness"
         || access.binding != format!("witness::bounded_{owner}")
         || !matches!(
@@ -268,7 +276,7 @@ fn validate_bounded_witness_runtime_access(access: &CkbRuntimeAccessMetadata) ->
         return Err(CompileError::without_span("symbolic witness access must bind its 32-bit index to the source-view operand"));
     }
     let range = &access.provenance.range;
-    let maximum = if matches!(suffix, "size" | "blake2b") {
+    let maximum = if matches!(suffix, "size" | "blake2b" | "type-policy-args-blake2b") {
         if range.kind != "bounded-range"
             || range.offset.kind != "static"
             || range.offset.value != Some(0)
@@ -927,6 +935,7 @@ fn is_known_ckb_runtime_syscall(syscall: &str) -> bool {
             | "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_CELL_DATA+LOAD_INPUT_BY_FIELD"
             | "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_CELL_DATA+LOAD_INPUT_BY_FIELD/SOURCE_VIEW"
             | "LOAD_WITNESS"
+            | "LOAD_WITNESS+LOAD_CELL_BY_FIELD"
             | "LOAD_WITNESS_ARGS_LOCK"
             | "LOAD_WITNESS_ARGS_INPUT_TYPE"
             | "LOAD_WITNESS_ARGS_OUTPUT_TYPE"
@@ -977,7 +986,7 @@ fn ckb_runtime_syscall_allows_source(syscall: &str, source: &str, operation: &st
         "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_INPUT_BY_FIELD/SOURCE_VIEW"
         | "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_CELL_DATA+LOAD_INPUT_BY_FIELD/SOURCE_VIEW"
         | "LOAD_SCRIPT_HASH+LOAD_CELL_BY_FIELD+LOAD_CELL_DATA+LOAD_INPUT_BY_FIELD" => source == "Input/Output",
-        "LOAD_WITNESS" => source == "Witness",
+        "LOAD_WITNESS" | "LOAD_WITNESS+LOAD_CELL_BY_FIELD" => source == "Witness",
         "LOAD_WITNESS_ARGS_LOCK" | "LOAD_WITNESS_ARGS_INPUT_TYPE" => source == "GroupInput",
         "LOAD_WITNESS_ARGS_OUTPUT_TYPE" => source == "GroupOutput",
         "CAPACITY_POLICY" => source == "Output",

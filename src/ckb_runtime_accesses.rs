@@ -157,6 +157,7 @@ fn runtime_access_for_call(
             | "__ckb_witness_bounded_u64_le"
             | "__ckb_witness_bounded_bytes32"
             | "__ckb_witness_bounded_blake2b"
+            | "__ckb_witness_bounded_type_policy_args_blake2b"
     ) {
         let owner = args.get(1).and_then(|operand| match operand {
             ir::IrOperand::Const(value) => ir_const_u64(value),
@@ -179,6 +180,7 @@ fn runtime_access_for_call(
             "__ckb_witness_bounded_u32_le" => "u32-le",
             "__ckb_witness_bounded_u64_le" => "u64-le",
             "__ckb_witness_bounded_bytes32" => "bytes32",
+            "__ckb_witness_bounded_type_policy_args_blake2b" => "type-policy-args-blake2b",
             _ => "blake2b",
         };
         let inherited = args.first().and_then(|operand| match operand {
@@ -196,7 +198,7 @@ fn runtime_access_for_call(
             ("Witness".to_string(), "implicit-lowering", None, runtime_scalar_not_applicable())
         };
         let range = match func {
-            "__ckb_witness_bounded_size" | "__ckb_witness_bounded_blake2b" => {
+            "__ckb_witness_bounded_size" | "__ckb_witness_bounded_blake2b" | "__ckb_witness_bounded_type_policy_args_blake2b" => {
                 runtime_range_bounded_value(format!("bounded_{owner}.size"), maximum)
             }
             "__ckb_witness_bounded_u8" => CkbRuntimeRangeProvenanceMetadata {
@@ -222,7 +224,7 @@ fn runtime_access_for_call(
         };
         return Some(runtime_access_metadata(
             format!("witness-bounded-{owner}-{operation_suffix}"),
-            "LOAD_WITNESS",
+            if operation_suffix == "type-policy-args-blake2b" { "LOAD_WITNESS+LOAD_CELL_BY_FIELD" } else { "LOAD_WITNESS" },
             "Witness",
             format!("witness::bounded_{owner}"),
             resolved_source,

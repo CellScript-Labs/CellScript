@@ -1283,6 +1283,9 @@ impl IrGenerator<'_> {
                     self.lower_witness_read(name.as_str(), call, current, blocks, vars)
                 }
                 "witness::blake2b" if call.args.len() == 1 => self.lower_bounded_witness_blake2b(call, current, blocks, vars),
+                "witness::type_policy_args_blake2b" if call.args.len() == 2 => {
+                    self.lower_type_policy_args_blake2b(call, current, blocks, vars)
+                }
                 "witness::lock_exact32" if call.args.len() == 1 => self.lower_simple_runtime_call(
                     "__ckb_witness_lock_exact32",
                     "witness_lock_exact32",

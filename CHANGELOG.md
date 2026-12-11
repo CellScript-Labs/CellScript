@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+`witness::type_policy_args_blake2b` hashes the positional payload of a
+canonical Type policy witness record selected by the witness Cell's full
+Type Script hash and a declared tag. The compiler and standalone verifier
+share the existing dispatcher wire contract.
+
 Tagged Type actions can call retained ordinary helpers that read fixed Cell
 data and bounded witnesses, check Script identity, or pass one-byte fieldless
 enums. The standalone checker verifies the exact tagged decoder before

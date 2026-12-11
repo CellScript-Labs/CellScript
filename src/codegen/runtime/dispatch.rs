@@ -718,6 +718,7 @@ impl CodeGenerator {
                 S::CkbWitnessBoundedU64Le => self.emit_runtime_bounded_witness_word(name, 8, enabled),
                 S::CkbWitnessBoundedBytes32 => self.emit_runtime_bounded_witness_bytes32(enabled),
                 S::CkbWitnessBoundedBlake2b => self.emit_runtime_bounded_witness_blake2b(enabled),
+                S::CkbWitnessBoundedTypePolicyArgsBlake2b => self.emit_runtime_policy_args_hash(name, enabled),
                 S::CkbSighashAll
                 | S::CkbRequireMaturity
                 | S::CkbRequireTime
@@ -756,6 +757,7 @@ impl CodeGenerator {
                     | "__ckb_cell_data_blake2b_span"
                     | "__ckb_witness_blake2b_span"
                     | "__ckb_witness_bounded_blake2b"
+                    | "__ckb_witness_bounded_type_policy_args_blake2b"
                     | "__ckb_raw_transaction_hash_without_cell_deps"
                     | "__ckb_transaction_blake2b_gather"
                     | "__ckb_witness_blake2b_select_chunks"
@@ -797,6 +799,7 @@ impl CodeGenerator {
             self.emit_runtime_blake2b_hash32(enabled);
         }
         if referenced_helpers.contains("__ckb_hash_blake2b_var")
+            || referenced_helpers.contains("__ckb_witness_bounded_type_policy_args_blake2b")
             || referenced_helpers.contains("__ckb_script_hash")
             || referenced_helpers.contains("__ckb_header_dep_hash")
             || referenced_helpers.contains("__ckb_cell_creation_header_hash")

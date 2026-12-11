@@ -40,6 +40,14 @@ impl RuntimeHelper {
                 processes: &[],
                 result: SourceResult::Value,
             },
+            H::CkbWitnessBoundedTypePolicyArgsBlake2b => RuntimeEffectTemplate {
+                reads: &[
+                    RuntimeRead::Field { source: R::Argument(0), access: A::Witness },
+                    RuntimeRead::Field { source: R::Argument(0), access: A::TypeScript },
+                ],
+                processes: &[],
+                result: SourceResult::Value,
+            },
             H::CkbSpawnWaitCellDepHex4 => {
                 RuntimeEffectTemplate { reads: &[], processes: &[P::Spawn, P::Wait], result: SourceResult::Value }
             }

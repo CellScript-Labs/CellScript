@@ -7068,7 +7068,19 @@ The CLI encoded an ordinary tagged request in 101 bytes. Re-encoding
 the four orders from the signed seed `8231` archive produced equal 364-byte
 inner payloads in two distinct 441-byte envelopes. An envelope containing
 both records took 870 bytes. The deployed migration compares digests of
-both complete entry payloads under a 512-byte bound. Tagged runtime
-qualification still needs exact selection and equality checks for both
-order payloads. The paired pinned-node cost results above cover the
-existing single-entry deployments.
+both complete entry payloads under a 512-byte bound.
+
+The [Type policy payload reader](../../CELLSCRIPT_POLICY_WITNESS_ABI.md#reading-a-peer-type-policy-payload)
+lets each group compare the selected order bytes inside two separately keyed
+envelopes under that same bound. The reader shares the dispatcher scanner
+and takes the Type Script hash from the same Cell coordinate as the witness.
+It checks the selected tag before hashing. A paired CKB-VM fixture
+accepts equal payloads with different complete Type hashes and a trailing
+witness field. It rejects unequal payloads, the wrong tag or Script hash,
+and an envelope that exceeds the declared bound.
+
+Both locked Position probes also passed standalone verification with the
+payload reader in the existing migration predicate. Each probe emitted a
+140,608-byte ELF. The paired pinned-node cost results above cover the
+existing single-entry deployments. The tagged deployments still require
+signed campaign qualification.

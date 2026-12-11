@@ -1150,6 +1150,26 @@ impl TypeChecker<'_> {
                             }
                             Type::Hash
                         }
+                        ("witness", "type_policy_args_blake2b") => {
+                            self.validate_builtin_arity(name, 2, arg_types, call.span)?;
+                            if !Self::witness_bytes_view_parts(&arg_types[0]).is_some_and(|(owner, limit)| {
+                                owner == "entry" && limit <= crate::policy_witness::MAX_POLICY_WITNESS_BUNDLE_BYTES as u64
+                            }) || arg_types[1] != Type::U64
+                            {
+                                return Err(CompileError::new(
+                                    "witness::type_policy_args_blake2b expects a bounded entry witness view of at most 4076 bytes and a u64 tag",
+                                    call.span,
+                                ));
+                            }
+                            crate::source_bounds::witness_policy_tag(
+                                call,
+                                self.current_module.as_deref().unwrap_or_default(),
+                                self.resolver,
+                                &self.constants,
+                                |path| env.has_callable_binding(path),
+                            )?;
+                            Type::Hash
+                        }
                         ("witness", "size") => {
                             self.validate_builtin_arity(name, 1, arg_types, call.span)?;
                             if !Self::is_witness_args_view_type(&arg_types[0]) {

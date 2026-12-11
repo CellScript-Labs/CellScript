@@ -313,6 +313,7 @@ helpers! {
         CkbWitnessBoundedU64Le => ("__ckb_witness_bounded_u64_le", "bounded raw witness or owned WitnessArgs field u64", ScalarStatusA1, RuntimeAvailability::Implemented),
         CkbWitnessBoundedBytes32 => ("__ckb_witness_bounded_bytes32", "exact raw or owned WitnessArgs field slice as [u8; 32]", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbWitnessBoundedBlake2b => ("__ckb_witness_bounded_blake2b", "bounded raw witness or owned WitnessArgs field CKB Blake2b-256", BufferStatusA0, RuntimeAvailability::Implemented),
+        CkbWitnessBoundedTypePolicyArgsBlake2b => ("__ckb_witness_bounded_type_policy_args_blake2b", "exact Type Script hash and tag selected policy witness payload digest", BufferStatusA0, RuntimeAvailability::Implemented),
         CkbWitnessSize => ("__ckb_witness_size", "witness byte size", ScalarZeroStatusOrAbort, RuntimeAvailability::Implemented),
         CkbWitnessCount => ("__ckb_witness_count", "complete transaction witness count", ScalarZeroStatusOrAbort, RuntimeAvailability::Implemented),
         CkbWitnessU8 => ("__ckb_witness_u8", "exact raw witness byte", ScalarZeroStatusOrAbort, RuntimeAvailability::Implemented),
@@ -470,6 +471,7 @@ impl RuntimeHelper {
                 | Self::CkbWitnessBoundedU64Le
                 | Self::CkbWitnessBoundedBytes32
                 | Self::CkbWitnessBoundedBlake2b
+                | Self::CkbWitnessBoundedTypePolicyArgsBlake2b
                 | Self::CkbWitnessU8
                 | Self::CkbWitnessU64Le
         )
@@ -501,7 +503,7 @@ mod coverage_tests {
             );
             assert_eq!(document.matches(&row).count(), 1, "helper coverage index drift: {row}");
         }
-        assert_eq!(RuntimeHelper::ALL.len(), 226, "review coverage when helper inventory changes");
+        assert_eq!(RuntimeHelper::ALL.len(), 227, "review coverage when helper inventory changes");
         assert_eq!(RuntimeHelper::ALL.iter().filter(|helper| !helper.has_standalone_symbol()).count(), 8);
     }
 }

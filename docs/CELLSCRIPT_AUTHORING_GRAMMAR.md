@@ -338,6 +338,13 @@ V0 hash spelling. Formatting preserves the authored constant names and comments;
 native explanation reports resolved numeric bounds. A literal replacement with
 the same value retains the established executable/layout contract.
 
+`witness::type_policy_args_blake2b(view, tag)` accepts a bounded entry witness
+view of at most 4,076 bytes. The tag can be a u32-range integer literal or a
+`u64` module constant. The result is a `Hash` over the positional payload
+selected by the complete Type Script hash at the view's Cell coordinate.
+The reader checks that record's tag and the canonical policy envelope before
+returning the digest. [Policy payload reads](CELLSCRIPT_POLICY_WITNESS_ABI.md#reading-a-peer-type-policy-payload)
+
 ### Scoped aggregates and executable evidence
 
 `assert_conserved(Type.field)` is the intent form of a matching input/output

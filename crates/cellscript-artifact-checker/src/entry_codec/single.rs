@@ -3,9 +3,11 @@
 //! names only locate blocks and never substitute for executable evidence.
 use super::*;
 mod nested;
+mod policy_read;
 mod spawn;
 pub(crate) use nested::verify as verify_nested;
 pub(super) use nested::verify_fixed_borrows;
+pub(crate) use policy_read::verify as verify_policy_read;
 pub(crate) use spawn::verify as verify_spawn;
 
 impl Cursor<'_> {

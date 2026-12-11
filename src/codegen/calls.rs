@@ -423,6 +423,7 @@ impl CodeGenerator {
             | RuntimeHelper::CkbWitnessBlake2bSelectChunks
             | RuntimeHelper::CkbWitnessBlake2bSpan
             | RuntimeHelper::CkbWitnessBoundedBlake2b
+            | RuntimeHelper::CkbWitnessBoundedTypePolicyArgsBlake2b
             | RuntimeHelper::CkbWitnessBoundedBytes32
             | RuntimeHelper::CkbWitnessBytes32 => {
                 self.emit(format!("# call {}", func));
@@ -1413,7 +1414,10 @@ impl CodeGenerator {
             && !bytes32
             && !matches!(
                 helper,
-                RuntimeHelper::CkbCellDataBlake2bSpan | RuntimeHelper::CkbWitnessBlake2bSpan | RuntimeHelper::CkbWitnessBoundedBlake2b
+                RuntimeHelper::CkbCellDataBlake2bSpan
+                    | RuntimeHelper::CkbWitnessBlake2bSpan
+                    | RuntimeHelper::CkbWitnessBoundedBlake2b
+                    | RuntimeHelper::CkbWitnessBoundedTypePolicyArgsBlake2b
             )
         {
             return Err(invalid_runtime_call(func));
@@ -1425,7 +1429,7 @@ impl CodeGenerator {
         let arity = match helper {
             RuntimeHelper::CkbRawTransactionHashWithoutCellDeps => 0,
             RuntimeHelper::CkbWitnessBytes32 => 2,
-            RuntimeHelper::CkbWitnessBoundedBytes32 => 4,
+            RuntimeHelper::CkbWitnessBoundedBytes32 | RuntimeHelper::CkbWitnessBoundedTypePolicyArgsBlake2b => 4,
             _ => 3,
         };
         if args.len() != arity
@@ -1447,7 +1451,7 @@ impl CodeGenerator {
         for (index, arg) in args.iter().enumerate() {
             self.emit_operand_to_register(&format!("a{index}"), arg);
         }
-        self.emit_sp_addi(if bounded_bytes32 { "a4" } else { "a3" }, buffer);
+        self.emit_sp_addi(if arity == 4 { "a4" } else { "a3" }, buffer);
         self.emit(format!("call {func}"));
         let ok = self.fresh_label("span_hash_ok");
         self.emit(format!("beqz a0, {ok}"));

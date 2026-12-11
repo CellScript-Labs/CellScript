@@ -5,6 +5,8 @@ use crate::TypedSemanticOperation;
 
 const SYMBOL: &str = "__ckb_witness_bounded_bytes32";
 pub(super) const OWNER: &str = "runtime:__ckb_witness_bounded_bytes32";
+const POLICY_SYMBOL: &str = "__ckb_witness_bounded_type_policy_args_blake2b";
+pub(super) const POLICY_OWNER: &str = "runtime:__ckb_witness_bounded_type_policy_args_blake2b";
 
 pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
     use Label::*;
@@ -64,15 +66,22 @@ pub(super) struct Call {
     pub owner: String,
     pub field: i64,
     pub maximum: i64,
+    pub tag: Option<i64>,
 }
 
-fn is_read(operation: &TypedSemanticOperation) -> bool {
-    operation.call.as_ref().is_some_and(|call| call.target == SYMBOL && call.contract == "versioned-runtime-helper")
+fn is_read(operation: &TypedSemanticOperation, symbol: &str) -> bool {
+    operation.call.as_ref().is_some_and(|call| call.target == symbol && call.contract == "versioned-runtime-helper")
 }
 
 pub(super) fn is_used(record: &VerifiedLoweringRecord) -> bool {
-    record.entries.iter().any(|entry| entry.id == OWNER)
-        || record.typed_semantics.entries.iter().flat_map(|entry| &entry.blocks).flat_map(|block| &block.operations).any(is_read)
+    record.entries.iter().any(|entry| matches!(entry.id.as_str(), OWNER | POLICY_OWNER))
+        || record
+            .typed_semantics
+            .entries
+            .iter()
+            .flat_map(|entry| &entry.blocks)
+            .flat_map(|block| &block.operations)
+            .any(|op| is_read(op, SYMBOL) || is_read(op, POLICY_SYMBOL))
 }
 
 /// Pair each actual helper call with its typed read in the same lowered block.
@@ -81,20 +90,46 @@ pub(super) fn calls(
     elf: &ParsedElf,
     terminal_sink: Option<u64>,
 ) -> Result<BTreeMap<u64, Call>, CheckerError> {
+    let mut calls = calls_for(record, elf, terminal_sink, OWNER, SYMBOL)?;
+    calls.extend(calls_for(record, elf, terminal_sink, POLICY_OWNER, POLICY_SYMBOL)?);
+    Ok(calls)
+}
+
+fn calls_for(
+    record: &VerifiedLoweringRecord,
+    elf: &ParsedElf,
+    terminal_sink: Option<u64>,
+    helper: &str,
+    symbol: &str,
+) -> Result<BTreeMap<u64, Call>, CheckerError> {
     let mut expected = BTreeMap::new();
     for entry in &record.typed_semantics.entries {
         for block in &entry.blocks {
             let views = block
                 .operations
                 .iter()
-                .filter(|operation| is_read(operation))
+                .filter(|operation| is_read(operation, symbol))
                 .map(|operation| {
-                    operation
+                    let view = operation
                         .operands
                         .first()
                         .and_then(|operand| parse_witness_bytes_view_type(&operand.ty, WitnessViewSyntax::TrimArguments))
                         .filter(|view| view.maximum <= 65_536)
-                        .ok_or_else(|| invalid("bounded witness bytes32 has no typed view"))
+                        .ok_or_else(|| invalid("bounded witness read has no typed view"))?;
+                    let tag = if helper == POLICY_OWNER {
+                        if view.owner != crate::view_types::WitnessBytesOwner::Entry || view.maximum > 4076 {
+                            return Err(invalid("policy witness digest requires a bounded entry field"));
+                        }
+                        let Some(crate::TypedSemanticConstant::U64(tag)) =
+                            operation.operands.get(3).and_then(|operand| operand.constant.as_ref())
+                        else {
+                            return Err(invalid("policy witness digest has no static dispatch tag"));
+                        };
+                        Some(i64::from(tag.parse::<u32>().map_err(|_| invalid("policy witness tag exceeds u32"))?))
+                    } else {
+                        None
+                    };
+                    Ok((view, tag))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             if !views.is_empty() {
@@ -102,8 +137,8 @@ pub(super) fn calls(
             }
         }
     }
-    let Some(entry) = record.entries.iter().find(|entry| entry.id == OWNER) else {
-        return if expected.is_empty() { Ok(BTreeMap::new()) } else { Err(invalid("bounded witness bytes32 helper is missing")) };
+    let Some(entry) = record.entries.iter().find(|entry| entry.id == helper) else {
+        return if expected.is_empty() { Ok(BTreeMap::new()) } else { Err(invalid("bounded witness read helper is missing")) };
     };
     let target = record
         .blocks
@@ -125,7 +160,7 @@ pub(super) fn calls(
             current.insert(owner, id);
         }
         for &address in addresses.range(block.range.start..block.range.end) {
-            let view = current
+            let (view, tag) = current
                 .get(owner)
                 .and_then(|id| expected.get_mut(&(owner, *id)))
                 .and_then(Iterator::next)
@@ -140,7 +175,7 @@ pub(super) fn calls(
             if Some(guard.jump()?) != terminal_sink || guard.branches[0].1 != guard.pc {
                 return Err(invalid("bounded witness bytes32 result must only be published on success"));
             }
-            calls.insert(address, Call { owner: owner.to_owned(), field: view.owner.tag() as i64, maximum: view.maximum as i64 });
+            calls.insert(address, Call { owner: owner.to_owned(), field: view.owner.tag() as i64, maximum: view.maximum as i64, tag });
         }
     }
     if expected.values_mut().any(|reads| reads.next().is_some()) {

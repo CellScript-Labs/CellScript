@@ -90,6 +90,22 @@ Declaration changes remain subject to the existing manifest digest and
 This is the bounded Type-policy path. Accepting a Lock record in the codec
 does not add a Lock artifact context.
 
+## Reading a peer Type policy payload
+
+`witness::type_policy_args_blake2b(view, tag)` reads the `input_type` bytes
+through a `witness::bounded_entry` view and resolves the Type Script hash from
+the Cell at the same coordinate. Use a bound of at most 4,076 bytes and an
+expected tag from a literal or a `u64` module constant in the u32 range.
+The reader validates all records in the envelope, selects the one with Type
+role and that complete Script hash, and requires its exact tag. It returns
+the CKB BLAKE2b-256 digest of the selected positional payload.
+
+This lets two Type groups compare equal commands in separately keyed
+envelopes. The protocol binds the participating deployments and verifies the
+decoded command. The independent checker binds the two syscall coordinates
+to the same source, checks the tag against the typed call, and verifies
+that hashing uses the selected payload range.
+
 ## CLI and generated-builder consumers
 
 Inspect a selected policy without generating machine code:

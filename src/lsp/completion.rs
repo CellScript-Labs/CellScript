@@ -600,6 +600,7 @@ impl LspServer {
                     ("u32_le", "witness::u32_le(${1:source::input(0)}, ${2:0})"),
                     ("u64_le", "witness::u64_le(${1:source::input(0)}, ${2:0})"),
                     ("blake2b", "witness::blake2b(${1:bounded_view})"),
+                    ("type_policy_args_blake2b", "witness::type_policy_args_blake2b(${1:bounded_entry}, ${2:tag})"),
                     ("blake2b_span", "witness::blake2b_span(${1:source::input(0)}, ${2:0}, ${3:32})"),
                     ("bytes32", "witness::bytes32(${1:source::input(0)}, ${2:0})"),
                     ("blake2b_select_chunks", "witness::blake2b_select_chunks(${1:source::input(0)}, ${2:0}, ${3:1}, ${4:selection}, ${5:prefix}, ${6:suffix})"),

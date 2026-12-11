@@ -741,6 +741,80 @@ action divide(witness first: u64, witness second: u64) {
 }
 
 #[test]
+fn tagged_type_entries_compare_exact_peer_witness_payloads() {
+    let source = r#"
+module peer_policy_vm;
+const PAIR: u64 = 101;
+action compare(witness value: u64) {
+    require value > 0;
+    require same_payload();
+}
+action no_payload() {}
+private fn same_payload() -> bool {
+    let left = witness::bounded_entry(source::input(0), 512);
+    let right = witness::bounded_entry(source::input(1), 512);
+    return witness::type_policy_args_blake2b(left, PAIR) == witness::type_policy_args_blake2b(right, PAIR);
+}
+"#;
+    let mut selected = declaration();
+    selected.bindings = EntryCellBindings::TransactionAbsolute;
+    selected.coverage = EntryCoverage::ActionDefined;
+    selected.layout = None;
+    selected.common_checks.clear();
+    selected.actions =
+        vec![ArtifactAction { tag: 101, action: "compare".into() }, ArtifactAction { tag: 102, action: "no_payload".into() }];
+    for diagnostics in [crate::CompilerDiagnostics::default(), crate::CompilerDiagnostics::without_optimizations()] {
+        let compiled = compile_artifact(
+            source,
+            CompileOptions { diagnostics, ..options() },
+            selected.clone(),
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        let mut context = Context::new_with_deterministic_rng();
+        let lock = deploy(&mut context, foreign(), &[]);
+        let left = deploy(&mut context, &compiled, &[1]);
+        let right = deploy(&mut context, &compiled, &[2]);
+        let other = deploy(&mut context, &compiled, &[3]);
+        let left_input = context.create_cell(cell(&lock, Some(&left)), data(0));
+        let right_input = context.create_cell(cell(&lock, Some(&right)), data(0));
+        let payload = |value| {
+            compiled
+                .metadata
+                .actions
+                .iter()
+                .find(|action| action.name == "compare")
+                .unwrap()
+                .entry_witness_args(&[EntryWitnessArg::U64(value)])
+                .unwrap()
+        };
+        let left_bundle = encode_policy_witness_bundle(&[record(&left, 101, payload(7))]).unwrap();
+        let mut evaluate = |records: Vec<PolicyWitnessRecord>| {
+            let bundle = encode_policy_witness_bundle(&records).unwrap();
+            let right = packed::WitnessArgs::new_builder()
+                .input_type(Some(Bytes::from(bundle)).pack())
+                .output_type(Some(Bytes::from(vec![8; 64])).pack())
+                .build();
+            let transaction = TransactionBuilder::default()
+                .input(packed::CellInput::new_builder().previous_output(left_input.clone()).build())
+                .input(packed::CellInput::new_builder().previous_output(right_input.clone()).build())
+                .witness(witness(left_bundle.clone()).pack())
+                .witness(right.as_bytes().pack())
+                .build();
+            let transaction = context.complete_tx(transaction);
+            context.verify_tx(&transaction, 30_000_000).map_err(|error| format!("{error:?}"))
+        };
+        evaluate(vec![record(&right, 101, payload(7)), record(&other, 102, Vec::new())]).unwrap();
+        assert_exit(evaluate(vec![record(&right, 101, payload(8))]).unwrap_err(), 5);
+        assert_exit(evaluate(vec![record(&right, 102, Vec::new())]).unwrap_err(), 25);
+        assert_exit(evaluate(vec![record(&other, 101, payload(7))]).unwrap_err(), 25);
+        let mut large = payload(7);
+        large.resize(480, 0);
+        assert_exit(evaluate(vec![record(&right, 101, payload(7)), record(&other, 102, large)]).unwrap_err(), 25);
+    }
+}
+
+#[test]
 fn optimized_policy_dispatch_keeps_variant_and_common_check_obligations() {
     {
         let diagnostics = crate::CompilerDiagnostics::default();
