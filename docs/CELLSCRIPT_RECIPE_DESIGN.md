@@ -233,6 +233,49 @@ and 4156. The same commit reproduced all 17 signed transactions in the
 five previously migrated paths using the shared builder. Their paired
 checks also passed the independent accounting and artifact replays.
 
+## Ordered multi-pool settlement
+
+The ordered fixture gives each command an Action with named
+intermediate results. Wallet credits live in the signed transcript and
+can become a later command's input. The SDK derives wallet movements
+from the quoted ledger and allocates each debit against the opening
+balance and then available credits in posting order. Successive
+writers to the same pool, Claim or Position also depend on one
+another. The Recipe uses the resulting Action order to place the
+existing transcript rows and their matching proof slices.
+
+The wallet, Claim and Position variants use the same Recipe builder.
+In the Claim fixture, a 21-unit B payment takes 20 units from the
+preceding swap and one unit from the partial Claim redemption. The
+payment funds the next pool's swap. The payer closes with one unit of
+B, and the residual Claim retains eight units of backing.
+The Position fixture also rebuilds its quote after a competing
+transaction replaces the live pool Cells.
+
+Both assurance modes ran each variant with both receipt architectures
+from CellScript commit `5126290ceceb6cf45e8831802c48a30b11c26a30` on
+CKB 0.207.0 at `f7fa4436737756f97a24e254f22c13a36316ecea` and CKB
+SDK Rust v5.1.0 at `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`.
+Each signed settlement matched the corresponding earlier transaction
+byte for byte. The input Cells, witness sizes and cycle counts also
+matched. The Position run reproduced the rebuilt transaction and the
+retired draft.
+
+The paired checker decoded the signed Cells and reconciled the wallet,
+pool, Claim and Position postings across both assurance modes and both
+receipt architectures. It independently checked the Claim funding
+dependencies in the Recipe report, replayed 62 Developer bundles from
+frozen sources and verified 46 Architect ELF instances.
+
+| Settlement | Signed bytes | Witness bytes | Partitioned cycles | Complete-replay cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Wallet | 11,924 | 5,062 | 10,883,653 | 12,047,409 |
+| Claim | 13,963 | 5,310 | 14,236,588 | 15,446,257 |
+| Position | 18,121 | 8,624 | 17,065,443 | 19,827,878 |
+| Fixture ceiling | 20,480 | 13,312 | 28,000,000 | 28,000,000 |
+
+[Reproduction and architecture comparison](../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and

@@ -973,6 +973,9 @@ partially redeems a B Claim. Its B payment uses both the earlier
 swap proceeds and the Claim redemption. The comparison follows
 both live vaults, reconstructs the debit at each row and reconciles
 the residual ticket and capacity refund with the actual successors.
+Recipe derives that payment's dependencies from the quoted wallet
+postings. It orders the signed rows and their proofs and uses the same
+Cell layout for both receipt architectures.
 
 Use `--lane concentrated-multi-position-batch` and
 `--lane concentrated-multi-position-batch-replay` to add Position funding.
