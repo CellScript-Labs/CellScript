@@ -7107,3 +7107,37 @@ a lookalike permit, a fee above the order limit, and a redirected refund in
 dry run. Each also rejected the stale destination and confirmed the rebuilt
 migration and full exit. Paired archive replay checks the signed bytes and
 the frozen artifact identities.
+
+### Position dispatch and receipt measurements
+
+The matrix used seeds `8231` and `4410178`, both receipt designs, both
+dispatch formats, and both assurance modes. All 16 node runs passed using
+CKB at `f7fa4436737756f97a24e254f22c13a36316ecea`, the same application
+binary, and the same compiler snapshot
+`0x0a7a436bfcd42341bb79577f6487e677fcdd2351cd55c76fc09c26478c29847a`.
+Each assurance pair produced byte-identical Position ELFs and identical
+signed transaction hashes for all ten steps. For each seed, all four
+dispatch and receipt combinations agreed on every command, effect, and
+successor state.
+
+Eight solvency reports passed, each with 15 frozen ProtocolBundle replays.
+The archive checker rebuilt 120 bundles against the signed transactions
+and checked witness selection, permit, signer, asset, fee, and capacity
+requirements. The comparison accepted four pairs holding receipt design
+fixed and four pairs holding dispatch fixed. Each pair matched the opening
+and closing ledgers and rebuilt the first stale order with its signed
+command intact.
+
+| Comparison | Matched operations | CKB cycle estimate change | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Tagged dispatch on migration | 16 | +21,224 to +83,638 | +106 | +106 |
+| Tagged dispatch on fee collection | 8 | −21,436 to +19,313 | −287 | −287 |
+| Unified receipt on rebalanced migration | 12 | −121,271 to −84,074 | −387 | −44 |
+
+The tagged artifact gives an ordinary Position update a two-coordinate
+witness and a migration its own typed command. The two migration envelopes
+each include the Type identity and tag and are checked within the 512-byte
+bound. The tagged Position ELF was 141,096 bytes, compared with 137,568 to
+137,608 bytes for the single-entry ELF. The unified receipt reduces rebalanced
+settlement costs under both dispatch formats. The application integration
+uses named artifacts in `Cell.toml` and a frozen package build.
