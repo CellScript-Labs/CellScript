@@ -497,6 +497,7 @@ fn extension_executables(cases: &BTreeMap<&str, &Value>, programs: &Value) -> Re
 
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
     let lane = developer["selected_lane"].as_str().context("missing concentrated fee lane")?;
+    crate::finance_assurance::range_fee_recipe::check(developer, architect)?;
     if matches!(lane, "concentrated-extension-pair-type" | "concentrated-extension-pair-child") {
         return pair::check(developer_dir, architect_dir, developer, architect, cellc, false);
     }

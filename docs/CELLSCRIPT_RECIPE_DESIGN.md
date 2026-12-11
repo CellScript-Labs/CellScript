@@ -875,6 +875,28 @@ The extension withdrew 100,000 shannons and 12 token base units, leaving
 the separate protocol claim at 5,422,606 shannons and 45 token base units.
 [Protocol fees fixture](../examples/ckb-sdk-builder/README.md#governed-protocol-fees-on-the-pinned-node) · [Extension fixture](../examples/ckb-sdk-builder/README.md#extension-charges-and-rebates-on-the-pinned-node)
 
+### Concentrated fee policy and extension settlement
+
+The governed range Recipes bind policy creation and revisions, pool
+creation, and each swap to their existing Type entries. A swap carries
+the quoted policy CellDep into the ProtocolBundle. Its receipt requires
+the pool successor and, when the swap spends a separate fee vault, the
+vault successor. The payout and residual assets depend on that receipt.
+
+The same composition handles collection from the pool or independent
+custody. A wallet collection uses one output slot per asset. A Claim collection
+continues the backing vault and mints a ticket for each asset with a
+positive payment. Claim redemption continues the vault and delivers the
+underlying asset alongside the residual ticket or its storage refund.
+The extension vault uses its own transition for prefunding and withdrawal.
+
+Both extension pair Recipes require the first leg before the second.
+The mixed pair binds the Claim debit to its selected leg, and the paired
+checker reads that order from the signed receipt. The Type and exact-child
+deployments use the same composition for the generated campaign.
+
+[Range fee Recipe](../examples/ckb-sdk-builder/examples/finance_node/concentrated_fee_recipe.rs) · [Paired custody commands](../examples/ckb-sdk-builder/README.md#governed-concentrated-fees) · [Extension campaign commands](../examples/ckb-sdk-builder/README.md#replay-a-generated-mixed-extension-campaign)
+
 ## Signed Intent settlement
 
 The swap Recipe binds the pool and reserve Cells to the pool entry and

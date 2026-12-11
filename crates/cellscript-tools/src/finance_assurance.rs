@@ -34,6 +34,7 @@ pub mod native_pool_storage;
 mod ordered_settlement;
 mod position_migration_recipe;
 pub mod price_observation;
+mod range_fee_recipe;
 pub mod route_hook;
 pub mod solvency;
 pub mod tick_recovery;

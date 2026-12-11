@@ -394,6 +394,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         .then(|| migration_campaign::Campaign::new(root, &developer, &architect, &network))
         .transpose()?;
     let extension = lane.starts_with("extension-campaign-");
+    if extension || matches!(lane, "concentrated-mixed-extension-child" | "concentrated-mixed-extension-type") {
+        super::range_fee_recipe::check(&developer, &architect)?;
+    }
     let mut campaign = (lane == "native-claim-campaign").then(native_campaign::Campaign::default);
     let campaign_commands = developer["cases"]
         .as_array()
