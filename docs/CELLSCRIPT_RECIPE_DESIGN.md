@@ -572,6 +572,64 @@ balances and the four pool trajectories. Its SHA-256 digest was
 | Generated campaign, split receipt | `808794bcc522f1a89b6a04244352bb6dcc661d798d3dc4817ad95c865c0403fd` | `7bb2c78611ec984084f4519fef445f2d3fe1b7d31fc450a155698dddc2453485` |
 | Generated campaign, unified receipt | `9d87da1a4c49658a0f461e0be2a46684213664378e38bd74fc10dc8b20a182ad` | `de360b6392ae88322e5a6f195607ab4e64a0f68f9af7f1ce7c046b32b2529c71` |
 
+### Funded routes with shared Hooks
+
+The funded route Recipe names the trader's deposited asset, the
+capacity Cell, and the route descriptor. Settlement binds each pool's
+Lock to its predecessor. The second pool requires the first pool's
+proceeds, and the route Lock handles the input remainder and output
+asset together. A release Recipe returns the settled assets or the
+funded balance from an unfilled route.
+
+Both Hook deliveries bind the manager's change and both pool
+successors. Exact-child delivery projects the approval as a required
+result and uses the existing ordered callback CellDep. Receipt delivery
+also projects the callback's Type group at the approval output. The
+route Recipe uses the planned coordinates for both pool witnesses and
+the route entry. In the existing C4 fixture it binds the selected
+trailing Cell permutation and its whole-Cell refunds.
+[Funded route Recipe](../examples/ckb-sdk-builder/examples/finance_node/funded_route_recipe.rs) · [Two-pool Hook reproduction](../examples/ckb-sdk-builder/README.md#one-manager-across-two-pools)
+
+The paired node runs used CellScript
+`c8756504f93ee7c4be76ad2e9813c399319852ef`, CKB
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. The three specialized
+lanes used CellScript `1b2fff39ccc2514511760f322aeb0ead6666e8ff` as
+their baseline. The C4 baseline used
+`1ab8e1a2db9fad55d750e4e99b4f5d1309699a06`.
+
+| Fixture | Signed commitments per mode | Funded route Recipes | Peak routed swap cycles | Peak signed bytes | Peak witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Plain route | 23 | 6 | 5,774,462 | 4,890 | 589 |
+| Exact-child Hook | 18 | 8 | 7,943,210 | 5,205 | 674 |
+| Receipt Type Hook | 18 | 8 | 7,973,567 | 5,455 | 690 |
+| Complete C4 fixture | 60 | 6 | 7,801,946 | 5,408 | 690 |
+
+Both modes reproduced 119 signed commitments, including 28 funded
+route Recipes. Signed bytes, observed input Cells, resource use and
+deployed ELF hashes matched their corresponding baselines. The C4
+pair also reproduced the selected trailing permutations and their
+whole-Cell refunds.
+
+The paired replay used CellScript `228cfcf130601b060fecae55bb4c4e9f0400a833` for
+the host checker. Rebuilding the compiler and the finance example at
+that revision produced the exact tested binaries. The checker treats
+RPC send duration as a measurement of each run.
+
+The independent checker reconciled all 59 commitments in the three
+specialized lanes. It replayed 26 frozen Developer bundles and verified
+23 Architect ELF instances. The Hook comparison matched the signed
+reserve and wallet movements for both amount modes across both delivery
+forms. The existing reserve-growth cap scenario returned the full
+deposit through the release Recipe.
+
+| Node report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Plain route | `7bc702e9784a3c795cba2a8b768fd4995dfeaa6191eafbac6b4efe7269b07097` | `e386eeefb289521bf25cf2ccacce7a328b0ff21f667a1e9f6abcab1b32e9cc16` |
+| Exact-child Hook | `76aa1584ee93f13f84c42c3d66a20e87ea1ed4195c2ccb256332f800abfb18a2` | `63258c1ed72ceaa8a120ece6e6ffccb29650bb854a16e8b839e2b8f2b528dad3` |
+| Receipt Type Hook | `394db5660f25062e9561590798ae46c98264c9d5d0f201abee74cbd3e0b1751a` | `4cf2046b93215586585ec18fb2a823e42a43e9d165e165cdf7993a16b36958d2` |
+| Complete C4 fixture | `14fc75be964d1b9941b6355e1f44eab2d136f45bdbf764b508e8505532de7597` | `b37e8a54032a46aa151ba8f22496bf0b9f353527b59848cf0b3438ad5c55bfbb` |
+
 ## Lifecycle Hooks and inventory accounting
 
 The lifecycle Recipe connects the before phase to the pool transition,
