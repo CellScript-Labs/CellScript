@@ -110,6 +110,17 @@ impl<'a> RecipeBuilder<'a> {
         change: RecipeRole,
         build_witnesses: impl FnOnce(&RecipePlan, usize, usize) -> Result<Vec<packed::WitnessArgs>>,
     ) -> Result<Candidate> {
+        self.materialize_with_headers(node, root, change, &[], build_witnesses)
+    }
+
+    pub(super) fn materialize_with_headers(
+        self,
+        node: &Backend,
+        root: &str,
+        change: RecipeRole,
+        headers: &[packed::Byte32],
+        build_witnesses: impl FnOnce(&RecipePlan, usize, usize) -> Result<Vec<packed::WitnessArgs>>,
+    ) -> Result<Candidate> {
         let definition = Recipe { roots: vec![root.into()], actions: self.actions, typed_results: BTreeMap::new() };
         let layout = definition.plan()?;
         let inputs = layout.bind_inputs(self.inputs)?;
@@ -129,7 +140,8 @@ impl<'a> RecipeBuilder<'a> {
                 witnesses[index] = witness;
             }
         }
-        let transaction = node.build(&inputs, outputs, layout.output_index(&change.action, &change.port)?, witnesses)?;
+        let transaction =
+            node.build_with_header_deps(&inputs, outputs, layout.output_index(&change.action, &change.port)?, witnesses, headers)?;
         Ok(Candidate { transaction, definition, layout })
     }
 }

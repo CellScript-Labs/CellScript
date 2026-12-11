@@ -9,10 +9,12 @@ use super::{
     bundle,
     protocol::{self, Pool, Programs, SwapAmount, Wallet},
     quote,
+    signed_intent_recipe::Domain,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::{runtime_errors::CellScriptRuntimeError, EntryWitnessArg as Arg};
 use cellscript_ckb_adapter::CkbSdkAcceptance;
+use ckb_jsonrpc_types::{EntryCompleted, EstimateCycles};
 use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
 use client::{freeze_deployment, AuthorizationDomain, Scope};
 use secp256k1::{Keypair, Secp256k1, SecretKey};
@@ -227,11 +229,24 @@ fn authorize(tx: &TransactionView, intent: &Program, mode: u64, signature: [u8; 
 pub(super) fn checked_signature(node: &Backend, programs: &[&Program], tx: &TransactionView) -> Result<(TransactionView, Value)> {
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), programs, node, tx)?;
     let (signed, evidence) = prepared.sign(programs, node)?;
+    let preflight = estimate_and_admit(node, &signed)?;
+    Ok((
+        signed,
+        json!({"bundle":prepared.report,"signing":evidence,"estimate_cycles":preflight.estimate_cycles,"tx_pool":preflight.tx_pool}),
+    ))
+}
+
+pub(super) struct IntentPreflight {
+    pub(super) estimate_cycles: EstimateCycles,
+    pub(super) tx_pool: EntryCompleted,
+}
+
+pub(super) fn estimate_and_admit(node: &Backend, signed: &TransactionView) -> Result<IntentPreflight> {
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
-    let estimate = acceptance.estimate_cycles(&signed)?;
-    let pool = acceptance.test_tx_pool_accept(&signed)?;
+    let estimate = acceptance.estimate_cycles(signed)?;
+    let pool = acceptance.test_tx_pool_accept(signed)?;
     ensure!(estimate.cycles == pool.cycles, "estimation and tx-pool validation disagree for signed intent");
-    Ok((signed, json!({"bundle":prepared.report,"signing":evidence,"estimate_cycles":estimate,"tx_pool":pool})))
+    Ok(IntentPreflight { estimate_cycles: estimate, tx_pool: pool })
 }
 
 pub(super) fn bytes_record(tx: &TransactionView, acceptance: Value) -> Value {
@@ -265,6 +280,7 @@ pub(super) fn run(
     freeze_deployment(&package, node.network_domain, node.secp_code.unpack(), verifier_hash).map_err(anyhow::Error::msg)?;
     let intent = Program::compile(&package, "signed-intent", false, cellc, node, &node.run_dir.join("artifacts"))?;
     let admitted = [&programs.asset, &programs.reserve, &programs.lp, &programs.minimum, &programs.pool, &intent];
+    let recipe = Domain::Swap(&programs.pool);
     let mut deployment = admitted.iter().map(|program| (program.name.as_str(), program.code())).collect::<Vec<_>>();
     deployment.insert(5, (VERIFIER_NAME, &verifier));
     let keys = [node.key_labels[0], node.key_labels[1]];
@@ -303,7 +319,7 @@ pub(super) fn run(
         CellScriptRuntimeError::AssertionFailed as i64,
     )?;
     let detached = authorize(&candidate, &intent, DETACHED, detached_signature)?;
-    let (detached, evidence) = checked_signature(node, &admitted, &detached)?;
+    let (detached, evidence) = recipe.prepare(node, &admitted, &intent, &detached)?.observe();
     node.records.push(
         json!({"case":"detached-without-registration","status":"node-tx-pool-accepted","candidate":bytes_record(&detached, evidence)}),
     );
@@ -356,7 +372,7 @@ pub(super) fn run(
             &format!("{name}-rejects-an-absent-header"),
             CellScriptRuntimeError::HeaderDepMissing.code() as i64,
         )?;
-        matched.push(checked_signature(node, &admitted, &candidate)?);
+        matched.push(recipe.prepare(node, &admitted, &intent, &candidate)?.observe());
     }
     let [(registered, registered_evidence), (detached, detached_evidence)] =
         <[_; 2]>::try_from(matched).map_err(|_| anyhow::anyhow!("expected both authorization routes"))?;
@@ -379,24 +395,25 @@ pub(super) fn run(
     );
     let (replacement, quote) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
     let replacement = authorize(&replacement, &intent, DETACHED, detached_signature)?;
-    let (replacement, _) = checked_signature(node, &admitted, &replacement)?;
-    ensure!(replacement.hash() != detached.hash(), "the successor quote did not change the raw transaction");
-    ensure!(replacement.witnesses().get(3) == detached.witnesses().get(3), "owner had to sign again");
-    ensure!(replacement.witnesses().get(5) != detached.witnesses().get(5), "delegate failed to sign the new transaction");
+    let replacement = recipe.prepare(node, &admitted, &intent, &replacement)?;
+    ensure!(replacement.signed.hash() != detached.hash(), "the successor quote did not change the raw transaction");
+    ensure!(replacement.signed.witnesses().get(3) == detached.witnesses().get(3), "owner had to sign again");
+    ensure!(replacement.signed.witnesses().get(5) != detached.witnesses().get(5), "delegate failed to sign the new transaction");
     let competing_funding = delegate.funding()?;
     let (competing, _) = mandate.candidate(node, programs, &intent, &pool, &competing_funding, keys)?;
     let competing = authorize(&competing, &intent, DETACHED, detached_signature)?;
-    let (competing, competing_evidence) = checked_signature(node, &admitted, &competing)?;
+    let (competing, competing_evidence) = recipe.prepare(node, &admitted, &intent, &competing)?.observe();
     let revoke = mandate.admin(node, &intent, &mut owner, false)?;
     let (revoke, revoke_evidence) = checked_signature(node, &admitted, &revoke)?;
     let spent_nonce_cell = mandate.state.clone();
     ensure!(
-        replacement.hash() != competing.hash()
-            && replacement.hash() != revoke.hash()
-            && [&replacement, &competing, &revoke].iter().all(|tx| tx.input_pts_iter().any(|point| point == spent_nonce_cell)),
+        replacement.signed.hash() != competing.hash()
+            && replacement.signed.hash() != revoke.hash()
+            && [&replacement.signed, &competing, &revoke].iter().all(|tx| tx.input_pts_iter().any(|point| point == spent_nonce_cell)),
         "the nonce race lacks distinct contenders spending the same live mandate"
     );
-    let points = node.commit(&replacement, "settle-detached-intent-after-requote-and-delegate-resign")?;
+    let winner = replacement.signed.hash();
+    let points = replacement.commit(node, "settle-detached-intent-after-requote-and-delegate-resign")?;
     mandate.settle(node, &mut pool, &points, quote)?;
     let nonce_state = mandate.scope.state(&intent.metadata, mandate.nonce, [0; 32]).map_err(anyhow::Error::msg)?;
     ensure!(
@@ -412,7 +429,7 @@ pub(super) fn run(
         let rejected = node.submit_stale_original(&loser)?;
         node.records.push(json!({"case":case,"status":"stale-input-rejected","observation":rejected,
             "original_signed_transaction":prefixed(loser.data().as_slice()),"original_preflight":preflight,
-            "mandate_predecessor":prefixed(spent_nonce_cell.as_slice()),"winner_raw_hash":prefixed(replacement.hash().as_slice())}));
+            "mandate_predecessor":prefixed(spent_nonce_cell.as_slice()),"winner_raw_hash":prefixed(winner.as_slice())}));
     }
 
     let funding = delegate.funding()?;
@@ -429,15 +446,15 @@ pub(super) fn run(
     mandate.state = node.commit(&register, "owner-registers-at-the-next-nonce")?[0].clone();
     let (next, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
     let registered = authorize(&next, &intent, REGISTERED, [0; 64])?;
-    let (registered, _) = checked_signature(node, &admitted, &registered)?;
-    let points = node.commit(&registered, "settle-an-owner-registered-intent-on-the-live-pool")?;
+    let registered = recipe.prepare(node, &admitted, &intent, &registered)?;
+    let points = registered.commit(node, "settle-an-owner-registered-intent-on-the-live-pool")?;
     mandate.settle(node, &mut pool, &points, quote)?;
 
     let funding = delegate.funding()?;
     let (pending, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
     let signature = curve.sign_schnorr_no_aux_rand(&mandate.digest(&intent)?, &signing_key).to_byte_array();
     let pending = authorize(&pending, &intent, DETACHED, signature)?;
-    let (pending, pending_evidence) = checked_signature(node, &admitted, &pending)?;
+    let (pending, pending_evidence) = recipe.prepare(node, &admitted, &intent, &pending)?.observe();
     let revoke = mandate.admin(node, &intent, &mut owner, false)?;
     let (revoke, _) = checked_signature(node, &admitted, &revoke)?;
     let spent_nonce_cell = mandate.state.clone();

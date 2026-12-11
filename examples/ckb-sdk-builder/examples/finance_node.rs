@@ -170,6 +170,8 @@ mod settlement_batch;
 mod share_portfolio;
 #[path = "finance_node/signed_intent.rs"]
 mod signed_intent;
+#[path = "finance_node/signed_intent_recipe.rs"]
+mod signed_intent_recipe;
 #[path = "finance_node/split_route.rs"]
 mod split_route;
 #[path = "../../finance_client/swap_fees.rs"]
@@ -926,6 +928,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/route_guard.rs", include_str!("finance_node/route_guard.rs")),
         ("finance_client/route_hook.rs", include_str!("../../finance_client/route_hook.rs")),
         ("finance_node/signed_intent.rs", include_str!("finance_node/signed_intent.rs")),
+        ("finance_node/signed_intent_recipe.rs", include_str!("finance_node/signed_intent_recipe.rs")),
         ("finance_node/signed_batch.rs", include_str!("finance_node/signed_batch.rs")),
         ("finance_node/signed_claim.rs", include_str!("finance_node/signed_claim.rs")),
         ("finance_node/signed_native_claim.rs", include_str!("finance_node/signed_native_claim.rs")),

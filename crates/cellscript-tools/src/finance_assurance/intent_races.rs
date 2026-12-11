@@ -2,6 +2,7 @@
 
 use super::{
     delegated_settlement::{reserve_amount, word},
+    intent_settlement,
     ordered_settlement::{output, signed},
     wallet_deadlines::{verifier_cell, BIP340, BIP340_INDEX},
     *,
@@ -11,6 +12,7 @@ use serde_json::json;
 
 const EXECUTION: &str = "settle-detached-intent-after-requote-and-delegate-resign";
 const REVOCATION: &str = "owner-revokes-a-still-executable-signed-intent";
+const REGISTERED_EXECUTION: &str = "settle-an-owner-registered-intent-on-the-live-pool";
 const RACES: [(&str, &str, usize, u64); 3] = [
     ("same-nonce-settlement-loses-to-first-execution", EXECUTION, 3, 0),
     ("same-nonce-revocation-loses-to-execution", EXECUTION, 3, 0),
@@ -89,6 +91,9 @@ pub(super) fn check(
     let mut cases = BTreeMap::new();
     let mut committed = BTreeSet::new();
     let mut replays = Vec::new();
+    let has_recipe = [&developer, &architect]
+        .iter()
+        .any(|run| run["application_compiled_source_hashes"][intent_settlement::RECIPE_SOURCE].is_string());
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing signed-intent case")?;
         ensure!(dev["case"] == arc["case"] && dev["status"] == arc["status"], "signed-intent case or outcome differs");
@@ -96,6 +101,11 @@ pub(super) fn check(
         if dev["status"] == "node-committed" {
             ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: committed evidence differs");
             committed.insert(dev["raw_transaction_hash"].as_str().context("missing committed signed-intent hash")?);
+        }
+        if has_recipe && matches!(name, EXECUTION | REGISTERED_EXECUTION) {
+            ensure!(dev["status"] == "node-committed", "{name}: missing Intent commitment");
+            intent_settlement::swap(dev, arc, u64::from(name == REGISTERED_EXECUTION))?;
+            replays.push(dev.clone());
         }
         if RACES.iter().any(|(loser, ..)| name == *loser) {
             let preflight = |case: &Value| -> Result<Value> {
@@ -120,6 +130,10 @@ pub(super) fn check(
             replays.push(compiled);
         }
     }
+    ensure!(
+        !has_recipe || [EXECUTION, REGISTERED_EXECUTION].iter().all(|name| cases.contains_key(name)),
+        "missing a Recipe settlement"
+    );
     let verifier = verifier_cell(cases.get("deploy-intent-pool-and-pinned-bip340").context("missing verifier deployment")?)?;
     for (loser, winner, state_slot, nonce) in RACES {
         verify_race(

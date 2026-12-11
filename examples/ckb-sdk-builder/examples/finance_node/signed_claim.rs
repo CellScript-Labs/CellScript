@@ -8,6 +8,7 @@ mod native;
 use super::super::{
     backend::{cell, prefixed, Backend, Cell, Program, CELL_CAPACITY, FEE},
     signed_intent::{bytes_record, checked_signature, pinned_verifier, VERIFIER_NAME},
+    signed_intent_recipe::Domain,
 };
 use super::{deposit, issue_asset, observe_vault, open, protocol, submit, value, Position, Programs, Wallet};
 use anyhow::{ensure, Context, Result};
@@ -242,6 +243,7 @@ pub(crate) fn run(
     let intent =
         Program::compile_entry(&package, name, EntrySelection::Lock(lock.into()), cellc, node, &node.run_dir.join("artifacts"))?;
     let sources = [&programs.pool.asset, &programs.pool.reserve, &programs.lock, &programs.claims, &intent];
+    let recipe = Domain::Claim(&programs.claims);
     let mut deployment = sources.iter().map(|program| (program.name.as_str(), program.code())).collect::<Vec<_>>();
     deployment.insert(4, (VERIFIER_NAME, &verifier));
     let [owner, delegate, recipient] = [node.key_labels[0], node.key_labels[1], node.key_labels[2]];
@@ -275,7 +277,7 @@ pub(crate) fn run(
         CellScriptRuntimeError::AssertionFailed as i64,
     )?;
     let detached = authorize(&base, &intent, DETACHED, sig)?;
-    let (detached, evidence) = checked_signature(node, &sources, &detached)?;
+    let (detached, evidence) = recipe.prepare(node, &sources, &intent, &detached)?.observe();
     node.records.push(json!({"case":"detached-claim-without-registration","status":"node-tx-pool-accepted","candidate":bytes_record(&detached, evidence)}));
 
     let register = mandate.auth(node, &intent, &mut holder, REGISTER)?;
@@ -320,7 +322,7 @@ pub(crate) fn run(
             let invalid = authorize(&invalid, &intent, mode, proof)?;
             node.reject(&invalid, &intent, &format!("{name}-claim-{reason}"), error as i64)?;
         }
-        matched.push(checked_signature(node, &sources, &authorized)?);
+        matched.push(recipe.prepare(node, &sources, &intent, &authorized)?.observe());
     }
     let [(registered, registered_evidence), (detached, detached_evidence)] =
         <[_; 2]>::try_from(matched).map_err(|_| anyhow::anyhow!("expected both claim authorization routes"))?;
@@ -343,11 +345,11 @@ pub(crate) fn run(
     node.records.push(json!({"case":"original-claim-transaction-is-stale","status":"stale-input-rejected","observation":stale}));
     let redemption = Redemption { programs, intent: &intent, vault: &vault, mandate: &mandate, delegate };
     let rebuilt = authorize(&redemption.candidate(node, &fee, REDEEM, recipient)?, &intent, DETACHED, sig)?;
-    let (rebuilt, _) = checked_signature(node, &sources, &rebuilt)?;
-    ensure!(detached.hash() != rebuilt.hash(), "the replacement did not spend the live vault successor");
-    ensure!(detached.witnesses().get(0) == rebuilt.witnesses().get(0), "replacement changed the owner's authorization");
-    ensure!(detached.witnesses().get(4) != rebuilt.witnesses().get(4), "delegate did not sign the replacement");
-    let outputs = node.commit(&rebuilt, "commit-rebuilt-detached-redemption-with-the-original-owner-signature")?;
+    let rebuilt = recipe.prepare(node, &sources, &intent, &rebuilt)?;
+    ensure!(detached.hash() != rebuilt.signed.hash(), "the replacement did not spend the live vault successor");
+    ensure!(detached.witnesses().get(0) == rebuilt.signed.witnesses().get(0), "replacement changed the owner's authorization");
+    ensure!(detached.witnesses().get(4) != rebuilt.signed.witnesses().get(4), "delegate did not sign the replacement");
+    let outputs = rebuilt.commit(node, "commit-rebuilt-detached-redemption-with-the-original-owner-signature")?;
     mandate.settle(node, &mut vault, &outputs, REDEEM)?;
 
     let fee = delegate_wallet.funding()?;
@@ -364,8 +366,8 @@ pub(crate) fn run(
     mandate.state = node.commit(&register, "owner-registers-the-next-claim-nonce")?[0].clone();
     let redemption = Redemption { programs, intent: &intent, vault: &vault, mandate: &mandate, delegate };
     let registered = authorize(&redemption.candidate(node, &fee, REDEEM, recipient)?, &intent, REGISTERED, [0; 64])?;
-    let (registered, _) = checked_signature(node, &sources, &registered)?;
-    let outputs = node.commit(&registered, "commit-registered-claim-redemption")?;
+    let registered = recipe.prepare(node, &sources, &intent, &registered)?;
+    let outputs = registered.commit(node, "commit-registered-claim-redemption")?;
     mandate.settle(node, &mut vault, &outputs, REDEEM)?;
 
     let amount = value(node, &mandate.custody)?;
@@ -374,7 +376,7 @@ pub(crate) fn run(
     let redemption = Redemption { programs, intent: &intent, vault: &vault, mandate: &mandate, delegate };
     let revoked_sig = curve.sign_schnorr_no_aux_rand(&mandate.digest(&intent)?, &key).to_byte_array();
     let pending = authorize(&redemption.candidate(node, &fee, amount, recipient)?, &intent, DETACHED, revoked_sig)?;
-    checked_signature(node, &sources, &pending)?;
+    recipe.prepare(node, &sources, &intent, &pending)?;
     let revoke = mandate.auth(node, &intent, &mut holder, REVOKE)?;
     let (revoke, _) = checked_signature(node, &sources, &revoke)?;
     mandate.state = node.commit(&revoke, "owner-revokes-a-live-full-claim-redemption")?[0].clone();
@@ -390,9 +392,9 @@ pub(crate) fn run(
     )?;
     let new_sig = curve.sign_schnorr_no_aux_rand(&mandate.digest(&intent)?, &key).to_byte_array();
     let last = authorize(&last, &intent, DETACHED, new_sig)?;
-    let (last, _) = checked_signature(node, &sources, &last)?;
+    let last = recipe.prepare(node, &sources, &intent, &last)?;
     let rebate_capacity = node.live[&mandate.custody].0.capacity();
-    let outputs = node.commit(&last, "new-owner-signature-authorizes-the-full-remaining-claim")?;
+    let outputs = last.commit(node, "new-owner-signature-authorizes-the-full-remaining-claim")?;
     mandate.settle(node, &mut vault, &outputs, amount)?;
     let (rebate, data) = node.refresh(&mandate.custody)?;
     ensure!(
