@@ -402,6 +402,8 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 let bootstrap = name.starts_with(BOOTSTRAP)
                     || (route.is_some() && route_campaign::deployment(name))
                     || (migration.is_some() && migration_campaign::deployment(name));
+                let policy_deployment =
+                    lane == "authorized-pool-migration" && name == "deploy-source-and-destination-migration-policies";
                 ensure!(!bootstrap || !kicked_off, "bootstrap funding appeared after campaign execution");
                 kicked_off |= !bootstrap;
                 let tx = validate_signed(dev)?;
@@ -426,8 +428,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                     ensure!(routed_settlements.insert(name), "{name}: repeated routed settlement");
                     constant_routes::check_case(name, dev, arc, &mut ledger, &mut replay)?;
                 }
-                let step =
-                    ledger.commit(dev, &tx, &programs, &network, bootstrap).with_context(|| format!("{name}: campaign ledger"))?;
+                let step = ledger
+                    .commit(dev, &tx, &programs, &network, bootstrap || policy_deployment)
+                    .with_context(|| format!("{name}: campaign ledger"))?;
                 if let Some(range) = &mut range {
                     if range_recipes {
                         range.check_recipe(name, dev, arc, lane == "range-campaign-unified")?;
@@ -451,7 +454,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                         .with_context(|| format!("{name}: signed lifecycle"))?;
                 }
                 if bootstrap
-                    || lane == "authorized-pool-migration" && name == "deploy-source-and-destination-migration-policies"
+                    || policy_deployment
                     || orders
                         && matches!(
                             name,
