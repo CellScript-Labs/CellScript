@@ -21,6 +21,7 @@ pub mod fee_node;
 pub mod hook_lifecycle;
 mod intent_races;
 mod intent_settlement;
+mod intent_variants;
 pub mod inventory;
 mod inventory_deferred;
 mod inventory_governed;

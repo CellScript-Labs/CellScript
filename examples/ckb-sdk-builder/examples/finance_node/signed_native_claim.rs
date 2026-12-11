@@ -84,6 +84,7 @@ pub(super) fn run(
     recipient: u8,
 ) -> Result<()> {
     let (owner, delegate) = (holder.key, delegate_wallet.key);
+    let recipe = Domain::NativeClaim(&programs.claims);
     let origin = holder.funding()?;
     let (mut vault, ticket) = issue(node, programs, &mut holder, origin, INITIAL)?;
     let curve = Secp256k1::new();
@@ -122,7 +123,7 @@ pub(super) fn run(
         "unregistered-native-claim-rejects-registered-mode",
         CellScriptRuntimeError::AssertionFailed as i64,
     )?;
-    let (_, detached_evidence) = checked_signature(node, sources, &authorize(&base, intent, DETACHED, sig)?)?;
+    let (_, detached_evidence) = recipe.prepare(node, sources, intent, &authorize(&base, intent, DETACHED, sig)?)?.observe();
     node.records.push(json!({"case":"detached-native-claim-without-registration","status":"node-tx-pool-accepted",
         "candidate":detached_evidence}));
 
@@ -162,7 +163,7 @@ pub(super) fn run(
             let invalid = authorize(&settlement.candidate(node, sponsor, &fee, amount, payee)?, intent, mode, proof)?;
             node.reject(&invalid, intent, &format!("{name}-native-claim-rejects-{reason}"), error as i64)?;
         }
-        accepted.push(checked_signature(node, sources, &candidate)?);
+        accepted.push(recipe.prepare(node, sources, intent, &candidate)?.observe());
     }
     let [(registered, registered_evidence), (detached, detached_evidence)] =
         <[_; 2]>::try_from(accepted).map_err(|_| anyhow::anyhow!("expected two native authorization results"))?;
@@ -176,11 +177,11 @@ pub(super) fn run(
     node.records.push(json!({"case":"original-native-claim-is-stale","status":"stale-input-rejected","observation":stale}));
     let settlement = Settlement { programs, intent, vault: &vault, mandate: &mandate, delegate };
     let rebuilt = authorize(&settlement.candidate(node, &storage, &fee, PARTIAL, recipient)?, intent, DETACHED, sig)?;
-    let (rebuilt, _) = checked_signature(node, sources, &rebuilt)?;
-    ensure!(detached.hash() != rebuilt.hash(), "replacement did not spend the live native vault");
-    ensure!(detached.witnesses().get(0) == rebuilt.witnesses().get(0), "replacement changed the owner authorization");
-    ensure!(detached.witnesses().get(3) != rebuilt.witnesses().get(3), "delegate did not sign the rebuilt native transaction");
-    let points = node.commit(&rebuilt, "commit-rebuilt-detached-native-redemption")?;
+    let rebuilt = recipe.prepare(node, sources, intent, &rebuilt)?;
+    ensure!(detached.hash() != rebuilt.signed.hash(), "replacement did not spend the live native vault");
+    ensure!(detached.witnesses().get(0) == rebuilt.signed.witnesses().get(0), "replacement changed the owner authorization");
+    ensure!(detached.witnesses().get(3) != rebuilt.signed.witnesses().get(3), "delegate did not sign the rebuilt native transaction");
+    let points = rebuilt.commit(node, "commit-rebuilt-detached-native-redemption")?;
     settle(node, &mut mandate, &mut vault, &points, PARTIAL)?;
 
     let storage = fund_payment_storage(node, &mut delegate_wallet, occupied)?;
@@ -198,8 +199,7 @@ pub(super) fn run(
     mandate.state = node.commit(&register, "owner-registers-next-native-claim-nonce")?[0].clone();
     let settlement = Settlement { programs, intent, vault: &vault, mandate: &mandate, delegate };
     let registered = authorize(&settlement.candidate(node, &storage, &fee, PARTIAL, recipient)?, intent, REGISTERED, [0; 64])?;
-    let (registered, _) = checked_signature(node, sources, &registered)?;
-    let points = node.commit(&registered, "commit-registered-native-redemption")?;
+    let points = recipe.prepare(node, sources, intent, &registered)?.commit(node, "commit-registered-native-redemption")?;
     settle(node, &mut mandate, &mut vault, &points, PARTIAL)?;
 
     let final_amount = CUSTODY - 2 * PARTIAL;
@@ -209,7 +209,7 @@ pub(super) fn run(
     let revoked = curve.sign_schnorr_no_aux_rand(&mandate.digest(intent)?, &key).to_byte_array();
     let settlement = Settlement { programs, intent, vault: &vault, mandate: &mandate, delegate };
     let pending = authorize(&settlement.candidate(node, &storage, &fee, final_amount, recipient)?, intent, DETACHED, revoked)?;
-    checked_signature(node, sources, &pending)?;
+    recipe.prepare(node, sources, intent, &pending)?;
     let revoke = mandate.auth(node, intent, &mut holder, REVOKE)?;
     let (revoke, _) = checked_signature(node, sources, &revoke)?;
     mandate.state = node.commit(&revoke, "holder-revokes-live-native-redemption")?[0].clone();
@@ -223,9 +223,9 @@ pub(super) fn run(
         CellScriptRuntimeError::Bip340ChildRejected as i64,
     )?;
     let sig = curve.sign_schnorr_no_aux_rand(&mandate.digest(intent)?, &key).to_byte_array();
-    let (signed, _) = checked_signature(node, sources, &authorize(&final_tx, intent, DETACHED, sig)?)?;
+    let final_redemption = recipe.prepare(node, sources, intent, &authorize(&final_tx, intent, DETACHED, sig)?)?;
     let rebate_capacity = node.live[&mandate.custody].0.capacity();
-    let points = node.commit(&signed, "new-owner-signature-redeems-final-native-claim")?;
+    let points = final_redemption.commit(node, "new-owner-signature-redeems-final-native-claim")?;
     settle(node, &mut mandate, &mut vault, &points, final_amount)?;
     let rebate = node.refresh(&mandate.custody)?;
     ensure!(

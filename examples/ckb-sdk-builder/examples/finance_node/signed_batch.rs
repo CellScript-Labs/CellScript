@@ -127,6 +127,7 @@ pub(super) fn run(
     };
     let funding = delegate.funding()?;
     let delegate_key = delegate.key;
+    let recipe = Domain::Batch(&programs.pool);
     let prepare = |node: &Backend, pools: &[Pool; 2], mandates: &[Mandate; 2], fee: &packed::OutPoint, amounts| {
         Batch { programs, pools, mandates, intent, keys, delegate: delegate_key }.candidate(node, fee, amounts)
     };
@@ -174,9 +175,9 @@ pub(super) fn run(
         node.reject(&outside, intent, label, CellScriptRuntimeError::AssertionFailed as i64)?;
     }
 
-    let (registered, registered_report) = checked_signature(node, sources, &both_registered)?;
-    let (detached, detached_report) = checked_signature(node, sources, &both_detached)?;
-    let (mixed, mixed_report) = checked_signature(node, sources, &mixed)?;
+    let (registered, registered_report) = recipe.prepare(node, sources, intent, &both_registered)?.observe();
+    let (detached, detached_report) = recipe.prepare(node, sources, intent, &both_detached)?.observe();
+    let (mixed, mixed_report) = recipe.prepare(node, sources, intent, &mixed)?.observe();
     for (signed, changed) in [(&detached, &[3, 8][..]), (&mixed, &[8][..])] {
         ensure!(
             registered.data().raw().as_slice() == signed.data().raw().as_slice(),
@@ -208,13 +209,13 @@ pub(super) fn run(
     node.records.push(json!({"case":"original-two-mandate-batch-is-stale","status":"stale-input-rejected","observation":stale}));
     let (rebuilt, quotes) = prepare(node, &pools, &mandates, &funding, AMOUNTS)?;
     let rebuilt = authorize_pair(&rebuilt, intent, [BATCH_REGISTERED, BATCH_DETACHED], [[0; 64], signatures[1]])?;
-    let (rebuilt, _) = checked_signature(node, sources, &rebuilt)?;
-    ensure!(mixed.hash() != rebuilt.hash(), "the rebuilt batch must spend the current pool successor");
+    let rebuilt = recipe.prepare(node, sources, intent, &rebuilt)?;
+    ensure!(mixed.hash() != rebuilt.signed.hash(), "the rebuilt batch must spend the current pool successor");
     for index in STATE_INPUTS {
-        ensure!(rebuilt.witnesses().get(index) == mixed.witnesses().get(index), "the rebuild changed a mandate authorization");
+        ensure!(rebuilt.signed.witnesses().get(index) == mixed.witnesses().get(index), "the rebuild changed a mandate authorization");
     }
-    ensure!(rebuilt.witnesses().get(10) != mixed.witnesses().get(10), "the delegate must re-sign the rebuilt batch");
-    let points = node.commit(&rebuilt, "commit-rebuilt-mixed-batch-with-original-mandates")?;
+    ensure!(rebuilt.signed.witnesses().get(10) != mixed.witnesses().get(10), "the delegate must re-sign the rebuilt batch");
+    let points = rebuilt.commit(node, "commit-rebuilt-mixed-batch-with-original-mandates")?;
     settle(node, &mut mandates, &mut pools, &points, quotes)?;
     let first_received = quotes.map(|quote| quote.amount_out);
     let consumed_nonces = [mandates[0].nonce, mandates[1].nonce];
@@ -230,7 +231,7 @@ pub(super) fn run(
     )?;
     let permitted = [sign(&mandates[0], 0)?, sign(&mandates[1], 1)?];
     let pending = authorize_pair(&candidate, intent, [BATCH_DETACHED; 2], permitted)?;
-    checked_signature(node, sources, &pending)?;
+    recipe.prepare(node, sources, intent, &pending)?;
     let unaffected = mandates[0].state.clone();
     let unchanged = node.refresh(&unaffected)?;
     commit_admin(node, intent, sources, &mut mandates[1], &mut second, REVOKE, "second-holder-revokes-one-live-batch-permit")?;
@@ -244,8 +245,7 @@ pub(super) fn run(
         CellScriptRuntimeError::Bip340ChildRejected as i64,
     )?;
     let fresh = authorize_pair(&candidate, intent, [BATCH_DETACHED; 2], [permitted[0], sign(&mandates[1], 1)?])?;
-    let (fresh, _) = checked_signature(node, sources, &fresh)?;
-    let points = node.commit(&fresh, "commit-batch-with-only-the-revoked-permit-replaced")?;
+    let points = recipe.prepare(node, sources, intent, &fresh)?.commit(node, "commit-batch-with-only-the-revoked-permit-replaced")?;
     settle(node, &mut mandates, &mut pools, &points, quotes)?;
     let second_received = quotes.map(|quote| quote.amount_out);
     let last_nonces = [mandates[0].nonce, mandates[1].nonce];

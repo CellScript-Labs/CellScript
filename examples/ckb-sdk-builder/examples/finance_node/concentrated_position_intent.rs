@@ -8,6 +8,7 @@ use super::super::{
     protocol::deploy_code_and_fund,
     route_quote_rpc::QuoteFreshness,
     signed_intent::{bytes_record, checked_signature, pinned_verifier, VERIFIER_NAME},
+    signed_intent_recipe::Domain,
 };
 use super::*;
 use cellscript::runtime_errors::CellScriptRuntimeError;
@@ -249,14 +250,16 @@ impl Collection {
 fn confirm_release(
     node: &mut Backend,
     sources: &[&Program],
+    intent: &Program,
     mandate: &mut Mandate,
     paid: &[packed::OutPoint],
     tx: &TransactionView,
     beneficiary: u8,
 ) -> Result<()> {
     let before = [node.refresh(&paid[0])?, node.refresh(&paid[1])?];
-    let (signed, _) = checked_signature(node, sources, tx)?;
-    let points = node.commit(&signed, "owner-releases-exact-position-fees-to-beneficiary")?;
+    let points = Domain::PositionRelease
+        .prepare(node, sources, intent, tx)?
+        .commit(node, "owner-releases-exact-position-fees-to-beneficiary")?;
     for (point, (output, data)) in points[1..3].iter().zip(before) {
         ensure!(
             node.refresh(point)? == (output.as_builder().lock(node.owner(beneficiary)).build(), data),
@@ -285,6 +288,7 @@ pub(crate) fn run(
     )
     .map_err(anyhow::Error::msg)?;
     let intent = Program::compile(&package, "signed-position-intent", false, cellc, node, &node.run_dir.join("artifacts"))?;
+    let recipe = Domain::Position([&programs.pool, &programs.position]);
     let sources = [
         programs.asset.as_ref(),
         programs.reserve.as_ref(),
@@ -393,8 +397,8 @@ pub(crate) fn run(
             CellScriptRuntimeError::ScriptRoleMismatch as i64,
         )?;
     }
-    let (registered, first_admission) = checked_signature(node, &sources, &registered)?;
-    let (detached, second_admission) = checked_signature(node, &sources, &detached)?;
+    let (registered, first_admission) = recipe.prepare(node, &sources, &intent, &registered)?.observe();
+    let (detached, second_admission) = recipe.prepare(node, &sources, &intent, &detached)?.observe();
     ensure!(registered.data().raw().as_slice() == detached.data().raw().as_slice(), "Position modes changed the raw transaction");
     ensure!(registered.witnesses().len() == detached.witnesses().len(), "Position modes changed witness cardinality");
     for (index, (left, right)) in registered.witnesses().into_iter().zip(detached.witnesses()).enumerate() {
@@ -413,14 +417,14 @@ pub(crate) fn run(
     let stale = node.submit_stale_original(&detached)?;
     node.records.push(json!({"case":"original-position-collection-is-stale","status":"stale-input-rejected","observation":stale}));
     let rebuilt = Collection::build(node, programs, &pool, &position, &mandate, &intent, &fee, delegate)?;
-    let (new, _) = checked_signature(node, &sources, &authorize(&rebuilt.tx, &intent, DETACHED, signature)?)?;
+    let new = recipe.prepare(node, &sources, &intent, &authorize(&rebuilt.tx, &intent, DETACHED, signature)?)?;
     ensure!(
-        new.hash() != detached.hash()
-            && new.witnesses().get(0) == detached.witnesses().get(0)
-            && new.witnesses().get(5) != detached.witnesses().get(5),
+        new.signed.hash() != detached.hash()
+            && new.signed.witnesses().get(0) == detached.witnesses().get(0)
+            && new.signed.witnesses().get(5) != detached.witnesses().get(5),
         "Position retry did not retain the permit and re-sign the transaction"
     );
-    let points = node.commit(&new, "commit-rebuilt-detached-position-collection")?;
+    let points = new.commit(node, "commit-rebuilt-detached-position-collection")?;
     rebuilt.confirm(node, &mut position, &mut mandate, &points)?;
     let paid = &points[4..6];
     let exit = mandate.exit(node, programs, &intent, &position, owner, holder.funding()?)?;
@@ -434,7 +438,7 @@ pub(crate) fn run(
         CellScriptRuntimeError::ScriptRoleMismatch as i64,
     )?;
     let release = mandate.release(node, &intent, paid, &fee, owner, recipient)?;
-    confirm_release(node, &sources, &mut mandate, paid, &release, recipient)?;
+    confirm_release(node, &sources, &intent, &mut mandate, paid, &release, recipient)?;
 
     donate(node, programs, &pool, &mut holder, &mut position, [11, 0])?;
     let fee = delegate_wallet.funding()?;
@@ -447,17 +451,18 @@ pub(crate) fn run(
     let quote = Collection::build(node, programs, &pool, &position, &mandate, &intent, &fee, delegate)?;
     ensure!(quote.payout[0] > 0 && quote.payout[1] == 0, "one-sided collection quote changed");
     let registered_payout = quote.payout;
-    let (signed, _) = checked_signature(node, &sources, &authorize(&quote.tx, &intent, REGISTERED, [0; 64])?)?;
-    let points = node.commit(&signed, "commit-registered-one-sided-position-collection")?;
+    let points = recipe
+        .prepare(node, &sources, &intent, &authorize(&quote.tx, &intent, REGISTERED, [0; 64])?)?
+        .commit(node, "commit-registered-one-sided-position-collection")?;
     quote.confirm(node, &mut position, &mut mandate, &points)?;
     let release = mandate.release(node, &intent, &points[4..6], &holder.funding()?, owner, recipient)?;
-    confirm_release(node, &sources, &mut mandate, &points[4..6], &release, recipient)?;
+    confirm_release(node, &sources, &intent, &mut mandate, &points[4..6], &release, recipient)?;
 
     donate(node, programs, &pool, &mut holder, &mut position, [7, 2])?;
     let fee = delegate_wallet.funding()?;
     let revoked = curve.sign_schnorr_no_aux_rand(&mandate.digest(&intent)?, &key).to_byte_array();
     let quote = Collection::build(node, programs, &pool, &position, &mandate, &intent, &fee, delegate)?;
-    checked_signature(node, &sources, &authorize(&quote.tx, &intent, DETACHED, revoked)?)?;
+    recipe.prepare(node, &sources, &intent, &authorize(&quote.tx, &intent, DETACHED, revoked)?)?;
     let revoke = mandate.authorization(node, &intent, &mut holder, REVOKE)?;
     let (revoke, _) = checked_signature(node, &sources, &revoke)?;
     mandate.state = node.commit(&revoke, "owner-revokes-live-position-collection")?[0].clone();

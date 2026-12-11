@@ -18,7 +18,7 @@ const REDEMPTIONS: [(&str, &str, u64, u128, u128); 3] = [
     ("new-owner-signature-authorizes-the-full-remaining-claim", "owner-revokes-a-live-full-claim-redemption", 3, 3_000, 3_000),
 ];
 
-fn nonce(predecessor: &Cell, successor: &Cell, offset: usize, before: u64) -> Result<()> {
+pub(super) fn nonce(predecessor: &Cell, successor: &Cell, offset: usize, before: u64) -> Result<()> {
     ensure!(
         predecessor.0 == successor.0
             && predecessor.1.len() == offset + 40
@@ -32,7 +32,12 @@ fn nonce(predecessor: &Cell, successor: &Cell, offset: usize, before: u64) -> Re
     Ok(())
 }
 
-fn budget(case: &Value, tx: &packed::Transaction, inputs: &[Cell]) -> Result<()> {
+pub(super) fn budget(
+    case: &Value,
+    tx: &packed::Transaction,
+    inputs: &[Cell],
+    (max_cycles, max_bytes, max_witness): (u64, usize, usize),
+) -> Result<()> {
     let capacity_in = inputs.iter().map(|input| u128::from(u64::from(input.0.capacity()))).sum::<u128>();
     let capacity_out = tx.raw().outputs().into_iter().map(|output| u128::from(u64::from(output.capacity()))).sum::<u128>();
     let admission = &case["node_admission"];
@@ -45,9 +50,9 @@ fn budget(case: &Value, tx: &packed::Transaction, inputs: &[Cell]) -> Result<()>
     ensure!(
         capacity_in.checked_sub(capacity_out) == Some(100_000_000)
             && admission["estimate_cycles"]["cycles"] == admission["tx_pool"]["cycles"]
-            && cycles <= 10_000_000
-            && tx.as_slice().len() <= 8192
-            && witness <= 1024,
+            && cycles <= max_cycles
+            && tx.as_slice().len() <= max_bytes
+            && witness <= max_witness,
         "signed Intent settlement differs from its fee or fixture resource bounds"
     );
     Ok(())
@@ -66,9 +71,21 @@ pub(super) fn swap(dev: &Value, arc: &Value, before: u64) -> Result<()> {
     let tx = signed(dev)?;
     let raw = tx.raw();
     let inputs = observed_inputs(&raw, dev)?;
-    let [pool, reserve_a, reserve_b, state, custody, _] = inputs.as_slice() else { anyhow::bail!("wrong signed Intent swap layout") };
-    ensure!(raw.outputs().len() == 7, "wrong signed Intent swap outputs");
-    nonce(state, &output(&raw, 3)?, 304, before)?;
+    ensure!(inputs.len() == 6 && raw.outputs().len() == 7, "wrong signed Intent swap layout");
+    swap_leg(&raw, &inputs[..5], 0, before, 2_000, 6_000 - u128::from(before) * 2_000)?;
+    budget(dev, &tx, &inputs, (10_000_000, 8192, 1024))
+}
+
+pub(super) fn swap_leg(
+    raw: &packed::RawTransaction,
+    inputs: &[Cell],
+    base: usize,
+    before: u64,
+    amount: u128,
+    opening: u128,
+) -> Result<u128> {
+    let [pool, reserve_a, reserve_b, state, custody] = inputs else { anyhow::bail!("wrong signed swap leg layout") };
+    nonce(state, &output(raw, base + 3)?, 304, before)?;
     let asset_a = reserve_a.0.type_().to_opt().context("missing swap asset A")?;
     let asset_b = reserve_b.0.type_().to_opt().context("missing swap asset B")?;
     let a = reserve_amount(&reserve_a.1)?;
@@ -77,25 +94,25 @@ pub(super) fn swap(dev: &Value, arc: &Value, before: u64) -> Result<()> {
         a <= u64::MAX.into() && b <= u64::MAX.into() && pool.1.get(192..194) == Some(&30u16.to_le_bytes()),
         "unexpected fixture reserves or fee"
     );
-    let effective = 2_000 * 9_970u128;
+    let effective = amount * 9_970;
     let expected = b * effective / (a * 10_000 + effective);
     let spent = value(&custody.0, &custody.1, &asset_a)?;
-    let remainder = output(&raw, 4)?;
-    let payment = output(&raw, 5)?;
-    let next_a = output(&raw, 1)?;
-    let next_b = output(&raw, 2)?;
+    let remainder = output(raw, base + 4)?;
+    let payment = output(raw, base + 5)?;
+    let next_a = output(raw, base + 1)?;
+    let next_b = output(raw, base + 2)?;
     ensure!(
-        spent == 6_000 - u128::from(before) * 2_000
-            && value(&remainder.0, &remainder.1, &asset_a)? == spent - 2_000
+        spent == opening
+            && spent.checked_sub(amount) == Some(value(&remainder.0, &remainder.1, &asset_a)?)
             && next_a.0 == reserve_a.0
-            && reserve_amount(&next_a.1)? == a + 2_000
+            && reserve_amount(&next_a.1)? == a + amount
             && next_b.0 == reserve_b.0
             && reserve_amount(&next_b.1)? == b - expected
             && value(&payment.0, &payment.1, &asset_b)? == expected
             && payment.0.lock().calc_script_hash().as_slice() == &state.1[96..128],
-        "{name}: signed swap payout and reserve deltas differ from the independent quote"
+        "signed swap payout and reserve deltas differ from the independent quote"
     );
-    budget(dev, &tx, &inputs)
+    Ok(expected)
 }
 
 fn redeem(case: &Value, prior: &Value, prior_vault: &Value, before: u64, burn: u128, backed_ticket: u128) -> Result<(u128, Cell)> {
@@ -131,7 +148,7 @@ fn redeem(case: &Value, prior: &Value, prior_vault: &Value, before: u64, burn: u
             && backing.checked_sub(burn) == Some(reserve_amount(next_vault.1.get(64..80).context("missing successor vault supply")?)?),
         "signed Claim redemption failed backing, payout or residual accounting"
     );
-    budget(case, &tx, &inputs)?;
+    budget(case, &tx, &inputs, (10_000_000, 8192, 1024))?;
     Ok((backing - burn, residual))
 }
 
