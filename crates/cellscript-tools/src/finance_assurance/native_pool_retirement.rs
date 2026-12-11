@@ -3,6 +3,7 @@
 use super::*;
 use ckb_types::{core::Capacity, packed, prelude::*};
 
+const RECIPE_SOURCE: &str = "finance_node/native_pool_retirement_recipe.rs";
 const OPEN: &str = "native-retirement-open";
 const DRAIN: &str = "native-retirement-drain";
 const RELEASE: &str = "native-retirement-release";
@@ -228,6 +229,7 @@ fn verify_pair(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Resu
     let lane = developer["selected_lane"].as_str().context("missing retirement design")?;
     let atomic = lane == "native-pool-atomic-retirement";
     ensure!(atomic || lane == "native-pool-retirement", "expected native pool retirement runs");
+    let uses_recipe = developer["application_compiled_source_hashes"][RECIPE_SOURCE].is_string();
     let mut replays = Vec::new();
     let mut transactions = BTreeMap::new();
     let mut rejected = BTreeSet::new();
@@ -260,6 +262,18 @@ fn verify_pair(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Resu
                 bundled == [OPEN, DRAIN, RELEASE].contains(&name),
                 "{name}: expected original bundle and separately replayed signature"
             );
+        }
+        if uses_recipe {
+            let projection = match name {
+                OPEN => Some(("initialise-pool", 1, 1)),
+                DRAIN => Some((if atomic { "retire-native-pool" } else { "drain-native-pool" }, 2, 4)),
+                RELEASE => Some(("release-native-pool-state", 0, 1)),
+                _ => None,
+            };
+            if let Some((root, types, locks)) = projection {
+                super::claim_swap_batch::compare_recipe(dev, arc, name, types, locks)?;
+                ensure!(dev["recipe"]["definition"]["roots"] == serde_json::json!([root]), "{name}: wrong retirement Recipe root");
+            }
         }
         if REJECTIONS.contains(&name) {
             let programs = if atomic
@@ -313,6 +327,7 @@ fn verify_pair(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Resu
             ensure!(
                 first["transaction"] == again["transaction"]
                     && first["inputs"] == again["inputs"]
+                    && (!uses_recipe || first["recipe"] == again["recipe"])
                     && old.is_string()
                     && new.is_string()
                     && old != new

@@ -215,6 +215,35 @@ for Developer and
 for Architect. The recovery solvency report SHA-256 was
 `0926e86d941464d5a3223a166d971d6aec24c33ea3156e4ecf08103e9461303e`.
 
+### Native pool storage and retirement
+
+Storage Recipes bind the page, wallet funding fragments, and change.
+Opening and expanding the page read an exact pool-state CellDep. The
+independent checker reconstructs each revision and snapshot hash from the
+signed pool state, checks that expansion retains the first snapshot, and
+reconciles the page's occupied capacity. The fixture opens at 198 CKB,
+expands to 238 CKB, contracts to 198 CKB, and refunds the page capacity on
+close. Re-inclusion preserves the original signed close and refund OutPoint.
+[Storage Recipe](../examples/ckb-sdk-builder/examples/finance_node/native_pool_storage_recipe.rs) · [Storage checker](../crates/cellscript-tools/src/finance_assurance/native_pool_storage.rs)
+
+The staged retirement Recipe drains both reserves, burns the remaining
+minimum shares, and creates the pool marker. A second Recipe spends that
+exact marker and refunds its capacity. The atomic Recipe spends the pool
+state during the drain. The independent ledger reconciles the same
+pre-fee amounts and wallet funding for both designs. The staged exit
+pays two transaction fees and the atomic exit pays one. The node
+re-includes the same signed drain and release transactions on the
+replacement branch where applicable.
+[Retirement Recipe](../examples/ckb-sdk-builder/examples/finance_node/native_pool_retirement_recipe.rs) · [Retirement ledger](../crates/cellscript-tools/src/finance_assurance/native_pool_retirement.rs)
+
+The three Developer and Architect pairs ran application commit
+`d2531a1b9a8d3173952c38a48b6b0076e9a54a7e` with the CKB and SDK pins
+above. Each mode matched 29 signed commitments against the baseline at
+`531d06233`, including input Cells, available node cycles, and ELF
+inventories. The 13 newly composed commitment records per mode include
+four re-inclusions. The Recipe commitments stayed within the fixture
+limits of 5,000,000 cycles, 8,192 transaction bytes, and 1,024 witness bytes.
+
 ### Claim principal in single-pool settlement
 
 The constant-product swap Recipe requires the principal released by a

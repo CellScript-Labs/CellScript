@@ -7,6 +7,8 @@ const STEPS: [&str; 4] =
     ["native-storage-open-four-fragments", "native-storage-expand", "native-storage-contract", "native-storage-close"];
 const REJECTIONS: [&str; 3] =
     ["native-storage-reject-foreign-sponsor", "native-storage-reject-history-replacement", "native-storage-reject-refund-redirect"];
+const RECIPE_SOURCE: &str = "finance_node/native_pool_storage_recipe.rs";
+const RECIPE_ROOTS: [&str; 4] = ["open-storage-page", "expand-storage-page", "contract-storage-page", "close-storage-page"];
 const LENGTHS: [usize; 5] = [0, 72, 112, 72, 0];
 const FEE: u64 = 100_000_000;
 
@@ -76,6 +78,60 @@ fn check_capacity(step: usize, report: &Value, predecessor: &mut Option<packed::
     Ok(())
 }
 
+struct PoolSnapshot {
+    out_point: packed::OutPoint,
+    pool_type: packed::Byte32,
+    pool_lock: packed::Byte32,
+    record: [u8; 40],
+}
+
+impl PoolSnapshot {
+    fn read(case: &Value) -> Result<Self> {
+        let raw = ordered_settlement::signed(case)?.raw();
+        let (cell, data) = ordered_settlement::output(&raw, 0)?;
+        let pool_type = cell.type_().to_opt().context("missing pool state Type")?.calc_script_hash();
+        let revision = data.get(256..264).context("missing native pool revision")?;
+        let mut record = [0; 40];
+        record[..8].copy_from_slice(revision);
+        record[8..].copy_from_slice(&ckb_blake2b256(&data)?);
+        Ok(Self {
+            out_point: packed::OutPoint::new(raw.calc_tx_hash(), 0),
+            pool_type,
+            pool_lock: cell.lock().calc_script_hash(),
+            record,
+        })
+    }
+
+    fn check_page(&self, step: usize, case: &Value, opening: &mut Option<[u8; 40]>) -> Result<()> {
+        if step == 3 {
+            return Ok(());
+        }
+        let raw = ordered_settlement::signed(case)?.raw();
+        let (page, bytes) = ordered_settlement::output(&raw, 0)?;
+        let binding = [page.lock().calc_script_hash().as_slice(), self.pool_type.as_slice(), self.pool_lock.as_slice()].concat();
+        ensure!(bytes.get(..32) == Some(&ckb_blake2b256(&binding)?[..]), "storage page belongs to a different pool or owner");
+        ensure!(bytes.get(bytes.len() - 40..) == Some(&self.record[..]), "storage page snapshot differs from the signed pool state");
+        if step < 2 {
+            let deps = raw.cell_deps();
+            let dependency = deps.into_iter().last().context("storage Recipe omitted the pool state dependency")?;
+            ensure!(
+                dependency == packed::CellDep::new_builder().out_point(self.out_point.clone()).build(),
+                "wrong storage pool state dependency"
+            );
+        }
+        if step == 0 {
+            *opening = Some(self.record);
+        }
+        if step == 1 {
+            ensure!(
+                bytes.get(32..72) == opening.as_ref().map(|snapshot| snapshot.as_slice()),
+                "expanded page dropped the original snapshot"
+            );
+        }
+        Ok(())
+    }
+}
+
 pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     ensure!(developer["selected_lane"] == "native-pool-storage", "expected the native pool storage lane");
@@ -87,6 +143,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
     let mut first_close = None;
     let mut repeated_close = false;
     let mut rollback = false;
+    let uses_recipe = developer["application_compiled_source_hashes"][RECIPE_SOURCE].is_string();
+    let mut pool_snapshot = None;
+    let mut opening_snapshot = None;
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing case name")?;
         for field in [
@@ -106,22 +165,49 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
             ensure!(execution_observation(dev[field].clone()) == execution_observation(arc[field].clone()), "{name}: {field} differs");
         }
         let bundle = compare_bundle(dev, arc, name)?;
+        if uses_recipe && matches!(name, "native-pool-initialise-real-reserves" | "native-pool-a-for-b-exact-input") {
+            ensure!(dev["status"] == "node-committed", "missing signed pool state for storage");
+            pool_snapshot = Some(PoolSnapshot::read(dev)?);
+        }
         if STEPS.contains(&name) {
             ensure!(
                 STEPS.get(steps) == Some(&name) && dev["status"] == "node-committed" && bundle,
                 "{name}: incomplete storage lineage"
             );
             check_capacity(steps, dev, &mut predecessor).with_context(|| name.to_owned())?;
+            if uses_recipe {
+                super::claim_swap_batch::compare_recipe(dev, arc, name, 1, 0)?;
+                ensure!(
+                    dev["recipe"]["definition"]["roots"] == serde_json::json!([RECIPE_ROOTS[steps]]),
+                    "{name}: wrong storage Recipe"
+                );
+                pool_snapshot.as_ref().context("missing signed snapshot predecessor")?.check_page(
+                    steps,
+                    dev,
+                    &mut opening_snapshot,
+                )?;
+            }
             steps += 1;
         }
         if name == STEPS[3] {
-            first_close = Some(&dev["transaction"]);
+            first_close = Some([dev, arc]);
         }
         if name == "native-storage-reinclude-identical-close" {
+            let [dev_first, arc_first] = first_close.context("missing first storage closure")?;
             ensure!(
-                !repeated_close && dev["status"] == "node-committed" && first_close == Some(&dev["transaction"]),
+                !repeated_close && dev["status"] == "node-committed" && dev_first["transaction"] == dev["transaction"],
                 "the reincluded refund differs from the original signed close"
             );
+            if uses_recipe {
+                for (first, replay) in [(dev_first, dev), (arc_first, arc)] {
+                    ensure!(
+                        first["recipe"] == replay["recipe"]
+                            && first["inputs"] == replay["inputs"]
+                            && first["serialized_transaction_hash"] == replay["serialized_transaction_hash"],
+                        "storage re-inclusion changed the Recipe or its signed Cells"
+                    );
+                }
+            }
             repeated_close = true;
         }
         if name == "native-storage-rollback-reconciliation" {
