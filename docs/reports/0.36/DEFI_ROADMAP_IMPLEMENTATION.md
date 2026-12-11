@@ -6459,6 +6459,24 @@ the same live predecessors without advancing the ledger.
 | Multi-pool Position settlement, complete replay | 18 | 6 |
 | Typed and native backed Claims | 27 | 0 |
 
+The exact-child and Type receipt campaigns agreed at all 20 economic
+checkpoints. The partitioned and complete Position replay campaigns agreed
+at all 18. The comparison paired pools by their ordered full asset Types
+and Positions by their pool, owner and range. Wallet assets, reserves,
+Position balances, Claim liabilities and extension balances matched.
+Transaction sizes and execution costs remained specific to each deployment.
+The native Claim campaign tracked 600 CKB of backing at issuance and zero
+after final redemption, with the vault's occupied storage still funded.
+
+| Signed operation | Architecture | Node cycles | Signed bytes |
+| --- | --- | ---: | ---: |
+| Wallet-first mixed extension | Exact child | 8,867,947 | 10,857 |
+| Wallet-first mixed extension | Type receipt | 8,726,638 | 10,820 |
+| Claim-first mixed extension | Exact child | 8,269,454 | 9,791 |
+| Claim-first mixed extension | Type receipt | 8,172,189 | 9,754 |
+| Ordered multi-pool Position settlement | Partitioned replay | 17,059,012 | 18,121 |
+| Ordered multi-pool Position settlement | Complete replay | 19,755,629 | 18,121 |
+
 The financial units and CKB capacity are counted once. A typed Claim vault's
 tickets must equal its supply and its own sibling reserve. A native vault's
 supply must equal its capacity after storage. Reserve lineage binds each
@@ -6471,13 +6489,23 @@ The JSON report binds both node archives, compiler, chain, application,
 model source and signed deployment coordinates. It records exact committed
 transaction and witness sizes, fees and node cycle observations. Frozen
 Developer bundle replay and standalone Architect ELF verification remain
-part of the check.
+part of the check. The five pairs replayed 70 frozen Developer bundles and
+verified 42 Architect ELFs with source checking.
+
+| Campaign | Solvency report SHA-256 |
+| --- | --- |
+| Mixed extension, exact child | `430395a0a2221429859ce17367c947b7b90db13bed67116a9c526cd8da03e6f0` |
+| Mixed extension, Type receipt | `aa8fd336678e253db85c7248ca4022fab6fd3619b1b67d93e665ca06b6db04af` |
+| Multi-pool Position settlement, partitioned replay | `d9ebab1c6fd332d93d9fd1a9f5e8d58cd03274e9541b6db3cbaf1cb6b88c401f` |
+| Multi-pool Position settlement, complete replay | `1b84f9c96adcc34b8420033bf565f890ad70634d1081b4aa32451f3b0aa9421f` |
+| Typed and native backed Claims | `267ba55d458741d75e68ec4577117f570cdaf3aaa2d5fdb617f68624a4491312` |
 
 The backed-Claims fixture compiles two programs that it does not deploy.
 The history checker verifies the exact ELF inventory committed by bootstrap
 and checks the assurance sidecars in the full build directory. All deployed
 code Cells must match the declared set and pass the same source and artifact
 checks. Full-build qualification still requires the complete ELF inventory.
+Removing a deployed code hash from both reports failed deployment coverage.
 The ledger rejected an archived input amount changed in both assurance
 reports because it disagreed with the signed predecessor. A focused test
 also rejected shifting liability between two native vaults with unchanged
