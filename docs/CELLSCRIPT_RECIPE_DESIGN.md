@@ -630,6 +630,57 @@ deposit through the release Recipe.
 | Receipt Type Hook | `394db5660f25062e9561590798ae46c98264c9d5d0f201abee74cbd3e0b1751a` | `4cf2046b93215586585ec18fb2a823e42a43e9d165e165cdf7993a16b36958d2` |
 | Complete C4 fixture | `14fc75be964d1b9941b6355e1f44eab2d136f45bdbf764b508e8505532de7597` | `b37e8a54032a46aa151ba8f22496bf0b9f353527b59848cf0b3438ad5c55bfbb` |
 
+## Order settlement and shared maker payments
+
+The direct settlement Recipe binds the pool and order transitions to
+the funded taker. The order requires the pool's proceeds as its maker
+payment. The taker's settlement requires that payment and the continuing
+pool state. The funding and release Recipes bind the original deposit
+and the returned asset.
+
+For two orders, the allocation Recipe binds each order to the maker
+outputs named by its signed credit rows. Several orders may require
+the same payment output. The buyer's outputs require the completed
+allocation, and the witness encoders use the planned order and buyer
+coordinates. The transaction includes each physical maker payment once.
+Trailing Cells in the 32-input fixture retain their original whole-Cell
+refunds. A stale plan releases all four original custody Cells.
+[Order composition Recipe](../examples/ckb-sdk-builder/examples/finance_node/order_composition_recipe.rs) · [Pinned-node fixtures](../examples/ckb-sdk-builder/README.md#disposable-financial-node-example)
+
+The paired runs used CellScript
+`791bec9f63cdf76c15381a3670f1bf68f623a35f`, CKB
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Both baselines used
+CellScript `c8756504f93ee7c4be76ad2e9813c399319852ef`.
+
+The direct swap used 50 A to produce the 248 B paid to the maker.
+The order delivered 100 A, bringing the taker's released balance
+from 200 to 250 A. The allocation credited 5 and 7 units to the two
+orders. The two-row case delivered a single payment of 12. The
+four-row case delivered two payments of 6 at 32 inputs and 32 outputs.
+
+| Settlement | Complete cycles | Complete signed bytes | Complete witness bytes | C4 cycles | C4 signed bytes | C4 witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Direct pool and order | 5,216,016 | 4,558 | 557 | 7,209,211 | 5,013 | 658 |
+| Two credit rows | 4,787,594 | 3,961 | 517 | 4,782,740 | 3,961 | 517 |
+| Four credit rows | 5,557,601 | 8,242 | 885 | 7,196,405 | 8,876 | 954 |
+
+Developer and Architect each reproduced all 57 commitments in
+`complete` and all 60 in `complete-c4`. Each lane contains nine
+new order-composition Recipes. Both modes matched their baseline signed
+bytes, observed input Cells, node cycles and deployed ELF hashes.
+
+The paired solvency checker rebuilt the signed history in each lane.
+It independently recomputed the pool quote, cumulative order
+entitlements, the sum of the credit rows for each physical payment,
+and both deposits and releases. Each lane replayed 31 frozen
+Developer bundles and verified ten Architect ELF instances.
+
+| Node report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Complete | `9d88361104c6d226c8eb7373d9b340fa87f60ef60874d3ee451be00559aeba5a` | `318e92b9f8d188204f06e0eece8989ad60ff2c2631fa17e08b53c01779bfbe11` |
+| Complete C4 | `7ec2f63a89c80da82581e08b7b02671ea1a4cb99dad72af1186ba7e9af238d67` | `1970093a1d01d02aae5e2d51dd0260289fbf004055b82498a778f1cc5cff5e51` |
+
 ## Lifecycle Hooks and inventory accounting
 
 The lifecycle Recipe connects the before phase to the pool transition,
