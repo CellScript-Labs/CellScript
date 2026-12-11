@@ -262,6 +262,18 @@ settlement reduces the live backing by the upfront debit and pays any
 rebate separately. Resolve the selected Cells and recheck freshness
 before signing. [Wallet and Claim fixtures](../ckb-sdk-builder/README.md#concentrated-extension-fee-settlement)
 
+Use the [ordered extension quote](concentrated_pair_quotes.rs) for two
+orders sharing an admitted pool and vault. It accepts two separately
+funded wallets or a wallet and an authenticated Claim in either order.
+Supply the confirmed tick and policy reads together with the live pool
+and funding Cells. The quote selects each order's rate and returns the
+proof, ordered input OutPoints, dependency and custody balances after
+the first and second trades. Only the sold asset's preceding vault
+balance can fund a rebate. Before signing, verify the candidate spends
+the quoted Cells and resolve their data and dependencies again at the
+same confirmed tip.
+
+
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and
 data with the node's transaction-pool view. It rechecks the tip after the

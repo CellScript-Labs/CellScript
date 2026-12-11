@@ -58,6 +58,15 @@ impl FeePolicyQuote {
         Ok(observe_freshness(client, self.origin, &self.cells)?)
     }
 
+    pub(super) fn require_tick_snapshot(&self, key: &PoolKey, pool: Digest, observed: &TickSnapshot) -> Result<()> {
+        let tip = BlockRef { hash: self.origin.tip, height: self.origin.height };
+        ensure!(
+            self.key == key.bytes() && observed.matches_pool(pool, key, tip),
+            "fee quote and tick snapshot must describe the same pool key and confirmed tip"
+        );
+        Ok(())
+    }
+
     pub fn route_book<'a>(
         &self,
         key: &PoolKey,
@@ -67,11 +76,7 @@ impl FeePolicyQuote {
         step_limit: usize,
     ) -> Result<GovernedBook<'a>> {
         let pool = script_hash(pool);
-        let tip = BlockRef { hash: self.origin.tip, height: self.origin.height };
-        ensure!(
-            self.key == key.bytes() && observed.matches_pool(pool, key, tip),
-            "fee quote and tick snapshot must describe the same pool key and confirmed tip"
-        );
+        self.require_tick_snapshot(key, pool, observed)?;
         let custody = match key.fee_policy.context("pool does not commit a governed fee policy")? {
             PoolFeePolicy::Governed(_) => FeeCustody::PositionFees,
             PoolFeePolicy::Treasury(_) => FeeCustody::InPoolTreasury,

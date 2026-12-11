@@ -56,6 +56,10 @@ impl Funding {
         [self.vault.points[0].clone(), self.vault.points[1].clone(), self.ticket.clone()]
     }
 
+    pub(super) fn layout(&self) -> &crate::claim_cells::ClaimCells {
+        &self.vault.layout
+    }
+
     pub(super) fn backing(&self) -> u128 {
         self.vault.supply
     }

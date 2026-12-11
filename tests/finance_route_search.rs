@@ -1,3 +1,6 @@
+#[path = "../examples/finance_client/concentrated_extension_pair.rs"]
+#[allow(dead_code)]
+mod concentrated_extension_pair;
 #[path = "../examples/finance_client/concentrated_pool.rs"]
 #[allow(dead_code)]
 mod concentrated_pool;
@@ -27,7 +30,7 @@ mod swap_fees;
 
 use ckb_types::{packed, prelude::*};
 use quote::{Direction, PoolState};
-use route_search::governed::{ExtensionOffer, ExtensionVault, FeeCustody, FeePolicyBinding, GovernedBook};
+use route_search::governed::{ExtensionOffer, ExtensionVault, FeeCustody, FeePolicyBinding, GovernedBook, SettlementShape};
 use route_search::{
     discover, discover_direct_split, discover_split, ChainSnapshot, Costs, IndexedPool, PoolModel, RoutePlan, RoutePlanError, Search,
     SearchError, SplitSearch, Trade, Unavailable,
@@ -480,6 +483,7 @@ fn extension_routes_bind_separate_pool_and_wallet_caps_and_rank_funded_rebates()
         extension: None,
     };
     let vault = ExtensionVault {
+        shape: SettlementShape::Single,
         origin: CHAIN,
         pool: [20; 32],
         currencies: [A, C],
@@ -534,8 +538,74 @@ fn extension_routes_bind_separate_pool_and_wallet_caps_and_rank_funded_rebates()
 
     let reversed = Search { currency_in: C, currency_out: A, ..request(Trade::ExactOutput { output: 1000, maximum_input: 2000 }) };
     assert!(discover(CHAIN, &market[..1], reversed).unwrap().best.is_none());
+    for shape in [SettlementShape::WalletPair, SettlementShape::MixedPair] {
+        let pair_vault = ExtensionVault { shape, ..vault.clone() };
+        assert_eq!(book().with_extension(&pair_vault, rebate).unwrap_err(), Unavailable::IncompleteExtensionState);
+    }
     let stale = ExtensionVault { origin: ChainSnapshot { tip: [7; 32], ..CHAIN }, ..vault.clone() };
     assert_eq!(book().with_extension(&stale, rebate).unwrap_err(), Unavailable::IncompleteExtensionState);
+}
+
+#[test]
+fn ordered_extension_rebate_uses_only_custody_already_available() {
+    use concentrated_extension_pair::{prepare, prepare_mixed, ClaimOrder, Order, Terms};
+    use concentrated_swaps::{Amount, Direction, Request};
+    use swap_fees::ExtensionAdjustment::{Charge, Rebate};
+
+    let pool = [20; 32];
+    let root = hex::decode("d4475c985f6b3e055d2300d495dca07c76f66fd318fb6928c654208999aa6d93").unwrap().try_into().unwrap();
+    let ticks = concentrated_tick_index::TickIndex::reconstruct(
+        pool,
+        root,
+        [
+            (4036, concentrated_tick_index::Tick { gross: 100_000, net: 100_000, growth_outside: [0; 2] }),
+            (4156, concentrated_tick_index::Tick { gross: 100_000, net: -100_000, growth_outside: [0; 2] }),
+        ],
+    )
+    .unwrap();
+    let initial = concentrated_pool::PoolBalances {
+        price: 1 << 32,
+        tick: 4096,
+        liquidity: 300_000,
+        root,
+        principal: [1_000_000; 2],
+        position_fees: [0; 2],
+        protocol_fees: [0; 2],
+        growth: [0; 2],
+        surplus: [0; 2],
+        revision: 0,
+    };
+    let order = |amount, adjustment| Order {
+        request: Request { direction: Direction::AToB, amount, price_limit: 4_218_353_309, fee_bps: 30, step_limit: 4 },
+        opening: [100, 0],
+        maximum_debit: 100,
+        adjustment,
+    };
+    let orders = [
+        order(Amount::ExactInput { gross: 21, minimum_output: 1 }, Charge(5)),
+        order(Amount::ExactOutput { output: 10, maximum_input: 20 }, Rebate(7)),
+    ];
+    let terms = Terms { revision: 1, share_bps: 2500, opening_vault: [2, 0], charge_cap: 10, rebate_cap: 12 };
+    let plan = prepare(pool, initial, ticks.clone(), orders, terms).unwrap();
+    assert_eq!(plan.vault_after_first, [7, 0]);
+    assert_eq!(plan.vault, [0, 0]);
+
+    let mut reversed = orders;
+    reversed[0].adjustment = Rebate(7);
+    reversed[1].adjustment = Charge(5);
+    assert!(prepare(pool, initial, ticks.clone(), reversed, terms).is_none());
+
+    for position in [ClaimOrder::First, ClaimOrder::Second] {
+        let mixed = prepare_mixed(pool, initial, ticks.clone(), orders, terms, position, 110).unwrap();
+        let closing = mixed.claim.unwrap();
+        let order = position.index();
+        assert_eq!(mixed.vault_after_first, [7, 0]);
+        assert_eq!(mixed.vault, [0, 0]);
+        assert_eq!(closing.ticket, 100 - mixed.adjustments[order].upfront_debit);
+        assert_eq!(closing.backing, 110 - mixed.adjustments[order].upfront_debit);
+        assert_eq!(closing.rebate, mixed.adjustments[order].rebate);
+        assert!(prepare_mixed(pool, initial, ticks.clone(), reversed, terms, position, 110).is_none());
+    }
 }
 
 #[test]

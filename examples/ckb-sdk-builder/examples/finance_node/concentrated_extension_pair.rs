@@ -1,7 +1,11 @@
 //! Compare signed two-wallet extension settlement with the ordered quote.
 
 use super::*;
-use crate::concentrated_extension_pair::{self as pair, ClaimOrder, Order, Terms};
+use crate::{
+    concentrated_extension_pair::{self as pair, ClaimOrder},
+    concentrated_extension_quotes::ExtensionQuote,
+    concentrated_pair_quotes::{Funding, Market, PairOrder, PairQuote},
+};
 
 const PAIR_BUDGET: CommitBudget = CommitBudget { cycles: 12_000_000, transaction_bytes: 12_288, witness_bytes: 8192 };
 
@@ -12,6 +16,76 @@ pub(super) struct Participants<'a> {
     pub(super) beneficiary: &'a mut Wallet,
     pub(super) authority: Wallet,
     pub(super) authority_holdings: [packed::OutPoint; 2],
+}
+
+struct LiveMarket {
+    policy: FeePolicyQuote,
+    ticks: TickSnapshot,
+    extension: ExtensionQuote,
+    pool_inputs: [ProtocolBundleLiveCellObservation; 3],
+}
+
+fn live_cells<const N: usize>(node: &mut Backend, points: [packed::OutPoint; N]) -> Result<[ProtocolBundleLiveCellObservation; N]> {
+    let observations = points
+        .into_iter()
+        .map(|out_point| {
+            let (output, data) = node.refresh(&out_point)?;
+            Ok(ProtocolBundleLiveCellObservation { out_point, output, data })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    observations.try_into().map_err(|_| anyhow::anyhow!("incorrect quoted cell count"))
+}
+
+impl LiveMarket {
+    fn open(node: &mut Backend, programs: &Programs, pool: &Pool, state: &packed::OutPoint, vault: &extension::Vault) -> Result<Self> {
+        let policy = quote_fee_policy(node, programs, pool)?;
+        let ticks = observe_ticks(node, programs, pool, policy_tip(&policy), TickRead::Cold)?;
+        ensure!(ticks.state == *state, "ordered extension pair has a stale pool predecessor");
+        let extension = vault.observe_quote(node, programs, pool, policy.origin)?;
+        let pool_inputs = live_cells(node, [state.clone(), reserve_sibling(state, 1)?, reserve_sibling(state, 2)?])?;
+        Ok(Self { policy, ticks, extension, pool_inputs })
+    }
+
+    fn quote(&self, pool: &Pool, requests: [(Request, SwapTerms); 2], funding: Funding<'_>) -> Result<PairQuote> {
+        Market {
+            pool: &pool.identity,
+            key: &pool.key,
+            ticks: &self.ticks,
+            policy: &self.policy,
+            extension: &self.extension,
+            pool_inputs: self.pool_inputs.clone(),
+        }
+        .quote(
+            requests.map(|(request, terms)| PairOrder {
+                request,
+                maximum_debit: terms.maximum_wallet_debit,
+                adjustment: terms.adjustment,
+            }),
+            funding,
+        )
+    }
+}
+
+fn evidence(quote: &PairQuote, opening_root: [u8; 32]) -> Value {
+    json!({
+        "reference":{"genesis":prefixed(&quote.origin.genesis),"block_hash":prefixed(&quote.origin.tip),
+            "block_number":quote.origin.height,"confirmed":quote.origin.confirmed},
+        "inputs":quote.inputs().map(|point| prefixed(point.as_slice())).collect::<Vec<_>>(),
+        "tick_root":prefixed(&opening_root),
+        "policy":prefixed(quote.policy.out_point().as_slice()),
+        "policy_executable":prefixed(quote.policy_executable.as_slice()),
+        "revision":quote.terms.revision,"share_bps":quote.terms.share_bps,
+        "extension":{
+            "executable":prefixed(quote.vault.executable.as_slice()),
+            "child":quote.vault.child.as_ref().map(|point| prefixed(point.as_slice())),
+            "revision":quote.vault.revision,
+            "caps":[quote.terms.charge_cap,quote.terms.rebate_cap],
+            "opening":quote.terms.opening_vault,
+            "after_first":quote.execution.vault_after_first,
+            "closing":quote.execution.vault,
+        },
+        "commands":quote.execution.adjustments.map(|adjustment| prefixed(&adjustment.witness[8..])),
+    })
 }
 
 pub(super) fn run(
@@ -48,7 +122,7 @@ pub(super) fn run(
             arguments(ExtensionAdjustment::Rebate(7)),
         ),
     ];
-    let first_pair = settle(node, programs, pool, policy, first, (second.key, &mut second_assets), first_orders)?;
+    let first_pair = settle(node, programs, pool, first, (second.key, &mut second_assets), first_orders)?;
     let policy_program = programs.fee_policy.as_ref().context("missing pair treasury policy")?;
     policy.update(node, programs, policy_program, [governor, &mut first.wallet], [300, 900])?;
     let second_orders = [
@@ -58,7 +132,7 @@ pub(super) fn run(
             arguments(ExtensionAdjustment::Rebate(8)),
         ),
     ];
-    let second_pair = settle(node, programs, pool, policy, first, (second.key, &mut second_assets), second_orders)?;
+    let second_pair = settle(node, programs, pool, first, (second.key, &mut second_assets), second_orders)?;
     let vault = first.extension.as_mut().context("missing pair extension vault")?;
     let withdrawal = vault.manage(node, programs, &mut authority, &mut authority_holdings, [0; 2], &BUDGET)?;
     let payee = Payee { beneficiary, governor, claims: None };
@@ -105,14 +179,14 @@ pub(super) fn run_mixed(
         order(Direction::BToA, input, 4186, ExtensionAdjustment::Charge(5)),
         order(Direction::AToB, Amount::ExactOutput { output: 24, maximum_input: 75 }, 4070, ExtensionAdjustment::Rebate(7)),
     ];
-    let first_pair = settle_mixed(node, programs, pool, policy, first, (second.key, &mut claim_a), ClaimOrder::Second, first_orders)?;
+    let first_pair = settle_mixed(node, programs, pool, first, (second.key, &mut claim_a), ClaimOrder::Second, first_orders)?;
     let policy_program = programs.fee_policy.as_ref().context("missing mixed pair treasury policy")?;
     policy.update(node, programs, policy_program, [governor, &mut first.wallet], [300, 900])?;
     let second_orders = [
         order(Direction::BToA, input, 4176, ExtensionAdjustment::Charge(5)),
         order(Direction::BToA, Amount::ExactOutput { output: 5, maximum_input: 75 }, 4200, ExtensionAdjustment::Rebate(8)),
     ];
-    let second_pair = settle_mixed(node, programs, pool, policy, first, (second.key, &mut claim_b), ClaimOrder::First, second_orders)?;
+    let second_pair = settle_mixed(node, programs, pool, first, (second.key, &mut claim_b), ClaimOrder::First, second_orders)?;
     let vault = first.extension.as_mut().context("missing mixed pair extension vault")?;
     let withdrawal = vault.manage(node, programs, &mut authority, &mut authority_holdings, [0; 2], &BUDGET)?;
     let payee = Payee { beneficiary, governor, claims: None };
@@ -127,41 +201,30 @@ fn settle_mixed(
     node: &mut Backend,
     programs: &Programs,
     pool: &Pool,
-    policy: &Policy,
     trader: &mut Trader,
     (holder, funding): (u8, &mut extension_claims::Funding),
     claim: ClaimOrder,
     orders: [(Request, SwapTerms); 2],
 ) -> Result<Value> {
-    let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
-    ensure!(observed.state == trader.state, "mixed extension pair has a stale predecessor");
     let pool_hash = script_hash(&pool.identity);
     let vault = trader.extension.as_mut().context("missing mixed extension vault")?;
+    let market = LiveMarket::open(node, programs, pool, &trader.state, vault)?;
     let claim_slot = claim.index();
     let wallet_slot = 1 - claim_slot;
     let sold = usize::from(orders[claim_slot].0.direction == Direction::BToA);
-    let mut claim_opening = [0; 2];
-    claim_opening[sold] = value(node, &funding.ticket)?;
-    let wallet_opening = [value(node, &trader.assets[0])?, value(node, &trader.assets[1])?];
-    let orders = orders.map(|(mut request, terms)| {
-        request.fee_bps = policy.rates[usize::from(matches!(request.amount, Amount::ExactOutput { .. }))];
-        Order { request, opening: wallet_opening, maximum_debit: terms.maximum_wallet_debit, adjustment: terms.adjustment }
-    });
-    let mut orders = orders;
-    orders[claim_slot].opening = claim_opening;
-    let terms = Terms {
-        revision: policy.revision,
-        share_bps: policy.treasury.context("missing mixed treasury terms")?.share_bps,
-        opening_vault: vault.balances,
-        charge_cap: u128::from(extension::MAXIMUM_CHARGE),
-        rebate_cap: u128::from(extension::MAXIMUM_REBATE),
-    };
-    let opening_index = || {
-        crate::concentrated_tick_index::TickIndex::reconstruct(pool_hash, observed.balances.root, observed.index.initialized())
-            .map_err(|error| anyhow::anyhow!("mixed pair tick index: {error:?}"))
-    };
-    let plan = pair::prepare_mixed(pool_hash, observed.balances, opening_index()?, orders, terms, claim, funding.backing())
-        .context("unquotable mixed extension pair")?;
+    let wallet = live_cells(node, trader.assets.clone())?;
+    let claim_cells = live_cells(node, funding.inputs())?;
+    let requests = orders;
+    let quote = market.quote(
+        pool,
+        requests,
+        Funding::Mixed { wallet: wallet.clone(), claim: claim_cells.clone(), layout: funding.layout(), position: claim },
+    )?;
+    let plan = &quote.execution;
+    let orders = quote.orders;
+    let terms = quote.terms;
+    let wallet_opening = orders[wallet_slot].opening;
+    let claim_opening = orders[claim_slot].opening;
     let wallet_key = trader.wallet.key;
     let wallet_owner = node.owner(wallet_key);
     let holder_owner = node.owner(holder);
@@ -198,10 +261,7 @@ fn settle_mixed(
         outputs.extend(vault.successor(node, programs, plan.vault)?);
         Ok(outputs)
     };
-    let mut inputs = funding.inputs().to_vec();
-    inputs.extend([trader.state.clone(), reserve_sibling(&trader.state, 1)?, reserve_sibling(&trader.state, 2)?]);
-    inputs.extend_from_slice(&trader.assets);
-    inputs.extend_from_slice(&vault.points);
+    let mut inputs = quote.inputs().cloned().collect::<Vec<_>>();
     inputs.push(trader.wallet.funding()?);
     let build = |node: &Backend, mut outputs: Vec<Cell>, proof: &[u8]| -> Result<TransactionView> {
         let fixed_outputs = outputs.len();
@@ -221,9 +281,9 @@ fn settle_mixed(
         witnesses[0] = claims[0].clone();
         witnesses[2] = claims[2].clone();
         witnesses[8] = extension::witness(programs, 8, 11)?;
-        Ok(node.build(&inputs, outputs, fixed_outputs, witnesses)?.as_advanced_builder().cell_dep(policy.dependency()).build())
+        Ok(node.build(&inputs, outputs, fixed_outputs, witnesses)?.as_advanced_builder().cell_dep(quote.policy.clone()).build())
     };
-    let expected = output(node, &plan)?;
+    let expected = output(node, plan)?;
     let tx = build(node, expected.clone(), &plan.proof)?;
     let vault_program = extension::vault_program(programs)?;
     if claim_slot == 1 {
@@ -248,17 +308,31 @@ fn settle_mixed(
             5,
         )?;
     } else {
-        let mut reversed = orders;
-        reversed[0].adjustment = ExtensionAdjustment::Rebate(8);
-        reversed[1].adjustment = ExtensionAdjustment::Charge(5);
+        let mut reversed = requests;
+        reversed[0].1.adjustment = ExtensionAdjustment::Rebate(8);
+        reversed[1].1.adjustment = ExtensionAdjustment::Charge(5);
+        let error = market
+            .quote(pool, reversed, Funding::Mixed { wallet, claim: claim_cells, layout: funding.layout(), position: claim })
+            .err();
         ensure!(
-            pair::prepare_mixed(pool_hash, observed.balances, opening_index()?, reversed, terms, claim, funding.backing()).is_none(),
+            error.is_some_and(|error| error.to_string() == "unquotable ordered extension pair"),
             "mixed quote accepted a rebate before the backing charge"
         );
+        let mut swapped = orders;
+        swapped[0].adjustment = reversed[0].1.adjustment;
+        swapped[1].adjustment = reversed[1].1.adjustment;
         let mut backed = terms;
         backed.opening_vault[sold] = 8;
-        let mut early = pair::prepare_mixed(pool_hash, observed.balances, observed.index, reversed, backed, claim, funding.backing())
-            .context("cannot construct the otherwise balanced early rebate candidate")?;
+        let mut early = pair::prepare_mixed(
+            pool_hash,
+            market.ticks.balances,
+            market.ticks.index.clone(),
+            swapped,
+            backed,
+            claim,
+            funding.backing(),
+        )
+        .context("cannot construct the otherwise balanced early rebate candidate")?;
         early.vault = plan.vault;
         node.reject(
             &build(node, output(node, &early)?, &early.proof)?,
@@ -267,9 +341,13 @@ fn settle_mixed(
             5,
         )?;
     }
+    quote.verify_candidate(&tx, &node.rpc)?;
     let (signed, admission) = submit_with_budget(node, programs, &tx, PAIR_BUDGET)?;
     let label = if claim_slot == 0 { "range-mixed-extension-claim-first" } else { "range-mixed-extension-wallet-first" };
     let points = node.complete_submitted(&signed, label, admission)?;
+    node.records.last_mut().context("missing committed extension pair report")?["live_pair_quote"] =
+        evidence(&quote, market.ticks.balances.root);
+
     for (point, output) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == output, "mixed extension pair committed different payment or custody outputs");
     }
@@ -284,7 +362,7 @@ fn settle_mixed(
         replay.state == trader.state && replay.balances == plan.successor && replay.index.initialized().eq(plan.index.initialized()),
         "mixed extension pair differs from confirmed tick replay"
     );
-    Ok(json!({"revision":policy.revision,"claim_order":claim_slot,"rates":orders.map(|order|order.request.fee_bps),
+    Ok(json!({"revision":terms.revision,"claim_order":claim_slot,"rates":orders.map(|order|order.request.fee_bps),
         "amounts":plan.amounts,"upfront":plan.adjustments.map(|order|order.upfront_debit),
         "rebates":plan.adjustments.map(|order|order.rebate),"opening_wallet":wallet_opening,
         "closing_wallet":plan.wallets[wallet_slot],"opening_claim":[claim_opening[sold],opening_backing],
@@ -297,30 +375,19 @@ fn settle(
     node: &mut Backend,
     programs: &Programs,
     pool: &Pool,
-    policy: &Policy,
     first: &mut Trader,
     (second_key, second_assets): (u8, &mut [packed::OutPoint; 2]),
     requests: [(Request, SwapTerms); 2],
 ) -> Result<Value> {
-    let observed = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
-    ensure!(observed.state == first.state, "extension pair has a stale predecessor");
     let pool_hash = script_hash(&pool.identity);
     let vault = first.extension.as_mut().context("missing pair extension vault")?;
-    let opening = |[a, b]: &[packed::OutPoint; 2]| -> Result<[u128; 2]> { Ok([value(node, a)?, value(node, b)?]) };
-    let opening = [opening(&first.assets)?, opening(second_assets)?];
-    let order = |(mut request, terms): (Request, SwapTerms), opening| {
-        request.fee_bps = policy.rates[usize::from(matches!(request.amount, Amount::ExactOutput { .. }))];
-        Order { request, opening, maximum_debit: terms.maximum_wallet_debit, adjustment: terms.adjustment }
-    };
-    let orders = [order(requests[0], opening[0]), order(requests[1], opening[1])];
-    let terms = Terms {
-        revision: policy.revision,
-        share_bps: policy.treasury.context("missing pair treasury terms")?.share_bps,
-        opening_vault: vault.balances,
-        charge_cap: u128::from(extension::MAXIMUM_CHARGE),
-        rebate_cap: u128::from(extension::MAXIMUM_REBATE),
-    };
-    let plan = pair::prepare(pool_hash, observed.balances, observed.index, orders, terms).context("unquotable extension pair")?;
+    let market = LiveMarket::open(node, programs, pool, &first.state, vault)?;
+    let wallets = [live_cells(node, first.assets.clone())?, live_cells(node, second_assets.clone())?];
+    let quote = market.quote(pool, requests, Funding::Wallets(wallets))?;
+    let plan = &quote.execution;
+    let orders = quote.orders;
+    let opening = orders.map(|order| order.opening);
+    let terms = quote.terms;
     let owner = node.owner(first.wallet.key);
     let mut outputs = pool_cells(programs, pool, plan.successor)?;
     let receipt = receipt_script(pool_hash, &first.state, programs.swap.script(&[]).code_hash());
@@ -341,10 +408,7 @@ fn settle(
     outputs.extend(vault.successor(node, programs, plan.vault)?);
     let expected = outputs.clone();
     outputs.push(cell(owner, None, vec![]));
-    let mut inputs = vec![first.state.clone(), reserve_sibling(&first.state, 1)?, reserve_sibling(&first.state, 2)?];
-    inputs.extend_from_slice(&first.assets);
-    inputs.extend_from_slice(second_assets);
-    inputs.extend_from_slice(&vault.points);
+    let mut inputs = quote.inputs().cloned().collect::<Vec<_>>();
     inputs.push(first.wallet.funding()?);
     let build = |node: &Backend, proof: &[u8]| -> Result<_> {
         let coords = [Arg::U64(0), Arg::U64(0)];
@@ -362,11 +426,11 @@ fn settle(
         Ok(node
             .build(&inputs, outputs.clone(), expected.len(), witnesses)?
             .as_advanced_builder()
-            .cell_dep(policy.dependency())
+            .cell_dep(quote.policy.clone())
             .build())
     };
     let tx = build(node, &plan.proof)?;
-    if policy.revision == 0 {
+    if terms.revision == 0 {
         let mut low = plan.proof.clone();
         let cap = u64::try_from(plan.adjustments[1].upfront_debit)?.checked_sub(1).context("missing second debit")?;
         low[208..216].copy_from_slice(&cap.to_le_bytes());
@@ -386,7 +450,7 @@ fn settle(
             47,
         )?;
     }
-    if policy.revision == 1 {
+    if terms.revision == 1 {
         // Put the rebate before the charge while preserving the final
         // vault balance and settling both wallets under the new terms.
         let mut early = plan.proof.clone();
@@ -407,9 +471,13 @@ fn settle(
         let reordered = build(node, &early)?.as_advanced_builder().set_outputs_data(change).build();
         node.reject(&reordered, extension::vault_program(programs)?, "range-extension-pair-rejects-early-rebate", 5)?;
     }
+    quote.verify_candidate(&tx, &node.rpc)?;
     let (signed, admission) = submit_with_budget(node, programs, &tx, PAIR_BUDGET)?;
-    let label = if policy.revision == 0 { "range-extension-pair-opposite" } else { "range-extension-pair-ordered-backing" };
+    let label = if terms.revision == 0 { "range-extension-pair-opposite" } else { "range-extension-pair-ordered-backing" };
     let points = node.complete_submitted(&signed, label, admission)?;
+    node.records.last_mut().context("missing committed extension pair report")?["live_pair_quote"] =
+        evidence(&quote, market.ticks.balances.root);
+
     for (point, output) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == output, "extension pair committed different wallet or reserve outputs");
     }
@@ -422,7 +490,7 @@ fn settle(
         replay.state == first.state && replay.balances == plan.successor && replay.index.initialized().eq(plan.index.initialized()),
         "extension pair differs from confirmed tick replay"
     );
-    Ok(json!({"revision":policy.revision,"rates":orders.map(|order|order.request.fee_bps),"amounts":plan.amounts,
+    Ok(json!({"revision":terms.revision,"rates":orders.map(|order|order.request.fee_bps),"amounts":plan.amounts,
         "upfront":plan.adjustments.map(|order|order.upfront_debit),"rebates":plan.adjustments.map(|order|order.rebate),
         "opening_wallets":opening,"closing_wallets":plan.wallets,"opening_vault":terms.opening_vault,
         "closing_vault":plan.vault,"protocol":plan.protocol,"lp_fee":plan.lp,"tick_root":prefixed(&replay.balances.root)}))

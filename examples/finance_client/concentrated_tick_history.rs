@@ -95,6 +95,10 @@ impl TickSnapshot {
         self.pool == pool && self.tip == tip && self.key == key.bytes()
     }
 
+    pub(super) fn matches_opening(&self, point: &packed::OutPoint, data: &[u8]) -> bool {
+        self.state == *point && self.data_hash == ckb_blake2b256(data)
+    }
+
     pub fn replay<E: From<PoolHistoryError>>(
         source: &PoolSource,
         key: &PoolKey,

@@ -54,6 +54,7 @@ pub struct Execution {
     pub successor: PoolBalances,
     pub wallets: [[u128; 2]; 2],
     pub vault: [u128; 2],
+    pub vault_after_first: [u128; 2],
     pub amounts: [[u64; 2]; 2],
     pub protocol: [u128; 2],
     pub lp: [u128; 2],
@@ -199,10 +200,10 @@ fn prepare_pair(
             wallet[sold] = residual.checked_add(settlement.rebate)?;
         }
         wallet[1 - sold] = wallet[1 - sold].checked_add(u128::from(payout))?;
-        (vault[sold] <= limit && wallet.into_iter().all(|value| value <= limit)).then_some((wallet, settlement))
+        (vault[sold] <= limit && wallet.into_iter().all(|value| value <= limit)).then_some((wallet, settlement, vault))
     };
-    let (first_wallet, first_adjustment) = settle(0, first, first_swap.input, first_swap.output)?;
-    let (second_wallet, second_adjustment) = settle(1, second, second_swap.input, second_swap.output)?;
+    let (first_wallet, first_adjustment, vault_after_first) = settle(0, first, first_swap.input, first_swap.output)?;
+    let (second_wallet, second_adjustment, vault) = settle(1, second, second_swap.input, second_swap.output)?;
     let mut proof = Vec::with_capacity(HEADER_BYTES + first_swap.proof.len() + second_swap.proof.len());
     let (mode, specified, bound) = order_words(second_request);
     encode_pair_opening(
@@ -233,6 +234,7 @@ fn prepare_pair(
         successor: second_swap.successor,
         wallets: [first_wallet, second_wallet],
         vault,
+        vault_after_first,
         amounts: [[first_swap.input, first_swap.output], [second_swap.input, second_swap.output]],
         protocol: [first_swap.protocol_fee, second_swap.protocol_fee],
         lp,

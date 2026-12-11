@@ -1,4 +1,4 @@
-//! Discover the live custody Cells of an admitted single-swap extension.
+//! Discover the live custody Cells of an admitted swap extension.
 
 use super::{
     cell_index::{CellIndex, Filter},
@@ -6,7 +6,10 @@ use super::{
     concentrated_pool::{script_hash, PoolKey},
     concentrated_positions::MAX_AMOUNT,
     route_quote_rpc::{observe_freshness, QuoteFreshness},
-    route_search::{governed::ExtensionVault, ChainSnapshot, Identity},
+    route_search::{
+        governed::{ExtensionVault, SettlementShape},
+        ChainSnapshot, Identity,
+    },
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use cellscript::{ckb_blake2b256, fixed_cell_builder::fixed_cell_contracts, CompileMetadata};
@@ -18,6 +21,33 @@ use ckb_types::{
     packed::{self, Script},
     prelude::*,
 };
+
+impl SettlementShape {
+    pub(crate) fn child_entry(self) -> &'static str {
+        match self {
+            Self::Single => "quote_child",
+            Self::WalletPair => "quote_pair_child",
+            Self::MixedPair => "quote_mixed_pair_child",
+        }
+    }
+
+    pub(crate) fn type_entry(self, child: bool) -> &'static str {
+        match (self, child) {
+            (Self::Single, false) => "verify",
+            (Self::Single, true) => "verify_child",
+            (Self::WalletPair, false) => "verify_pair",
+            (Self::WalletPair, true) => "verify_pair_child",
+            (Self::MixedPair, false) => "verify_mixed_pair",
+            (Self::MixedPair, true) => "verify_mixed_pair_child",
+        }
+    }
+    pub(crate) fn result_bytes(self) -> usize {
+        match self {
+            Self::Single => 25,
+            Self::WalletPair | Self::MixedPair => 49,
+        }
+    }
+}
 
 pub struct ExtensionDeployment<'a> {
     pub pool: &'a Script,
@@ -38,6 +68,10 @@ pub struct ExtensionQuote {
 }
 
 impl ExtensionQuote {
+    pub fn observations(&self) -> &[LiveCell] {
+        &self.observations
+    }
+
     pub fn freshness(&self, client: &CkbRpcClient) -> Result<QuoteFreshness> {
         Ok(observe_freshness(client, self.vault.origin, &self.observations)?)
     }
@@ -60,14 +94,19 @@ impl ExtensionDeployment<'_> {
                 && self.vault_metadata.artifact_hash.as_deref() == Some(hex::encode(vault_code).as_str()),
             "extension executable or network differs from the admitted deployment"
         );
-        match (self.entry, self.child_code, self.vault_metadata.runtime.trusted_external_verifiers.as_slice()) {
-            ("verify", None, []) => {}
-            ("verify_child", Some(child), [verifier])
-                if verifier.operation == "spawn-wait"
-                    && verifier.adapter == "bytes-output-v1:25"
+        let shape = [SettlementShape::Single, SettlementShape::WalletPair, SettlementShape::MixedPair]
+            .into_iter()
+            .find(|shape| shape.type_entry(self.child_code.is_some()) == self.entry)
+            .context("unsupported extension executable entry")?;
+        match (self.child_code, self.vault_metadata.runtime.trusted_external_verifiers.as_slice()) {
+            (None, []) => {}
+            (Some(child), [verifier])
+                if verifier.scope == format!("action:{}", self.entry)
+                    && verifier.operation == "spawn-wait"
+                    && verifier.adapter == format!("bytes-output-v1:{}", shape.result_bytes())
                     && verifier.hash_type == "data"
                     && verifier.code_hash == hex::encode(ckb_blake2b256(&child.data)) => {}
-            _ => anyhow::bail!("unsupported single-swap extension executable or child binding"),
+            _ => anyhow::bail!("extension executable does not bind the required child result"),
         }
         let vault_type =
             Script::new_builder().code_hash(vault_code.pack()).hash_type(4u8).args(Bytes::copy_from_slice(&pool).pack()).build();
@@ -152,6 +191,7 @@ impl ExtensionDeployment<'_> {
         observations.extend(self.child_code.cloned());
         let quote = ExtensionQuote {
             vault: ExtensionVault {
+                shape,
                 origin,
                 pool,
                 currencies,

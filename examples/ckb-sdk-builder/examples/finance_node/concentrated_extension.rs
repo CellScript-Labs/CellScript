@@ -17,33 +17,7 @@ pub(super) struct Deployment {
     pub(super) child: Option<Program>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum SettlementShape {
-    Single,
-    WalletPair,
-    MixedPair,
-}
-
-impl SettlementShape {
-    fn child_entry(self) -> &'static str {
-        match self {
-            Self::Single => "quote_child",
-            Self::WalletPair => "quote_pair_child",
-            Self::MixedPair => "quote_mixed_pair_child",
-        }
-    }
-
-    fn type_entry(self, child: bool) -> &'static str {
-        match (self, child) {
-            (Self::Single, false) => "verify",
-            (Self::Single, true) => "verify_child",
-            (Self::WalletPair, false) => "verify_pair",
-            (Self::WalletPair, true) => "verify_pair_child",
-            (Self::MixedPair, false) => "verify_mixed_pair",
-            (Self::MixedPair, true) => "verify_mixed_pair_child",
-        }
-    }
-}
+pub(super) use crate::route_search::governed::SettlementShape;
 
 impl Deployment {
     pub(super) fn compile(node: &Backend, finance: &Path, cellc: &Path, child: bool, shape: SettlementShape) -> Result<Self> {
@@ -87,11 +61,12 @@ fn literal(hash: [u8; 32]) -> String {
 
 fn bind_child(root: &Path, child: &Program, index: usize, shape: SettlementShape) -> Result<()> {
     let entry = shape.type_entry(true);
-    let (transition, settled, result_bytes) = match shape {
-        SettlementShape::Single => ("valid_transition", "settled_quote(vault_input == 6)", 25),
-        SettlementShape::WalletPair => ("valid_pair_transition", "settled_pair_quote()", 49),
-        SettlementShape::MixedPair => ("valid_mixed_pair_transition", "settled_mixed_pair_quote()", 49),
+    let (transition, settled) = match shape {
+        SettlementShape::Single => ("valid_transition", "settled_quote(vault_input == 6)"),
+        SettlementShape::WalletPair => ("valid_pair_transition", "settled_pair_quote()"),
+        SettlementShape::MixedPair => ("valid_mixed_pair_transition", "settled_mixed_pair_quote()"),
     };
+    let result_bytes = shape.result_bytes();
     let hash = ckb_hash::blake2b_256(child.code());
     let manager = PackageManager::new(root);
     let mut manifest = manager.read_manifest()?;

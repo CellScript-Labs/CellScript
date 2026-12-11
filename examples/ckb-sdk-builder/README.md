@@ -801,6 +801,13 @@ and rejects placing that rebate before the charge. The comparison reconciles
 both wallets, the live pool and vault reserves, and the LP and protocol
 liabilities.
 
+Both batch builders quote from live pool, policy, vault and funding Cells.
+The quote authenticates the current executable and child binding,
+provides the input order and proof, and checks those observations again
+before signing. The paired tool reconstructs the vault balance after the
+first signed command as well as the final reserve movements.
+
+
 Use `--lane concentrated-mixed-extension-type` and
 `--lane concentrated-mixed-extension-child` with the same comparison
 command for ordered Claim and wallet settlement. One batch places the

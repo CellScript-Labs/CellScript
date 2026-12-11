@@ -162,7 +162,10 @@ fn check_live_fee_quote(
             && quote["beneficiary"] == json!(policy.treasury.map(|terms| hex0x(&terms.beneficiary))),
         "live fee quote differs from the signed pool, policy dependency or applied rate"
     );
-    let reference = &quote["reference"];
+    check_quote_reference(case, &quote["reference"], &policy.network)
+}
+
+fn check_quote_reference(case: &Value, reference: &Value, network: &[u8; 32]) -> Result<()> {
     let committed = case["commitment"]["block_number"]
         .as_str()
         .and_then(|height| height.strip_prefix("0x"))
@@ -170,7 +173,7 @@ fn check_live_fee_quote(
         .context("missing fee commitment height")?;
     ensure!(
         reference["confirmed"] == true
-            && hex_field(reference, "genesis")? == policy.network
+            && hex_field(reference, "genesis")? == network.as_slice()
             && hex_field(reference, "block_hash")?.len() == 32
             && reference["block_number"].as_u64().is_some_and(|height| height < committed),
         "live fee quote lacks a confirmed reference before commitment"
@@ -500,6 +503,14 @@ fn collection(case: &Value, previous: &Value, policy: &Policy, ledger: Option<&m
 fn extension_executables(cases: &BTreeMap<&str, &Value>, programs: &Value) -> Result<(packed::OutPoint, Option<packed::OutPoint>)> {
     let vault = programs["concentrated-extension"].as_str().context("missing deployed extension executable hash")?;
     let child = programs["concentrated-extension-child"].as_str();
+    let mut found = bootstrap_executables(cases, [Some(vault), child].into_iter().flatten().collect::<Vec<_>>().as_slice())?;
+    Ok((
+        found.remove(vault).context("missing deployed extension executable")?,
+        child.map(|hash| found.remove(hash).context("missing deployed child executable")).transpose()?,
+    ))
+}
+
+fn bootstrap_executables(cases: &BTreeMap<&str, &Value>, hashes: &[&str]) -> Result<BTreeMap<String, packed::OutPoint>> {
     let mut found = BTreeMap::new();
     for (name, case) in cases {
         if !name.starts_with(BOOTSTRAP) {
@@ -513,16 +524,13 @@ fn extension_executables(cases: &BTreeMap<&str, &Value>, programs: &Value) -> Re
                 continue;
             }
             let digest = hex0x(&crate::crypto::ckb_blake2b256(&data)?);
-            if digest == vault || Some(digest.as_str()) == child {
+            if hashes.contains(&digest.as_str()) {
                 let point = packed::OutPoint::new(raw.calc_tx_hash(), u32::try_from(slot)?);
                 ensure!(found.insert(digest, point).is_none(), "multiple deployed copies of an extension executable");
             }
         }
     }
-    Ok((
-        found.remove(vault).context("missing deployed extension executable")?,
-        child.map(|hash| found.remove(hash).context("missing deployed child executable")).transpose()?,
-    ))
+    Ok(found)
 }
 
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {

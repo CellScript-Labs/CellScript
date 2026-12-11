@@ -27,8 +27,16 @@ pub struct FeePolicyBinding {
     pub custody: FeeCustody,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SettlementShape {
+    Single,
+    WalletPair,
+    MixedPair,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExtensionVault {
+    pub(crate) shape: SettlementShape,
     pub(crate) origin: ChainSnapshot,
     pub(crate) pool: Identity,
     pub(crate) currencies: [Identity; 2],
@@ -131,7 +139,8 @@ impl GovernedBook<'_> {
     }
 
     pub fn with_extension(mut self, vault: &ExtensionVault, offer: ExtensionOffer) -> Result<Self, Unavailable> {
-        if self.policy.custody != FeeCustody::InPoolTreasury
+        if vault.shape != SettlementShape::Single
+            || self.policy.custody != FeeCustody::InPoolTreasury
             || vault.origin != self.origin
             || vault.pool != self.pool
             || vault.currencies != self.currencies

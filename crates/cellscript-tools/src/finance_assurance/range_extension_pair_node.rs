@@ -371,6 +371,76 @@ fn pool_accounting(
     Ok(hex0x(&next[240..272]))
 }
 
+struct QuoteDeployments {
+    policy: packed::OutPoint,
+    extension: packed::OutPoint,
+    child: Option<packed::OutPoint>,
+}
+
+impl QuoteDeployments {
+    fn from_reports(cases: &BTreeMap<&str, &Value>, codes: &Value) -> Result<Self> {
+        let (extension, child) = extension_executables(cases, codes)?;
+        let policy_hash = codes["concentrated-fee-policy"].as_str().context("missing fee policy executable hash")?;
+        let policy = bootstrap_executables(cases, &[policy_hash])?.remove(policy_hash).context("missing fee policy executable")?;
+        Ok(Self { policy, extension, child })
+    }
+
+    fn check(&self, case: &Value, policy: &Policy, observed: &Value, mixed: bool) -> Result<()> {
+        let quote = &case["live_pair_quote"];
+        ensure!(quote.is_object(), "missing authenticated ordered extension quote");
+        let tx = signed(case)?;
+        let raw = tx.raw();
+        let inputs = resolved_inputs(case, &raw)?;
+        let (pool_input, vault_input, proof_slot) = if mixed { (3, 8, 19) } else { (0, 7, 12) };
+        let proof = tape(&tx, proof_slot)?;
+        let ext = &quote["extension"];
+        let vault = &inputs[vault_input].1;
+        let dependency = |point: &packed::OutPoint| {
+            raw.cell_deps().into_iter().any(|dep| dep.out_point() == *point && dep.dep_type().as_slice() == [0])
+        };
+        ensure!(
+            hex_field(quote, "policy")? == policy.tip.as_slice()
+                && hex_field(quote, "policy_executable")? == self.policy.as_slice()
+                && hex_field(ext, "executable")? == self.extension.as_slice()
+                && ext["child"] == json!(self.child.as_ref().map(|point| hex0x(point.as_slice())))
+                && dependency(&self.policy)
+                && dependency(&self.extension)
+                && self.child.as_ref().is_none_or(dependency),
+            "ordered extension quote names different signed dependencies"
+        );
+        let points = raw
+            .inputs()
+            .into_iter()
+            .take(raw.inputs().len() - 1)
+            .map(|cell| hex0x(cell.previous_output().as_slice()))
+            .collect::<Vec<_>>();
+        ensure!(
+            quote["inputs"] == json!(points)
+                && hex_field(quote, "tick_root")? == inputs[pool_input].1[240..272]
+                && quote["revision"] == word(&proof, 120)?
+                && quote["share_bps"] == word(&proof, 144)?
+                && ext["revision"] == word(vault, 240)?
+                && ext["caps"] == json!([word(vault, 224)?, word(vault, 232)?])
+                && ext["opening"] == observed["opening_vault"]
+                && ext["closing"] == observed["closing_vault"]
+                && quote["commands"] == json!([hex0x(&proof[160..184]), hex0x(&proof[192..216])]),
+            "ordered extension quote differs from the signed opening, amounts or command"
+        );
+        let first_receipt = raw.outputs_data().get(if mixed { 7 } else { 3 }).context("missing first quoted order")?.raw_data();
+        let sold = usize::from(!word(&first_receipt, 64)?.is_multiple_of(2));
+        let mut after_first = [reserve_amount(&vault[248..])?, reserve_amount(&vault[264..])?];
+        let pool_debit = word(&proof, 184)?;
+        let buyer_debit = observed["upfront"][0].as_u64().context("missing first signed upfront debit")?;
+        let rebate = observed["rebates"][0].as_u64().context("missing first signed rebate")?;
+        after_first[sold] = after_first[sold]
+            .checked_add(u128::from(buyer_debit.checked_sub(pool_debit).context("invalid first signed charge")?))
+            .and_then(|balance| balance.checked_sub(u128::from(rebate)))
+            .context("invalid first signed reserve movement")?;
+        ensure!(ext["after_first"] == json!(after_first), "ordered extension quote differs from the first signed vault movement");
+        check_quote_reference(case, &quote["reference"], &policy.network)
+    }
+}
+
 pub(super) fn check(
     developer_dir: &Path,
     architect_dir: &Path,
@@ -492,6 +562,12 @@ pub(super) fn check(
             > second["opening_vault"][1].as_u64().context("missing B opening backing")?,
         "ordered rebate did not depend on the first charge"
     );
+    if developer["application_compiled_source_hashes"]["finance_client/concentrated_pair_quotes.rs"].is_string() {
+        let deployments = QuoteDeployments::from_reports(&cases, codes)?;
+        let first_name = if mixed { WALLET_FIRST } else { OPPOSITE };
+        deployments.check(committed(first_name)?, &initial, &first, mixed)?;
+        deployments.check(committed(last)?, &updated, &second, mixed)?;
+    }
     let withdrawal = ledger.manage(committed(WITHDRAW)?, opening, [3, 4], [0; 2])?;
     let collected = collection(committed(FINAL_COLLECTION)?, committed(last)?, &updated, None)?;
     for report in [developer, architect] {
