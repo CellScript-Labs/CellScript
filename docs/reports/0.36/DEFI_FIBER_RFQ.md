@@ -162,3 +162,73 @@ for assurance in compiled independent; do
     --artifact-assurance "$assurance" --run-dir "target/fiber-rebalance-$assurance" || exit
 done
 ```
+
+## Integration choice and capital limits
+
+Use the direct RFQ flow for a trader and maker with recurring demand.
+The maker prices from a confirmed AMM state and sizes the response against
+usable channel balances. The trader and maker retain their own wallet and
+channel keys. An off-chain matcher can select a maker and deliver the quote.
+The two participants still create and settle their respective invoices.
+The measured driver performs both roles through separate loopback RPC
+endpoints and completes each quote before starting the next.
+[Fiber hold invoices](https://www.fiber.world/docs/concept/payments/hold-invoice) · [RFQ example](../../../crates/cellscript-fiber-adapter/examples/finance_rfq.rs)
+
+A Fiber channel carries CKB or one UDT identified by its Type Script.
+One payment and its invoice name one asset. The two-asset RFQ therefore
+pairs two invoices across the two directional balances. Upstream's
+Cross-Chain Hub covers compatible Fiber and Bitcoin Lightning payments
+using a configured wrapped BTC UDT. The CKB-native quote uses the trade
+asset's exact Type Script and runs within Fiber. New channels in the
+pinned v0.10.1 release use V2 messaging between compatible peers.
+[Pinned channel RPC](https://github.com/nervosnetwork/fiber/blob/v0.10.1/crates/fiber-lib/src/rpc/README.md#method-open_channel) · [Fiber invoice fields](https://www.fiber.world/docs/concept/payments/invoice-guide) · [Cross-Chain Hub](https://www.fiber.world/docs/res/cross-chain-htlc) · [Fiber v0.10.1](https://github.com/nervosnetwork/fiber/releases/tag/v0.10.1)
+
+For repeated quotes of the same size, a balance-only ceiling is the
+smaller of the trader's outbound CKB divided by the quote debit and the
+maker's outbound UDT divided by the quote credit, with both divisions
+rounded down. Use the spendable directional balances after pending
+payments and applicable reserves and fees. Through a routed payment,
+each hop needs capacity in its payment direction. Multi-part payments
+can combine existing directional capacity. A circular rebalance moves
+capacity between channels carrying the same asset.
+[Fiber liquidity documentation](https://www.fiber.world/docs/concept/liquidity/overview)
+
+| Measured fixture | Balance-only CKB ceiling | Balance-only UDT ceiling | Completed fills | Maker's initial outbound UDT used |
+| --- | ---: | ---: | ---: | ---: |
+| Direct latency run | 1,968 | 15 | 12 | 79.0% |
+| RFQ from a confirmed pool | 900 | 20 | 4 | 19.9% |
+
+The ceilings come from the starting balances in the recorded samples.
+They describe fixed-price inventory capacity. Concurrent quotes and
+routed throughput remain unmeasured. The direct sample amortized funding
+and closing transactions across 12 fills. Its token channel also
+committed 362 CKB of capacity alongside the token inventory. After the
+confirmed-pool run, the maker recovered inventory into a wallet by
+closing its channels and buying 3,980 units on chain. Restocking cost
+1.02400703 CKB more than the fills returned, including the fixture's
+rebalance fee and excluding closure fees. Bringing the replenished
+inventory back into Fiber requires channel funding. A quote intended to
+cover the full round trip needs to account for cumulative price impact,
+funding and settlement fees, and the time that capacity remains committed.
+
+## Paired regression
+
+The RFQ and inventory lane was rerun on CellScript
+`0d669073223797d8f7bd6b16405a4151f75c1b9f` with the same Fiber and
+CKB 0.210.0 pins. Both modes sold 3,980 token units and spent
+402,400,703 shannons to restore the maker's original 20,000 units.
+Each signed rebalance consumed the closure OutPoints produced by its
+own run. The independent ledger reconciled both sets of closure Cells,
+pool reserves, wallet outputs and resource ceilings. Both Developer
+bundles replayed exactly. All five deployed Architect ELFs matched the
+Developer bytes and passed standalone production and source verification.
+
+| Assurance | Rebalance cycles | Signed bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Developer | 2,992,563 | 2,438 | 313 |
+| Architect | 2,991,033 | 2,438 | 313 |
+
+| Report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Node | `73546cb115d5e1dac99feb723ac02aba96b9449fbeb6755bfc3f1c23337f7f8c` | `0e32f6c0bd29d15d5ea54d979c932861bf83f7f5b1e757bf99a6c96136dc3176` |
+| RFQ | `1aa2e577708e7dc2c92c558d3ee10adfb5e2698fcf34c75a0ff5a66204738404` | `6c92d958793cefeb73a3a04a792ea57ba9d77934b5f8846b102f530f0022617d` |

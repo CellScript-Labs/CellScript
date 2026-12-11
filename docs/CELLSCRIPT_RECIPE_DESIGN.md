@@ -196,6 +196,59 @@ purchase paid 558,694,624 shannons for 5,000 tokens, up from 506,570,216
 shannons under the same 800,000,000-shannon cap. The Claim payout and
 both wallet sweep outputs matched the original approved amounts.
 
+## Concentrated range lifecycle
+
+The generated range campaign builds Position openings, fee collections,
+donations and swap-and-reinvest settlements through one Recipe layout.
+Pool state and both reserves occupy named predecessor and successor
+slots. A Position opening selects its created Type group. A fee collection
+selects the spent Position. The existing quote, tick proof and receipt
+encoders provide the amounts and witness data.
+
+For a swap that draws on withdrawn principal, the Recipe declares
+`withdraw` as a required producer for the swap. The same transaction
+reinvests using the swap receipt and, for the split design, its separate
+funding receipt. The unified design binds the combined receipt. The
+intermediate principal remains in the original signed range proof.
+Both layouts place refunds through the wallet roles that require the
+reinvested Position result.
+[Range Recipe](../examples/ckb-sdk-builder/examples/finance_node/concentrated_range_recipe.rs) · [Campaign reproduction](../examples/ckb-sdk-builder/README.md#replay-a-generated-concentrated-range-campaign)
+
+The paired node campaign used CellScript
+`0d669073223797d8f7bd6b16405a4151f75c1b9f`, CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust v5.1.0 at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Seed 8231 reproduced
+all 44 signed commitments per receipt design and assurance mode from
+the earlier builder. Each run constructed 38 of those transactions
+through Recipe, including four openings, 24 swaps, six donations and
+four collections. Input Cells, measured cycles and deployed ELF hashes
+matched the corresponding earlier run. The CKB-VM fixture also ran both
+receipt designs for seeds 8231 and 4410178. The independent node
+ledger matched all 34 economic postings against the seed 8231 CKB-VM
+history and confirmed equal results between receipt designs. Each
+design replayed 39 frozen Developer bundles. Standalone verification
+checked seven Architect ELFs for split receipts and six for unified
+receipts. The cross-design comparison SHA-256 was
+`1daef67308deae6cea36cbafcd2104794b3202056a5f07d3f62e76767b8bb28f`.
+
+| Receipt design | Recipe transactions per mode | Peak cycles | Peak signed bytes | Peak witness bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Split | 38 | 5,055,777 | 10,154 | 6,455 |
+| Unified | 38 | 4,949,685 | 9,767 | 6,411 |
+| Campaign ceiling | | 10,000,000 | 12,288 | 8,192 |
+
+The fixed `concentrated-pool` pair also ran on that revision. Both modes
+produced the same 46 signed commitments, including eight Recipe
+transactions for openings, fee collections and reinvestments. The
+paired tick and fee checker replayed six frozen Developer bundles
+and verified seven Architect ELFs.
+
+| Node report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Split campaign | `2e1645a5fb88f8a6b054dcb8370d212d2302f72cd40205e57bd62c411e3c1f75` | `94b670340f01c087027d72396ba7e612dc5044ecedcc139d4a26237390fd96a2` |
+| Unified campaign | `cefc830e4fd972ffb65cb99d17bae2823fda5c0e24370174eba986f593fc2f9c` | `adcd4eff891093369beb50998cc76e37981322e9710059408cddc9df6bfbcd8b` |
+| Fixed concentrated pool | `cd2f93718e45286de8cd681f90ab0ab9be0836b7798bbaf5cb378ae253642480` | `4e62552f64c35da61e381627ec8fcd397e2c059c785025ccf0d7409ad04d8a30` |
+
 ## Claim-funded concentrated swaps
 
 Each exchange requires a Claim redemption, a concentrated pool swap and
