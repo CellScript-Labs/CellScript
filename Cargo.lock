@@ -324,6 +324,7 @@ dependencies = [
  "cellscript-canonical-json",
  "cellscript-ckb-adapter",
  "cellscript-novaseal-certification",
+ "ckb-resource",
  "ckb-sdk",
  "ckb-std",
  "ckb-system-scripts 0.6.0",

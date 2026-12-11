@@ -141,6 +141,7 @@ ckb-acceptance = []
 [dev-dependencies]
 pretty_assertions = "1.4"
 tempfile = "3.10"
+ckb-resource = "1.1"
 ckb-testtool = "1.1"
 ckb-sdk = { path = "../ckb-sdk-rust" }
 ckb-system-scripts-v0_6_0 = { package = "ckb-system-scripts", version = "=0.6.0" }

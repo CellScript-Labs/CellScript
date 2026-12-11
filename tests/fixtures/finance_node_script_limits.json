@@ -1,0 +1,58 @@
+{
+  "schema": "cellscript-finance-node-script-limits-v1",
+  "profiles": [
+    {
+      "lanes": ["route-hook-child", "route-hook-receipt"],
+      "cycles": 12000000,
+      "transaction_bytes": 8192,
+      "witness_bytes": 1024,
+      "accepted": [
+        "actual-two-distinct-pool-exact-input-route",
+        "actual-two-distinct-pool-exact-output-route",
+        "route-hook-authorizer-recovers-the-rejected-intent"
+      ],
+      "rejected": [
+        "route-hook-rejects-missing-genesis",
+        "actual-route-rejects-redirected-final-z-credit",
+        "actual-route-rejects-redirected-final-z-credit",
+        "route-hook-rejects-excess-reserve-growth"
+      ],
+      "delivery_rejections": {
+        "route-hook-child": "route-hook-rejects-substituted-exact-child",
+        "route-hook-receipt": "route-hook-rejects-altered-pair-approval"
+      }
+    },
+    {
+      "lanes": ["concentrated-mixed-extension-child", "concentrated-mixed-extension-type"],
+      "cycles": 12000000,
+      "transaction_bytes": 12288,
+      "witness_bytes": 8192,
+      "accepted": ["range-mixed-extension-wallet-first", "range-mixed-extension-claim-first"],
+      "rejected": [
+        "range-mixed-extension-rejects-claim-cap",
+        "range-mixed-extension-rejects-diverted-rebate",
+        "range-mixed-extension-rejects-second-rate",
+        "range-fee-rejects-governor-change",
+        "range-mixed-extension-rejects-early-rebate",
+        "range-treasury-rejects-excess-collection"
+      ],
+      "delivery_rejections": {}
+    },
+    {
+      "lanes": ["concentrated-multi-position-batch", "concentrated-multi-position-batch-replay"],
+      "cycles": 28000000,
+      "transaction_bytes": 20480,
+      "witness_bytes": 13312,
+      "accepted": ["multi-batch-settle-two-pools"],
+      "rejected": [
+        "multi-batch-rejects-future-credit",
+        "multi-batch-rejects-peer-statement",
+        "multi-batch-rejects-peer-curve",
+        "multi-batch-rejects-extra-claim-residual",
+        "multi-batch-rejects-position-proof",
+        "multi-batch-rejects-position-successor"
+      ],
+      "delivery_rejections": {}
+    }
+  ]
+}

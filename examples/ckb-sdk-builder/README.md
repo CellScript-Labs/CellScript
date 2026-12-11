@@ -1630,6 +1630,47 @@ cost for a rejected candidate.
 
 [Financial model and evidence scope](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#stateful-differential-solvency)
 
+### Measure archived Script rejection costs
+
+After both pinned-node runs exit, export each run's canonical blocks with
+the pinned CKB executable. Keep the export alongside the original
+`finance-node-report.json` and chain specification.
+
+```bash
+/absolute/path/to/pinned-ckb -C target/route-hook-child-compiled/ckb-node \
+  export --target - > target/route-hook-child-compiled/chain-export.jsonl
+/absolute/path/to/pinned-ckb -C target/route-hook-child-independent/ckb-node \
+  export --target - > target/route-hook-child-independent/chain-export.jsonl
+```
+
+Save a replay request with one or more pairs. Paths resolve from the
+repository root.
+
+```json
+{
+  "pairs": [
+    {
+      "developer": "target/route-hook-child-compiled",
+      "architect": "target/route-hook-child-independent"
+    }
+  ],
+  "output": "target/finance-node-script-costs.json"
+}
+```
+
+```bash
+CELLSCRIPT_FINANCE_NODE_COST_RUNS=target/finance-node-script-cost-request.json \
+  cargo test --locked -p cellscript --test finance_node_costs -- --ignored
+```
+
+The [frozen case inventory](../../tests/fixtures/finance_node_script_limits.json)
+covers both two-pool hook lanes, both concentrated mixed-extension lanes
+and both multi-pool Position batch lanes. The report includes signed
+transaction sizes, replay intervals, the first rejecting Script group and
+its cost including child execution.
+
+[Rejection measurement and architecture results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#script-costs-through-first-rejection)
+
 ### Atomic concentrated Position migration
 
 ```bash

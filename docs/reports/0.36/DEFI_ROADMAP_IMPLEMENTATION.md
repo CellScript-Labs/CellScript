@@ -55,7 +55,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement for the original, return-delta and shared-LP profiles. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. The [governed fee reader](#live-concentrated-fee-policy-quotes) prices from the current policy Cell and joins the authenticated tick state at the same tip. [Bounded discovery for governed swaps](#governed-quotes-in-bounded-route-discovery) carries the exact order and dependencies through signing for all three custody profiles. [Live extension charge and rebate routes](#live-concentrated-extension-routes) cover the single-swap wallet and Claim receipts under both extension architectures. [Live ordered extension quotes](#live-ordered-extension-batch-quotes) also cover both wallet and mixed wallet-Claim pairs. [Live multi-pool ledger quotes](#live-multi-pool-ledger-quotes) cover wallet, Claim and Position openings and re-quote the original transcript when the tip advances. Other extension policies still need their own quote coverage. |
 | [#78](https://github.com/CellScript-Labs/CellScript/issues/78) | The [same-manager route hook](#same-manager-hook-across-two-pools) composes a public check-only extension with two separately held pools. Exact-child and Type receipt delivery have matched signed-node evidence. Independent human review of the broader extension corpus remains open. |
-| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconstructs committed Cell histories and reconciles physical reserves, position liquidity, Claim backing and occupied CKB at each checkpoint. Its admitted campaign profiles and remaining oracle work are recorded separately. |
+| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconstructs committed Cell histories and reconciles physical reserves, position liquidity, Claim backing and occupied CKB at each checkpoint. [Exact signed Script replay](#script-costs-through-first-rejection) verifies costs through the first rejection in six paired profiles. The admitted profiles and remaining oracle work are recorded below. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -6514,9 +6514,64 @@ aggregate backing.
 This model covers the listed finite histories and the current fixed record
 layouts. Complete tick-index reconstruction, pricing and operation-order
 checks are covered by the existing profile-specific comparisons. A
-generated long-sequence oracle across all profiles, automatic
-counterexample shrinking, and measured late-invalid ceilings for cases
-where the node returns no cycle count remain open. This tooling uses the
-existing compiler, grammar, ABI and package formats.
+generated long-sequence oracle across all profiles and automatic
+counterexample shrinking remain open. [Script replay](#script-costs-through-first-rejection)
+records late rejection ceilings for three paired architecture comparisons.
+This tooling uses the existing compiler, grammar, ABI and package formats.
 
 [Run the paired campaigns](../../../examples/ckb-sdk-builder/README.md#replay-financial-solvency-across-a-signed-history)
+
+### Script costs through first rejection
+
+The pinned Node's dry-run returns aggregate cycles on success and a Script
+failure on rejection. This replay resolves the exact archived signed
+transactions with the ordinary CKB resolver, the exported Cells and headers
+and the archived chain specification. Block headers, parent links, transaction
+and witness commitments, and the observed input Cells are checked before
+measuring. Each recorded commitment is also checked against the entire
+signed transaction in the canonical export.
+[Pinned CKB estimator](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/rpc/src/module/chain.rs#L2343)
+
+CKB's detailed Script scheduler exposes the consumed cycles of a nonzero
+exit, including its child execution. The replay sums the preceding groups
+and the first rejecting group in verifier order. At that exact limit, the
+ordinary verifier reaches the same recorded failure. A limit one cycle lower
+yields cycle exhaustion. Each workload is replayed at both ends of the
+archived tip interval, which runs from the previous reported commitment to
+the block before the next one. Both ends produced the same verdict and
+cycle count. The accepted controls also matched the node's exact aggregate
+cycles.
+[Pinned CKB Script scheduler](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/script/src/verify.rs#L542)
+
+The Developer and Architect reports agreed for 12 accepted controls and
+34 rejected candidates. The limits apply the same cycle, serialized
+transaction and witness ceilings to both architectures in each family.
+The highest measured cost through rejection in each lane was as follows.
+
+| Lane | Most expensive rejection | Cycles through rejection | Cycle ceiling |
+| --- | --- | ---: | ---: |
+| Two-pool hook, exact child | Excess reserve growth | 3,912,517 | 12,000,000 |
+| Two-pool hook, Type receipt | Excess reserve growth | 5,771,108 | 12,000,000 |
+| Mixed extension, exact child | Second rate | 8,061,816 | 12,000,000 |
+| Mixed extension, Type receipt | Second rate | 7,175,195 | 12,000,000 |
+| Multi-pool Position, partitioned replay | Peer curve | 16,106,691 | 28,000,000 |
+| Multi-pool Position, complete replay | Peer curve | 13,699,876 | 28,000,000 |
+
+With the same two-pool policy, the child controller rejected excess growth
+in its Lock group. The Type receipt reached the equivalent check later in
+verifier order. In the Position batch, complete replay cost 2,696,617 more
+cycles for the valid transaction and reached the peer-curve rejection
+2,406,815 cycles sooner. These measurements cover Script execution for the
+signed workloads in the [frozen inventory](../../../tests/fixtures/finance_node_script_limits.json).
+Node contention, host latency and other rejection paths have their own
+evidence requirements.
+
+Changing an exported witness failed the block commitment check. Omitting
+the excess-growth case failed the frozen inventory check. The generated
+Script cost report has SHA-256
+`873c33ce460e2d5db829b814d6f1e82129605058a32c471922b59acb8a1966ff`.
+The replay uses the locked CKB scheduler and a test-only CKB resource
+dependency to load the archived chain specification. The existing
+compiler, grammar, ABI and package formats support these measurements.
+
+[Export and replay commands](../../../examples/ckb-sdk-builder/README.md#measure-archived-script-rejection-costs)
