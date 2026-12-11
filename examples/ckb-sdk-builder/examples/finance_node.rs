@@ -310,6 +310,7 @@ struct Options {
     price_observation: bool,
     concentrated_migration: Option<concentrated::MigrationLane>,
     mixed_pool_route: Option<concentrated::MixedRouteLane>,
+    route_campaign_seed: Option<u64>,
     split_route: bool,
     route_hook: Option<route_hook::Delivery>,
     fee_tiers: bool,
@@ -379,6 +380,7 @@ impl Options {
             price_observation: false,
             concentrated_migration: None,
             mixed_pool_route: None,
+            route_campaign_seed: None,
             split_route: false,
             route_hook: None,
             fee_tiers: false,
@@ -433,6 +435,7 @@ impl Options {
                     }
                 }
                 "--extension-campaign-seed" => value.extension_campaign_seed = Some(next.parse()?),
+                "--route-campaign-seed" => value.route_campaign_seed = Some(next.parse()?),
                 "--range-campaign-seed" => value.range_campaign_seed = Some(next.parse()?),
                 "--native-campaign-seed" => value.native_campaign_seed = Some(next.parse()?),
                 "--bip340-elf" => value.bip340_elf = Some(next.into()),
@@ -567,6 +570,9 @@ impl Options {
         }
         if value.extension_campaign_seed.is_some() && !value.extension_campaign {
             bail!("--extension-campaign-seed requires an extension-campaign lane");
+        }
+        if value.route_campaign_seed.is_some() && !value.mixed_pool_route.is_some_and(concentrated::MixedRouteLane::campaign) {
+            bail!("--route-campaign-seed requires a route-campaign lane");
         }
         if value.range_campaign_seed.is_some() && !value.range_campaign {
             bail!("--range-campaign-seed requires a range-campaign lane");
@@ -799,6 +805,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/concentrated_campaign.rs", include_str!("../../finance_client/concentrated_campaign.rs")),
         ("tests/support/finance_concentrated_campaign.mjs", concentrated_campaign::ORACLE),
         ("tests/support/finance_concentrated_reference_math.mjs", concentrated_campaign::REFERENCE_MATH),
+        ("tests/support/finance_mixed_route_campaign.mjs", concentrated::ROUTE_CAMPAIGN_ORACLE),
         ("finance_node/concentrated_multiple_positions.rs", include_str!("finance_node/concentrated_multiple_positions.rs")),
         ("finance_node/fee_tiers.rs", include_str!("finance_node/fee_tiers.rs")),
         ("finance_node/fee_treasury.rs", include_str!("finance_node/fee_treasury.rs")),
@@ -854,6 +861,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_position_migration.rs", include_str!("finance_node/concentrated_position_migration.rs")),
         ("finance_node/mixed_pool_route.rs", include_str!("finance_node/mixed_pool_route.rs")),
         ("finance_node/mixed_route_transaction.rs", include_str!("finance_node/mixed_route_transaction.rs")),
+        ("finance_node/mixed_route_campaign.rs", include_str!("finance_node/mixed_route_campaign.rs")),
         ("finance_client/concentrated_position_migration.rs", include_str!("../../finance_client/concentrated_position_migration.rs")),
         ("finance_client/signed_position_intent.rs", include_str!("../../finance_client/signed_position_intent.rs")),
         ("finance_client/signed_intent.rs", include_str!("../../finance_client/signed_intent.rs")),
@@ -1382,7 +1390,13 @@ fn execute(options: &Options) -> Result<()> {
             return concentrated::run_position_migration(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
         }
         if let Some(lane) = options.mixed_pool_route {
-            return concentrated::run_mixed_pool_route(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
+            return concentrated::run_mixed_pool_route(
+                &mut node,
+                &options.root,
+                &options.cellc,
+                &mut protocol_elf_hashes,
+                (lane, options.route_campaign_seed.unwrap_or(0x2027)),
+            );
         }
         if options.concentrated {
             let swap_entry = options.concentrated_wallet_settlement.map(ConcentratedWalletSettlement::entry);

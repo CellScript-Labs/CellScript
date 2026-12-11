@@ -4,8 +4,10 @@ mod accounts;
 mod extension_campaign;
 mod native_campaign;
 pub(super) mod range_campaign;
+mod route_campaign;
 pub(crate) use extension_campaign::compare as compare_extension_campaign;
 pub(crate) use range_campaign::compare as compare_range_campaign;
+pub(crate) use route_campaign::compare as compare_route_campaign;
 
 use super::{
     delegated_settlement::{reserve_amount, word},
@@ -28,6 +30,8 @@ const LANES: &[&str] = &[
     "range-campaign-unified",
     "extension-campaign-child",
     "extension-campaign-type",
+    "route-campaign-split",
+    "route-campaign-unified",
     "concentrated-mixed-extension-child",
     "concentrated-mixed-extension-type",
     "concentrated-multi-position-batch",
@@ -198,7 +202,7 @@ fn validate_signed(case: &Value) -> Result<packed::Transaction> {
     Ok(tx)
 }
 
-pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destination: &Path) -> Result<()> {
+pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Path, destination: &Path) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     let lane = developer["selected_lane"].as_str().context("missing solvency campaign lane")?;
     ensure!(LANES.contains(&lane), "unsupported solvency campaign {lane}");
@@ -215,6 +219,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
     let mut rejected = Vec::new();
     let mut replay = Vec::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
+    let mut route = lane.starts_with("route-campaign-").then(|| route_campaign::Campaign::new(root, &developer)).transpose()?;
     let extension = lane.starts_with("extension-campaign-");
     let mut campaign = (lane == "native-claim-campaign").then(native_campaign::Campaign::default);
     for (dev, arc) in paired_cases(&developer, &architect)? {
@@ -234,7 +239,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
                 }
                 check_commitment(dev, &mut dev_tip)?;
                 check_commitment(arc, &mut arc_tip)?;
-                let bootstrap = name.starts_with(BOOTSTRAP);
+                let bootstrap = name.starts_with(BOOTSTRAP) || (route.is_some() && route_campaign::deployment(name));
                 ensure!(!bootstrap || !kicked_off, "bootstrap funding appeared after campaign execution");
                 kicked_off |= !bootstrap;
                 let tx = validate_signed(dev)?;
@@ -242,6 +247,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
                     ledger.commit(dev, &tx, &programs, &network, bootstrap).with_context(|| format!("{name}: campaign ledger"))?;
                 if let Some(range) = &mut range {
                     range.committed(name, dev, &tx, &programs).with_context(|| format!("{name}: signed range transaction"))?;
+                }
+                if let Some(route) = &mut route {
+                    route.committed(name, dev, arc, &tx)?;
                 }
                 steps.push(step);
                 if let Some(campaign) = &mut campaign {
@@ -294,6 +302,11 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
                     ensure!(dev == arc, "{name}: paired native campaign observations differ");
                     campaign.observe(dev, &ledger.live, &programs, &steps).with_context(|| format!("{name}: lifecycle posting"))?;
                 }
+                if let Some(route) = &mut route {
+                    route
+                        .observe(dev, arc, &ledger.live, steps.last().context("route observation precedes signed history")?, &programs)
+                        .with_context(|| format!("{name}: signed route history"))?;
+                }
             }
             other => anyhow::bail!("{name}: unsupported campaign observation {other:?}"),
         }
@@ -301,12 +314,13 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
     ensure!(!replay.is_empty() && !ledger.issued.is_empty(), "campaign lacks signed financial evidence");
 
     let range = range.map(range_campaign::Campaign::finish).transpose()?;
+    let route = route.map(route_campaign::Campaign::finish).transpose()?;
     let campaign = campaign.map(native_campaign::Campaign::finish).transpose()?;
     let extension = extension.then(|| super::fee_node::check_extension_campaign(&developer, &steps)).transpose()?;
 
     let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
     let requested = hashes.values().map(|hash| hash.as_str().context("missing deployed program hash")).collect::<Result<Vec<_>>>()?;
-    let executables = bootstrap_executables(&archive, &requested)?;
+    let executables = deployment_executables(archive.values().copied(), &requested)?;
     let mut signed_code_cells = 0;
     for case in archive.values() {
         signed_code_cells += signed(case)?.raw().outputs_data().into_iter().filter(|data| !data.raw_data().is_empty()).count();
@@ -345,6 +359,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
         "anchored_capacity_shannons": ledger.anchored_capacity,
         "native_campaign":campaign,
         "range_campaign":range,
+        "route_campaign":route,
         "range_campaign_model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("solvency/range_campaign.rs"))?),
         "range_campaign_limits":lane.starts_with("range-campaign-").then(|| json!({"cycles":10_000_000,"transaction_bytes":12_288,"witness_bytes":8_192})),
         "extension_campaign":extension,

@@ -67,11 +67,12 @@ fn hex_field(record: &Value, field: &str) -> Result<Vec<u8>> {
 }
 
 fn bootstrap_executables(cases: &BTreeMap<&str, &Value>, hashes: &[&str]) -> Result<BTreeMap<String, packed::OutPoint>> {
+    deployment_executables(cases.iter().filter(|(name, _)| name.starts_with(BOOTSTRAP)).map(|(_, case)| *case), hashes)
+}
+
+fn deployment_executables<'a>(cases: impl Iterator<Item = &'a Value>, hashes: &[&str]) -> Result<BTreeMap<String, packed::OutPoint>> {
     let mut found = BTreeMap::new();
-    for (name, case) in cases {
-        if !name.starts_with(BOOTSTRAP) {
-            continue;
-        }
+    for case in cases {
         ensure!(case["status"] == "node-committed", "missing confirmed program deployment");
         let raw = ordered_settlement::signed(case)?.raw();
         for (slot, data) in raw.outputs_data().into_iter().enumerate() {

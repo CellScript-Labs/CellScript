@@ -1735,6 +1735,42 @@ under shared resource ceilings.
 
 [Campaign results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#generated-mixed-extension-campaign)
 
+### Replay a generated two-hop route campaign
+
+Two wallet holders trade over four authenticated pools. Each settlement
+splits the trade across two pool-disjoint constant-product and concentrated
+paths. The model checks every feasible partition, each signed leg and the
+three-asset balance sheet after every commitment. One holder's route is
+rebuilt from confirmed successors after the other holder commits first.
+
+```bash
+seed=8231
+run_root="target/finance-node/route-campaign-$seed"
+for design in split unified; do
+  for assurance in compiled independent; do
+    cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+      --ckb-repo /absolute/path/to/pinned-ckb-source \
+      --ckb-bin /absolute/path/to/pinned-ckb \
+      --cellc /absolute/path/to/cellc \
+      --lane "route-campaign-$design" --route-campaign-seed "$seed" \
+      --artifact-assurance "$assurance" --run-dir "$run_root/$design-$assurance"
+  done
+  cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+    check-finance-solvency "$run_root/$design-compiled" "$run_root/$design-independent" \
+    --cellc "$run_root/$design-compiled/toolchain/cellc" --output "$run_root/$design-solvency.json"
+done
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-route-campaign "$run_root/split-solvency.json" "$run_root/unified-solvency.json" \
+  --output "$run_root/comparison.json"
+```
+
+Use fresh run directories and Node.js for the independent BigInt model.
+Use seed `4410178` for the second generated plan. The comparison matches
+pool trajectories up to one consistent relabeling of the two
+constant-product pools and the two concentrated pools.
+
+[Campaign results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#generated-two-hop-route-campaign)
+
 ### Measure archived Script rejection costs
 
 After both pinned-node runs exit, export each run's canonical blocks with

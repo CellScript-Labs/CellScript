@@ -244,6 +244,13 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Compare qualified generated two-hop route histories and their transaction costs.
+    CompareFinanceRouteCampaign {
+        split: PathBuf,
+        unified: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Compare partitioned and complete curve replay for the signed multi-pool batch.
     CompareFinanceOrderedBatchArchitectures {
         partitioned_developer: PathBuf,
@@ -728,7 +735,7 @@ fn main() -> ExitCode {
             }
         }
         Command::CheckFinanceSolvency { developer_dir, architect_dir, cellc, output } => {
-            match finance_assurance::solvency::check(&developer_dir, &architect_dir, &cellc, &output) {
+            match finance_assurance::solvency::check(&root, &developer_dir, &architect_dir, &cellc, &output) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }
@@ -741,6 +748,12 @@ fn main() -> ExitCode {
         }
         Command::CompareFinanceExtensionCampaign { child, receipt_type, output } => {
             match finance_assurance::solvency::compare_extension_campaign(&child, &receipt_type, &output) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CompareFinanceRouteCampaign { split, unified, output } => {
+            match finance_assurance::solvency::compare_route_campaign(&split, &unified, &output) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

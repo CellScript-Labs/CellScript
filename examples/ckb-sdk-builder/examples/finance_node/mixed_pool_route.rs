@@ -20,6 +20,9 @@ use std::collections::{BTreeMap, BTreeSet};
 #[path = "mixed_route_transaction.rs"]
 mod transaction;
 use transaction::materialize;
+#[path = "mixed_route_campaign.rs"]
+mod campaign;
+pub(crate) use campaign::ORACLE as ROUTE_CAMPAIGN_ORACLE;
 
 const SINGLE_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 500_000_000_000, witness_bytes: 4096, cycles: 12_000_000 };
 const SPLIT_LIMITS: Costs = Costs { fee_shannons: FEE, occupied_shannons: 1_000_000_000_000, witness_bytes: 8192, cycles: 22_000_000 };
@@ -30,11 +33,15 @@ pub enum MixedRouteLane {
     SingleUnified,
     Split,
     SplitUnified,
+    CampaignSplit,
+    CampaignUnified,
 }
 
 impl MixedRouteLane {
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Single, Self::SingleUnified, Self::Split, Self::SplitUnified].into_iter().find(|lane| lane.name() == name)
+        [Self::Single, Self::SingleUnified, Self::Split, Self::SplitUnified, Self::CampaignSplit, Self::CampaignUnified]
+            .into_iter()
+            .find(|lane| lane.name() == name)
     }
 
     pub fn name(self) -> &'static str {
@@ -43,15 +50,21 @@ impl MixedRouteLane {
             Self::SingleUnified => "mixed-pool-route-unified",
             Self::Split => "mixed-pool-split-route",
             Self::SplitUnified => "mixed-pool-split-route-unified",
+            Self::CampaignSplit => "route-campaign-split",
+            Self::CampaignUnified => "route-campaign-unified",
         }
     }
 
     fn split(self) -> bool {
-        matches!(self, Self::Split | Self::SplitUnified)
+        matches!(self, Self::Split | Self::SplitUnified) || self.campaign()
     }
 
     fn unified(self) -> bool {
-        matches!(self, Self::SingleUnified | Self::SplitUnified)
+        matches!(self, Self::SingleUnified | Self::SplitUnified | Self::CampaignUnified)
+    }
+
+    pub(crate) fn campaign(self) -> bool {
+        matches!(self, Self::CampaignSplit | Self::CampaignUnified)
     }
 }
 
@@ -127,7 +140,7 @@ pub(crate) fn run(
     root: &Path,
     cellc: &Path,
     code_hashes: &mut BTreeMap<String, String>,
-    lane: MixedRouteLane,
+    (lane, seed): (MixedRouteLane, u64),
 ) -> Result<()> {
     let fixed = protocol::Programs::compile(root, &node.run_dir, cellc, node, false)?;
     let range = Programs::compile_deployment(node, &node.run_dir.join("packages/finance"), cellc, lane.unified(), None, None)?;
@@ -140,8 +153,11 @@ pub(crate) fn run(
         code_hashes.insert(program.name.clone(), prefixed(&ckb_hash::blake2b_256(program.code())));
     }
 
-    let [mut wallet, mut issuer_m, mut issuer_z] =
-        deploy_and_fund(node, &fixed.all(), [(node.key_labels[0], 28), (node.key_labels[1], 1), (node.key_labels[2], 1)])?;
+    let [mut wallet, mut issuer_m, mut issuer_z] = deploy_and_fund(
+        node,
+        &fixed.all(),
+        [(node.key_labels[0], 28), (node.key_labels[1], if lane.campaign() { 12 } else { 1 }), (node.key_labels[2], 1)],
+    )?;
     deploy_code(node, &[&range.state_lock, &range.pool, &range.position], "mixed-route-pool-code")?;
     let receipts = [range.swap.as_ref()].into_iter().chain(range.funding.as_deref()).collect::<Vec<_>>();
     deploy_code(node, &receipts, "mixed-route-receipt-code")?;
@@ -193,6 +209,9 @@ pub(crate) fn run(
         scripts: [a, m, z],
         points: [vec![wallet.a.clone()], vec![funding[middle_slot].clone()], vec![funding[1 - middle_slot].clone()]],
     };
+    if lane.campaign() {
+        return campaign::run(node, &programs, &mut pools, (wallet, book, issuer_m), (root, seed, middle_slot));
+    }
     if lane.split() {
         split_funding(node, &programs, &mut wallet, &mut book)?;
     }
@@ -266,10 +285,10 @@ fn split_funding(node: &mut Backend, programs: &Deployments<'_>, wallet: &mut Wa
 }
 
 #[derive(Clone, Copy)]
-struct TradeCase {
+struct TradeCase<'a> {
     endpoints: [usize; 2],
     trade: Trade,
-    label: &'static str,
+    label: &'a str,
 }
 
 struct PathQuote {
@@ -331,7 +350,7 @@ fn quote_route(
     pools: &Pools,
     observed: Vec<TickSnapshot>,
     currencies: [[u8; 32]; 3],
-    case: TradeCase,
+    case: TradeCase<'_>,
     split: bool,
 ) -> Result<Quoted> {
     let [currency_in, currency_out] = case.endpoints.map(|index| currencies[index]);
@@ -473,22 +492,38 @@ fn prepare_path(
     })
 }
 
+fn observe_quote(
+    node: &mut Backend,
+    programs: &Deployments<'_>,
+    pools: &mut Pools,
+    book: &Holdings,
+    case: TradeCase<'_>,
+    split: bool,
+) -> Result<(pool_discovery::Market, Vec<crate::concentrated_tick_history::cache::TickCacheRecovery>, Quoted)> {
+    let market = pool_discovery::observe(node, programs.fixed, &mut pools.fixed)?;
+    let reference = BlockRef { hash: market.origin.tip, height: market.origin.height };
+    let (observed, recovery) = pools
+        .range
+        .iter()
+        .map(|pool| observe_cached_ticks(node, programs.range, pool, reference).map(|result| (result.snapshot, result.recovery)))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .unzip();
+    let quote = quote_route(node, &market, pools, observed, book.scripts.each_ref().map(script_hash), case, split)?;
+    Ok((market, recovery, quote))
+}
+
 fn step(
     node: &mut Backend,
     programs: &Deployments<'_>,
     pools: &mut Pools,
     wallet: &mut Wallet,
     book: &mut Holdings,
-    case: TradeCase,
+    case: TradeCase<'_>,
     split: bool,
 ) -> Result<()> {
-    let market = pool_discovery::observe(node, programs.fixed, &mut pools.fixed)?;
+    let (market, checkpoint_recovery, quote) = observe_quote(node, programs, pools, book, case, split)?;
     let reference = BlockRef { hash: market.origin.tip, height: market.origin.height };
-    let recovered =
-        pools.range.iter().map(|pool| observe_cached_ticks(node, programs.range, pool, reference)).collect::<Result<Vec<_>>>()?;
-    let (observed, checkpoint_recovery): (Vec<_>, Vec<_>) =
-        recovered.into_iter().map(|result| (result.snapshot, result.recovery)).unzip();
-    let quote = quote_route(node, &market, pools, observed, book.scripts.each_ref().map(script_hash), case, split)?;
     if case.label == "mixed-split-beyond-single-pool-liquidity" {
         ensure!(
             quote.split_search.as_ref().and_then(|search| search.get("best_single_amounts")) == Some(&Value::Null),
