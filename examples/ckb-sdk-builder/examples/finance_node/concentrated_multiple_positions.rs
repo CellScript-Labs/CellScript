@@ -431,8 +431,15 @@ fn mint_peer(
     inputs.extend(funding_cells);
     inputs.push(wallet.funding()?);
     let proof = update.position_funding_proof();
-    let created =
-        position_transaction(node, programs, wallet, &inputs, outputs, &proof, ("concentrated-second-owner-mint", 4608, 1536))?;
+    let created = position_transaction(
+        node,
+        programs,
+        wallet,
+        &inputs,
+        outputs,
+        &proof,
+        (range_recipe::PositionOperation::Open, "concentrated-second-owner-mint", 4608, 1536),
+    )?;
     live.cells[..3].clone_from_slice(&created[..3]);
     live.balances = next;
     live.ticks = ticks;
@@ -480,7 +487,15 @@ fn collect(
     let mut inputs = points.to_vec();
     inputs.push(wallet.funding()?);
     ensure!(quote.freshness(&node.rpc)? == QuoteFreshness::Current, "Position fee snapshot changed before signing");
-    let collected = position_transaction(node, programs, wallet, &inputs, outputs, &quote.proof, (label, 4352, 1280))?;
+    let collected = position_transaction(
+        node,
+        programs,
+        wallet,
+        &inputs,
+        outputs,
+        &quote.proof,
+        (range_recipe::PositionOperation::Collect, label, 4352, 1280),
+    )?;
     live.cells[..3].clone_from_slice(&collected[..3]);
     if live.cells[3] == position.point {
         live.cells[3] = collected[3].clone();
@@ -519,20 +534,15 @@ pub(super) fn position_transaction(
     inputs: &[packed::OutPoint],
     mut outputs: Vec<Cell>,
     proof: &[u8],
-    (label, tx_limit, witness_limit): (&str, usize, usize),
+    (operation, label, tx_limit, witness_limit): (range_recipe::PositionOperation, &str, usize, usize),
 ) -> Result<Vec<packed::OutPoint>> {
     let expected = outputs.clone();
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
-    let coords = [Arg::U64(0), Arg::U64(0)];
-    let witness = programs.pool.witness(&coords)?.as_builder().output_type(Some(Bytes::copy_from_slice(proof)).pack()).build();
-    let tx = node.build(
-        inputs,
-        outputs,
-        expected.len(),
-        vec![witness, packed::WitnessArgs::default(), packed::WitnessArgs::default(), programs.position.witness(&coords)?],
-    )?;
-    let (signed, admission) = submit_with_limits(node, programs, &tx, tx_limit, witness_limit)?;
-    let points = node.complete_submitted(&signed, label, admission)?;
+    let candidate = range_recipe::position_transition(node, programs, wallet.key, operation, inputs, &expected, proof)?;
+    let witnesses = range_recipe::position_witnesses(programs, [0, 0], 3, proof)?;
+    let reference = node.build(inputs, outputs, expected.len(), witnesses)?;
+    let budget = CommitBudget { cycles: 5_000_000, transaction_bytes: tx_limit, witness_bytes: witness_limit };
+    let points = range_recipe::submit(node, programs, candidate, &reference, label, budget)?;
     for (point, cell) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == cell, "committed position transaction differs from SDK output");
     }

@@ -61,7 +61,7 @@ pub(super) fn fund_adjacent_range(
         &inputs,
         outputs,
         &update.position_funding_proof(),
-        (label, 4_608, 1_536),
+        (range_recipe::PositionOperation::Open, label, 4_608, 1_536),
     )
 }
 

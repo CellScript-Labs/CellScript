@@ -147,26 +147,38 @@ pub(super) fn commit(
     let expected = outputs.clone();
     outputs.push(cell(owner.clone(), None, vec![]));
     let inputs = custody.iter().cloned().chain(funding).chain([wallet.funding()?]).collect::<Vec<_>>();
-    let coordinates = [Arg::U64(0), Arg::U64(0)];
     let tape = execution.tape(plan);
-    let witness = SwapWitness {
-        state_input: 0,
-        state_output: 0,
-        pool_entry: programs.pool.witness(&coordinates)?,
-        receipt_entry: programs.swap.witness(&coordinates)?,
-        range_entries: Some(RangeSwapWitness {
-            position: programs.position.witness(&coordinates)?,
-            funding: programs.funding.as_ref().map(|program| program.witness(&coordinates)).transpose()?,
-        }),
-        proof: &tape,
+    let witnesses = |[state_input, state_output]: [usize; 2], inputs, outputs| {
+        let coordinates = [Arg::U64(state_input.try_into()?), Arg::U64(state_output.try_into()?)];
+        let witness = SwapWitness {
+            state_input,
+            state_output,
+            pool_entry: programs.pool.witness(&coordinates)?,
+            receipt_entry: programs.swap.witness(&coordinates)?,
+            range_entries: Some(RangeSwapWitness {
+                position: programs.position.witness(&coordinates)?,
+                funding: programs.funding.as_ref().map(|program| program.witness(&coordinates)).transpose()?,
+            }),
+            proof: &tape,
+        };
+        swap_witnesses([witness], inputs, outputs).map_err(|error| anyhow::anyhow!("range witness layout: {error:?}"))
     };
-    let witnesses =
-        swap_witnesses([witness], inputs.len(), outputs.len()).map_err(|error| anyhow::anyhow!("range witness layout: {error:?}"))?;
-    let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
-    let (signed, admission) = submit_with_budget(node, programs, &tx, budget)?;
-    let points = node.complete_submitted(&signed, label, admission)?;
+    let candidate = range_recipe::mixed_settlement(
+        node,
+        programs,
+        wallet.key,
+        execution.withdrawal.is_some(),
+        &inputs,
+        &expected,
+        |layout, inputs, outputs| witnesses(range_recipe::pool_coordinates(layout)?, inputs, outputs),
+    )?;
+    let planned_wallet = range_recipe::wallet_output(&candidate.layout)?;
+    ensure!(planned_wallet == wallet_index, "range Recipe moved the wallet outputs");
+    let reference_witnesses = witnesses([0, 0], inputs.len(), outputs.len())?;
+    let reference = node.build(&inputs, outputs, expected.len(), reference_witnesses)?;
+    let points = range_recipe::submit(node, programs, candidate, &reference, label, budget)?;
     for (point, expected) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == expected, "committed range settlement output differs from the quote");
     }
-    Ok((points, wallet_index))
+    Ok((points, planned_wallet))
 }

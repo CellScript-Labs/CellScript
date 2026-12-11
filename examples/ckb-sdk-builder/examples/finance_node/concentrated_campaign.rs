@@ -116,7 +116,15 @@ impl Campaign {
         inputs.push(wallet.funding()?);
         let proof = funding.update.position_funding_proof();
         let proof = if self.positions.is_empty() { &[][..] } else { &proof };
-        let outputs = multiple_positions::position_transaction(node, programs, wallet, &inputs, outputs, proof, (label, 4608, 1536))?;
+        let outputs = multiple_positions::position_transaction(
+            node,
+            programs,
+            wallet,
+            &inputs,
+            outputs,
+            proof,
+            (range_recipe::PositionOperation::Open, label, 4608, 1536),
+        )?;
         let position = Position { owner: opening.owner, script, point: outputs[3].clone(), funding: funding.position };
         self.positions.push(position);
         self.ticks = self.ticks.clone().apply_range_update(&funding.update).context("generated range mint tick update")?;
@@ -184,12 +192,13 @@ impl Campaign {
             let change = value(node, point)?.checked_sub(u128::from(amounts[asset])).context("generated donor wallet balance")?;
             outputs.push(token_cell(&programs.asset, node, &self.pool.key.assets[asset], wallet.key, change)?);
         }
-        outputs.push(cell(node.owner(wallet.key), None, vec![]));
         let mut inputs = self.points.to_vec();
         inputs.extend([wallet.a.clone(), wallet.b.clone(), wallet.funding()?]);
-        let tx = node.build(&inputs, outputs, 5, vec![programs.pool.witness(&[Arg::U64(0), Arg::U64(0)])?])?;
-        let (signed, admission) = submit(node, programs, &tx)?;
-        let outputs = node.complete_submitted(&signed, label, admission)?;
+        let candidate = range_recipe::donation(node, programs, wallet.key, &inputs, &outputs)?;
+        outputs.push(cell(node.owner(wallet.key), None, vec![]));
+        let reference = node.build(&inputs, outputs, 5, vec![programs.pool.witness(&[Arg::U64(0), Arg::U64(0)])?])?;
+        let budget = CommitBudget { cycles: 5_000_000, transaction_bytes: 4096, witness_bytes: 512 };
+        let outputs = range_recipe::submit(node, programs, candidate, &reference, label, budget)?;
         self.points = points(&outputs, 0);
         [wallet.a, wallet.b] = points(&outputs, 3);
         self.balances = next;
@@ -220,8 +229,15 @@ impl Campaign {
         }
         let mut inputs = points_before.to_vec();
         inputs.push(wallet.funding()?);
-        let outputs =
-            multiple_positions::position_transaction(node, programs, wallet, &inputs, outputs, &quote.proof, (label, 4352, 1280))?;
+        let outputs = multiple_positions::position_transaction(
+            node,
+            programs,
+            wallet,
+            &inputs,
+            outputs,
+            &quote.proof,
+            (range_recipe::PositionOperation::Collect, label, 4352, 1280),
+        )?;
         self.points = points(&outputs, 0);
         self.balances = settlement.pool;
         position.point = outputs[3].clone();

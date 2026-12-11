@@ -336,6 +336,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut rejected = Vec::new();
     let mut replay = Vec::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
+    let range_recipes = developer["application_compiled_source_hashes"][range_campaign::RECIPE_SOURCE].is_string();
     let mut route = lane.starts_with("route-campaign-").then(|| route_campaign::Campaign::new(root, &developer)).transpose()?;
     let mut migration = lane
         .starts_with("migration-campaign-")
@@ -369,6 +370,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 let step =
                     ledger.commit(dev, &tx, &programs, &network, bootstrap).with_context(|| format!("{name}: campaign ledger"))?;
                 if let Some(range) = &mut range {
+                    if range_recipes {
+                        range.check_recipe(name, dev, arc, lane == "range-campaign-unified")?;
+                    }
                     range.committed(name, dev, &tx, &programs).with_context(|| format!("{name}: signed range transaction"))?;
                 }
                 if let Some(route) = &mut route {

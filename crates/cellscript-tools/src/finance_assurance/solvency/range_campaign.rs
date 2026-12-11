@@ -3,6 +3,8 @@
 use super::*;
 use accounts::asset_amount;
 
+pub(super) const RECIPE_SOURCE: &str = "finance_node/concentrated_range_recipe.rs";
+
 const STOCK: u128 = 100_000;
 const POSITIONS: usize = 4;
 const OPERATIONS: usize = 34;
@@ -83,6 +85,53 @@ impl Campaign {
             _ => {}
         }
         Ok(())
+    }
+
+    pub(super) fn check_recipe(&self, name: &str, dev: &Value, arc: &Value, unified: bool) -> Result<()> {
+        let actions = &dev["recipe"]["definition"]["actions"];
+        let role = |action: &str, port: &str| json!({"action":action, "port":port});
+        let wallet_requires = |action, port| {
+            ensure!(actions["wallet"]["requires"] == json!([role(action, port)]), "{name}: exact wallet result is missing");
+            Ok(())
+        };
+        if name.starts_with("range-campaign-mint-") {
+            claim_swap_batch::compare_recipe(dev, arc, name, 2, 0)?;
+            ensure!(actions["open-position"]["entry"]["location"] == "output", "missing opening Position output projection");
+            return wallet_requires("open-position", "position");
+        }
+        if !name.starts_with("range-campaign-step-") {
+            return Ok(());
+        }
+        let command = self
+            .plan
+            .as_ref()
+            .and_then(|plan| plan["commands"].get(self.postings.len()))
+            .context("range Recipe has no command at this posting")?;
+        match command["kind"].as_str() {
+            Some("swap") => {
+                claim_swap_batch::compare_recipe(dev, arc, name, if unified { 3 } else { 4 }, 0)?;
+                let swap = role("swap", "receipt");
+                let mut reinvest = vec![swap.clone()];
+                if !unified {
+                    reinvest.push(role("fund-reinvestment", "receipt"));
+                    ensure!(actions["fund-reinvestment"]["requires"] == json!([swap]), "missing required swap receipt");
+                }
+                ensure!(actions["reinvest"]["requires"] == json!(reinvest), "range reinvestment changed required receipts");
+                let withdrawals = if number(&command["withdraw"])? == 0 { Vec::new() } else { vec![role("withdraw", "principal")] };
+                ensure!(actions["swap"]["requires"] == json!(withdrawals), "range swap changed its withdrawal dependency");
+                wallet_requires("reinvest", "position")
+            }
+            Some("donate") => {
+                claim_swap_batch::compare_recipe(dev, arc, name, 1, 0)?;
+                wallet_requires("pool", "state")
+            }
+            Some("collect") => {
+                claim_swap_batch::compare_recipe(dev, arc, name, 2, 0)?;
+                ensure!(actions["collect-position-fees"]["entry"]["location"] == "input", "missing predecessor Position projection");
+                wallet_requires("collect-position-fees", "position")
+            }
+            _ => anyhow::bail!("unknown generated range Recipe command"),
+        }
     }
 
     pub(super) fn observed(&mut self, case: &Value, live: &Live, step: &Value, programs: &Programs, unified: bool) -> Result<()> {

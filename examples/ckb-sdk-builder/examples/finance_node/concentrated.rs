@@ -47,6 +47,8 @@ mod funded_genesis;
 mod position_intent;
 #[path = "concentrated_price_observation.rs"]
 mod price_observation;
+#[path = "concentrated_range_recipe.rs"]
+mod range_recipe;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
 pub(super) use funded_genesis::run as run_funded_genesis;
