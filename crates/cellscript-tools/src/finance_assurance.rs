@@ -179,6 +179,7 @@ fn execution_observation(mut value: Value) -> Value {
                         | "elapsed_ms"
                         | "commit_observation_ms"
                         | "dry_run_ms"
+                        | "send_ms"
                         | "block_hash"
                         | "block_number"
                         | "formal_bundle"
