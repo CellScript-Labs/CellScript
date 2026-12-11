@@ -615,13 +615,23 @@ fn transaction_absolute_policy_dispatch_preserves_action_defined_checks() {
     let source = r#"
 module absolute_policy_vm;
 resource Token has store { amount: u64, }
-action keep(witness amount: u64) {
-    require ckb::cell_count(source::group_input(0)) == 1;
-    require ckb::cell_count(source::group_output(0)) == 1;
-    ckb::require_cell_type_hash(source::input(1), ckb::current_script_hash());
-    ckb::require_cell_type_hash(source::output(1), ckb::current_script_hash());
-    require ckb::input::<Token>(1).data.amount == amount;
-    require ckb::output::<Token>(1).data.amount == amount;
+enum CheckMode { Exact, Other, }
+struct Order { amount: u64, limit: u64, }
+action keep(witness order: Order, witness commitment: Hash) {
+    require check_cells(CheckMode::Exact, order, commitment);
+}
+private fn check_cells(mode: CheckMode, order: Order, commitment: Hash) -> bool {
+    if mode != CheckMode::Exact || ckb::cell_count(source::group_input(0)) != 1 || ckb::cell_count(source::group_output(0)) != 1 {
+        return false;
+    }
+    let own_hash = Hash::from_bytes(ckb::current_script_hash().0);
+    ckb::require_cell_type_hash(source::input(1), own_hash);
+    ckb::require_cell_type_hash(source::output(1), own_hash);
+    let witness = witness::bounded_raw(source::input(0), 8);
+    let prior = ckb::input::<Token>(1).data;
+    let next = ckb::output::<Token>(1).data;
+    return (witness.size == 0) && (prior.amount == order.amount) && (next.amount == order.amount)
+        && (order.amount <= order.limit) && (ckb::hash_data_packed(order) == commitment);
 }
 action divide(witness first: u64, witness second: u64) {
     require ckb::cell_count(source::group_input(0)) == 1;
@@ -640,9 +650,31 @@ action divide(witness first: u64, witness second: u64) {
     declaration.layout = None;
     declaration.common_checks.clear();
     declaration.actions = vec![ArtifactAction { tag: 10, action: "keep".into() }, ArtifactAction { tag: 20, action: "divide".into() }];
-    let compile = |declaration| compile_artifact(source, options(), declaration, ExecutableSurfacePolicy::DenyFailClosed).unwrap();
+    let compile = |declaration| {
+        compile_artifact(
+            source,
+            CompileOptions { diagnostics: crate::CompilerDiagnostics::without_optimizations(), ..options() },
+            declaration,
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap()
+    };
     let tagged = compile(declaration.clone());
     let lowering = tagged.verified_lowering_record.as_ref().unwrap();
+    let metadata = serde_json::to_value(&tagged.metadata).unwrap();
+    let mut forged = lowering.typed_semantics.clone();
+    let retained = forged.entries.iter_mut().find(|entry| entry.id == "helper:check_cells").unwrap();
+    let call = retained
+        .blocks
+        .iter_mut()
+        .flat_map(|block| &mut block.operations)
+        .filter_map(|operation| operation.call.as_mut())
+        .find(|call| call.target == "__ckb_cell_count")
+        .unwrap();
+    call.target = "__ckb_process_id".into();
+    let rejected = cellscript_artifact_checker::validate_policy_metadata(&metadata, &forged).unwrap_err();
+    assert!(rejected.message.contains("requires a retained callable body"), "{rejected}");
+
     let mut typed = lowering.typed_semantics.clone();
     let cellscript_artifact_checker::EntryDispatchContract::PolicyWitnessV1(dispatch) = &mut typed.foundation.entry_contract.dispatch
     else {
@@ -650,7 +682,6 @@ action divide(witness first: u64, witness second: u64) {
     };
     assert!(dispatch.variants.iter().all(|variant| variant.input_count.is_none() && variant.output_count.is_none()));
     dispatch.variants[0].input_count = Some(1);
-    let metadata = serde_json::to_value(&tagged.metadata).unwrap();
     assert!(cellscript_artifact_checker::validate_policy_metadata(&metadata, &typed).is_err());
 
     for export in &declaration.actions {
@@ -660,7 +691,11 @@ action divide(witness first: u64, witness second: u64) {
         single.actions.clear();
         let single = compile(single);
         let arguments = match export.tag {
-            10 => vec![EntryWitnessArg::U64(7)],
+            10 => {
+                let order = [7u64.to_le_bytes(), 8u64.to_le_bytes()].concat();
+                let commitment = crate::ckb_blake2b256(&order);
+                vec![EntryWitnessArg::Bytes(order), EntryWitnessArg::Hash(commitment)]
+            }
             20 => vec![EntryWitnessArg::U64(3), EntryWitnessArg::U64(4)],
             _ => unreachable!(),
         };
@@ -691,6 +726,15 @@ action divide(witness first: u64, witness second: u64) {
         }
         for (tag, payload) in [(30, inner.clone()), (export.tag, Vec::new())] {
             let rejected = execute(&tagged, Case::new(export.tag, &[7], valid_outputs), |_, script, _| wrap(script, tag, payload));
+            assert_exit(rejected.unwrap_err(), 25);
+        }
+        if export.tag == 10 {
+            let mut wrong_extent = inner.clone();
+            wrong_extent[8..12].copy_from_slice(&15u32.to_le_bytes());
+            let rejected = execute(&single, Case::new(export.tag, &[7], valid_outputs), |_, _, _| wrong_extent.clone());
+            assert_exit(rejected.unwrap_err(), 25);
+            let rejected =
+                execute(&tagged, Case::new(export.tag, &[7], valid_outputs), |_, script, _| wrap(script, export.tag, wrong_extent));
             assert_exit(rejected.unwrap_err(), 25);
         }
     }

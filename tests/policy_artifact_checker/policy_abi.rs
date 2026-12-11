@@ -1,4 +1,41 @@
 #[test]
+fn policy_fixed_record_borrow_requires_its_exact_adapter_extent() {
+    let source = SOURCE
+        .replace("witness recipient: Address)", "witness recipient: Address, witness order: Order, witness digest: Hash)")
+        .replace("require amount > 0;", "require amount > 0; require hash_order(order) == digest;")
+        + "\nstruct Order { amount: u64, limit: u64, }\nprivate fn hash_order(order: Order) -> Hash { ckb::hash_data_packed(order) }\n";
+    let mut fixture = Fixture::new_source_with(
+        &source,
+        CellScriptEdition::Edition2027,
+        cellscript::CompilerDiagnostics::without_optimizations(),
+        declaration(),
+    );
+    let address = |prefix| {
+        fixture
+            .record
+            .blocks
+            .iter()
+            .find(|block| block.machine_label.as_deref().is_some_and(|label| label.starts_with(prefix)))
+            .unwrap()
+            .range
+            .start
+    };
+    let len = address(".Lentry_witness_schema_len_ok_");
+    let end = address(".Lentry_witness_schema_bytes_ok_");
+    let elf = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+    let extent = elf
+        .instructions
+        .iter()
+        .find(|instruction| (len..end).contains(&instruction.address) && instruction.word == 0x0100_0313)
+        .unwrap()
+        .address;
+    fixture.replace_machine_word(extent, 0x0080_0313);
+    let error = fixture.check().unwrap_err();
+    assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    assert!(error.message.contains("length-prefixed witness record extent differs"), "{error}");
+}
+
+#[test]
 fn typed_outgoing_stack_args_are_bound_to_the_policy_adapter_frame() {
     let declaration = ArtifactDeclaration {
         name: "stack-policy".into(),

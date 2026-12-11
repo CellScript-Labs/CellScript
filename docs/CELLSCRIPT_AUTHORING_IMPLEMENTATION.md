@@ -258,6 +258,14 @@ The profile admits fixed-array indexing, fixed-record projections and
 packed record hashing. Fixed records, `Hash` and `Address` can return
 through the ordinary caller-owned result ABI.
 
+Export-owned ordinary helpers can read fixed Cell data through typed
+views, inspect bounded witness fields and check exact Script identities.
+Local Cell and witness views support these operations while the caller
+interface uses copied values and the existing fixed result transport.
+One-byte fieldless enums use their declared scalar tags. The standalone
+checker proves a tagged adapter's bounded copy and exact length-prefixed
+decoder before admitting a fixed witness record borrowed by a helper.
+
 Retained repetitions require an unsigned counter initialized from a
 constant, a constant upper bound and a one-step advance. The true edge of
 the strict comparison must dominate the advance after the candidate back

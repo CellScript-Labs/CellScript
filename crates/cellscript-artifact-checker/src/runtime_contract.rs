@@ -430,6 +430,52 @@ pub fn return_abi(symbol: &str) -> Option<RuntimeReturnAbi> {
     RuntimeHelper::from_symbol(symbol).map(RuntimeHelper::return_abi)
 }
 
+impl RuntimeHelper {
+    /// Transaction observations and identity requirements for local verifier
+    /// helpers. Admission still checks each operand, result and machine site.
+    pub const fn is_policy_transaction_read(self) -> bool {
+        matches!(
+            self,
+            Self::CkbSourceInput
+                | Self::CkbSourceOutput
+                | Self::CkbSourceGroupInput
+                | Self::CkbSourceGroupOutput
+                | Self::CkbSourceCellDep
+                | Self::CkbCellCount
+                | Self::CkbCellHasType
+                | Self::CkbCellCapacity
+                | Self::CkbCellOccupiedCapacity
+                | Self::CkbCellDataSize
+                | Self::CkbCellDataHashField
+                | Self::CkbCellDataU8
+                | Self::CkbCellDataU32Le
+                | Self::CkbCellDataU64Le
+                | Self::CkbCellDataBytes32
+                | Self::CkbCellDataBlake2bSpan
+                | Self::CkbCellLockHash
+                | Self::CkbCellTypeHash
+                | Self::CkbCellLockHashType
+                | Self::CkbCellTypeHashType
+                | Self::CkbCurrentScriptHash
+                | Self::CkbInputOutPointIndex
+                | Self::CkbInputOutPointTxHash
+                | Self::CkbRequireCellLockHash
+                | Self::CkbRequireCellTypeHash
+                | Self::CkbRequireCellLockScriptHashType
+                | Self::CkbRequireCellTypeScriptHashType
+                | Self::CkbRequireCellTypeArgs32
+                | Self::CkbWitnessBoundedSize
+                | Self::CkbWitnessBoundedU8
+                | Self::CkbWitnessBoundedU32Le
+                | Self::CkbWitnessBoundedU64Le
+                | Self::CkbWitnessBoundedBytes32
+                | Self::CkbWitnessBoundedBlake2b
+                | Self::CkbWitnessU8
+                | Self::CkbWitnessU64Le
+        )
+    }
+}
+
 #[cfg(test)]
 mod coverage_tests {
     use super::*;

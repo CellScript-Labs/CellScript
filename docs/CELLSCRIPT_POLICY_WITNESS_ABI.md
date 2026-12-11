@@ -26,7 +26,9 @@ The supported scalar/Unit helper body and ABI boundaries are recorded in the
 [implementation contract](CELLSCRIPT_AUTHORING_IMPLEMENTATION.md#bounded-persistent-type-policy).
 
 Tagged actions can also call retained ordinary functions over `u128`, fixed
-records, `Hash`, `Address` and the admitted fixed-array parameter types.
+records, one-byte fieldless enums, `Hash`, `Address` and the admitted
+fixed-array parameter types. The callee can inspect fixed Cell data, bounded
+witness bytes and Script identity with the admitted transaction operations.
 Internal calls use the ordinary pointer, length and caller-owned result
 contracts. The policy path checks the retained graph, including counted
 traversal with a constant upper bound and one advance per back edge. The

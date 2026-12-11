@@ -172,25 +172,37 @@ pub(crate) fn verify_fixed_hash_caller(
     callee: &str,
     arguments: &BTreeMap<u32, i64>,
 ) -> Result<bool, CheckerError> {
-    if !matches!(record.typed_semantics.foundation.entry_contract.dispatch, EntryDispatchContract::SingleEntry)
-        || record.typed_semantics.foundation.entry_contract.exact_entry != callee
-        || !record
-            .entries
-            .iter()
-            .any(|entry| entry.id == caller && entry.kind == crate::EntryKind::Wrapper && entry.name == "_cellscript_entry")
-    {
-        return Ok(false);
-    }
+    let Some(wrapper) = record.entries.iter().find(|entry| entry.id == caller) else { return Ok(false) };
+    let contract = &record.typed_semantics.foundation.entry_contract;
+    let policy = match &contract.dispatch {
+        EntryDispatchContract::SingleEntry
+            if contract.exact_entry == callee && wrapper.kind == crate::EntryKind::Wrapper && wrapper.name == "_cellscript_entry" =>
+        {
+            false
+        }
+        EntryDispatchContract::PolicyWitnessV1(dispatch)
+            if wrapper.kind == crate::EntryKind::Runtime
+                && wrapper.name.starts_with(".Lpolicy_action_adapter_")
+                && dispatch.variants.iter().any(|variant| variant.entry_id == callee) =>
+        {
+            // The outer policy proof already ties each adapter to its tag.
+            // The complete transport below checks the exact action call and
+            // excludes any other path to that action.
+            true
+        }
+        _ => return Ok(false),
+    };
     let owner = record
         .typed_semantics
         .entries
         .iter()
         .find(|entry| entry.id == callee)
         .ok_or_else(|| invalid("hash borrower has no exact typed entry"))?;
-    let wrapper =
-        record.entries.iter().find(|entry| entry.id == caller).ok_or_else(|| invalid("hash borrower has no exact entry wrapper"))?;
-    if single::verify_fixed_borrows(record, elf, owner, wrapper, arguments)? {
+    if single::verify_fixed_borrows(record, elf, owner, wrapper, arguments, policy)? {
         return Ok(true);
+    }
+    if policy {
+        return Ok(false);
     }
     let variants = single::verify(record, elf)?;
     let variant = variants.get(&0).ok_or_else(|| invalid("single-entry hash borrow has no decoded parameters"))?;

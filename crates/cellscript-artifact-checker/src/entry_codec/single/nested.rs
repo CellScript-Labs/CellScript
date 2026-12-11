@@ -83,13 +83,14 @@ pub(in crate::entry_codec) fn verify_fixed_borrows(
     entry: &TypedSemanticEntry,
     wrapper: &crate::LoweringEntry,
     borrowed: &BTreeMap<u32, i64>,
+    policy: bool,
 ) -> Result<bool, CheckerError> {
     let uses_framed_records =
         entry.params.iter().any(|param| framed_record_width(record, &crate::checker::canonical_abi_type(&param.ty)).is_some());
     if !uses_framed_records {
         return Ok(false);
     }
-    let arguments = verify_transport(record, elf, entry, wrapper, false)?;
+    let arguments = verify_transport(record, elf, entry, wrapper, policy)?;
     for (&word, &width) in borrowed {
         let matches = arguments.iter().any(|argument| {
             argument.abi == word
@@ -260,7 +261,8 @@ fn verify_transport(
                     c.r(29, 29, 6, 0x6000)?;
                 }
                 if let Some(width) = exact_width {
-                    c.li(6, u64::from(width))?;
+                    c.li(6, u64::from(width))
+                        .map_err(|_| invalid("length-prefixed witness record extent differs from its typed layout"))?;
                     c.b(29, 6, 1, fail)?;
                 }
                 c.i(6, 31, 4)?;

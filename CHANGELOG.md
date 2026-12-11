@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Tagged Type actions can call retained ordinary helpers that read fixed Cell
+data and bounded witnesses, check Script identity, or pass one-byte fieldless
+enums. The standalone checker verifies the exact tagged decoder before
+accepting fixed record arguments borrowed by those helpers.
+
 Transaction-absolute Type artifacts with action-defined coverage can select
 tagged actions through `policy-witness-v1`. Each tag decodes its own witness
 parameters. The standalone checker binds the selected action and its absolute

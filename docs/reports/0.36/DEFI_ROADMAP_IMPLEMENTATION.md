@@ -7047,11 +7047,28 @@ extra group members. Tagged dispatch rejects an unknown tag and a missing
 payload. The independent checker rejects an action-defined variant that
 claims fixed cardinality and a fixed-group variant that omits a count.
 
-A package probe split the existing Position export into ordinary and
-migration actions using the existing verifier functions. Compilation reached
-`valid_migration`, where the retained helper rules rejected transaction
-reads with `E2101`. The deployed migration also compares digests of both
-complete entry payloads under a 512-byte bound. Tagged records bind different
-Script hashes. A tagged design needs to preserve the current order-equality
-check by validating both selected inner payloads. The paired pinned-node
-cost results above cover the existing single-entry deployments.
+Package probes split both Position entries into ordinary and migration
+actions using the existing verifier functions. The compiler now admits
+read-only transaction operations in retained ordinary helpers and the
+one-byte fieldless enum used by settlement. The checker proves the selected
+adapter's length-prefixed record transport before a helper can borrow its
+bytes. The paired VM fixture exercises this path with equal inner witness
+bytes and rejects an incorrect record extent in both dispatches.
+
+Both probes resolved their existing 20-node package graphs. Developer and
+Architect emitted byte-identical ELFs for each Position, and standalone ELF
+and lowering verification passed. Each artifact was 139,088 bytes.
+
+| Tagged Position probe | CKB BLAKE2b-256 artifact hash |
+| --- | --- |
+| Export | `e14b0477aba5296ebfbddd47ff0252233d21ca2b53951c9471f9df2e4c4e7091` |
+| Import | `7c0f21fb81cdd70880dfb9230f89bf9807d224b6f6313ede4943e56304613f65` |
+
+The CLI encoded an ordinary tagged request in 101 bytes. Re-encoding
+the four orders from the signed seed `8231` archive produced equal 364-byte
+inner payloads in two distinct 441-byte envelopes. An envelope containing
+both records took 870 bytes. The deployed migration compares digests of
+both complete entry payloads under a 512-byte bound. Tagged runtime
+qualification still needs exact selection and equality checks for both
+order payloads. The paired pinned-node cost results above cover the
+existing single-entry deployments.

@@ -658,6 +658,17 @@ fn fixed_call_record(ty: &str, typed: &TypedSemanticRecord) -> bool {
     })
 }
 
+fn fixed_call_enum<'a>(ty: &str, typed: &'a TypedSemanticRecord) -> Option<&'a TypedSemanticType> {
+    typed.types.iter().find(|schema| {
+        schema.name == ty
+            && schema.kind == "enum"
+            && schema.tag_width_bytes == Some(1)
+            && schema.encoded_size == Some(1)
+            && !schema.variants.is_empty()
+            && schema.variants.iter().all(|variant| variant.fields.is_empty() && variant.payload_width_bytes == 0)
+    })
+}
+
 fn fixed_call_array_element(ty: &str) -> Option<String> {
     let shape = policy_abi_type(ty, 0).ok()?;
     shape.static_width().and_then(|width| u32::try_from(width).ok())?;
@@ -675,7 +686,10 @@ fn bounded_call_type(ty: &str, typed: &TypedSemanticRecord, fixed_values: bool) 
         || matches!(ty, "unit" | "()")
         || ty.strip_prefix('&').is_some_and(|name| typed.types.iter().any(|schema| schema.name == name))
         || (fixed_values
-            && (matches!(ty, "u128" | "hash" | "address") || fixed_call_record(ty, typed) || fixed_call_array_element(ty).is_some()))
+            && (matches!(ty, "u128" | "hash" | "address")
+                || fixed_call_record(ty, typed)
+                || fixed_call_enum(ty, typed).is_some()
+                || fixed_call_array_element(ty).is_some()))
 }
 
 fn packed_hash_call(call: &TypedSemanticCall, typed: &TypedSemanticRecord) -> bool {
@@ -683,6 +697,12 @@ fn packed_hash_call(call: &TypedSemanticCall, typed: &TypedSemanticRecord) -> bo
         && call.target == crate::runtime_contract::RuntimeHelper::CkbHashDataPacked.symbol()
         && call.return_type == "hash"
         && matches!(call.params.as_slice(), [input] if fixed_call_record(input, typed))
+}
+
+fn transaction_read_call(call: &TypedSemanticCall) -> bool {
+    call.contract == "versioned-runtime-helper"
+        && crate::runtime_contract::RuntimeHelper::from_symbol(&call.target)
+            .is_some_and(crate::runtime_contract::RuntimeHelper::is_policy_transaction_read)
 }
 
 fn calls(entry: &TypedSemanticEntry) -> impl Iterator<Item = Result<&TypedSemanticCall, CheckerError>> {
@@ -747,7 +767,7 @@ fn validate_export_calls<'a>(
             if entry.id == root.id && call.contract == "versioned-runtime-helper" {
                 continue;
             }
-            if entry.kind == "helper" && packed_hash_call(call, typed) {
+            if entry.kind == "helper" && (packed_hash_call(call, typed) || transaction_read_call(call)) {
                 continue;
             }
             let callee = bounded_callee(call, typed, names, true)?;
@@ -806,6 +826,12 @@ fn validate_bounded_callee_body(
         return Err(invalid("policy callee has excessive blocks"));
     }
     let locals = entry.locals.iter().map(|local| (local.id, local.ty.as_str())).collect::<BTreeMap<_, _>>();
+    let types = typed.types.iter().map(|ty| (ty.name.as_str(), ty)).collect::<BTreeMap<_, _>>();
+    let data_view = |ty: &str| {
+        crate::cell_data_view::schema(ty)
+            .or_else(|| ty.strip_prefix("InputView<").or_else(|| ty.strip_prefix("OutputView<"))?.strip_suffix('>'))
+            .is_some_and(|schema| crate::cell_data_view::fixed_cell_width(schema, &types).is_some())
+    };
     for block in &entry.blocks {
         if block
             .runtime_error
@@ -815,16 +841,30 @@ fn validate_bounded_callee_body(
             return Err(invalid("policy callee has a failure outside the terminal contract"));
         }
         for operation in &block.operations {
+            let enum_tag_equals = |value: &TypedSemanticOperand, tag: &TypedSemanticOperand| {
+                fixed_call_enum(&value.ty, typed)
+                    .zip(tag.constant.as_ref().and_then(u64_constant))
+                    .is_some_and(|(layout, tag)| layout.variants.iter().any(|variant| u64::from(variant.tag) == tag))
+            };
             let fixed_eq = fixed_values
                 && operation.opcode == "binary"
                 && matches!(&operation.detail, TypedSemanticOperationDetail::BinaryOperator { operator } if matches!(operator.as_str(), "eq" | "ne"))
-                && matches!(operation.operands.as_slice(), [left, right] if left.ty == right.ty
-                    && (matches!(left.ty.as_str(), "hash" | "address") || fixed_call_record(&left.ty, typed)));
+                && matches!(operation.operands.as_slice(), [left, right]
+                    if (left.ty == right.ty && (matches!(left.ty.as_str(), "hash" | "address")
+                        || fixed_call_record(&left.ty, typed) || fixed_call_enum(&left.ty, typed).is_some()))
+                        || enum_tag_equals(left, right) || enum_tag_equals(right, left));
             let bounded = |ty: &str| {
                 if operation.opcode == "binary" && !fixed_eq {
                     scalar_call_type(ty) || (fixed_values && ty == "u128")
                 } else {
                     bounded_call_type(ty, typed, fixed_values)
+                        || (fixed_values
+                            && (data_view(ty)
+                                || crate::view_types::parse_witness_bytes_view_type(
+                                    ty,
+                                    crate::view_types::WitnessViewSyntax::TrimArguments,
+                                )
+                                .is_some_and(|view| view.maximum <= 65_536)))
                 }
             };
             let empty_tuple = operation.opcode == "tuple"
@@ -835,8 +875,18 @@ fn validate_bounded_callee_body(
                 && match operation.opcode.as_str() {
                     "tuple" => {
                         matches!(operation.destinations.as_slice(), [id] if locals.get(id).is_some_and(|ty| fixed_call_record(ty, typed)))
+                            || matches!((operation.destinations.as_slice(), operation.operands.as_slice()), ([id], [value])
+                                if locals.get(id).is_some_and(|ty| matches!(*ty, "hash" | "address"))
+                                    && value.ty == "[u8; 32]")
                     }
-                    "field-access" => matches!(operation.operands.as_slice(), [receiver] if fixed_call_record(&receiver.ty, typed)),
+                    "field-access" => matches!(
+                        (operation.operands.as_slice(), &operation.detail),
+                        ([receiver], TypedSemanticOperationDetail::Field { name })
+                            if fixed_call_record(&receiver.ty, typed)
+                                || (data_view(&receiver.ty)
+                                    && crate::cell_data_view::field_type(&receiver.ty, name, &types).is_some())
+                                || (matches!(receiver.ty.as_str(), "hash" | "address") && name == "0")
+                    ),
                     "index" => matches!((operation.operands.as_slice(), operation.destinations.as_slice()), ([array, index], [id])
                         if scalar_call_type(&index.ty)
                             && fixed_call_array_element(&array.ty).is_some_and(|element| locals.get(id) == Some(&element.as_str()))),

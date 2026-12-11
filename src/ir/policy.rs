@@ -13,6 +13,11 @@ use cellscript_artifact_checker::counted_loops::{self, Limit, Write};
 const MAX_COMMON_CALL_DEPTH: usize = 256;
 const MAX_COMMON_CALLEE_BLOCKS: usize = 262_144;
 
+struct PolicyLayouts<'a> {
+    fixed: aggregate_storage::FixedNominalLayouts,
+    enums: &'a HashMap<String, IrEnumLayout>,
+}
+
 pub(super) fn validate_artifact_selection(module: &IrModule, declaration: &ArtifactDeclaration) -> Result<()> {
     if declaration.canonicalized()? != *declaration {
         return Err(policy_error("selected artifact declaration is not numerically canonical"));
@@ -100,7 +105,7 @@ pub(crate) fn bind_artifact_policy(module: &mut IrModule, declaration: &Artifact
         // policy restriction, not a new limit on ordinary/scoped exports.
         validate_common_call_depth(&action.body, &action.name, &actions, &helpers, &mut BTreeSet::new(), &mut common_suffix_depths)?;
     }
-    let layouts = fixed_nominal_layouts(module);
+    let layouts = PolicyLayouts { fixed: fixed_nominal_layouts(module), enums: &module.enum_layouts };
     for (entries, fixed_values) in [(exports, Some(&layouts)), (common_checks, None)] {
         let mut visited = BTreeSet::new();
         let mut active = BTreeSet::new();
@@ -455,7 +460,7 @@ fn validate_calls<'a>(
     body: &IrBody,
     owner: &str,
     allow_unretained: bool,
-    fixed_values: Option<&aggregate_storage::FixedNominalLayouts>,
+    fixed_values: Option<&PolicyLayouts<'_>>,
     actions: &BTreeMap<&'a str, &'a IrAction>,
     helpers: &BTreeMap<&'a str, &'a IrFunction>,
     cell_types: &BTreeSet<&str>,
@@ -510,14 +515,26 @@ fn bounded_value_type(ty: &IrType) -> bool {
         || matches!(ty, IrType::Tuple(items) if items.is_empty())
 }
 
-fn fixed_record(ty: &IrType, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
-    matches!(ty, IrType::Named(name) if layouts.is_some_and(|layouts| layouts.records.contains_key(name)))
+fn fixed_record(ty: &IrType, layouts: Option<&PolicyLayouts<'_>>) -> bool {
+    matches!(ty, IrType::Named(name) if layouts.is_some_and(|layouts| layouts.fixed.records.contains_key(name)))
 }
 
-fn caller_value_type(ty: &IrType, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
+fn unit_enum<'a>(ty: &IrType, layouts: Option<&PolicyLayouts<'a>>) -> Option<&'a IrEnumLayout> {
+    let IrType::Named(name) = ty else { return None };
+    layouts?.enums.get(name).filter(|layout| {
+        !layout.contains_linear_payload
+            && layout.tag_width == 1
+            && layout.encoded_size == 1
+            && !layout.variants.is_empty()
+            && layout.variants.iter().all(|variant| variant.fields.is_empty() && variant.payload_width == 0)
+    })
+}
+
+fn caller_value_type(ty: &IrType, layouts: Option<&PolicyLayouts<'_>>) -> bool {
     bounded_value_type(ty)
         || (layouts.is_some() && (matches!(ty, IrType::U128 | IrType::Hash | IrType::Address) || fixed_call_array(ty)))
         || fixed_record(ty, layouts)
+        || unit_enum(ty, layouts).is_some()
 }
 
 fn fixed_call_array(ty: &IrType) -> bool {
@@ -536,7 +553,7 @@ fn fixed_call_array(ty: &IrType) -> bool {
     ) && fixed_layout_width(ty).is_some()
 }
 
-fn caller_value(operand: &IrOperand, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
+fn caller_value(operand: &IrOperand, layouts: Option<&PolicyLayouts<'_>>) -> bool {
     match operand {
         IrOperand::Var(var) => caller_value_type(&var.ty, layouts),
         IrOperand::Const(IrConst::Unit) => true,
@@ -549,7 +566,7 @@ fn validate_bounded_signature(
     name: &str,
     params: &[IrParam],
     return_type: Option<&IrType>,
-    layouts: Option<&aggregate_storage::FixedNominalLayouts>,
+    layouts: Option<&PolicyLayouts<'_>>,
 ) -> Result<()> {
     if let Some(param) = params.iter().find(|param| param.is_mut || matches!(param.ty, IrType::MutRef(_))) {
         return Err(policy_error(format!("callee '{name}' has a mutable parameter '{}' outside the policy call ABI", param.name)));
@@ -570,8 +587,11 @@ fn validate_bounded_body(
     body: &IrBody,
     helpers: &BTreeMap<&str, &IrFunction>,
     actions: &BTreeMap<&str, &IrAction>,
-    layouts: Option<&aggregate_storage::FixedNominalLayouts>,
+    layouts: Option<&PolicyLayouts<'_>>,
 ) -> Result<()> {
+    use crate::ast::ContextView;
+    use cellscript_artifact_checker::runtime_contract::RuntimeHelper;
+
     if has_lifecycle(body) || !body.cell_bindings.is_empty() || !body.bounded_collection_ops.is_empty() {
         return Err(policy_error(format!(
             "callee '{name}' owns physical Cell operations; policy calls currently support caller-bound values only"
@@ -598,19 +618,55 @@ fn validate_bounded_body(
             return Err(policy_error(format!("callee '{name}' returns a value outside the bounded policy call ABI")));
         }
         for instruction in &block.instructions {
-            let value = |operand: &IrOperand| caller_value(operand, layouts);
-            let ty = |ty: &IrType| caller_value_type(ty, layouts);
+            let ty = |ty: &IrType| {
+                caller_value_type(ty, layouts)
+                    || (layouts.is_some()
+                        && (matches!(
+                            ty,
+                            IrType::Context(
+                                ContextView::Input(_)
+                                    | ContextView::Output(_)
+                                    | ContextView::CellData(_)
+                                    | ContextView::CellDepData(_)
+                            )
+                        ) || matches!(ty, IrType::WitnessBytes(view) if view.maximum <= 65_536)))
+            };
+            let value = |operand: &IrOperand| match operand {
+                IrOperand::Var(var) => ty(&var.ty),
+                _ => caller_value(operand, layouts),
+            };
             let safe = match instruction {
-                IrInstruction::LoadConst { dest, value: constant } => ty(&dest.ty) && value(&IrOperand::Const(constant.clone())),
+                IrInstruction::LoadConst { dest, value: constant } => {
+                    if let Some(layout) = unit_enum(&dest.ty, layouts) {
+                        matches!(constant, IrConst::U64(tag) if layout.variants.iter().any(|variant| u64::from(variant.tag) == *tag))
+                    } else {
+                        ty(&dest.ty) && value(&IrOperand::Const(constant.clone()))
+                    }
+                }
                 IrInstruction::LoadVar { dest, .. } => ty(&dest.ty),
                 IrInstruction::StoreVar { src, .. } => value(src),
                 IrInstruction::Move { dest, src } => ty(&dest.ty) && value(src),
                 IrInstruction::Tuple { dest, fields } => {
                     (fields.is_empty() && (dest.ty == IrType::Unit || matches!(&dest.ty, IrType::Tuple(items) if items.is_empty())))
-                        || (fixed_record(&dest.ty, layouts) && fields.iter().all(value))
+                        || (layouts.is_some()
+                            && matches!(dest.ty, IrType::Hash | IrType::Address)
+                            && matches!(fields.as_slice(), [IrOperand::Var(input)] if matches!(&input.ty, IrType::Array(element, 32) if **element == IrType::U8)))
+                        || (fixed_record(&dest.ty, layouts) && fields.iter().all(|field| caller_value(field, layouts)))
                 }
-                IrInstruction::FieldAccess { dest, obj: IrOperand::Var(object), .. } => {
-                    fixed_record(&object.ty, layouts) && ty(&dest.ty)
+                IrInstruction::FieldAccess { dest, obj: IrOperand::Var(object), field } => {
+                    let owner = &object.ty;
+                    let projection = match (owner, &dest.ty) {
+                        (
+                            IrType::Context(ContextView::Input(schema) | ContextView::Output(schema)),
+                            IrType::Context(ContextView::CellData(data)),
+                        ) => field == "data" && schema == data,
+                        (IrType::Context(ContextView::CellData(_) | ContextView::CellDepData(_)), _) => {
+                            caller_value_type(&dest.ty, layouts)
+                        }
+                        (IrType::Hash | IrType::Address, IrType::Array(element, 32)) => field == "0" && **element == IrType::U8,
+                        _ => false,
+                    };
+                    (fixed_record(owner, layouts) && caller_value_type(&dest.ty, layouts)) || (layouts.is_some() && projection)
                 }
                 IrInstruction::Index { dest, arr: IrOperand::Var(array), idx } => {
                     layouts.is_some()
@@ -627,16 +683,20 @@ fn validate_bounded_body(
                             && same_fixed_comparison_type(left, right, layouts))
                 }
                 IrInstruction::Unary { op: UnaryOp::Not, dest, operand } => ty(&dest.ty) && bounded_scalar(operand),
-                IrInstruction::Call { dest, func, args } => {
-                    if func.runtime_helper() == Some(cellscript_artifact_checker::runtime_contract::RuntimeHelper::CkbHashDataPacked) {
+                IrInstruction::Call { dest, func, args } => match func.runtime_helper() {
+                    Some(RuntimeHelper::CkbHashDataPacked) => {
                         dest.as_ref().is_some_and(|dest| dest.ty == IrType::Hash)
                             && matches!(args.as_slice(), [IrOperand::Var(input)] if fixed_record(&input.ty, layouts))
-                    } else {
-                        func.function_symbol().is_some_and(|name| helpers.contains_key(name) || actions.contains_key(name))
-                            && dest.as_ref().is_none_or(|dest| ty(&dest.ty))
-                            && args.iter().all(value)
                     }
-                }
+                    Some(helper) if layouts.is_some() && helper.is_policy_transaction_read() => {
+                        dest.as_ref().is_none_or(|dest| ty(&dest.ty)) && args.iter().all(value)
+                    }
+                    _ => {
+                        func.function_symbol().is_some_and(|name| helpers.contains_key(name) || actions.contains_key(name))
+                            && dest.as_ref().is_none_or(|dest| caller_value_type(&dest.ty, layouts))
+                            && args.iter().all(|arg| caller_value(arg, layouts))
+                    }
+                },
                 _ => false,
             };
             if !safe {
@@ -700,7 +760,7 @@ fn counted_block(block: &IrBlock) -> counted_loops::Block<usize> {
     }
 }
 
-fn same_fixed_comparison_type(left: &IrOperand, right: &IrOperand, layouts: Option<&aggregate_storage::FixedNominalLayouts>) -> bool {
+fn same_fixed_comparison_type(left: &IrOperand, right: &IrOperand, layouts: Option<&PolicyLayouts<'_>>) -> bool {
     fn ty(operand: &IrOperand) -> Option<&IrType> {
         match operand {
             IrOperand::Var(var) => Some(&var.ty),
@@ -709,8 +769,16 @@ fn same_fixed_comparison_type(left: &IrOperand, right: &IrOperand, layouts: Opti
             _ => None,
         }
     }
-    ty(left)
-        .is_some_and(|left| Some(left) == ty(right) && (fixed_record(left, layouts) || matches!(left, IrType::Hash | IrType::Address)))
+    let matching_tag = |value: &IrOperand, tag: &IrOperand| {
+        matches!(tag, IrOperand::Const(IrConst::U64(tag))
+            if ty(value).and_then(|ty| unit_enum(ty, layouts)).is_some_and(|layout|
+                layout.variants.iter().any(|variant| u64::from(variant.tag) == *tag)))
+    };
+    ty(left).is_some_and(|left| {
+        Some(left) == ty(right)
+            && (fixed_record(left, layouts) || unit_enum(left, layouts).is_some() || matches!(left, IrType::Hash | IrType::Address))
+    }) || matching_tag(left, right)
+        || matching_tag(right, left)
 }
 
 fn operand_is_u128(operand: &IrOperand) -> bool {
