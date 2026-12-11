@@ -156,6 +156,8 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     let mut rejected = BTreeSet::new();
     let mut reconciled = None;
     let mut opens = 0;
+    let recipe_source = "finance_node/recipe_builder.rs";
+    let has_recipe = [developer, architect].iter().any(|run| run["application_compiled_source_hashes"][recipe_source].is_string());
     for (dev, arc) in paired_cases(developer, architect)? {
         let name = dev["case"].as_str().context("missing mixed swap case")?;
         let has_bundle = compare_case(dev, arc, name)?;
@@ -172,6 +174,9 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
                     has_bundle && dev["capacity"]["fee_shannons"] == FEE && committed.insert(name, dev).is_none(),
                     "missing or duplicate mixed swap commit"
                 );
+                if has_recipe {
+                    compare_recipe(dev, arc, name, usize::from(name != SERIAL_WALLET), 1 + usize::from(name == ATOMIC))?;
+                }
             }
             "mixed-claim-swap-reconciled" => {
                 ensure!(

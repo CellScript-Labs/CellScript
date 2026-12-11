@@ -1,20 +1,98 @@
-//! Lower the named Claim swap Actions using the existing domain encoders.
+//! Bind Claim swap Actions and existing domain encoders to named Recipe slots.
 
 use super::*;
+use crate::recipe_builder::{Candidate, RecipeBuilder};
 use cellscript::protocol_bundle::{
-    recipe::{Recipe, RecipeAction, RecipeEntry, RecipePlan, RecipeRole},
+    recipe::{RecipeAction, RecipeEntry, RecipeRole},
     ProtocolCellLocation, ProtocolEntryIdentity, ProtocolEntryKind, ProtocolScriptRole,
 };
-use std::collections::BTreeMap;
 
 const CLAIM_INPUTS: [&str; 3] = ["vault", "backing", "ticket"];
 const CLAIM_OUTPUTS: [&str; 4] = ["vault", "backing", "payout", "residual"];
 const POOL_PORTS: [&str; 3] = ["pool", "reserve_a", "reserve_b"];
 
-pub(super) struct Candidate {
-    pub transaction: TransactionView,
-    pub definition: Recipe,
-    pub layout: RecipePlan,
+pub(super) fn pool_entry(programs: &Programs, script: &packed::Script) -> Result<RecipeEntry> {
+    Ok(RecipeEntry {
+        location: ProtocolCellLocation::Input,
+        port: "pool".into(),
+        slot_action: None,
+        entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Lock, name: programs.pool.pool.entry.clone() },
+        script_role: ProtocolScriptRole::Lock,
+        script: bundle::script_identity(script)?,
+    })
+}
+
+pub(super) fn add_claim<'a>(
+    recipe: &mut RecipeBuilder<'a>,
+    node: &Backend,
+    programs: &'a Programs,
+    index: usize,
+    leg: &Leg,
+    snapshot: &ClaimSwapLeg,
+    quote: &ClaimSwapQuote,
+) -> Result<String> {
+    let exchange = format!("exchange-{index}");
+    let redeem = format!("redeem-{index}");
+    let swap = format!("swap-{index}");
+    let payout = RecipeRole::new(&redeem, "payout");
+    recipe.action(
+        &exchange,
+        RecipeAction {
+            children: vec![redeem.clone(), swap.clone()],
+            requires: vec![payout.clone(), RecipeRole::new(&swap, "pool")],
+            ..Default::default()
+        },
+        [],
+        [],
+    )?;
+    let (claim_outputs, pool_outputs) = claim_swap_outputs(node, programs, leg, quote)?;
+    recipe.action(
+        &redeem,
+        RecipeAction {
+            inputs: CLAIM_INPUTS.map(str::to_owned).into(),
+            outputs: CLAIM_OUTPUTS.map(str::to_owned).into(),
+            entry: Some(RecipeEntry {
+                location: ProtocolCellLocation::Input,
+                port: "ticket".into(),
+                slot_action: None,
+                entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Action, name: programs.claims.entry.clone() },
+                script_role: ProtocolScriptRole::Type,
+                script: bundle::script_identity(&leg.vault.layout.claim_type)?,
+            }),
+            ..Default::default()
+        },
+        snapshot.inputs[..3].iter().cloned(),
+        claim_outputs,
+    )?;
+    recipe.action(
+        &swap,
+        RecipeAction {
+            inputs: POOL_PORTS.map(str::to_owned).into(),
+            outputs: POOL_PORTS.map(str::to_owned).into(),
+            requires: vec![payout],
+            entry: Some(pool_entry(programs, &leg.pool.controller)?),
+            ..Default::default()
+        },
+        snapshot.inputs[3..].iter().cloned(),
+        pool_outputs,
+    )?;
+    recipe.witnesses([RecipeRole::new(&redeem, "vault"), RecipeRole::new(&redeem, "ticket")], move |_, layout| {
+        let vault = layout.input_index(&redeem, "vault")? as u64;
+        let successor = layout.output_index(&redeem, "vault")? as u64;
+        programs
+            .witness(&[(0, vault, successor), (1, vault, successor)])?
+            .try_into()
+            .ok()
+            .context("Claim entry must encode two witnesses")
+    });
+    let direction = leg.direction;
+    let amount = SwapAmount::ExactOutput { output: quote.swap.amount_out, maximum_input: quote.maximum_input };
+    recipe.witnesses([RecipeRole::new(&swap, "pool")], move |_, layout| {
+        let input = layout.input_index(&swap, "pool")? as u64;
+        let output = layout.output_index(&swap, "pool")? as u64;
+        Ok([protocol::composed_swap_witness(&programs.pool, [input, output], direction, amount)?])
+    });
+    Ok(exchange)
 }
 
 pub(super) fn candidate(
@@ -27,100 +105,13 @@ pub(super) fn candidate(
     quotes: &[ClaimSwapQuote],
 ) -> Result<Candidate> {
     ensure!(legs.len() == snapshots.len() && legs.len() == quotes.len(), "Claim Recipe legs, snapshots and quotes differ");
-    let mut actions = BTreeMap::new();
-    let mut children = Vec::new();
-    let mut inputs = BTreeMap::new();
-    let mut outputs = BTreeMap::new();
-    for (i, ((leg, snapshot), quote)) in legs.iter().zip(snapshots).zip(quotes).enumerate() {
-        let exchange = format!("exchange-{i}");
-        let redeem = format!("redeem-{i}");
-        let swap = format!("swap-{i}");
-        actions.insert(
-            exchange.clone(),
-            RecipeAction {
-                children: vec![redeem.clone(), swap.clone()],
-                requires: vec![RecipeRole::new(&redeem, "payout"), RecipeRole::new(&swap, "pool")],
-                ..Default::default()
-            },
-        );
-        let payout = RecipeRole::new(&redeem, "payout");
-        actions.insert(
-            redeem.clone(),
-            RecipeAction {
-                inputs: CLAIM_INPUTS.map(str::to_owned).into(),
-                outputs: CLAIM_OUTPUTS.map(str::to_owned).into(),
-                entry: Some(RecipeEntry {
-                    location: ProtocolCellLocation::Input,
-                    port: "ticket".into(),
-                    slot_action: None,
-                    entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Action, name: programs.claims.entry.clone() },
-                    script_role: ProtocolScriptRole::Type,
-                    script: bundle::script_identity(&leg.vault.layout.claim_type)?,
-                }),
-                ..Default::default()
-            },
-        );
-        actions.insert(
-            swap.clone(),
-            RecipeAction {
-                inputs: POOL_PORTS.map(str::to_owned).into(),
-                outputs: POOL_PORTS.map(str::to_owned).into(),
-                requires: vec![payout],
-                entry: Some(RecipeEntry {
-                    location: ProtocolCellLocation::Input,
-                    port: "pool".into(),
-                    slot_action: None,
-                    entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Lock, name: programs.pool.pool.entry.clone() },
-                    script_role: ProtocolScriptRole::Lock,
-                    script: bundle::script_identity(&leg.pool.controller)?,
-                }),
-                ..Default::default()
-            },
-        );
-        children.push(exchange);
-        let (claim, pool) = claim_swap_outputs(node, programs, leg, quote)?;
-        inputs.extend(
-            CLAIM_INPUTS.into_iter().zip(&snapshot.inputs[..3]).map(|(name, input)| (RecipeRole::new(&redeem, name), input.clone())),
-        );
-        inputs.extend(
-            POOL_PORTS.into_iter().zip(&snapshot.inputs[3..]).map(|(name, input)| (RecipeRole::new(&swap, name), input.clone())),
-        );
-        outputs.extend(CLAIM_OUTPUTS.into_iter().zip(claim).map(|(name, output)| (RecipeRole::new(&redeem, name), output)));
-        outputs.extend(POOL_PORTS.into_iter().zip(pool).map(|(name, output)| (RecipeRole::new(&swap, name), output)));
-    }
-    actions
-        .insert("fee".into(), RecipeAction { inputs: vec!["funding".into()], outputs: vec!["change".into()], ..Default::default() });
-    children.push("fee".into());
-    actions.insert("batch".into(), RecipeAction { children, ..Default::default() });
-    inputs.insert(RecipeRole::new("fee", "funding"), fee);
-    outputs.insert(RecipeRole::new("fee", "change"), cell(node.owner(payer), None, vec![]));
-
-    let definition = Recipe { roots: vec!["batch".into()], actions, typed_results: BTreeMap::new() };
-    let layout = definition.plan()?;
-    let inputs = layout.bind_inputs(inputs)?;
-    let outputs = layout.bind_outputs(outputs)?;
-    let mut witnesses = vec![packed::WitnessArgs::default(); inputs.len()];
-    for (i, (leg, quote)) in legs.iter().zip(quotes).enumerate() {
-        let redeem = format!("redeem-{i}");
-        let swap = format!("swap-{i}");
-        let vault = layout.input_index(&redeem, "vault")?;
-        let ticket = layout.input_index(&redeem, "ticket")?;
-        let vault_successor = layout.output_index(&redeem, "vault")?;
-        for (index, witness) in [vault, ticket]
-            .into_iter()
-            .zip(programs.witness(&[(0, vault as u64, vault_successor as u64), (1, vault as u64, vault_successor as u64)])?)
-        {
-            witnesses[index] = witness;
-        }
-        let pool = layout.input_index(&swap, "pool")?;
-        let pool_successor = layout.output_index(&swap, "pool")?;
-        witnesses[pool] = protocol::composed_swap_witness(
-            &programs.pool,
-            [pool as u64, pool_successor as u64],
-            leg.direction,
-            SwapAmount::ExactOutput { output: quote.swap.amount_out, maximum_input: quote.maximum_input },
-        )?;
-    }
-    let transaction = node.build(&inputs, outputs, layout.output_index("fee", "change")?, witnesses)?;
-    Ok(Candidate { transaction, definition, layout })
+    let mut recipe = RecipeBuilder::default();
+    let actions = legs
+        .iter()
+        .zip(snapshots)
+        .zip(quotes)
+        .enumerate()
+        .map(|(i, ((leg, snapshot), quote))| add_claim(&mut recipe, node, programs, i, leg, snapshot, quote))
+        .collect::<Result<Vec<_>>>()?;
+    recipe.finish(node, payer, fee, actions)
 }

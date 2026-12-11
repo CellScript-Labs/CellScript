@@ -363,6 +363,17 @@ pub(super) fn submit_prepared_with_budget(
     budget: &CommitBudget,
 ) -> Result<Vec<packed::OutPoint>> {
     let (signed, signing) = prepared.sign(installed, node)?;
+    commit_prepared(node, prepared, signed, signing, label, budget)
+}
+
+pub(super) fn commit_prepared(
+    node: &mut Backend,
+    prepared: Prepared,
+    signed: TransactionView,
+    signing: ProtocolBundleSignedTransactionEvidence,
+    label: &str,
+    budget: &CommitBudget,
+) -> Result<Vec<packed::OutPoint>> {
     let capacity = capacity_report(&signed, &prepared.observed_inputs)
         .map_err(|error| anyhow::anyhow!("signed transaction capacity: {error:?}"))?;
     ensure!(capacity.fee == FEE, "signed transaction fee differs from the funding plan");

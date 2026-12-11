@@ -2,11 +2,14 @@
 
 use super::*;
 use crate::claim_swap_plan::{quote_mixed_swaps, WalletSwapLeg, WalletSwapQuote};
+use crate::recipe_builder::RecipeBuilder;
+use cellscript::protocol_bundle::recipe::{RecipeAction, RecipeRole};
 
 const WALLET_OUTPUT: u128 = 276;
 const CLAIM_OUTPUT: u128 = 301;
 const CLAIM_OUTPUTS: usize = 7;
 const WALLET_OUTPUTS: usize = 6;
+const WALLET_SWAP: &str = "wallet-swap";
 
 struct WalletLeg {
     pool: Pool,
@@ -55,6 +58,45 @@ impl WalletLeg {
         args[2] = cellscript::EntryWitnessArg::U64(output_base);
         programs.pool.pool.witness(&args)
     }
+
+    fn add_to_recipe<'a>(
+        &'a self,
+        recipe: &mut RecipeBuilder<'a>,
+        node: &Backend,
+        programs: &'a Programs,
+        snapshot: &WalletSwapLeg,
+        quote: &WalletSwapQuote,
+    ) -> Result<()> {
+        recipe.action(
+            WALLET_SWAP,
+            RecipeAction {
+                inputs: ["pool", "reserve_a", "reserve_b", "funding", "asset_a", "asset_b"].map(str::to_owned).into(),
+                outputs: ["pool", "reserve_a", "reserve_b", "asset_a", "asset_b", "change"].map(str::to_owned).into(),
+                entry: Some(recipe::pool_entry(programs, &self.pool.controller)?),
+                ..Default::default()
+            },
+            snapshot.inputs.iter().cloned(),
+            wallet_outputs(node, programs, self, quote)?,
+        )?;
+        let maximum = snapshot.maximum_input;
+        recipe.witnesses([RecipeRole::new(WALLET_SWAP, "pool")], move |node, layout| {
+            let input = layout.input_index(WALLET_SWAP, "pool")? as u64;
+            let output = layout.output_index(WALLET_SWAP, "pool")? as u64;
+            Ok([self.witness(node, programs, [input, output], maximum)?])
+        });
+        Ok(())
+    }
+}
+
+fn wallet_outputs(node: &Backend, programs: &Programs, leg: &WalletLeg, quote: &WalletSwapQuote) -> Result<[Cell; WALLET_OUTPUTS]> {
+    let [state, reserve_a, reserve_b] = pool_successor(node, programs, &leg.pool, quote.swap.next, leg.pool.revision + 1)?;
+    let asset = |index: usize| {
+        let (_, data) = token_cell(&programs.pool.asset, node, &leg.pool.assets[index], leg.owner, quote.balances[index])?;
+        let (input, _) = node.live.get(&leg.assets[index]).context("missing wallet asset predecessor")?;
+        Ok::<Cell, anyhow::Error>((input.clone(), data))
+    };
+    let change = node.live.get(&leg.funding).context("missing wallet funding predecessor")?.clone();
+    Ok([state, reserve_a, reserve_b, asset(0)?, asset(1)?, change])
 }
 
 fn append_wallet(
@@ -67,13 +109,7 @@ fn append_wallet(
 ) -> Result<()> {
     let bases = [transaction.inputs.len() as u64, transaction.outputs.len() as u64];
     transaction.inputs.extend(snapshot.inputs.iter().cloned());
-    transaction.outputs.extend(pool_successor(node, programs, &leg.pool, quote.swap.next, leg.pool.revision + 1)?);
-    for (index, point) in leg.assets.iter().enumerate() {
-        let (_, data) = token_cell(&programs.pool.asset, node, &leg.pool.assets[index], leg.owner, quote.balances[index])?;
-        let (input, _) = node.live.get(point).context("missing wallet asset predecessor")?;
-        transaction.outputs.push((input.clone(), data));
-    }
-    transaction.outputs.push(node.live.get(&leg.funding).context("missing wallet funding predecessor")?.clone());
+    transaction.outputs.extend(wallet_outputs(node, programs, leg, quote)?);
     transaction.witnesses.push(leg.witness(node, programs, bases, snapshot.maximum_input)?);
     transaction.witnesses.extend(std::iter::repeat_with(packed::WitnessArgs::default).take(5));
     Ok(())
@@ -187,23 +223,37 @@ fn execute(
     let predecessors = [node.refresh(&wallet.assets[0])?.0, node.refresh(&wallet.assets[1])?.0, node.refresh(&wallet.funding)?.0];
     let (claim_quote, wallet_quote) = quote_mixed_swaps(&claim_snapshot, &wallet_snapshot)?;
     let capacity = u64::from(node.refresh(&claim.ticket)?.0.capacity());
+    let installed = programs.all();
     let mut claim_tx = SwapTransaction::default();
     claim_tx.append_claim(node, programs, claim, &claim_snapshot, &claim_quote)?;
+    let mut claim_recipe = RecipeBuilder::default();
+    let claim_action = recipe::add_claim(&mut claim_recipe, node, programs, 0, claim, &claim_snapshot, &claim_quote)?;
+    let fee = payer.funding()?;
     let (claim_points, wallet_points) = if atomic {
         append_wallet(&mut claim_tx, node, programs, wallet, &wallet_snapshot, &wallet_quote)?;
-        let transaction = claim_tx.finish(node, payer.key, payer.funding()?)?;
-        reject_altered_limits_and_outputs(node, programs, &transaction, wallet, &wallet_quote)?;
-        let points = bundle::submit_checked_with_budget(node, &programs.all(), &transaction, "mixed-claim-swap-atomic", &BUDGET)?;
+        wallet.add_to_recipe(&mut claim_recipe, node, programs, &wallet_snapshot, &wallet_quote)?;
+        let planned = claim_recipe.finish(node, payer.key, fee.clone(), vec![claim_action, WALLET_SWAP.into()])?;
+        let reference = claim_tx.finish(node, payer.key, fee)?;
+        let prepared = planned.prepare(node, &installed, &reference)?;
+        reject_altered_limits_and_outputs(node, programs, &planned.transaction, wallet, &wallet_quote)?;
+        let points = planned.submit(node, &installed, prepared, &reference, "mixed-claim-swap-atomic", &BUDGET)?;
         (points[..CLAIM_OUTPUTS].to_vec(), points[CLAIM_OUTPUTS..CLAIM_OUTPUTS + WALLET_OUTPUTS].to_vec())
     } else {
         let mut wallet_tx = SwapTransaction::default();
         append_wallet(&mut wallet_tx, node, programs, wallet, &wallet_snapshot, &wallet_quote)?;
-        let claim_tx = claim_tx.finish(node, payer.key, payer.funding()?)?;
+        let mut wallet_recipe = RecipeBuilder::default();
+        wallet.add_to_recipe(&mut wallet_recipe, node, programs, &wallet_snapshot, &wallet_quote)?;
+        let planned_claim = claim_recipe.finish(node, payer.key, fee.clone(), vec![claim_action])?;
+        let reference_claim = claim_tx.finish(node, payer.key, fee)?;
+        let prepared = planned_claim.prepare(node, &installed, &reference_claim)?;
         let claim_points =
-            bundle::submit_checked_with_budget(node, &programs.all(), &claim_tx, "mixed-claim-swap-sequential-claim", &BUDGET)?;
-        let wallet_tx = wallet_tx.finish(node, payer.key, payer.funding()?)?;
+            planned_claim.submit(node, &installed, prepared, &reference_claim, "mixed-claim-swap-sequential-claim", &BUDGET)?;
+        let fee = payer.funding()?;
+        let planned_wallet = wallet_recipe.finish(node, payer.key, fee.clone(), vec![WALLET_SWAP.into()])?;
+        let reference_wallet = wallet_tx.finish(node, payer.key, fee)?;
+        let prepared = planned_wallet.prepare(node, &installed, &reference_wallet)?;
         let wallet_points =
-            bundle::submit_checked_with_budget(node, &programs.all(), &wallet_tx, "mixed-claim-swap-sequential-wallet", &BUDGET)?;
+            planned_wallet.submit(node, &installed, prepared, &reference_wallet, "mixed-claim-swap-sequential-wallet", &BUDGET)?;
         (claim_points[..CLAIM_OUTPUTS].to_vec(), wallet_points[..WALLET_OUTPUTS].to_vec())
     };
     Ok((

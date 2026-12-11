@@ -142,6 +142,8 @@ mod protocol;
 #[path = "../../finance_client/quote.rs"]
 #[allow(dead_code)]
 mod quote;
+#[path = "finance_node/recipe_builder.rs"]
+mod recipe_builder;
 #[path = "../../finance_client/recovery.rs"]
 #[allow(dead_code)]
 mod recovery;
@@ -844,6 +846,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/wallet_deadlines.rs", include_str!("finance_node/wallet_deadlines.rs")),
         ("finance_node/claim_swap_batch.rs", include_str!("finance_node/claim_swap_batch.rs")),
         ("finance_node/claim_swap_recipe.rs", include_str!("finance_node/claim_swap_recipe.rs")),
+        ("finance_node/recipe_builder.rs", include_str!("finance_node/recipe_builder.rs")),
         ("protocol_bundle/recipe.rs", include_str!("../../../src/protocol_bundle/recipe.rs")),
         ("protocol_bundle/recipe/results.rs", include_str!("../../../src/protocol_bundle/recipe/results.rs")),
         ("finance_node/mixed_claim_swap.rs", include_str!("finance_node/mixed_claim_swap.rs")),

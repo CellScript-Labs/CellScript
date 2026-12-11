@@ -300,8 +300,9 @@ fn execute(node: &mut Backend, programs: &Programs, payer: &mut Wallet, legs: &m
     let fee = payer.funding()?;
     let planned = recipe::candidate(node, programs, payer.key, fee.clone(), legs, &plan, &quotes)?;
     let legacy = candidate(node, programs, payer.key, fee, legs, &plan, &quotes)?;
+    let installed = programs.all();
+    let prepared = planned.prepare(node, &installed, &legacy)?;
     let tx = &planned.transaction;
-    ensure!(tx.data().as_slice() == legacy.data().as_slice(), "Recipe changed the unsigned Claim settlement");
     if legs.len() == MAX_LEGS {
         let mut cap_probe = legs[1].snapshot(node, programs, quotes[1].swap.amount_in - 1)?;
         ensure!(quote_claim_swaps(std::slice::from_ref(&cap_probe)).is_err(), "SDK admitted an insufficient exact-output cap");
@@ -312,25 +313,15 @@ fn execute(node: &mut Backend, programs: &Programs, payer: &mut Wallet, legs: &m
         );
         reject_batch_changes(node, programs, tx, legs, &quotes)?;
     }
-    let installed = programs.all();
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &installed, node, tx)?;
-    let checked = &prepared.report["offline_report"];
-    let checked_bundle = serde_json::from_value(checked["bundle"].clone())?;
-    planned.layout.check_bundle(&checked_bundle)?;
     if let [first, _] = legs {
+        let checked_bundle = crate::recipe_builder::checked_bundle(&prepared)?;
         let mut misbound = planned.definition.clone();
         let entry =
             misbound.actions.get_mut("redeem-1").and_then(|action| action.entry.as_mut()).context("missing second Claim Action")?;
         entry.script = bundle::script_identity(&first.vault.layout.claim_type)?;
         ensure!(misbound.plan()?.check_bundle(&checked_bundle).is_err(), "Recipe bound the second Claim to the first Claim's Script");
     }
-    let bundle_hash = checked["bundle_hash"].clone();
-    let expected_signed = node.sign(&legacy)?;
-    let points = bundle::submit_prepared_with_budget(node, &installed, prepared, label, &BUDGET)?;
-    let committed = node.records.last_mut().context("missing committed Claim settlement")?;
-    ensure!(committed["transaction"] == prefixed(expected_signed.data().as_slice()), "Recipe changed the signed Claim settlement");
-    committed["recipe"] = json!({"definition":planned.definition,"layout":planned.layout,"bundle_hash":bundle_hash,
-        "reference_signed_hash":prefixed(&ckb_hash::blake2b_256(expected_signed.data().as_slice()))});
+    let points = planned.submit(node, &installed, prepared, &legacy, label, &BUDGET)?;
     legs.iter_mut()
         .zip(&quotes)
         .zip(capacities)
