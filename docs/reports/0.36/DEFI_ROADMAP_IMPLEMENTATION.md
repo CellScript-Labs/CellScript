@@ -7740,3 +7740,80 @@ bound. The tagged Position ELF was 141,096 bytes, compared with 137,568 to
 137,608 bytes for the single-entry ELF. The unified receipt reduces rebalanced
 settlement costs under both dispatch formats. The application integration
 uses named artifacts in `Cell.toml` and a frozen package build.
+
+## DeFi roadmap final acceptance
+
+The final campaign ran ten affected lanes in Developer and Architect mode
+from CellScript commit `c3c99403c016dec71565812b170dac4941fb760a`. All 20
+private-node runs used the same application and compiler binaries, CKB
+0.207.0 at `f7fa4436737756f97a24e254f22c13a36316ecea`, and CKB SDK Rust
+v5.1.0 at `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Each run retained
+an unchanged compiler snapshot.
+[Final acceptance scope](https://github.com/CellScript-Labs/CellScript/issues/79)
+
+- **Pool discovery.** Both multi-pool receipt designs recovered the same
+  origins, reserves, ordered quote and signed settlement through a node
+  reorganization. Origin reuse read zero origin blocks on the first branch,
+  after rollback and on the replacement branch. The full scans read 34,
+  31 and 35 blocks respectively. The solvency checks replayed both signed
+  histories through the pool, Position and wallet Cells.
+  [Catalog fixture](#catalog-origin-reuse-across-a-chain-reorganization)
+- **Commands and intents.** Paired replay reconciled the ordered batch,
+  both Position migration receipt routes and both nonce-race winners
+  against the signed Cells. The one-operation case passed preflight,
+  the eight-operation settlement confirmed, and the zero- and
+  nine-operation receipts and failed selected rebalance were rejected.
+  The revoked or already consumed intent candidates stayed rejected.
+  [Command fixtures](#signed-command-boundaries-and-competing-nonces)
+- **Time, prices and Positions.** Both temporal runs met all six lower
+  bounds and included the historical HeaderDep control after the local
+  cutoff. Each temporal run derived its timestamp thresholds from its
+  own node. Wallet deadline replay matched the already signed relay
+  controls. Both concentrated receipt designs recovered price observations
+  through rollback and re-inclusion. Their shared Position observers
+  returned the exact restored Cell and both subscribers received the
+  rollback. Decoding the signed closure transactions independently
+  reconciled the original capacity, the refund and the transaction fee.
+  [Recovery fixtures](#time-price-history-and-position-recovery)
+
+The paired admission checks completed 54 Developer frozen-source bundle
+replays and independent production verification of 74 Architect ELF
+instances. The two solvency reports each reconciled 20 committed balance
+sheets and six rejections with no ledger advance.
+
+Each resource measurement below uses cycles, serialized transaction bytes
+and witness bytes. The listed fixture ceilings are checked at admission.
+
+| Settlement | Cycles | Transaction bytes | Witness bytes | Fixture ceilings in the same order |
+| --- | ---: | ---: | ---: | --- |
+| Two-pool Position batch, partitioned | 17,065,443 | 18,121 | 8,624 | 28,000,000 / 20,480 / 13,312 |
+| Two-pool Position batch, complete replay | 19,827,878 | 18,121 | 8,624 | 28,000,000 / 20,480 / 13,312 |
+| Eight-command batch | 9,005,174 | 8,971 | 4,662 | 16,000,000 / 14,336 / 10,240 |
+| Rebuilt Position migration, split receipt | 5,019,523 | 10,810 | 5,063 | 12,000,000 / 16,384 / 8,192 |
+| Rebuilt Position migration, unified receipt | 4,914,807 | 10,423 | 5,019 | 12,000,000 / 16,384 / 8,192 |
+| Re-included closure, two receipt Types | 1,692,623 | 889 | 129 | 1,900,000 / 1,800 / 256 |
+| Re-included closure, one receipt Type | 1,692,443 | 852 | 129 | 1,900,000 / 1,800 / 256 |
+
+The signed-intent admission check recorded 7,796,422 cycles, 3,400
+transaction bytes and 413 witness bytes for the rebuilt detached intent.
+
+The node report identities below bind the evidence to the retained runs.
+
+| Node lane | Developer report SHA-256 | Architect report SHA-256 |
+| --- | --- | --- |
+| `concentrated-multi-position-batch` | `f26dacf69604dba0e701c47d888f25405f948194973543cd5b88efacc77852b5` | `6e1b16d4a74c3077ffd51b15b12d63dd8aa89ac85ef5d24176d1b5055804bbbb` |
+| `concentrated-multi-position-batch-replay` | `f711e751dc1f313fb84d0040fb455e46103b3e628d890a2e45683b3c66e9e539` | `853c4d8779623468f5c636b2faa7c0da278e8e4019adf3c15ac767596a881270` |
+| `concentrated-ordered-batch` | `e516487d33337200f16274abffb6872dfc19535e81774efd18a0e2b1892ea17d` | `af868ecd0cc5f9a11cd75ee84aaecda87685471fa0e71d91cd691a34d1a2e0ba` |
+| `concentrated-position-migration-split` | `8a6f3a86f905dc931a57dd57da28eeb4d90b7fc7ea86f41d7606a9a001124801` | `a6664559fc603194854f966be8e6ed261983a66d4dfaf78939a1f00dbd3ee619` |
+| `concentrated-position-migration-unified` | `ce54474463f8192b8ad05a0417d14e95466197ec70942f56e6953d42cb6f9eb5` | `3adcdb6398c5736dea08d3eff9fe2b08fab251728e39a329046ddc52d9d65a52` |
+| `signed-intent` | `72d96e6a6a362e77f9e774550dba12a5cf116cf63b16dae739ae77de27ef238b` | `df3e76f13a4bfc6e1f4e2f8422e18270d952985a3a085efd753ddecac7eaa417` |
+| `concentrated-pool` | `274206261d49836a5476af269911c83f3756565f5cc0cf809fff7902241b6c39` | `32be08bc87c3ec06ed0e7281521f355abef77da4056f9d40c187527bb3cc9457` |
+| `concentrated-unified` | `496953399ead220c18f00922f7b1152e22d05fd26dcf9343adb9e85488f1a738` | `a5f84919f4d9cec023a929e4bbdc30dec1d07c80d6815d56f7b07db24ef7ca63` |
+| `wallet-deadlines` | `e2adc8b0d410dc71fae8b54c221064af497cbc502d456abea2f43b1a270ec324` | `84f433bf4aa53eb579c3a329f46a9d07da3345130194be5eedc98fe08ab190c5` |
+| `temporal` | `bc48650dfc72fded7b777b05d89802febc7fdf41e92b425640c8ea8a060407ac` | `0cf126984b2ae9ba8a837669ac502c9efca88ceea1c2731b74d14b5638ced54f` |
+
+The solvency report SHA-256 digests are
+`0330ba57b07884569d5ed4fc981384ff6b8546f4239dcef600d6383e882abeb9`
+for partitioned verification and
+`a2def4b424b5373d563421682dd04dd7a7bf8eb29fd74c7c0655ef37a3b175a3`
+for complete replay.
