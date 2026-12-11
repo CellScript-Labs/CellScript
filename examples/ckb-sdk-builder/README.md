@@ -1591,6 +1591,45 @@ bundles and verifies Architect artifacts through the standalone checker.
 
 [Hook contract and transaction roles](../finance/route-hook/README.md)
 
+### Replay financial solvency across a signed history
+
+`check-finance-solvency` consumes a Developer run and its paired Architect
+run from the [pinned-node fixture](#disposable-financial-node-example). Pass
+the compiler snapshot from that pair. The command writes a versioned JSON
+report with the signed transaction identities, committed balance sheets,
+deployment OutPoints and rejected candidates.
+
+```bash
+lane=concentrated-mixed-extension-child
+for assurance in compiled independent; do
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /absolute/path/to/pinned-ckb-source \
+    --ckb-bin /absolute/path/to/pinned-ckb \
+    --cellc /absolute/path/to/cellc \
+    --lane "$lane" --artifact-assurance "$assurance" \
+    --run-dir "target/$lane-$assurance"
+done
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-solvency "target/$lane-compiled" "target/$lane-independent" \
+  --cellc "target/$lane-compiled/toolchain/cellc" --output "target/$lane-solvency.json"
+```
+
+Use `concentrated-mixed-extension-type` for Type delivery, then run
+`compare-finance-concentrated-extension` on the two pairs to compare the
+verified settlement economics. The solvency command also accepts
+`concentrated-multi-position-batch` and
+`concentrated-multi-position-batch-replay`, which have their own
+`compare-finance-ordered-batch-architectures` command, and `backed-claims`.
+
+Each checkpoint replays the exact signed transaction and derives the live
+Cell set from prior outputs. The accounting model independently checks
+asset issuance and conservation, backing by individual vault, reserve
+allocation, and capacity including occupied storage and transaction fees.
+The report leaves cycle measurements empty when the node did not return a
+cost for a rejected candidate.
+
+[Financial model and evidence scope](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#stateful-differential-solvency)
+
 ### Atomic concentrated Position migration
 
 ```bash

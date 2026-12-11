@@ -220,6 +220,15 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Rebuild a paired node run's live Cells and reconcile assets, custody and liabilities at every commitment.
+    CheckFinanceSolvency {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Compare partitioned and complete curve replay for the signed multi-pool batch.
     CompareFinanceOrderedBatchArchitectures {
         partitioned_developer: PathBuf,
@@ -699,6 +708,12 @@ fn main() -> ExitCode {
                 &receipt_architect,
                 &cellc,
             ) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckFinanceSolvency { developer_dir, architect_dir, cellc, output } => {
+            match finance_assurance::solvency::check(&developer_dir, &architect_dir, &cellc, &output) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

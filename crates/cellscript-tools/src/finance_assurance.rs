@@ -31,6 +31,7 @@ pub mod native_pool_storage;
 mod ordered_settlement;
 pub mod price_observation;
 pub mod route_hook;
+pub mod solvency;
 pub mod tick_recovery;
 pub mod wallet_deadlines;
 
@@ -272,7 +273,22 @@ fn run_cellc(command: &mut Command) -> Result<Value> {
     serde_json::from_slice(&output.stdout).with_context(|| format!("parse output of {command:?}"))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArtifactScope {
+    Compilation,
+    Deployment,
+}
+
 fn artifact_inventory(directory: &Path, declared: &serde_json::Map<String, Value>, independent: bool) -> Result<BTreeSet<String>> {
+    artifact_inventory_for_scope(directory, declared, independent, ArtifactScope::Compilation)
+}
+
+fn artifact_inventory_for_scope(
+    directory: &Path,
+    declared: &serde_json::Map<String, Value>,
+    independent: bool,
+    scope: ArtifactScope,
+) -> Result<BTreeSet<String>> {
     let mut elfs = BTreeSet::new();
     let mut sidecars = BTreeSet::new();
     let mut expected_sidecars = BTreeSet::new();
@@ -280,10 +296,12 @@ fn artifact_inventory(directory: &Path, declared: &serde_json::Map<String, Value
         let entry = entry?;
         let name = entry.file_name().into_string().map_err(|_| anyhow::anyhow!("non-UTF8 artifact name"))?;
         if let Some(stem) = name.strip_suffix(".elf") {
-            let digest = hex0x(&ckb_blake2b256(&fs::read(entry.path())?)?);
-            ensure!(declared.get(stem).and_then(Value::as_str) == Some(digest.as_str()), "{name}: declared ELF hash differs");
-            elfs.insert(name.clone());
             expected_sidecars.extend([format!("{name}.lowering.json"), format!("{name}.sourcemap.json")]);
+            if scope == ArtifactScope::Compilation || declared.contains_key(stem) {
+                let digest = hex0x(&ckb_blake2b256(&fs::read(entry.path())?)?);
+                ensure!(declared.get(stem).and_then(Value::as_str) == Some(digest.as_str()), "{name}: declared ELF hash differs");
+                elfs.insert(name.clone());
+            }
         } else if name.ends_with(".lowering.json") || name.ends_with(".sourcemap.json") {
             sidecars.insert(name);
         }
@@ -390,12 +408,35 @@ fn qualify_pair(
     cellc: &Path,
     replay: DeveloperReplay,
 ) -> Result<()> {
+    qualify_pair_for_scope(
+        developer_dir,
+        architect_dir,
+        developer,
+        architect,
+        settlements,
+        cellc,
+        (replay, ArtifactScope::Compilation),
+    )
+}
+
+fn qualify_pair_for_scope(
+    developer_dir: &Path,
+    architect_dir: &Path,
+    developer: &Value,
+    architect: &Value,
+    settlements: &[&Value],
+    cellc: &Path,
+    (replay, scope): (DeveloperReplay, ArtifactScope),
+) -> Result<()> {
     let developer_artifacts = developer_dir.join("artifacts");
     let architect_artifacts = architect_dir.join("artifacts");
     let developer_hashes = developer["protocol_elf_hashes"].as_object().context("missing Developer ELF inventory")?;
     let architect_hashes = architect["protocol_elf_hashes"].as_object().context("missing Architect ELF inventory")?;
-    let elfs = artifact_inventory(&developer_artifacts, developer_hashes, false)?;
-    ensure!(elfs == artifact_inventory(&architect_artifacts, architect_hashes, true)?, "paired ELF inventories differ");
+    let elfs = artifact_inventory_for_scope(&developer_artifacts, developer_hashes, false, scope)?;
+    ensure!(
+        elfs == artifact_inventory_for_scope(&architect_artifacts, architect_hashes, true, scope)?,
+        "paired ELF inventories differ"
+    );
     let cellc = cellc.canonicalize()?;
     ensure!(
         developer["compiler_binary_hash"] == hex0x(&ckb_blake2b256(&fs::read(&cellc)?)?),

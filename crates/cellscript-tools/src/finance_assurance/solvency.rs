@@ -1,0 +1,296 @@
+//! Reconstruct finite signed node histories before checking financial obligations.
+
+mod accounts;
+
+use super::{
+    delegated_settlement::{reserve_amount, word},
+    inventory_returns::observed_inputs,
+    ordered_settlement::{output, signed, Cell, MAX_AMOUNT},
+    *,
+};
+use ckb_types::prelude::*;
+use serde_json::json;
+
+use crate::ckb_devnet::ALWAYS_SUCCESS_CODE_HASH;
+use accounts::{capacity, issue, snapshot, Programs};
+
+type Live = BTreeMap<packed::OutPoint, Cell>;
+
+const LANES: &[&str] = &[
+    "backed-claims",
+    "concentrated-mixed-extension-child",
+    "concentrated-mixed-extension-type",
+    "concentrated-multi-position-batch",
+    "concentrated-multi-position-batch-replay",
+];
+
+fn number(value: &Value) -> Result<u64> {
+    if let Some(count) = value.as_u64() {
+        return Ok(count);
+    }
+    let hex = value.as_str().and_then(|raw| raw.strip_prefix("0x")).context("missing node quantity")?;
+    Ok(u64::from_str_radix(hex, 16)?)
+}
+
+fn check_commitment(case: &Value, tip: &mut Option<(u64, u64)>) -> Result<()> {
+    let record = &case["commitment"];
+    let position = (number(&record["block_number"])?, number(&record["tx_index"])?);
+    ensure!(
+        record["status"] == "committed" && hex_field(record, "block_hash")?.len() == 32 && tip.is_none_or(|last| position > last),
+        "committed transactions are outside canonical campaign block order"
+    );
+    *tip = Some(position);
+    Ok(())
+}
+
+fn compare_case(developer: &Value, architect: &Value, name: &str) -> Result<()> {
+    for field in [
+        "case",
+        "status",
+        "transaction",
+        "inputs",
+        "raw_transaction_hash",
+        "serialized_transaction_hash",
+        "transaction_bytes",
+        "witness_bytes",
+        "capacity",
+        "expected_verifier_code_hashes",
+        "transaction_cycles",
+        "submitted",
+    ] {
+        ensure!(developer[field] == architect[field], "{name}: paired {field} differs");
+    }
+    for field in ["node_admission", "observation"] {
+        ensure!(
+            execution_observation(developer[field].clone()) == execution_observation(architect[field].clone()),
+            "{name}: paired {field} differs"
+        );
+    }
+    Ok(())
+}
+
+fn payout(case: &Value, incoming: u128, outgoing: u128) -> Result<(u128, u64)> {
+    let fee = incoming.checked_sub(outgoing).context("transaction created unbacked CKB")?;
+    let admission = &case["node_admission"];
+    let pool = &admission["tx_pool"];
+    let fee_field = pool.get("fee_shannons").unwrap_or(&pool["fee"]);
+    ensure!(fee == u128::from(number(fee_field)?), "node fee differs from signed capacity debit");
+    if let Some(record) = case.get("capacity") {
+        ensure!(
+            u128::from(number(&record["input_total_shannons"])?) == incoming
+                && u128::from(number(&record["output_total_shannons"])?) == outgoing
+                && u128::from(number(&record["fee_shannons"])?) == fee,
+            "reported capacity partition differs from signed Cells"
+        );
+    }
+    let cycles = admission["signed_node_execution"].get("aggregate_cycles").unwrap_or(&admission["estimate_cycles"]["cycles"]);
+    let cycles = number(cycles)?;
+    let pooled = pool.get("tx_pool_cycles").unwrap_or(&pool["cycles"]);
+    ensure!(cycles > 0 && number(pooled)? == cycles, "node and pool execution costs differ");
+    Ok((fee, cycles))
+}
+
+#[derive(Default)]
+struct Ledger {
+    live: Live,
+    spent: BTreeSet<packed::OutPoint>,
+    issued: BTreeMap<packed::Byte32, u128>,
+    anchored_capacity: u128,
+    cumulative_fees: u128,
+}
+
+impl Ledger {
+    fn inputs(&mut self, case: &Value, raw: &packed::RawTransaction, allow_seed: bool) -> Result<Vec<Cell>> {
+        let observed = observed_inputs(raw, case)?;
+        let mut unique = BTreeSet::new();
+        for (input, cell) in raw.inputs().into_iter().zip(&observed) {
+            let point = input.previous_output();
+            ensure!(unique.insert(point.clone()) && !self.spent.contains(&point), "duplicate or already spent campaign input");
+            match self.live.get(&point) {
+                Some(prior) => ensure!(prior == cell, "resolved input differs from its signed predecessor"),
+                None => {
+                    let lock = cell.0.lock();
+                    ensure!(
+                        allow_seed
+                            && cell.0.type_().is_none()
+                            && cell.1.is_empty()
+                            && lock.hash_type().as_slice() == [0]
+                            && hex0x(lock.code_hash().as_slice()) == ALWAYS_SUCCESS_CODE_HASH,
+                        "input has no recorded campaign predecessor"
+                    );
+                    self.anchored_capacity += capacity(cell);
+                }
+            }
+        }
+        Ok(observed)
+    }
+
+    fn commit(
+        &mut self,
+        case: &Value,
+        tx: &packed::Transaction,
+        programs: &Programs,
+        network: &[u8],
+        bootstrap: bool,
+    ) -> Result<Value> {
+        let raw = tx.raw();
+        let inputs = self.inputs(case, &raw, bootstrap)?;
+        ensure!(raw.outputs().len() == raw.outputs_data().len(), "output data is incomplete");
+        let outputs = (0..raw.outputs().len()).map(|slot| output(&raw, slot)).collect::<Result<Vec<_>>>()?;
+        let (fee, cycles) = payout(case, inputs.iter().map(capacity).sum(), outputs.iter().map(capacity).sum())?;
+        issue(&mut self.issued, programs, &inputs, &outputs)?;
+        self.cumulative_fees += fee;
+        for input in raw.inputs() {
+            let point = input.previous_output();
+            self.live.remove(&point);
+            self.spent.insert(point);
+        }
+        for (slot, cell) in outputs.into_iter().enumerate() {
+            let point = packed::OutPoint::new(raw.calc_tx_hash(), u32::try_from(slot)?);
+            ensure!(!self.spent.contains(&point) && self.live.insert(point, cell).is_none(), "duplicate signed successor");
+        }
+        let sheet = snapshot(programs, &self.live, &self.issued, network)?;
+        ensure!(
+            self.anchored_capacity.checked_sub(self.cumulative_fees) == Some(sheet.capacity_shannons),
+            "campaign capacity does not reconcile with anchored funding and fees"
+        );
+        Ok(json!({
+            "case": case["case"],
+            "signed_bytes_hash": case["serialized_transaction_hash"],
+            "transaction_hash": case["raw_transaction_hash"],
+            "cycles": cycles,
+            "transaction_bytes": tx.as_slice().len(),
+            "witness_bytes": witness_size(tx),
+            "fee_shannons": fee,
+            "cumulative_fee_shannons": self.cumulative_fees,
+            "live_cells": self.live.len(),
+            "accounts": sheet,
+        }))
+    }
+}
+
+fn witness_size(tx: &packed::Transaction) -> usize {
+    tx.witnesses().into_iter().map(|witness| witness.raw_data().len()).sum()
+}
+
+fn validate_signed(case: &Value) -> Result<packed::Transaction> {
+    let tx = signed(case)?;
+    ensure!(
+        hex_field(case, "serialized_transaction_hash")? == ckb_blake2b256(tx.as_slice())?,
+        "signed transaction bytes differ from their reported hash"
+    );
+    if case["status"] == "node-committed" {
+        ensure!(
+            case["transaction_bytes"] == tx.as_slice().len() && case["witness_bytes"] == witness_size(&tx),
+            "signed transaction or witness extent differs from its reported size"
+        );
+    }
+    Ok(tx)
+}
+
+pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destination: &Path) -> Result<()> {
+    let (developer, architect) = load_pair(developer_dir, architect_dir)?;
+    let lane = developer["selected_lane"].as_str().context("missing solvency campaign lane")?;
+    ensure!(LANES.contains(&lane), "unsupported solvency campaign {lane}");
+    let programs = Programs::read(&developer)?;
+    let network = hex_field(&developer, "genesis_header_hash")?;
+    ensure!(network.len() == 32, "invalid campaign network identity");
+
+    let mut dev_tip = None;
+    let mut arc_tip = None;
+    let mut ledger = Ledger::default();
+    let mut kicked_off = false;
+    let mut archive = BTreeMap::new();
+    let mut steps = Vec::new();
+    let mut rejected = Vec::new();
+    let mut replay = Vec::new();
+    for (dev, arc) in paired_cases(&developer, &architect)? {
+        let name = dev["case"].as_str().context("missing campaign case name")?;
+        ensure!(dev["case"] == arc["case"] && dev["status"] == arc["status"], "{name}: paired case order differs");
+        match dev["status"].as_str() {
+            Some("node-committed") => {
+                compare_case(dev, arc, name)?;
+                check_commitment(dev, &mut dev_tip)?;
+                check_commitment(arc, &mut arc_tip)?;
+                let bootstrap = name.starts_with(BOOTSTRAP);
+                ensure!(!bootstrap || !kicked_off, "bootstrap funding appeared after campaign execution");
+                kicked_off |= !bootstrap;
+                let tx = validate_signed(dev)?;
+                let step =
+                    ledger.commit(dev, &tx, &programs, &network, bootstrap).with_context(|| format!("{name}: campaign ledger"))?;
+                steps.push(step);
+                if bootstrap {
+                    archive.insert(name, dev);
+                }
+                if compare_bundle(dev, arc, name)? {
+                    replay.push(dev);
+                }
+            }
+            Some("node-dry-run-rejected") => {
+                compare_case(dev, arc, name)?;
+                ensure!(
+                    dev["submitted"] == false && dev["observation"]["matched_expected"] == true,
+                    "{name}: missing recorded node refusal"
+                );
+                let tx = validate_signed(dev)?;
+                ledger.inputs(dev, &tx.raw(), false).with_context(|| format!("{name}: rejected predecessor"))?;
+                rejected.push(json!({
+                    "case": name,
+                    "after_committed_steps": steps.len(),
+                    "signed_bytes_hash": dev["serialized_transaction_hash"],
+                    "rejection": dev["observation"]["expected"],
+                    "measured_cycles": dev["transaction_cycles"],
+                    "transaction_bytes": tx.as_slice().len(),
+                    "witness_bytes": witness_size(&tx),
+                }));
+            }
+            Some("matched") => {}
+            other => anyhow::bail!("{name}: unsupported campaign observation {other:?}"),
+        }
+    }
+    ensure!(!replay.is_empty() && !ledger.issued.is_empty(), "campaign lacks signed financial evidence");
+
+    let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
+    let requested = hashes.values().map(|hash| hash.as_str().context("missing deployed program hash")).collect::<Result<Vec<_>>>()?;
+    let executables = bootstrap_executables(&archive, &requested)?;
+    let mut signed_code_cells = 0;
+    for case in archive.values() {
+        signed_code_cells += signed(case)?.raw().outputs_data().into_iter().filter(|data| !data.raw_data().is_empty()).count();
+    }
+    ensure!(
+        executables.len() == requested.len() && executables.len() == signed_code_cells,
+        "program inventory differs from the signed deployments"
+    );
+    qualify_pair_for_scope(
+        developer_dir,
+        architect_dir,
+        &developer,
+        &architect,
+        &replay,
+        cellc,
+        (DeveloperReplay::Shared, ArtifactScope::Deployment),
+    )?;
+
+    let digest = |dir: &Path| -> Result<String> { Ok(hex0x(&ckb_blake2b256(&fs::read(dir.join("finance-node-report.json"))?)?)) };
+    let report = json!({
+        "schema": "cellscript-finance-solvency-replay-v1",
+        "status": "passed",
+        "lane": lane,
+        "evidence_tier": "stateful-local-node",
+        "genesis_header_hash": developer["genesis_header_hash"],
+        "ckb_binary_hash": developer["ckb_binary_hash"],
+        "compiler_binary_hash": developer["compiler_binary_hash"],
+        "application_binary_hash": developer["application_binary_hash"],
+        "model_blake2b": hex0x(&ckb_blake2b256(include_bytes!("solvency/accounts.rs"))?),
+        "replay_blake2b": hex0x(&ckb_blake2b256(include_bytes!("solvency.rs"))?),
+        "developer_report_blake2b": digest(developer_dir)?,
+        "architect_report_blake2b": digest(architect_dir)?,
+        "frozen_bundle_replays": replay.len(),
+        "verified_artifacts": executables.into_iter().map(|(hash, point)| (hash, hex0x(point.as_slice()))).collect::<BTreeMap<_, _>>(),
+        "anchored_capacity_shannons": ledger.anchored_capacity,
+        "steps": steps,
+        "rejected": rejected,
+    });
+    fs::write(destination, serde_json::to_vec_pretty(&report)?).with_context(|| format!("write {}", destination.display()))?;
+    Ok(())
+}

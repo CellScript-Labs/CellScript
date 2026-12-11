@@ -55,6 +55,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement for the original, return-delta and shared-LP profiles. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. The [governed fee reader](#live-concentrated-fee-policy-quotes) prices from the current policy Cell and joins the authenticated tick state at the same tip. [Bounded discovery for governed swaps](#governed-quotes-in-bounded-route-discovery) carries the exact order and dependencies through signing for all three custody profiles. [Live extension charge and rebate routes](#live-concentrated-extension-routes) cover the single-swap wallet and Claim receipts under both extension architectures. [Live ordered extension quotes](#live-ordered-extension-batch-quotes) also cover both wallet and mixed wallet-Claim pairs. [Live multi-pool ledger quotes](#live-multi-pool-ledger-quotes) cover wallet, Claim and Position openings and re-quote the original transcript when the tip advances. Other extension policies still need their own quote coverage. |
 | [#78](https://github.com/CellScript-Labs/CellScript/issues/78) | The [same-manager route hook](#same-manager-hook-across-two-pools) composes a public check-only extension with two separately held pools. Exact-child and Type receipt delivery have matched signed-node evidence. Independent human review of the broader extension corpus remains open. |
+| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconstructs committed Cell histories and reconciles physical reserves, position liquidity, Claim backing and occupied CKB at each checkpoint. Its admitted campaign profiles and remaining oracle work are recorded separately. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -6432,3 +6433,62 @@ remain open for the broader extension corpus.
 | Receipt Type | Architect | `89308bfe8a21973e34c97fb8920e1df4146eaaf644ec123da347fedc1e43b48f` |
 
 [Hook contract](../../../examples/finance/route-hook/README.md) · [Pinned-node reproduction](../../../examples/ckb-sdk-builder/README.md#one-manager-across-two-pools)
+
+### Stateful differential solvency
+
+The [independent model](../../../crates/cellscript-tools/src/finance_assurance/solvency/accounts.rs)
+reads packed Cell data and live outputs. It has no dependency on the code
+used by the SDK to quote or build a settlement. The replay consumes the
+observed untyped miner funding at bootstrap and authenticates every later
+resolved input against a prior signed output by exact OutPoint and bytes.
+It checks signed and raw transaction hashes, prevents spending a predecessor
+twice, and applies only reported node commitments. Rejected dry-runs check
+the same live predecessors without advancing the ledger.
+
+| Profile | Independently reconciled accounts |
+| --- | --- |
+| Mixed concentrated extension with a wallet and a Claim | Exact asset issuance, wallet balances, each Claim class and its vault, range Positions and the independently backed extension. The six concentrated reserve categories are principal, Position fees, protocol fees, extension fees, Claim backing and idle surplus. |
+| Ordered multi-pool Position settlement | Both distinct pool reserve cohorts and their positions, all wallet asset accounts and separate Claim vaults before and after the ordered settlement. The model derives active liquidity from the exact live Position ranges and compares crystallized Position fees with the owning pool's allocation. |
+| Typed and native backed Claims | Each issued ticket class, its own typed reserve or native shannons, the constant-product reserves and LP supply, and capacity by full Lock hash. Occupied storage, native Claim backing and other unoccupied capacity sum to the physical Cell capacity. |
+
+| Paired node campaign | Commitments per run | Rejected candidates per run |
+| --- | ---: | ---: |
+| Mixed extension, exact child | 20 | 6 |
+| Mixed extension, Type receipt | 20 | 6 |
+| Multi-pool Position settlement, partitioned replay | 18 | 6 |
+| Multi-pool Position settlement, complete replay | 18 | 6 |
+| Typed and native backed Claims | 27 | 0 |
+
+The financial units and CKB capacity are counted once. A typed Claim vault's
+tickets must equal its supply and its own sibling reserve. A native vault's
+supply must equal its capacity after storage. Reserve lineage binds each
+Cell to its immediate parent, full asset Type and controller. Claim backing
+outside a pool and separate extension custody never enter that pool's
+principal or fee columns. Wallet amounts and capacity are reported
+by full Script hash.
+
+The JSON report binds both node archives, compiler, chain, application,
+model source and signed deployment coordinates. It records exact committed
+transaction and witness sizes, fees and node cycle observations. Frozen
+Developer bundle replay and standalone Architect ELF verification remain
+part of the check.
+
+The backed-Claims fixture compiles two programs that it does not deploy.
+The history checker verifies the exact ELF inventory committed by bootstrap
+and checks the assurance sidecars in the full build directory. All deployed
+code Cells must match the declared set and pass the same source and artifact
+checks. Full-build qualification still requires the complete ELF inventory.
+The ledger rejected an archived input amount changed in both assurance
+reports because it disagreed with the signed predecessor. A focused test
+also rejected shifting liability between two native vaults with unchanged
+aggregate backing.
+
+This model covers the listed finite histories and the current fixed record
+layouts. Complete tick-index reconstruction, pricing and operation-order
+checks are covered by the existing profile-specific comparisons. A
+generated long-sequence oracle across all profiles, automatic
+counterexample shrinking, and measured late-invalid ceilings for cases
+where the node returns no cycle count remain open. This tooling uses the
+existing compiler, grammar, ABI and package formats.
+
+[Run the paired campaigns](../../../examples/ckb-sdk-builder/README.md#replay-financial-solvency-across-a-signed-history)
