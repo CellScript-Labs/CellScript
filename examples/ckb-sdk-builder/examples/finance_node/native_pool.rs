@@ -180,13 +180,14 @@ fn liquidity_witness(program: &Program, args: [EntryWitnessArg; 9], governed: bo
     }
 }
 
-fn trade(
+pub(super) fn trade(
     node: &mut Backend,
     programs: &Programs,
     pool: &mut Pool,
     wallet: &mut Wallet,
     direction: Direction,
     mode: AmountMode,
+    label: Option<&str>,
 ) -> Result<()> {
     let native = pool.native(node)?;
     let priced = node.measure_quote("native-pool-swap", || {
@@ -201,7 +202,7 @@ fn trade(
     } else {
         (a + quote.amount_out, b.checked_sub(quote.amount_in).context("token trade balance")?)
     };
-    let (id, a_max, b_max, min_a, min_b, label) = match (direction, mode) {
+    let (id, a_max, b_max, min_a, min_b, operation) = match (direction, mode) {
         (Direction::AForB, AmountMode::ExactInput { input, minimum_output }) => {
             (1, input, 0, 0, minimum_output, "native-pool-a-for-b-exact-input")
         }
@@ -226,7 +227,7 @@ fn trade(
     inputs.extend([wallet.funding()?, wallet.a.clone(), wallet.b.clone()]);
     let entry = protocol::witness(programs, node, id, 0, a_max, b_max, 0, min_a, min_b, wallet.key)?;
     let tx = node.build(&inputs, outputs, 5, vec![entry])?;
-    let points = submit(node, programs, &tx, label)?;
+    let points = submit(node, programs, &tx, label.unwrap_or(operation))?;
     wallet.a = points[3].clone();
     wallet.b = points[4].clone();
     ensure!(
@@ -375,7 +376,7 @@ pub fn run(node: &mut Backend, claims: &backed_claims::Programs) -> Result<()> {
         (Direction::AForB, AmountMode::ExactOutput { output: 5_000, maximum_input: 8 * CKB }),
         (Direction::BForA, AmountMode::ExactOutput { output: 10 * CKB, maximum_input: 20_000 }),
     ] {
-        trade(node, deployment, &mut pool, &mut trader, direction, mode)?;
+        trade(node, deployment, &mut pool, &mut trader, direction, mode, None)?;
     }
     liquidity(
         node,

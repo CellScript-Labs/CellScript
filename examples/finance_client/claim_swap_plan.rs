@@ -7,6 +7,7 @@ use std::collections::HashSet;
 
 pub const MAX_LEGS: usize = 2;
 
+#[derive(Clone, PartialEq, Eq)]
 pub struct ClaimSwapLeg {
     pub inputs: [OutPoint; 6],
     pub pool: [u8; 32],
@@ -28,6 +29,7 @@ pub struct ClaimSwapQuote {
 }
 
 /// The pool state, both reserves, capacity funding and wallet A/B Cells.
+#[derive(Clone)]
 pub struct WalletSwapLeg {
     pub inputs: [OutPoint; 6],
     pub pool: [u8; 32],
@@ -78,6 +80,41 @@ pub fn quote_mixed_native_swaps(
         "mixed native swaps repeat an OutPoint"
     );
     quote_mixed_swaps(claim, wallet)
+}
+
+/// Retain the funding and limits of a mixed native order while re-quoting
+/// the wallet leg against a newly authenticated state of the same pool.
+pub struct NativeMixedIntent {
+    claim: ClaimSwapLeg,
+    native_claim_inputs: [OutPoint; 2],
+    wallet: WalletSwapLeg,
+}
+
+impl NativeMixedIntent {
+    pub fn new(claim: ClaimSwapLeg, native_claim_inputs: [OutPoint; 2], wallet: WalletSwapLeg) -> Self {
+        Self { claim, native_claim_inputs, wallet }
+    }
+
+    pub fn quote(
+        &self,
+        claim: &ClaimSwapLeg,
+        native_claim_inputs: &[OutPoint; 2],
+        wallet: &WalletSwapLeg,
+    ) -> Result<(ClaimSwapQuote, WalletSwapQuote)> {
+        ensure!(claim == &self.claim && native_claim_inputs == &self.native_claim_inputs, "Claim order or funding changed");
+        let authorized = &self.wallet;
+        ensure!(
+            wallet.pool == authorized.pool
+                && wallet.inputs[3..] == authorized.inputs[3..]
+                && wallet.balances == authorized.balances
+                && wallet.direction == authorized.direction
+                && wallet.output == authorized.output
+                && wallet.maximum_input == authorized.maximum_input
+                && wallet.before.fee_bps == authorized.before.fee_bps,
+            "wallet order, fee rate or funding changed"
+        );
+        quote_mixed_native_swaps(claim, native_claim_inputs, wallet)
+    }
 }
 
 fn quote_claim_swap(leg: &ClaimSwapLeg) -> Result<ClaimSwapQuote> {
@@ -198,5 +235,41 @@ mod tests {
         wallet.inputs[3] = original;
         claim.assets[0] = [8; 32];
         assert!(quote_mixed_native_swaps(&claim, &storage, &wallet).is_err());
+    }
+
+    #[test]
+    fn native_intent_can_reprice_the_same_pool_under_the_original_cap() -> Result<()> {
+        let mut claim = leg(3, Direction::BForA);
+        claim.assets[0] = [0; 32];
+        let other = leg(5, Direction::AForB);
+        let wallet = WalletSwapLeg {
+            inputs: other.inputs,
+            pool: other.pool,
+            balances: [600, 25],
+            before: other.before,
+            direction: Direction::AForB,
+            output: 200,
+            maximum_input: 550,
+        };
+        let storage = [OutPoint::new([7; 32].into(), 0), OutPoint::new([7; 32].into(), 1)];
+        let intent = NativeMixedIntent::new(claim.clone(), storage.clone(), wallet.clone());
+        let (_, old) = intent.quote(&claim, &storage, &wallet)?;
+        let mut next = wallet.clone();
+        next.before = quote::swap_exact_in(wallet.before, Direction::AForB, 10_000, 1)?.next;
+        for (index, point) in next.inputs[..3].iter_mut().enumerate() {
+            *point = OutPoint::new([8; 32].into(), index as u32);
+        }
+        let (_, rebuilt) = intent.quote(&claim, &storage, &next)?;
+        assert!(rebuilt.swap.amount_in > old.swap.amount_in);
+        assert_eq!(rebuilt.swap.amount_out, old.swap.amount_out);
+        let mut strict = wallet;
+        strict.maximum_input = old.swap.amount_in;
+        let strict = NativeMixedIntent::new(claim.clone(), storage.clone(), strict);
+        next.maximum_input = old.swap.amount_in;
+        assert!(strict.quote(&claim, &storage, &next).is_err());
+        next.maximum_input = 550;
+        next.inputs[4] = OutPoint::new([9; 32].into(), 0);
+        assert!(intent.quote(&claim, &storage, &next).is_err());
+        Ok(())
     }
 }

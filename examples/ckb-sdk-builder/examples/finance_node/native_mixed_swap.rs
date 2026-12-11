@@ -1,5 +1,8 @@
 //! Settle a native Claim payout and wallet purchase in two independent pools.
 
+#[path = "native_mixed_recovery.rs"]
+mod recovery;
+
 use super::*;
 use crate::{
     claim_swap_plan::{quote_mixed_native_swaps, WalletSwapLeg, WalletSwapQuote},
@@ -24,6 +27,28 @@ const SWEEP_OUTPUTS: usize = 2;
 const SWEEP_MINIMUM: SweepMinimum = SweepMinimum { native: 100_000_000_000, tokens: 100 };
 
 type Outcome = ([serde_json::Value; 2], Option<[serde_json::Value; 2]>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Profile {
+    Swap,
+    Sweep,
+    RecoverSweep,
+}
+
+impl Profile {
+    pub(crate) fn lane(self) -> &'static str {
+        match self {
+            Self::Swap => "native-mixed-claim-swap",
+            Self::Sweep => "native-mixed-claim-sweep",
+            Self::RecoverSweep => "native-mixed-sweep-recovery",
+        }
+    }
+}
+
+enum Settlement<'a> {
+    Staged,
+    Atomic(Option<&'a recovery::Approval>),
+}
 
 struct ClaimTrade {
     pool: Pool,
@@ -285,7 +310,7 @@ fn settle(
     payer: &mut Wallet,
     owners: [u8; 2],
     (claim, wallet): (&mut ClaimTrade, &mut WalletTrade),
-    atomic: bool,
+    settlement: Settlement<'_>,
     sweeps: Option<&[WalletSweep; 2]>,
 ) -> Result<Outcome> {
     let [holder, buyer] = owners;
@@ -300,7 +325,7 @@ fn settle(
     let submit = |node: &mut Backend, tx: &TransactionView, label| {
         bundle::submit_checked_with_budget(node, &programs.all(), tx, label, &BUDGET)
     };
-    let (claim_points, wallet_points, swept) = if atomic {
+    let (claim_points, wallet_points, swept) = if let Settlement::Atomic(approval) = settlement {
         wallet.append(&mut tx, node, programs, buyer, &wallet_input, &wallet_quote)?;
         let sweep_bases = sweeps.map(|sweeps| append_sweeps(&mut tx, sweeps));
         let tx = tx.finish(node, payer.key, payer.funding()?)?;
@@ -313,6 +338,9 @@ fn settle(
             node.records.push(json!({"case":"native-mixed-sweep-rejects-diverted-change-before-signing","status":"matched"}));
         }
         reject_changes(node, programs, &tx, buyer, &wallet_quote)?;
+        if let Some(approval) = approval {
+            approval.before_signing(node, &tx)?;
+        }
         let points = submit(node, &tx, "native-mixed-atomic")?;
         let swept = sweeps.map(|sweeps| confirm_sweeps(node, sweeps, &points[CLAIM_CELLS + WALLET_CELLS..])).transpose()?;
         (points[..CLAIM_CELLS].to_vec(), points[CLAIM_CELLS..CLAIM_CELLS + WALLET_CELLS].to_vec(), swept)
@@ -401,7 +429,8 @@ fn fund_sweeps(
     ])
 }
 
-pub(crate) fn run(node: &mut Backend, programs: &Programs, sweep: bool) -> Result<()> {
+pub(crate) fn run(node: &mut Backend, programs: &Programs, profile: Profile) -> Result<()> {
+    let sweep = profile != Profile::Swap;
     let keys = &node.key_labels;
     let [mut payer, mut holder, mut buyer] = deploy_and_fund(node, &programs.all(), [(keys[0], 24), (keys[1], 12), (keys[2], 4)])?;
     let token = native_pool::fund_wallets_with_inventory(node, &programs.pool.asset, &mut payer, &mut holder, [2_000_000, 100_000])?;
@@ -437,10 +466,24 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs, sweep: bool) -> Resul
         WalletTrade { pool: atomic_wallet, funding: buyer.funding()?, assets: [points[4].clone(), points[5].clone()] };
     let owners = [holder.key, buyer.key];
     let sweeps = sweep.then(|| fund_sweeps(node, programs, &mut payer, owners, &token, points[6].clone())).transpose()?;
-    let (sequential, staged_sweep) =
-        settle(node, programs, &mut payer, owners, (&mut serial_claim, &mut serial_wallet), false, sweeps.as_ref().map(|s| &s[0]))?;
-    let (atomic, atomic_sweep) =
-        settle(node, programs, &mut payer, owners, (&mut atomic_claim, &mut atomic_wallet), true, sweeps.as_ref().map(|s| &s[1]))?;
+    let staged = |node: &mut Backend, payer, claim: &mut ClaimTrade, wallet: &mut WalletTrade| {
+        settle(node, programs, payer, owners, (claim, wallet), Settlement::Staged, sweeps.as_ref().map(|s| &s[0]))
+    };
+    let combined = |node: &mut Backend, payer, claim: &mut ClaimTrade, wallet: &mut WalletTrade, approval| {
+        settle(node, programs, payer, owners, (claim, wallet), Settlement::Atomic(approval), sweeps.as_ref().map(|s| &s[1]))
+    };
+    let ((sequential, staged_sweep), (atomic, atomic_sweep)) = if profile == Profile::RecoverSweep {
+        let sweeps = &sweeps.as_ref().context("missing recovery sweep plans")?[1];
+        let approval =
+            recovery::requote(node, programs, &mut payer, owners, &atomic_claim, [&mut serial_wallet, &mut atomic_wallet], sweeps)?;
+        let atomic = combined(node, &mut payer, &mut atomic_claim, &mut atomic_wallet, Some(&approval))?;
+        let sequential = staged(node, &mut payer, &mut serial_claim, &mut serial_wallet)?;
+        (sequential, atomic)
+    } else {
+        let sequential = staged(node, &mut payer, &mut serial_claim, &mut serial_wallet)?;
+        let atomic = combined(node, &mut payer, &mut atomic_claim, &mut atomic_wallet, None)?;
+        (sequential, atomic)
+    };
     ensure!(sequential == atomic, "native Claim and wallet execution differs between the two transaction layouts");
     ensure!(staged_sweep == atomic_sweep, "staged and atomic wallet sweep outputs differ");
     let schema = if sweep { "cellscript-native-mixed-sweep-v1" } else { "cellscript-native-mixed-swap-v1" };

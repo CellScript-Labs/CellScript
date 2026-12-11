@@ -57,7 +57,15 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
     check_change(node, &open, &funding, 0, minimum, 1, &owner)?;
     let opened = submit_checked(node, &installed, &open, "native-storage-open-four-fragments")?;
 
-    trade(node, &deployment, &mut pool, &mut trader, Direction::AForB, AmountMode::ExactInput { input: 20 * CKB, minimum_output: 1 })?;
+    trade(
+        node,
+        &deployment,
+        &mut pool,
+        &mut trader,
+        Direction::AForB,
+        AmountMode::ExactInput { input: 20 * CKB, minimum_output: 1 },
+        None,
+    )?;
     let current_cells = pool.points.to_vec();
     let before = current_cells.iter().map(|point| node.refresh(point)).collect::<Result<Vec<_>>>()?;
     let record1 = StorageSnapshot::new(pool.revision, &before[0].1);

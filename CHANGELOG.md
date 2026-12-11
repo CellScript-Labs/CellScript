@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+The native Claim close and wallet sweep fixture now retires an unsigned
+quote after a competing trade spends its pool state and reserve Cells.
+The SDK reprices the wallet leg within the original cap and checks the
+rebuilt transaction before signing. Paired archive replay verifies the
+replacement from the signed transactions.
+
 The native Claim and wallet command plan can close the Claim and sweep
 both owners' existing wallet fragments in one signed transaction. The
 SDK checks the sweep inputs and exact outputs before signing.

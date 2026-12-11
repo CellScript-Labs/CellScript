@@ -699,6 +699,27 @@ funded fragments. The atomic path performs all operations in one
 transaction. Payouts and capacity refunds occupy their required Script
 positions in both paths.
 
+### Recover a native sweep after a competing trade
+
+Run the two assurance modes with `--lane native-mixed-sweep-recovery`
+and fresh run directories. Pass both directories to
+`check-finance-solvency` with the compiler used for both runs.
+
+The SDK drafts the atomic close and sweep against live Cells. A separately
+funded trade then replaces the wallet pool's state Cell and both reserve
+Cells. The stale draft is retired before signing. The SDK quotes the
+same token payout against the replacement pool Cells under the original
+8 CKB wallet cap. A second quote capped at the original debit must fail
+at the higher price. The successful rebuild preserves the same Claim,
+wallet funding, recipients, sweep inputs and outputs, and fee sponsor
+input. The SDK checks the approved draft against the current tip and
+live Cells immediately before signing.
+
+A matching competing trade also updates the staged wallet pool so both
+settlement paths start with the repriced reserves. Archive replay binds
+the unsigned draft and the signed rebuild to the actual pool replacement
+and recomputes both prices independently.
+
 ### Atomic Claim-funded concentrated swaps
 
 Use `--lane concentrated-claim-batch` in the two-mode commands above.

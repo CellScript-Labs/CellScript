@@ -11,7 +11,7 @@ pub(crate) use mixed::run as run_mixed;
 
 #[path = "native_mixed_swap.rs"]
 mod native;
-pub(crate) use native::run as run_native_mixed;
+pub(crate) use native::{run as run_native_mixed, Profile as NativeMixedProfile};
 
 const CLAIM_AMOUNT: u128 = 600;
 const MAXIMUM_INPUT: u128 = 550;

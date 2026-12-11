@@ -1,5 +1,7 @@
 //! Check the two native trade legs directly against the signed Cells.
 
+mod recovery;
+
 use super::*;
 use accounts::{asset_amount, occupied};
 use cellscript::{CompileMetadata, EntryWitnessArg as Arg, LockMetadata};
@@ -259,7 +261,8 @@ fn verify_sweeps(
 }
 
 pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, rejected: &[Value]) -> Result<Value> {
-    let close = developer["selected_lane"] == "native-mixed-claim-sweep";
+    let recovery = developer["selected_lane"] == "native-mixed-sweep-recovery";
+    let close = recovery || developer["selected_lane"] == "native-mixed-claim-sweep";
     let schema = if close { "cellscript-native-mixed-sweep-v1" } else { "cellscript-native-mixed-swap-v1" };
     let metadata: CompileMetadata = serde_json::from_slice(&fs::read(directory.join("artifacts/pool.elf.meta.json"))?)?;
     let lock = metadata.locks.first().context("missing pool Lock witness metadata")?;
@@ -368,6 +371,10 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
             );
         }
     }
-    Ok(json!({"sequential":sequential,"atomic":atomic,"wallet_sweeps":swept,
-        "model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("native_mixed.rs"))?)}))
+    let mut review = json!({"sequential":sequential,"atomic":atomic,"wallet_sweeps":swept,
+        "model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("native_mixed.rs"))?)});
+    if recovery {
+        review["recovery"] = recovery::check([developer, architect], lock, &atomic[1]["debit"])?;
+    }
+    Ok(review)
 }
