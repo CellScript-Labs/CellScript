@@ -291,7 +291,7 @@ pub(super) fn run(
             let quote = plan(node, [&legs[0], &legs[1]], first_order)?;
             let fee = owner.funding.last().context("missing campaign migration funding")?;
             let tx = build(node, owner.key, [&legs[0], &legs[1]], first_order, &quote, fee)?;
-            let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, &tx)?;
+            let prepared = tx.prepare(node, installed)?;
             let tip = current_tip(node)?;
             let origin = ChainSnapshot { genesis: node.network_domain, tip: tip.hash, height: tip.height, confirmed: true };
             ensure!(

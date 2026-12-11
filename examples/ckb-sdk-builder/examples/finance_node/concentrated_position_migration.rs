@@ -5,6 +5,7 @@ use crate::{
     concentrated_range_settlement::funding_receipt_fields,
     concentrated_settlement::receipt_script,
     protocol::{sum_amounts, type_id_for_output},
+    recipe_builder::Candidate,
 };
 use cellscript::{ckb_blake2b256, runtime_errors::CellScriptRuntimeError};
 use ckb_types::core::Capacity;
@@ -12,6 +13,8 @@ use std::collections::BTreeMap;
 
 #[path = "concentrated_migration_campaign.rs"]
 mod campaign;
+#[path = "concentrated_migration_recipe.rs"]
+mod recipe;
 pub(crate) use campaign::ORACLE as MIGRATION_CAMPAIGN_ORACLE;
 
 const BUDGET: CommitBudget = CommitBudget { cycles: 6_000_000, transaction_bytes: 12_288, witness_bytes: 4_096 };
@@ -231,76 +234,99 @@ fn with_occupied_capacity((output, data): Cell) -> Result<Cell> {
     Ok((output.as_builder().capacity(occupied).build(), data))
 }
 
-fn build(
-    node: &Backend,
-    owner: u8,
-    legs: [&Leg<'_>; 2],
-    order: Order,
-    quote: &Quote,
-    fee: &packed::OutPoint,
-) -> Result<TransactionView> {
-    let result = [&quote.withdrawal, &quote.deposit];
-    let mut outputs = Vec::new();
-    let mut witnesses = Vec::new();
-    let encoded = order.encode().context("invalid signed migration command")?;
+struct MigrationCells<'a> {
+    legs: [Vec<Cell>; 2],
+    receipts: Vec<(&'a Program, Cell)>,
+    refunds: Vec<Cell>,
+    change: Cell,
+}
+
+fn migration_cells<'a>(node: &Backend, owner: u8, legs: [&Leg<'a>; 2], order: Order, quote: &Quote) -> Result<MigrationCells<'a>> {
     let owner_lock = node.owner(owner);
-    for (index, (leg, result)) in legs.into_iter().zip(result).enumerate() {
-        let programs = leg.programs;
-        outputs.extend(pool_cells(programs, &leg.pool, result.balances)?);
+    let successor = |leg: &Leg<'_>, result: &crate::concentrated_range_settlement::FundingExecution| -> Result<Vec<Cell>> {
+        let mut outputs = pool_cells(leg.programs, &leg.pool, result.balances)?;
         outputs.push(cell(
             owner_lock.clone(),
             Some(leg.position.script.clone()),
-            programs.position.data("PositionState", &result.position.opening.fields_with_fees(result.position.account))?,
+            leg.programs.position.data("PositionState", &result.position.opening.fields_with_fees(result.position.account))?,
         ));
-        let coords = [Arg::U64((index * 4) as u64), Arg::U64((index * 4) as u64)];
-        let pool = programs.pool.witness(&coords)?;
-        if index == 1 && quote.rebalance.is_some() {
-            witnesses.push(pool);
-        } else {
-            witnesses.push(
-                pool.as_builder().output_type(Some(Bytes::copy_from_slice(&result.update.position_funding_proof())).pack()).build(),
-            );
-        }
-        witnesses.extend([packed::WitnessArgs::default(), packed::WitnessArgs::default()]);
-        let action = if index == 0 { "migrate_export" } else { "migrate_import" };
-        witnesses.push(position_witness(&programs.position, &leg.position.script, Some((action, &encoded)))?);
-    }
-    let source = legs[0];
-    let destination = legs[1];
+        Ok(outputs)
+    };
+    let [source, destination] = legs;
+    let legs = [successor(source, &quote.withdrawal)?, successor(destination, &quote.deposit)?];
     let programs = destination.programs;
-    let tape = quote.destination_tape(order, destination.pool.key.fee);
-    if tape.is_some() {
+    let mut receipts = Vec::new();
+    if quote.rebalance.is_some() {
         let settlement = programs.settlement();
-        let coords = [Arg::U64(4), Arg::U64(4)];
         let fields =
             migration_receipt_fields(order, destination.pool.key.fee, settlement.funding, ckb_blake2b256(programs.swap.code()))
                 .context("selected migration receipt has no swap")?;
-        outputs.push(with_occupied_capacity(cell(
-            owner_lock.clone(),
-            Some(receipt_script(order.pools[1], &destination.position.cells[0], programs.swap.script(&[]).code_hash())),
-            programs.swap.data("RangeSwapReceipt", &fields)?,
-        ))?);
-        witnesses.push(programs.swap.witness(&coords)?);
-        if let Some(funding) = &programs.funding {
-            outputs.push(with_occupied_capacity(cell(
+        receipts.push((
+            programs.swap.as_ref(),
+            with_occupied_capacity(cell(
                 owner_lock.clone(),
-                Some(receipt_script(order.pools[1], &destination.position.cells[0], funding.script(&[]).code_hash())),
-                funding.data("RangeFundingReceipt", &funding_receipt_fields(order.pools[1], order.owner, settlement.base))?,
-            ))?);
-            witnesses.push(funding.witness(&coords)?);
+                Some(receipt_script(order.pools[1], &destination.position.cells[0], programs.swap.script(&[]).code_hash())),
+                programs.swap.data("RangeSwapReceipt", &fields)?,
+            ))?,
+        ));
+        if let Some(funding) = &programs.funding {
+            receipts.push((
+                funding.as_ref(),
+                with_occupied_capacity(cell(
+                    owner_lock.clone(),
+                    Some(receipt_script(order.pools[1], &destination.position.cells[0], funding.script(&[]).code_hash())),
+                    funding.data("RangeFundingReceipt", &funding_receipt_fields(order.pools[1], order.owner, settlement.base))?,
+                ))?,
+            ));
         }
     }
+    let mut refunds = Vec::new();
     for (index, amount) in quote.refund.into_iter().enumerate() {
         let refund = if amount == 0 {
             cell(owner_lock.clone(), None, vec![])
         } else {
             token_cell(&source.programs.asset, node, &source.pool.key.assets[index], owner, amount)?
         };
-        outputs.push(with_occupied_capacity(refund)?);
+        refunds.push(with_occupied_capacity(refund)?);
     }
+    let encoded = order.encode().context("invalid signed migration command")?;
+    let change = cell(owner_lock, None, ckb_blake2b256(&encoded).to_vec());
+    Ok(MigrationCells { legs, receipts, refunds, change })
+}
+
+fn pool_witness(program: &Program, coords: [Arg; 2], proof: Option<Vec<u8>>) -> Result<packed::WitnessArgs> {
+    let witness = program.witness(&coords)?;
+    let Some(proof) = proof else { return Ok(witness) };
+    Ok(witness.as_builder().output_type(Some(Bytes::from(proof)).pack()).build())
+}
+
+fn build_reference(
+    node: &Backend,
+    legs: [&Leg<'_>; 2],
+    order: Order,
+    quote: &Quote,
+    fee: &packed::OutPoint,
+    cells: &MigrationCells<'_>,
+) -> Result<TransactionView> {
+    let mut outputs = cells.legs.iter().flatten().cloned().collect::<Vec<_>>();
+    let mut witnesses = Vec::new();
+    let encoded = order.encode().context("invalid signed migration command")?;
+    for (index, (leg, result)) in legs.into_iter().zip([&quote.withdrawal, &quote.deposit]).enumerate() {
+        let coords = [Arg::U64((index * 4) as u64), Arg::U64((index * 4) as u64)];
+        let proof = (index == 0 || quote.rebalance.is_none()).then(|| result.update.position_funding_proof().to_vec());
+        witnesses.push(pool_witness(&leg.programs.pool, coords, proof)?);
+        witnesses.extend([packed::WitnessArgs::default(), packed::WitnessArgs::default()]);
+        let action = if index == 0 { "migrate_export" } else { "migrate_import" };
+        witnesses.push(position_witness(&leg.programs.position, &leg.position.script, Some((action, &encoded)))?);
+    }
+    for (program, receipt) in &cells.receipts {
+        outputs.push(receipt.clone());
+        witnesses.push(program.witness(&[Arg::U64(4), Arg::U64(4)])?);
+    }
+    outputs.extend(cells.refunds.iter().cloned());
     let change = outputs.len();
-    outputs.push(cell(owner_lock, None, ckb_blake2b256(&encoded).to_vec()));
-    if let Some(tape) = tape {
+    outputs.push(cells.change.clone());
+    if let Some(tape) = quote.destination_tape(order, legs[1].pool.key.fee) {
         witnesses.resize(outputs.len() + 4, packed::WitnessArgs::default());
         witnesses.push(packed::WitnessArgs::new_builder().output_type(Some(Bytes::from(tape)).pack()).build());
     }
@@ -308,16 +334,42 @@ fn build(
     node.build(&inputs, outputs, change, witnesses)
 }
 
+struct MigrationTransaction {
+    recipe: Candidate,
+    reference: TransactionView,
+}
+
+impl MigrationTransaction {
+    fn prepare(&self, node: &Backend, installed: &[&Program]) -> Result<bundle::Prepared> {
+        self.recipe.prepare(node, installed, &self.reference)
+    }
+}
+
+fn build(
+    node: &Backend,
+    owner: u8,
+    legs: [&Leg<'_>; 2],
+    order: Order,
+    quote: &Quote,
+    fee: &packed::OutPoint,
+) -> Result<MigrationTransaction> {
+    let cells = migration_cells(node, owner, legs, order, quote)?;
+    let reference = build_reference(node, legs, order, quote, fee, &cells)?;
+    let recipe = recipe::compose(node, legs, order, quote, fee.clone(), cells)?;
+    Ok(MigrationTransaction { recipe, reference })
+}
+
 fn confirm(
     node: &mut Backend,
     installed: &[&Program],
     legs: [&mut Leg<'_>; 2],
-    tx: &TransactionView,
+    tx: &MigrationTransaction,
     quote: Quote,
     label: &str,
 ) -> Result<()> {
     let budget = if quote.rebalance.is_some() { &SWAP_BUDGET } else { &BUDGET };
-    let points = bundle::submit_checked_with_budget(node, installed, tx, label, budget)?;
+    let prepared = tx.prepare(node, installed)?;
+    let points = tx.recipe.submit(node, installed, prepared, &tx.reference, label, budget)?;
     let swap = quote.rebalance.map(|swap| swap.amounts);
     let results = [quote.withdrawal, quote.deposit];
     let mut values = json!({
@@ -458,9 +510,10 @@ pub(crate) fn run(
 
     let fee = owner.funding()?;
     let original = plan(node, [&first, &second], order)?;
-    let candidate = build(node, owner.key, [&first, &second], order, &original, &fee)?;
-    let ready = bundle::prepare(&node.run_dir.join("artifacts"), &installed, node, &candidate)?;
-    let (signed, _) = ready.sign(&installed, node)?;
+    let staged = build(node, owner.key, [&first, &second], order, &original, &fee)?;
+    let ready = staged.prepare(node, &installed)?;
+    let candidate = &staged.reference;
+    let (signed, _) = Candidate::sign_compared(node, &installed, &ready, candidate)?;
     let original_preflight =
         CkbSdkAcceptance::new(&node.rpc).test_tx_pool_accept(&signed).context("original concentrated migration preflight")?;
     let auth = [&source.position, &target.position];
@@ -475,7 +528,7 @@ pub(crate) fn run(
     }
     let excess_fee = Order { maximum_fee: FEE - 1, ..order };
     let rejected = build(node, owner.key, [&first, &second], excess_fee, &original, &fee)?;
-    node.reject_one_of(&rejected, &auth, "position-migration-exceeds-fee-limit", runtime_error)?;
+    node.reject_one_of(&rejected.reference, &auth, "position-migration-exceeds-fee-limit", runtime_error)?;
     let mut redirected = candidate.outputs().into_iter().collect::<Vec<_>>();
     let refund = redirected.len() - 3;
     redirected[refund] = redirected[refund].clone().as_builder().lock(node.owner(issuer.key)).build();
@@ -496,7 +549,7 @@ pub(crate) fn run(
             "SDK produced a plan for the failing selected swap"
         );
         let rejected = build(node, owner.key, [&first, &second], impossible, &original, &fee)?;
-        node.reject(&rejected, &target.swap, "position-migration-rejects-failed-selected-rebalance", runtime_error)?;
+        node.reject(&rejected.reference, &target.swap, "position-migration-rejects-failed-selected-rebalance", runtime_error)?;
     }
 
     second.donate(node, &mut owner, [20, 15], "position-migration-active-donation")?;
@@ -508,14 +561,14 @@ pub(crate) fn run(
     ensure!(
         original.predecessors[0] == rebuilt.predecessors[0]
             && original.predecessors[1] != rebuilt.predecessors[1]
-            && signed.hash() != replacement.hash()
+            && signed.hash() != replacement.recipe.transaction.hash()
             && signed.outputs_data().get(signed.outputs().len() - 1)
-                == replacement.outputs_data().get(replacement.outputs().len() - 1),
+                == replacement.recipe.transaction.outputs_data().get(replacement.recipe.transaction.outputs().len() - 1),
         "migration rebuild must retain the source and command and resolve the new destination"
     );
     node.records.push(json!({"case":"position-migration-stale-destination","status":"stale-input-rejected","observation":stale,
         "original_preflight":original_preflight,"original_signed_transaction":prefixed(signed.data().as_slice()),
-        "rebuilt_raw_hash":prefixed(replacement.hash().as_slice())}));
+        "rebuilt_raw_hash":prefixed(replacement.recipe.transaction.hash().as_slice())}));
     confirm(node, &installed, [&mut first, &mut second], &replacement, rebuilt, "position-migration-after-competing-target-update")?;
 
     let full = Order {

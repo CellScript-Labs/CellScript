@@ -32,6 +32,7 @@ pub mod multi_pool_settlement;
 pub mod native_pool_retirement;
 pub mod native_pool_storage;
 mod ordered_settlement;
+mod position_migration_recipe;
 pub mod price_observation;
 pub mod route_hook;
 pub mod solvency;
@@ -209,6 +210,7 @@ fn compare_cases<'a>(developer: &'a Value, architect: &Value) -> Result<Vec<&'a 
     let mut settlements = Vec::new();
     let mut rejected = BTreeSet::new();
     let mut stale = false;
+    let uses_recipe = developer["application_compiled_source_hashes"][position_migration_recipe::SOURCE].is_string();
     for (developer, architect) in paired_cases(developer, architect)? {
         let name = developer["case"].as_str().context("missing case name")?;
         for field in [
@@ -249,6 +251,9 @@ fn compare_cases<'a>(developer: &'a Value, architect: &Value) -> Result<Vec<&'a 
                 "{name}: missing settlement evidence"
             );
             ensure!(settlements.iter().all(|case: &&Value| case["case"] != name), "{name}: duplicate settlement");
+            if uses_recipe {
+                position_migration_recipe::compare(developer, architect, name)?;
+            }
             settlements.push(developer);
         }
         if REJECTIONS.contains(&name) && developer["status"] == "node-dry-run-rejected" {
@@ -413,6 +418,9 @@ pub fn check_migration(developer_dir: &Path, architect_dir: &Path, cellc: &Path)
         "unsupported Position migration lane {lane}"
     );
     let settlements = compare_cases(&developer, &architect)?;
+    if developer["application_compiled_source_hashes"][position_migration_recipe::SOURCE].is_string() {
+        position_migration_recipe::check_accounting(&developer, &settlements)?;
+    }
     // Position migration archives also use compiler snapshots that predate batch replay.
     qualify_pair(developer_dir, architect_dir, &developer, &architect, &settlements, cellc, DeveloperReplay::Individual)
 }

@@ -1,6 +1,9 @@
 //! Check generated Position migrations against signed cells and an independent ledger.
 
-use super::super::ordered_settlement::{SIGNING_CODE, STEP_BYTES};
+use super::super::{
+    ordered_settlement::{SIGNING_CODE, STEP_BYTES},
+    position_migration_recipe,
+};
 use super::{
     range_campaign::{field_pair, position_account, tick_price, tick_root, wide},
     *,
@@ -437,6 +440,7 @@ pub(super) struct Campaign {
     reference: Option<Value>,
     scope: Option<Scope>,
     pending: Option<Commit>,
+    uses_recipe: bool,
     stale: Option<Value>,
     spent_destination: Option<packed::OutPoint>,
     signed: BTreeSet<String>,
@@ -469,6 +473,7 @@ impl Campaign {
             reference: None,
             scope: None,
             pending: None,
+            uses_recipe: report["application_compiled_source_hashes"][position_migration_recipe::SOURCE].is_string(),
             stale: None,
             spent_destination: None,
             signed: BTreeSet::new(),
@@ -499,6 +504,9 @@ impl Campaign {
         );
         ensure!(self.stale.as_ref().is_none_or(|case| case["original_hash"] != hash), "abandoned migration was submitted");
         ensure!(dev["position_migration"] == arc["position_migration"], "paired migration quote effects differ");
+        if self.uses_recipe && dev["position_migration"].is_object() {
+            position_migration_recipe::compare(dev, arc, name)?;
+        }
         self.pending = Some(Commit { name: name.into(), tx: tx.clone(), before: observed_inputs(&tx.raw(), dev)? });
         Ok(())
     }

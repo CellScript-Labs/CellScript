@@ -935,6 +935,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/signed_claim_intent.rs", include_str!("../../finance_client/signed_claim_intent.rs")),
         ("finance_node/concentrated_position_intent.rs", include_str!("finance_node/concentrated_position_intent.rs")),
         ("finance_node/concentrated_position_migration.rs", include_str!("finance_node/concentrated_position_migration.rs")),
+        ("finance_node/concentrated_migration_recipe.rs", include_str!("finance_node/concentrated_migration_recipe.rs")),
         ("finance_node/concentrated_migration_campaign.rs", include_str!("finance_node/concentrated_migration_campaign.rs")),
         ("finance_node/mixed_pool_route.rs", include_str!("finance_node/mixed_pool_route.rs")),
         ("finance_node/mixed_route_transaction.rs", include_str!("finance_node/mixed_route_transaction.rs")),
