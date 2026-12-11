@@ -12,6 +12,7 @@ mod order_composition;
 mod ordinary_recipe;
 pub(super) mod range_campaign;
 mod route_campaign;
+pub(super) mod shared_pool_recipe;
 mod standalone_recipe;
 pub(super) mod treasury;
 pub(crate) use extension_campaign::compare as compare_extension_campaign;

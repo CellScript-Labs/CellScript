@@ -139,21 +139,39 @@ fn balance(cell: &Cell) -> Result<u128> {
     amount(&cell.1)
 }
 
+pub(super) fn check_genesis(inputs: &[Cell], outputs: &[Cell], native: bool) -> Result<()> {
+    let [_, _, wallet_a, wallet_b] = inputs else {
+        anyhow::bail!("pool genesis requires an anchor, bootstrap and both wallet inputs");
+    };
+    let [state, _, _, next_a, next_b, minted, minimum, _] = outputs else {
+        anyhow::bail!("pool genesis requires both reserves, wallet remainders and share outputs");
+    };
+    let next = Pool::read(state)?;
+    let asset_a = |cell: &Cell| {
+        if native {
+            capacity(cell).checked_sub(accounts::occupied(cell)?).context("native wallet lacks occupied capacity")
+        } else {
+            balance(cell)
+        }
+    };
+    ensure!(
+        word(&state.1, 256)? == 0
+            && next.shares == (next.reserves[0] * next.reserves[1]).isqrt()
+            && balance(minimum)? == 1000
+            && balance(minted)? + 1000 == next.shares
+            && asset_a(wallet_a)? == asset_a(next_a)? + next.reserves[0]
+            && balance(wallet_b)? == balance(next_b)? + next.reserves[1],
+        "signed genesis balances disagree with the independently calculated LP supply"
+    );
+    Ok(())
+}
+
 fn check_pool(name: &str, root: &str, inputs: &[Cell], outputs: &[Cell]) -> Result<()> {
     let next = Pool::read(&outputs[0])?;
     let wallet_before = |slot| balance(&inputs[slot]);
     let wallet_after = |slot| balance(&outputs[slot]);
     if root == "initialise-pool" {
-        ensure!(
-            word(&outputs[0].1, 256)? == 0
-                && next.shares == (next.reserves[0] * next.reserves[1]).isqrt()
-                && balance(&outputs[6])? == 1000
-                && balance(&outputs[5])? + 1000 == next.shares
-                && wallet_before(2)? == wallet_after(3)? + next.reserves[0]
-                && wallet_before(3)? == wallet_after(4)? + next.reserves[1],
-            "signed genesis balances disagree with the independently calculated LP supply"
-        );
-        return Ok(());
+        return check_genesis(inputs, outputs, false);
     }
     let mut expected = Pool::read(&inputs[0])?;
     match root {

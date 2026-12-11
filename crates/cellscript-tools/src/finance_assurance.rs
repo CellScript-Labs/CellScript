@@ -406,6 +406,7 @@ fn load_pair(developer_dir: &Path, architect_dir: &Path) -> Result<(Value, Value
     for field in RUN_IDENTITY_FIELDS.iter().copied().chain(["selected_lane", "profile_parameters", "protocol_elf_hashes"]) {
         ensure!(!developer[field].is_null() && developer[field] == architect[field], "paired node reports differ in {field}");
     }
+    solvency::shared_pool_recipe::check(&developer, &architect)?;
     Ok((developer, architect))
 }
 

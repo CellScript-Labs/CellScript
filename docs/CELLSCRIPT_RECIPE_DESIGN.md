@@ -119,6 +119,40 @@ transaction bytes and 512 witness bytes for those Recipes. Run
 Architect run directories to reproduce the ledger checks.
 [Ordinary finance roadmap](https://talk.nervos.org/t/cellscript-roadmap-expanding-the-frontier-of-ckb-native-defi/10936) · [Paired checker](../crates/cellscript-tools/src/finance_assurance/solvency/ordinary_recipe.rs)
 
+### LP holdings and shared pool genesis
+
+The LP portfolio transfer binds one share input to the sender's retained
+shares and the recipient's shares. The merge combines two live share Cells
+of the same holder and LP Type into one Cell. Both use the existing LP entry
+and an explicit fee input and change output. The observer follows the same
+signed transfer through rollback and re-inclusion. The ledger checks both
+holder balances and posts the transfer once.
+[Share holdings Recipe](../examples/ckb-sdk-builder/examples/finance_node/share_holdings_recipe.rs)
+
+The route, direct-order, Claim, Signed Intent, and policy-migration fixtures
+use the same genesis layout as an ordinary pool opening. The genesis
+Recipe binds the controller selected by each fixture and the two LP
+outputs, including the locked minimum. The native CKB pool uses the same
+layout with a capacity-funded wallet and reserve. The paired checker
+recalculates the initial LP supply and reconciles both wallet debits
+against the signed Cells.
+[Pool Recipe](../examples/ckb-sdk-builder/examples/finance_node/pool_operation_recipe.rs) · [Shared pool checker](../crates/cellscript-tools/src/finance_assurance/solvency/shared_pool_recipe.rs)
+
+Thirteen Developer and Architect pairs used application commit
+`531d062332c16b96bc5461629a3f23015d64e079` and the same CKB and SDK
+pins as the ordinary pool campaign. Each mode recorded 317 commitments,
+including 27 Recipe records added by this change. This count includes
+the replacement inclusion of the LP transfer. The campaign matched the
+baseline signed commitments, resolved inputs, available execution
+cycles, and ELF inventories. The deliberately wrong-header controls
+compared refusal outcomes using each node's own canonical header.
+
+The new Recipe settlements used at most 3,021,094 CKB-VM cycles,
+3,272 transaction bytes, and 357 witness bytes. The paired portfolio
+ledger recorded eleven postings from twelve commitments and preserved
+the sender's 18,960 shares after transferring 2,400 to the recipient.
+The recipient's final redemption closed that holder's position.
+
 ## Native wallet operations and standalone Claims
 
 For native CKB and token swaps, the Recipe names the pool predecessor,
