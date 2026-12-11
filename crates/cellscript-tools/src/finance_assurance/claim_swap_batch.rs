@@ -183,7 +183,7 @@ fn compare_case(dev: &Value, arc: &Value, name: &str) -> Result<bool> {
     Ok(has_bundle)
 }
 
-fn compare_recipe(dev: &Value, arc: &Value, name: &str, claims: usize, pools: usize) -> Result<()> {
+pub(super) fn compare_recipe(dev: &Value, arc: &Value, name: &str, claims: usize, pools: usize) -> Result<()> {
     ensure!(dev["recipe"]["definition"] == arc["recipe"]["definition"], "{name}: Recipe definitions differ");
     let definition: Recipe =
         serde_json::from_value(dev["recipe"]["definition"].clone()).with_context(|| format!("{name}: missing Claim Recipe"))?;

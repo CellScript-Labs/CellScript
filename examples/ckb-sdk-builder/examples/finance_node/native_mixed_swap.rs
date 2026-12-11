@@ -1,5 +1,7 @@
 //! Settle a native Claim payout and wallet purchase in two independent pools.
 
+#[path = "native_mixed_recipe.rs"]
+mod native_recipe;
 #[path = "native_mixed_recovery.rs"]
 mod recovery;
 
@@ -12,6 +14,7 @@ use crate::{
 };
 use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation as LiveCell;
 use native_claims::{fund_payment_storage, measured, set_capacity};
+use native_recipe::{check_sweeps, holder_change, NativeBuilder};
 use quote::Direction;
 
 const CKB: u128 = native_pool::CKB;
@@ -106,42 +109,37 @@ impl ClaimTrade {
         })
     }
 
-    fn append(
+    fn cells(
         &self,
-        tx: &mut SwapTransaction,
         node: &Backend,
         programs: &Programs,
         owner: u8,
         leg: &ClaimSwapLeg,
         quote: &ClaimSwapQuote,
-    ) -> Result<()> {
-        ensure!(tx.inputs.is_empty() && tx.outputs.is_empty(), "native Claim must occupy the transaction prefix");
-        tx.inputs.extend(leg.inputs.iter().cloned());
-        tx.inputs.extend([self.storage.clone(), self.funding.clone()]);
+    ) -> Result<([packed::OutPoint; CLAIM_CELLS], [Cell; CLAIM_CELLS])> {
+        let [vault, backing, ticket, pool, native, token] = leg.inputs.clone();
+        let inputs = [vault, backing, ticket, pool, native, token, self.storage.clone(), self.funding.clone()];
         let [state, reserve, mut refund] = self.vault.debit_claim(node, programs, owner, &self.ticket, quote.swap.amount_in)?;
         set_capacity(&mut refund, node.live[&self.ticket].0.capacity().unpack());
         let payout = wallet_output(node, owner, quote.swap.amount_out)?;
-        tx.outputs.extend([state, reserve, payout, refund]);
-        tx.outputs.extend(self.pool.outputs(&programs.pool, quote.swap.next, self.pool.revision + 1)?);
-        let input_capacity = tx.inputs.iter().try_fold(0u64, |total, point| {
+        let [pool, native, token]: [Cell; 3] = self
+            .pool
+            .outputs(&programs.pool, quote.swap.next, self.pool.revision + 1)?
+            .try_into()
+            .ok()
+            .context("native Claim requires three pool successor Cells")?;
+        let outputs = [state, reserve, payout, refund, pool, native, token];
+        let input_capacity = inputs.iter().try_fold(0u64, |total, point| {
             total.checked_add(node.live[point].0.capacity().unpack()).context("native Claim capacity overflow")
         })?;
         let mut change = cell(node.owner(owner), None, vec![]);
         let change_capacity =
-            quote_change(input_capacity, tx.outputs.iter().map(|(output, data)| (output.clone(), data.len())), 0, &change.0, 0)
+            quote_change(input_capacity, outputs.iter().map(|(output, data)| (output.clone(), data.len())), 0, &change.0, 0)
                 .map_err(|error| anyhow::anyhow!("native Claim change: {error:?}"))?
                 .context("native Claim change requires its existing owner role")?;
         set_capacity(&mut change, change_capacity);
-        tx.outputs.push(change);
-        tx.witnesses = programs.witness(&[(0, 0, 0), (2, 0, 0)])?;
-        tx.witnesses.push(protocol::composed_swap_witness(
-            &programs.pool,
-            [3, 4],
-            Direction::BForA,
-            SwapAmount::ExactOutput { output: quote.swap.amount_out, maximum_input: quote.maximum_input },
-        )?);
-        tx.witnesses.resize(CLAIM_CELLS, packed::WitnessArgs::default());
-        Ok(())
+        let [state, reserve, payout, refund, pool, native, token] = outputs;
+        Ok((inputs, [state, reserve, payout, refund, pool, native, token, change]))
     }
 
     fn confirmed(
@@ -210,24 +208,23 @@ impl WalletTrade {
         })
     }
 
-    fn append(
-        &self,
-        tx: &mut SwapTransaction,
-        node: &Backend,
-        programs: &Programs,
-        owner: u8,
-        leg: &WalletSwapLeg,
-        quote: &WalletSwapQuote,
-    ) -> Result<()> {
-        let bases = [tx.inputs.len() as u64, tx.outputs.len() as u64];
-        tx.inputs.extend(leg.inputs.iter().cloned());
-        tx.outputs.extend(self.pool.outputs(&programs.pool, quote.swap.next, self.pool.revision + 1)?);
+    fn outputs(&self, node: &Backend, programs: &Programs, owner: u8, quote: &WalletSwapQuote) -> Result<[Cell; WALLET_CELLS]> {
+        let [state, reserve_native, reserve_token]: [Cell; 3] = self
+            .pool
+            .outputs(&programs.pool, quote.swap.next, self.pool.revision + 1)?
+            .try_into()
+            .ok()
+            .context("native wallet swap requires three pool successor Cells")?;
         let native = wallet_output(node, owner, quote.balances[0])?;
         let (_, token) = token_cell(&programs.pool.asset, node, &self.pool.cells.token, owner, quote.balances[1])?;
-        tx.outputs.extend([native, (node.live[&self.assets[1]].0.clone(), token), node.live[&self.funding].clone()]);
-        tx.witnesses.push(wallet_witness(node, programs, owner, bases, leg.maximum_input)?);
-        tx.witnesses.resize(tx.inputs.len(), packed::WitnessArgs::default());
-        Ok(())
+        Ok([
+            state,
+            reserve_native,
+            reserve_token,
+            native,
+            (node.live[&self.assets[1]].0.clone(), token),
+            node.live[&self.funding].clone(),
+        ])
     }
 
     fn confirmed(
@@ -276,23 +273,6 @@ fn reject_changes(
     Ok(())
 }
 
-fn append_sweeps(tx: &mut SwapTransaction, sweeps: &[WalletSweep; 2]) -> [usize; 2] {
-    let bases = [tx.inputs.len(), tx.outputs.len()];
-    for sweep in sweeps {
-        tx.inputs.extend(sweep.inputs.iter().cloned());
-        tx.outputs.extend(sweep.outputs.iter().cloned());
-    }
-    tx.witnesses.resize(tx.inputs.len(), packed::WitnessArgs::default());
-    bases
-}
-
-fn check_sweeps(tx: &TransactionView, sweeps: &[WalletSweep; 2], [input, output]: [usize; 2]) -> Result<()> {
-    for (index, sweep) in sweeps.iter().enumerate() {
-        sweep.check_candidate(tx, input + index * SWEEP_INPUTS, output + index * SWEEP_OUTPUTS)?;
-    }
-    Ok(())
-}
-
 fn confirm_sweeps(node: &mut Backend, sweeps: &[WalletSweep; 2], points: &[packed::OutPoint]) -> Result<[serde_json::Value; 2]> {
     ensure!(points.len() >= 2 * SWEEP_OUTPUTS, "confirmed transaction is missing wallet sweep outputs");
     let verify = |node: &mut Backend, sweep: &WalletSweep, index: usize| -> Result<_> {
@@ -320,43 +300,52 @@ fn settle(
     let (claim_quote, wallet_quote) = quote_mixed_native_swaps(&claim_input, &native_inputs, &wallet_input)?;
     let claim_capacity = node.live[&claim.ticket].0.capacity().unpack();
     let wallet_outputs = [&wallet.assets[1], &wallet.funding].map(|point| node.live[point].0.clone());
-    let mut tx = SwapTransaction::default();
-    claim.append(&mut tx, node, programs, holder, &claim_input, &claim_quote)?;
-    let submit = |node: &mut Backend, tx: &TransactionView, label| {
-        bundle::submit_checked_with_budget(node, &programs.all(), tx, label, &BUDGET)
+    let mut builder = NativeBuilder::default();
+    builder.claim(node, programs, holder, claim, &claim_input, &claim_quote)?;
+    let installed = programs.all();
+    let submit = |node: &mut Backend, (candidate, reference): (crate::recipe_builder::Candidate, TransactionView), label| {
+        let prepared = candidate.prepare(node, &installed, &reference)?;
+        candidate.submit(node, &installed, prepared, &reference, label, &BUDGET)
     };
     let (claim_points, wallet_points, swept) = if let Settlement::Atomic(approval) = settlement {
-        wallet.append(&mut tx, node, programs, buyer, &wallet_input, &wallet_quote)?;
-        let sweep_bases = sweeps.map(|sweeps| append_sweeps(&mut tx, sweeps));
-        let tx = tx.finish(node, payer.key, payer.funding()?)?;
-        if let Some((sweeps, bases)) = sweeps.zip(sweep_bases) {
-            check_sweeps(&tx, sweeps, bases)?;
+        builder.wallet(node, programs, buyer, wallet, &wallet_input, &wallet_quote)?;
+        if let Some(sweeps) = sweeps {
+            builder.sweeps(sweeps)?;
+        }
+        let (candidate, reference) = builder.finish(node, payer.key, payer.funding()?)?;
+        let tx = &candidate.transaction;
+        if let Some(sweeps) = sweeps {
+            check_sweeps(&candidate.layout, tx, sweeps)?;
             let mut outputs: Vec<_> = tx.outputs().into_iter().collect();
-            outputs[bases[1] + 1] = outputs[bases[1] + 1].clone().as_builder().lock(node.owner(buyer)).build();
+            let change = holder_change(&candidate.layout)?;
+            outputs[change] = outputs[change].clone().as_builder().lock(node.owner(buyer)).build();
             let diverted = tx.as_advanced_builder().set_outputs(outputs).build();
-            ensure!(check_sweeps(&diverted, sweeps, bases).is_err(), "sweep accepted redirected native change before signing");
+            ensure!(
+                check_sweeps(&candidate.layout, &diverted, sweeps).is_err(),
+                "sweep accepted redirected native change before signing"
+            );
             node.records.push(json!({"case":"native-mixed-sweep-rejects-diverted-change-before-signing","status":"matched"}));
         }
-        reject_changes(node, programs, &tx, buyer, &wallet_quote)?;
+        reject_changes(node, programs, tx, buyer, &wallet_quote)?;
         if let Some(approval) = approval {
-            approval.before_signing(node, &tx)?;
+            approval.before_signing(node, tx)?;
         }
-        let points = submit(node, &tx, "native-mixed-atomic")?;
+        let points = submit(node, (candidate, reference), "native-mixed-atomic")?;
         let swept = sweeps.map(|sweeps| confirm_sweeps(node, sweeps, &points[CLAIM_CELLS + WALLET_CELLS..])).transpose()?;
         (points[..CLAIM_CELLS].to_vec(), points[CLAIM_CELLS..CLAIM_CELLS + WALLET_CELLS].to_vec(), swept)
     } else {
-        let claim_tx = tx.finish(node, payer.key, payer.funding()?)?;
-        let claim_points = submit(node, &claim_tx, "native-mixed-sequential-claim")?;
-        let mut tx = SwapTransaction::default();
-        wallet.append(&mut tx, node, programs, buyer, &wallet_input, &wallet_quote)?;
-        let wallet_tx = tx.finish(node, payer.key, payer.funding()?)?;
-        let wallet_points = submit(node, &wallet_tx, "native-mixed-sequential-wallet")?;
+        let claim = builder.finish(node, payer.key, payer.funding()?)?;
+        let claim_points = submit(node, claim, "native-mixed-sequential-claim")?;
+        let mut builder = NativeBuilder::default();
+        builder.wallet(node, programs, buyer, wallet, &wallet_input, &wallet_quote)?;
+        let wallet = builder.finish(node, payer.key, payer.funding()?)?;
+        let wallet_points = submit(node, wallet, "native-mixed-sequential-wallet")?;
         let swept = if let Some(sweeps) = sweeps {
-            let mut tx = SwapTransaction::default();
-            let bases = append_sweeps(&mut tx, sweeps);
-            let tx = tx.finish(node, payer.key, payer.funding()?)?;
-            check_sweeps(&tx, sweeps, bases)?;
-            let points = submit(node, &tx, "native-mixed-sequential-sweep")?;
+            let mut builder = NativeBuilder::default();
+            builder.sweeps(sweeps)?;
+            let (candidate, reference) = builder.finish(node, payer.key, payer.funding()?)?;
+            check_sweeps(&candidate.layout, &candidate.transaction, sweeps)?;
+            let points = submit(node, (candidate, reference), "native-mixed-sequential-sweep")?;
             Some(confirm_sweeps(node, sweeps, &points)?)
         } else {
             None

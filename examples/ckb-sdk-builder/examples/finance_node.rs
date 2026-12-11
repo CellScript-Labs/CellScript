@@ -904,6 +904,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
         ("finance_node/native_pool.rs", include_str!("finance_node/native_pool.rs")),
         ("finance_node/native_mixed_swap.rs", include_str!("finance_node/native_mixed_swap.rs")),
+        ("finance_node/native_mixed_recipe.rs", include_str!("finance_node/native_mixed_recipe.rs")),
         ("finance_node/native_mixed_recovery.rs", include_str!("finance_node/native_mixed_recovery.rs")),
         ("finance_client/wallet_sweep.rs", include_str!("../../finance_client/wallet_sweep.rs")),
         ("finance_node/native_pool_retirement.rs", include_str!("finance_node/native_pool_retirement.rs")),

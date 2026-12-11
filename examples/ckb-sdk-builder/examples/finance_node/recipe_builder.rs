@@ -88,8 +88,13 @@ pub(super) struct Candidate {
 }
 
 impl Candidate {
-    pub(super) fn prepare(&self, node: &Backend, installed: &[&Program], reference: &TransactionView) -> Result<bundle::Prepared> {
+    pub(super) fn check_reference(&self, reference: &TransactionView) -> Result<()> {
         ensure!(self.transaction.data().as_slice() == reference.data().as_slice(), "Recipe changed the unsigned settlement");
+        Ok(())
+    }
+
+    pub(super) fn prepare(&self, node: &Backend, installed: &[&Program], reference: &TransactionView) -> Result<bundle::Prepared> {
+        self.check_reference(reference)?;
         let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, &self.transaction)?;
         self.layout.check_bundle(&checked_bundle(&prepared)?)?;
         Ok(prepared)

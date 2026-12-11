@@ -266,6 +266,8 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
     let schema = if close { "cellscript-native-mixed-sweep-v1" } else { "cellscript-native-mixed-swap-v1" };
     let metadata: CompileMetadata = serde_json::from_slice(&fs::read(directory.join("artifacts/pool.elf.meta.json"))?)?;
     let lock = metadata.locks.first().context("missing pool Lock witness metadata")?;
+    let recipe_source = "finance_node/native_mixed_recipe.rs";
+    let has_recipe = [developer, architect].iter().any(|run| run["application_compiled_source_hashes"][recipe_source].is_string());
     let extract = |name: &str| -> Result<_> {
         let case = developer["cases"]
             .as_array()
@@ -273,6 +275,21 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
             .iter()
             .find(|case| case["case"] == name && case["status"] == "node-committed")
             .with_context(|| format!("missing {name}"))?;
+        if has_recipe {
+            let other = architect["cases"]
+                .as_array()
+                .context("missing Architect signed cases")?
+                .iter()
+                .find(|case| case["case"] == name && case["status"] == "node-committed")
+                .with_context(|| format!("missing Architect {name}"))?;
+            let (claims, pools) = match name {
+                CLAIM => (1, 1),
+                WALLET => (0, 1),
+                SWEEP => (0, 0),
+                _ => (1, 2),
+            };
+            super::super::claim_swap_batch::compare_recipe(case, other, name, claims, pools)?;
+        }
         let tx = signed(case)?;
         let raw = tx.raw();
         let inputs = observed_inputs(&raw, case)?;

@@ -44,12 +44,14 @@ impl Draft<'_> {
         quotes: &(ClaimSwapQuote, WalletSwapQuote),
         (sponsor, fee_input): (u8, &packed::OutPoint),
     ) -> Result<Approval> {
-        let mut tx = SwapTransaction::default();
-        self.claim.append(&mut tx, node, self.programs, self.owners[0], claim, &quotes.0)?;
-        self.wallet.append(&mut tx, node, self.programs, self.owners[1], wallet, &quotes.1)?;
-        let bases = append_sweeps(&mut tx, self.sweeps);
-        let transaction = tx.finish(node, sponsor, fee_input.clone())?;
-        check_sweeps(&transaction, self.sweeps, bases)?;
+        let mut builder = NativeBuilder::default();
+        builder.claim(node, self.programs, self.owners[0], self.claim, claim, &quotes.0)?;
+        builder.wallet(node, self.programs, self.owners[1], self.wallet, wallet, &quotes.1)?;
+        builder.sweeps(self.sweeps)?;
+        let (candidate, reference) = builder.finish(node, sponsor, fee_input.clone())?;
+        candidate.check_reference(&reference)?;
+        check_sweeps(&candidate.layout, &candidate.transaction, self.sweeps)?;
+        let transaction = candidate.transaction;
         let inputs = transaction
             .inputs()
             .into_iter()
