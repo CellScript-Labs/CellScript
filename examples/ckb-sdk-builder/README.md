@@ -817,6 +817,33 @@ charge to fund a later wallet rebate. The comparison replays the signed
 Claim debit, the separate Claim payout and rebate, and the physical
 pool and extension reserve successors.
 
+### Concentrated funded genesis
+
+This lane compares one signed creation-and-provision transaction with two
+signed transactions for an empty pool and its first provision. Both use the
+same fixed-fee deployment, owner, starting balances, range and contribution
+limits. The report checks the live asset refunds, Position and reconstructed
+tick leaves at the same chain tip.
+
+```bash
+run_root="target/finance-node/funded-genesis"
+mkdir -p "$run_root/toolchain"
+cp /absolute/path/to/cellc "$run_root/toolchain/cellc"
+for assurance in compiled independent; do
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --ckb-repo /absolute/path/to/pinned-ckb-source \
+    --ckb-bin /absolute/path/to/pinned-ckb \
+    --cellc "$run_root/toolchain/cellc" \
+    --lane concentrated-funded-genesis --artifact-assurance "$assurance" \
+    --run-dir "$run_root/$assurance"
+done
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-solvency "$run_root/compiled" "$run_root/independent" \
+  --cellc "$run_root/toolchain/cellc" --output "$run_root/solvency.json"
+```
+
+[Funded genesis transaction and Script checks](../finance/concentrated-pool/README.md#funded-genesis)
+
 ### Concentrated pool node fixture
 
 Run `--lane concentrated-ordered-batch` to exercise four signing

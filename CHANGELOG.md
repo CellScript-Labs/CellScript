@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+The fixed-fee concentrated pool and Position packages support atomic pool
+creation and first liquidity provision. The SDK quotes the initial range
+and reconstructs its tick leaves from confirmed history. The pinned-node
+comparison measures atomic and sequential funding under the same deployment.
+
 The Position migration example can select tagged Type dispatch with either
 receipt architecture. Its archive replay reads both witness formats and
 compares receipt architecture and dispatch independently.

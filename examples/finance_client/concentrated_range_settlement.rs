@@ -21,6 +21,53 @@ pub struct FundingExecution {
     pub update: RangeLiquidityUpdate,
 }
 
+#[derive(Clone, Copy)]
+pub struct InitialPositionOrder {
+    pub tick: u64,
+    pub boundaries: [u64; 2],
+    pub liquidity: u64,
+    pub maximum_principal: [u128; 2],
+}
+
+pub struct InitialPositionFunding {
+    pub execution: FundingExecution,
+    pub change: [u128; 2],
+}
+
+/// Quote initial provision from the all-empty logical state of the new pool.
+/// The pool and owner are the complete Script hashes of the funded outputs.
+pub fn prepare_initial_position(
+    pool: Digest,
+    owner: Digest,
+    spacing: u64,
+    available: [u128; 2],
+    order: InitialPositionOrder,
+) -> Option<InitialPositionFunding> {
+    let balances = PoolBalances {
+        price: price_at_tick(order.tick)?,
+        tick: order.tick,
+        liquidity: 0,
+        root: [0; 32],
+        principal: [0; 2],
+        position_fees: [0; 2],
+        protocol_fees: [0; 2],
+        growth: [0; 2],
+        surplus: [0; 2],
+        revision: 0,
+    };
+    let position = PositionFunding {
+        opening: PositionOpening { pool, owner, boundaries: order.boundaries, liquidity: 0 },
+        account: FeeAccount::default(),
+    };
+    let index = TickIndex::reconstruct(pool, balances.root, []).ok()?;
+    let execution = prepare_funding(spacing, balances, &index, position, FundingChange::Add, order.liquidity)?;
+    if execution.principal.into_iter().zip(order.maximum_principal).any(|(actual, maximum)| actual > maximum) {
+        return None;
+    }
+    let [a, b] = [0, 1].map(|side| available[side].checked_sub(execution.principal[side]));
+    Some(InitialPositionFunding { execution, change: [a?, b?] })
+}
+
 /// Quote one funding operation at the current logical pool state. The caller
 /// assigns the revision that belongs to the final real Cell succession.
 pub fn prepare_funding(

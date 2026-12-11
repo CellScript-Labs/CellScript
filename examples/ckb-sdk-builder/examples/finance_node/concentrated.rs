@@ -41,12 +41,15 @@ pub(super) use mixed_pool_route::{run as run_mixed_pool_route, MixedRouteLane, R
 #[path = "concentrated_position_migration.rs"]
 mod position_migration;
 pub(super) use position_migration::{run as run_position_migration, MigrationDispatch, MigrationLane, MIGRATION_CAMPAIGN_ORACLE};
+#[path = "concentrated_funded_genesis.rs"]
+mod funded_genesis;
 #[path = "concentrated_position_intent.rs"]
 mod position_intent;
 #[path = "concentrated_price_observation.rs"]
 mod price_observation;
 #[path = "concentrated_range_settlement.rs"]
 mod range_settlement;
+pub(super) use funded_genesis::run as run_funded_genesis;
 pub(super) use price_observation::run as run_price_observation;
 #[path = "concentrated_extension.rs"]
 mod extension;
@@ -102,10 +105,11 @@ pub struct Programs {
 }
 
 #[derive(Default)]
-struct ReceiptSelection<'a> {
+struct DeploymentSelection<'a> {
     action: Option<&'a str>,
     fee_claims: bool,
     extension_child: bool,
+    funded_genesis: bool,
 }
 
 impl Programs {
@@ -122,19 +126,25 @@ impl Programs {
         fee_claims: bool,
         extension_child: bool,
     ) -> Result<Self> {
+        Self::compile_profile(
+            node,
+            root,
+            cellc,
+            unified,
+            DeploymentSelection { action: swap_entry, fee_claims, extension_child, funded_genesis: false },
+        )
+    }
+
+    pub(super) fn compile_funded_genesis(node: &Backend, root: &Path, cellc: &Path) -> Result<Self> {
+        Self::compile_profile(node, root, cellc, false, DeploymentSelection { funded_genesis: true, ..Default::default() })
+    }
+
+    fn compile_profile(node: &Backend, root: &Path, cellc: &Path, unified: bool, selection: DeploymentSelection<'_>) -> Result<Self> {
         let packages = node.run_dir.join("packages");
         let finance = packages.join("finance");
         copy_package(&root.join("examples/finance"), &finance)?;
         copy_package(&root.join("examples/finance_math"), &packages.join("finance_math"))?;
-        Self::compile_deployment_with_swap(
-            node,
-            &finance,
-            cellc,
-            unified,
-            None,
-            None,
-            ReceiptSelection { action: swap_entry, fee_claims, extension_child },
-        )
+        Self::compile_deployment_with_swap(node, &finance, cellc, unified, None, None, selection)
     }
 
     fn compile_deployment(
@@ -145,7 +155,7 @@ impl Programs {
         migration_entry: Option<(&str, MigrationDispatch)>,
         shared: Option<&Self>,
     ) -> Result<Self> {
-        Self::compile_deployment_with_swap(node, finance, cellc, unified, migration_entry, shared, ReceiptSelection::default())
+        Self::compile_deployment_with_swap(node, finance, cellc, unified, migration_entry, shared, DeploymentSelection::default())
     }
 
     fn compile_deployment_with_swap(
@@ -155,7 +165,7 @@ impl Programs {
         unified: bool,
         migration_entry: Option<(&str, MigrationDispatch)>,
         shared: Option<&Self>,
-        selection: ReceiptSelection<'_>,
+        selection: DeploymentSelection<'_>,
     ) -> Result<Self> {
         let swap_entry = selection.action;
         let ordered_positions = matches!(swap_entry, Some("verify_multi_position_batch" | "verify_multi_position_batch_replay"));
@@ -308,6 +318,14 @@ impl Programs {
                 node,
                 &artifacts,
             )?,
+            None if selection.funded_genesis => Program::compile_entry(
+                &finance.join(position_package),
+                "concentrated-position",
+                EntrySelection::Action("verify_with_funded_genesis".into()),
+                cellc,
+                node,
+                &artifacts,
+            )?,
             None if ordered_positions => Program::compile_entry(
                 &finance.join(position_package),
                 "concentrated-position",
@@ -320,7 +338,7 @@ impl Programs {
         };
         let position_bytes = if migration_entry.is_some() {
             160 * 1024
-        } else if ordered_positions {
+        } else if ordered_positions || selection.funded_genesis {
             108 * 1024
         } else {
             104 * 1024
@@ -346,6 +364,7 @@ impl Programs {
             Some("verify_treasury_claims") => "verify_treasury",
             Some("verify_claim_extension" | "verify_extension_pair" | "verify_mixed_extension_pair") => "verify_treasury_extension",
             Some(entry) if fee_policy.is_some() => entry,
+            _ if selection.funded_genesis => "verify_with_funded_genesis",
             _ => "verify",
         };
         let pool = Program::compile_entry(
@@ -356,7 +375,8 @@ impl Programs {
             node,
             &artifacts,
         )?;
-        ensure!(pool.code().len() <= 128 * 1024, "concentrated pool exceeds its ELF budget");
+        let pool_bytes = if selection.funded_genesis { 140 * 1024 } else { 128 * 1024 };
+        ensure!(pool.code().len() <= pool_bytes, "concentrated pool exceeds its ELF budget");
         Ok(Self { asset, reserve, state_lock, pool, position, swap, funding, claims, fee_policy, fee_vault, extension })
     }
 
@@ -543,12 +563,15 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
 }
 
 fn pool_cells(programs: &Programs, pool: &Pool, balances: PoolBalances) -> Result<Vec<Cell>> {
-    let lock = programs.state_lock.script(pool.identity.calc_script_hash().as_slice());
-    let mut outputs =
-        vec![cell(lock.clone(), Some(pool.identity.clone()), programs.pool.data("PoolState", &pool.key.state_fields(balances))?)];
+    pool_state_cells(programs, &pool.key, &pool.identity, balances)
+}
+
+fn pool_state_cells(programs: &Programs, key: &PoolKey, identity: &packed::Script, balances: PoolBalances) -> Result<Vec<Cell>> {
+    let lock = programs.state_lock.script(identity.calc_script_hash().as_slice());
+    let mut outputs = vec![cell(lock.clone(), Some(identity.clone()), programs.pool.data("PoolState", &key.state_fields(balances))?)];
     for index in 0..2 {
         let amount = balances.reserve_amount(index).context("concentrated reserve balance overflow")?;
-        outputs.push(reserve_cell(&programs.reserve, &pool.key.assets[index], &pool.identity, &lock, amount)?);
+        outputs.push(reserve_cell(&programs.reserve, &key.assets[index], identity, &lock, amount)?);
     }
     Ok(outputs)
 }
@@ -625,7 +648,7 @@ fn open_position(
     let mut inputs = idle[..5].to_vec();
     inputs.push(wallet.funding()?);
     let coords = [Arg::U64(0), Arg::U64(0)];
-    let ordinary_opening = matches!(programs.position.entry.as_str(), "verify" | "verify_ordered");
+    let ordinary_opening = matches!(programs.position.entry.as_str(), "verify" | "verify_ordered" | "verify_with_funded_genesis");
     let open = node.build(
         &inputs,
         outputs,

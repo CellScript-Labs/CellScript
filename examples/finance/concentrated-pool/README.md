@@ -3,9 +3,10 @@
 This package implements permissionless creation, funding for multiple positions,
 liquidity changes, reserve donations, fee settlement and wallet-funded swaps for
 the fixed-fee profile in [FIN-11](https://github.com/CellScript-Labs/CellScript/issues/61).
-Every pool shares one exact Type Script ELF. The transaction that creates the
-pool supplies its initial identity. Each continuing transaction spends that
-pool's state and its two custody reserves, together with the funding Cells.
+Pools in a deployment share one exact Type Script ELF. The creation
+transaction supplies the initial pool identity. Each continuing transaction
+spends that pool's state and its two custody reserves, together with the
+funding Cells.
 
 ## Key and genesis encoding
 
@@ -23,10 +24,9 @@ followed by the swap receipt Type ELF data hash.
 
 Version 2 admits fixed fees from 0 to 1,000 basis points, tick spacing from 1
 to 4,096 and zero extension identity and permissions. Each genesis fixes the
-price at the encoded price of its initial tick. The tick root, active
-liquidity, balances, both global fee-growth counters and revision start at
-zero. The admitted price domain is
-defined by the [concentrated arithmetic package](../concentrated-math/README.md).
+price at the encoded price of its initial tick. The regular entry starts
+with zero tick root, liquidity, balances, fee growth and revision. See the
+[concentrated arithmetic package](../concentrated-math/README.md) for the price domain.
 
 The pool Type uses the exact deployment ELF hash, `Data2` hash type and these
 32-byte arguments.
@@ -45,6 +45,27 @@ A different valid origin can create a second pool with the same key. A quote
 or position identifies a particular pool by its complete Type Script hash.
 The network domain is a deployment input shared by the verifier and client.
 The client resolves candidates from its selected chain's live Cells.
+
+## Funded genesis
+
+A fixed-fee deployment can select `verify_with_funded_genesis` in both the
+pool and Position packages. The wallet signs one transaction that spends an
+untyped funding Cell at input 0 and its two asset Cells at inputs 1 and 2.
+The transaction creates the pool at output 0, its reserves at 1 and 2, the
+first Position at 3, the asset refunds at 4 and 5, and capacity change at 6.
+The same wallet Lock owns the funding, Position and refunds. The pool and
+Position derive their identities from the actual first input. A committed
+funded genesis has revision zero, both initial ticks, and exact principal
+in each reserve. Fee inventory, fees owed and fee growth begin at zero.
+
+The pool checks the admitted deployment, reserve custody, first tick root,
+asset debits and refunds, and the capacity refund's Lock. The exact Position
+Type verifies its origin, ownership and rounded principal. The SDK checks
+the wallet's maximum contributions against the initial quote before signing.
+Cold tick replay reconstructs both leaves from the committed first Position
+and verifies the result against the pool's root.
+
+[Reproduce the atomic and sequential comparison](../../ckb-sdk-builder/README.md#concentrated-funded-genesis)
 
 ## State and reserve rules
 

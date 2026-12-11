@@ -24,6 +24,7 @@ use finance_concentrated_position::{
     PoolState,
     PositionState,
     compact_opening,
+    pool_origin,
     position_origin
 };
 
@@ -37,7 +38,7 @@ use finance_concentrated_tick_index::{
     check_first_range_root
 };
 
-use finance_layouts::ReserveData;
+use finance_layouts::{AssetData, ReserveData};
 
 private const KEY_BYTES: u64 = 200;
 
@@ -91,6 +92,20 @@ private struct SettlementCodes has fixed, serializable {
 
 public action verify(witness state_input: u64, witness state_output: u64) {
     require valid_transition(state_input, state_output, 0);
+}
+
+public action verify_with_funded_genesis(witness state_input: u64, witness state_output: u64) {
+    if and {
+        state_input == 0,
+        state_output == 0,
+        ckb::cell_count(source::group_input(0)) == 0,
+        ckb::cell_data_size(source::output(0)) == STATE_BYTES,
+        ckb::output::<PoolState>(0).data.tick_root != Hash::zero(),
+    } {
+        require valid_funded_genesis();
+    } else {
+        require valid_transition(state_input, state_output, 0);
+    }
 }
 
 public action verify_governed(witness state_input: u64, witness state_output: u64) {
@@ -220,6 +235,30 @@ pool: Hash, controller: Hash, asset: Hash,) -> bool {
     return (reserve.amount == amount) && (reserve.pool == pool) && (reserve.controller == controller) && (reserve.asset == asset) && (ckb::cell_capacity(view) == ckb::cell_capacity(source::output(next)));
 }
 
+private fn admitted_pool_output(state_output: u64, view: OutputView<PoolState>, pool: Hash, fee_mode: u64) -> bool {
+    let out = source::output(state_output);
+    if ((ckb::cell_data_size(out) != STATE_BYTES) || (ckb::cell_type_hash_type(out) != 4)) {
+        return false;
+    }
+    ckb::require_cell_type_hash(out, pool);
+    ckb::require_cell_lock_script_hash_type(out, state_lock_code_hash(), 4);
+    ckb::require_cell_lock_args32(out, pool.0);
+    let state = view.data;
+    let key = new PoolKey {
+        asset_a: state.asset_a,
+        asset_b: state.asset_b,
+        network: state.network,
+        deployment: state.deployment,
+        hook: state.hook,
+        version: state.version,
+        fee_mode: state.fee_mode,
+        fee_bps: state.fee_bps,
+        tick_spacing: state.tick_spacing,
+        hook_permissions: state.hook_permissions,
+    };
+    return admitted_key(key, fee_mode) && strictly_ordered_assets(state_output);
+}
+
 private fn valid_genesis(state_output: u64, view: OutputView<PoolState>, total_a: u128, total_b: u128) -> bool {
     let state = view.data;
     if or {
@@ -250,6 +289,92 @@ private fn valid_genesis(state_output: u64, view: OutputView<PoolState>, total_a
     let args = ckb::hash_data_packed(identity);
     ckb::require_cell_type_args32(out, args.0);
     return true;
+}
+
+private fn initial_funding(input_index: u64, refund_index: u64, owner: Hash, asset: Hash, principal: u128) -> bool {
+    let funding = source::input(input_index);
+    let refund = source::output(refund_index);
+    if (ckb::cell_data_size(funding) != 16) || (ckb::cell_data_size(refund) != 16) {
+        return false;
+    }
+    ckb::require_cell_type_hash(funding, asset);
+    ckb::require_cell_type_hash(refund, asset);
+    ckb::require_cell_lock_hash(funding, owner);
+    ckb::require_cell_lock_hash(refund, owner);
+    let supplied = ckb::input::<AssetData>(input_index).data.amount;
+    return (supplied >= principal) && (supplied - principal == ckb::output::<AssetData>(refund_index).data.amount);
+}
+
+private fn valid_funded_genesis() -> bool {
+    let out = source::output(0);
+    let pool = ckb::current_script_hash();
+    if (ckb::cell_count(source::input(0)) != 3) || (ckb::cell_count(source::output(0)) != 7) || !minted_position(3) ||
+        (ckb::cell_count(source::group_output(0)) != 1) {
+        return false;
+    }
+    let origin = source::input(0);
+    let change = source::output(6);
+    if or {
+        ckb::cell_has_type(origin),
+        ckb::cell_data_size(origin) != 0,
+        ckb::cell_has_type(change),
+        ckb::cell_data_size(change) != 0,
+        ckb::cell_data_size(source::output(3)) != 176,
+    } {
+        return false;
+    }
+    let view = ckb::output::<PoolState>(0);
+    if !admitted_pool_output(0, view, pool, 0) {
+        return false;
+    }
+    ckb::require_cell_type_args32(out, pool_origin(0).0);
+    let controller = ckb::cell_lock_hash(out);
+    let state = view.data;
+    let quote = sqrt_price_at_tick(state.tick_index);
+    if or {
+        !quote.accepted,
+        quote.value != state.sqrt_price,
+        state.revision != 0,
+        state.fee_growth_a != 0,
+        state.fee_growth_b != 0,
+    } {
+        return false;
+    }
+    let total_a = reserve_total(state.principal_a, state.position_fees_a, state.protocol_fees_a, state.extension_fees_a,
+    state.claim_backing_a, state.idle_surplus_a);
+    let total_b = reserve_total(state.principal_b, state.position_fees_b, state.protocol_fees_b, state.extension_fees_b,
+    state.claim_backing_b, state.idle_surplus_b);
+    if ((!reserve_output(1, total_a, pool, controller, state.asset_a)) ||
+        (!reserve_output(2, total_b, pool, controller, state.asset_b))) {
+        return false;
+    }
+    let position = ckb::output::<PositionState>(3).data;
+    let owner = ckb::cell_lock_hash(origin);
+    // At genesis, the authenticated reserve totals consist entirely of principal.
+    if or {
+        total_a != state.principal_a,
+        total_b != state.principal_b,
+        position.pool != pool,
+        position.owner != owner,
+    } {
+        return false;
+    }
+    ckb::require_cell_lock_hash(change, owner);
+    let opening = new RangeLiquidityChange {
+        lower: position.lower,
+        upper: position.upper,
+        current: state.tick_index,
+        spacing: state.tick_spacing,
+        amount: position.liquidity,
+        increase: true,
+        active_before: 0,
+        active_after: state.active_liquidity,
+        global_a: 0,
+        global_b: 0,
+    };
+    // The exact Position Type checks the rounded principal and its owner.
+    return check_first_range_root(pool, opening, state.tick_root) &&
+        initial_funding(1, 4, owner, state.asset_a, total_a) && initial_funding(2, 5, owner, state.asset_b, total_b);
 }
 
 private fn valid_continuation(state_input: u64, state_output: u64, next_view: OutputView<PoolState>,
@@ -496,37 +621,18 @@ private fn valid_transition(state_input: u64, state_output: u64, fee_mode: u64) 
         return false;
     }
     let pool = ckb::current_script_hash();
-    let out = source::output(state_output);
-    if ((ckb::cell_data_size(out) != STATE_BYTES) || (ckb::cell_type_hash_type(out) != 4)) {
-        return false;
-    }
-    ckb::require_cell_type_hash(out, pool);
-    ckb::require_cell_lock_script_hash_type(out, state_lock_code_hash(), 4);
-    ckb::require_cell_lock_args32(out, pool.0);
-    let controller = ckb::cell_lock_hash(out);
     let view = ckb::output::<PoolState>(state_output);
-    let state = view.data;
-    let key = new PoolKey {
-        asset_a: state.asset_a,
-        asset_b: state.asset_b,
-        network: state.network,
-        deployment: state.deployment,
-        hook: state.hook,
-        version: state.version,
-        fee_mode: state.fee_mode,
-        fee_bps: state.fee_bps,
-        tick_spacing: state.tick_spacing,
-        hook_permissions: state.hook_permissions,
-    };
-    if ((!admitted_key(key, fee_mode)) || (!strictly_ordered_assets(state_output))) {
+    if !admitted_pool_output(state_output, view, pool, fee_mode) {
         return false;
     }
+    let controller = ckb::cell_lock_hash(source::output(state_output));
+    let state = view.data;
     let amount_a = reserve_total(state.principal_a, state.position_fees_a, state.protocol_fees_a, state.extension_fees_a,
     state.claim_backing_a, state.idle_surplus_a);
     let amount_b = reserve_total(state.principal_b, state.position_fees_b, state.protocol_fees_b, state.extension_fees_b,
     state.claim_backing_b, state.idle_surplus_b);
-    if ((!reserve_output(state_output + 1, amount_a, pool, controller, key.asset_a)) || (!reserve_output(state_output + 2,
-    amount_b, pool, controller, key.asset_b))) {
+    if ((!reserve_output(state_output + 1, amount_a, pool, controller, state.asset_a)) || (!reserve_output(state_output + 2,
+    amount_b, pool, controller, state.asset_b))) {
         return false;
     }
     if (group_inputs == 0) {

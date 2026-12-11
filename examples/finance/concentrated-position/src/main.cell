@@ -70,6 +70,26 @@ private struct PositionOrigin has fixed, serializable {
     previous_index: u32,
 }
 
+private struct PoolOrigin has fixed, serializable {
+    since: u64,
+    tx_hash: Hash,
+    index: u32,
+    output_index: u64,
+    key_hash: Hash,
+}
+
+// Pool and Position derive the same identity from the real first input.
+public fn pool_origin(output_index: u64) -> Hash {
+    let first = source::input(0);
+    return ckb::hash_data_packed(new PoolOrigin {
+        since: ckb::input_since_at(first),
+        tx_hash: ckb::input_out_point_tx_hash(first),
+        index: ckb::input_out_point_index(first),
+        output_index: output_index,
+        key_hash: ckb::cell_data_blake2b_span(source::output(output_index), 0, 200),
+    });
+}
+
 public fn position_origin(pool: Hash, owner: Hash, lower: u64, upper: u64, previous_tx: Hash, previous_index: u32) -> Hash {
     return ckb::hash_data_packed(new PositionOrigin {
         pool: pool,
@@ -93,6 +113,74 @@ public fn compact_opening(root: Hash, principal_a: u128, principal_b: u128, grow
 
 public action verify(witness input_index: u64, witness output_index: u64) {
     require valid_position_transaction(input_index, output_index);
+}
+
+public action verify_with_funded_genesis(witness input_index: u64, witness output_index: u64) {
+    let origin = source::input(0);
+    if !ckb::cell_has_type(origin) && (ckb::cell_count(source::input(0)) == 3) {
+        require (input_index == 0) && (output_index == 0) && valid_genesis_position();
+    } else {
+        require valid_position_transaction(input_index, output_index);
+    }
+}
+
+private fn valid_genesis_position() -> bool {
+    if or {
+        ckb::cell_count(source::group_input(0)) != 0,
+        ckb::cell_count(source::group_output(0)) != 1,
+        ckb::cell_count(source::output(0)) != 7,
+        ckb::cell_data_size(source::output(0)) != 504,
+        ckb::cell_data_size(source::output(3)) != 176,
+    } {
+        return false;
+    }
+    let pool_cell = source::output(0);
+    let position_cell = source::output(3);
+    let origin = source::input(0);
+    let pool = ckb::output::<PoolState>(0).data;
+    let position = ckb::output::<PositionState>(3).data;
+    if or {
+        pool.revision != 0,
+        pool.tick_root == Hash::zero(),
+        position.liquidity == 0,
+        position.liquidity > 1000000000000,
+        position.checkpoint_a != 0,
+        position.checkpoint_b != 0,
+        position.owed_a != 0,
+        position.owed_b != 0,
+        position.fraction_a != 0,
+        position.fraction_b != 0,
+    } {
+        return false;
+    }
+    ckb::require_cell_type_hash(pool_cell, position.pool);
+    ckb::require_cell_type_args32(pool_cell, pool_origin(0).0);
+    ckb::require_cell_type_hash(position_cell, ckb::current_script_hash());
+    ckb::require_cell_lock_hash(origin, position.owner);
+    ckb::require_cell_lock_hash(position_cell, position.owner);
+    let identity = position_origin(position.pool, position.owner, position.lower, position.upper, ckb::input_out_point_tx_hash(origin),
+    ckb::input_out_point_index(origin));
+    ckb::require_cell_type_args32(position_cell, identity.0);
+    let change = new RangeLiquidityChange {
+        lower: position.lower,
+        upper: position.upper,
+        current: pool.tick_index,
+        spacing: pool.tick_spacing,
+        amount: position.liquidity,
+        increase: true,
+        active_before: 0,
+        active_after: pool.active_liquidity,
+        global_a: 0,
+        global_b: 0,
+    };
+    let initial = new PositionSettlement {
+        price: pool.sqrt_price,
+        principal_a: pool.principal_a,
+        principal_b: pool.principal_b,
+        collect_a: 0,
+        collect_b: 0,
+    };
+    return check_principal_funding(change, initial);
 }
 
 public action verify_ordered(witness input_index: u64, witness output_index: u64) {

@@ -140,12 +140,25 @@ impl Programs {
         migration_entry: Option<&'static str>,
         swap_entry: &'static str,
     ) -> Self {
+        Self::compile_profile(snapshot, unified, migration_entry, swap_entry, false)
+    }
+
+    fn compile_profile(
+        snapshot: tempfile::TempDir,
+        unified: bool,
+        migration_entry: Option<&'static str>,
+        swap_entry: &'static str,
+        funded_genesis: bool,
+    ) -> Self {
         let finance = snapshot.path().join("finance");
         let asset = Program::compile(&finance.join("asset"), "asset", true);
         let reserve = Program::compile(&finance.join("reserve"), "reserve", false);
         let lock = Program::compile(&finance.join("concentrated-state-lock"), "range-state-lock", false);
         let position = match migration_entry {
             Some(entry) => Program::compile_entry(&finance.join("concentrated-migration-position"), "migration-position", true, entry),
+            None if funded_genesis => {
+                Program::compile_entry(&finance.join("concentrated-position"), "range-position", true, "verify_with_funded_genesis")
+            }
             None => Program::compile(&finance.join("concentrated-position"), "range-position", true),
         };
         let swap = Program::compile_entry(&finance.join("concentrated-swap"), "range-swap", true, swap_entry);
@@ -171,8 +184,10 @@ impl Programs {
             bindings.push_str(&format!("public fn {name}() -> Hash {{ return Hash::from_bytes(b\"{literal}\"); }}\n"));
         }
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings).unwrap();
-        let pool = Program::compile(&finance.join("concentrated-pool"), "range-pool", true);
-        assert!(pool.code().len() <= MAX_POOL_ELF, "range pool artifact grew to {}", pool.code().len());
+        let entry = if funded_genesis { "verify_with_funded_genesis" } else { "verify" };
+        let pool = Program::compile_entry(&finance.join("concentrated-pool"), "range-pool", true, entry);
+        let pool_limit = if funded_genesis { 140 * 1024 } else { MAX_POOL_ELF };
+        assert!(pool.code().len() <= pool_limit, "range pool artifact grew to {}", pool.code().len());
         let deployment = settlement.committed;
         Self { _snapshot: snapshot, asset, reserve, lock, pool, position, swap, funding, deployment, settlement }
     }
@@ -180,6 +195,66 @@ impl Programs {
     fn all(&self) -> Vec<&Program> {
         [&self.asset, &self.reserve, &self.lock, &self.pool, &self.position, &self.swap].into_iter().chain(&self.funding).collect()
     }
+}
+
+#[test]
+fn signed_funded_genesis_binds_origin_range_principal_and_change() {
+    use concentrated_range_settlement::{prepare_initial_position, InitialPositionOrder};
+
+    let programs = Programs::compile_profile(Programs::source_snapshot(), false, None, "verify", true);
+    assert!(programs.position.code().len() <= 108 * 1024);
+    let owner = 0x65;
+    let owner_script = owner_lock(owner);
+    let mut ledger = Ledger::new(&programs.all(), &[0x41, 0x42, owner]);
+    let mut assets = [issue(&mut ledger, &programs.asset, 0x41, owner), issue(&mut ledger, &programs.asset, 0x42, owner)];
+    assets.sort_by_key(|(ty, _)| hash(ty));
+    let [(a, a_point), (b, b_point)] = assets;
+    let key = PoolKey { assets: [a, b], network: NETWORK, deployment: programs.deployment, fee: 30, fee_policy: None, spacing: 60 };
+    let funding = ledger.seed_funding(owner, 1);
+    let first = packed::CellInput::new_builder().previous_output(funding.clone()).build();
+    let pool = key.genesis_script(programs.pool.script(&[]).code_hash(), &first, 0);
+    let inputs = [funding, a_point, b_point];
+    let available = [amount(&ledger, &inputs[1]), amount(&ledger, &inputs[2])];
+    let order = InitialPositionOrder { tick: 4096, boundaries: [4036, 4156], liquidity: 7_000, maximum_principal: [100; 2] };
+    let quote = |order| prepare_initial_position(hash(&pool), hash(&owner_script), key.spacing, available, order);
+    assert!(quote(InitialPositionOrder { maximum_principal: [0; 2], ..order }).is_none());
+    let plan = quote(order).unwrap();
+    let state = plan.execution.balances;
+    assert_eq!(state.principal, [42; 2]);
+    let position = plan.execution.position.opening;
+    let position_type = position.script(programs.position.script(&[]).code_hash(), &inputs[0]);
+    let mut outputs = state.cells(&programs, &key, &pool);
+    outputs.push(cell(owner_script.clone(), Some(position_type), programs.position.data("PositionState", &position.fields())));
+    outputs.extend((0..2).map(|side| wallet_asset(&programs.asset, &key.assets[side], owner, plan.change[side])));
+    outputs.push(cell(owner_script, None, vec![]));
+    let candidate = ledger.build(&inputs, outputs, 6, position_witnesses(&programs, &[]));
+    let pool_group = ["Outputs[0].Type"];
+    let position_group = ["Outputs[3].Type"];
+    check_budget(&ledger, &candidate, 0, "atomic funded genesis");
+    ledger.reject(&replace_output_data(&candidate, 0, |bytes| bytes[240] ^= 1), &pool_group, "funded-genesis-root");
+    ledger.reject(
+        &replace_output_data(&candidate, 0, |bytes| bytes[496] = 1),
+        &["Outputs[0].Type", "Outputs[3].Type"],
+        "funded-genesis-revision",
+    );
+    ledger.reject(&replace_output_data(&candidate, 0, |bytes| bytes[KEY_BYTES] ^= 1), &pool_group, "funded-genesis-grid-price");
+    let mut outputs = candidate.outputs().into_iter().collect::<Vec<_>>();
+    outputs[3] = outputs[3].clone().as_builder().lock(owner_lock(0x42)).build();
+    ledger.reject(&candidate.as_advanced_builder().set_outputs(outputs).build(), &position_group, "funded-genesis-position-owner");
+    let mut outputs = candidate.outputs().into_iter().collect::<Vec<_>>();
+    outputs[3] = outputs[3].clone().as_builder().type_(Some(programs.position.script(&[0; 32])).pack()).build();
+    ledger.reject(&candidate.as_advanced_builder().set_outputs(outputs).build(), &position_group, "funded-genesis-position-origin");
+    let mut outputs = candidate.outputs().into_iter().collect::<Vec<_>>();
+    outputs[4] = outputs[4].clone().as_builder().lock(owner_lock(0x42)).build();
+    ledger.reject(&candidate.as_advanced_builder().set_outputs(outputs).build(), &pool_group, "funded-genesis-asset-refund-owner");
+    let principal = state.principal[0] + 1;
+    let overfunded = replace_output_data(&candidate, 0, |bytes| bytes[272..288].copy_from_slice(&principal.to_le_bytes()));
+    let overfunded = replace_output_data(&overfunded, 1, |bytes| bytes[..16].copy_from_slice(&principal.to_le_bytes()));
+    let overfunded = replace_output_data(&overfunded, 4, |bytes| bytes[..16].copy_from_slice(&(plan.change[0] - 1).to_le_bytes()));
+    ledger.reject(&overfunded, &position_group, "funded-genesis-principal-must-match-range");
+    let points = ledger.commit(&candidate, "atomic-funded-genesis");
+    assert_eq!([amount(&ledger, &points[1]), amount(&ledger, &points[2])], state.principal);
+    assert_eq!([amount(&ledger, &points[4]), amount(&ledger, &points[5])], plan.change);
 }
 
 impl PoolKey {

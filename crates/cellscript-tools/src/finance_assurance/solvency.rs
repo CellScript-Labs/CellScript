@@ -36,6 +36,7 @@ const LANES: &[&str] = &[
     "route-campaign-unified",
     "migration-campaign-split",
     "migration-campaign-unified",
+    "concentrated-funded-genesis",
     "concentrated-mixed-extension-child",
     "concentrated-mixed-extension-type",
     "concentrated-multi-position-batch",
@@ -206,6 +207,113 @@ fn validate_signed(case: &Value) -> Result<packed::Transaction> {
     Ok(tx)
 }
 
+fn check_funded_genesis(developer: &Value, architect: &Value, steps: &[Value]) -> Result<Value> {
+    let comparison = &developer["concentrated_pools"];
+    ensure!(
+        comparison["schema"] == "cellscript-funded-genesis-comparison-v1"
+            && comparison["matched_confirmed_tick_leaves"] == true
+            && comparison == &architect["concentrated_pools"],
+        "funded genesis comparison differs between assurance modes"
+    );
+    let archived = |name: &str| -> Result<_> {
+        let case = developer["cases"]
+            .as_array()
+            .context("missing funded genesis cases")?
+            .iter()
+            .find(|case| case["case"] == name)
+            .with_context(|| format!("missing committed {name}"))?;
+        ensure!(case["status"] == "node-committed", "{name} is outside the signed chain history");
+        Ok(signed(case)?.raw())
+    };
+    let direct = archived("funded-genesis-atomic")?;
+    let created = archived("funded-genesis-sequential-create")?;
+    let provided = archived("funded-genesis-sequential-provide")?;
+    ensure!(
+        direct.inputs().len() == 3
+            && created.inputs().len() == 3
+            && provided.inputs().len() == 6
+            && direct.outputs().len() == 7
+            && created.outputs().len() == 6
+            && provided.outputs().len() == 7,
+        "unexpected funded genesis transaction layout"
+    );
+    let genesis = created.calc_tx_hash();
+    for index in 0..5 {
+        ensure!(
+            provided.inputs().get(index).context("missing sequential predecessor")?.previous_output()
+                == packed::OutPoint::new(genesis.clone(), index as u32),
+            "sequential provision changed its genesis predecessors"
+        );
+    }
+    let (atomic_pool, atomic) = output(&direct, 0)?;
+    let (sequential_pool, sequential) = output(&provided, 0)?;
+    ensure!(
+        atomic.len() == 504
+            && sequential.len() == 504
+            && atomic[..240] == sequential[..240]
+            && atomic[272..496] == sequential[272..496]
+            && atomic[496..] == 0u64.to_le_bytes()
+            && sequential[496..] == 1u64.to_le_bytes(),
+        "funded and sequential pool balances disagree"
+    );
+    let [first, second] = [&atomic_pool, &sequential_pool]
+        .map(|pool| pool.type_().to_opt().map(|ty| ty.calc_script_hash()).context("missing funded pool Type"));
+    let pool_hashes = [first?, second?];
+    ensure!(
+        comparison["pool_types"] == json!(pool_hashes.each_ref().map(|hash| hex0x(hash.as_slice()))),
+        "funded genesis comparison substituted the pool Types"
+    );
+    let (atomic_position, a) = output(&direct, 3)?;
+    let (sequential_position, b) = output(&provided, 3)?;
+    ensure!(
+        a.len() == 176 && b.len() == 176 && a[32..] == b[32..] && atomic_position.lock() == sequential_position.lock(),
+        "funded and sequential Position accounts disagree"
+    );
+    let [lower, upper] = [word(&a, 64)?, word(&a, 72)?];
+    let liquidity = range_campaign::wide(&a, 80)?;
+    ensure!(
+        lower < upper
+            && (1..=MAX_AMOUNT).contains(&liquidity)
+            && comparison["position_range"] == json!([lower, upper])
+            && comparison["liquidity"] == json!(liquidity),
+        "invalid signed initial range or liquidity"
+    );
+    let rows = json!([
+        {"tick":lower,"gross":liquidity.to_string(),"net":liquidity.to_string(),"outside":["0","0"]},
+        {"tick":upper,"gross":liquidity.to_string(),"net":format!("-{liquidity}"),"outside":["0","0"]},
+    ]);
+    for ((hash, state), position) in pool_hashes.iter().zip([&atomic, &sequential]).zip([&a, &b]) {
+        let (root, _) = range_campaign::tick_root(hash.as_slice(), &rows)?;
+        ensure!(root == state[240..272] && hash.as_slice() == &position[..32], "signed initial tick root or Position pool differs");
+    }
+    let current = word(&atomic, 216)?;
+    let tick_price = range_campaign::tick_price(current)?;
+    let lo = range_campaign::tick_price(lower)?;
+    let hi = range_campaign::tick_price(upper)?;
+    let clamped = tick_price.clamp(lo, hi);
+    let q32 = 1u128 << 32;
+    let principal = [(liquidity * q32 * (hi - clamped)).div_ceil(hi * clamped), (liquidity * (clamped - lo)).div_ceil(q32)];
+    let active = if (lower..upper).contains(&current) { liquidity } else { 0 };
+    ensure!(
+        range_campaign::wide(&atomic, 200)? == tick_price
+            && range_campaign::wide(&atomic, 224)? == active
+            && range_campaign::field_pair(&atomic, 272)? == principal
+            && comparison["principal"] == json!(principal),
+        "signed initial price, active liquidity or principal differs from the independent quote"
+    );
+    for (side, principal) in principal.into_iter().enumerate() {
+        ensure!(principal <= u128::from(number(&comparison["maximum_principal"][side])?), "initial principal exceeds user limits");
+        ensure!(output(&direct, 4 + side)? == output(&provided, 4 + side)?, "funded and sequential asset refunds disagree");
+    }
+    let measurement = |name: &str| -> Result<_> {
+        let step = steps.iter().find(|step| step["case"] == name).with_context(|| format!("missing measured {name}"))?;
+        Ok(json!({"cycles":step["cycles"],"transaction_bytes":step["transaction_bytes"],
+            "witness_bytes":step["witness_bytes"],"fee_shannons":step["fee_shannons"]}))
+    };
+    Ok(json!({"atomic":measurement("funded-genesis-atomic")?,"sequential":[
+        measurement("funded-genesis-sequential-create")?,measurement("funded-genesis-sequential-provide")?]}))
+}
+
 pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Path, destination: &Path) -> Result<()> {
     let (developer, architect) = load_pair(developer_dir, architect_dir)?;
     let lane = developer["selected_lane"].as_str().context("missing solvency campaign lane")?;
@@ -342,6 +450,8 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let migration = migration.map(migration_campaign::Campaign::finish).transpose()?;
     let campaign = campaign.map(native_campaign::Campaign::finish).transpose()?;
     let extension = extension.then(|| super::fee_node::check_extension_campaign(&developer, &steps)).transpose()?;
+    let funded_genesis =
+        (lane == "concentrated-funded-genesis").then(|| check_funded_genesis(&developer, &architect, &steps)).transpose()?;
 
     let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
     let requested = hashes.values().map(|hash| hash.as_str().context("missing deployed program hash")).collect::<Result<Vec<_>>>()?;
@@ -386,6 +496,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         "range_campaign":range,
         "route_campaign":route,
         "migration_campaign":migration,
+        "funded_genesis":funded_genesis,
         "range_campaign_model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("solvency/range_campaign.rs"))?),
         "range_campaign_limits":lane.starts_with("range-campaign-").then(|| json!({"cycles":10_000_000,"transaction_bytes":12_288,"witness_bytes":8_192})),
         "extension_campaign":extension,

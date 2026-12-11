@@ -6,7 +6,7 @@ use super::{
     concentrated_ordered_batch as ordered_batch,
     concentrated_pool::{script_hash, Digest, PoolBalances, PoolFeePolicy, PoolKey, PositionOpening, SettlementDeployment, KEY_BYTES},
     concentrated_positions::{FundingChange, TickRange, MAX_AMOUNT, MAX_PRICE, MAX_TICK, MIN_PRICE},
-    concentrated_range_settlement::{replay_range_funding, RangeTape},
+    concentrated_range_settlement::{prepare_initial_position, replay_range_funding, InitialPositionOrder, RangeTape},
     concentrated_settlement::{
         prepare_delegated_pair, prepare_forfeiture_pair, prepare_protocol_collection, prepare_swap, prepare_swap_pair,
         prepare_treasury_swap, prepare_two_owner_swaps, receipt_script, request_from_order, PairProof, STEP_BYTES,
@@ -278,7 +278,7 @@ impl TickSnapshot {
             let index = if let Some(prior) = current.take() {
                 advance(prior, balances, &state, contracts, pool_hash, key)
             } else {
-                TickIndex::reconstruct(pool_hash, balances.root, []).ok().filter(|_| balances.liquidity == 0)
+                initial_index(source, key, contracts, &state, balances)
             }
             .ok_or(PoolHistoryError::TickTransition { revision: state.revision })?;
             current = Some(Self {
@@ -298,6 +298,45 @@ impl TickSnapshot {
         snapshot.tip = tip;
         Ok(snapshot)
     }
+}
+
+fn initial_index(
+    source: &PoolSource,
+    key: &PoolKey,
+    contracts: &TickContracts<'_>,
+    state: &StateTransition<'_>,
+    balances: PoolBalances,
+) -> Option<TickIndex> {
+    let pool = script_hash(&source.pool_type);
+    if balances.root == [0; 32] {
+        return TickIndex::reconstruct(pool, balances.root, []).ok().filter(|_| balances.liquidity == 0);
+    }
+    let tx = state.transaction;
+    if key.fee_policy.is_some() || u32::from(state.point.index()) != 0 || tx.inputs().len() != 3 || tx.outputs().len() != 7 {
+        return None;
+    }
+    let origin = tx.inputs().get(0)?;
+    if key.genesis_script(source.pool_type.code_hash(), &origin, 0) != source.pool_type {
+        return None;
+    }
+    let position_cell = tx.outputs().get(3)?;
+    let position_type = position_cell.type_().to_opt()?;
+    let position_data = tx.outputs_data().get(3)?.raw_data();
+    let fields = contracts.position.decode_fields(&position_data).ok()?;
+    let owner = script_hash(&position_cell.lock());
+    let boundaries = [u64::from_le_bytes(field(&fields, "lower")?), u64::from_le_bytes(field(&fields, "upper")?)];
+    let liquidity = u64::try_from(u128::from_le_bytes(field(&fields, "liquidity")?)).ok()?;
+    let order = InitialPositionOrder { tick: balances.tick, boundaries, liquidity, maximum_principal: balances.principal };
+    let plan = prepare_initial_position(pool, owner, key.spacing, balances.principal, order)?.execution;
+    let position = plan.position.opening;
+    if plan.balances != balances
+        || position.script(contracts.position_code.clone(), &origin.previous_output()) != position_type
+        || position.fields().iter().any(|(name, value)| fields.get(*name) != Some(&value.as_slice()))
+    {
+        return None;
+    }
+    let update = plan.update;
+    TickIndex::reconstruct(pool, balances.root, [(boundaries[0], update.lower.after), (boundaries[1], update.upper.after)]).ok()
 }
 
 pub fn read_ticks(
