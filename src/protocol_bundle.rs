@@ -30,6 +30,7 @@ pub use open_handles::{
 
 #[cfg(not(feature = "wasm"))]
 mod compiled;
+mod policy_entry;
 mod selection;
 #[cfg(feature = "cli")]
 pub(crate) use compiled::CompiledProtocolBundleReplay;
@@ -695,6 +696,7 @@ fn assemble_protocol_report(
     let mut required_deployment_lines = BTreeSet::new();
     for artifact in &input.artifacts {
         let (identity, report, metadata) = admit(artifact, &base)?;
+        policy_entry::verify_selection(artifact, &metadata, &input.transaction)?;
         if metadata.target_profile.name == "ckb-type-hash" {
             required_deployment_lines.insert(artifact.id.clone());
         }
@@ -1414,6 +1416,10 @@ fn validate_builder_manifest(input: &ProtocolArtifactInput, metadata: &CompileMe
             })),
         ),
     ];
+    let policy = metadata.runtime.policy_artifact.as_ref().map(serde_json::to_value).transpose()?;
+    if manifest.get("policy_artifact") != policy.as_ref() {
+        return Err(CompileError::without_span("builder policy dispatch differs from checked typed metadata"));
+    }
     for (field, expected) in structural_checks {
         let expected = expected.map_err(|error| {
             CompileError::without_span(format!("failed to project metadata field '{field}' for builder validation: {error}"))
@@ -1449,6 +1455,15 @@ fn validate_builder_manifest(input: &ProtocolArtifactInput, metadata: &CompileMe
                     input.id, input.entry.name
                 ))
             })?;
+        if let Some(policy) = &metadata.runtime.policy_artifact {
+            let tag = policy.declaration.action(&input.entry.name).map(|action| u64::from(action.tag));
+            if tag.is_none()
+                || projected.get("policy_tag").and_then(serde_json::Value::as_u64) != tag
+                || projected.get("policy_witness_required").and_then(serde_json::Value::as_bool) != Some(true)
+            {
+                return Err(CompileError::without_span("builder policy action tag differs from the checked declaration"));
+            }
+        }
         let action_checks = [
             ("params", serde_json::to_value(&action.params)),
             ("created_outputs", serde_json::to_value(action.create_set.len())),

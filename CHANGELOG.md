@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+ProtocolBundle admits tagged Type actions in both compiled and independent
+mode. Admission binds the declared action to the selected tag in the
+concrete witness of the complete Type Script group.
+
 `witness::type_policy_args_blake2b` hashes the positional payload of a
 canonical Type policy witness record selected by the witness Cell's full
 Type Script hash and a declared tag. The compiler and standalone verifier

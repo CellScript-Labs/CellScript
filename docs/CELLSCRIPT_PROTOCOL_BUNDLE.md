@@ -75,6 +75,21 @@ closed roles and Type-hash deployment-line admission use that route.
 Both routes validate transaction roles, witness claims and dependencies.
 [Finance SDK runs](../examples/ckb-sdk-builder/README.md#disposable-financial-node-example)
 
+### Tagged Type groups
+
+For a `policy-witness-v1` Type artifact, the bundle entry names the action
+selected by this transaction. The Developer recipe names the artifact in
+`compiled_source.artifact`, so replay can reproduce its dispatcher from the
+locked package. The generated builder manifest binds the same declaration.
+
+Admission finds the group by the complete deployed Type Script. It reads the
+concrete `WitnessArgs.input_type` at the first group input's transaction
+index, or the first group output's index for an output-only group. It checks
+the serialized witness bound, the canonical envelope, the Type role, the
+complete Script hash and the tag for the claimed action. Fixed groups also
+check the selected action's input and output counts. The artifact's positional
+decoder and business predicates run on CKB during transaction execution.
+
 ## Schemas and hash
 
 The local authoring document uses

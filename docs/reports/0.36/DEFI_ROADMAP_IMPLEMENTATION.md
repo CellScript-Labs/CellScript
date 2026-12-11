@@ -7081,6 +7081,15 @@ and an envelope that exceeds the declared bound.
 
 Both locked Position probes also passed standalone verification with the
 payload reader in the existing migration predicate. Each probe emitted a
-140,608-byte ELF. The paired pinned-node cost results above cover the
-existing single-entry deployments. The tagged deployments still require
-signed campaign qualification.
+140,608-byte ELF and generated TypeScript builders verified against the
+package lock.
+
+[ProtocolBundle admission](../../CELLSCRIPT_PROTOCOL_BUNDLE.md#tagged-type-groups)
+now binds a tagged action claim to the canonical witness of its actual Type
+Script group. Both assurance modes admit a fixture with two groups sharing
+the same code but using distinct Script arguments and tags. They also admit
+an output-only group sharing a witness with an input group. An incorrect
+tag, Script hash, role, byte count, or generated builder tag fails admission.
+The paired pinned-node cost results above cover the existing single-entry
+deployments. The tagged deployments still require signed campaign
+qualification.

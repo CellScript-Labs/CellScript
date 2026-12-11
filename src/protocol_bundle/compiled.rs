@@ -99,10 +99,11 @@ fn admit_compiled_artifact(
     base: &Path,
     module: &FrozenCompiledModule,
 ) -> Result<(ProtocolArtifactIdentity, Option<CheckerReport>, CompileMetadata)> {
-    if input.compiled_source.is_none() || input.files.lowering_record.is_some() || input.files.source_map.is_some() {
-        return Err(CompileError::without_span(
-            "compiled ProtocolBundle requires a source recipe and cannot carry independent evidence paths",
-        ));
+    let Some(source) = &input.compiled_source else {
+        return Err(CompileError::without_span("compiled ProtocolBundle requires a source recipe"));
+    };
+    if input.files.lowering_record.is_some() || input.files.source_map.is_some() {
+        return Err(CompileError::without_span("compiled ProtocolBundle cannot carry independent evidence paths"));
     }
     let kind = match (input.script_role, input.entry.kind) {
         (ProtocolScriptRole::Lock, ProtocolEntryKind::Lock) => "lock",
@@ -134,7 +135,11 @@ fn admit_compiled_artifact(
     if supplied.target_profile.name != "ckb" || input.deployment.script.hash_type == "type" {
         return Err(CompileError::without_span("compiled ProtocolBundle requires data-hash deployment of a ckb artifact"));
     }
-    if supplied.typed_semantics.foundation.entry_contract.exact_entry != format!("{kind}:{}", input.entry.name) {
+    if let Some(policy) = &supplied.runtime.policy_artifact {
+        if source.artifact.as_deref() != Some(policy.declaration.name.as_str()) {
+            return Err(CompileError::without_span("compiled ProtocolBundle recipe must name its selected Type policy artifact"));
+        }
+    } else if supplied.typed_semantics.foundation.entry_contract.exact_entry != format!("{kind}:{}", input.entry.name) {
         return Err(CompileError::without_span("compiled ProtocolBundle requires the exact selected Lock or action entry"));
     }
     let identity = resolve_artifact_identity(input, base, &supplied, None, Some(module.context_identity().to_string()))?;

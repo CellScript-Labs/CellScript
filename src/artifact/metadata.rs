@@ -3,12 +3,12 @@
 //! This is an authoring/builder contract. Shape validation here does not replace
 //! independent bundle verification or prove authority for a caller-supplied hash.
 
-use super::{ArtifactContext, ArtifactDeclaration};
+use super::{ArtifactAction, ArtifactContext, ArtifactDeclaration};
 use crate::error::{CompileError, Result};
 use crate::ir::{IrEntrySelection, IrModule};
 use crate::policy_witness::{
-    encode_policy_witness_bundle, PolicyScriptRole, PolicyWitnessRecord, MAX_POLICY_WITNESS_BYTES, MAX_POLICY_WITNESS_RECORDS,
-    POLICY_WITNESS_ABI,
+    decode_policy_witness_bundle, encode_policy_witness_bundle, selected_record, PolicyScriptRole, PolicyWitnessRecord,
+    MAX_POLICY_WITNESS_BYTES, MAX_POLICY_WITNESS_RECORDS, POLICY_WITNESS_ABI,
 };
 use crate::{CompileMetadata, EntryWitnessArg};
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,21 @@ impl PolicyArtifactMetadata {
             return Err(policy_metadata_error("policy artifact action tags must be in canonical numeric order"));
         }
         Ok(())
+    }
+
+    /// Resolve the action selected by a complete Type Script hash and the
+    /// canonical envelope in that Script Group's `WitnessArgs.input_type`.
+    /// The caller supplies the actual group and validates its deployment.
+    pub fn select_type_action(&self, script_hash: &[u8; 32], input_type: &[u8]) -> Result<&ArtifactAction> {
+        self.validate()?;
+        let records = decode_policy_witness_bundle(input_type).map_err(|error| policy_metadata_error(error.to_string()))?;
+        let record = selected_record(&records, PolicyScriptRole::Type, script_hash)
+            .ok_or_else(|| policy_metadata_error("policy witness has no record for the complete Type Script hash"))?;
+        self.declaration
+            .actions
+            .iter()
+            .find(|action| action.tag == record.tag)
+            .ok_or_else(|| policy_metadata_error(format!("policy witness tag {} is outside the declared Type dispatch", record.tag)))
     }
 }
 

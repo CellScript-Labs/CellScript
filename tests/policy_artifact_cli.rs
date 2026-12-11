@@ -279,6 +279,144 @@ fn unknown_policy_name_fails_without_creating_build_products() {
 }
 
 #[test]
+fn protocol_bundle_binds_tagged_actions_to_their_actual_type_group() {
+    use cellscript::package::frozen_interface::{compile_ordinary_module, EntrySelection};
+    use cellscript::policy_witness::{encode_policy_witness_bundle, PolicyScriptRole, PolicyWitnessRecord};
+    use cellscript::protocol_bundle::{check_compiled_protocol_bundle_file, check_protocol_bundle_file};
+    use cellscript::script_handle::ckb_script_identity_hash;
+    use serde_json::json;
+
+    let directory = fixture();
+    let root = directory.path().canonicalize().unwrap();
+    let manager = PackageManager::new(&root);
+    let mut manifest = manager.read_manifest().unwrap();
+    let artifact = &mut manifest.artifacts[0];
+    artifact.bindings = cellscript::artifact::EntryCellBindings::TransactionAbsolute;
+    artifact.coverage = cellscript::artifact::EntryCoverage::ActionDefined;
+    artifact.layout = None;
+    let genesis = format!("0x{}", "11".repeat(32));
+    manifest
+        .environments
+        .insert("dev".into(), cellscript::package::CkbEnvironment { chain_id: "test-chain".into(), genesis_hash: genesis.clone() });
+    manager.write_manifest(&manifest).unwrap();
+    std::fs::write(
+        root.join("src/main.cell"),
+        r#"
+module policy_cli;
+action common() { require true; }
+action mint(witness amount: u64) { require amount > 0; }
+action burn() { require true; }
+"#,
+    )
+    .unwrap();
+    success(&root, &["lock", "--json"]);
+    let locked = compile_ordinary_module(
+        camino::Utf8Path::from_path(&root).unwrap(),
+        "dev",
+        Default::default(),
+        EntrySelection::Artifact("token-policy".into()),
+    )
+    .unwrap();
+    let network = json!({"chain_id":"test-chain","genesis_hash":genesis});
+    let file = root.join("bundle.json");
+
+    for compiled in [true, false] {
+        let root = root.as_path();
+        let files = if compiled {
+            std::fs::write(root.join("compiled.elf"), locked.artifact()).unwrap();
+            std::fs::write(root.join("compiled.meta.json"), serde_json::to_vec(locked.metadata()).unwrap()).unwrap();
+            json!({"artifact":"compiled.elf","metadata":"compiled.meta.json"})
+        } else {
+            success(
+                root,
+                &[
+                    "build",
+                    "--artifact",
+                    "token-policy",
+                    "--target",
+                    "riscv64-elf",
+                    "--environment",
+                    "dev",
+                    "--artifact-assurance",
+                    "independent",
+                    "--json",
+                ],
+            );
+            json!({"artifact":"build/main.elf","metadata":"build/main.elf.meta.json","lowering_record":"build/main.elf.lowering.json","source_map":"build/main.elf.sourcemap.json"})
+        };
+        let metadata_path = files["metadata"].as_str().unwrap();
+        success(root, &["gen-builder", "--metadata", metadata_path, "--target", "typescript", "--output", "sdk", "--json"]);
+        let metadata: CompileMetadata = serde_json::from_slice(&std::fs::read(root.join(metadata_path)).unwrap()).unwrap();
+        let artifact_hash = metadata.artifact_hash.as_deref().unwrap();
+        let dep = json!({"out_point":{"tx_hash":format!("0x{}", "22".repeat(32)),"index":0},"dep_type":"code"});
+        let script = |args: &str| json!({"code_hash":format!("0x{artifact_hash}"),"hash_type":"data2","args":args});
+        let (left, right) = (script("0x01"), script("0x02"));
+        let group = |id: &str, action: &str, script: &Value| {
+            let mut group = json!({"id":id,"package_coordinate":locked.package_coordinate(),"lock_node_id":locked.lock_node_identity(),
+                "entry":{"kind":"action","name":action},"script_role":"type","files":files,
+                "deployment":{"network":network,"artifact_hash":artifact_hash,"script":script,"code_cell_dep":dep}});
+            group["files"]["builder_manifest"] = json!("sdk/cellscript-builder-manifest.json");
+            if compiled {
+                group["compiled_source"] = json!({"package":".","environment":"dev","artifact":"token-policy"});
+            }
+            group
+        };
+        let lock = json!({"code_hash":format!("0x{}", "33".repeat(32)),"hash_type":"data2","args":"0x"});
+        let cell = |ty: &Value, byte: &str| json!({"cell_commitment":format!("0x{}",byte.repeat(32)),"capacity":100_000_000_000u64,"lock":lock,"type":ty,"data":"0x"});
+        let hash = |script: &Value| {
+            let script = serde_json::from_value(script.clone()).unwrap();
+            hex::decode(&ckb_script_identity_hash(&script).unwrap()[2..]).unwrap().try_into().unwrap()
+        };
+        let mint =
+            cellscript::artifact::encode_policy_action_record(&metadata, &hash(&left), "mint", &[EntryWitnessArg::U64(7)]).unwrap();
+        let burn = cellscript::artifact::encode_policy_action_record(&metadata, &hash(&right), "burn", &[]).unwrap();
+        let witness = |record: &PolicyWitnessRecord| {
+            let encoded = encode_policy_witness_bundle(std::slice::from_ref(record)).unwrap();
+            json!({"input_type_bytes":format!("0x{}",hex::encode(encoded))})
+        };
+        let candidate = json!({"schema":"cellscript-protocol-bundle-input-v1","network":network,
+            "artifacts":[group("left","mint",&left),group("right","burn",&right)],
+            "transaction":{"version":0,"inputs":[cell(&right,"44"),cell(&left,"55")],"outputs":[cell(&left,"66"),cell(&right,"77")],
+                "witnesses":[witness(&burn),witness(&mint)],"cell_deps":[dep],"header_deps":[],
+                "fee_policy_hash":format!("0x{}","88".repeat(32)),"change_policy_hash":format!("0x{}","99".repeat(32))}});
+        let check = |candidate: &Value| {
+            std::fs::write(&file, serde_json::to_vec(candidate).unwrap()).unwrap();
+            if compiled {
+                check_compiled_protocol_bundle_file(&file)
+            } else {
+                check_protocol_bundle_file(&file)
+            }
+        };
+        let report = check(&candidate).unwrap();
+        assert_eq!(report.status, "ok", "{:?}", report.conflicts);
+        let mut created = candidate.clone();
+        created["transaction"]["inputs"][1]["type"] = Value::Null;
+        let shared = encode_policy_witness_bundle(&[mint.clone(), burn.clone()]).unwrap();
+        created["transaction"]["witnesses"] = json!([{"input_type_bytes":format!("0x{}",hex::encode(shared))}]);
+        assert_eq!(check(&created).unwrap().status, "ok");
+        let mut bad = candidate.clone();
+        bad["artifacts"][0]["entry"]["name"] = json!("burn");
+        assert!(check(&bad).unwrap_err().message.contains("action differs from the tag"));
+        let mut bad = candidate.clone();
+        bad["transaction"]["witnesses"][1] = witness(&burn);
+        assert!(check(&bad).unwrap_err().message.contains("no record for the complete Type Script hash"));
+        let mut bad = candidate.clone();
+        bad["transaction"]["witnesses"][1] = witness(&PolicyWitnessRecord { role: PolicyScriptRole::Lock, ..mint.clone() });
+        assert!(check(&bad).unwrap_err().message.contains("no record for the complete Type Script hash"));
+        let mut bad = candidate.clone();
+        bad["transaction"]["witnesses"][1]["output_type_bytes"] = json!(format!("0x{}", "aa".repeat(4096)));
+        assert!(check(&bad).unwrap_err().message.contains("exceeds the policy byte limit"));
+
+        let builder_path = root.join("sdk/cellscript-builder-manifest.json");
+        let mut builder: Value = serde_json::from_slice(&std::fs::read(&builder_path).unwrap()).unwrap();
+        assert_eq!(builder["actions"][0]["name"], "mint");
+        builder["actions"][0]["policy_tag"] = json!(11);
+        std::fs::write(&builder_path, serde_json::to_vec(&builder).unwrap()).unwrap();
+        assert!(check(&candidate).unwrap_err().message.contains("builder policy action tag differs"));
+    }
+}
+
+#[test]
 fn policy_metadata_and_expand_inspect_selected_contract_without_codegen() {
     let directory = fixture();
     let root = directory.path();
