@@ -983,6 +983,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_two_owner.rs", include_str!("finance_node/concentrated_two_owner.rs")),
         ("finance_node/concentrated_ordered_batch.rs", include_str!("finance_node/concentrated_ordered_batch.rs")),
         ("finance_node/concentrated_multi_batch.rs", include_str!("finance_node/concentrated_multi_batch.rs")),
+        ("finance_node/concentrated_multi_recipe.rs", include_str!("finance_node/concentrated_multi_recipe.rs")),
         ("finance_node/concentrated_claim_batch.rs", include_str!("finance_node/concentrated_claim_batch.rs")),
         ("finance_node/concentrated_claim_recipe.rs", include_str!("finance_node/concentrated_claim_recipe.rs")),
         ("finance_node/concentrated_extension_claims.rs", include_str!("finance_node/concentrated_extension_claims.rs")),

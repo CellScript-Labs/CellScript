@@ -1,5 +1,8 @@
 //! Compare receipt architectures on the same two-pool signed transcript.
 
+#[path = "concentrated_multi_recipe.rs"]
+mod recipe;
+
 use super::*;
 use crate::{
     backed_claims::{observe_vault, ClaimPrograms, Position as ClaimVault},
@@ -9,6 +12,7 @@ use crate::{
     concentrated_pool_catalog::{Catalog, CatalogDeployment, CatalogLimits},
     concentrated_settlement::{receipt_script, STEPS},
     live_settlement_cells::sibling,
+    recipe_builder::Candidate,
     route_quote_rpc::QuoteFreshness,
     route_search::ChainSnapshot,
 };
@@ -641,7 +645,9 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         node.reject(&build(node, wrong_position, &plan.tape)?, &programs.swap, "multi-batch-rejects-position-successor", 5)?;
     }
 
-    let candidate = build(node, outputs, &plan.tape)?;
+    let reference = build(node, outputs, &plan.tape)?;
+    let recipe = recipe::compose(node, programs, &quote, &expected, keys[0])?;
+    let candidate = &recipe.transaction;
     if replaced.is_some() {
         let retired_tape = packed::WitnessArgs::new_builder()
             .output_type(Some(Bytes::copy_from_slice(&first_quote.execution.tape)).pack())
@@ -654,9 +660,14 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         let error = quote.verify_candidate(&stale, &node.rpc).err().context("rebuilt quote accepted the retired transcript")?;
         ensure!(error.to_string() == "multi-pool candidate differs from the quoted transcript", "unexpected stale tape diagnostic");
     }
-    quote.verify_candidate(&candidate, &node.rpc)?;
-    let (signed, admission) = submit_with_budget(node, programs, &candidate, BUDGET)?;
+    quote.verify_candidate(candidate, &node.rpc)?;
+    let installed = programs.all();
+    let prepared = recipe.prepare(node, &installed, &reference)?;
+    let bundle_hash = prepared.report["offline_report"]["bundle_hash"].clone();
+    let (signed, signing) = Candidate::sign_compared(node, &installed, &prepared, &reference)?;
+    let (signed, admission) = submit_signed(node, prepared, signed, signing, &BUDGET)?;
     let points = node.complete_submitted(&signed, "multi-batch-settle-two-pools", admission)?;
+    recipe.record_settlement(node, bundle_hash)?;
     let reference = |origin: ChainSnapshot| {
         json!({"genesis":prefixed(&origin.genesis),"block_hash":prefixed(&origin.tip),
         "block_number":origin.height,"confirmed":origin.confirmed})
@@ -687,7 +698,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     for (index, market) in plan.markets.iter().enumerate() {
         let observed = observe_ticks(node, programs, &pools[index], current_tip(node)?, TickRead::Cold)?;
         ensure!(
-            observed.state == points[4 * index]
+            observed.state == points[recipe.layout.output_index(&recipe::market_name(index), "pool")?]
                 && observed.balances == market.balances
                 && observed.index.initialized().eq(market.index.initialized()),
             "committed pool differs from ordered replay"
@@ -697,7 +708,7 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     }
     let mut claim_states = Vec::new();
     for (index, (claim, removed)) in funded_claims.into_iter().zip(plan.redeemed.iter().copied()).enumerate() {
-        let output = claim_output + 3 * index;
+        let output = recipe.layout.output_index(&recipe::claim_name(index), "vault")?;
         let mut vault = claim.vault;
         let backing = claims[index].backing - removed;
         vault.continue_at(&points[output..], backing);

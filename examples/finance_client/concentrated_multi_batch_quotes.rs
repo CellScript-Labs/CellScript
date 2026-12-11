@@ -69,6 +69,10 @@ pub struct BatchQuote {
 }
 
 impl BatchQuote {
+    pub fn operations(&self) -> &[Operation] {
+        &self.operations
+    }
+
     pub fn inputs(&self) -> impl Iterator<Item = &OutPoint> {
         self.inputs.iter().map(|cell| &cell.out_point)
     }

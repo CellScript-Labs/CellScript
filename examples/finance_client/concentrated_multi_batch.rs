@@ -62,6 +62,54 @@ pub struct Execution {
     pub positions: Vec<PositionFunding>,
     pub mode: u64,
     pub tape: Vec<u8>,
+    pub wallet_postings: Vec<Vec<WalletPosting>>,
+    rows_start: usize,
+}
+
+pub struct WalletPosting {
+    pub owner: usize,
+    pub asset: usize,
+    pub change: WalletChange,
+}
+
+pub enum WalletChange {
+    Debit(u128),
+    Credit(u128),
+}
+
+impl Execution {
+    /// Assemble the existing transcript records and their proofs in the
+    /// caller's dependency order. The quote still checks the signed order.
+    pub fn tape_for_order(&self, order: &[usize]) -> Option<Vec<u8>> {
+        let count = self.wallet_postings.len();
+        if order.len() != count || order.iter().any(|&index| index >= count) || order.iter().collect::<BTreeSet<_>>().len() != count {
+            return None;
+        }
+        let rows_end = self.rows_start.checked_add(count.checked_mul(ROW_BYTES)?)?;
+        let rows = self.tape.get(self.rows_start..rows_end)?;
+        let mut proof_cursor = rows_end;
+        let mut proofs = Vec::with_capacity(count);
+        for row in rows.chunks_exact(ROW_BYTES) {
+            let row = Row::parse(row)?;
+            if row.steps > MAX_STEPS {
+                return None;
+            }
+            let end = proof_cursor.checked_add(row.proof_bytes())?;
+            proofs.push(self.tape.get(proof_cursor..end)?);
+            proof_cursor = end;
+        }
+        if proof_cursor != self.tape.len() {
+            return None;
+        }
+        let mut tape = self.tape[..self.rows_start].to_vec();
+        for &index in order {
+            tape.extend_from_slice(&rows[index * ROW_BYTES..(index + 1) * ROW_BYTES]);
+        }
+        for &index in order {
+            tape.extend_from_slice(proofs[index]);
+        }
+        Some(tape)
+    }
 }
 
 pub struct ClaimCredit {
@@ -429,6 +477,7 @@ pub fn prepare_batch(
     let mut markets: Vec<_> = markets.into_iter().map(Some).collect();
     let mut used = vec![false; markets.len()];
     let mut rows = Vec::with_capacity(operations.len());
+    let mut wallet_postings = Vec::with_capacity(operations.len());
     let mut proof = Vec::new();
     let mut steps = 0;
     let mut fundings = 0;
@@ -463,7 +512,20 @@ pub fn prepare_batch(
             *market = Some(posted.market);
             used[row.pool] = true;
         }
+        let before = ledger.balances.clone();
         ledger.post(row)?;
+        let mut postings = Vec::new();
+        for (owner, (before, after)) in before.into_iter().zip(&ledger.balances).enumerate() {
+            for (asset, (before, &after)) in before.into_iter().zip(after).enumerate() {
+                let change = match before.cmp(&after) {
+                    std::cmp::Ordering::Less => WalletChange::Credit(after - before),
+                    std::cmp::Ordering::Greater => WalletChange::Debit(before - after),
+                    std::cmp::Ordering::Equal => continue,
+                };
+                postings.push(WalletPosting { owner, asset, change });
+            }
+        }
+        wallet_postings.push(postings);
         rows.push(row);
     }
     if steps > MAX_STEPS || fundings > MAX_FUNDINGS || used.into_iter().any(|used| !used) || ledger.funded.contains(&false) {
@@ -496,12 +558,22 @@ pub fn prepare_batch(
         tape.extend(inputs.codes[..5].iter().flatten());
     }
     tape.extend(ledger.opening.iter().flatten().flat_map(|balance| balance.to_le_bytes()));
+    let rows_start = tape.len();
     for row in rows {
         row.bytes(&mut tape);
     }
     tape.extend(proof);
     let markets = markets.into_iter().map(|market| finish(market?)).collect::<Option<Vec<_>>>()?;
-    Some(Execution { closing: ledger.balances, redeemed: ledger.redeemed, markets, positions: position_states, mode, tape })
+    Some(Execution {
+        closing: ledger.balances,
+        redeemed: ledger.redeemed,
+        markets,
+        positions: position_states,
+        mode,
+        tape,
+        wallet_postings,
+        rows_start,
+    })
 }
 
 fn apply_funding(mut market: Market, row: Row, position: &mut PositionFunding) -> Option<PoolPosting> {

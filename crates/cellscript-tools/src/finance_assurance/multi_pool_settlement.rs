@@ -594,8 +594,13 @@ fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -
     let mut cases = BTreeMap::new();
     let mut architect_cases = BTreeMap::new();
     let mut replay = Vec::new();
+    let recipe_source = "finance_node/concentrated_multi_recipe.rs";
+    let has_recipe = [&developer, &architect].iter().any(|run| run["application_compiled_source_hashes"][recipe_source].is_string());
     let signed_observation = |case: &Value| {
         let mut observation = execution_observation(case.clone());
+        if has_recipe && let Some(fields) = observation.as_object_mut() {
+            fields.remove("recipe");
+        }
         // Catalog coordinates are checked against each run's commitments in reconcile.
         if let Some(quote) = observation.get_mut("live_batch_quote").and_then(Value::as_object_mut) {
             quote.remove("catalog");
@@ -639,6 +644,27 @@ fn check(developer_dir: &Path, architect_dir: &Path, lane: &str, cellc: &Path) -
     }
     let settled = *cases.get(SETTLE).context("missing committed multi-pool settlement")?;
     ensure!(replay.contains(&settled), "settlement lacks paired admission");
+    if has_recipe {
+        let entry_count = match mode {
+            75 => 8,
+            74 => 6,
+            _ => 4,
+        };
+        super::claim_swap_batch::compare_recipe(settled, architect_cases[SETTLE], SETTLE, entry_count, 0)?;
+        if mode == 74 {
+            let actions = &settled["recipe"]["definition"]["actions"];
+            ensure!(
+                actions["row-01-swap"]["requires"] == json!([{"action":"row-00-redeem","port":"wallet-0-asset-0"}])
+                    && actions["row-03-pay"]["requires"]
+                        == json!([
+                            {"action":"row-01-swap","port":"wallet-0-asset-1"},
+                            {"action":"row-02-redeem","port":"wallet-0-asset-1"}
+                        ])
+                    && actions["row-04-swap"]["requires"] == json!([{"action":"row-03-pay","port":"wallet-1-asset-1"}]),
+                "ordered Claim Recipe differs from the fixture funding dependencies"
+            );
+        }
+    }
     ensure!(developer["concentrated_pools"] == architect["concentrated_pools"], "paired tick recovery or balances differ");
     let postings = reconcile(settled, &cases, &developer, mode)?;
     ensure!(

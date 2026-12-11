@@ -42,6 +42,9 @@ pub struct RecipeAction {
     pub inputs: Vec<String>,
     #[serde(default)]
     pub outputs: Vec<String>,
+    /// Intermediate business results that do not occupy a transaction Cell.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<String>,
     #[serde(default)]
     pub requires: Vec<RecipeRole>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -97,6 +100,10 @@ impl Recipe {
                     slots.push(RecipeRole::new(name, port));
                 }
             }
+            let mut results: BTreeSet<_> = action.outputs.iter().collect();
+            if action.results.iter().any(|result| result.is_empty() || !results.insert(result)) {
+                return Err(CompileError::without_span(format!("Recipe Action '{name}' repeats or omits a result name")));
+            }
             if let Some(entry) = &action.entry {
                 plan.entries.insert(name.clone(), entry.clone());
             }
@@ -112,13 +119,17 @@ impl Recipe {
             plan.entry_index(name, entry)?;
         }
         for (consumer, action) in &self.actions {
-            for output in &action.requires {
-                plan.output_index(&output.action, &output.port).map_err(|_| {
-                    CompileError::without_span(format!(
-                        "Recipe Action '{consumer}' requires missing output '{}.{}'",
-                        output.action, output.port
-                    ))
-                })?;
+            for result in &action.requires {
+                if self
+                    .actions
+                    .get(&result.action)
+                    .is_none_or(|producer| !producer.outputs.contains(&result.port) && !producer.results.contains(&result.port))
+                {
+                    return Err(CompileError::without_span(format!(
+                        "Recipe Action '{consumer}' requires missing result '{}.{}'",
+                        result.action, result.port
+                    )));
+                }
             }
         }
         for (name, result) in &self.typed_results {
@@ -166,6 +177,10 @@ impl Recipe {
 }
 
 impl RecipePlan {
+    pub fn execution_order(&self) -> &[String] {
+        &self.execution_order
+    }
+
     fn index(&self, location: ProtocolCellLocation, action: &str, port: &str) -> Result<usize> {
         let slots = match location {
             ProtocolCellLocation::Input => &self.inputs,
@@ -295,6 +310,20 @@ mod tests {
             [20, 10]
         );
         assert!(plan.bind_inputs(BTreeMap::<_, ()>::new()).is_err());
+    }
+
+    #[test]
+    fn intermediate_results_order_actions_without_adding_cells() {
+        let mut definition = recipe();
+        let swap = definition.actions.get_mut("swap").unwrap();
+        swap.outputs.clear();
+        swap.results.push("reserve".into());
+        let plan = definition.plan().unwrap();
+        assert_eq!(plan.execution_order(), ["swap", "payout", "batch"]);
+        assert_eq!(plan.output_index("payout", "wallet").unwrap(), 0);
+        assert!(plan.output_index("swap", "reserve").is_err());
+        definition.actions.get_mut("swap").unwrap().outputs.push("reserve".into());
+        assert!(definition.plan().is_err());
     }
 
     #[test]
