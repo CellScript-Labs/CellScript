@@ -6,6 +6,9 @@ contract; the `cellscript-fiber` adapter derives the dedicated CKB artifact and
 Fiber UDT configuration. No Fiber-specific source annotation, hand-written
 compatibility profile, or Fiber fork is required.
 
+The [finance RFQ exercise](../../docs/reports/0.36/DEFI_FIBER_RFQ.md)
+settles a CKB and token quote across two private Fiber channels.
+
 > [!IMPORTANT]
 > This integration supports a deliberately narrow fungible-asset boundary. It
 > does not make every CellScript contract compatible with Fiber.

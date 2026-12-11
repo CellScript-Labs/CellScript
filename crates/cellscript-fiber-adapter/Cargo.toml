@@ -27,4 +27,5 @@ serde_yaml_ng = "0.10"
 thiserror = "1.0"
 
 [dev-dependencies]
+ring = "0.17"
 tempfile = "3.10"
