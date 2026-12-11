@@ -188,6 +188,8 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     let mut settlement = None;
     let mut replays = Vec::new();
     let mut rejected = false;
+    let recipe_source = "finance_node/concentrated_claim_recipe.rs";
+    let has_recipe = [developer, architect].iter().any(|run| run["application_compiled_source_hashes"][recipe_source].is_string());
     for (dev, arc) in paired_cases(developer, architect)? {
         let name = dev["case"].as_str().context("missing range Claim case")?;
         let bundled = compare_case(dev, arc, name)?;
@@ -195,7 +197,12 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
             replays.push(dev);
         }
         match name {
-            ACCEPTED => ensure!(bundled && settlement.replace(dev).is_none(), "missing or duplicate range Claim bundle"),
+            ACCEPTED => {
+                ensure!(bundled && settlement.replace(dev).is_none(), "missing or duplicate range Claim bundle");
+                if has_recipe {
+                    compare_recipe(dev, arc, name, 6, 0)?;
+                }
+            }
             REJECTED => {
                 ensure!(!bundled && !rejected, "unexpected bundle or duplicate range Claim rejection");
                 for case in [dev, arc] {

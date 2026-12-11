@@ -1,7 +1,7 @@
 //! Materialize a finance Recipe using domain-provided Cells and witness encoders.
 
 use super::{
-    backend::{cell, prefixed, Backend, Cell, Program},
+    backend::{cell, Backend, Cell, Program},
     bundle, CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
@@ -9,6 +9,7 @@ use cellscript::protocol_bundle::{
     recipe::{Recipe, RecipeAction, RecipePlan, RecipeRole},
     ResolvedProtocolBundle,
 };
+use cellscript_ckb_adapter::ProtocolBundleSignedTransactionEvidence;
 use ckb_types::{core::TransactionView, packed, prelude::Entity};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -58,7 +59,18 @@ impl<'a> RecipeBuilder<'a> {
         }));
     }
 
-    pub(super) fn finish(mut self, node: &Backend, payer: u8, fee: packed::OutPoint, mut children: Vec<String>) -> Result<Candidate> {
+    pub(super) fn finish(self, node: &Backend, payer: u8, fee: packed::OutPoint, children: Vec<String>) -> Result<Candidate> {
+        self.finish_with_witnesses(node, payer, fee, children, |_, _, _| Ok(Vec::new()))
+    }
+
+    pub(super) fn finish_with_witnesses(
+        mut self,
+        node: &Backend,
+        payer: u8,
+        fee: packed::OutPoint,
+        mut children: Vec<String>,
+        build_witnesses: impl FnOnce(&RecipePlan, usize, usize) -> Result<Vec<packed::WitnessArgs>>,
+    ) -> Result<Candidate> {
         self.action(
             "fee",
             RecipeAction { inputs: vec!["funding".into()], outputs: vec!["change".into()], ..Default::default() },
@@ -71,11 +83,21 @@ impl<'a> RecipeBuilder<'a> {
         let layout = definition.plan()?;
         let inputs = layout.bind_inputs(self.inputs)?;
         let outputs = layout.bind_outputs(self.outputs)?;
+        let mut witnesses = build_witnesses(&layout, inputs.len(), outputs.len())?;
+        witnesses.resize(witnesses.len().max(inputs.len()), packed::WitnessArgs::default());
         let mut encoded = vec![None; inputs.len()];
         for encode in self.encoders {
             encode(node, &layout, &mut encoded)?;
         }
-        let witnesses = encoded.into_iter().map(Option::unwrap_or_default).collect();
+        for (index, witness) in encoded.into_iter().enumerate() {
+            if let Some(witness) = witness {
+                ensure!(
+                    witnesses[index].as_slice() == packed::WitnessArgs::default().as_slice(),
+                    "Recipe assigned two witnesses to input {index}"
+                );
+                witnesses[index] = witness;
+            }
+        }
         let transaction = node.build(&inputs, outputs, layout.output_index("fee", "change")?, witnesses)?;
         Ok(Candidate { transaction, definition, layout })
     }
@@ -110,14 +132,30 @@ impl Candidate {
         budget: &CommitBudget,
     ) -> Result<Vec<packed::OutPoint>> {
         let bundle_hash = prepared.report["offline_report"]["bundle_hash"].clone();
+        let (signed, signing) = Self::sign_compared(node, installed, &prepared, reference)?;
+        let points = bundle::commit_prepared(node, prepared, signed, signing, label, budget)?;
+        self.record_settlement(node, bundle_hash)?;
+        Ok(points)
+    }
+
+    pub(super) fn sign_compared(
+        node: &Backend,
+        installed: &[&Program],
+        prepared: &bundle::Prepared,
+        reference: &TransactionView,
+    ) -> Result<(TransactionView, ProtocolBundleSignedTransactionEvidence)> {
         let reference = node.sign(reference)?;
         let (signed, signing) = prepared.sign(installed, node)?;
         ensure!(signed.data().as_slice() == reference.data().as_slice(), "Recipe changed the signed settlement");
-        let points = bundle::commit_prepared(node, prepared, signed, signing, label, budget)?;
+        Ok((signed, signing))
+    }
+
+    /// Record the reference hash after submitting the byte-compared transaction.
+    pub(super) fn record_settlement(&self, node: &mut Backend, bundle_hash: serde_json::Value) -> Result<()> {
         let record = node.records.last_mut().context("missing committed Recipe settlement")?;
         record["recipe"] = json!({"definition":self.definition,"layout":self.layout,"bundle_hash":bundle_hash,
-            "reference_signed_hash":prefixed(&ckb_hash::blake2b_256(reference.data().as_slice()))});
-        Ok(points)
+            "reference_signed_hash":record["serialized_transaction_hash"]});
+        Ok(())
     }
 }
 

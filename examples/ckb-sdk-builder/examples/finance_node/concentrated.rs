@@ -28,7 +28,7 @@ use cellscript::{
     package::frozen_interface::EntrySelection,
     EntryWitnessArg as Arg,
 };
-use cellscript_ckb_adapter::CkbSdkAcceptance;
+use cellscript_ckb_adapter::{CkbSdkAcceptance, ProtocolBundleSignedTransactionEvidence};
 use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*, H256};
 use serde_json::{json, Value};
 use std::{fs, path::Path, rc::Rc};
@@ -1303,6 +1303,16 @@ fn submit_programs(
 ) -> Result<(TransactionView, Value)> {
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), programs, node, tx)?;
     let (signed, signing) = prepared.sign(programs, node)?;
+    submit_signed(node, prepared, signed, signing, budget)
+}
+
+fn submit_signed(
+    node: &Backend,
+    prepared: bundle::Prepared,
+    signed: TransactionView,
+    signing: ProtocolBundleSignedTransactionEvidence,
+    budget: &CommitBudget,
+) -> Result<(TransactionView, Value)> {
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
     let pool = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;

@@ -1,12 +1,15 @@
 //! Two independently backed claims fund two authenticated range swaps.
 
+#[path = "concentrated_claim_recipe.rs"]
+mod recipe;
+
 use super::*;
 use crate::{
     backed_claims::{observe_vault, ClaimPrograms, Position},
-    concentrated_settlement::{
-        claim_funded_receipt_fields, prepare_claim_funded_batch, receipt_script, swap_witnesses, ClaimFundedOrder, SwapWitness, STEPS,
-    },
+    concentrated_settlement::{prepare_claim_funded_batch, ClaimFundedOrder, STEPS},
+    recipe_builder::Candidate,
 };
+use recipe::{compose, LegActions};
 
 const OPENING_CLAIM: u128 = 600;
 const LEG_OUTPUTS: usize = 8;
@@ -117,73 +120,39 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
         open_leg(node, programs, &claim, &mut second, &mut second_issuer, 1)?,
     ];
     let snapshots = [quote_leg(node, programs, &legs[0])?, quote_leg(node, programs, &legs[1])?];
-    let mut inputs: Vec<_> = snapshots.iter().flat_map(|order| &order.inputs).cloned().collect();
+    let inputs = snapshots.each_ref().map(|order| order.inputs.clone());
     let plans = prepare_claim_funded_batch(snapshots).context("claim-funded batch exceeds authenticated funding")?;
     ensure!(plans.iter().all(|plan| !plan.swap.crossings.is_empty()), "each claim-funded order must cross an authenticated tick");
-    let mut outputs = Vec::new();
-    let mut claim_slots = Vec::new();
-    let mut swap_entries = Vec::new();
-    for (index, (leg, plan)) in legs.iter().zip(&plans).enumerate() {
-        let ib = (index * LEG_INPUTS) as u64;
-        let ob = (index * LEG_OUTPUTS) as u64;
-        let pool = script_hash(&leg.pool.identity);
-        let owner = node.owner(leg.owner);
-        let bought = usize::from(leg.spot_cap.direction == Direction::AToB);
-        outputs.extend(claim.vault_cells(&leg.vault.layout, &leg.vault.asset, plan.remaining_backing, leg.vault.revision + 1)?);
-        outputs.push(token_cell(&programs.asset, node, &leg.pool.key.assets[bought], leg.owner, u128::from(plan.swap.output))?);
-        let residual = if plan.remaining_claim == 0 {
-            cell(owner.clone(), None, vec![])
-        } else {
-            claim.ticket(node, &leg.vault.layout, leg.owner, plan.remaining_claim)?
-        };
-        outputs.push(residual);
-        outputs.extend(pool_cells(programs, &leg.pool, plan.swap.successor)?);
-        let receipt = receipt_script(pool, &leg.custody[0], programs.swap.script(&[]).code_hash());
-        outputs.push(cell(
-            owner.clone(),
-            Some(receipt),
-            programs.swap.data("SwapReceipt", &claim_funded_receipt_fields(pool, script_hash(&owner), leg.spot_cap))?,
-        ));
-        claim_slots.extend([(ib as usize, ib, ob), (ib as usize + 2, ib, ob)]);
-        let coords = [Arg::U64(ib + 3), Arg::U64(ob + 4)];
-        swap_entries.push(SwapWitness {
-            state_input: (ib + 3) as usize,
-            state_output: (ob + 4) as usize,
-            pool_entry: programs.pool.witness(&coords)?,
-            receipt_entry: programs.swap.witness(&coords)?,
-            range_entries: None,
-            proof: &plan.swap.proof,
-        });
-    }
-    inputs.push(first_issuer.funding()?);
-    let expected = outputs.clone();
-    outputs.push(cell(node.owner(first_issuer.key), None, vec![]));
-    let mut witnesses = swap_witnesses(swap_entries, inputs.len(), outputs.len())
-        .map_err(|error| anyhow::anyhow!("claim-funded witnesses: {error:?}"))?;
-    let claim_witnesses = claim.witness(&claim_slots)?;
-    for (index, ..) in claim_slots {
-        witnesses[index] = claim_witnesses[index].clone();
-    }
-    let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
+    let actions = [LegActions::new(0), LegActions::new(1)];
+    let fee = first_issuer.funding()?;
+    let (candidate, reference, expected) =
+        compose(node, programs, &claim, &legs, (inputs, &plans), &actions, (first_issuer.key, fee))?;
+    let tx = &candidate.transaction;
     let mut diverted = tx.outputs().into_iter().collect::<Vec<_>>();
-    diverted[LEG_OUTPUTS + 2] = diverted[LEG_OUTPUTS + 2].clone().as_builder().lock(node.owner(first.key)).build();
+    let payout = candidate.layout.output_index(&actions[1].redeem, "payout")?;
+    diverted[payout] = diverted[payout].clone().as_builder().lock(node.owner(first.key)).build();
     node.reject(&tx.as_advanced_builder().set_outputs(diverted).build(), script, "range-claim-batch-rejects-redirected-payout", 47)?;
-    for input in &inputs {
-        node.refresh(input)?;
+    for input in tx.inputs() {
+        node.refresh(&input.previous_output())?;
     }
-    let (signed, admission) = submit_with_budget(node, programs, &tx, BUDGET)?;
+    let installed = programs.all();
+    let prepared = candidate.prepare(node, &installed, &reference)?;
+    let bundle_hash = prepared.report["offline_report"]["bundle_hash"].clone();
+    let (signed, signing) = Candidate::sign_compared(node, &installed, &prepared, &reference)?;
+    let (signed, admission) = submit_signed(node, prepared, signed, signing, &BUDGET)?;
     let points = node.complete_submitted(&signed, "range-claim-batch-two-funded-orders", admission)?;
+    candidate.record_settlement(node, bundle_hash)?;
     for (point, expected) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == expected, "live claim or pool output differs from signed settlement");
     }
     let mut settled = vec![];
-    for (index, (leg, plan)) in legs.iter_mut().zip(&plans).enumerate() {
-        let base = index * LEG_OUTPUTS;
-        leg.vault.continue_at(&points[base..base + 2], plan.remaining_backing);
+    for ((leg, plan), actions) in legs.iter_mut().zip(&plans).zip(&actions) {
+        let vault = candidate.layout.output_index(&actions.redeem, "vault")?;
+        leg.vault.continue_at(&points[vault..vault + 2], plan.remaining_backing);
         let backing = observe_vault(node, &leg.vault)?;
         let replay = observe_ticks(node, programs, &leg.pool, current_tip(node)?, TickRead::Cold)?;
         ensure!(
-            replay.state == points[base + 4]
+            replay.state == points[candidate.layout.output_index(&actions.pool, "pool")?]
                 && replay.balances == plan.swap.successor
                 && replay.index.initialized().eq(plan.swap.index.initialized()),
             "confirmed claim swap diverges from authenticated history"

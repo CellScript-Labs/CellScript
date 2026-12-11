@@ -183,14 +183,14 @@ fn compare_case(dev: &Value, arc: &Value, name: &str) -> Result<bool> {
     Ok(has_bundle)
 }
 
-pub(super) fn compare_recipe(dev: &Value, arc: &Value, name: &str, claims: usize, pools: usize) -> Result<()> {
+pub(super) fn compare_recipe(dev: &Value, arc: &Value, name: &str, types: usize, locks: usize) -> Result<()> {
     ensure!(dev["recipe"]["definition"] == arc["recipe"]["definition"], "{name}: Recipe definitions differ");
     let definition: Recipe =
         serde_json::from_value(dev["recipe"]["definition"].clone()).with_context(|| format!("{name}: missing Claim Recipe"))?;
     let entries = definition.actions.values().filter_map(|action| action.entry.as_ref());
-    let claim_count = entries.clone().filter(|entry| entry.script_role == ProtocolScriptRole::Type).count();
-    let pool_count = entries.filter(|entry| entry.script_role == ProtocolScriptRole::Lock).count();
-    ensure!((claim_count, pool_count) == (claims, pools), "{name}: expected {claims} Claim and {pools} pool projections");
+    let type_count = entries.clone().filter(|entry| entry.script_role == ProtocolScriptRole::Type).count();
+    let lock_count = entries.filter(|entry| entry.script_role == ProtocolScriptRole::Lock).count();
+    ensure!((type_count, lock_count) == (types, locks), "{name}: expected {types} Type and {locks} Lock projections");
     let plan = definition.plan()?;
     let layout = serde_json::to_value(&plan)?;
     for record in [dev, arc] {
