@@ -73,11 +73,17 @@ pub(super) fn redeem(
     let claim_capacity = measured(&node.refresh(claim)?)?.total;
     set_capacity(&mut change, claim_capacity);
     let supply = vault.supply.checked_sub(removed).context("native vault is too small")?;
-    let outputs = vec![vault.state(programs, supply, vault.revision + 1)?, payout, change, cell(node.owner(holder.key), None, vec![])];
-    let inputs = [vault.point.clone(), claim.clone(), sponsor, holder.funding()?];
-    let tx = node.build(&inputs, outputs, 3, programs.witness(&[(0, 0, 0), (1, 0, 0)])?)?;
+    let outputs = [vault.state(programs, supply, vault.revision + 1)?, payout, change];
+    let inputs = [vault.point.clone(), claim.clone(), sponsor];
     let label = if residual > 0 { "partially-redeem-native-claim" } else { "close-native-claim-and-refund-storage" };
-    let points = submit(node, programs, &tx, label)?;
+    let points = lifecycle::complete(
+        node,
+        programs,
+        &[Leg { operation: ClaimOperation::Redeem(Backing::Native), inputs: &inputs, outputs: &outputs }],
+        &[holder.funding()?],
+        cell(node.owner(holder.key), None, vec![]),
+        label,
+    )?;
     vault.continue_at(node, &points[0], supply)?;
     let paid = node.refresh(&points[1])?;
     let refund = node.refresh(&points[2])?;
@@ -103,10 +109,15 @@ pub(super) fn issue(
 ) -> Result<(NativeVault, packed::OutPoint)> {
     let layout = programs.deployment(node.network_domain).open_native(&origin, 0).context("native class identity")?;
     let mut vault = NativeVault { layout, point: origin.clone(), supply: 0, revision: 0 };
-    let opening = vault.state(programs, 0, 0)?;
-    let outputs = vec![opening, cell(node.owner(holder.key), None, vec![])];
-    let tx = node.build(&[origin], outputs, 1, programs.witness(&[(0, 0, 0)])?)?;
-    let opened = node.commit_with_budget(&node.sign(&tx)?, "open-native-claim-vault", Some(&BUDGET))?;
+    let outputs = [vault.state(programs, 0, 0)?];
+    let opened = lifecycle::complete(
+        node,
+        programs,
+        &[Leg { operation: ClaimOperation::Open(Backing::Native), inputs: &[origin], outputs: &outputs }],
+        &[],
+        cell(node.owner(holder.key), None, vec![]),
+        "open-native-claim-vault",
+    )?;
     vault.point = opened[0].clone();
 
     let ticket = vault.ticket(node, programs, holder.key, added.into())?;
@@ -114,10 +125,16 @@ pub(super) fn issue(
     let residual = proposed.checked_sub(added + measured(&ticket)?.total).context("native deposit funding")?;
     let mut change = cell(node.owner(holder.key), None, vec![]);
     set_capacity(&mut change, residual);
-    let outputs = vec![vault.state(programs, added, 1)?, ticket, change, cell(node.owner(holder.key), None, vec![])];
-    let inputs = [vault.point.clone(), opened[1].clone(), holder.funding()?];
-    let tx = node.build(&inputs, outputs, 3, programs.witness(&[(0, 0, 0), (1, 0, 0)])?)?;
-    let minted = submit(node, programs, &tx, "deposit-native-ckb-and-issue-claims")?;
+    let outputs = [vault.state(programs, added, 1)?, ticket, change];
+    let inputs = [vault.point.clone(), opened[1].clone()];
+    let minted = lifecycle::complete(
+        node,
+        programs,
+        &[Leg { operation: ClaimOperation::Mint(Backing::Native), inputs: &inputs, outputs: &outputs }],
+        &[holder.funding()?],
+        cell(node.owner(holder.key), None, vec![]),
+        "deposit-native-ckb-and-issue-claims",
+    )?;
     vault.continue_at(node, &minted[0], added)?;
     Ok((vault, minted[1].clone()))
 }
@@ -128,13 +145,16 @@ pub(super) fn run(node: &mut Backend, programs: &Programs, alice: &mut Wallet, b
     let added = 600 * CKB;
     let (mut vault, minted) = issue(node, programs, alice, origin, added)?;
     let occupied = measured(&node.refresh(&vault.point)?)?.occupied;
-    let outputs = vec![
-        vault.ticket(node, programs, alice.key, (400 * CKB).into())?,
-        vault.ticket(node, programs, bob.key, (200 * CKB).into())?,
+    let outputs =
+        [vault.ticket(node, programs, alice.key, (400 * CKB).into())?, vault.ticket(node, programs, bob.key, (200 * CKB).into())?];
+    let split = lifecycle::complete(
+        node,
+        programs,
+        &[Leg { operation: ClaimOperation::Transfer, inputs: &[minted], outputs: &outputs }],
+        &[alice.funding()?],
         cell(node.owner(alice.key), None, vec![]),
-    ];
-    let tx = node.build(&[minted, alice.funding()?], outputs, 2, programs.witness(&[(0, 0, 0)])?)?;
-    let split = node.commit_with_budget(&node.sign(&tx)?, "transfer-native-claim-to-a-second-holder", Some(&BUDGET))?;
+        "transfer-native-claim-to-a-second-holder",
+    )?;
     let (first, _) = redeem(node, programs, &mut vault, bob, alice_key, &split[1], 125 * CKB)?;
     let (second, refunded) = redeem(node, programs, &mut vault, bob, bob_key, &first[2], 75 * CKB)?;
     let (last, _) = redeem(node, programs, &mut vault, alice, alice_key, &split[0], 400 * CKB)?;

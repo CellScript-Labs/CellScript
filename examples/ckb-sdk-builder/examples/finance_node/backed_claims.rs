@@ -1,5 +1,8 @@
 //! A funded two-asset claim lifecycle on the disposable pinned node.
 
+#[path = "claim_lifecycle_recipe.rs"]
+mod lifecycle;
+
 #[path = "claim_swap_batch.rs"]
 mod claim_swap_batch;
 pub(super) use claim_swap_batch::{run as run_swap_batch, run_mixed as run_mixed_swap_batch, run_native_mixed, NativeMixedProfile};
@@ -27,6 +30,7 @@ use anyhow::{ensure, Context, Result};
 use cellscript::EntryWitnessArg::U64;
 use cellscript_ckb_adapter::CkbSdkAcceptance;
 use ckb_types::{core::TransactionView, packed, prelude::*};
+use lifecycle::{Backing, Leg, Operation as ClaimOperation};
 use serde_json::json;
 use std::{fs, path::Path};
 
@@ -157,6 +161,13 @@ impl ClaimPrograms<'_> {
         Ok(witnesses)
     }
 
+    fn open_cells(&self, node: &mut Backend, asset: &packed::Script, origin: &packed::OutPoint) -> Result<(ClaimCells, [Cell; 3])> {
+        let layouts = self.deployment(node.network_domain).open(asset, origin, 0).context("claim deployment scope")?;
+        let retained = node.refresh(origin)?;
+        let [vault, backing] = self.vault_cells(&layouts, asset, 0, 0)?;
+        Ok((layouts, [vault, backing, retained]))
+    }
+
     pub(super) fn open_candidate(
         &self,
         node: &mut Backend,
@@ -164,15 +175,27 @@ impl ClaimPrograms<'_> {
         wallet: &mut Wallet,
         origin: packed::OutPoint,
     ) -> Result<(ClaimCells, TransactionView)> {
-        let layouts = self.deployment(node.network_domain).open(asset, &origin, 0).context("claim deployment scope")?;
-        let retained = node.refresh(&origin)?;
-        let outputs = self
-            .vault_cells(&layouts, asset, 0, 0)?
-            .into_iter()
-            .chain([retained, cell(node.owner(wallet.key), None, vec![])])
-            .collect();
+        let (layouts, cells) = self.open_cells(node, asset, &origin)?;
+        let mut outputs = cells.to_vec();
+        outputs.push(cell(node.owner(wallet.key), None, vec![]));
         let tx = node.build(&[origin, wallet.funding()?], outputs, 3, self.witness(&[(0, 0, 0)])?)?;
         Ok((layouts, tx))
+    }
+
+    fn deposit_cells(
+        &self,
+        node: &Backend,
+        vault: &Position,
+        holder: u8,
+        funding: &packed::OutPoint,
+        amount: u128,
+    ) -> Result<(u128, [Cell; 4])> {
+        let supply = vault.supply.checked_add(amount).context("deposit exceeds amount range")?;
+        let change = value(node, funding)?.checked_sub(amount).context("deposit wallet funding")?;
+        let [state, backing] = self.vault_cells(&vault.layout, &vault.asset, supply, vault.revision + 1)?;
+        let ticket = self.ticket(node, &vault.layout, holder, amount)?;
+        let retained = token_cell(self.asset, node, &vault.asset, holder, change)?;
+        Ok((supply, [state, backing, ticket, retained]))
     }
 
     pub(super) fn deposit_candidate(
@@ -183,14 +206,9 @@ impl ClaimPrograms<'_> {
         funding: packed::OutPoint,
         amount: u128,
     ) -> Result<(u128, TransactionView)> {
-        let supply = vault.supply.checked_add(amount).context("deposit exceeds amount range")?;
-        let change = value(node, &funding)?.checked_sub(amount).context("deposit wallet funding")?;
-        let mut outputs = self.vault_cells(&vault.layout, &vault.asset, supply, vault.revision + 1)?.to_vec();
-        outputs.extend([
-            self.ticket(node, &vault.layout, wallet.key, amount)?,
-            token_cell(self.asset, node, &vault.asset, wallet.key, change)?,
-            cell(node.owner(wallet.key), None, vec![]),
-        ]);
+        let (supply, cells) = self.deposit_cells(node, vault, wallet.key, &funding, amount)?;
+        let mut outputs = cells.to_vec();
+        outputs.push(cell(node.owner(wallet.key), None, vec![]));
         let inputs = [vault.points[0].clone(), vault.points[1].clone(), funding, wallet.funding()?];
         let tx = node.build(&inputs, outputs, 4, self.witness(&[(0, 0, 0), (2, 0, 0)])?)?;
         Ok((supply, tx))
@@ -252,31 +270,42 @@ pub fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     let (mut b, b_wallet) = open(node, programs, asset_b, &mut bob, issued_b)?;
     let minted_a = deposit(node, programs, &mut a, &mut alice, a_wallet, 600)?;
     let minted_b = deposit(node, programs, &mut b, &mut bob, b_wallet, 400)?;
-    let split = node.build(
-        &[minted_a[2].clone(), alice.funding()?],
-        vec![
-            programs.ticket(node, &a, alice.key, 350)?,
-            programs.ticket(node, &a, bob.key, 250)?,
-            cell(node.owner(alice.key), None, vec![]),
-        ],
-        2,
-        programs.witness(&[(0, 0, 0)])?,
+    let split_outputs = [programs.ticket(node, &a, alice.key, 350)?, programs.ticket(node, &a, bob.key, 250)?];
+    let split = lifecycle::complete(
+        node,
+        programs,
+        &[Leg { operation: ClaimOperation::Transfer, inputs: &[minted_a[2].clone()], outputs: &split_outputs }],
+        &[alice.funding()?],
+        cell(node.owner(alice.key), None, vec![]),
+        "claims-transfer-part-of-a-holding",
     )?;
-    let split = node.commit_with_budget(&node.sign(&split)?, "claims-transfer-part-of-a-holding", Some(&BUDGET))?;
 
-    let mut outputs = a.release(node, programs, alice.key, bob.key, &split[0], 50)?.to_vec();
-    outputs.extend(b.release(node, programs, bob.key, alice.key, &minted_b[2], 75)?);
-    outputs.push(cell(node.owner(alice.key), None, vec![]));
-    let inputs = [&a.points[..], &split[..1], &b.points[..], &minted_b[2..3], &[alice.funding()?, bob.funding()?]].concat();
-    let exchange = node.build(&inputs, outputs, 8, programs.witness(&[(0, 0, 0), (2, 0, 0), (3, 3, 4), (5, 3, 4)])?)?;
-    let swapped = submit(node, programs, &exchange, "claims-exchange-two-assets-across-vaults")?;
+    let released_a = a.release(node, programs, alice.key, bob.key, &split[0], 50)?;
+    let released_b = b.release(node, programs, bob.key, alice.key, &minted_b[2], 75)?;
+    let redeem = ClaimOperation::Redeem(Backing::Token);
+    let swapped = lifecycle::complete(
+        node,
+        programs,
+        &[
+            Leg { operation: redeem, inputs: &[a.points[0].clone(), a.points[1].clone(), split[0].clone()], outputs: &released_a },
+            Leg { operation: redeem, inputs: &[b.points[0].clone(), b.points[1].clone(), minted_b[2].clone()], outputs: &released_b },
+        ],
+        &[alice.funding()?, bob.funding()?],
+        cell(node.owner(alice.key), None, vec![]),
+        "claims-exchange-two-assets-across-vaults",
+    )?;
     a.continue_at(&swapped, a.supply - 50);
     b.continue_at(&swapped[4..], b.supply - 75);
-    let mut outputs = a.release(node, programs, bob.key, bob.key, &split[1], 250)?.to_vec();
-    outputs.push(cell(node.owner(bob.key), None, vec![]));
-    let inputs = [a.points[0].clone(), a.points[1].clone(), split[1].clone(), bob.funding()?];
-    let redeem = node.build(&inputs, outputs, 4, programs.witness(&[(0, 0, 0), (2, 0, 0)])?)?;
-    let redeemed = submit(node, programs, &redeem, "claims-redeem-and-refund-holder-capacity")?;
+    let outputs = a.release(node, programs, bob.key, bob.key, &split[1], 250)?;
+    let inputs = [a.points[0].clone(), a.points[1].clone(), split[1].clone()];
+    let redeemed = lifecycle::complete(
+        node,
+        programs,
+        &[Leg { operation: redeem, inputs: &inputs, outputs: &outputs }],
+        &[bob.funding()?],
+        cell(node.owner(bob.key), None, vec![]),
+        "claims-redeem-and-refund-holder-capacity",
+    )?;
     a.continue_at(&redeemed, a.supply - 250);
 
     let [alice_hash, bob_hash] = keys.map(|key| hash(&node.owner(key)));
@@ -461,8 +490,16 @@ fn open(
     wallet: &mut Wallet,
     origin: packed::OutPoint,
 ) -> Result<(Position, packed::OutPoint)> {
-    let (layouts, tx) = programs.custody().open_candidate(node, &asset, wallet, origin)?;
-    let points = submit(node, programs, &tx, "claims-open-empty-authentic-vault")?;
+    let (layouts, outputs) = programs.custody().open_cells(node, &asset, &origin)?;
+    let inputs = [origin, wallet.funding()?];
+    let points = lifecycle::complete(
+        node,
+        programs,
+        &[Leg { operation: ClaimOperation::Open(Backing::Token), inputs: &inputs, outputs: &outputs }],
+        &[],
+        cell(node.owner(wallet.key), None, vec![]),
+        "claims-open-empty-authentic-vault",
+    )?;
     Ok((
         Position { asset, layout: layouts, points: [points[0].clone(), points[1].clone()], supply: 0, revision: 0 },
         points[2].clone(),
@@ -477,8 +514,16 @@ fn deposit(
     funding: packed::OutPoint,
     amount: u128,
 ) -> Result<Vec<packed::OutPoint>> {
-    let (supply, tx) = programs.custody().deposit_candidate(node, vault, wallet, funding, amount)?;
-    let points = submit(node, programs, &tx, "claims-deposit-real-asset-and-mint")?;
+    let (supply, outputs) = programs.custody().deposit_cells(node, vault, wallet.key, &funding, amount)?;
+    let inputs = [vault.points[0].clone(), vault.points[1].clone(), funding];
+    let points = lifecycle::complete(
+        node,
+        programs,
+        &[Leg { operation: ClaimOperation::Mint(Backing::Token), inputs: &inputs, outputs: &outputs }],
+        &[wallet.funding()?],
+        cell(node.owner(wallet.key), None, vec![]),
+        "claims-deposit-real-asset-and-mint",
+    )?;
     vault.continue_at(&points, supply);
     Ok(points)
 }

@@ -7,6 +7,7 @@ mod native_campaign;
 mod native_mixed;
 pub(super) mod range_campaign;
 mod route_campaign;
+mod standalone_recipe;
 pub(super) mod treasury;
 pub(crate) use extension_campaign::compare as compare_extension_campaign;
 pub(crate) use migration_campaign::{compare as compare_migration_campaign, MigrationComparisonAxis};
@@ -30,6 +31,7 @@ type Live = BTreeMap<packed::OutPoint, Cell>;
 const LANES: &[&str] = &[
     "backed-claims",
     "native-claim-campaign",
+    "native-pool",
     "native-mixed-claim-swap",
     "native-mixed-claim-sweep",
     "native-mixed-sweep-recovery",
@@ -336,6 +338,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut rejected = Vec::new();
     let mut replay = Vec::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
+    let standalone_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_SOURCE].is_string();
+    let standalone_pool = developer["application_compiled_source_hashes"][standalone_recipe::POOL_SOURCE].is_string();
+    standalone_recipe::check_case_counts(&developer, lane, standalone_claims, standalone_pool)?;
     let range_recipes = developer["application_compiled_source_hashes"][range_campaign::RECIPE_SOURCE].is_string();
     let mut route = lane.starts_with("route-campaign-").then(|| route_campaign::Campaign::new(root, &developer)).transpose()?;
     let mut migration = lane
@@ -350,6 +355,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         match dev["status"].as_str() {
             Some("node-committed") => {
                 compare_case(dev, arc, name)?;
+                standalone_recipe::check(name, dev, arc, standalone_claims, standalone_pool)?;
                 if extension && !dev["live_pair_quote"].is_null() {
                     ensure!(
                         execution_observation(dev["live_pair_quote"].clone()) == execution_observation(arc["live_pair_quote"].clone()),
@@ -413,8 +419,8 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 }));
             }
             Some("matched") => {
-                if extension {
-                    ensure!(dev == arc, "{name}: paired extension campaign observations differ");
+                if extension || matches!(lane, "backed-claims" | "native-pool") {
+                    ensure!(dev == arc, "{name}: paired financial observations differ");
                 }
                 if let Some(range) = &mut range {
                     ensure!(dev == arc, "{name}: paired range campaign observations differ");

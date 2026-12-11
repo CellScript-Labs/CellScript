@@ -5,6 +5,9 @@ pub(super) mod retirement;
 #[path = "native_pool_storage.rs"]
 pub(super) mod storage;
 
+#[path = "native_pool_recipe.rs"]
+mod recipe;
+
 use super::{
     backed_claims,
     backend::{cell, Backend, Cell, Program},
@@ -170,6 +173,12 @@ pub(super) fn initialise_candidate(
     Ok((pool, GenesisCandidate { inputs, outputs, witnesses }))
 }
 
+fn pool_witness_args(mut arguments: [EntryWitnessArg; 9], [input, output]: [u64; 2]) -> [EntryWitnessArg; 9] {
+    arguments[1] = EntryWitnessArg::U64(input);
+    arguments[2] = EntryWitnessArg::U64(output);
+    arguments
+}
+
 fn liquidity_witness(program: &Program, args: [EntryWitnessArg; 9], governed: bool) -> Result<packed::WitnessArgs> {
     if governed {
         let mut args = args.to_vec();
@@ -227,9 +236,16 @@ pub(super) fn trade(
     ]);
     let mut inputs = pool.points.clone();
     inputs.extend([wallet.funding()?, wallet.a.clone(), wallet.b.clone()]);
-    let entry = protocol::witness(programs, node, id, 0, a_max, b_max, 0, min_a, min_b, wallet.key)?;
-    let tx = node.build(&inputs, outputs, 5, vec![entry])?;
-    let points = submit(node, programs, &tx, label.unwrap_or(operation))?;
+    let args = protocol::witness_args(node, id, 0, a_max, b_max, 0, min_a, min_b, wallet.key);
+    let points = recipe::complete(
+        node,
+        programs,
+        pool,
+        recipe::Operation::Swap,
+        recipe::Cells { inputs: &inputs, outputs: &outputs },
+        label.unwrap_or(operation),
+        |bases| liquidity_witness(&programs.pool, pool_witness_args(args.clone(), bases), false),
+    )?;
     wallet.a = points[3].clone();
     wallet.b = points[4].clone();
     ensure!(
@@ -312,8 +328,19 @@ pub(super) fn liquidity_named(
     };
     let change_index = outputs.len();
     outputs.push(cell(node.owner(wallet.key), None, vec![]));
-    let tx = node.build(&inputs, outputs, change_index, vec![liquidity_witness(&programs.pool, entry, governed)?])?;
-    let points = submit(node, programs, &tx, case.unwrap_or(label))?;
+    let operation = match change {
+        LiquidityChange::Deposit { .. } => recipe::Operation::Deposit,
+        LiquidityChange::Withdraw { .. } => recipe::Operation::Withdraw,
+    };
+    let points = recipe::complete(
+        node,
+        programs,
+        pool,
+        operation,
+        recipe::Cells { inputs: &inputs, outputs: &outputs },
+        case.unwrap_or(label),
+        |bases| liquidity_witness(&programs.pool, pool_witness_args(entry.clone(), bases), governed),
+    )?;
     let assets = [points[3].clone(), points[4].clone()];
     node.refresh(&assets[0])?;
     node.refresh(&assets[1])?;
