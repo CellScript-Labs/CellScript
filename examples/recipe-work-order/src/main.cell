@@ -1,0 +1,72 @@
+module recipe_work_order;
+
+public resource WorkOrder has store {
+    id: u64,
+    revision: u64,
+    units: u64,
+    assigned: u64,
+}
+
+public resource AssignmentSummary has store {
+    order: u64,
+    revision: u64,
+    cut: u64,
+    units: u64,
+}
+
+public resource Assignment has store {
+    order: u64,
+    revision: u64,
+    team: u64,
+    start: u64,
+    end: u64,
+}
+
+private fn has_linked_summary(reader_output: u64) -> bool {
+    let expected = ckb::cell_type_args32(source::output(reader_output));
+    ckb::require_cell_type_args32(source::output(reader_output), expected);
+    return ckb::cell_type_hash(source::output(1)).0 == expected;
+}
+
+public action advance() {
+    require ckb::cell_count(source::group_output(0)) == 1;
+    ckb::require_cell_type_hash(source::output(0), ckb::current_script_hash());
+    let next = ckb::output::<WorkOrder>(0).data;
+    let inputs = ckb::cell_count(source::group_input(0));
+    if inputs == 0 {
+        require (next.revision == 0) && (next.units > 0) && (next.assigned == 0);
+    } else {
+        require inputs == 1;
+        ckb::require_cell_type_hash(source::input(0), ckb::current_script_hash());
+        let previous = ckb::input::<WorkOrder>(0).data;
+        require has_linked_summary(0);
+        let summary = ckb::output::<AssignmentSummary>(1).data;
+        require (previous.assigned == 0) && (next.id == previous.id) && (next.units == previous.units);
+        require (next.revision > previous.revision) && (next.revision - previous.revision == 1);
+        require (summary.order == next.id) && (summary.revision == next.revision) && (summary.units == next.units);
+        require next.assigned == summary.units;
+    }
+}
+
+public action summarize() {
+    require ckb::cell_count(source::group_input(0)) == 0;
+    require ckb::cell_count(source::group_output(0)) == 1;
+    ckb::require_cell_type_hash(source::output(1), ckb::current_script_hash());
+    let summary = ckb::output::<AssignmentSummary>(1).data;
+    require (summary.cut > 0) && (summary.cut < summary.units);
+}
+
+public action assign() {
+    require ckb::cell_count(source::group_input(0)) == 0;
+    require ckb::cell_count(source::group_output(0)) == 2;
+    ckb::require_cell_type_hash(source::output(2), ckb::current_script_hash());
+    ckb::require_cell_type_hash(source::output(3), ckb::current_script_hash());
+    require has_linked_summary(2);
+    let summary = ckb::output::<AssignmentSummary>(1).data;
+    let first = ckb::output::<Assignment>(2).data;
+    let second = ckb::output::<Assignment>(3).data;
+    require (first.order == summary.order) && (second.order == summary.order);
+    require (first.revision == summary.revision) && (second.revision == summary.revision);
+    require (first.team == 1) && (first.start == 0) && (first.end == summary.cut);
+    require (second.team == 2) && (second.start == summary.cut) && (second.end == summary.units);
+}

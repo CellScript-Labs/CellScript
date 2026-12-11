@@ -7,7 +7,7 @@ use super::{
 use anyhow::{ensure, Context, Result};
 use cellscript::protocol_bundle::{
     recipe::{Recipe, RecipeAction, RecipeEntry, RecipePlan, RecipeRole},
-    ProtocolCellLocation, ProtocolEntryIdentity, ProtocolEntryKind, ProtocolScriptRole, ResolvedProtocolBundle,
+    ProtocolBundleInput, ProtocolCellLocation, ProtocolEntryIdentity, ProtocolEntryKind, ProtocolScriptRole, ResolvedProtocolBundle,
 };
 use cellscript_ckb_adapter::ProtocolBundleSignedTransactionEvidence;
 use ckb_types::{core::TransactionView, packed, prelude::Entity};
@@ -159,9 +159,31 @@ impl Candidate {
     }
 
     pub(super) fn prepare(&self, node: &Backend, installed: &[&Program], reference: &TransactionView) -> Result<bundle::Prepared> {
+        self.prepare_with_roles(node, installed, reference, |_| Ok(()))
+    }
+
+    pub(super) fn prepare_with_roles(
+        &self,
+        node: &Backend,
+        installed: &[&Program],
+        reference: &TransactionView,
+        bind_roles: impl FnOnce(&mut ProtocolBundleInput) -> Result<()>,
+    ) -> Result<bundle::Prepared> {
         self.check_reference(reference)?;
-        let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, &self.transaction)?;
-        self.layout.check_bundle(&checked_bundle(&prepared)?)?;
+        let compiled = node.artifact_assurance == cellscript::ArtifactAssurance::Compiled;
+        let prepared = bundle::prepare_with_roles(&node.run_dir.join("artifacts"), installed, node, &self.transaction, |draft| {
+            bind_roles(draft)?;
+            if !compiled {
+                self.layout.bind_typed_results(draft)?;
+            }
+            Ok(())
+        })?;
+        let checked = checked_bundle(&prepared)?;
+        if compiled {
+            self.layout.check_compiled_projection(&checked)?;
+        } else {
+            self.layout.check_bundle(&checked)?;
+        }
         Ok(prepared)
     }
 

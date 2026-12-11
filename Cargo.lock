@@ -406,6 +406,7 @@ dependencies = [
  "ckb-hash",
  "ckb-jsonrpc-types",
  "ckb-sdk",
+ "ckb-testtool",
  "ckb-types",
  "hex",
  "reqwest",

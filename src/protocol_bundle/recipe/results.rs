@@ -56,6 +56,22 @@ impl RecipePlan {
         Ok(())
     }
 
+    pub(super) fn check_typed_result_claims(&self, entries: &BTreeMap<&str, &str>, bundle: &ResolvedProtocolBundle) -> Result<()> {
+        for (_, binding) in self.project_typed_results(entries, &bundle.roles)? {
+            for participant in std::iter::once(&binding.provider).chain(&binding.consumers) {
+                if !bundle.artifacts.iter().any(|artifact| {
+                    artifact.id == participant.artifact && artifact.schema_contracts.contains(&binding.schema_identity)
+                }) {
+                    return Err(CompileError::without_span(format!(
+                        "Recipe typed result '{}' differs from the compiled schema of '{}'",
+                        binding.role_id, participant.artifact
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn check_typed_results(&self, bundle: &ResolvedProtocolBundle, entries: &BTreeMap<&str, &str>) -> Result<()> {
         for (index, expected) in self.project_typed_results(entries, &bundle.roles)? {
             let observed = bundle.closed_roles.iter().find(|role| role.role_id == expected.role_id).ok_or_else(|| {

@@ -5,7 +5,9 @@ use crate::error::{CompileError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod allocation;
 mod results;
+pub use allocation::{RecipeUnitAllocation, RecipeUnitAllocationOutcome, RecipeUnitRequest};
 pub use results::RecipeTypedResult;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -215,6 +217,17 @@ impl RecipePlan {
     /// Check the business Action projections against the roles of the admitted
     /// bundle. The ordinary bundle and node checks still own Script admission.
     pub fn check_bundle(&self, bundle: &ResolvedProtocolBundle) -> Result<()> {
+        self.check_typed_results(bundle, &self.checked_entries(bundle)?)
+    }
+
+    /// Check the named Cells and declared output claims of a source-compiled
+    /// bundle. Independently checked closed roles use `check_bundle`.
+    pub fn check_compiled_projection(&self, bundle: &ResolvedProtocolBundle) -> Result<()> {
+        let entries = self.checked_entries(bundle)?;
+        self.check_typed_result_claims(&entries, bundle)
+    }
+
+    fn checked_entries<'a>(&'a self, bundle: &'a ResolvedProtocolBundle) -> Result<BTreeMap<&'a str, &'a str>> {
         if self.inputs.len() != bundle.transaction.inputs.len() || self.outputs.len() != bundle.transaction.outputs.len() {
             return Err(CompileError::without_span("Recipe Cell layout differs from the checked ProtocolBundle"));
         }
@@ -254,7 +267,7 @@ impl RecipePlan {
             }
             entries.insert(name.as_str(), artifact.id.as_str());
         }
-        self.check_typed_results(bundle, &entries)
+        Ok(entries)
     }
 }
 
@@ -324,6 +337,29 @@ mod tests {
         assert!(plan.output_index("swap", "reserve").is_err());
         definition.actions.get_mut("swap").unwrap().outputs.push("reserve".into());
         assert!(definition.plan().is_err());
+    }
+
+    #[test]
+    fn resolves_known_partitions_and_preserves_opaque_quantities() {
+        let plan = recipe().plan().unwrap();
+        let mut requests = [
+            RecipeUnitRequest { output: RecipeRole::new("swap", "reserve"), exact_start: None, units: Some(4) },
+            RecipeUnitRequest { output: RecipeRole::new("payout", "wallet"), exact_start: None, units: Some(6) },
+        ];
+        let RecipeUnitAllocationOutcome::Compatible { allocations } = plan.partition_units(10, 12, &requests).unwrap() else {
+            panic!("known quantities must resolve");
+        };
+        assert_eq!(allocations.iter().map(|span| (span.index, span.start, span.end)).collect::<Vec<_>>(), [(1, 0, 4), (0, 4, 10)]);
+        requests[0].units = None;
+        let RecipeUnitAllocationOutcome::Unknown { outputs } = plan.partition_units(10, 12, &requests).unwrap() else {
+            panic!("opaque quantity must be reported");
+        };
+        assert_eq!(outputs, [requests[0].output.clone()]);
+        requests[1].exact_start = Some(0);
+        assert!(plan.partition_units(10, 12, &requests).unwrap_err().message.contains("overlaps prior units"));
+        requests[1].exact_start = None;
+        requests[0].units = Some(u64::MAX);
+        assert!(plan.partition_units(u64::MAX, u64::MAX, &requests).unwrap_err().message.contains("exceeds supply"));
     }
 
     #[test]

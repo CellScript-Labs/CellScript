@@ -193,10 +193,14 @@ pub(super) fn compare_recipe(dev: &Value, arc: &Value, name: &str, types: usize,
     ensure!((type_count, lock_count) == (types, locks), "{name}: expected {types} Type and {locks} Lock projections");
     let plan = definition.plan()?;
     let layout = serde_json::to_value(&plan)?;
-    for record in [dev, arc] {
+    for (record, compiled) in [(dev, true), (arc, false)] {
         let report = offline_report(record).with_context(|| format!("{name}: missing checked Recipe bundle"))?;
         let bundle: ResolvedProtocolBundle = serde_json::from_value(report["bundle"].clone())?;
-        plan.check_bundle(&bundle)?;
+        if compiled {
+            plan.check_compiled_projection(&bundle)?;
+        } else {
+            plan.check_bundle(&bundle)?;
+        }
         let recipe = &record["recipe"];
         ensure!(
             recipe["layout"] == layout

@@ -38,6 +38,7 @@ pub mod route_hook;
 pub mod solvency;
 pub mod tick_recovery;
 pub mod wallet_deadlines;
+pub mod work_order_recipe;
 
 const BOOTSTRAP: &str = "disposable-miner-bootstrap-code-deployment-and-untyped-signed-wallet-funding";
 

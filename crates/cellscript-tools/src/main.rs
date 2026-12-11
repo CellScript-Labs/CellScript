@@ -168,6 +168,13 @@ enum Command {
         #[arg(long)]
         cellc: PathBuf,
     },
+    /// Qualify the paired Work Order Recipe runs against the signed workload ledger.
+    CheckWorkOrderRecipeAssurance {
+        developer_dir: PathBuf,
+        architect_dir: PathBuf,
+        #[arg(long)]
+        cellc: PathBuf,
+    },
     /// Qualify matching offline fee exports with source replay and independent artifact checking.
     CheckFinanceFeeExport {
         developer_dir: PathBuf,
@@ -678,6 +685,12 @@ fn main() -> ExitCode {
         },
         Command::CheckFinanceMigrationAssurance { developer_dir, architect_dir, cellc } => {
             match finance_assurance::check_migration(&developer_dir, &architect_dir, &cellc) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CheckWorkOrderRecipeAssurance { developer_dir, architect_dir, cellc } => {
+            match finance_assurance::work_order_recipe::check(&developer_dir, &architect_dir, &cellc) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

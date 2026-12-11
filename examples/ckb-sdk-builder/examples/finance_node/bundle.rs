@@ -70,6 +70,16 @@ pub struct Prepared {
 }
 
 pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &TransactionView) -> Result<Prepared> {
+    prepare_with_roles(artifacts, programs, backend, tx, |_| Ok(()))
+}
+
+pub(super) fn prepare_with_roles(
+    artifacts: &Path,
+    programs: &[&Program],
+    backend: &Backend,
+    tx: &TransactionView,
+    bind_roles: impl FnOnce(&mut ProtocolBundleInput) -> Result<()>,
+) -> Result<Prepared> {
     let ordinary = backend.artifact_assurance == cellscript::ArtifactAssurance::Compiled;
     let base = if ordinary { &backend.run_dir } else { artifacts };
     let relative =
@@ -222,12 +232,13 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
         "cellscript-finance-exact-untyped-outputs-v1",
         &json!(outputs.iter().filter(|output| output["type"].is_null()).collect::<Vec<_>>()),
     )?;
-    let input: ProtocolBundleInput = serde_json::from_value(
+    let mut input: ProtocolBundleInput = serde_json::from_value(
         json!({"schema":"cellscript-protocol-bundle-input-v1","network":{"chain_id":backend.chain,"genesis_hash":backend.genesis},
         "artifacts":artifacts_input,"roles":roles,"witnesses":claims,
         "transaction":{"version":tx.version(),"inputs":inputs,"outputs":outputs,"witnesses":witnesses,"cell_deps":tx.cell_deps().into_iter().map(|dep|dependency(&dep)).collect::<Vec<_>>(),
             "header_deps":tx.header_deps().into_iter().map(|hash|prefixed(hash.as_slice())).collect::<Vec<_>>(),"fee_policy_hash":format!("0x{fee}"),"change_policy_hash":format!("0x{change}")}}),
     )?;
+    bind_roles(&mut input)?;
     let report = if ordinary {
         check_compiled_protocol_bundle(&input, base, &compiled_modules)?
     } else {

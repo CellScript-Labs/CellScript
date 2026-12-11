@@ -486,6 +486,28 @@ reader claim and a missing reader in the resolved record. This path
 uses the existing independent-assurance contract for closed roles.
 [Closed-role contract](CELLSCRIPT_PROTOCOL_BUNDLE.md#closed-typed-roles)
 
+## Work Order composition
+
+A Work Order starts with a revision and an unassigned quantity. The
+`split-work` Action contains `advance` and the nested `allocate` Action.
+The latter contains `summarize` and `assign`. Both `advance` and `assign`
+require the same `AssignmentSummary` result from `summarize`. The three
+Actions use three executing Type groups. Each reader's Type arguments
+select the same producer Script, and each reader loads the summary at
+the same transaction output.
+
+The Recipe planner can partition one bounded supply in request order into
+consecutive ranges on distinct named output slots. Exact starts agree
+with the intervals already determined by the requests. An opaque quantity
+returns the affected output roles as unknown. The Work Order example
+uses the resolved ranges to construct two assignment Cells for ten units.
+Developer assurance checks the physical role claims against its frozen
+composition. Architect assurance also checks the closed typed binding
+from the exclusive producer to both shared readers. The paired checker
+reconstructs the workload from the original and successor signed
+transactions and compares the observed live Cells.
+[Work Order example](../examples/recipe-work-order/README.md)
+
 ## Acceptance sequence
 
 Start with an existing signed financial composition and the matching

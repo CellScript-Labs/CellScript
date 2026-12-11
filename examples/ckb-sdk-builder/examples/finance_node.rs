@@ -185,6 +185,8 @@ mod time_observation;
 mod wallet_deadlines;
 #[path = "../../finance_client/wallet_sweep.rs"]
 mod wallet_sweep;
+#[path = "finance_node/work_order_recipe.rs"]
+mod work_order_recipe;
 
 use anyhow::{bail, ensure, Context, Result};
 use ckb_types::prelude::*;
@@ -355,6 +357,7 @@ struct Options {
     policy_migration: bool,
     temporal: bool,
     wallet_deadlines: bool,
+    work_order_recipe: bool,
     signed_intent: bool,
     batch_intent: bool,
     signed_claim_intent: bool,
@@ -430,6 +433,7 @@ impl Options {
             policy_migration: false,
             temporal: false,
             wallet_deadlines: false,
+            work_order_recipe: false,
             signed_intent: false,
             batch_intent: false,
             signed_claim_intent: false,
@@ -582,6 +586,7 @@ impl Options {
                     value.policy_migration = next == "authorized-pool-migration";
                     value.temporal = next == "temporal";
                     value.wallet_deadlines = next == "wallet-deadlines";
+                    value.work_order_recipe = next == "work-order-recipe";
                     value.batch_intent = next == "signed-batch-intent";
                     value.signed_intent = next == "signed-intent" || value.batch_intent || value.wallet_deadlines;
                     value.native_claim_intent = next == "signed-native-claim-intent";
@@ -591,10 +596,10 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
-                        "concentrated-funded-genesis" | "fiber-rfq-rebalance" => false,
+                        "concentrated-funded-genesis" | "fiber-rfq-rebalance" | "work-order-recipe" => false,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "route-hook-child" | "route-hook-receipt" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.concentrated_migration.is_some() || value.mixed_pool_route.is_some() || value.price_observation || value.native_claim_campaign || value.range_campaign || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-funded-genesis, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, fiber-rfq-rebalance, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, native-mixed-claim-swap, native-mixed-claim-sweep, native-mixed-sweep-recovery, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-funded-genesis, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, fiber-rfq-rebalance, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, native-mixed-claim-swap, native-mixed-claim-sweep, native-mixed-sweep-recovery, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent signed-position-intent or work-order-recipe"),
                     }
                 }
                 "--profile" => {
@@ -712,7 +717,9 @@ impl Options {
     }
 
     fn lane(&self) -> &'static str {
-        if self.fiber_rfq_rebalance {
+        if self.work_order_recipe {
+            "work-order-recipe"
+        } else if self.fiber_rfq_rebalance {
             "fiber-rfq-rebalance"
         } else if self.funded_position_genesis {
             "concentrated-funded-genesis"
@@ -846,6 +853,9 @@ fn application_source_hashes() -> Value {
     let sources = [
         ("finance_node/backed_claims.rs", include_str!("finance_node/backed_claims.rs")),
         ("finance_node/wallet_deadlines.rs", include_str!("finance_node/wallet_deadlines.rs")),
+        ("finance_node/work_order_recipe.rs", include_str!("finance_node/work_order_recipe.rs")),
+        ("examples/recipe-work-order/Cell.toml", include_str!("../../recipe-work-order/Cell.toml")),
+        ("examples/recipe-work-order/src/main.cell", include_str!("../../recipe-work-order/src/main.cell")),
         ("finance_node/claim_swap_batch.rs", include_str!("finance_node/claim_swap_batch.rs")),
         ("finance_node/claim_swap_recipe.rs", include_str!("finance_node/claim_swap_recipe.rs")),
         ("finance_node/recipe_builder.rs", include_str!("finance_node/recipe_builder.rs")),
@@ -1380,6 +1390,9 @@ fn execute(options: &Options) -> Result<()> {
         if options.temporal {
             eprintln!("[finance-node] exercising the six CKB input time domains");
             return temporal::run(&mut node);
+        }
+        if options.work_order_recipe {
+            return work_order_recipe::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes);
         }
         eprintln!("[finance-node] compiling public finance packages for genesis {}", node.genesis);
         if let Some(fiber) = &fiber {
