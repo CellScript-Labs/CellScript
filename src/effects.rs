@@ -19,6 +19,12 @@ impl InferredEffects {
         let target = self.targets.get(name).map(String::as_str).unwrap_or(name);
         self.facts.get(target).or_else(|| self.facts.get(target.strip_prefix(&format!("{}::", self.module))?)).cloned()
     }
+
+    pub(crate) fn preserved_in_projection(&self, projected: &Self) -> bool {
+        self.module == projected.module
+            && self.targets == projected.targets
+            && projected.facts.iter().all(|(name, facts)| self.facts.get(name) == Some(facts))
+    }
 }
 
 pub(crate) fn infer_module(module: &Module, resolver: Option<&ModuleResolver>) -> Result<InferredEffects> {

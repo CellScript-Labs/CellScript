@@ -195,3 +195,74 @@ public action verify(witness first: bool, witness expected: u64) -> u64 {
         .any(|block| { block.runtime_error.as_ref().is_some_and(|error| error.name == "numeric-or-discriminant-invalid") }));
     valid.check().unwrap();
 }
+
+#[test]
+fn selected_entry_removes_helpers_only_called_by_pruned_branches() {
+    use cellscript::EntryWitnessArg;
+    use ckb_testtool::ckb_types::{bytes::Bytes, packed, prelude::*};
+
+    let root = tempfile::tempdir().unwrap();
+    let source = camino::Utf8Path::from_path(root.path()).unwrap().join("main.cell");
+    std::fs::write(
+        &source,
+        r#"
+module projected_optional_read;
+
+private fn optional_matches(start: u64, expected: u64) -> bool {
+    for index in 0..2 {
+        if ckb::cell_capacity(source::input(start + index)) != expected { return false; }
+    }
+    return true;
+}
+
+private fn matches(enabled: bool, index: u64, expected: u64) -> bool {
+    if ckb::cell_capacity(source::input(index)) != expected { return false; }
+    if enabled { return optional_matches(2, expected) && optional_matches(4, expected); }
+    return true;
+}
+
+public action basic(witness expected: u64) -> u64 {
+    require matches(false, 0, expected);
+    require matches(false, 1, expected);
+    return 0;
+}
+
+public action polling(witness expected: u64) -> u64 {
+    require matches(true, 0, expected);
+    require matches(true, 1, expected);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    for (entry, optional) in [("basic", false), ("polling", true)] {
+        let compile = |artifact_assurance| {
+            cellscript::compile_file_with_entry_action(
+                &source,
+                CompileOptions { target: Some("riscv64-elf".into()), artifact_assurance, ..Default::default() },
+                entry,
+            )
+            .unwrap()
+        };
+        let compiled = compile(cellscript::ArtifactAssurance::Compiled);
+        let independent = compile(cellscript::ArtifactAssurance::Independent);
+        assert_eq!(compiled.artifact_bytes, independent.artifact_bytes);
+        let mut transaction = ckb_script_runner::build_simple_fixture(Bytes::new(), 6, 1);
+        transaction.current_type_script_input_indices = vec![0];
+        let expected = transaction.inputs[0].capacity;
+        let witness = independent.metadata.actions[0].entry_witness_args(&[EntryWitnessArg::U64(expected)]).unwrap();
+        transaction.witnesses =
+            vec![packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(witness)).pack()).build().as_bytes()];
+        let valid = Fixture::from_result(independent);
+        assert_eq!(valid.record.typed_semantics.entries.iter().any(|entry| entry.name == "optional_matches"), optional);
+        valid.check().unwrap();
+        let execute =
+            |tx: &ckb_script_runner::CkbVmFixture| ckb_script_runner::execute_cellscript_script(&valid.artifact, tx).exit_code;
+        assert_eq!(execute(&transaction), 0);
+        transaction.inputs[2].capacity -= 1;
+        assert_eq!(execute(&transaction) == 0, !optional);
+        transaction.inputs[2].capacity += 1;
+        transaction.inputs[1].capacity -= 1;
+        assert_ne!(execute(&transaction), 0);
+    }
+}

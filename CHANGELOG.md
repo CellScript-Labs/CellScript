@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Single-entry builds recompute the executable helper closure after call-bound
+specialization removes a branch. Every retained callable keeps its resolved
+effects, and helpers with no remaining call sites leave the ELF. Artifact cache
+generation v356 refreshes executable artifacts.
+
 The fixed-fee concentrated pool and Position packages support atomic pool
 creation and first liquidity provision. The SDK quotes the initial range
 and reconstructs its tick leaves from confirmed history. The pinned-node

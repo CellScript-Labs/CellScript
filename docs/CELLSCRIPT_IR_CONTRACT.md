@@ -47,8 +47,11 @@ flowchart TD
 The full compile pipeline checks source lowering before optional optimization
 can erase a declaration or invalid body. It rechecks an optimized AST, lowers
 the selected source, scopes the entry and reconstructs effects. Representation
-optimizations must preserve those resolved effects. Executable admission then
-checks the result before metadata and machine emission.
+optimizations must preserve those resolved effects. When call-bound
+specialization erases a branch in a selected Action or Lock, the compiler
+rebuilds its callable closure and checks the effects of every retained
+callable against the first projection. Executable admission then checks the
+result before metadata and machine emission.
 
 This sequence does not make every consumer an IR interpreter. The simulator
 still interprets the AST. LSP analysis and the browser metadata-only path retain

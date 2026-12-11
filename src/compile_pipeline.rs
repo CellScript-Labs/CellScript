@@ -104,13 +104,16 @@ fn prepare_compile_ir_with_arena_inlining(
     let scoped_facts = effects::populate(&mut ir)?;
     if replay_helpers
         && options.diagnostics.enabled(OptimizationPass::ConstantFolding)
-        && matches!(entry_scope, Some(CompileEntryScope::Action(_) | CompileEntryScope::Lock(_)))
+        && let Some(scope @ (CompileEntryScope::Action(_) | CompileEntryScope::Lock(_))) = entry_scope
     {
         let mut specialized = ir.clone();
+        // The first projection includes all the original call edges. Rebuild
+        // the closure after specialization erases branches and their calls.
         if ir::call_constraints::specialize_direct_branches(&mut specialized)
-            && effects::infer_ir(&specialized).is_ok_and(|inferred| inferred == scoped_facts)
+            && let Ok(projected) = entry_scope::scope_ir_to_entry(&specialized, scope)
+            && effects::infer_ir(&projected).is_ok_and(|inferred| scoped_facts.preserved_in_projection(&inferred))
         {
-            ir = specialized;
+            ir = projected;
         }
     }
     if replay_helpers {

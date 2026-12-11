@@ -351,10 +351,41 @@ also passed first funding, donations, fee collection and liquidity changes.
 A compile probe placed the funded and ordinary paths behind a Boolean
 helper argument. The ordinary ELF measured 134,304 bytes with that
 arrangement and 128,400 bytes with entry-level selection and shared output
-admission, against its existing 128 KiB budget. The compiler optimization
-opportunity is to eliminate effectful helper paths proven unreachable from
-the selected entry while preserving the remaining proof bindings. The
-funded profile uses its own 140 KiB fixture ceiling.
+admission, against its existing 128 KiB budget. The funded profile uses its
+own 140 KiB fixture ceiling.
+
+A narrower probe isolated the compiler defect on the frozen shared-transition
+source. The ordinary entry already proved the funded branch unreachable,
+but its previously collected callable closure still emitted
+`initial_funding` without any call sites. Rebuilding the closure after
+specialization reduced that ELF from 131,488 to 129,600 bytes with the same
+source and deployment bindings. The independent checker accepted both
+builds. The new lowering record dropped one helper and preserved the exact
+resolved effects of all 33 retained callables. A general compiler regression
+checks both settings of a literal helper argument and runs their surviving
+capacity checks in CKB-VM. Source validation still runs before specialization.
+
+Both source arrangements now fit the ordinary budget under the same bound
+dependencies. Their funded rebuilds reproduce the exact pool ELFs from the
+paired node archives. Both archives check the same grid price, origin,
+Position, reserve and refund requirements. They settle 42 units per asset
+and recover the same normalized tick leaves. The existing layout uses a
+smaller ordinary ELF and the shared transition uses a smaller funded ELF.
+The published package retains its entry-level selection.
+
+| Pool check layout | Ordinary ELF bytes | Funded ELF bytes | Atomic cycles | Sequential total cycles |
+| --- | ---: | ---: | ---: | ---: |
+| Entry-level selection | 128,400 | 141,728 | 2,214,199 | 4,224,263 |
+| Shared transition with constant mode | 129,600 | 138,408 | 2,195,795 | 4,193,691 |
+
+The paired solvency report for the shared transition has SHA-256
+`8c4d303a967955a2df9d601d62bdc074542da022a3edcbc3fa4723fbdb379136`.
+With cache generation v356, fresh pinned-node runs of the published layout
+reproduced all seven deployment ELFs, eight signed transactions and their
+cycle counts in both assurance modes. The paired solvency checker replayed
+four frozen-source bundles and independently admitted all seven ELFs. The
+new report SHA-256 is
+`313cb73e9ac1a0d66540678bbb0df2dbe466e19c007abd768121b76ead41b9cb`.
 
 [Transaction layout and Script requirements](../../../examples/finance/concentrated-pool/README.md#funded-genesis)
 [Pinned-node comparison](../../../examples/ckb-sdk-builder/README.md#concentrated-funded-genesis)
