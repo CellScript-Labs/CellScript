@@ -2,7 +2,9 @@
 
 use super::{
     backend::{cell, Backend, Cell, Program},
-    bundle, CommitBudget,
+    bundle,
+    recovery::FinanceIntent,
+    CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript::protocol_bundle::{
@@ -10,7 +12,7 @@ use cellscript::protocol_bundle::{
     ProtocolBundleInput, ProtocolCellLocation, ProtocolEntryIdentity, ProtocolEntryKind, ProtocolScriptRole, ResolvedProtocolBundle,
 };
 use cellscript_ckb_adapter::ProtocolBundleSignedTransactionEvidence;
-use ckb_types::{core::TransactionView, packed, prelude::Entity};
+use ckb_types::{core::TransactionView, packed, prelude::*};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -101,6 +103,21 @@ impl<'a> RecipeBuilder<'a> {
         children.push("fee".into());
         self.action("batch", RecipeAction { children, ..Default::default() }, [], [])?;
         self.materialize(node, "batch", RecipeRole::new("fee", "change"), build_witnesses)
+    }
+
+    pub(super) fn compare_reference(
+        self,
+        node: &Backend,
+        root: &str,
+        change: RecipeRole,
+        reference: TransactionView,
+    ) -> Result<ComparedCandidate> {
+        let headers = reference.header_deps().into_iter().collect::<Vec<_>>();
+        let recipe = self.materialize_with_headers(node, root, change, &headers, |_, _, _| {
+            reference.witnesses().into_iter().map(|bytes| Ok(packed::WitnessArgs::from_slice(&bytes.raw_data())?)).collect()
+        })?;
+        recipe.check_reference(&reference)?;
+        Ok(ComparedCandidate { recipe, reference })
     }
 
     pub(super) fn materialize(
@@ -224,6 +241,50 @@ impl Candidate {
 
     pub(super) fn evidence(&self, bundle_hash: &serde_json::Value, signed_hash: &serde_json::Value) -> serde_json::Value {
         json!({"definition":self.definition,"layout":self.layout,"bundle_hash":bundle_hash,"reference_signed_hash":signed_hash})
+    }
+}
+
+pub(super) fn transaction_cells(transaction: &TransactionView) -> (Vec<packed::OutPoint>, Vec<Cell>) {
+    let inputs = transaction.input_pts_iter().collect();
+    let outputs = transaction.outputs().into_iter().zip(transaction.outputs_data().into_iter().map(|data| data.raw_data())).collect();
+    (inputs, outputs)
+}
+
+pub(super) struct ComparedCandidate {
+    pub recipe: Candidate,
+    pub reference: TransactionView,
+}
+
+impl ComparedCandidate {
+    pub(super) fn prepare(&self, node: &Backend, installed: &[&Program]) -> Result<bundle::Prepared> {
+        self.recipe.prepare(node, installed, &self.reference)
+    }
+
+    pub(super) fn sign(
+        &self,
+        node: &Backend,
+        installed: &[&Program],
+        prepared: &bundle::Prepared,
+    ) -> Result<(TransactionView, ProtocolBundleSignedTransactionEvidence)> {
+        Candidate::sign_compared(node, installed, prepared, &self.reference)
+    }
+
+    pub(super) fn record(&self, node: &mut Backend, prepared: &bundle::Prepared) -> Result<()> {
+        self.recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())
+    }
+
+    pub(super) fn execute(
+        &self,
+        node: &mut Backend,
+        installed: &[&Program],
+        intent: FinanceIntent,
+        label: &str,
+        budget: Option<CommitBudget>,
+    ) -> Result<Vec<packed::OutPoint>> {
+        let prepared = self.prepare(node, installed)?;
+        let points = super::checked_operation_for_programs(node, installed, &prepared, intent, label, budget, Some(&self.reference))?;
+        self.record(node, &prepared)?;
+        Ok(points)
     }
 }
 

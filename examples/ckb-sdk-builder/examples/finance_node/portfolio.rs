@@ -2,15 +2,18 @@
 
 use super::{
     backend::{cell, prefixed, Backend, CELL_CAPACITY, FEE},
-    bundle, checked_operation_with_budget, operations, protocol,
+    operations,
+    pool_operation_recipe::{compose, Operation},
+    protocol,
     protocol::{Pool, Programs, Wallet},
+    recipe_builder::ComparedCandidate,
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
     share_portfolio::{Continuity, ShareHolding, SharePortfolio, ShareScope, ShareSubscription, ShareUpdate},
     CommitBudget,
 };
 use anyhow::{ensure, Context, Result};
 use cellscript_ckb_adapter::recovery::RecoverySubject;
-use ckb_types::{core::TransactionView, packed, prelude::*, H256};
+use ckb_types::{packed, prelude::*, H256};
 use serde_json::{json, Value};
 
 const TRANSFERRED: u128 = 2400;
@@ -132,12 +135,13 @@ fn transfer_with_reorg(
 fn deposit(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &mut Wallet) -> Result<(packed::OutPoint, u128)> {
     let funding = wallet.funding()?;
     let (tx, quoted) = protocol::deposit(programs, node, pool, wallet, funding, 1000, 5000)?;
+    let candidate = compose(node, programs, pool, Operation::Deposit, tx)?;
     let points = apply(
         node,
         programs,
         pool,
         wallet,
-        &tx,
+        &candidate,
         Bounds {
             debits: vec![asset_bound(&pool.assets[0], quoted.used_a), asset_bound(&pool.assets[1], quoted.used_b)],
             credits: vec![share_bound(pool, quoted.minted)],
@@ -155,12 +159,13 @@ fn withdraw(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &m
     let held = protocol::value(node, wallet.lp.as_ref().context("missing LP balance")?)?;
     let funding = wallet.funding()?;
     let (tx, quoted) = protocol::withdraw(programs, node, pool, wallet, funding, burn)?;
+    let candidate = compose(node, programs, pool, Operation::Withdraw, tx)?;
     let points = apply(
         node,
         programs,
         pool,
         wallet,
-        &tx,
+        &candidate,
         Bounds {
             debits: vec![share_bound(pool, burn)],
             credits: vec![asset_bound(&pool.assets[0], quoted.paid_a), asset_bound(&pool.assets[1], quoted.paid_b)],
@@ -186,7 +191,7 @@ fn apply(
     programs: &Programs,
     pool: &mut Pool,
     wallet: &Wallet,
-    unsigned: &TransactionView,
+    candidate: &ComparedCandidate,
     bounds: Bounds,
     name: &str,
 ) -> Result<Vec<packed::OutPoint>> {
@@ -203,8 +208,7 @@ fn apply(
         maximum_capacity_debit_shannons: 4 * CELL_CAPACITY + FEE,
         maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
     })?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, unsigned)?;
-    let points = checked_operation_with_budget(node, programs, &prepared, intent, name, Some(BUDGET))?;
+    let points = candidate.execute(node, &programs.all(), intent, name, Some(BUDGET))?;
     pool.points = points[..3].to_vec();
     pool.revision += 1;
     Ok(points)

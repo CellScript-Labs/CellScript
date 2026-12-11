@@ -2,7 +2,8 @@
 
 use super::{
     backend::{cell, prefixed, Backend, Cell, CELL_CAPACITY, FEE},
-    bundle, checked_operation, protocol,
+    order_recipe::{compose, Operation},
+    protocol,
     protocol::{Programs, Wallet},
     quote,
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
@@ -111,17 +112,6 @@ fn intent(node: &Backend, order: &Order, label: &str, limits: Limits) -> Result<
     })
 }
 
-fn submit(
-    node: &mut Backend,
-    programs: &Programs,
-    tx: &TransactionView,
-    intent: FinanceIntent,
-    label: &str,
-) -> Result<Vec<packed::OutPoint>> {
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
-    checked_operation(node, programs, &prepared, intent, label)
-}
-
 pub(super) fn initialise(
     programs: &Programs,
     node: &mut Backend,
@@ -179,7 +169,8 @@ pub(super) fn initialise(
     )?;
     let limits = Limits { owner: maker.key, debits: vec![bound(&order.assets[0], total)], credits: vec![] };
     let authorization = intent(node, &order, "initialise-authentic-escrow-order", limits)?;
-    let points = submit(node, programs, &unsigned, authorization, "actual-maker-initialises-enforcing-escrow-order")?;
+    let candidate = compose(node, programs, &order, Operation::Initialise, unsigned)?;
+    let points = candidate.execute(node, &programs.all(), authorization, "actual-maker-initialises-enforcing-escrow-order", None)?;
     order.points = points[..2].to_vec();
     maker.a = points[2].clone();
     node.records.last_mut().context("missing order init")?["order_identity"] = json!(prefixed(order.identity.as_slice()));
@@ -253,16 +244,17 @@ pub(super) fn fill(
 ) -> Result<()> {
     let clock = super::operations::Clock::start(node, programs, &order.points)?;
     let (unsigned, authorization, quoted) = build_fill(programs, node, order, taker, sold, paid)?;
-    let points = submit(
+    let candidate = compose(node, programs, order, Operation::Fill, unsigned)?;
+    let points = candidate.execute(
         node,
-        programs,
-        &unsigned,
+        &programs.all(),
         authorization,
         if quoted.complete {
             "actual-order-final-fill-and-exact-maker-capacity-refund"
         } else {
             "actual-order-partial-fill-with-cumulative-entitlement"
         },
+        None,
     )?;
     let base = if quoted.complete { 0 } else { 2 };
     taker.b = points[base + 2].clone();
@@ -310,7 +302,14 @@ pub(super) fn cancel(programs: &Programs, node: &mut Backend, order: &mut Order,
     let clock = super::operations::Clock::start(node, programs, &order.points)?;
     let remaining = order.quote.total - order.quote.filled;
     let (unsigned, authorization) = build_cancel(programs, node, order, maker)?;
-    submit(node, programs, &unsigned, authorization, "second-maker-cancels-partially-filled-order-and-recovers-capacity")?;
+    let candidate = compose(node, programs, order, Operation::Cancel, unsigned)?;
+    candidate.execute(
+        node,
+        &programs.all(),
+        authorization,
+        "second-maker-cancels-partially-filled-order-and-recovers-capacity",
+        None,
+    )?;
     order.points.clear();
     let record = node.records.last_mut().context("missing cancellation")?;
     record["remaining_sold_asset_returned"] = json!(remaining.to_string());

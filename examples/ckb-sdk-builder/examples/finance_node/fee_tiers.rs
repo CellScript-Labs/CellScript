@@ -2,7 +2,8 @@
 
 use super::{
     backend::{prefixed, Backend, FEE},
-    bundle, checked_operation_with_budget, operations, pool_discovery,
+    operations, pool_discovery,
+    pool_operation_recipe::{compose, Operation},
     protocol::{self, Pool, Programs, SwapAmount, Wallet},
     quote::{self, Direction, PoolState},
     recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
@@ -132,7 +133,7 @@ fn execute(
         "rounding or unused cap differs from the independent quote"
     );
     ensure!(transaction.outputs().len() == 6 && transaction.inputs().len() == 6, "unexpected settlement shape for fixed-fee swap");
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &transaction)?;
+    let candidate = compose(node, programs, pool, Operation::Swap, transaction)?;
     let bound =
         |index: usize, amount| AssetAmountBound { asset: pool.assets[index].clone(), encoding: AmountEncoding::U128Le, amount };
     let owner = node.owner(wallet.key);
@@ -148,7 +149,7 @@ fn execute(
         maximum_capacity_debit_shannons: FEE,
         maximum_occupied_capacity_shannons: 180_000_000_000,
     })?;
-    let points = checked_operation_with_budget(node, programs, &prepared, intent, &label, Some(BUDGET))?;
+    let points = candidate.execute(node, &programs.all(), intent, &label, Some(BUDGET))?;
     ensure!(wallet.funding()? == funding, "committed fixed-fee swap used different wallet funding");
     operations::apply_swap(pool, wallet, points, quoted.next);
 

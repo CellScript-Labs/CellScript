@@ -127,10 +127,14 @@ mod operations_limits;
 mod order;
 #[path = "finance_node/order_composition_recipe.rs"]
 mod order_composition_recipe;
+#[path = "finance_node/order_recipe.rs"]
+mod order_recipe;
 #[path = "finance_node/pool_discovery.rs"]
 mod pool_discovery;
 #[path = "../../finance_client/pool_history.rs"]
 mod pool_history;
+#[path = "finance_node/pool_operation_recipe.rs"]
+mod pool_operation_recipe;
 #[path = "finance_node/portfolio.rs"]
 mod portfolio;
 #[path = "../../finance_client/price_consumer.rs"]
@@ -935,8 +939,10 @@ fn application_source_hashes() -> Value {
         ("finance_client/native_pool.rs", include_str!("../../finance_client/native_pool.rs")),
         ("finance_client/native_pool_storage.rs", include_str!("../../finance_client/native_pool_storage.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
+        ("finance_node/pool_operation_recipe.rs", include_str!("finance_node/pool_operation_recipe.rs")),
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
         ("finance_node/order_composition_recipe.rs", include_str!("finance_node/order_composition_recipe.rs")),
+        ("finance_node/order_recipe.rs", include_str!("finance_node/order_recipe.rs")),
         ("finance_node/operations.rs", include_str!("finance_node/operations.rs")),
         ("finance_node/operations_limits.rs", include_str!("finance_node/operations_limits.rs")),
         ("finance_node/pool_discovery.rs", include_str!("finance_node/pool_discovery.rs")),
@@ -1064,7 +1070,7 @@ struct OriginalOutcome {
 fn unknown_original(
     node: &mut backend::Backend,
     programs: &protocol::Programs,
-    prepared: &bundle::Prepared,
+    candidate: &recipe_builder::ComparedCandidate,
     pool: &protocol::Pool,
     wallet: &protocol::Wallet,
     minimum_received: u128,
@@ -1099,8 +1105,9 @@ fn unknown_original(
         FinanceRecoverySession::Fresh(client) => client,
         FinanceRecoverySession::ObservationOnly(_) => bail!("new node exercise unexpectedly reused a recorded operation"),
     };
+    let prepared = candidate.prepare(node, &programs.all())?;
     client.prepare(prepared.candidate(), &prepared.observed_inputs)?;
-    let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    let (signed, signing) = candidate.sign(node, &programs.all(), &prepared)?;
     client.bind_signed(&signed, &signing)?;
     let acceptance = cellscript_ckb_adapter::CkbSdkAcceptance::new(&node.rpc);
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
@@ -1122,6 +1129,7 @@ fn unknown_original(
     let before = node.node.rpc("get_transaction", vec![json!(backend::prefixed(hash.as_bytes()))])?;
     observer.observe(&node.chain, &genesis, &hash, original_observation(&before)?)?;
     let points=node.complete_submitted(&signed,"builder-a-swap-after-discarded-send-ack",json!({"formal_bundle":prepared.report,"signing":signing,"signed_node_execution":dry,"tx_pool":tx_pool,"actual_successful_send_ack":actual_ack,"send_ms":send_ms}))?;
+    candidate.record(node, &prepared)?;
     let after = node.node.rpc("get_transaction", vec![json!(backend::prefixed(hash.as_bytes()))])?;
     let included = original_observation(&after)?;
     observer.observe(&node.chain, &genesis, &hash, included.clone())?;
@@ -1674,11 +1682,12 @@ fn execute(options: &Options) -> Result<()> {
             )?);
             return Ok(());
         }
+        use pool_operation_recipe::{compose as pool_candidate, Operation as PoolOperation};
         eprintln!("[finance-node] creating authentic pool and LP supply");
         let clock = operations::Clock::start(&mut node, &programs, &[wallet.a.clone(), wallet.b.clone()])?;
         let (mut pool, unsigned) =
             protocol::initialise(&programs, &mut node, &mut wallet, assets, options.fee, options.nonce, options.a, options.b)?;
-        let prepared = bundle::prepare(&options.run.join("artifacts"), &programs.all(), &node, &unsigned)?;
+        let candidate = pool_candidate(&node, &programs, &pool, PoolOperation::Initialise, unsigned)?;
         use cellscript_ckb_adapter::recovery::RecoverySubject;
         use recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters};
         let share_profile = AmountEncoding::PoolShares {
@@ -1704,7 +1713,7 @@ fn execute(options: &Options) -> Result<()> {
             maximum_capacity_debit_shannons: 3 * backend::CELL_CAPACITY + backend::FEE,
             maximum_occupied_capacity_shannons: 100 * backend::CELL_CAPACITY,
         })?;
-        let points = checked_operation(&mut node, &programs, &prepared, intent, "authentic-pool-and-lp-initialisation")?;
+        let points = candidate.execute(&mut node, &programs.all(), intent, "authentic-pool-and-lp-initialisation", None)?;
         pool.points = points[..3].to_vec();
         wallet.a = points[3].clone();
         wallet.b = points[4].clone();
@@ -1716,15 +1725,17 @@ fn execute(options: &Options) -> Result<()> {
         let (candidate_a, next, received_a) =
             protocol::swap(&programs, &node, &pool, &wallet, fund_a, 1_000, quote::Direction::AForB)?;
         let (candidate_b, _, received_b) = protocol::swap(&programs, &node, &pool, &wallet, fund_b, 2_000, quote::Direction::AForB)?;
-        let prepared_a = bundle::prepare(&options.run.join("artifacts"), &programs.all(), &node, &candidate_a)?;
-        let candidate_b = node.sign(&candidate_b)?;
+        let candidate_a = pool_candidate(&node, &programs, &pool, PoolOperation::Swap, candidate_a)?;
+        let candidate_b = pool_candidate(&node, &programs, &pool, PoolOperation::Swap, candidate_b)?;
+        let prepared_b = candidate_b.prepare(&node, &programs.all())?;
+        let (candidate_b, _) = candidate_b.sign(&node, &programs.all(), &prepared_b)?;
         let contention_start = node.elapsed_ms();
         let before_b = node.node.rpc(
             "test_tx_pool_accept",
             vec![serde_json::to_value(cellscript_ckb_adapter::to_rpc_transaction(&candidate_b))?, json!("passthrough")],
         )?;
         let predecessor = pool.points.iter().map(|point| backend::prefixed(point.as_slice())).collect::<Vec<_>>();
-        let original = unknown_original(&mut node, &programs, &prepared_a, &pool, &wallet, received_a)?;
+        let original = unknown_original(&mut node, &programs, &candidate_a, &pool, &wallet, received_a)?;
         let points = original.points;
         pool.points = points[..3].to_vec();
         pool.state = next;
@@ -1748,7 +1759,7 @@ fn execute(options: &Options) -> Result<()> {
         let clock = operations::Clock::start(&mut node, &programs, &pool.points)?;
         let funding = wallet.funding()?;
         let (reverse, next, received) = protocol::swap(&programs, &node, &pool, &wallet, funding, 1000, quote::Direction::BForA)?;
-        let prepared = bundle::prepare(&options.run.join("artifacts"), &programs.all(), &node, &reverse)?;
+        let candidate = pool_candidate(&node, &programs, &pool, PoolOperation::Swap, reverse)?;
         let intent = FinanceIntent::new(FinanceIntentParameters {
             operation_id: operation_id("reverse-swap", &pool),
             operation: "swap-b-for-a".into(),
@@ -1764,7 +1775,7 @@ fn execute(options: &Options) -> Result<()> {
             maximum_capacity_debit_shannons: backend::FEE,
             maximum_occupied_capacity_shannons: 100 * backend::CELL_CAPACITY,
         })?;
-        let points = checked_operation(&mut node, &programs, &prepared, intent, "authentic-reverse-swap")?;
+        let points = candidate.execute(&mut node, &programs.all(), intent, "authentic-reverse-swap", None)?;
         pool.points = points[..3].to_vec();
         pool.state = next;
         pool.revision += 1;
@@ -1778,7 +1789,7 @@ fn execute(options: &Options) -> Result<()> {
             eprintln!("[finance-node] redeeming {burn} actual circulating LP (stage {stage})");
             let funding = wallet.funding()?;
             let (unsigned, quoted) = protocol::withdraw(&programs, &node, &pool, &wallet, funding, burn)?;
-            let prepared = bundle::prepare(&options.run.join("artifacts"), &programs.all(), &node, &unsigned)?;
+            let candidate = pool_candidate(&node, &programs, &pool, PoolOperation::Withdraw, unsigned)?;
             let intent = FinanceIntent::new(FinanceIntentParameters {
                 operation_id: operation_id("redeem", &pool),
                 operation: "redeem-owned-lp".into(),
@@ -1794,12 +1805,12 @@ fn execute(options: &Options) -> Result<()> {
                 maximum_capacity_debit_shannons: backend::FEE,
                 maximum_occupied_capacity_shannons: 100 * backend::CELL_CAPACITY,
             })?;
-            let points = checked_operation(
+            let points = candidate.execute(
                 &mut node,
-                &programs,
-                &prepared,
+                &programs.all(),
                 intent,
                 if stage == 0 { "partial-authentic-lp-redemption" } else { "all-circulating-lp-redeemed-locked-minimum-retained" },
+                None,
             )?;
             pool.points = points[..3].to_vec();
             pool.state = quoted.next;

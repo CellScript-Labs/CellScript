@@ -1,11 +1,13 @@
 //! Bounded real-node recovery experiments, separate from the frozen v2 lane.
 use super::{
     backend::{cell, prefixed, Backend, Program, CELL_CAPACITY, FEE},
-    bundle, checked_operation, history_observation, order, original_observation,
+    bundle, history_observation, order, order_recipe, original_observation,
     pool_history::PoolSource,
+    pool_operation_recipe::{compose as pool_candidate, increase_requote_fee, Operation as PoolOperation},
     protocol,
     protocol::{Pool, Programs, Wallet},
     quote,
+    recipe_builder::ComparedCandidate,
     recovery::{
         AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters, FinanceJournal, FinanceRecovery,
         FinanceRecoverySession,
@@ -316,7 +318,7 @@ pub(super) fn initialise_at_fee(
 ) -> Result<Pool> {
     let [a, b] = reserves;
     let (mut pool, unsigned) = protocol::initialise(programs, node, wallet, assets, fee_bps, nonce, a, b)?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &unsigned)?;
+    let candidate = pool_candidate(node, programs, &pool, PoolOperation::Initialise, unsigned)?;
     let authorization = FinanceIntent::new(FinanceIntentParameters {
         operation_id: H256::from(ckb_hash::blake2b_256(pool.identity.as_slice())),
         operation: "operations-pool-initialise".into(),
@@ -336,7 +338,7 @@ pub(super) fn initialise_at_fee(
         maximum_capacity_debit_shannons: 3 * CELL_CAPACITY + FEE,
         maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
     })?;
-    let points = checked_operation(node, programs, &prepared, authorization, "operations-authentic-pool-initialise")?;
+    let points = candidate.execute(node, &programs.all(), authorization, "operations-authentic-pool-initialise", None)?;
     pool.points = points[..3].to_vec();
     wallet.a = points[3].clone();
     wallet.b = points[4].clone();
@@ -354,7 +356,7 @@ fn deposit(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &mu
     let clock = Clock::start(node, programs, &pool.points)?;
     let funding = wallet.funding()?;
     let (unsigned, quoted) = protocol::deposit(programs, node, pool, wallet, funding, 1_000, 7_000)?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &unsigned)?;
+    let candidate = pool_candidate(node, programs, pool, PoolOperation::Deposit, unsigned)?;
     let authorization = FinanceIntent::new(FinanceIntentParameters {
         operation_id: H256::from(ckb_hash::blake2b_256(
             [b"operations-second-provider-deposit".as_slice(), pool.identity.as_slice()].concat(),
@@ -376,7 +378,7 @@ fn deposit(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &mu
         maximum_capacity_debit_shannons: CELL_CAPACITY + FEE,
         maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
     })?;
-    let points = checked_operation(node, programs, &prepared, authorization, "operations-second-provider-deposit-and-refunds")?;
+    let points = candidate.execute(node, &programs.all(), authorization, "operations-second-provider-deposit-and-refunds", None)?;
     pool.points = points[..3].to_vec();
     pool.state = quoted.next;
     pool.revision += 1;
@@ -390,9 +392,27 @@ fn deposit(node: &mut Backend, programs: &Programs, pool: &mut Pool, wallet: &mu
 fn preflight(node: &Backend, programs: &Programs, transaction: &TransactionView) -> Result<Value> {
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, transaction)?;
     let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    preflight_signed(node, &prepared, &signed, &signing)
+}
+
+fn recipe_preflight(node: &Backend, programs: &Programs, candidate: &ComparedCandidate) -> Result<(Value, TransactionView)> {
+    let prepared = candidate.prepare(node, &programs.all())?;
+    let (signed, signing) = candidate.sign(node, &programs.all(), &prepared)?;
+    let mut report = preflight_signed(node, &prepared, &signed, &signing)?;
+    report["recipe"] =
+        candidate.recipe.evidence(&prepared.report["offline_report"]["bundle_hash"], &report["serialized_transaction_hash"]);
+    Ok((report, signed))
+}
+
+fn preflight_signed(
+    node: &Backend,
+    prepared: &bundle::Prepared,
+    signed: &TransactionView,
+    signing: &cellscript_ckb_adapter::ProtocolBundleSignedTransactionEvidence,
+) -> Result<Value> {
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
-    let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
-    let pool = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
+    let dry = acceptance.dry_run_signed_protocol_bundle(signed, &prepared.materialization, signing)?;
+    let pool = acceptance.test_signed_protocol_bundle(signed, &prepared.materialization, signing, &dry)?;
     Ok(json!({"tx_pool_evidence":pool,"transaction":prefixed(signed.data().as_slice()),
         "raw_transaction_hash":prefixed(signed.hash().as_slice()),"serialized_transaction_hash":prefixed(&ckb_hash::blake2b_256(signed.data().as_slice())),
         "inputs":prepared.observed_inputs.iter().map(|cell|json!({"out_point":prefixed(cell.out_point.as_slice()),"output":prefixed(cell.output.as_slice()),"data":prefixed(&cell.data)})).collect::<Vec<_>>()}))
@@ -554,12 +574,12 @@ fn pool_competition(
     let funding_b = second.funding()?;
     let (a, next, _) = protocol::swap(programs, node, pool, first, funding_a, 100, quote::Direction::AForB)?;
     let (b, _, _) = protocol::swap(programs, node, pool, second, funding_b, 100, quote::Direction::AForB)?;
-    let before_a = preflight(node, programs, &a)?;
-    let before_b = preflight(node, programs, &b)?;
-    let b = node.sign(&b)?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &a)?;
+    let a = pool_candidate(node, programs, pool, PoolOperation::Swap, a)?;
+    let b = pool_candidate(node, programs, pool, PoolOperation::Swap, b)?;
+    let (before_a, _) = recipe_preflight(node, programs, &a)?;
+    let (before_b, b) = recipe_preflight(node, programs, &b)?;
     let authorization = intent(node, pool, first, "repeated-pool-winner", 100)?;
-    let points = checked_operation(node, programs, &prepared, authorization, "operations-repeated-pool-winner")?;
+    let points = a.execute(node, &programs.all(), authorization, "operations-repeated-pool-winner", None)?;
     apply_swap(pool, first, points, next);
     let stale = node.submit_stale_original(&b)?;
     let end = node.elapsed_ms();
@@ -586,13 +606,14 @@ fn nonconflicting(
     if a.inputs().into_iter().any(|a| b.inputs().into_iter().any(|b| a.previous_output() == b.previous_output())) {
         bail!("control shares an input");
     }
-    let before_a = preflight(node, programs, &a)?;
-    let before_b = preflight(node, programs, &b)?;
+    let a = pool_candidate(node, programs, &pools[0], PoolOperation::Swap, a)?;
+    let b = pool_candidate(node, programs, &pools[1], PoolOperation::Swap, b)?;
+    let (before_a, _) = recipe_preflight(node, programs, &a)?;
+    let (before_b, _) = recipe_preflight(node, programs, &b)?;
     let (left, right) = pools.split_at_mut(1);
     for (pool, wallet, tx, next) in [(&mut left[0], first, a, next_a), (&mut right[0], second, b, next_b)] {
-        let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &tx)?;
         let authorization = intent(node, pool, wallet, "nonconflicting-pool-control", 100)?;
-        let points = checked_operation(node, programs, &prepared, authorization, "operations-nonconflicting-pool-commit")?;
+        let points = tx.execute(node, &programs.all(), authorization, "operations-nonconflicting-pool-commit", None)?;
         apply_swap(pool, wallet, points, next);
     }
     node.records.push(json!({"case":"operations-nonconflicting-pool-control","status":"matched","disjoint_inputs":true,
@@ -604,20 +625,21 @@ fn nonconflicting(
 fn unsigned_rebuild(node: &mut Backend, programs: &Programs, pool: &mut Pool, winner: &mut Wallet, retry: &mut Wallet) -> Result<()> {
     let funding = retry.funding()?;
     let (old, _, _) = protocol::swap(programs, node, pool, retry, funding, 100, quote::Direction::AForB)?;
-    let old_prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &old)?;
+    let old = pool_candidate(node, programs, pool, PoolOperation::Swap, old)?;
+    let old_prepared = old.prepare(node, &programs.all())?;
     let authorization = intent(node, pool, retry, "unsigned-original-intent", 100)?;
     let commitment = authorization.recovery_intent(node.chain.clone(), H256::from(node.network_domain))?.binding_hash();
     let journal = FinanceJournal::new(node.run_dir.join("journal"))?;
     let mut client = fresh(node, authorization.clone(), &journal)?;
     client.prepare(old_prepared.candidate(), &old_prepared.observed_inputs)?;
-    let old_signed = old_prepared.sign(&programs.all(), node)?;
+    let old_signed = old.sign(node, &programs.all(), &old_prepared)?;
     // The test driver can produce old signed bytes for a wrong-binding probe;
     // the recovery client has never bound them and remains unsigned Prepared.
     let funding = winner.funding()?;
     let (competing, next, _) = protocol::swap(programs, node, pool, winner, funding, 100, quote::Direction::AForB)?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &competing)?;
+    let competing = pool_candidate(node, programs, pool, PoolOperation::Swap, competing)?;
     let win_intent = intent(node, pool, winner, "state-update-before-unsigned-rebuild", 100)?;
-    let points = checked_operation(node, programs, &prepared, win_intent, "operations-state-updated-before-unsigned-rebuild")?;
+    let points = competing.execute(node, &programs.all(), win_intent, "operations-state-updated-before-unsigned-rebuild", None)?;
     apply_swap(pool, winner, points, next);
     let actual_stale =
         CkbSdkAcceptance::new(&node.rpc).test_tx_pool_accept(&old_signed.0).expect_err("original predecessor was spent");
@@ -627,11 +649,9 @@ fn unsigned_rebuild(node: &mut Backend, programs: &Programs, pool: &mut Pool, wi
     }
     let funding = retry.funding()?;
     let (rebuilt, next, _) = protocol::swap(programs, node, pool, retry, funding, 100, quote::Direction::AForB)?;
-    let mut outputs = rebuilt.outputs().into_iter().collect::<Vec<_>>();
-    let capacity = u64::from(outputs[5].capacity());
-    outputs[5] = outputs[5].clone().as_builder().capacity(capacity - 1).build();
-    let rebuilt = rebuilt.as_advanced_builder().set_outputs(outputs).build();
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &rebuilt)?;
+    let mut rebuilt = pool_candidate(node, programs, pool, PoolOperation::Swap, rebuilt)?;
+    increase_requote_fee(&mut rebuilt)?;
+    let prepared = rebuilt.prepare(node, &programs.all())?;
     client.prepare(prepared.candidate(), &prepared.observed_inputs)?;
     if client.bind_signed(&old_signed.0, &old_signed.1).is_ok() {
         bail!("old signature bound to rebuilt candidate");
@@ -639,7 +659,7 @@ fn unsigned_rebuild(node: &mut Backend, programs: &Programs, pool: &mut Pool, wi
     if authorization.recovery_intent(node.chain.clone(), H256::from(node.network_domain))?.binding_hash() != commitment {
         bail!("intent changed");
     }
-    let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    let (signed, signing) = rebuilt.sign(node, &programs.all(), &prepared)?;
     client.bind_signed(&signed, &signing)?;
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
@@ -650,12 +670,13 @@ fn unsigned_rebuild(node: &mut Backend, programs: &Programs, pool: &mut Pool, wi
     let points = node.complete_submitted(
         &signed,
         "operations-rebuilt-with-latest-state-new-funding-and-fee",
-        json!({"signing":signing,"submission":submission,"journal":durable,"signed_node_execution":dry,"tx_pool":pool_evidence}),
+        json!({"formal_bundle":prepared.report,"signing":signing,"submission":submission,"journal":durable,"signed_node_execution":dry,"tx_pool":pool_evidence}),
     )?;
+    rebuilt.record(node, &prepared)?;
     apply_swap(pool, retry, points, next);
     node.records.push(json!({"case":"operations-unsigned-requote-preserves-original-intent","status":"matched",
-        "original_hash":prefixed(old.hash().as_slice()),"rebuilt_hash":prefixed(rebuilt.hash().as_slice()),"intent_binding":prefixed(commitment.as_bytes()),
-        "original_unsigned_transaction":prefixed(old.data().as_slice()),"old_signed_binding_probe":prefixed(old_signed.0.data().as_slice()),
+        "original_hash":prefixed(old.reference.hash().as_slice()),"rebuilt_hash":prefixed(rebuilt.recipe.transaction.hash().as_slice()),"intent_binding":prefixed(commitment.as_bytes()),
+        "original_unsigned_transaction":prefixed(old.reference.data().as_slice()),"old_signed_binding_probe":prefixed(old_signed.0.data().as_slice()),
         "original_resolved_inputs":old_prepared.observed_inputs.iter().map(|cell|json!({"out_point":prefixed(cell.out_point.as_slice()),"output":prefixed(cell.output.as_slice()),"data":prefixed(&cell.data)})).collect::<Vec<_>>(),
         "actual_stale_preflight_error":format!("{actual_stale:?}"),"rebuilt_from_actual_successor":true,"old_signature_rejected":true,
         "old_fee_shannons":FEE,"new_fee_shannons":FEE+1,"maximum_fee_shannons":FEE+1,"rebuilds":client.recovery().rebuilds(),"new_economic_retries":1}));
@@ -672,11 +693,11 @@ fn order_competition(
     let mut order = order::initialise(programs, node, maker, assets, 901, 30)?;
     let (fill, authorization, quotation) = order::build_fill(programs, node, &order, taker, 3, 7)?;
     let (cancel, _) = order::build_cancel(programs, node, &order, maker)?;
-    let before_fill = preflight(node, programs, &fill)?;
-    let before_cancel = preflight(node, programs, &cancel)?;
-    let cancel = node.sign(&cancel)?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &fill)?;
-    let points = checked_operation(node, programs, &prepared, authorization, "operations-order-fill-wins-cancel-race")?;
+    let fill = order_recipe::compose(node, programs, &order, order_recipe::Operation::Fill, fill)?;
+    let cancel = order_recipe::compose(node, programs, &order, order_recipe::Operation::Cancel, cancel)?;
+    let (before_fill, _) = recipe_preflight(node, programs, &fill)?;
+    let (before_cancel, cancel) = recipe_preflight(node, programs, &cancel)?;
+    let points = fill.execute(node, &programs.all(), authorization, "operations-order-fill-wins-cancel-race", None)?;
     taker.b = points[4].clone();
     order.points = points[..2].to_vec();
     order.quote = quotation.next;
@@ -833,7 +854,8 @@ fn rpc_fault_and_reorg(
 ) -> Result<Option<(history_observation::Observation, history_observation::Observation)>> {
     let funding = wallet.funding()?;
     let (unsigned, next, _) = protocol::swap(programs, node, pool, wallet, funding, 100, quote::Direction::AForB)?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &unsigned)?;
+    let candidate = pool_candidate(node, programs, pool, PoolOperation::Swap, unsigned)?;
+    let prepared = candidate.prepare(node, &programs.all())?;
     let authorization = intent(node, pool, wallet, "controlled-transport-fault-original", 100)?;
     let journal = FinanceJournal::new(node.run_dir.join("journal"))?;
     signer_callbacks(node, pool, wallet, &prepared, &journal)?;
@@ -855,7 +877,7 @@ fn rpc_fault_and_reorg(
         bail!("signer error not terminal");
     }
     node.records.push(json!({"case":"operations-actual-sdk-missing-signer","status":"signer-rejected","error":format!("{signer_error:#}"),"submitted":false}));
-    let (signed, signing) = prepared.sign(&programs.all(), node)?;
+    let (signed, signing) = candidate.sign(node, &programs.all(), &prepared)?;
     client.bind_signed(&signed, &signing)?;
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
@@ -895,7 +917,8 @@ fn rpc_fault_and_reorg(
     let hash_string = prefixed(hash.as_bytes());
     let pending = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
     observer.observe(&node.chain, &H256::from(node.network_domain), &hash, original_observation(&pending)?)?;
-    node.complete_submitted(&signed,"operations-original-commits-after-real-transport-error",json!({"journal":durable,"actual_node_forwarded_response":actual_response,"sdk_error":format!("{fault_error:?}"),"signed_node_execution":dry,"tx_pool":pool_evidence}))?;
+    node.complete_submitted(&signed,"operations-original-commits-after-real-transport-error",json!({"formal_bundle":prepared.report,"signing":signing,"journal":durable,"actual_node_forwarded_response":actual_response,"sdk_error":format!("{fault_error:?}"),"signed_node_execution":dry,"tx_pool":pool_evidence}))?;
+    candidate.record(node, &prepared)?;
     let first = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
     let successor = packed::OutPoint::new(signed.hash(), 0);
     if let Some(observation) = &mut index_observation {
@@ -931,6 +954,7 @@ fn rpc_fault_and_reorg(
         "operations-same-signed-original-reincluded-after-truncate",
         json!({"test_driver_action":"rebroadcast-identical-original-after-actual-truncate; observer-has-no-send-api"}),
     )?;
+    candidate.record(node, &prepared)?;
     let second = node.node.rpc("get_transaction", vec![json!(hash_string)])?;
     if let Some(observation) = index_observation {
         observation.finish(node, &second)?;
