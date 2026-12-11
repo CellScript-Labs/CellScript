@@ -7,6 +7,7 @@ use cellscript::{CompileMetadata, EntryWitnessArg as Arg, LockMetadata};
 const CLAIM: &str = "native-mixed-sequential-claim";
 const WALLET: &str = "native-mixed-sequential-wallet";
 const ATOMIC: &str = "native-mixed-atomic";
+const SWEEP: &str = "native-mixed-sequential-sweep";
 const CLAIM_LIMIT: u128 = 12_000;
 const CLAIM_PAYOUT: u128 = 1_000_000_000;
 const WALLET_LIMIT: u128 = 800_000_000;
@@ -98,7 +99,7 @@ fn verify_pool(inputs: &[Cell], outputs: &[Cell], side: usize, desired: u128, ma
     Ok(Trade { debit, reserves, shares })
 }
 
-fn verify_claim(inputs: &[Cell], outputs: &[Cell]) -> Result<Value> {
+fn verify_claim(inputs: &[Cell], outputs: &[Cell], cap: u128, close: bool) -> Result<Value> {
     let [vault, backing, ticket, _, _, _, storage, funding] = inputs else { anyhow::bail!("incorrect native Claim input roles") };
     let [next_vault, next_backing, payout, refund, _, _, _, change] = outputs else {
         anyhow::bail!("incorrect native Claim output roles")
@@ -112,12 +113,18 @@ fn verify_claim(inputs: &[Cell], outputs: &[Cell]) -> Result<Value> {
             && native_principal(funding, &owner)? == native_principal(change, &owner)?,
         "native payout storage or holder change differs"
     );
-    let trade = verify_pool(&inputs[3..6], &outputs[4..7], 1, CLAIM_PAYOUT, CLAIM_LIMIT, &token)?;
+    let trade = verify_pool(&inputs[3..6], &outputs[4..7], 1, CLAIM_PAYOUT, cap, &token)?;
     let opening = asset_amount(ticket)?;
     let residual = opening.checked_sub(trade.debit).context("Claim cannot fund exact output")?;
+    let correct_refund = if close {
+        opening == cap && residual == 0 && refund.0.type_().is_none() && refund.1.is_empty()
+    } else {
+        refund.0.type_() == ticket.0.type_() && asset_amount(refund)? == residual
+    };
     ensure!(
-        ticket.0 == refund.0
-            && asset_amount(refund)? == residual
+        ticket.0.lock() == refund.0.lock()
+            && capacity(ticket) == capacity(refund)
+            && correct_refund
             && vault.0 == next_vault.0
             && vault.1.len() == 88
             && next_vault.1.len() == 88
@@ -163,9 +170,10 @@ fn witness(
     [input, output]: [usize; 2],
     claim: bool,
     owner: &packed::Script,
+    claim_cap: u128,
 ) -> Result<()> {
     let mode = if claim { 8 } else { 10 };
-    let [a, b] = if claim { [CLAIM_PAYOUT, CLAIM_LIMIT] } else { [WALLET_LIMIT, WALLET_PAYOUT] };
+    let [a, b] = if claim { [CLAIM_PAYOUT, claim_cap] } else { [WALLET_LIMIT, WALLET_PAYOUT] };
     let payload = lock.entry_witness_args(&[
         Arg::U64(mode),
         Arg::U64(input as u64),
@@ -187,7 +195,72 @@ fn witness(
     Ok(())
 }
 
+fn verify_sweeps(
+    tx: &packed::Transaction,
+    [input, output]: [usize; 2],
+    inputs: &[Cell],
+    outputs: &[Cell],
+    owners: &[packed::Script; 2],
+    token: &packed::Script,
+) -> Result<[Value; 2]> {
+    let raw = tx.raw();
+    let review = |index: usize, owner: &packed::Script| -> Result<_> {
+        let start = input + index * 3;
+        let end = output + index * 2;
+        let opening = &inputs[start..start + 3];
+        let typed = &outputs[end];
+        let change = &outputs[end + 1];
+        let points = raw.inputs().into_iter().skip(start).take(3).map(|cell| cell.previous_output()).collect::<Vec<_>>();
+        ensure!(points.windows(2).all(|pair| pair[0].as_slice() < pair[1].as_slice()), "noncanonical sweep input order");
+        let mut amounts = Vec::new();
+        let mut native_inputs = 0;
+        for cell in opening {
+            ensure!(cell.0.lock() == *owner, "sweep consumed another owner's Cell");
+            if cell.0.type_().is_some() {
+                ensure!(cell.0.type_().to_opt().as_ref() == Some(token) && cell.1.len() == 16, "sweep used a different asset");
+                amounts.push(asset_amount(cell)?);
+            } else {
+                ensure!(native_principal(cell, owner)? == 2_000_000_000, "sweep native opening principal differs");
+                native_inputs += 1;
+            }
+        }
+        amounts.sort_unstable();
+        let tokens = amounts.iter().sum::<u128>();
+        let principal = native_principal(change, owner)?;
+        ensure!(
+            amounts == [35, 65]
+                && native_inputs == 1
+                && typed.0.lock() == *owner
+                && typed.0.type_().to_opt().as_ref() == Some(token)
+                && typed.1.len() == 16
+                && asset_amount(typed)? == tokens
+                && capacity(typed) == occupied(typed)?
+                && opening.iter().map(capacity).sum::<u128>() == capacity(typed) + capacity(change)
+                && principal >= 100_000_000_000,
+            "sweep changed an asset amount, capacity, owner or output floor"
+        );
+        let signature_index = if input == 0 {
+            start
+        } else if index == 0 {
+            2
+        } else {
+            11
+        };
+        ensure!(
+            super::super::ordered_settlement::witness(tx, signature_index)?
+                .lock()
+                .to_opt()
+                .is_some_and(|lock| lock.raw_data().len() == 65),
+            "missing sweep owner signature"
+        );
+        Ok(json!({"native":principal,"tokens":tokens}))
+    };
+    Ok([review(0, &owners[0])?, review(1, &owners[1])?])
+}
+
 pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, rejected: &[Value]) -> Result<Value> {
+    let close = developer["selected_lane"] == "native-mixed-claim-sweep";
+    let schema = if close { "cellscript-native-mixed-sweep-v1" } else { "cellscript-native-mixed-swap-v1" };
     let metadata: CompileMetadata = serde_json::from_slice(&fs::read(directory.join("artifacts/pool.elf.meta.json"))?)?;
     let lock = metadata.locks.first().context("missing pool Lock witness metadata")?;
     let extract = |name: &str| -> Result<_> {
@@ -201,15 +274,17 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
         let raw = tx.raw();
         let inputs = observed_inputs(&raw, case)?;
         let outputs = (0..raw.outputs().len()).map(|index| output(&raw, index)).collect::<Result<Vec<_>>>()?;
-        let count = match name {
-            CLAIM => 9,
-            WALLET => 7,
-            _ => 15,
+        let [input_count, output_count] = match name {
+            CLAIM => [9, 9],
+            WALLET => [7, 7],
+            SWEEP => [7, 5],
+            _ if close => [21, 19],
+            _ => [15, 15],
         };
-        ensure!(inputs.len() == count && outputs.len() == count, "{name}: incorrect native trade role count");
-        let sponsor = inputs[count - 1].0.lock();
-        let sponsor_debit = native_principal(&inputs[count - 1], &sponsor)?
-            .checked_sub(native_principal(&outputs[count - 1], &sponsor)?)
+        ensure!(inputs.len() == input_count && outputs.len() == output_count, "{name}: incorrect native trade role count");
+        let sponsor = inputs[input_count - 1].0.lock();
+        let sponsor_debit = native_principal(&inputs[input_count - 1], &sponsor)?
+            .checked_sub(native_principal(&outputs[output_count - 1], &sponsor)?)
             .context("negative sponsor fee")?;
         ensure!(sponsor_debit == 100_000_000, "fee must come entirely from the sponsor");
         Ok((tx, inputs, outputs, sponsor))
@@ -217,6 +292,8 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
     let (claim_tx, ci, co, cs) = extract(CLAIM)?;
     let (wallet_tx, wi, wo, ws) = extract(WALLET)?;
     let (atomic_tx, ai, ao, sponsor) = extract(ATOMIC)?;
+    let claim_cap = if close { asset_amount(&ci[2])? } else { CLAIM_LIMIT };
+    ensure!((1..=CLAIM_LIMIT).contains(&claim_cap), "closing Claim exceeds the authorized cap");
     let owners = [ci[2].0.lock(), wi[3].0.lock()];
     ensure!(
         owners[0] != owners[1]
@@ -228,10 +305,10 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
             && ai[3].0.type_() != ai[8].0.type_(),
         "native composition repeats an owner or pool or substitutes the fee sponsor"
     );
-    witness(&claim_tx, lock, 2, [3, 4], true, &owners[0])?;
-    witness(&wallet_tx, lock, 3, [0, 0], false, &owners[1])?;
-    witness(&atomic_tx, lock, 2, [3, 4], true, &owners[0])?;
-    witness(&atomic_tx, lock, 11, [8, 8], false, &owners[1])?;
+    witness(&claim_tx, lock, 2, [3, 4], true, &owners[0], claim_cap)?;
+    witness(&wallet_tx, lock, 3, [0, 0], false, &owners[1], claim_cap)?;
+    witness(&atomic_tx, lock, 2, [3, 4], true, &owners[0], claim_cap)?;
+    witness(&atomic_tx, lock, 11, [8, 8], false, &owners[1], claim_cap)?;
     ensure!(
         rejected
             .iter()
@@ -239,8 +316,8 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
             .eq([Some("native-mixed-rejects-wallet-cap"), Some("native-mixed-rejects-redirected-claim-refund"),]),
         "native composition lacks both signed rejection cases"
     );
-    let sequential = [verify_claim(&ci[..8], &co[..8])?, verify_wallet(&wi[..6], &wo[..6])?];
-    let atomic = [verify_claim(&ai[..8], &ao[..8])?, verify_wallet(&ai[8..14], &ao[8..14])?];
+    let sequential = [verify_claim(&ci[..8], &co[..8], claim_cap, close)?, verify_wallet(&wi[..6], &wo[..6])?];
+    let atomic = [verify_claim(&ai[..8], &ao[..8], claim_cap, close)?, verify_wallet(&ai[8..14], &ao[8..14])?];
     ensure!(sequential == atomic, "atomic native outcomes differ from the signed sequential outcomes");
     for (serial, combined) in [(&ci[3], &ai[3]), (&wi[0], &ai[8])] {
         ensure!(
@@ -251,6 +328,17 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
             "native trade paths started from different assets, fees, liquidity or verifier code"
         );
     }
+    let swept = if close {
+        let (staged, si, so, sweep_sponsor) = extract(SWEEP)?;
+        ensure!(sweep_sponsor == sponsor, "staged sweep substituted its fee sponsor");
+        let token = wi[5].0.type_().to_opt().context("missing wallet trade token")?;
+        let staged = verify_sweeps(&staged, [0, 0], &si, &so, &owners, &token)?;
+        let swept = verify_sweeps(&atomic_tx, [14, 14], &ai, &ao, &owners, &token)?;
+        ensure!(staged == swept, "staged and atomic sweeps differ");
+        Some(swept)
+    } else {
+        None
+    };
     for report in [developer, architect] {
         let cases = report["cases"].as_array().context("missing native case observations")?;
         for (name, verifier, source, exit) in [
@@ -262,14 +350,24 @@ pub(super) fn check(directory: &Path, developer: &Value, architect: &Value, reje
         }
         let observation = cases.iter().find(|case| case["case"] == "native-mixed-reconciled").context("missing native comparison")?;
         ensure!(
-            observation["schema"] == "cellscript-native-mixed-swap-v1"
-                && observation["claim_limit"] == json!(CLAIM_LIMIT)
+            observation["schema"] == schema
+                && observation["claim_limit"] == json!(claim_cap)
                 && observation["wallet_limit"] == json!(WALLET_LIMIT)
                 && observation["sequential"] == json!(sequential)
-                && observation["atomic"] == json!(atomic),
+                && observation["atomic"] == json!(atomic)
+                && observation["wallet_sweeps"] == json!(swept),
             "reported native amounts differ from the signed Cells"
         );
+        if close {
+            ensure!(
+                cases
+                    .iter()
+                    .any(|case| case["case"] == "native-mixed-sweep-rejects-diverted-change-before-signing"
+                        && case["status"] == "matched"),
+                "missing sweep recipient mutation check"
+            );
+        }
     }
-    Ok(json!({"sequential":sequential,"atomic":atomic,
+    Ok(json!({"sequential":sequential,"atomic":atomic,"wallet_sweeps":swept,
         "model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("native_mixed.rs"))?)}))
 }

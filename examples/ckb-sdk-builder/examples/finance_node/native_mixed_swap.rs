@@ -5,7 +5,9 @@ use crate::{
     claim_swap_plan::{quote_mixed_native_swaps, WalletSwapLeg, WalletSwapQuote},
     native_capacity::quote_change,
     native_pool::{self, wallet_output, Pool},
+    wallet_sweep::{self, SweepMinimum, WalletSweep},
 };
+use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation as LiveCell;
 use native_claims::{fund_payment_storage, measured, set_capacity};
 use quote::Direction;
 
@@ -17,6 +19,11 @@ const WALLET_PAYOUT: u128 = 5_000;
 const WALLET_LIMIT: u128 = 8 * CKB;
 const CLAIM_CELLS: usize = 8;
 const WALLET_CELLS: usize = 6;
+const SWEEP_INPUTS: usize = 3;
+const SWEEP_OUTPUTS: usize = 2;
+const SWEEP_MINIMUM: SweepMinimum = SweepMinimum { native: 100_000_000_000, tokens: 100 };
+
+type Outcome = ([serde_json::Value; 2], Option<[serde_json::Value; 2]>);
 
 struct ClaimTrade {
     pool: Pool,
@@ -59,17 +66,18 @@ impl ClaimTrade {
         let storage = untyped_owner(node, &self.storage, owner)?;
         ensure!(measured(&storage)?.available == 0, "payout storage input must contain exactly its occupied capacity");
         untyped_owner(node, &self.funding, owner)?;
+        let balance = value(node, &self.ticket)?;
         Ok(ClaimSwapLeg {
             inputs: [self.vault.points[0].clone(), self.vault.points[1].clone(), self.ticket.clone(), state, native, token],
             pool: hash(&self.pool.cells.identity),
             claim: hash(&self.vault.layout.claim_type),
             assets: [[0; 32], hash(&self.pool.cells.token)],
             collateral: hash(&self.vault.asset),
-            balance: value(node, &self.ticket)?,
+            balance,
             before: self.pool.state,
             direction: Direction::BForA,
             output: CLAIM_PAYOUT,
-            maximum_input: CLAIM_LIMIT,
+            maximum_input: CLAIM_LIMIT.min(balance),
         })
     }
 
@@ -122,12 +130,17 @@ impl ClaimTrade {
         self.vault.continue_at(points, self.vault.supply - quote.swap.amount_in);
         let vault = observe_vault(node, &self.vault)?;
         let payout = untyped_owner(node, &points[2], owner)?;
-        let (refund, _) = node.refresh(&points[3])?;
+        let (refund, data) = node.refresh(&points[3])?;
+        let correct_refund = if quote.remaining_claim == 0 {
+            refund.type_().is_none() && data.is_empty()
+        } else {
+            refund.type_().to_opt().as_ref() == Some(&self.vault.layout.claim_type)
+                && value(node, &points[3])? == quote.remaining_claim
+        };
         ensure!(
             refund.lock() == node.owner(owner)
-                && refund.type_().to_opt().as_ref() == Some(&self.vault.layout.claim_type)
                 && u64::from(refund.capacity()) == claim_capacity
-                && value(node, &points[3])? == quote.remaining_claim
+                && correct_refund
                 && u128::from(measured(&payout)?.available) == quote.swap.amount_out,
             "confirmed native payout or Claim refund differs"
         );
@@ -238,15 +251,43 @@ fn reject_changes(
     Ok(())
 }
 
+fn append_sweeps(tx: &mut SwapTransaction, sweeps: &[WalletSweep; 2]) -> [usize; 2] {
+    let bases = [tx.inputs.len(), tx.outputs.len()];
+    for sweep in sweeps {
+        tx.inputs.extend(sweep.inputs.iter().cloned());
+        tx.outputs.extend(sweep.outputs.iter().cloned());
+    }
+    tx.witnesses.resize(tx.inputs.len(), packed::WitnessArgs::default());
+    bases
+}
+
+fn check_sweeps(tx: &TransactionView, sweeps: &[WalletSweep; 2], [input, output]: [usize; 2]) -> Result<()> {
+    for (index, sweep) in sweeps.iter().enumerate() {
+        sweep.check_candidate(tx, input + index * SWEEP_INPUTS, output + index * SWEEP_OUTPUTS)?;
+    }
+    Ok(())
+}
+
+fn confirm_sweeps(node: &mut Backend, sweeps: &[WalletSweep; 2], points: &[packed::OutPoint]) -> Result<[serde_json::Value; 2]> {
+    ensure!(points.len() >= 2 * SWEEP_OUTPUTS, "confirmed transaction is missing wallet sweep outputs");
+    let verify = |node: &mut Backend, sweep: &WalletSweep, index: usize| -> Result<_> {
+        for (point, expected) in points[index..].iter().zip(&sweep.outputs) {
+            ensure!(&node.refresh(point)? == expected, "confirmed sweep output differs from the approved plan");
+        }
+        Ok(json!({"native":sweep.native,"tokens":sweep.tokens}))
+    };
+    Ok([verify(node, &sweeps[0], 0)?, verify(node, &sweeps[1], SWEEP_OUTPUTS)?])
+}
+
 fn settle(
     node: &mut Backend,
     programs: &Programs,
     payer: &mut Wallet,
     owners: [u8; 2],
-    claim: &mut ClaimTrade,
-    wallet: &mut WalletTrade,
+    (claim, wallet): (&mut ClaimTrade, &mut WalletTrade),
     atomic: bool,
-) -> Result<[serde_json::Value; 2]> {
+    sweeps: Option<&[WalletSweep; 2]>,
+) -> Result<Outcome> {
     let [holder, buyer] = owners;
     let claim_input = claim.quote_input(node, programs, holder)?;
     let wallet_input = wallet.quote_input(node, programs, buyer)?;
@@ -259,12 +300,22 @@ fn settle(
     let submit = |node: &mut Backend, tx: &TransactionView, label| {
         bundle::submit_checked_with_budget(node, &programs.all(), tx, label, &BUDGET)
     };
-    let (claim_points, wallet_points) = if atomic {
+    let (claim_points, wallet_points, swept) = if atomic {
         wallet.append(&mut tx, node, programs, buyer, &wallet_input, &wallet_quote)?;
+        let sweep_bases = sweeps.map(|sweeps| append_sweeps(&mut tx, sweeps));
         let tx = tx.finish(node, payer.key, payer.funding()?)?;
+        if let Some((sweeps, bases)) = sweeps.zip(sweep_bases) {
+            check_sweeps(&tx, sweeps, bases)?;
+            let mut outputs: Vec<_> = tx.outputs().into_iter().collect();
+            outputs[bases[1] + 1] = outputs[bases[1] + 1].clone().as_builder().lock(node.owner(buyer)).build();
+            let diverted = tx.as_advanced_builder().set_outputs(outputs).build();
+            ensure!(check_sweeps(&diverted, sweeps, bases).is_err(), "sweep accepted redirected native change before signing");
+            node.records.push(json!({"case":"native-mixed-sweep-rejects-diverted-change-before-signing","status":"matched"}));
+        }
         reject_changes(node, programs, &tx, buyer, &wallet_quote)?;
         let points = submit(node, &tx, "native-mixed-atomic")?;
-        (points[..CLAIM_CELLS].to_vec(), points[CLAIM_CELLS..CLAIM_CELLS + WALLET_CELLS].to_vec())
+        let swept = sweeps.map(|sweeps| confirm_sweeps(node, sweeps, &points[CLAIM_CELLS + WALLET_CELLS..])).transpose()?;
+        (points[..CLAIM_CELLS].to_vec(), points[CLAIM_CELLS..CLAIM_CELLS + WALLET_CELLS].to_vec(), swept)
     } else {
         let claim_tx = tx.finish(node, payer.key, payer.funding()?)?;
         let claim_points = submit(node, &claim_tx, "native-mixed-sequential-claim")?;
@@ -272,12 +323,23 @@ fn settle(
         wallet.append(&mut tx, node, programs, buyer, &wallet_input, &wallet_quote)?;
         let wallet_tx = tx.finish(node, payer.key, payer.funding()?)?;
         let wallet_points = submit(node, &wallet_tx, "native-mixed-sequential-wallet")?;
-        (claim_points, wallet_points)
+        let swept = if let Some(sweeps) = sweeps {
+            let mut tx = SwapTransaction::default();
+            let bases = append_sweeps(&mut tx, sweeps);
+            let tx = tx.finish(node, payer.key, payer.funding()?)?;
+            check_sweeps(&tx, sweeps, bases)?;
+            let points = submit(node, &tx, "native-mixed-sequential-sweep")?;
+            Some(confirm_sweeps(node, sweeps, &points)?)
+        } else {
+            None
+        };
+        (claim_points, wallet_points, swept)
     };
-    Ok([
+    let trades = [
         claim.confirmed(node, holder, &claim_quote, &claim_points, claim_capacity)?,
         wallet.confirmed(node, buyer, &wallet_quote, &wallet_points, wallet_outputs)?,
-    ])
+    ];
+    Ok((trades, swept))
 }
 
 fn open_pool(node: &mut Backend, programs: &Programs, token: &packed::Script, provider: &mut Wallet) -> Result<Pool> {
@@ -293,15 +355,53 @@ fn open_claim(
     pool: Pool,
     holder: &mut Wallet,
     token: packed::OutPoint,
+    balance: u128,
 ) -> Result<ClaimTrade> {
     let (mut vault, funding) = open(node, programs, pool.cells.token.clone(), holder, token)?;
-    let ticket = deposit(node, programs, &mut vault, holder, funding, CLAIM_BALANCE)?[2].clone();
+    let ticket = deposit(node, programs, &mut vault, holder, funding, balance)?[2].clone();
     let storage = measured(&wallet_output(node, holder.key, 0)?)?.occupied;
     let storage = fund_payment_storage(node, holder, storage)?;
     Ok(ClaimTrade { pool, vault, ticket, storage, funding: holder.funding()? })
 }
 
-pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
+fn fund_sweeps(
+    node: &mut Backend,
+    programs: &Programs,
+    payer: &mut Wallet,
+    owners: [u8; 2],
+    token: &packed::Script,
+    stock: packed::OutPoint,
+) -> Result<[[WalletSweep; 2]; 2]> {
+    let mut outputs = Vec::new();
+    for owner in owners.into_iter().cycle().take(4) {
+        outputs.extend([
+            wallet_output(node, owner, 20 * CKB)?,
+            token_cell(&programs.pool.asset, node, token, owner, 35)?,
+            token_cell(&programs.pool.asset, node, token, owner, 65)?,
+        ]);
+    }
+    let rest = value(node, &stock)?.checked_sub(400).context("insufficient sweep fragment stock")?;
+    outputs.extend([token_cell(&programs.pool.asset, node, token, owners[0], rest)?, cell(node.owner(payer.key), None, vec![])]);
+    let tx = node.build(&[stock, payer.funding()?], outputs, 4 * SWEEP_INPUTS + 1, vec![])?;
+    let funded = node.commit(&node.sign(&tx)?, "native-mixed-fund-wallet-fragments")?;
+    let mut plan = |owner, base| -> Result<_> {
+        let observations = funded[base..]
+            .iter()
+            .take(SWEEP_INPUTS)
+            .map(|point| {
+                let (output, data) = node.refresh(point)?;
+                Ok(LiveCell { out_point: point.clone(), output, data })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        wallet_sweep::plan(&node.owner(owner), token, &programs.pool.asset.script(&[]).code_hash(), &observations, SWEEP_MINIMUM)
+    };
+    Ok([
+        [plan(owners[0], 0)?, plan(owners[1], SWEEP_INPUTS)?],
+        [plan(owners[0], 2 * SWEEP_INPUTS)?, plan(owners[1], 3 * SWEEP_INPUTS)?],
+    ])
+}
+
+pub(crate) fn run(node: &mut Backend, programs: &Programs, sweep: bool) -> Result<()> {
     let keys = &node.key_labels;
     let [mut payer, mut holder, mut buyer] = deploy_and_fund(node, &programs.all(), [(keys[0], 24), (keys[1], 12), (keys[2], 4)])?;
     let token = native_pool::fund_wallets_with_inventory(node, &programs.pool.asset, &mut payer, &mut holder, [2_000_000, 100_000])?;
@@ -309,32 +409,46 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<()> {
     let serial_wallet = open_pool(node, programs, &token, &mut payer)?;
     let atomic_claim = open_pool(node, programs, &token, &mut payer)?;
     let atomic_wallet = open_pool(node, programs, &token, &mut payer)?;
+    let claim_balance = if sweep {
+        quote::swap_exact_out(serial_claim.state, Direction::BForA, CLAIM_PAYOUT, CLAIM_LIMIT)?.amount_in
+    } else {
+        CLAIM_BALANCE
+    };
     let stock = value(node, &holder.b)?;
     let mut outputs = Vec::new();
     for _ in 0..2 {
         outputs.extend([
-            token_cell(&programs.pool.asset, node, &token, holder.key, CLAIM_BALANCE)?,
+            token_cell(&programs.pool.asset, node, &token, holder.key, claim_balance)?,
             wallet_output(node, buyer.key, 100 * CKB)?,
             token_cell(&programs.pool.asset, node, &token, buyer.key, 25)?,
         ]);
     }
     outputs.extend([
-        token_cell(&programs.pool.asset, node, &token, holder.key, stock - 2 * (CLAIM_BALANCE + 25))?,
+        token_cell(&programs.pool.asset, node, &token, holder.key, stock - 2 * (claim_balance + 25))?,
         cell(node.owner(payer.key), None, vec![]),
     ]);
     let fund = node.build(&[holder.b.clone(), payer.funding()?], outputs, 7, vec![])?;
     let points = node.commit(&node.sign(&fund)?, "native-mixed-fund-two-equivalent-paths")?;
-    let mut serial_claim = open_claim(node, programs, serial_claim, &mut holder, points[0].clone())?;
-    let mut atomic_claim = open_claim(node, programs, atomic_claim, &mut holder, points[3].clone())?;
+    let mut serial_claim = open_claim(node, programs, serial_claim, &mut holder, points[0].clone(), claim_balance)?;
+    let mut atomic_claim = open_claim(node, programs, atomic_claim, &mut holder, points[3].clone(), claim_balance)?;
     let mut serial_wallet =
         WalletTrade { pool: serial_wallet, funding: buyer.funding()?, assets: [points[1].clone(), points[2].clone()] };
     let mut atomic_wallet =
         WalletTrade { pool: atomic_wallet, funding: buyer.funding()?, assets: [points[4].clone(), points[5].clone()] };
     let owners = [holder.key, buyer.key];
-    let sequential = settle(node, programs, &mut payer, owners, &mut serial_claim, &mut serial_wallet, false)?;
-    let atomic = settle(node, programs, &mut payer, owners, &mut atomic_claim, &mut atomic_wallet, true)?;
+    let sweeps = sweep.then(|| fund_sweeps(node, programs, &mut payer, owners, &token, points[6].clone())).transpose()?;
+    let (sequential, staged_sweep) =
+        settle(node, programs, &mut payer, owners, (&mut serial_claim, &mut serial_wallet), false, sweeps.as_ref().map(|s| &s[0]))?;
+    let (atomic, atomic_sweep) =
+        settle(node, programs, &mut payer, owners, (&mut atomic_claim, &mut atomic_wallet), true, sweeps.as_ref().map(|s| &s[1]))?;
     ensure!(sequential == atomic, "native Claim and wallet execution differs between the two transaction layouts");
-    node.records.push(json!({"case":"native-mixed-reconciled","status":"matched","schema":"cellscript-native-mixed-swap-v1",
-        "claim_limit":CLAIM_LIMIT,"wallet_limit":WALLET_LIMIT,"sequential":sequential,"atomic":atomic}));
+    ensure!(staged_sweep == atomic_sweep, "staged and atomic wallet sweep outputs differ");
+    let schema = if sweep { "cellscript-native-mixed-sweep-v1" } else { "cellscript-native-mixed-swap-v1" };
+    let mut comparison = json!({"case":"native-mixed-reconciled","status":"matched","schema":schema,
+        "claim_limit":CLAIM_LIMIT.min(claim_balance),"wallet_limit":WALLET_LIMIT,"sequential":sequential,"atomic":atomic});
+    if let Some(swept) = atomic_sweep {
+        comparison["wallet_sweeps"] = json!(swept);
+    }
+    node.records.push(comparison);
     Ok(())
 }

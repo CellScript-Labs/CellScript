@@ -681,6 +681,24 @@ wallet trade selects its own absolute input and output positions.
 The replay recomputes the least affordable gross input for each payout
 and checks both reserves, both holders, Claim backing and capacity.
 
+### Native Claim close and wallet sweeps
+
+Run the same paired commands with `--lane native-mixed-claim-sweep` and
+fresh directories. Pass both directories to `check-finance-solvency`.
+
+The token Claim holds the exact gross debit for the native purchase.
+The Claim closes at zero backing, and the original ticket capacity
+returns to its holder. Each signer also supplies three already-live
+wallet fragments. The SDK groups one native Cell and two Cells of the
+same exact token Type into one token output and one native change
+output for that signer. It checks the approved OutPoints, exact outputs,
+and minimum balances before signing. A separate sponsor pays the fee.
+
+The staged path commits both trades and then sweeps the separately
+funded fragments. The atomic path performs all operations in one
+transaction. Payouts and capacity refunds occupy their required Script
+positions in both paths.
+
 ### Atomic Claim-funded concentrated swaps
 
 Use `--lane concentrated-claim-batch` in the two-mode commands above.

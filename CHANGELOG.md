@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The native Claim and wallet command plan can close the Claim and sweep
+both owners' existing wallet fragments in one signed transaction. The
+SDK checks the sweep inputs and exact outputs before signing.
+
 A bounded native swap plan combines a backed token Claim purchase of
 CKB with a separate wallet-funded exact-output trade. The pinned-node
 fixture compares atomic and sequential settlement and replays both
