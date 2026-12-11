@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, path::Path};
 
 #[path = "range_fee_node.rs"]
 mod range;
+#[path = "native_fee_recipe.rs"]
+mod recipe;
 pub(super) use range::check_extension_campaign;
 
 pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_live_claims: bool) -> Result<()> {
@@ -47,6 +49,8 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_l
     let mut route_coverage = BTreeMap::<&str, (usize, usize, usize)>::new();
     let mut claim_ledgers = BTreeMap::<&str, BTreeMap<&str, Value>>::new();
     let mut settlements = Vec::new();
+    let mut recipe_counts = BTreeMap::<&str, usize>::new();
+    let uses_recipe = developer["application_compiled_source_hashes"][recipe::SOURCE].is_string();
     for (developer, architect) in paired_cases(&developer, &architect)? {
         let name = developer["case"].as_str().context("missing fee-extension case name")?;
         let route = developer["fee_route"].as_str().context("missing fee route")?;
@@ -55,6 +59,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_l
             "{route}/{name}: signed bytes or node observations differ"
         );
         let has_bundle = compare_bundle(developer, architect, name)?;
+        if uses_recipe && recipe::check_pair(name, developer, architect, extension)? {
+            *recipe_counts.entry(route).or_default() += 1;
+        }
         if require_live_claims && let Some(ledger) = validate_claim_case(developer, name).with_context(|| format!("{route}/{name}"))? {
             ensure!(
                 claim_ledgers.entry(route).or_default().insert(name, ledger).is_none(),
@@ -95,6 +102,13 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, require_l
         route_coverage == BTreeMap::from([("child", expected), ("state-type", expected)]),
         "incomplete fee route coverage (committed, rejected, bundled): {route_coverage:?}"
     );
+    if uses_recipe {
+        let expected = if extension { 9 } else { 8 };
+        ensure!(
+            recipe_counts == BTreeMap::from([("child", expected), ("state-type", expected)]),
+            "incomplete native fee Recipe coverage: {recipe_counts:?}"
+        );
+    }
     if require_live_claims {
         let child = claim_ledgers.get("child").context("missing child-route fee claims")?;
         ensure!(

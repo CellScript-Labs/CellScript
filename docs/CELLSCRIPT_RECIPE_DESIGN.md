@@ -838,6 +838,43 @@ Architect ELF instances.
 
 [Hook lifecycle commands](../examples/ckb-sdk-builder/README.md#check-only-pool-lifecycle-hooks) · [Inventory return commands](../examples/ckb-sdk-builder/README.md#inventory-return-delta-permissions)
 
+### Governed native fees and treasury settlement
+
+The native fee Recipes cover pool opening, rate updates, swaps, protocol
+fee collection, and extension treasury funding and withdrawal. The swap
+Recipe binds the selected rate, pool transition, fee policy successor,
+protocol vaults, and wallet proceeds. Extension swaps also bind the
+extension state, its vaults, and the actor Cell. The existing quote and
+witness encoders produce the fee split and adjustment transcript.
+
+The independent checker reads the old rate state and signed gross input,
+recomputes constant-product pricing and the protocol share, then
+reconciles both vault balances, the trader's debits and credits, and the
+transaction fee. It also checks that collection and extension management
+transfer the full signed amounts between wallet and vault. The existing
+live-Claim replay verifies the same before and after vault OutPoints.
+[Native fee Recipes](../examples/ckb-sdk-builder/examples/finance_node/fee_treasury/recipe.rs) · [Signed fee ledger](../crates/cellscript-tools/src/finance_assurance/native_fee_recipe.rs)
+
+The `fee-treasury` and `fee-extension` pairs ran application commit
+`e7c75e4add1c0c5c34aea7488676d901243ff05a` with the pinned CKB and SDK
+above. Each assurance mode matched all 62 signed commitments against
+the baseline at `d2531a1b9`, including resolved inputs, measured cycles,
+witness bytes, and ELF inventories. The two lanes account for 34 newly
+composed commitments per mode.
+
+| Lane | New Recipe commitments per mode | Peak cycles | Peak transaction bytes | Peak witness bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `fee-treasury` | 16 | 3,480,205 | 4,274 | 425 |
+| `fee-extension` | 18 | 5,398,507 | 5,283 | 582 |
+
+The fixtures retain their cycle ceilings of 5,000,000 for treasury
+operations and 6,000,000 for extension operations, with limits of 8,192
+transaction bytes and 1,024 witness bytes. The child and Type routes
+produced the same settled balances within each lane. Protocol collection paid 5,423,171 shannons and 45 token base units.
+The extension withdrew 100,000 shannons and 12 token base units, leaving
+the separate protocol claim at 5,422,606 shannons and 45 token base units.
+[Protocol fees fixture](../examples/ckb-sdk-builder/README.md#governed-protocol-fees-on-the-pinned-node) · [Extension fixture](../examples/ckb-sdk-builder/README.md#extension-charges-and-rebates-on-the-pinned-node)
+
 ## Signed Intent settlement
 
 The swap Recipe binds the pool and reserve Cells to the pool entry and
