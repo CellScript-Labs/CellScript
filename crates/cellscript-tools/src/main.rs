@@ -251,10 +251,12 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
-    /// Compare qualified generated migration histories under split and unified receipts.
+    /// Compare qualified migration histories by receipt architecture or Position dispatch.
     CompareFinanceMigrationCampaign {
-        split: PathBuf,
-        unified: PathBuf,
+        first: PathBuf,
+        second: PathBuf,
+        #[arg(long, value_enum, default_value = "receipts")]
+        axis: finance_assurance::solvency::MigrationComparisonAxis,
         #[arg(long)]
         output: PathBuf,
     },
@@ -765,8 +767,8 @@ fn main() -> ExitCode {
                 Err(error) => failure(error),
             }
         }
-        Command::CompareFinanceMigrationCampaign { split, unified, output } => {
-            match finance_assurance::solvency::compare_migration_campaign(&split, &unified, &output) {
+        Command::CompareFinanceMigrationCampaign { first, second, axis, output } => {
+            match finance_assurance::solvency::compare_migration_campaign(&first, &second, axis, &output) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

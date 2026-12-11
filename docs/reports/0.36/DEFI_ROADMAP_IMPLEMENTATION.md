@@ -7090,6 +7090,14 @@ Script group. Both assurance modes admit a fixture with two groups sharing
 the same code but using distinct Script arguments and tags. They also admit
 an output-only group sharing a witness with an input group. An incorrect
 tag, Script hash, role, byte count, or generated builder tag fails admission.
-The paired pinned-node cost results above cover the existing single-entry
-deployments. The tagged deployments still require signed campaign
-qualification.
+
+The [finance SDK](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-position-migration-campaign)
+now selects the single-entry or tagged Position deployment independently of
+the split or unified receipt. Each deployment uses the same settlement,
+permit, owner commitment, capacity limit, and refund predicates. Tagged
+ordinary operations carry only the two coordinates. Tagged migrations carry
+the full order in two separately keyed Type records. The replay checks each
+record against the exact Position identity before comparing the decoded order.
+The first tagged unified-receipt run confirmed all ten steps of seed `8231`
+in compiled mode on pinned CKB. Paired qualification and cost comparison are
+still running.

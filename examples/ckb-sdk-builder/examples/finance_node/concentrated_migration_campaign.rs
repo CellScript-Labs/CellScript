@@ -223,7 +223,7 @@ fn collect(node: &mut Backend, installed: &[&Program], leg: &mut Leg<'_>, owner:
             witness,
             packed::WitnessArgs::default(),
             packed::WitnessArgs::default(),
-            programs.position.witness(&position_entry(None))?,
+            position_witness(&programs.position, &leg.position.script, None)?,
         ],
     )?;
     let points = bundle::submit_checked_with_budget(node, installed, &tx, label, &BUDGET)?;

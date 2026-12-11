@@ -17,6 +17,29 @@ pub(crate) use campaign::ORACLE as MIGRATION_CAMPAIGN_ORACLE;
 const BUDGET: CommitBudget = CommitBudget { cycles: 6_000_000, transaction_bytes: 12_288, witness_bytes: 4_096 };
 const SWAP_BUDGET: CommitBudget = CommitBudget { cycles: 12_000_000, transaction_bytes: 16_384, witness_bytes: 8_192 };
 
+#[derive(Clone, Copy, Default)]
+pub(crate) enum MigrationDispatch {
+    #[default]
+    Single,
+    Tagged,
+}
+
+impl MigrationDispatch {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::Tagged => "tagged",
+        }
+    }
+
+    pub(super) fn selection(self, side: &str) -> EntrySelection {
+        match self {
+            Self::Single => EntrySelection::Action(side.into()),
+            Self::Tagged => EntrySelection::Artifact(format!("tagged-position-{side}")),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MigrationLane {
     Skip,
@@ -42,8 +65,26 @@ impl MigrationLane {
     }
 }
 
-pub(super) fn position_entry(order: Option<&[u8; ORDER_BYTES]>) -> [Arg; 4] {
-    [Arg::U64(0), Arg::U64(0), Arg::U64(u64::from(order.is_some())), Arg::Bytes(order.copied().unwrap_or([0; ORDER_BYTES]).into())]
+pub(super) fn position_witness(
+    program: &Program,
+    script: &packed::Script,
+    migration: Option<(&str, &[u8; ORDER_BYTES])>,
+) -> Result<packed::WitnessArgs> {
+    let coords = [Arg::U64(0), Arg::U64(0)];
+    if program.metadata.runtime.policy_artifact.is_some() {
+        return match migration {
+            Some((action, order)) => program.policy_witness(script, action, &[Arg::Bytes(order.to_vec())]),
+            None => program.policy_witness(script, "operate", &coords),
+        };
+    }
+    let order = migration.map(|(_, order)| order);
+    let [input, output] = coords;
+    program.witness(&[
+        input,
+        output,
+        Arg::U64(u64::from(order.is_some())),
+        Arg::Bytes(order.copied().unwrap_or([0; ORDER_BYTES]).into()),
+    ])
 }
 
 fn compile_opt_in(
@@ -52,9 +93,9 @@ fn compile_opt_in(
     cellc: &Path,
     minimum: &Program,
     permit: &packed::Script,
-    deployment: (&str, MigrationLane, Option<&Programs>),
+    deployment: (&str, MigrationLane, MigrationDispatch, Option<&Programs>),
 ) -> Result<Programs> {
-    let (entry, lane, shared) = deployment;
+    let (entry, lane, dispatch, shared) = deployment;
     let packages = node.run_dir.join("packages").join(format!("concentrated-migration-{entry}"));
     let finance = packages.join("finance");
     copy_package(&root.join("examples/finance"), &finance)?;
@@ -73,7 +114,7 @@ fn compile_opt_in(
         ),
     )?;
     let unified = matches!(lane, MigrationLane::Unified | MigrationLane::CampaignUnified);
-    Programs::compile_deployment(node, &finance, cellc, unified, Some(entry), shared)
+    Programs::compile_deployment(node, &finance, cellc, unified, Some((entry, dispatch)), shared)
 }
 
 struct Leg<'a> {
@@ -221,7 +262,8 @@ fn build(
             );
         }
         witnesses.extend([packed::WitnessArgs::default(), packed::WitnessArgs::default()]);
-        witnesses.push(programs.position.witness(&position_entry(Some(&encoded)))?);
+        let action = if index == 0 { "migrate_export" } else { "migrate_import" };
+        witnesses.push(position_witness(&programs.position, &leg.position.script, Some((action, &encoded)))?);
     }
     let source = legs[0];
     let destination = legs[1];
@@ -299,7 +341,7 @@ pub(crate) fn run(
     root: &Path,
     cellc: &Path,
     elf_hashes: &mut BTreeMap<String, String>,
-    (lane, seed): (MigrationLane, u64),
+    (lane, dispatch, seed): (MigrationLane, MigrationDispatch, u64),
 ) -> Result<()> {
     let packages = node.run_dir.join("packages/minimum");
     copy_package(&root.join("examples/finance/minimum"), &packages)?;
@@ -309,8 +351,8 @@ pub(crate) fn run(
     let [mut owner, mut issuer] = deploy_and_fund(node, &[&minimum], funding)?;
     let permit_funding = owner.funding()?;
     let permit = type_id_for_output(&permit_funding, 0);
-    let source = compile_opt_in(node, root, cellc, &minimum, &permit, ("export", lane, None))?;
-    let target = compile_opt_in(node, root, cellc, &minimum, &permit, ("import", lane, Some(&source)))?;
+    let source = compile_opt_in(node, root, cellc, &minimum, &permit, ("export", lane, dispatch, None))?;
+    let target = compile_opt_in(node, root, cellc, &minimum, &permit, ("import", lane, dispatch, Some(&source)))?;
     ensure!(
         source.pool.code() != target.pool.code() && source.position.code() != target.position.code(),
         "expected distinct deployments"

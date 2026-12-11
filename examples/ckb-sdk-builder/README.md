@@ -1805,6 +1805,18 @@ Use seed `4410178` for the second plan. The comparison checks the complete
 signed histories and reports all four migration measurements under the
 same limits.
 
+The same lanes accept `--migration-position-dispatch tagged`. Use separate
+run directories and repeat both assurance modes for each receipt design.
+The replay checks the two selected Type records against the same signed
+command, permit, fees, and balance transitions. To compare dispatch, keep the
+receipt design and seed fixed and pass the single-entry replay first.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-migration-campaign single-solvency.json tagged-solvency.json \
+  --axis dispatch --output dispatch-comparison.json
+```
+
 [Campaign results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#generated-position-migration-campaign)
 
 ### Measure archived Script rejection costs

@@ -40,7 +40,7 @@ mod multiple_positions;
 pub(super) use mixed_pool_route::{run as run_mixed_pool_route, MixedRouteLane, ROUTE_CAMPAIGN_ORACLE};
 #[path = "concentrated_position_migration.rs"]
 mod position_migration;
-pub(super) use position_migration::{run as run_position_migration, MigrationLane, MIGRATION_CAMPAIGN_ORACLE};
+pub(super) use position_migration::{run as run_position_migration, MigrationDispatch, MigrationLane, MIGRATION_CAMPAIGN_ORACLE};
 #[path = "concentrated_position_intent.rs"]
 mod position_intent;
 #[path = "concentrated_price_observation.rs"]
@@ -142,7 +142,7 @@ impl Programs {
         finance: &Path,
         cellc: &Path,
         unified: bool,
-        migration_entry: Option<&str>,
+        migration_entry: Option<(&str, MigrationDispatch)>,
         shared: Option<&Self>,
     ) -> Result<Self> {
         Self::compile_deployment_with_swap(node, finance, cellc, unified, migration_entry, shared, ReceiptSelection::default())
@@ -153,7 +153,7 @@ impl Programs {
         finance: &Path,
         cellc: &Path,
         unified: bool,
-        migration_entry: Option<&str>,
+        migration_entry: Option<(&str, MigrationDispatch)>,
         shared: Option<&Self>,
         selection: ReceiptSelection<'_>,
     ) -> Result<Self> {
@@ -300,10 +300,10 @@ impl Programs {
             (asset, reserve, state_lock, swap, funding)
         };
         let position = match migration_entry {
-            Some(entry) => Program::compile_entry(
+            Some((entry, dispatch)) => Program::compile_entry(
                 &finance.join(position_package),
                 &format!("concentrated-migration-{entry}-position"),
-                EntrySelection::Action(entry.into()),
+                dispatch.selection(entry),
                 cellc,
                 node,
                 &artifacts,
@@ -341,7 +341,7 @@ impl Programs {
         }
         fs::write(finance.join("concentrated-deployment/src/lib.cell"), bindings)?;
         let pool_name =
-            migration_entry.map_or_else(|| "concentrated-pool".into(), |entry| format!("concentrated-migration-{entry}-pool"));
+            migration_entry.map_or_else(|| "concentrated-pool".into(), |(entry, _)| format!("concentrated-migration-{entry}-pool"));
         let pool_entry = match swap_entry {
             Some("verify_treasury_claims") => "verify_treasury",
             Some("verify_claim_extension" | "verify_extension_pair" | "verify_mixed_extension_pair") => "verify_treasury_extension",
@@ -637,7 +637,7 @@ fn open_position(
             if ordinary_opening {
                 programs.position.witness(&coords)?
             } else {
-                programs.position.witness(&position_migration::position_entry(None))?
+                position_migration::position_witness(&programs.position, &position_type, None)?
             },
         ],
     )?;

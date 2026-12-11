@@ -1,13 +1,17 @@
 pub(super) use super::frozen_artifact::FrozenArtifact as ProgramModule;
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use camino::Utf8Path;
 use cellscript::{
+    artifact::encode_policy_action_record,
     package::frozen_interface::EntrySelection,
     package::{CkbEnvironment, PackageManager},
+    policy_witness::encode_policy_witness_bundle,
     protocol_bundle::ProtocolBundleVerifier,
     ArtifactAssurance, CompileMetadata, EntryWitnessArg,
 };
-use cellscript_ckb_adapter::{build_action_transaction, CellOutputWithData, ResolvedActionTx};
+use cellscript_ckb_adapter::{
+    build_action_transaction, policy_witness::place_policy_witness_bundle_before_signing, CellOutputWithData, ResolvedActionTx,
+};
 use cellscript_tools::ckb_devnet::{always_success_dep, CkbDevnet};
 use ckb_sdk::{
     traits::SecpCkbRawKeySigner,
@@ -134,7 +138,8 @@ impl Program {
                 match kind {
                     "action" => (true, entry.to_owned()),
                     "lock" => (false, entry.to_owned()),
-                    _ => bail!("{name} does not select an ordinary action or Lock"),
+                    "wrapper" if metadata.runtime.policy_artifact.is_some() => (true, entry.to_owned()),
+                    _ => bail!("{name} does not select an action, tagged Type policy or Lock"),
                 }
             }
             _ => unreachable!("entry selection checked before compilation"),
@@ -171,6 +176,7 @@ impl Program {
             .build()
     }
     pub fn witness(&self, values: &[EntryWitnessArg]) -> Result<packed::WitnessArgs> {
+        ensure!(self.metadata.runtime.policy_artifact.is_none(), "tagged policy witnesses require a Type Script and action");
         let started = Instant::now();
         let payload = if self.action {
             self.metadata
@@ -185,6 +191,18 @@ impl Program {
         let result = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(payload)).pack()).build();
         self.record_encoding(started)?;
         Ok(result)
+    }
+    pub fn policy_witness(&self, script: &packed::Script, action: &str, values: &[EntryWitnessArg]) -> Result<packed::WitnessArgs> {
+        let started = Instant::now();
+        let deployed = self.script(&[]);
+        ensure!(script.code_hash() == deployed.code_hash() && script.hash_type() == deployed.hash_type(), "wrong Type policy code");
+        let script_hash = script.calc_script_hash();
+        let hash = script_hash.as_slice().try_into().context("invalid complete Type Script hash")?;
+        let record = encode_policy_action_record(&self.metadata, hash, action, values)?;
+        let payload = encode_policy_witness_bundle(&[record])?;
+        let witness = place_policy_witness_bundle_before_signing(&packed::WitnessArgs::default(), &payload)?;
+        self.record_encoding(started)?;
+        Ok(witness)
     }
     pub fn data(&self, name: &str, fields: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
         let started = Instant::now();

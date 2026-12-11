@@ -20,7 +20,7 @@ witness order: PositionMigrationOrder) {
     require mode <= 1;
     if mode == 1 {
         require input_index == 0 && output_index == 0;
-        require valid_migration(0, order);
+        require valid_migration(0, order, false);
     } else {
         require valid_position_transaction(input_index, output_index);
     }
@@ -31,10 +31,22 @@ witness order: PositionMigrationOrder) {
     require mode <= 1;
     if mode == 1 {
         require input_index == 0 && output_index == 0;
-        require valid_migration(4, order);
+        require valid_migration(4, order, false);
     } else {
         require valid_position_transaction(input_index, output_index);
     }
+}
+
+public action operate(witness input_index: u64, witness output_index: u64) {
+    require valid_position_transaction(input_index, output_index);
+}
+
+public action migrate_export(witness order: PositionMigrationOrder) {
+    require valid_migration(0, order, true);
+}
+
+public action migrate_import(witness order: PositionMigrationOrder) {
+    require valid_migration(4, order, true);
 }
 
 private fn exact_role(index: u64, identity: Hash, width: u64) -> bool {
@@ -95,7 +107,7 @@ private fn within_capacity(outputs: u64, max_fee: u64, max_capacity_debit: u64) 
     return (input >= output) && (input - output <= max_fee as u128) && (funding <= change + max_capacity_debit as u128);
 }
 
-private fn valid_migration(pool_index: u64, order: PositionMigrationOrder) -> bool {
+private fn valid_migration(pool_index: u64, order: PositionMigrationOrder, tagged: bool) -> bool {
     let outputs = ckb::cell_count(source::output(0));
     let rebalances = order.swap_mode != 0;
     if (ckb::cell_count(source::input(0)) != 9) ||
@@ -110,9 +122,14 @@ private fn valid_migration(pool_index: u64, order: PositionMigrationOrder) -> bo
     }
     // Both groups bind the typed witness to the owner-signed raw transaction.
     let commitment = Hash::from_bytes(ckb::cell_data_bytes32(change, 0));
-    let source_entry = witness::blake2b(witness::bounded_entry(source::input(3), 512));
-    let target_entry = witness::blake2b(witness::bounded_entry(source::input(7), 512));
-    if (source_entry != target_entry) || (ckb::hash_data_packed(order) != commitment) ||
+    let entries_agree = if tagged {
+        witness::type_policy_args_blake2b(witness::bounded_entry(source::input(3), 512), 1) ==
+            witness::type_policy_args_blake2b(witness::bounded_entry(source::input(7), 512), 1)
+    } else {
+        witness::blake2b(witness::bounded_entry(source::input(3), 512)) ==
+            witness::blake2b(witness::bounded_entry(source::input(7), 512))
+    };
+    if !entries_agree || (ckb::hash_data_packed(order) != commitment) ||
         !valid_permit(order, migration_genesis(), migration_permit_type(), migration_immutable_lock()) {
         return false;
     }

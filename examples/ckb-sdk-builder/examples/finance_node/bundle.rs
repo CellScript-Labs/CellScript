@@ -160,8 +160,26 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
         let dep = tx.cell_deps().into_iter().find(|dep| dep.out_point() == *code_point).context("actual code CellDep missing")?;
         let id = format!("{}-{}", program.name, hex::encode(group.calc_script_hash().as_slice()));
         let stem = &program.name;
+        let (location, index) = group_inputs
+            .first()
+            .map(|index| ("input", *index))
+            .or_else(|| group_outputs.first().map(|index| ("output", *index)))
+            .context("empty Script group")?;
+        let witness = witnesses.get(index).with_context(|| format!("Script group is missing its witness at index {index}"))?;
+        let entry = if let Some(policy) = &program.metadata.runtime.policy_artifact {
+            ensure!(role == "type", "tagged policy requires a Type Script group");
+            let bytes = witness["input_type_bytes"]
+                .as_str()
+                .and_then(|bytes| bytes.strip_prefix("0x"))
+                .context("tagged Type group is missing its policy witness bytes")?;
+            let hash = group.calc_script_hash();
+            let hash = hash.as_slice().try_into().context("invalid complete Type Script hash")?;
+            policy.select_type_action(hash, &hex::decode(bytes)?)?.action.as_str()
+        } else {
+            program.entry.as_str()
+        };
         let mut artifact = json!({"id":id,"package_coordinate":coordinate,"lock_node_id":format!("frozen-root:{}:{package_id}",context["lock_hash"].as_str().context("lock hash missing")?),
-            "entry":{"kind":if program.action{"action"}else{"lock"},"name":program.entry},"script_role":role,
+            "entry":{"kind":if program.action{"action"}else{"lock"},"name":entry},"script_role":role,
             "files":{"artifact":relative(&artifacts.join(format!("{stem}.elf")))?,
                 "metadata":relative(&artifacts.join(format!("{stem}.elf.meta.json")))?,
                 "builder_manifest":relative(&artifacts.join(format!("{stem}-sdk/cellscript-builder-manifest.json")))?},
@@ -180,17 +198,12 @@ pub fn prepare(artifacts: &Path, programs: &[&Program], backend: &Backend, tx: &
             }
         }
         artifacts_input.push(artifact);
-        let (location, index) = group_inputs
-            .first()
-            .map(|index| ("input", *index))
-            .or_else(|| group_outputs.first().map(|index| ("output", *index)))
-            .context("empty Script group")?;
         let mut claim = json!({"artifact":id,"name":"script-group-root","location":location,"index":index,"ownership":"shared-read"});
         claim[if role == "type" { "expected_type" } else { "expected_lock" }] = group_script;
         roles.push(claim);
-        let witness = witnesses.get(index).with_context(|| format!("Script group is missing its witness at index {index}"))?;
         if let Some(commitment) = witness["input_type"].as_str() {
-            claims.push(json!({"artifact":id,"name":"generated-entry","index":index,"field":"input_type","ownership":"shared-read","abi":"cellscript-entry-witness-v1","value_commitment":commitment}));
+            claims.push(json!({"artifact":id,"name":"generated-entry","index":index,"field":"input_type","ownership":"shared-read",
+                "abi":program.metadata.compatibility_profile.entry_witness_payload_abi,"value_commitment":commitment}));
         }
     }
     if artifacts_input.is_empty() {

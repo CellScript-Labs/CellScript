@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The Position migration example can select tagged Type dispatch with either
+receipt architecture. Its archive replay reads both witness formats and
+compares receipt architecture and dispatch independently.
+
 ProtocolBundle admits tagged Type actions in both compiled and independent
 mode. Admission binds the declared action to the selected tag in the
 concrete witness of the complete Type Script group.

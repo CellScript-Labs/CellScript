@@ -5,6 +5,7 @@ use super::{
     range_campaign::{field_pair, position_account, tick_price, tick_root, wide},
     *,
 };
+use cellscript::policy_witness::{decode_policy_witness_bundle, selected_record, PolicyScriptRole};
 use std::{io::Write, path::PathBuf, process::Stdio};
 
 const MODEL: &str = "tests/support/finance_position_migration_campaign.mjs";
@@ -15,6 +16,30 @@ const CAPACITY_DEBIT: u64 = 100_000_000_000;
 const METRICS: [&str; 3] = ["cycles", "transaction_bytes", "witness_bytes"];
 const LIMITS: [u64; 3] = [12_000_000, 16_384, 8_192];
 const FUNDING_LIMITS: [u64; 3] = [6_000_000, 12_288, 4_096];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PositionDispatch {
+    Single,
+    Tagged,
+}
+
+impl PositionDispatch {
+    fn from_report(value: &Value) -> Result<Self> {
+        match value {
+            Value::Null => Ok(Self::Single),
+            Value::String(name) if name == "single" => Ok(Self::Single),
+            Value::String(name) if name == "tagged" => Ok(Self::Tagged),
+            _ => anyhow::bail!("unknown migration Position dispatch in the run report"),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::Tagged => "tagged",
+        }
+    }
+}
 
 pub(super) fn deployment(name: &str) -> bool {
     [
@@ -172,7 +197,15 @@ impl Scope {
         Ok(json!({"pools":pools,"wallets":[holder?,trader?]}))
     }
 
-    fn authorize(&self, commit: &Commit, command: &Value, effect: &Value, unified: bool, network: &[u8]) -> Result<String> {
+    fn authorize(
+        &self,
+        commit: &Commit,
+        command: &Value,
+        effect: &Value,
+        unified: bool,
+        dispatch: PositionDispatch,
+        network: &[u8],
+    ) -> Result<String> {
         let raw = commit.tx.raw();
         let rebalanced = !command["rebalance"].is_null();
         let refund = if rebalanced { 9 + usize::from(!unified) } else { 8 };
@@ -188,18 +221,10 @@ impl Scope {
             "migration was prefunded by an unexpected Cell"
         );
 
-        let order = entry(&commit.tx, 3)?;
-        let other = entry(&commit.tx, 7)?;
-        ensure!(
-            order == other
-                && order.len() == 388
-                && order[..8] == *b"CSARGv1\0"
-                && order[8..24] == [0; 16]
-                && word(&order, 24)? == 1
-                && order[32..36] == 352u32.to_le_bytes(),
-            "migration witnesses disagree on the canonical command"
-        );
-        let order = &order[36..];
+        let source = position_entry(&commit.tx, 3, &self.positions[0], dispatch, 1)?;
+        let target = position_entry(&commit.tx, 7, &self.positions[1], dispatch, 1)?;
+        ensure!(source == target, "migration witnesses disagree on the canonical command");
+        let order = migration_order(&source, dispatch)?;
         ensure!(&order[..8] == b"CSPR-V01" && &order[8..40] == network, "unexpected signed migration domain");
         for (index, hash) in self.pools.iter().chain(&self.positions).chain(&self.owners[..1]).chain([&self.policy_type]).enumerate() {
             ensure!(
@@ -308,8 +333,39 @@ fn string_quantity(value: &Value) -> Result<u128> {
     Ok(value.as_str().context("missing quantity string")?.parse()?)
 }
 
-fn entry(tx: &packed::Transaction, slot: usize) -> Result<ckb_types::bytes::Bytes> {
-    Ok(witness(tx, slot)?.input_type().to_opt().context("missing signed entry bytes")?.raw_data())
+fn position_entry(
+    tx: &packed::Transaction,
+    slot: usize,
+    identity: &packed::Byte32,
+    dispatch: PositionDispatch,
+    expected_tag: u32,
+) -> Result<ckb_types::bytes::Bytes> {
+    let witness = witness(tx, slot)?;
+    let args = witness.input_type().to_opt().context("missing signed Position entry bytes")?.raw_data();
+    if expected_tag == 1 {
+        ensure!(args.len() <= 512, "migration Position entry exceeds its on-chain extent");
+    }
+    if dispatch == PositionDispatch::Single {
+        return Ok(args);
+    }
+    ensure!(witness.as_slice().len() <= 4096, "tagged Position witness exceeds its on-chain extent");
+    let records = decode_policy_witness_bundle(&args)?;
+    let hash = identity.as_slice().try_into()?;
+    let record = selected_record(&records, PolicyScriptRole::Type, hash).context("missing record for the signed Position Type")?;
+    ensure!(record.tag == expected_tag, "signed Position selected an unexpected policy tag");
+    Ok(ckb_types::bytes::Bytes::copy_from_slice(&record.args))
+}
+
+fn migration_order(args: &[u8], dispatch: PositionDispatch) -> Result<&[u8]> {
+    let offset = if dispatch == PositionDispatch::Single { 32 } else { 8 };
+    ensure!(
+        args.len() == offset + 4 + 352 && &args[..8] == b"CSARGv1\0" && args[offset..offset + 4] == 352u32.to_le_bytes(),
+        "invalid signed Position order extent"
+    );
+    if dispatch == PositionDispatch::Single {
+        ensure!(args[8..24] == [0; 16] && word(args, 24)? == 1, "invalid single-entry migration coordinates or mode");
+    }
+    Ok(&args[offset + 4..])
 }
 
 struct Commit {
@@ -377,6 +433,7 @@ pub(super) struct Campaign {
     model: PathBuf,
     network: Vec<u8>,
     unified: bool,
+    dispatch: PositionDispatch,
     reference: Option<Value>,
     scope: Option<Scope>,
     pending: Option<Commit>,
@@ -388,7 +445,7 @@ pub(super) struct Campaign {
 }
 
 impl Campaign {
-    pub(super) fn new(root: &Path, report: &Value, network: &[u8]) -> Result<Self> {
+    pub(super) fn new(root: &Path, report: &Value, peer: &Value, network: &[u8]) -> Result<Self> {
         for (file, bytes) in [
             (MODEL, include_bytes!("../../../../../tests/support/finance_position_migration_campaign.mjs").as_slice()),
             (MATH, include_bytes!("../../../../../tests/support/finance_concentrated_reference_math.mjs").as_slice()),
@@ -399,10 +456,16 @@ impl Campaign {
                 "migration oracle source differs from the archived application"
             );
         }
+        let dispatch = PositionDispatch::from_report(&report["migration_position_dispatch"])?;
+        ensure!(
+            dispatch == PositionDispatch::from_report(&peer["migration_position_dispatch"])?,
+            "assurance modes used different Position dispatch"
+        );
         Ok(Self {
             model: root.join(MODEL),
             network: network.to_vec(),
             unified: report["selected_lane"] == "migration-campaign-unified",
+            dispatch,
             reference: None,
             scope: None,
             pending: None,
@@ -493,7 +556,7 @@ impl Campaign {
                         LIMITS
                     }
                     Some("migrate") => {
-                        let digest = scope.authorize(&commit, command, effect, self.unified, &self.network)?;
+                        let digest = scope.authorize(&commit, command, effect, self.unified, self.dispatch, &self.network)?;
                         if index == 2 {
                             let stale = self.stale.as_ref().context("first migration omitted its stale quote")?;
                             ensure!(
@@ -516,6 +579,15 @@ impl Campaign {
                         commit.pool(0, pool)?;
                         commit.position(3, &scope.positions[index], &scope.owners[0])?;
                         commit.signature(3, &scope.owners[0])?;
+                        let args = position_entry(&commit.tx, 3, &scope.positions[index], self.dispatch, 0)?;
+                        let shape = match self.dispatch {
+                            PositionDispatch::Single => args.len() == 388 && args[24..32] == [0; 8],
+                            PositionDispatch::Tagged => args.len() == 24,
+                        };
+                        ensure!(
+                            shape && &args[..8] == b"CSARGv1\0" && args[8..24] == [0; 16],
+                            "invalid fee collection Position arguments"
+                        );
                         for side in 0..2 {
                             commit.payment(4 + side, &scope.owners[0], &scope.assets[side], number(&effect["paid"][side])?)?;
                         }
@@ -573,7 +645,7 @@ impl Campaign {
     pub(super) fn finish(self) -> Result<Value> {
         ensure!(self.closed && self.stale.is_some(), "missing signed migration closure or quote rebuild");
         let plan = self.reference.context("missing migration campaign plan")?;
-        Ok(json!({"seed":plan["seed"],"opening":plan["opening"],"postings":self.postings,
+        Ok(json!({"seed":plan["seed"],"opening":plan["opening"],"postings":self.postings,"position_dispatch":self.dispatch.name(),
             "closing":self.postings[STEPS-1]["state"],"stale_rebuilt":true,
             "limits":METRICS.into_iter().zip(LIMITS).collect::<BTreeMap<_,_>>(),
             "funding_limits":METRICS.into_iter().zip(FUNDING_LIMITS).collect::<BTreeMap<_,_>>(),
@@ -585,21 +657,44 @@ fn number_from_seed(value: &Value) -> Result<String> {
     Ok(value.as_str().context("missing campaign seed")?.parse::<u64>()?.to_string())
 }
 
-pub(crate) fn compare(split: &Path, unified: &Path, destination: &Path) -> Result<()> {
-    let [split, unified] = [split, unified].map(fs::read);
-    let bytes = [split?, unified?];
-    let [split, unified] = bytes.each_ref().map(|data| serde_json::from_slice::<Value>(data));
-    let [split, unified] = [split?, unified?];
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub(crate) enum MigrationComparisonAxis {
+    Receipts,
+    Dispatch,
+}
+
+pub(crate) fn compare(first: &Path, second: &Path, axis: MigrationComparisonAxis, destination: &Path) -> Result<()> {
+    let bytes = [fs::read(first)?, fs::read(second)?];
+    let [first, second] = bytes.each_ref().map(|data| serde_json::from_slice::<Value>(data));
+    let [first, second] = [first?, second?];
     for field in ["genesis_header_hash", "ckb_binary_hash", "compiler_binary_hash", "application_binary_hash", "replay_blake2b"] {
-        ensure!(split[field].is_string() && split[field] == unified[field], "migration replay differs in {field}");
+        ensure!(first[field].is_string() && first[field] == second[field], "migration replay differs in {field}");
     }
-    let left = &split["migration_campaign"];
-    let right = &unified["migration_campaign"];
+    let left = &first["migration_campaign"];
+    let right = &second["migration_campaign"];
+    let first_dispatch = PositionDispatch::from_report(&left["position_dispatch"])?;
+    let second_dispatch = PositionDispatch::from_report(&right["position_dispatch"])?;
+    let (label, identities, lanes) = match axis {
+        MigrationComparisonAxis::Receipts => {
+            ensure!(first_dispatch == second_dispatch, "receipt comparison requires the same Position dispatch");
+            ("architecture", ["split", "unified"], ["migration-campaign-split", "migration-campaign-unified"])
+        }
+        MigrationComparisonAxis::Dispatch => {
+            ensure!(
+                first_dispatch == PositionDispatch::Single && second_dispatch == PositionDispatch::Tagged,
+                "dispatch comparison requires a single-entry replay followed by a tagged replay"
+            );
+            let lane = first["lane"].as_str().context("missing receipt architecture")?;
+            ensure!(matches!(lane, "migration-campaign-split" | "migration-campaign-unified"), "unknown migration receipts");
+            ("dispatch", ["single", "tagged"], [lane; 2])
+        }
+    };
     for field in ["seed", "opening", "closing", "reader_blake2b", "limits", "funding_limits", "stale_rebuilt"] {
         ensure!(!left[field].is_null() && left[field] == right[field], "migration history differs in {field}");
     }
-    let rows = left["postings"].as_array().context("missing signed split migration postings")?;
-    let peer = right["postings"].as_array().context("missing signed unified migration postings")?;
+    ensure!(left["stale_rebuilt"] == true, "comparison requires the stale signed order to have been rebuilt");
+    let rows = left["postings"].as_array().context("missing first signed migration postings")?;
+    let peer = right["postings"].as_array().context("missing second signed migration postings")?;
     ensure!(rows.len() == STEPS && rows.len() == peer.len(), "incomplete migration histories");
     for (a, b) in rows.iter().zip(peer) {
         for field in ["command", "effect", "state"] {
@@ -607,13 +702,13 @@ pub(crate) fn compare(split: &Path, unified: &Path, destination: &Path) -> Resul
         }
     }
     let mut metrics = Vec::new();
-    for (arch, replay, steps) in [("split", &split, rows), ("unified", &unified, peer)] {
+    for (((identity, lane), replay), steps) in identities.into_iter().zip(lanes).zip([&first, &second]).zip([rows, peer]) {
         ensure!(
             replay["schema"] == "cellscript-finance-solvency-replay-v1"
                 && replay["status"] == "passed"
                 && replay["evidence_tier"] == "stateful-local-node"
-                && replay["lane"] == format!("migration-campaign-{arch}"),
-            "missing qualified {arch} migration replay"
+                && replay["lane"] == lane,
+            "missing qualified migration replay for {identity} on {lane}"
         );
         let mut cost = Vec::new();
         for row in steps {
@@ -632,10 +727,64 @@ pub(crate) fn compare(split: &Path, unified: &Path, destination: &Path) -> Resul
             }
         }
         ensure!(cost.len() == 4, "incomplete migration resource evidence");
-        metrics.push(json!({"architecture":arch,"migrations":cost}));
+        metrics.push(json!({(label):identity,"migrations":cost}));
     }
-    let [split_digest, unified_digest] = bytes.each_ref().map(|data| ckb_blake2b256(data).map(|hash| hex0x(&hash)));
-    let output = json!({"schema":"cellscript-finance-migration-campaign-comparison-v1","status":"passed","seed":left["seed"],
-        "split_replay":split_digest?,"unified_replay":unified_digest?,"limits":left["limits"],"funding_limits":left["funding_limits"],"metrics":metrics});
+    let [first_digest, second_digest] = bytes.each_ref().map(|data| ckb_blake2b256(data).map(|hash| hex0x(&hash)));
+    let mut output = json!({"status":"passed","seed":left["seed"],"limits":left["limits"],
+        "funding_limits":left["funding_limits"],"metrics":metrics});
+    match axis {
+        MigrationComparisonAxis::Receipts => {
+            output["schema"] = json!("cellscript-finance-migration-campaign-comparison-v1");
+            output["split_replay"] = json!(first_digest?);
+            output["unified_replay"] = json!(second_digest?);
+            output["position_dispatch"] = json!(first_dispatch.name());
+        }
+        MigrationComparisonAxis::Dispatch => {
+            output["schema"] = json!("cellscript-finance-migration-dispatch-comparison-v1");
+            output["single_replay"] = json!(first_digest?);
+            output["tagged_replay"] = json!(second_digest?);
+            output["lane"] = first["lane"].clone();
+        }
+    }
     fs::write(destination, serde_json::to_vec_pretty(&output)?).with_context(|| format!("write {}", destination.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cellscript::policy_witness::{encode_policy_witness_bundle, PolicyWitnessRecord};
+    use ckb_types::bytes::Bytes;
+
+    #[test]
+    fn migration_replay_reads_only_the_declared_position_record() {
+        let hash = [23; 32];
+        let position = packed::Byte32::from_slice(&hash).unwrap();
+        let order = [19; 352];
+        let mut single = b"CSARGv1\0".to_vec();
+        single.extend([0; 16]);
+        single.extend(1u64.to_le_bytes());
+        single.extend(352u32.to_le_bytes());
+        single.extend(order);
+        assert_eq!(migration_order(&single, PositionDispatch::Single).unwrap(), order);
+
+        let mut inner = b"CSARGv1\0".to_vec();
+        inner.extend_from_slice(&single[32..]);
+        let request = PolicyWitnessRecord { role: PolicyScriptRole::Type, script_hash: hash, tag: 1, args: inner };
+        let transaction = |record| {
+            let envelope = encode_policy_witness_bundle(&[record]).unwrap();
+            let args = packed::WitnessArgs::new_builder().input_type(Some(Bytes::from(envelope)).pack()).build();
+            packed::Transaction::new_builder().witnesses(vec![Bytes::copy_from_slice(args.as_slice()).pack()]).build()
+        };
+        let tx = transaction(request.clone());
+        let payload = position_entry(&tx, 0, &position, PositionDispatch::Tagged, 1).unwrap();
+        assert_eq!(migration_order(&payload, PositionDispatch::Tagged).unwrap(), order);
+
+        let wrong_type = transaction(PolicyWitnessRecord { script_hash: [24; 32], ..request.clone() });
+        assert!(position_entry(&wrong_type, 0, &position, PositionDispatch::Tagged, 1).is_err());
+        let wrong_tag = transaction(PolicyWitnessRecord { tag: 0, ..request.clone() });
+        assert!(position_entry(&wrong_tag, 0, &position, PositionDispatch::Tagged, 1).is_err());
+        let wrong_role = transaction(PolicyWitnessRecord { role: PolicyScriptRole::Lock, ..request });
+        assert!(position_entry(&wrong_role, 0, &position, PositionDispatch::Tagged, 1).is_err());
+        assert!(migration_order(&payload, PositionDispatch::Single).is_err());
+    }
 }

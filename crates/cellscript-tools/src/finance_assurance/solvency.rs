@@ -7,7 +7,7 @@ mod native_campaign;
 pub(super) mod range_campaign;
 mod route_campaign;
 pub(crate) use extension_campaign::compare as compare_extension_campaign;
-pub(crate) use migration_campaign::compare as compare_migration_campaign;
+pub(crate) use migration_campaign::{compare as compare_migration_campaign, MigrationComparisonAxis};
 pub(crate) use range_campaign::compare as compare_range_campaign;
 pub(crate) use route_campaign::compare as compare_route_campaign;
 
@@ -224,8 +224,10 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut replay = Vec::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
     let mut route = lane.starts_with("route-campaign-").then(|| route_campaign::Campaign::new(root, &developer)).transpose()?;
-    let mut migration =
-        lane.starts_with("migration-campaign-").then(|| migration_campaign::Campaign::new(root, &developer, &network)).transpose()?;
+    let mut migration = lane
+        .starts_with("migration-campaign-")
+        .then(|| migration_campaign::Campaign::new(root, &developer, &architect, &network))
+        .transpose()?;
     let extension = lane.starts_with("extension-campaign-");
     let mut campaign = (lane == "native-claim-campaign").then(native_campaign::Campaign::default);
     for (dev, arc) in paired_cases(&developer, &architect)? {

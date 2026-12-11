@@ -309,6 +309,7 @@ struct Options {
     unified_range_receipt: bool,
     price_observation: bool,
     concentrated_migration: Option<concentrated::MigrationLane>,
+    migration_position_dispatch: Option<concentrated::MigrationDispatch>,
     migration_campaign_seed: Option<u64>,
     mixed_pool_route: Option<concentrated::MixedRouteLane>,
     route_campaign_seed: Option<u64>,
@@ -380,6 +381,7 @@ impl Options {
             unified_range_receipt: false,
             price_observation: false,
             concentrated_migration: None,
+            migration_position_dispatch: None,
             migration_campaign_seed: None,
             mixed_pool_route: None,
             route_campaign_seed: None,
@@ -439,6 +441,13 @@ impl Options {
                 "--extension-campaign-seed" => value.extension_campaign_seed = Some(next.parse()?),
                 "--route-campaign-seed" => value.route_campaign_seed = Some(next.parse()?),
                 "--migration-campaign-seed" => value.migration_campaign_seed = Some(next.parse()?),
+                "--migration-position-dispatch" => {
+                    value.migration_position_dispatch = Some(match next.as_str() {
+                        "single" => concentrated::MigrationDispatch::Single,
+                        "tagged" => concentrated::MigrationDispatch::Tagged,
+                        _ => bail!("--migration-position-dispatch expects single or tagged"),
+                    });
+                }
                 "--range-campaign-seed" => value.range_campaign_seed = Some(next.parse()?),
                 "--native-campaign-seed" => value.native_campaign_seed = Some(next.parse()?),
                 "--bip340-elf" => value.bip340_elf = Some(next.into()),
@@ -582,6 +591,9 @@ impl Options {
         if value.migration_campaign_seed.is_some() && !value.concentrated_migration.is_some_and(concentrated::MigrationLane::campaign)
         {
             bail!("--migration-campaign-seed requires a migration-campaign lane");
+        }
+        if value.migration_position_dispatch.is_some() && value.concentrated_migration.is_none() {
+            bail!("--migration-position-dispatch requires a Position migration lane");
         }
         if value.range_campaign_seed.is_some() && !value.range_campaign {
             bail!("--range-campaign-seed requires a range-campaign lane");
@@ -1403,7 +1415,7 @@ fn execute(options: &Options) -> Result<()> {
                 &options.root,
                 &options.cellc,
                 &mut protocol_elf_hashes,
-                (lane, options.migration_campaign_seed.unwrap_or(0x2027)),
+                (lane, options.migration_position_dispatch.unwrap_or_default(), options.migration_campaign_seed.unwrap_or(0x2027)),
             );
         }
         if let Some(lane) = options.mixed_pool_route {
@@ -1745,6 +1757,7 @@ fn execute(options: &Options) -> Result<()> {
         "application_binary_hash":running_application_hash()?,"application_compiled_source_hashes":application_source_hashes(),
         "profile":if options.second{"second"}else{"reference"},"fee_bps":fee,"pool_nonce":options.nonce,
         "selected_lane":options.lane(),
+        "migration_position_dispatch":options.concentrated_migration.map(|_| options.migration_position_dispatch.unwrap_or_default().name()),
         "profile_parameters":profile,"protocol_elf_hashes":protocol_elf_hashes,"resource_checker_source_hash":resource_limits::checker_source_hash(),
         "quote_events":node.quote_events.borrow().as_slice(),"packing_build_events":node.packing_build_events.borrow().as_slice(),
         "timing_scopes":{"quote":"wall-clock nanoseconds around each pure public quote closure; includes its validation/math; excludes preparing arguments and external data/witness encoding",

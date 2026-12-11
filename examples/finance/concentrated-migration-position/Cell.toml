@@ -14,3 +14,19 @@ finance_layouts = { path = "../layouts" }
 [build]
 target = "riscv64-elf"
 target_profile = "ckb"
+
+[[artifacts]]
+name = "tagged-position-export"
+context = { kind = "type-group" }
+bindings = "transaction-absolute"
+coverage = "action-defined"
+dispatch = "policy-witness-v1"
+actions = [{ tag = 0, action = "operate" }, { tag = 1, action = "migrate_export" }]
+
+[[artifacts]]
+name = "tagged-position-import"
+context = { kind = "type-group" }
+bindings = "transaction-absolute"
+coverage = "action-defined"
+dispatch = "policy-witness-v1"
+actions = [{ tag = 0, action = "operate" }, { tag = 1, action = "migrate_import" }]
