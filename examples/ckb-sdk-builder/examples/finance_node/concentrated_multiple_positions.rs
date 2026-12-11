@@ -9,6 +9,7 @@ mod swaps;
 const EARLY: [u64; 2] = [125, 250];
 const LATE: [u64; 2] = [250, 500];
 const PEER_FUNDING: u128 = 10_000;
+const CLOSE_POSITION: &str = "concentrated-close-and-refund";
 
 struct Position {
     opening: PositionOpening,
@@ -53,7 +54,7 @@ pub(super) fn observe(
     ensure!(second_position.script != first_position.script, "distinct positions shared a Type identity");
     ensure!(second_position.account.checkpoint != [0; 2], "identical-range mint omitted its current checkpoint");
     let mut observers = PositionObservers::new(node, programs, [&first_position, &second_position])?;
-    observers.check(node, "both-open", [true, true], [Some(&first_position.point), Some(&second_position.point)])?;
+    observers.check(node, "both-open", [true, true], [Some(&first_position.point), Some(&second_position.point)], None)?;
     donate(node, programs, pool, live, first, LATE, "concentrated-with-two-position-owners")?;
     let first_payment = EARLY.map(|amount| 2 * u128::from(amount));
     let second_payment = EARLY.map(u128::from);
@@ -67,7 +68,7 @@ pub(super) fn observe(
         &second_position,
         CollectionRequest { expected: second_payment, payout: partial_payment, label: "concentrated-partial-fees-second-owner" },
     )?;
-    observers.check(node, "second-partial", [false, true], [Some(&first_position.point), Some(&continued.point)])?;
+    observers.check(node, "second-partial", [false, true], [Some(&first_position.point), Some(&continued.point)], None)?;
     let remaining = std::array::from_fn(|asset| second_payment[asset] - partial_payment[asset]);
     let (settled_peer, second) = collect(
         node,
@@ -91,14 +92,13 @@ pub(super) fn observe(
         &first_position,
         CollectionRequest { expected: first_payment, payout: first_payment, label: "concentrated-collect-first-owner" },
     )?;
-    observers.check(node, "both-collected", [true, true], [Some(&settled_first.point), Some(&settled_peer.point)])?;
+    observers.check(node, "both-collected", [true, true], [Some(&settled_first.point), Some(&settled_peer.point)], None)?;
     ensure!(live.balances.position_fees == [1; 2], "shared fees did not preserve the earlier rounding residue");
     let remaining_fee_inventory = live.balances.position_fees;
     let shared_active_liquidity = live.balances.liquidity;
-    let lifecycle = transfer_and_close(node, programs, pool, live, first, peer)?;
-    observers.check(node, "first-closed", [true, false], [None, Some(&settled_peer.point)])?;
+    let lifecycle = transfer_and_close(node, programs, pool, live, first, peer, (&mut observers, &settled_peer.point))?;
     ensure!(observers.shared.unsubscribe(0), "closed Position subscription was missing");
-    observers.check(node, "unchanged-after-unsubscribe", [false, false], [None, Some(&settled_peer.point)])?;
+    observers.check(node, "unchanged-after-unsubscribe", [false, false], [None, Some(&settled_peer.point)], None)?;
     let swap_settlement = swaps::observe(node, programs, pool, live, first)?;
     Ok(json!({"opening":opening, "early_donation":EARLY, "late_donation":LATE, "active_liquidity":shared_active_liquidity,
         "first":first_collection, "second":second, "second_partial":partial, "remaining_fee_inventory":remaining_fee_inventory,
@@ -130,12 +130,15 @@ impl<'a> PositionObservers<'a> {
         Ok(Self { metadata, shared, separate: [first?, second?], identities, observations: Vec::new() })
     }
 
-    fn check(&mut self, node: &Backend, stage: &str, changed: [bool; 2], points: [Option<&packed::OutPoint>; 2]) -> Result<()> {
-        let selected = || -> Result<BlockRef> {
-            let tip = node.rpc.get_tip_header()?;
-            Ok(BlockRef { hash: tip.hash.into(), height: tip.inner.number.value() })
-        };
-        let tip = selected()?;
+    fn check(
+        &mut self,
+        node: &Backend,
+        stage: &str,
+        notified: [bool; 2],
+        points: [Option<&packed::OutPoint>; 2],
+        rollback_to: Option<BlockRef>,
+    ) -> Result<BlockRef> {
+        let tip = current_tip(node)?;
         let fetched = std::cell::Cell::new(0);
         let fetch = |hash| -> Result<Option<ckb_types::core::BlockView>> {
             fetched.set(fetched.get() + 1);
@@ -156,25 +159,43 @@ impl<'a> PositionObservers<'a> {
         let separate_fetches = fetched.get();
         let batch = self.shared.poll(tip, 4096, fetch).map_err(|error| anyhow::anyhow!("poll Position subscribers: {error:?}"))?;
         let shared_fetches = fetched.get() - separate_fetches;
-        ensure!(selected()? == tip, "Position notification tip changed at {stage}");
+        ensure!(current_tip(node)? == tip, "Position notification tip changed at {stage}");
         ensure!(separate_fetches == 2 * shared_fetches, "Position observers replayed different history at {stage}");
-        ensure!(batch.common_ancestor == batch.previous_tip, "Position notification history reorganised at {stage}");
+        ensure!(batch.tip == tip && batch.common_ancestor == rollback_to.or(batch.previous_tip), "wrong Position ancestor at {stage}");
+        if let Some(ancestor) = rollback_to {
+            ensure!(tip == ancestor && batch.previous_tip != Some(ancestor), "Position rollback did not replace the previous tip");
+        }
+        let subscribers = batch.notifications.iter().map(|event| event.subscriber).collect::<Vec<_>>();
+        let expected = notified.into_iter().enumerate().filter_map(|(id, notify)| notify.then_some(id as u64));
+        ensure!(subscribers.iter().copied().eq(expected), "wrong Position subscriber order or membership at {stage}");
         for (id, update) in separate.iter().enumerate() {
             let event = batch.notifications.iter().find(|event| event.subscriber == id as u64);
-            ensure!(event.is_some() == changed[id], "unexpected Position notification for {stage} subscriber {id}");
             ensure!(update.current.as_ref().map(|cell| &cell.out_point) == points[id], "unexpected live Position at {stage}");
             if let Some(event) = event {
                 ensure!(
-                    event.position == self.identities[id] && event.previous == update.previous && event.current == update.current,
+                    event.position == self.identities[id]
+                        && event.initial == batch.previous_tip.is_none()
+                        && event.previous == update.previous
+                        && event.current == update.current,
                     "Position notification at {stage} differs from independent watcher {id}"
                 );
             }
         }
+        let positions = separate
+            .iter()
+            .map(|update| {
+                update
+                    .current
+                    .as_ref()
+                    .map(|cell| json!({"out_point":prefixed(cell.out_point.as_slice()), "created_in":cell.created_in}))
+            })
+            .collect::<Vec<_>>();
         self.observations.push(json!({
-            "stage":stage, "tip":tip, "separate_block_fetches":separate_fetches, "shared_block_fetches":shared_fetches,
-            "notified_subscribers":batch.notifications.iter().map(|event| event.subscriber).collect::<Vec<_>>()
+            "stage":stage, "previous_tip":batch.previous_tip, "tip":tip, "common_ancestor":batch.common_ancestor,
+            "separate_block_fetches":separate_fetches, "shared_block_fetches":shared_fetches,
+            "notified_subscribers":subscribers, "positions":positions
         }));
-        Ok(())
+        Ok(tip)
     }
 }
 
@@ -185,6 +206,7 @@ fn transfer_and_close(
     live: &mut LivePosition,
     sender: &mut Wallet,
     recipient: &mut Wallet,
+    (observers, peer_point): (&mut PositionObservers<'_>, &packed::OutPoint),
 ) -> Result<Value> {
     donate(node, programs, pool, live, sender, LATE, "concentrated-fund-fees-before-transfer")?;
     let pool_before_transfer = observed_pool(node, live)?;
@@ -224,12 +246,38 @@ fn transfer_and_close(
     let capacity = u64::from(refund.0.capacity());
     let fractions = live.account.fraction;
     let pool_before_close = observed_pool(node, live)?;
-    let closing_point = live.cells[3].clone();
-    let refund_point = wallet_action(node, &programs.position, recipient, closing_point, refund, "concentrated-close-and-refund")?;
+    let closing_point = &live.cells[3];
+    let open_points = [Some(closing_point), Some(peer_point)];
+    let closed_points = [None, Some(peer_point)];
+    let common = observers.check(node, "first-before-close", [true, false], open_points, None)?;
+    let signed = sign_wallet_action(node, &programs.position, recipient, closing_point.clone(), &refund)?;
+    let before_close = node.live.clone();
+    let original_refund = commit_wallet_action(node, &signed, &refund, CLOSE_POSITION)?;
+    let orphan = node.records.pop().context("missing original Position closure commitment")?;
+    let orphan_tip = observers.check(node, "first-closed", [true, false], closed_points, None)?;
+
+    node.node.rpc("truncate", vec![json!(prefixed(&common.hash))])?;
+    node.live = before_close;
+    ensure!(node.refresh(closing_point)? == (output, data), "rollback did not restore the exact live Position");
+    observers.check(node, "first-close-rolled-back", [true, true], open_points, Some(common))?;
+
+    node.node.generate_block()?;
+    let refund_point = commit_wallet_action(node, &signed, &refund, CLOSE_POSITION)?;
+    let replacement = node.records.last().context("missing re-included Position closure commitment")?;
+    ensure!(
+        replacement["transaction"] == orphan["transaction"]
+            && replacement["commitment"]["block_hash"] != orphan["commitment"]["block_hash"]
+            && node.rpc.get_block_hash(orphan_tip.height.into())? != Some(ckb_types::H256::from(orphan_tip.hash))
+            && refund_point == original_refund,
+        "Position closure did not reinclude the same signed transaction on a replacement branch"
+    );
+    let closure_reorg = json!({"orphan_commitment":orphan["commitment"], "replacement_commitment":replacement["commitment"],
+        "serialized_transaction_hash":replacement["serialized_transaction_hash"]});
+    observers.check(node, "first-close-reincluded", [true, false], closed_points, None)?;
     ensure!(observed_pool(node, live)? == pool_before_close, "close changed the pool or reserves");
     Ok(json!({"transferred_position":prefixed(transferred_point.as_slice()), "withdrawal":withdrawal,
         "fees_collected":collection, "capacity_refunded_shannons":capacity, "refund_out_point":prefixed(refund_point.as_slice()),
-        "fractional_q64_retired":fractions, "retained_pool_liquidity":live.balances.liquidity}))
+        "fractional_q64_retired":fractions, "retained_pool_liquidity":live.balances.liquidity, "closure_reorg":closure_reorg}))
 }
 
 fn observed_pool(node: &mut Backend, live: &LivePosition) -> Result<Vec<Cell>> {
@@ -244,15 +292,29 @@ pub(super) fn wallet_action(
     target: Cell,
     label: &str,
 ) -> Result<packed::OutPoint> {
+    let signed = sign_wallet_action(node, program, wallet, input, &target)?;
+    commit_wallet_action(node, &signed, &target, label)
+}
+
+fn sign_wallet_action(
+    node: &Backend,
+    program: &Program,
+    wallet: &mut Wallet,
+    input: packed::OutPoint,
+    target: &Cell,
+) -> Result<TransactionView> {
     let inputs = [input, wallet.funding()?];
     let change = cell(node.owner(wallet.key), None, vec![]);
     let outputs = vec![target.clone(), change];
     let witnesses = vec![program.witness(&[Arg::U64(0), Arg::U64(0)])?];
     let tx = node.build(&inputs, outputs, 1, witnesses)?;
-    let signed = node.sign(&tx)?;
+    node.sign(&tx)
+}
+
+fn commit_wallet_action(node: &mut Backend, signed: &TransactionView, target: &Cell, label: &str) -> Result<packed::OutPoint> {
     let limits = CommitBudget { cycles: 1_900_000, transaction_bytes: 1800, witness_bytes: 256 };
-    let points = node.commit_with_budget(&signed, label, Some(&limits))?;
-    ensure!(node.refresh(&points[0])? == target, "committed wallet operation differs from the SDK output");
+    let points = node.commit_with_budget(signed, label, Some(&limits))?;
+    ensure!(&node.refresh(&points[0])? == target, "committed wallet operation differs from the SDK output");
     Ok(points[0].clone())
 }
 

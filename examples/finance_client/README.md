@@ -462,9 +462,12 @@ fresh replay. Undo and reconciliation use the actual branch point even
 after a long forward catch-up prunes old journal entries.
 
 This interface provides best-effort snapshots at polled tips. Several
-transitions between polls can result in one observed change. Subscribers
+transitions between polls can result in one observed change. Registration
+and delivery state live in the application process. After a restart or an
+`UnknownAncestor` response, create a fresh index, register the subscriber
+IDs and poll the selected tip for a new initial snapshot. Applications can
+reconcile that snapshot against their last delivered state. Subscribers
 receive public Cell data and acquire zero transaction or signing authority.
-Registration and removal are local application operations.
 [Two-owner node example](../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 
 The [private-node lifecycle fixture](../ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations)

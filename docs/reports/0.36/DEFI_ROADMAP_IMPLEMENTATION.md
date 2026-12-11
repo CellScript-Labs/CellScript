@@ -231,6 +231,8 @@ then both, then the first, and finally neither after unsubscribe.
 
 The comparison is within each run. The two deployments start with different
 block heights. Both retain the same compiler snapshot throughout their run.
+The later [recovery qualification](#time-price-history-and-position-recovery)
+also rolls back a committed closure and re-includes its signed bytes.
 
 [Subscription interface](../../../examples/finance_client/README.md#subscribe-to-concentrated-positions) · [Node fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 
@@ -2857,6 +2859,79 @@ resources at 3,100,944 cycles, 3,008 transaction bytes and 341 witness
 bytes. The run's
 `finance-node-report.json` had SHA-256
 `27295add7d73c61b7fa4bbf72039de18e1ce832a17dd2d93d68d0137347bfe48`.
+
+### Time, price history and Position recovery
+
+CKB evaluates the six input `since` domains as lower bounds in the
+candidate's chain context. Each of block height, epoch fraction and
+timestamp has absolute and relative forms. Timestamp maturity uses the
+inclusion parent's median time. Before RFC 0028 activation, the relative
+timestamp counts from the median time of the input's creation block's
+parent. After activation it counts from the creation block's timestamp.
+A `HeaderDep` identifies a specific referenced header. In the temporal run an unchanged
+historical header accompanies a transaction that the node accepts and
+includes after the local cutoff. An on-chain upper expiry would require
+additional agreed freshness evidence.
+[Temporal fixture](#temporal-node-observations) · [Pinned CKB verifier](https://github.com/nervosnetwork/ckb/blob/f7fa4436737756f97a24e254f22c13a36316ecea/verification/src/transaction_verifier.rs)
+
+The wallet refuses to sign or submit at or after its cutoff. The order
+and swap intent controls establish the boundary by observing node
+admission of the exact signed bytes after the cutoff. A separate relay
+commits the already signed order and detached intent on the fixture chain.
+[Wallet deadline evidence](#wallet-deadlines-for-orders-and-signed-intents)
+
+The price reader returns distinct outcomes for an uncovered window,
+missing retained history, excess sample gap, stale coverage and zero
+active liquidity. Staleness uses the caller's current time and maximum
+coverage age. A node fixture checks coverage one millisecond beyond that
+bound. Quotes use a specific tip, so an earlier branch's observations
+return `SnapshotChanged` when queried against a replacement tip. Both
+pool readers recover through the surviving checkpoint and match cold
+replay. Re-included transactions preserve their signed bytes and outputs
+and take their observation block and median time from the new branch.
+[Host price model](../../../tests/finance_price_history.rs) · [Concentrated price history](#concentrated-price-history) · [Persistent readers](#persistent-price-history-for-long-lived-pools)
+
+Position subscriptions deliver best-effort snapshots at application-selected
+tips. Several transitions between polls can collapse into one observed
+change. Each batch reports the previous tip, new tip and common ancestor.
+A failed poll preserves the last successful snapshot, and loss of the
+retained ancestor requires a fresh replay. Registration and delivery
+state live in the application process. Re-registration after restart
+produces a fresh initial snapshot.
+[Subscription interface](../../../examples/finance_client/README.md#subscribe-to-concentrated-positions)
+
+The two-Position node fixture closes one Position, rolls back the closure
+and verifies the restored Cell byte for byte. The shared observer and two
+individual watchers compare full Cell records at each tip. The rollback
+notifies both subscribers in ID order, while closure and re-inclusion
+notify only the subscriber whose Position is spent. The re-inclusion
+uses the original signed transaction and the same capacity refund OutPoint
+in a different block.
+[Node fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
+
+Both assurance modes observed the same closure heights and signed bytes
+within each receipt design on pinned CKB 0.207.0. Both closures returned
+100,000,000,000 shannons to the owner under the existing ceilings of
+1,900,000 cycles, 1,800 transaction bytes and 256 witness bytes.
+
+| Receipt design | Before closure | Original block | Rollback | Replacement block | Cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two Types | 524 | 527 | 524 | 528 | 1,692,623 | 889 | 129 |
+| One Type | 505 | 508 | 505 | 509 | 1,692,443 | 852 | 129 |
+
+| Pinned node fixture | Developer report SHA-256 | Architect report SHA-256 |
+| --- | --- | --- |
+| Concentrated, two receipt Types | `27ce298e0e9026a28d1ab8d8d1cbb42a0622aeffe619de4edc556451d0e0cde8` | `a0164f0fdd43c1997a77b374a38d6ce613a4a21948e47ca5870a6de51dbe755c` |
+| Concentrated, one receipt Type | `ac2c16c81180f86a12b585b8e6d9628722821c9f0edf7f4ee0543324dc3e2276` | `fcb1d46cd4bad348e74c10f881eceb1ed432b1443237a0b7cc5d4f5ebb14883e` |
+| Wallet deadlines | `41f55e4e990dfe9569dec0f019885577a52ccd769029afdc370f220d3e0c21b8` | `6adee313a2e82b18642afdafdb5d1a2f081d1cacb0aa524279992f00b8173253` |
+
+The separate temporal admission report has SHA-256
+`d9d38dabfda52f601b8661e0abc2734dd947bb197951868df8228552cbc5d6ec`.
+It rechecks the six domains and the historical header control with the
+same application, compiler and node binaries as the paired runs.
+The three paired checks completed 16 frozen-source bundle replays and
+production verification of 24 Architect ELFs. The time, price history and
+Cell index suites and the signed CKB-VM Position lifecycle passed 18 tests.
 
 ## Compiler, grammar and package tooling findings
 

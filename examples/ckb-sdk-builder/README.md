@@ -1088,6 +1088,14 @@ lifecycle. Standalone transfer and closure are bounded at 1,900,000 cycles,
 1,800 transaction bytes and 256 witness bytes in the fixture.
 [Pool package](../finance/concentrated-pool/README.md#pinned-private-node-execution)
 
+The two-Position fixture polls through a closure, rolls the node back to
+the live predecessor and then re-includes the original signed closure.
+Both subscribers receive the rollback, including the owner whose Position
+stayed live. The fixture compares each shared notification with a separate
+watcher and records the exact OutPoints, creation blocks and branch point.
+The replacement block spends the restored Position and creates the same
+capacity refund.
+
 #### Comparing the range receipt Types
 
 Select `concentrated-pool` for the two receipt Types and
