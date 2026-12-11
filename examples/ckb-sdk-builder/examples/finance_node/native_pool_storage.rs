@@ -8,6 +8,8 @@ use std::{collections::BTreeMap, path::Path};
 
 #[path = "../../../finance_client/native_pool_storage.rs"]
 mod client;
+#[path = "native_pool_storage_recipe.rs"]
+mod recipe;
 use client::{storage_change, StorageBinding, StorageOperation, StorageSnapshot};
 
 pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BTreeMap<String, String>) -> Result<()> {
@@ -44,10 +46,10 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
     let witness = |operation, pool_index, fee| storage.witness(&binding.witness(operation, pool_index, fee)).map(|args| vec![args]);
     let small = page(&[record0])?;
     let minimum = u64::from(small.0.capacity());
+    let pool_dependency = |pool: &Pool| packed::CellDep::new_builder().out_point(pool.points[0].clone()).build();
     let indexed_pool = |node: &Backend, tx: TransactionView, pool: &Pool| {
-        let dependency = packed::CellDep::new_builder().out_point(pool.points[0].clone()).build();
         debug_assert_eq!(tx.cell_deps().len(), node.deps.len());
-        tx.as_advanced_builder().cell_dep(dependency).build()
+        tx.as_advanced_builder().cell_dep(pool_dependency(pool)).build()
     };
     let open = indexed_pool(
         node,
@@ -55,7 +57,12 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
         &pool,
     );
     check_change(node, &open, &funding, 0, minimum, 1, &owner)?;
-    let opened = submit_checked(node, &installed, &open, "native-storage-open-four-fragments")?;
+    let opened = recipe::compose(node, &storage, &page_type, StorageOperation::Open, Some(pool_dependency(&pool)), open)?.submit(
+        node,
+        &installed,
+        "native-storage-open-four-fragments",
+        &BUDGET,
+    )?;
 
     trade(
         node,
@@ -81,17 +88,24 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
     node.reject(&wrong, &storage, "native-storage-reject-history-replacement", CellScriptRuntimeError::AssertionFailed as i64)?;
     let expand = indexed_pool(node, node.build(&opened, vec![large, wallet()], 1, expand_witness)?, &pool);
     check_change(node, &expand, &opened[1..], minimum, maximum, 1, &owner)?;
-    let expanded = submit_checked(node, &installed, &expand, "native-storage-expand")?;
+    let expanded = recipe::compose(node, &storage, &page_type, StorageOperation::Expand, Some(pool_dependency(&pool)), expand)?
+        .submit(node, &installed, "native-storage-expand", &BUDGET)?;
 
     let contract = node.build(&expanded, vec![page(&[record1])?, wallet()], 1, witness(StorageOperation::Contract, 0, FEE)?)?;
     check_change(node, &contract, &expanded[1..], maximum, minimum, 1, &owner)?;
-    let contracted = submit_checked(node, &installed, &contract, "native-storage-contract")?;
+    let contracted = recipe::compose(node, &storage, &page_type, StorageOperation::Contract, None, contract)?.submit(
+        node,
+        &installed,
+        "native-storage-contract",
+        &BUDGET,
+    )?;
     let wrong =
         node.build(&contracted, vec![cell(node.owner(provider.key), None, vec![])], 0, witness(StorageOperation::Close, 0, FEE)?)?;
     node.reject(&wrong, &storage, "native-storage-reject-refund-redirect", CellScriptRuntimeError::ScriptRoleMismatch as i64)?;
     let close = node.build(&contracted, vec![wallet()], 0, witness(StorageOperation::Close, 0, FEE)?)?;
     check_change(node, &close, &contracted[1..], minimum, 0, 0, &owner)?;
-    close_with_reinclusion(node, &installed, &close, &contracted)?;
+    let close = recipe::compose(node, &storage, &page_type, StorageOperation::Close, None, close)?;
+    close_with_reinclusion(node, &installed, close, &contracted)?;
     let after = current_cells.iter().map(|point| node.refresh(point)).collect::<Result<Vec<_>>>()?;
     ensure!(before == after, "storage activity changed live pool or reserve bytes");
     node.records.push(json!({"case":"native-storage-pool-and-refund-reconciliation","status":"matched",
@@ -104,31 +118,28 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
 fn close_with_reinclusion(
     node: &mut Backend,
     installed: &[&Program],
-    close: &TransactionView,
+    close: crate::recipe_builder::ComparedCandidate,
     contracted: &[packed::OutPoint],
 ) -> Result<()> {
     let before_tip = node.rpc.get_tip_header()?;
     let refund_inputs = contracted.iter().map(|point| node.refresh(point)).collect::<Result<Vec<_>>>()?;
-    let refund = submit_checked(node, installed, close, "native-storage-close")?;
-    let receipt = node.records.last().context("missing signed closure report")?;
-    let signed = receipt["transaction"].as_str().context("missing signed closure bytes")?;
-    let signed = packed::Transaction::from_slice(&hex::decode(signed.trim_start_matches("0x"))?)?.into_view();
-    let hash = prefixed(signed.hash().as_slice());
+    let close = close.submit_for_replay(node, installed, "native-storage-close", &BUDGET)?;
+    let hash = prefixed(close.signed.hash().as_slice());
     let first = node.node.rpc("get_transaction", vec![json!(hash)])?;
     ensure!(first["tx_status"]["status"] == "committed", "first closure did not commit");
 
     node.node.rpc("truncate", vec![json!(before_tip.hash)])?;
     let absent = node.node.rpc("get_transaction", vec![json!(hash)])?;
     ensure!(absent["tx_status"]["status"] != "committed", "rolled-back closure is still committed");
-    node.live.remove(&refund[0]);
+    node.live.remove(&close.points[0]);
     let restored = contracted.iter().map(|point| node.refresh(point)).collect::<Result<Vec<_>>>()?;
     ensure!(restored == refund_inputs, "rollback did not restore the same page and wallet funding");
 
     node.node.rpc("generate_block", vec![])?;
-    let repeated = node.commit_with_budget(&signed, "native-storage-reinclude-identical-close", Some(&BUDGET))?;
+    let repeated = close.reinclude(node, "native-storage-reinclude-identical-close", &BUDGET)?;
     let second = node.node.rpc("get_transaction", vec![json!(hash)])?;
     ensure!(
-        refund == repeated
+        close.points == repeated
             && second["tx_status"]["status"] == "committed"
             && first["tx_status"]["block_hash"] != second["tx_status"]["block_hash"],
         "identical close did not reinclude into a different block"
@@ -136,7 +147,7 @@ fn close_with_reinclusion(
     node.records.push(json!({"case":"native-storage-rollback-reconciliation","status":"matched",
         "original":{"block_hash":first["tx_status"]["block_hash"]},
         "reincluded":{"block_hash":second["tx_status"]["block_hash"]},
-        "restored_inputs":true,"same_refund_outpoint":prefixed(refund[0].as_slice())}));
+        "restored_inputs":true,"same_refund_outpoint":prefixed(close.points[0].as_slice())}));
     Ok(())
 }
 

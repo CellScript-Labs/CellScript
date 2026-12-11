@@ -6,6 +6,9 @@ use cellscript::runtime_errors::CellScriptRuntimeError::{AssertionFailed, Script
 use ckb_types::core::Capacity;
 use std::{collections::BTreeMap, path::Path};
 
+#[path = "native_pool_retirement_recipe.rs"]
+mod recipe;
+
 const DRAIN: u64 = 16;
 const RELEASE: u64 = 17;
 const ATOMIC: u64 = 18;
@@ -38,7 +41,12 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
     let token = fund_wallets(node, &deployment.asset, &mut owner, &mut trader)?;
     let (mut pool, genesis) = initialise_candidate(node, &deployment, token, &mut owner, false)?;
     let open = node.build(&genesis.inputs, genesis.outputs, 7, genesis.witnesses)?;
-    let opened = submit_checked(node, &installed, &open, "native-retirement-open")?;
+    let opened = genesis_recipe(
+        node,
+        Entries { controller: (&deployment.pool, &pool.cells.controller), lp: (&deployment.lp, &pool.cells.lp) },
+        open,
+    )?
+    .submit(node, &installed, "native-retirement-open", &BUDGET)?;
     pool.observe(node, &opened, pool.state, 0)?;
     owner.lp = Some(opened[5].clone());
     let minimum = opened[6].clone();
@@ -102,13 +110,18 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
     }
     let prior_cells = prior.iter().map(|point| node.refresh(point)).collect::<Result<Vec<_>>>()?;
     let drain = node.build(&inputs, outputs, refund_index, vec![drain_entry])?;
-    let drained = submit_checked(node, &installed, &drain, "native-retirement-drain")?;
-    let (drain_signed, drain_block) = last_commit(node)?;
+    let drain = recipe::drain(node, &deployment, &pool, design, drain)?.submit_for_replay(
+        node,
+        &installed,
+        "native-retirement-drain",
+        &BUDGET,
+    )?;
+    let drain_block = last_block(node)?;
     ensure!(
-        capacity(&node.refresh(&drained[refund_index])?) == refund_capacity,
+        capacity(&node.refresh(&drain.points[refund_index])?) == refund_capacity,
         "drain refund differs from the independent capacity budget"
     );
-    ensure!(protocol::value(node, &drained[payout_index])? == pool.state.reserve_b, "retirement token inventory differs");
+    ensure!(protocol::value(node, &drain.points[payout_index])? == pool.state.reserve_b, "retirement token inventory differs");
     for point in &inputs {
         require_spent(node, point)?;
     }
@@ -117,20 +130,25 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
         None
     } else {
         let release_capacity = capacity(&node.live[&release_funding]) + state_capacity - FEE;
-        let transaction = node.build(&[drained[0].clone(), release_funding], vec![wallet()], 0, vec![release_entry])?;
-        let released = submit_checked(node, &installed, &transaction, "native-retirement-release")?;
-        let (signed, block) = last_commit(node)?;
-        ensure!(capacity(&node.refresh(&released[0])?) == release_capacity, "state deposit refund differs");
-        require_spent(node, &drained[0])?;
-        Some((signed, block, released, release_capacity))
+        let transaction = node.build(&[drain.points[0].clone(), release_funding], vec![wallet()], 0, vec![release_entry])?;
+        let released = recipe::release(node, &deployment, &pool, transaction)?.submit_for_replay(
+            node,
+            &installed,
+            "native-retirement-release",
+            &BUDGET,
+        )?;
+        let block = last_block(node)?;
+        ensure!(capacity(&node.refresh(&released.points[0])?) == release_capacity, "state deposit refund differs");
+        require_spent(node, &drain.points[0])?;
+        Some((released, block, release_capacity))
     };
 
     node.node.rpc("truncate", vec![json!(before_tip.hash)])?;
-    for (tx, outputs) in [(&drain_signed, &drained)].into_iter().chain(release.as_ref().map(|(tx, _, outputs, _)| (tx, outputs))) {
-        let hash = prefixed(tx.hash().as_slice());
+    for phase in [&drain].into_iter().chain(release.as_ref().map(|(released, _, _)| released)) {
+        let hash = prefixed(phase.signed.hash().as_slice());
         let observed = node.node.rpc("get_transaction", vec![json!(hash)])?;
         ensure!(observed["tx_status"]["status"] != "committed", "a rolled back retirement transaction is still committed");
-        for point in outputs {
+        for point in &phase.points {
             require_spent(node, point)?;
             node.live.remove(point);
         }
@@ -138,14 +156,14 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
     let restored = prior.iter().map(|point| node.refresh(point)).collect::<Result<Vec<_>>>()?;
     ensure!(restored == prior_cells, "rollback did not restore exact pool, minimum and funding Cells");
     node.node.rpc("generate_block", vec![])?;
-    let re_drained = node.commit_with_budget(&drain_signed, "native-retirement-reinclude-drain", Some(&BUDGET))?;
-    let (_, drain_reincluded) = last_commit(node)?;
-    ensure!(re_drained == drained && drain_block != drain_reincluded, "drain re-inclusion differs");
-    let release_reincluded = if let Some((signed, block, outputs, _)) = &release {
-        let repeated = node.commit_with_budget(signed, "native-retirement-reinclude-release", Some(&BUDGET))?;
-        let (_, repeated_block) = last_commit(node)?;
-        ensure!(repeated == *outputs && repeated_block != *block, "release re-inclusion differs");
-        require_spent(node, &drained[0])?;
+    let re_drained = drain.reinclude(node, "native-retirement-reinclude-drain", &BUDGET)?;
+    let drain_reincluded = last_block(node)?;
+    ensure!(re_drained == drain.points && drain_block != drain_reincluded, "drain re-inclusion differs");
+    let release_reincluded = if let Some((released, block, _)) = &release {
+        let repeated = released.reinclude(node, "native-retirement-reinclude-release", &BUDGET)?;
+        let repeated_block = last_block(node)?;
+        ensure!(repeated == released.points && repeated_block != *block, "release re-inclusion differs");
+        require_spent(node, &drain.points[0])?;
         Some(repeated_block)
     } else {
         None
@@ -155,14 +173,14 @@ pub(crate) fn run(node: &mut Backend, root: &Path, cellc: &Path, hashes: &mut BT
     }
     node.records.push(json!({
         "case":"native-retirement-reconciliation","status":"matched","restored_input_count":restored.len(),
-        "original":{"drain_block_hash":drain_block,"release_block_hash":release.as_ref().map(|(_, block, _, _)| block)},
+        "original":{"drain_block_hash":drain_block,"release_block_hash":release.as_ref().map(|(_, block, _)| block)},
         "reincluded":{"drain_block_hash":drain_reincluded,"release_block_hash":release_reincluded},
         "native_principal_shannons":native.tradable(),"token_base_units":pool.state.reserve_b,
         "minimum_lp_burned":quote::LOCKED_MINIMUM,"native_reserve_occupied_shannons":native.physical().occupied,
         "token_reserve_capacity_shannons":token_storage,"minimum_share_capacity_shannons":minimum_storage,
         "token_payout_occupied_shannons":payout_storage,"marker_capacity_shannons":if atomic {0} else {state_capacity},
         "state_capacity_shannons":state_capacity,"drain_funding_shannons":funding,"drain_refund_shannons":refund_capacity,
-        "release_refund_shannons":release.as_ref().map(|(_, _, _, capacity)| capacity),
+        "release_refund_shannons":release.as_ref().map(|(_, _, capacity)| capacity),
         "fee_per_transaction_shannons":FEE,"final_state_absent":true
     }));
     Ok(())
@@ -185,12 +203,9 @@ fn capacity(cell: &Cell) -> u64 {
     cell.0.capacity().into()
 }
 
-fn last_commit(node: &Backend) -> Result<(TransactionView, String)> {
+fn last_block(node: &Backend) -> Result<String> {
     let record = node.records.last().context("missing retirement transaction report")?;
-    let transaction = record["transaction"].as_str().context("missing signed retirement bytes")?;
-    let transaction = packed::Transaction::from_slice(&hex::decode(transaction.trim_start_matches("0x"))?)?.into_view();
-    let block = record["commitment"]["block_hash"].as_str().context("missing retirement commitment block")?.to_owned();
-    Ok((transaction, block))
+    Ok(record["commitment"]["block_hash"].as_str().context("missing retirement commitment block")?.to_owned())
 }
 
 fn require_spent(node: &Backend, point: &packed::OutPoint) -> Result<()> {

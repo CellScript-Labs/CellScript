@@ -112,10 +112,25 @@ impl<'a> RecipeBuilder<'a> {
         change: RecipeRole,
         reference: TransactionView,
     ) -> Result<ComparedCandidate> {
+        self.compare_reference_with_deps(node, root, change, &[], reference)
+    }
+
+    pub(super) fn compare_reference_with_deps(
+        self,
+        node: &Backend,
+        root: &str,
+        change: RecipeRole,
+        extra_deps: &[packed::CellDep],
+        reference: TransactionView,
+    ) -> Result<ComparedCandidate> {
         let headers = reference.header_deps().into_iter().collect::<Vec<_>>();
-        let recipe = self.materialize_with_headers(node, root, change, &headers, |_, _, _| {
+        let mut recipe = self.materialize_with_headers(node, root, change, &headers, |_, _, _| {
             reference.witnesses().into_iter().map(|bytes| Ok(packed::WitnessArgs::from_slice(&bytes.raw_data())?)).collect()
         })?;
+        if !extra_deps.is_empty() {
+            let deps = recipe.transaction.cell_deps().into_iter().chain(extra_deps.iter().cloned()).collect();
+            recipe.transaction = recipe.transaction.as_advanced_builder().set_cell_deps(deps).build();
+        }
         recipe.check_reference(&reference)?;
         Ok(ComparedCandidate { recipe, reference })
     }
@@ -284,6 +299,21 @@ impl ComparedCandidate {
         self.recipe.submit(node, installed, prepared, &self.reference, label, budget)
     }
 
+    pub(super) fn submit_for_replay(
+        self,
+        node: &mut Backend,
+        installed: &[&Program],
+        label: &str,
+        budget: &CommitBudget,
+    ) -> Result<SignedRecipe> {
+        let prepared = self.prepare(node, installed)?;
+        let (signed, signing) = self.sign(node, installed, &prepared)?;
+        let bundle_hash = prepared.report["offline_report"]["bundle_hash"].clone();
+        let points = bundle::commit_prepared(node, prepared, signed.clone(), signing, label, budget)?;
+        self.recipe.record_settlement(node, bundle_hash.clone())?;
+        Ok(SignedRecipe { recipe: self.recipe, signed, points, bundle_hash })
+    }
+
     pub(super) fn execute(
         &self,
         node: &mut Backend,
@@ -295,6 +325,21 @@ impl ComparedCandidate {
         let prepared = self.prepare(node, installed)?;
         let points = super::checked_operation_for_programs(node, installed, &prepared, intent, label, budget, Some(&self.reference))?;
         self.record(node, &prepared)?;
+        Ok(points)
+    }
+}
+
+pub(super) struct SignedRecipe {
+    recipe: Candidate,
+    pub(super) signed: TransactionView,
+    pub(super) points: Vec<packed::OutPoint>,
+    bundle_hash: serde_json::Value,
+}
+
+impl SignedRecipe {
+    pub(super) fn reinclude(&self, node: &mut Backend, label: &str, budget: &CommitBudget) -> Result<Vec<packed::OutPoint>> {
+        let points = node.commit_with_budget(&self.signed, label, Some(budget))?;
+        self.recipe.record_settlement(node, self.bundle_hash.clone())?;
         Ok(points)
     }
 }
