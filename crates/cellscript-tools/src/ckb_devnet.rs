@@ -315,12 +315,21 @@ impl CkbDevnet {
     }
 
     pub fn start(&mut self) -> Result<()> {
+        self.start_with_args(&[])
+    }
+
+    pub fn start_indexed(&mut self) -> Result<()> {
+        self.start_with_args(&["--indexer"])
+    }
+
+    fn start_with_args(&mut self, args: &[&str]) -> Result<()> {
         let log = File::create(&self.log_path)?;
         self.process = Some(
             Command::new(&self.ckb_bin)
                 .arg("-C")
                 .arg(&self.ckb_dir)
                 .args(["run", "--ba-advanced"])
+                .args(args)
                 .stdout(Stdio::from(log.try_clone()?))
                 .stderr(Stdio::from(log))
                 .spawn()?,

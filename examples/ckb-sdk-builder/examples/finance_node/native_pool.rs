@@ -218,9 +218,11 @@ pub(super) fn trade(
     };
     let revision = pool.revision + 1;
     let mut outputs = pool.outputs(programs, quote.next, revision)?;
+    let token_capacity = node.live.get(&wallet.b).context("token wallet input missing")?.0.capacity();
+    let (token, token_data) = protocol::token_cell(&programs.asset, node, &pool.cells.token, wallet.key, next_b)?;
     outputs.extend([
         wallet_output(node, wallet.key, next_a)?,
-        protocol::token_cell(&programs.asset, node, &pool.cells.token, wallet.key, next_b)?,
+        (token.as_builder().capacity(token_capacity).build(), token_data),
         cell(node.owner(wallet.key), None, vec![]),
     ]);
     let mut inputs = pool.points.clone();

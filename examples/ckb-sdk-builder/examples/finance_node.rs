@@ -79,6 +79,8 @@ mod fee_deployment;
 mod fee_tiers;
 #[path = "finance_node/fee_treasury.rs"]
 mod fee_treasury;
+#[path = "finance_node/fiber_inventory.rs"]
+mod fiber_inventory;
 #[path = "support/frozen_artifact.rs"]
 mod frozen_artifact;
 #[path = "finance_node/history_observation.rs"]
@@ -180,7 +182,7 @@ mod wallet_deadlines;
 #[path = "../../finance_client/wallet_sweep.rs"]
 mod wallet_sweep;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use ckb_types::prelude::*;
 use serde_json::{json, Value};
 use std::{
@@ -333,6 +335,8 @@ struct Options {
     inventory_shares: bool,
     native_settlement: bool,
     native_pool: bool,
+    fiber_rfq_rebalance: bool,
+    fiber_runtime: Option<PathBuf>,
     native_claim_campaign: bool,
     range_campaign: bool,
     range_campaign_seed: Option<u64>,
@@ -406,6 +410,8 @@ impl Options {
             inventory_shares: false,
             native_settlement: false,
             native_pool: false,
+            fiber_rfq_rebalance: false,
+            fiber_runtime: None,
             native_claim_campaign: false,
             range_campaign: false,
             range_campaign_seed: None,
@@ -438,6 +444,7 @@ impl Options {
                 "--run-dir" => value.run = next.into(),
                 "--ckb-repo" => value.ckb_repo = next.into(),
                 "--ckb-bin" => value.ckb_bin = next.into(),
+                "--fiber-runtime" => value.fiber_runtime = Some(next.into()),
                 "--cellc" => value.cellc = next.into(),
                 "--artifact-assurance" => {
                     value.artifact_assurance = match next.as_str() {
@@ -548,6 +555,7 @@ impl Options {
                         || value.inventory_shares;
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
+                    value.fiber_rfq_rebalance = next == "fiber-rfq-rebalance";
                     value.native_claim_campaign = next == "native-claim-campaign";
                     value.native_pool_retirement = match next.as_str() {
                         "native-pool-retirement" => Some(native_pool::retirement::Design::Staged),
@@ -579,10 +587,10 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
-                        "concentrated-funded-genesis" => false,
+                        "concentrated-funded-genesis" | "fiber-rfq-rebalance" => false,
                         "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "route-hook-child" | "route-hook-receipt" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-permission-updates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.concentrated_migration.is_some() || value.mixed_pool_route.is_some() || value.price_observation || value.native_claim_campaign || value.range_campaign || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-funded-genesis, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, native-mixed-claim-swap, native-mixed-claim-sweep, native-mixed-sweep-recovery, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-funded-genesis, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, range-campaign-split, range-campaign-unified, extension-campaign-child, extension-campaign-type, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, route-hook-child, route-hook-receipt, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-permission-updates, inventory-shares, native-settlement, native-pool, fiber-rfq-rebalance, native-claim-campaign, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, native-mixed-claim-swap, native-mixed-claim-sweep, native-mixed-sweep-recovery, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -649,6 +657,8 @@ impl Options {
             bail!("Use --bip340-elf with a signed-intent, signed-batch-intent, wallet-deadlines, signed-claim-intent, signed-native-claim-intent or signed-position-intent lane");
         }
         value.bip340_elf = value.bip340_elf.map(fs::canonicalize).transpose()?;
+        ensure!(value.fiber_rfq_rebalance == value.fiber_runtime.is_some(), "use --fiber-runtime with --lane fiber-rfq-rebalance");
+        value.fiber_runtime = value.fiber_runtime.map(fs::canonicalize).transpose()?;
         value.ckb_repo = fs::canonicalize(value.ckb_repo)?;
         value.ckb_bin = fs::canonicalize(value.ckb_bin)?;
         value.cellc = fs::canonicalize(value.cellc)?;
@@ -675,16 +685,22 @@ impl Options {
         value.cellc = snapshot;
         value.cellc_snapshot_hash = file_hash(&value.cellc)?;
         let pin: Value = serde_json::from_slice(&fs::read(value.root.join("scripts/ckb_acceptance_pin.json"))?)?;
+        let (revision, version) = if value.fiber_rfq_rebalance {
+            (fiber_inventory::CKB_REVISION, "0.210.0")
+        } else {
+            (
+                pin["revision"].as_str().context("CKB revision pin missing")?,
+                pin["version"].as_str().context("CKB version pin missing")?,
+            )
+        };
         let head = Command::new("git").arg("-C").arg(&value.ckb_repo).args(["rev-parse", "HEAD"]).output()?;
-        if !head.status.success()
-            || String::from_utf8(head.stdout)?.trim() != pin["revision"].as_str().context("CKB revision pin missing")?
-        {
-            bail!("CKB checkout does not match the tracked acceptance pin");
-        }
+        ensure!(
+            head.status.success() && String::from_utf8(head.stdout)?.trim() == revision,
+            "CKB checkout does not match the tracked acceptance pin"
+        );
         let binary = Command::new(&value.ckb_bin).arg("--version").output()?;
         let binary_version = String::from_utf8(binary.stdout)?;
-        let revision = pin["revision"].as_str().context("CKB revision pin missing")?;
-        let expected = format!("ckb {} ({} ", pin["version"].as_str().context("CKB version pin missing")?, &revision[..7]);
+        let expected = format!("ckb {version} ({} ", &revision[..7]);
         if !binary.status.success() || !binary_version.starts_with(&expected) {
             bail!("CKB binary --version does not match the tracked acceptance pin");
         }
@@ -692,7 +708,9 @@ impl Options {
     }
 
     fn lane(&self) -> &'static str {
-        if self.funded_position_genesis {
+        if self.fiber_rfq_rebalance {
+            "fiber-rfq-rebalance"
+        } else if self.funded_position_genesis {
             "concentrated-funded-genesis"
         } else if self.extension_campaign {
             if matches!(self.concentrated_wallet_settlement, Some(ConcentratedWalletSettlement::MixedExtensionPairChild)) {
@@ -833,6 +851,8 @@ fn application_source_hashes() -> Value {
         ("finance_client/claim_cells.rs", include_str!("../../finance_client/claim_cells.rs")),
         ("finance_node.rs", include_str!("finance_node.rs")),
         ("finance_node/backend.rs", include_str!("finance_node/backend.rs")),
+        ("finance_node/fiber_inventory.rs", include_str!("finance_node/fiber_inventory.rs")),
+        ("fiber-adapter/examples/finance_rfq.rs", include_str!("../../../crates/cellscript-fiber-adapter/examples/finance_rfq.rs")),
         ("support/frozen_artifact.rs", include_str!("support/frozen_artifact.rs")),
         ("finance_node/bundle.rs", include_str!("finance_node/bundle.rs")),
         ("finance_node/concentrated.rs", include_str!("finance_node/concentrated.rs")),
@@ -1320,13 +1340,18 @@ fn execute(options: &Options) -> Result<()> {
         keys.push(0x68);
     }
     eprintln!("[finance-node] starting disposable pinned node");
-    let mut node = backend::Backend::start(
-        options.ckb_repo.clone(),
-        options.ckb_bin.clone(),
-        options.run.clone(),
-        keys,
-        options.artifact_assurance,
-    )?;
+    let fiber = options.fiber_runtime.as_deref().map(fiber_inventory::Runtime::load).transpose()?;
+    let mut node = if let Some(fiber) = &fiber {
+        fiber.start_chain(options, keys)?
+    } else {
+        backend::Backend::start(
+            options.ckb_repo.clone(),
+            options.ckb_bin.clone(),
+            options.run.clone(),
+            keys,
+            options.artifact_assurance,
+        )?
+    };
     node.c4 = options.c4;
     if options.price_observation
         || options.claim_swap_batch.is_some()
@@ -1342,6 +1367,9 @@ fn execute(options: &Options) -> Result<()> {
             return temporal::run(&mut node);
         }
         eprintln!("[finance-node] compiling public finance packages for genesis {}", node.genesis);
+        if let Some(fiber) = &fiber {
+            return fiber.run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes);
+        }
         if let Some(lane) = options.fee_treasury {
             return fee_treasury::run(&mut node, &options.root, &options.cellc, &mut protocol_elf_hashes, lane);
         }

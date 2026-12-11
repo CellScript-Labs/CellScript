@@ -12,14 +12,19 @@ use cellscript::{
 use cellscript_ckb_adapter::{
     build_action_transaction, policy_witness::place_policy_witness_bundle_before_signing, CellOutputWithData, ResolvedActionTx,
 };
-use cellscript_tools::ckb_devnet::{always_success_dep, CkbDevnet};
+use cellscript_tools::ckb_devnet::{CkbDevnet, ALWAYS_SUCCESS_CODE_HASH};
 use ckb_sdk::{
     traits::SecpCkbRawKeySigner,
     types::ScriptGroup,
     unlock::{ScriptSigner, SecpSighashScriptSigner},
     CkbRpcClient, SECP256K1,
 };
-use ckb_types::{bytes::Bytes, core::TransactionView, packed, prelude::*};
+use ckb_types::{
+    bytes::Bytes,
+    core::{ScriptHashType, TransactionView},
+    packed,
+    prelude::*,
+};
 use serde_json::{json, Value};
 use std::{
     cell::{Cell as Counter, RefCell},
@@ -229,6 +234,7 @@ pub struct Backend {
     pub deps: Vec<packed::CellDep>,
     pub records: Vec<Value>,
     pub secp_code: packed::Byte32,
+    owner_hash_type: ScriptHashType,
     pub run_dir: PathBuf,
     pub artifact_assurance: ArtifactAssurance,
     pub independent_verifier: RefCell<ProtocolBundleVerifier>,
@@ -252,20 +258,40 @@ impl Backend {
         let run_clock = Instant::now();
         let mut node = CkbDevnet::new(repo, binary, run_dir.clone())?;
         node.start()?;
+        Self::from_started(node, run_dir, key_labels, artifact_assurance, ScriptHashType::Data2, run_clock)
+    }
+
+    pub(super) fn from_started(
+        node: CkbDevnet,
+        run_dir: PathBuf,
+        key_labels: Vec<u8>,
+        artifact_assurance: ArtifactAssurance,
+        owner_hash_type: ScriptHashType,
+        run_clock: Instant,
+    ) -> Result<Self> {
         let genesis = node.get_block_by_number(0)?;
         let genesis_hash = genesis["header"]["hash"].as_str().context("genesis header hash missing")?.to_owned();
         let network_domain =
             hex::decode(genesis_hash.trim_start_matches("0x"))?.try_into().map_err(|_| anyhow::anyhow!("genesis hash width"))?;
         let cellbase_hash = genesis["transactions"][0]["hash"].as_str().context("genesis cellbase hash missing")?;
-        let secp_bytes = hex::decode(
-            genesis["transactions"][0]["outputs_data"][1].as_str().context("genesis secp code missing")?.trim_start_matches("0x"),
-        )?;
-        let secp_code = packed::CellOutput::calc_data_hash(&secp_bytes);
+        let system_data = genesis["transactions"][0]["outputs_data"].as_array().context("genesis system cell data missing")?;
+        let code_data = |index: usize| -> Result<Vec<u8>> {
+            let value = system_data.get(index).and_then(Value::as_str).context("genesis code data missing")?;
+            Ok(hex::decode(value.trim_start_matches("0x"))?)
+        };
+        let secp_code = if owner_hash_type == ScriptHashType::Type {
+            let script: ckb_jsonrpc_types::Script = serde_json::from_value(genesis["transactions"][0]["outputs"][1]["type"].clone())?;
+            packed::Script::from(script).calc_script_hash()
+        } else {
+            packed::CellOutput::calc_data_hash(&code_data(1)?)
+        };
+        let mining_code = (0..system_data.len())
+            .find(|&index| code_data(index).is_ok_and(|bytes| prefixed(&ckb_hash::blake2b_256(bytes)) == ALWAYS_SUCCESS_CODE_HASH))
+            .context("genesis has no fixture mining code")?;
         let mut deps = vec![];
-        for index in [1u64, 3] {
+        for index in [1u64, 3, u64::try_from(mining_code)?] {
             deps.push(packed::CellDep::new_builder().out_point(point(&json!({"tx_hash":cellbase_hash,"index":index}))?).build());
         }
-        deps.push(serde_json::from_value::<ckb_jsonrpc_types::CellDep>(always_success_dep(cellbase_hash))?.into());
         let consensus = node.rpc("get_consensus", vec![])?;
         let chain = consensus["id"].as_str().context("node chain identity missing")?.to_owned();
         if consensus["genesis_hash"] != genesis_hash {
@@ -282,6 +308,7 @@ impl Backend {
             deps,
             records: vec![],
             secp_code,
+            owner_hash_type,
             run_dir,
             artifact_assurance,
             independent_verifier: RefCell::new(ProtocolBundleVerifier::default()),
@@ -365,7 +392,7 @@ impl Backend {
         let hash = ckb_hash::blake2b_256(public.serialize());
         packed::Script::new_builder()
             .code_hash(self.secp_code.clone())
-            .hash_type(4u8)
+            .hash_type(self.owner_hash_type)
             .args(Bytes::copy_from_slice(&hash[..20]).pack())
             .build()
     }

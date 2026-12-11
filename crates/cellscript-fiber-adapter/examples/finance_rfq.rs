@@ -48,6 +48,24 @@ struct Reference {
     total_lp: u128,
     fee_bps: u64,
     token: ScriptIdentity,
+    confirmed_pool: Option<ConfirmedPool>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct ConfirmedPool {
+    tip: String,
+    out_points: [Value; 3],
+}
+
+impl ConfirmedPool {
+    fn check(&self, ckb: &Rpc<'_>, tip: &Value) -> Result<()> {
+        ensure!(tip["hash"] == self.tip, "the confirmed pool quote uses a different tip");
+        for point in &self.out_points {
+            let cell = ckb.call("get_live_cell", vec![point.clone(), json!(false)])?;
+            ensure!(cell["status"] == "live", "pool quote predecessor is no longer live: {point}");
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -183,6 +201,9 @@ fn main() -> Result<()> {
         "the receiving balances exceed the representable domain"
     );
     let tip_before = ckb.call("get_tip_header", vec![])?;
+    if let Some(pool) = &reference.confirmed_pool {
+        pool.check(&ckb, &tip_before)?;
+    }
 
     let (cancelled_hash, _) = new_payment()?;
     let cancelled = maker.invoice(&cancelled_hash, quote.amount_in, &Value::Null, 14_400_000)?;
@@ -229,12 +250,16 @@ fn main() -> Result<()> {
 
     let tip_after = ckb.call("get_tip_header", vec![])?;
     ensure!(tip_before["hash"] == tip_after["hash"], "CKB tip changed during the measured off-chain run");
+    if let Some(pool) = &reference.confirmed_pool {
+        pool.check(&ckb, &tip_after)?;
+    }
     println!(
         "{}",
         serde_json::to_string_pretty(&json!({
             "genesis":genesis,"tip":tip_after["hash"],"fiber_nodes":[trader_info,maker_info],
             "token":token,"debit_shannons":quote.amount_in,"credit_token_units":quote.amount_out,
             "reference_reserves":[pool.reserve_a,pool.reserve_b],"reference_fee_bps":pool.fee_bps,
+            "confirmed_pool": reference.confirmed_pool,
             "starting":starting,"cancelled_payment_hash":cancelled_hash,"samples":samples,
         }))?
     );

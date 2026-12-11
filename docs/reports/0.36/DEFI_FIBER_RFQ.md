@@ -98,9 +98,67 @@ the token channel. The closure report, including the signed transactions,
 has SHA-256
 `933ef11c28956cb076c584c34aa6130072a513976972652a0b881a7caab2a4f7`.
 
-The reference reserves remain fixed throughout the latency measurement.
-The next integration acceptance case needs a confirmed native pool on
-the same chain, a quote tied to its live reserve Cells and a maker
-rebalance using the existing native pool builder. Its acceptance
-criterion is agreement between wallet proceeds, authenticated pool
-successors and the before-and-after channel inventory.
+The reference reserves remain fixed throughout this latency measurement.
+
+## Confirmed pool and maker inventory
+
+The `fiber-rfq-rebalance` lane starts a private CKB 0.210.0 node from
+commit `2592ddf0502cd4adfe886db893cccc866db3c60f`. It installs the
+pinned Fiber development contracts in the genesis slots used by the
+two Fiber peers. The existing finance SDK deploys the native pool
+contracts, issues the exact token used by the token channel, and
+initializes the pool with 500 CKB and 500,000 token units. The RFQ
+reference binds the pool state, native reserve and token reserve
+OutPoints to the selected CKB tip. The runner checks those three Cells
+before and after the off-chain fills.
+
+In each assurance mode, four fills sold 995 token units apiece for
+1 CKB per fill. Cooperative closure delivered the settled Maker
+balances to their existing wallet Lock. The rebalance spent those two
+closing outputs and the original pool Cells in a signed exact-output
+swap. It bought back 3,980 token units, restoring the Maker's token
+inventory from 16,020 to 20,000. The pool ended with 504.02400703 CKB
+and 496,020 token units.
+
+The Maker received 4 CKB across the four fills and paid 4.02400703 CKB
+to replenish the inventory. For these fixed-tip quotes, the difference
+was 0.02400703 CKB before the rebalance fixture's 1 CKB network fee and
+the closing fees. The quote measures the marginal trade from one pool
+state. Replenishing the aggregate inventory moves further along the
+pool curve. The SDK carries the actual token wallet Cell capacity
+forward into its rebalance output. The Maker's closing token Cell
+carried 180.99999233 CKB.
+
+| Assurance | Rebalance cycles | Transaction bytes | Witness bytes |
+| --- | ---: | ---: | ---: |
+| Developer | 3,005,328 | 2,438 | 313 |
+| Architect | 3,007,103 | 2,438 | 313 |
+| Fixture ceiling | 5,000,000 | 8,192 | 1,024 |
+
+The two runs used matching deployed ELFs. An independent balance
+calculation decoded the signed pool and wallet Cells and matched the
+reserves, capacity preservation, and exact-output input amount in each
+run. Both Developer frozen-source bundle reports reproduced, and
+standalone production verification checked all five deployed Architect
+ELFs. The ordinary native-pool lane also passed on its CKB 0.207.0 pin.
+
+| Evidence SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Node report | `36bd20675bcd3a0e950b9118ac9f251440e366c467eac0da7c16dcfce4de6f6c` | `913987b8d4064a152b134cede72407d69d3541c7ce4052d8cb861094251aff93` |
+| RFQ report | `d0e0767c7f8d087c3435edb344150b08eecdd75280f75bab2b15b9442d4c6db3` | `5461c7d53439ae6bcc07f9d5f3d03bd8bbabdc62266bb7f6de32790064445789` |
+
+Place the pinned Fiber checkout at `$FIBER_RUNTIME/fiber` and the
+verified FNN binary at `$FIBER_RUNTIME/bin/fnn`. Build the RFQ example
+and install its binary at `$FIBER_RUNTIME/bin/finance_rfq`. Use fresh
+run directories for the two assurance modes.
+
+```bash
+cargo build --locked -p cellscript-fiber-adapter --example finance_rfq
+cp target/debug/examples/finance_rfq "$FIBER_RUNTIME/bin/finance_rfq"
+for assurance in compiled independent; do
+  cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+    --lane fiber-rfq-rebalance --fiber-runtime "$FIBER_RUNTIME" \
+    --ckb-repo "$CKB_0210_CHECKOUT" --ckb-bin "$CKB_0210_BINARY" --cellc "$CELLC" \
+    --artifact-assurance "$assurance" --run-dir "target/fiber-rebalance-$assurance" || exit
+done
+```
