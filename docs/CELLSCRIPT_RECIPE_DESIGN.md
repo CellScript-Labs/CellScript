@@ -873,6 +873,67 @@ fractional carry with zero liquidity.
 
 [Pinned migration lanes](../examples/ckb-sdk-builder/README.md#atomic-concentrated-position-migration) · [Generated migration campaign](../examples/ckb-sdk-builder/README.md#replay-a-generated-position-migration-campaign)
 
+### Constant-product LP migration
+
+The prefunded Recipe binds the source LP debit, the two returned
+assets, the optional exchange, and the destination deposit. An
+explicit skip carries the withdrawal proceeds directly to the
+deposit. The destination LP Type selects the minted share output.
+
+The same-pool Recipe expresses withdrawal, optional rebalancing, and
+redeposit through one continuing pool group. A target-pool Recipe
+binds the source and destination independently and orders the
+rebalance before the destination deposit. Both layouts carry the
+existing signed migration plan and refund Cells. The paired-policy
+variant uses the deployed export and import entries and preserves
+the selected policy CellDep in the signed transaction.
+
+The independent checker reconstructs proportional withdrawal,
+floor-priced swaps, rounded deposit requirements, share minting,
+and refunds from signed Cells. It connects each stale predecessor
+observation to the rebuilt transaction that committed.
+[Migration Recipe](../examples/ckb-sdk-builder/examples/finance_node/migration_recipe.rs) · [Pinned migration fixtures](../examples/ckb-sdk-builder/README.md#prefunded-atomic-liquidity-migration)
+
+The paired node campaign built CellScript
+`0ed4c426b513a509cc408da285956e0d79bae64e`, with CKB
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Both signed baselines
+used CellScript `c8756504f93ee7c4be76ad2e9813c399319852ef`.
+
+| Migration | Recipe settlements per mode | Peak cycles | Peak signed bytes | Peak witness bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Prefunded | 2 | 6,491,107 | 7,427 | 833 |
+| Same pool | 3 | 3,204,227 | 3,080 | 425 |
+| Destination pool | 3 | 4,838,702 | 4,844 | 645 |
+| Paired pool policies | 2 | 4,938,464 | 4,963 | 653 |
+
+The prefunded limits are 15,000,000 cycles, 12,288 signed bytes and
+1,024 witness bytes. The same-pool limits are 9,000,000 cycles,
+4,096 signed bytes and 768 witness bytes. Both destination-pool
+variants use 14,000,000 cycles, 7,000 signed bytes and 900 witness
+bytes.
+
+Each mode reproduced all 43 signed commitments, including ten
+migration Recipes. Signed bytes, observed inputs, cycle counts and
+deployed ELF hashes matched the baselines. The three stale quotes
+were rebuilt and their replacements committed under the original
+amount bounds.
+
+The paired ledger used CellScript `d56225779d6cc8a028f52bea5db1ac0348b24de3`
+as its host checker. It includes the miner funding used by the
+separate pool policy deployment. The rebuilt compiler and finance
+example matched the tested binaries byte for byte.
+
+The independent ledger replayed 16 frozen Developer bundles for
+liquidity migration and seven for paired pool policies. It verified
+seven and nine Architect ELF instances respectively. The reserve,
+share, and refund calculations agreed with all ten signed migrations.
+
+| Node report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Liquidity migration | `9b5ba5bd84c4ae40964568a5baa86116d2b7865519914b6580eaf3bed102518d` | `103cbcc6a7f18dff80648a488f712a8dd78f22dd1c38151e35086283b45da661` |
+| Paired pool policies | `1c6f52fd287640ec6b503e933c93f7d858c53f9194c68049bcdba1c9c39a7f38` | `82acac92f46ce7800a65e3c6b765b3ed96c71ac2d2d88296ff0e361f0af2b269` |
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and
