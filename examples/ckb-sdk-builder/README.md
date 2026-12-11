@@ -2047,6 +2047,9 @@ compares the ELFs and signed node cases, checks the evidence for every
 authored group in the captured bundles, replays both Developer migration
 settlements from their frozen sources, and runs standalone production
 verification on the Architect ELFs against their frozen sources.
+The checker also resolves the Recipe for each settlement and derives
+the withdrawn principal, destination funding, wallet refunds and
+source fee carry from the signed Cells and receipt tape.
 
 [Exact transaction layout](../finance/concentrated-position-migration/README.md#atomic-withdrawal-and-redeposit)
 

@@ -409,6 +409,65 @@ verification of 32 Architect ELF instances.
 
 [Two-mandate replay](../examples/ckb-sdk-builder/README.md#two-mandate-swap-batches) · [Native Claim replay](../examples/ckb-sdk-builder/README.md#delegated-native-ckb-claim-redemption) · [Position replay](../examples/ckb-sdk-builder/README.md#delegated-concentrated-position-fees)
 
+## Position migration through Recipe
+
+A migration requires two Position transitions. The withdrawal produces
+principal for either an explicit skip or a rebalance. The import consumes
+that result and produces the destination funding transition. The final
+refund depends on the import. A split swap receipt binds the rebalance
+and the funding receipt binds the rebalance and import. A unified
+receipt binds both results in one Cell.
+
+The Recipe lays out each pool, its reserves and its Position as one
+leg. The SDK encodes pool and receipt witness coordinates from the
+named roles. The existing quote supplies the funding proofs and the
+selected swap tape. The SDK assembles the same command independently
+with the positional builder and compares both unsigned and signed bytes.
+When a competing donation replaces the destination pool and reserves,
+the rebuilt candidate keeps the source, Position inputs and command
+bytes. The owner signs the new transaction.
+
+The fixed-node matrix used CellScript commit
+`d26af47615c82f8c67798ad8edcd0299b337b384` and the CKB and SDK pins listed
+above. The three fixed paths used the baseline at
+`84b9ef2a17c6c50055c0b65df7ae2e859094c24f`. The four generated
+campaigns used seed `8231` and the baseline at
+`acf167da72616ac910eb1d1edeb2c11585bb9b9b`.
+Each assurance mode reproduced all 136 signed commitments, including
+22 Recipe migrations. Input Cells, deployed ELF hashes and cycle
+measurements matched the corresponding baselines.
+
+Independent accounting reconciled the three fixed paths from signed
+Cells and checked the four generated campaigns against the reference
+ledger. The split and unified receipts agreed on outcomes for both
+single-entry and tagged dispatch. The single-entry and tagged-dispatch
+runs also agreed on outcomes within each receipt design. The seven
+paired runs completed 66 Developer frozen-source replays and standalone
+verification of 67 Architect ELF instances.
+
+| Migration path | Recipe transactions | Maximum cycles | Maximum signed bytes | Maximum witness bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Explicit skip | 2 | 4,245,829 | 8,532 | 3,469 |
+| Split receipts | 2 | 5,019,523 | 10,810 | 5,063 |
+| Unified receipt | 2 | 4,914,807 | 10,423 | 5,019 |
+| Split campaign, single entry | 4 | 5,032,454 | 10,810 | 5,063 |
+| Split campaign, tagged dispatch | 4 | 5,069,579 | 10,916 | 5,169 |
+| Unified campaign, single entry | 4 | 4,907,132 | 10,423 | 5,019 |
+| Unified campaign, tagged dispatch | 4 | 4,955,193 | 10,529 | 5,125 |
+
+The skip fixture limits are 6,000,000 cycles, 12,288 transaction
+bytes and 4,096 witness bytes. Selected rebalances use 12,000,000
+cycles, 16,384 transaction bytes and 8,192 witness bytes.
+
+After the destination donation, the two receipt designs both used
+5 A to buy 3 B and funded the destination with 8 A and 7 B. The wallet
+received 13 A and 22 B. Full exit withdrew 57 units of each asset,
+funded 8 A and 7 B after the reverse trade, and refunded 52 A and 46 B.
+The source Position retained its 60 A and 30 B fee claim and its
+fractional carry with zero liquidity.
+
+[Pinned migration lanes](../examples/ckb-sdk-builder/README.md#atomic-concentrated-position-migration) · [Generated migration campaign](../examples/ckb-sdk-builder/README.md#replay-a-generated-position-migration-campaign)
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and
