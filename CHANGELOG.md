@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The Rust builder can encode an ordinary fixed Molecule struct from named
+fields and compiler metadata for schema-backed entry witnesses. Cell data
+and witness structs use the same field-size and canonical encoding rules.
+
 Selected-entry call-bound specialization retains a checked narrowing's
 executable range guard while the typed conversion remains in the helper.
 Developer and Architect compile the same ELF and the independent checker

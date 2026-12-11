@@ -19,6 +19,8 @@ private const RETURN_ENTRY_BYTES: u64 = 96;
 
 private const SHARE_ENTRY_BYTES: u64 = 112;
 
+private const DEFERRED_ENTRY_BYTES: u64 = 104;
+
 private const ENTRY_MAGIC: u64 = 0x0031764752415343;
 
 private const BOOK_BYTES: u64 = 72;
@@ -196,6 +198,10 @@ public fn inventory_return_operation_hash() -> Hash {
     return operation_hash(2);
 }
 
+public fn inventory_deferred_operation_hash() -> Hash {
+    return operation_hash(4);
+}
+
 private fn operation_hash(profile: u64) -> Hash {
     let before = source::input(0);
     let after = source::output(0);
@@ -224,7 +230,7 @@ private fn check_quote_transition(profile: u64) -> InventoryQuote {
     }
     let before = ckb::input::<InventoryBook>(0).data;
     let after = ckb::output::<InventoryBook>(0).data;
-    let entry_bytes = if profile == 3 { SHARE_ENTRY_BYTES } else if profile == 2 { RETURN_ENTRY_BYTES } else { ENTRY_BYTES };
+    let entry_bytes = if profile == 4 { DEFERRED_ENTRY_BYTES } else if profile == 3 { SHARE_ENTRY_BYTES } else if profile == 2 { RETURN_ENTRY_BYTES } else { ENTRY_BYTES };
     let entry = witness::bounded_entry(before_cell, SHARE_ENTRY_BYTES);
     if (entry.size != entry_bytes) || (witness::u64_le(entry, 0) != ENTRY_MAGIC) {
         return rejected_quote();
@@ -307,6 +313,39 @@ public action return_child() -> u64 {
     let fd = inherited_fd(0);
     require pipe_write_packed(fd, quote) == 0;
     require close(fd) == 0;
+    return 0;
+}
+
+public action deferred_child() -> u64 {
+    let quote = check_quote_transition(4);
+    require quote.accepted;
+    let fd = inherited_fd(0);
+    require pipe_write_packed(fd, quote) == 0;
+    require close(fd) == 0;
+    return 0;
+}
+
+public fn direct_inventory_deferred_quote_hash() -> Hash {
+    let quote = check_quote_transition(4);
+    if !quote.accepted {
+        return Hash::zero();
+    }
+    return ckb::hash_data_packed(quote);
+}
+
+public action deferred_receipt() -> u64 {
+    let consumed = ckb::cell_count(source::group_input(0));
+    let produced = ckb::cell_count(source::group_output(0));
+    if (consumed == 1) && (produced == 0) {
+        return 0;
+    }
+    require (consumed == 0) && (produced == 1);
+    ckb::require_cell_type_args32(source::group_output(0), ckb::cell_type_hash(source::input(0)).0);
+    let published = ckb::group_output::<InventoryQuoteReceipt>(0).data;
+    require published.operation == inventory_deferred_operation_hash();
+    let quote = check_quote_transition(4);
+    require quote.accepted;
+    require ckb::hash_data_packed(published.quote) == ckb::hash_data_packed(quote);
     return 0;
 }
 

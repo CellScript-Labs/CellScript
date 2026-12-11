@@ -784,4 +784,28 @@ fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
         .unwrap();
     assert_eq!(result.bought_extension_vault, returns_cells[9].out_point);
     assert_eq!(result.quote.output, 32);
+
+    let mut deferred_metadata = cellscript::compile_metadata(
+        &format!(
+            "{layouts}
+                public action verify(witness mode: u64, witness specified: u64, witness limit: u64,
+                witness charge: u64, witness rebate: u64, witness after_charge: u64, witness after_rebate: u64,
+                witness deferred: u64, witness expected: Hash) -> u64 {{ return 0; }}"
+        ),
+        cellscript::edition::CURRENT_EDITION,
+        None,
+    )
+    .unwrap();
+    deferred_metadata.artifact_hash = metadata.artifact_hash;
+    let inspect = |cells| InventorySnapshot::inspect_profile(CHAIN, cells, deployment, &deferred_metadata, InventoryProfile::Deferred);
+    let deferred = inspect(&returns_cells).unwrap();
+    assert!(deferred.check_deferred_rebate(a, ExtensionAdjustment::None, 2).is_ok());
+    assert!(deferred
+        .check_deferred_rebate(a, ExtensionAdjustment::None, 3)
+        .unwrap_err()
+        .to_string()
+        .contains("live currency backing"));
+    assert!(deferred.check_deferred_rebate(a, ExtensionAdjustment::Rebate(1), 1).is_err());
+    assert!(inspect(&missing_after).unwrap().check_deferred_rebate(a, ExtensionAdjustment::None, 1).is_err());
+    assert!(deferred.quote(b, reverse, ExtensionAdjustment::None).is_err(), "a future rebate cannot fund the immediate output floor");
 }

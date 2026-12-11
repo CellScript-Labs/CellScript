@@ -157,7 +157,8 @@ fn share_candidate(
         successor,
     };
     let next = (adjustment.curve, adjustment.state, adjustment.fields);
-    let tx = build_execution(node, programs, asset, pool, trade, ExtensionAdjustment::None, adjustment, Some(movement))?;
+    let tx =
+        build_execution(node, programs, asset, pool, trade, ExtensionAdjustment::None, adjustment, ExecutionExtra::Shares(movement))?;
     Ok((tx, next))
 }
 

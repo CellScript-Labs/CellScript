@@ -6,6 +6,7 @@ version = "0.1.0"
 entry = "src/main.cell"
 
 [dependencies]
+finance_deferred_rebate = { path = "../deferred-rebate" }
 finance_inventory_curve = { path = "../inventory-curve" }
 finance_inventory_share = { path = "../inventory-share" }
 finance_inventory_hook = { path = "../inventory-hook" }

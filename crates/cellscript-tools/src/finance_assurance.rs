@@ -20,6 +20,7 @@ pub mod fee_export;
 pub mod fee_node;
 pub mod hook_lifecycle;
 pub mod inventory;
+mod inventory_deferred;
 mod inventory_returns;
 mod inventory_shares;
 pub mod mixed_routes;

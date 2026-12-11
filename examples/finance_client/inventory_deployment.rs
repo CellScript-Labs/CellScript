@@ -32,6 +32,7 @@ enum Profile {
     Wallet,
     Returns,
     Shares,
+    Deferred([u8; 32]),
 }
 
 fn literal(hash: &[u8; 32]) -> String {
@@ -68,6 +69,16 @@ pub fn write_share_controller(
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     let liquidity = LiquidityDeployment { owner: [0; 32], delivery: shares.delivery };
     write_profile(package, deployment, delivery, Some(liquidity), Profile::Shares, Some((shares.share_code, shares.minimum_code)))
+}
+
+#[allow(dead_code)] // Used by the deferred inventory deployment lane.
+pub fn write_deferred_controller(
+    package: &Path,
+    deployment: DeploymentCode,
+    delivery: QuoteDelivery,
+    rebate_code: [u8; 32],
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    write_profile(package, deployment, delivery, None, Profile::Deferred(rebate_code), None)
 }
 
 fn write_profile(
@@ -107,7 +118,7 @@ target_profile = "ckb"
         let (import, check, count) = delivery_source(liquidity.delivery, true, profile, &mut bindings);
         let adjust = match profile {
             Profile::Wallet => "inventory_adjustment_hash",
-            Profile::Returns => "inventory_return_adjustment_hash",
+            Profile::Returns | Profile::Deferred(_) => "inventory_return_adjustment_hash",
             Profile::Shares => "inventory_share_adjustment_hash",
         };
         let mut imports = format!("{swap_import}\nuse finance_inventory_settlement::{adjust};");
@@ -186,6 +197,24 @@ target_profile = "ckb"
     } else {
         template
     };
+    let template = if let Profile::Deferred(rebate_code) = profile {
+        template
+            .replace(
+                "witness after_rebate: u64, witness expected:",
+                "witness after_rebate: u64, witness deferred: u64, witness expected:",
+            )
+            .replace("inventory_return_settlement_hash", "inventory_deferred_settlement_hash")
+            .replace(
+                "rebate: after_rebate }, deployment, own)",
+                &format!("rebate: after_rebate }}, deployment, own, deferred, {outputs}, {})", literal(&rebate_code)),
+            )
+            .replace(
+                "require ckb::cell_count(source::output(0)) == 14; // OUTPUT_COUNT",
+                &format!("let rebate_outputs: u64 = if deferred > 0 {{ 1 }} else {{ 0 }};\n    require ckb::cell_count(source::output(0)) == {outputs} + rebate_outputs;"),
+            )
+    } else {
+        template
+    };
     let source = template
         .replace("// INVENTORY_IMPORTS", &imports)
         .replace("// INVENTORY_ADJUSTMENT", &adjustment)
@@ -207,6 +236,7 @@ fn delivery_source(
     match delivery {
         QuoteDelivery::Direct => {
             let function = match (profile, adjustment) {
+                (Profile::Deferred(_), _) => "direct_inventory_deferred_quote_hash",
                 (Profile::Shares, true) => "direct_inventory_share_adjustment_hash",
                 (Profile::Shares, false) => "direct_inventory_share_quote_hash",
                 (Profile::Returns, true) => "direct_inventory_return_adjustment_hash",
@@ -218,6 +248,7 @@ fn delivery_source(
         }
         QuoteDelivery::Child { code, dependency_index } => {
             let entry = match (profile, adjustment) {
+                (Profile::Deferred(_), _) => "deferred_child",
                 (Profile::Shares, true) => "share_adjustment_child",
                 (Profile::Shares, false) => "share_child",
                 (Profile::Returns, true) => "return_adjustment_child",
@@ -248,6 +279,7 @@ fn delivery_source(
         }
         QuoteDelivery::Receipt { code } => {
             let operation = match profile {
+                Profile::Deferred(_) => "inventory_deferred_operation_hash",
                 Profile::Shares => "inventory_share_operation_hash",
                 Profile::Returns => "inventory_return_operation_hash",
                 Profile::Wallet => "inventory_operation_hash",

@@ -161,3 +161,11 @@ return permissions and signed limits. The child and receipt carry the
 curve and extension result. The controller separately checks the LP fee
 postings and the share group against the transaction.
 [Inventory share acceptance](../../ckb-sdk-builder/README.md#shared-inventory-liquidity)
+
+## Deferred inventory rebates
+
+The opt-in deferred controller can place a bought-asset rebate in a separate
+funded Cell. It checks the signed swap limits on the liquid result and checks
+the deferred amount against its own reserve and authorization. The trader can
+subsequently redeem the Cell or cancel it together with the extension
+authority. [Deferred rebate settlement](../deferred-rebate/README.md)

@@ -1,5 +1,5 @@
-//! Named-field codecs for fixed-width Cell schemas. Callers select the layout
-//! from their metadata and establish the Cell's identity separately.
+//! Named-field codecs for fixed-width Cell schemas and ordinary witness
+//! records. Callers select the layout from the artifact's metadata.
 use crate::{
     error::{CompileError, Result},
     CompileMetadata, TypeMetadata,
@@ -98,47 +98,48 @@ pub fn fixed_cell_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<Strin
         if !names.insert(&definition.name) {
             return Err(invalid("fixed Cell definition is ambiguous"));
         }
-        let Some(widths) = definition
-            .fields
-            .iter()
-            .map(|field| {
-                width(&field.ty).or_else(|| record_width(&field.ty, &records)).or_else(|| record_array_width(&field.ty, &records))
-            })
-            .collect::<Option<Vec<_>>>()
-        else {
-            continue;
-        };
-        if widths.is_empty() {
-            continue;
+        if let Some(contract) = fixed_contract(definition, &records)? {
+            contracts.insert(definition.name.clone(), contract);
         }
-        let schema = definition
-            .molecule_schema
-            .as_ref()
-            .filter(|schema| schema.layout == "fixed-struct-v1" && schema.abi == "molecule" && schema.dynamic_fields.is_empty())
-            .ok_or_else(|| invalid("fixed Cell has no fixed Molecule struct schema"))?;
-        let mut offset = 0u32;
-        let mut fields = Vec::new();
-        let mut field_names = BTreeSet::new();
-        for (field, width) in definition.fields.iter().zip(widths) {
-            if !field_names.insert(&field.name)
-                || field.offset != offset as usize
-                || !field.fixed_width
-                || field.encoded_size != Some(width as usize)
-            {
-                return Err(invalid("fixed Cell field layout differs from its source type"));
-            }
-            offset = offset.checked_add(width).ok_or_else(|| invalid("fixed Cell size exceeds u32"))?;
-            fields.push(FixedCellFieldContract { name: field.name.clone(), ty: field.ty.clone(), width });
-        }
-        if definition.encoded_size != Some(offset as usize) || schema.fixed_size != offset as usize {
-            return Err(invalid("fixed Cell size differs from its declared fields"));
-        }
-        contracts.insert(
-            definition.name.clone(),
-            FixedCellContract { schema_hash: schema.schema_hash.clone(), encoded_bytes: offset, fields },
-        );
     }
     Ok(contracts)
+}
+
+fn fixed_contract(definition: &TypeMetadata, records: &BTreeMap<&str, &TypeMetadata>) -> Result<Option<FixedCellContract>> {
+    let Some(widths) = definition
+        .fields
+        .iter()
+        .map(|field| width(&field.ty).or_else(|| record_width(&field.ty, records)).or_else(|| record_array_width(&field.ty, records)))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    if widths.is_empty() {
+        return Ok(None);
+    }
+    let schema = definition
+        .molecule_schema
+        .as_ref()
+        .filter(|schema| schema.layout == "fixed-struct-v1" && schema.abi == "molecule" && schema.dynamic_fields.is_empty())
+        .ok_or_else(|| invalid("fixed record has no fixed Molecule struct schema"))?;
+    let mut offset = 0u32;
+    let mut fields = Vec::new();
+    let mut field_names = BTreeSet::new();
+    for (field, width) in definition.fields.iter().zip(widths) {
+        if !field_names.insert(&field.name)
+            || field.offset != offset as usize
+            || !field.fixed_width
+            || field.encoded_size != Some(width as usize)
+        {
+            return Err(invalid("fixed record field layout differs from its source type"));
+        }
+        offset = offset.checked_add(width).ok_or_else(|| invalid("fixed record size exceeds u32"))?;
+        fields.push(FixedCellFieldContract { name: field.name.clone(), ty: field.ty.clone(), width });
+    }
+    if definition.encoded_size != Some(offset as usize) || schema.fixed_size != offset as usize {
+        return Err(invalid("fixed record size differs from its declared fields"));
+    }
+    Ok(Some(FixedCellContract { schema_hash: schema.schema_hash.clone(), encoded_bytes: offset, fields }))
 }
 
 /// Scalars are little-endian, hashes/byte arrays are exact bytes. Field map
@@ -146,14 +147,33 @@ pub fn fixed_cell_contracts(metadata: &CompileMetadata) -> Result<BTreeMap<Strin
 pub fn encode_fixed_cell_data(metadata: &CompileMetadata, ty: &str, fields: &BTreeMap<String, &[u8]>) -> Result<Vec<u8>> {
     let contract =
         fixed_cell_contracts(metadata)?.remove(ty).ok_or_else(|| invalid("fixed Cell type is not supported by this artifact"))?;
+    encode_fixed_fields(&contract, fields)
+}
+
+/// Encode an ordinary fixed struct, for example the payload of
+/// `EntryWitnessArg::Bytes` for a schema-backed witness parameter.
+pub fn encode_fixed_struct_data(metadata: &CompileMetadata, ty: &str, fields: &BTreeMap<String, &[u8]>) -> Result<Vec<u8>> {
+    let mut records = BTreeMap::new();
+    for record in metadata.types.iter().filter(|ty| ty.kind == "Struct") {
+        if records.insert(record.name.as_str(), record).is_some() {
+            return Err(invalid("fixed struct definition is ambiguous"));
+        }
+    }
+    let definition = records.get(ty).ok_or_else(|| invalid("fixed struct is not present in this artifact"))?;
+    let contract =
+        fixed_contract(definition, &records)?.ok_or_else(|| invalid("fixed struct type is not supported by this artifact"))?;
+    encode_fixed_fields(&contract, fields)
+}
+
+fn encode_fixed_fields(contract: &FixedCellContract, fields: &BTreeMap<String, &[u8]>) -> Result<Vec<u8>> {
     if fields.len() != contract.fields.len() {
-        return Err(invalid("fixed Cell fields must exactly match the source declaration"));
+        return Err(invalid("fixed fields must exactly match the source declaration"));
     }
     let mut bytes = Vec::with_capacity(contract.encoded_bytes as usize);
     for field in &contract.fields {
-        let value = fields.get(&field.name).ok_or_else(|| invalid("fixed Cell is missing a declared field"))?;
+        let value = fields.get(&field.name).ok_or_else(|| invalid("fixed record is missing a declared field"))?;
         if !is_canonical_field(field, value) {
-            return Err(invalid("fixed Cell field width or boolean value is not canonical"));
+            return Err(invalid("fixed field width or boolean value is not canonical"));
         }
         bytes.extend_from_slice(value);
     }

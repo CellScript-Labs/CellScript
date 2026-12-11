@@ -9,7 +9,8 @@ use finance_inventory_curve::{
     valid_snapshot
 };
 
-use finance_inventory_hook::{InventoryAdjustment, InventoryBook};
+use finance_inventory_hook::{InventoryAdjustment, InventoryBook, inventory_deferred_operation_hash};
+use finance_deferred_rebate::{RebateTerms, held_rebate};
 
 use finance_inventory_share::{InventoryShareConfig, InventoryShareQuote, MINIMUM_SHARES, SHARES_PER_INITIAL_UNIT,
     inventory_share_scope, quote_inventory_shares};
@@ -22,6 +23,8 @@ private const ENTRY_BYTES: u64 = 80;
 private const RETURN_ENTRY_BYTES: u64 = 96;
 
 private const SHARE_ENTRY_BYTES: u64 = 112;
+
+private const DEFERRED_ENTRY_BYTES: u64 = 104;
 
 // Callback flags use the lifecycle selector minus one. Return permission
 // flags occupy a separate range and require the corresponding callback flag.
@@ -276,7 +279,7 @@ private fn invalid_lane() -> Lane {
     };
 }
 
-private fn settle_lane(i: u64, sold: bool, asset: Hash, lock: Hash, wallet_lock: Hash, delta: InventoryDelta) -> Lane {
+private fn settle_lane(i: u64, sold: bool, asset: Hash, lock: Hash, wallet_lock: Hash, delta: InventoryDelta, reserved: u64) -> Lane {
     let principal = asset_pair(1 + i, asset, lock);
     let wallet = asset_pair(3 + i, asset, wallet_lock);
     let lp = asset_pair(5 + i, asset, lock);
@@ -287,7 +290,8 @@ private fn settle_lane(i: u64, sold: bool, asset: Hash, lock: Hash, wallet_lock:
     }
     let charge = delta.charge as u128;
     let rebate = delta.rebate as u128;
-    if (extension.prior + charge != extension.next + rebate) || (extension.prior < rebate) {
+    let outflow = rebate + reserved as u128;
+    if (extension.prior + charge != extension.next + outflow) || (extension.prior < outflow) {
         return invalid_lane();
     }
     if !sold {
@@ -355,7 +359,7 @@ config: AdjustmentAuthority, profile: u64) -> bool {
             return false;
         }
     }
-    let entry_bytes = if profile == 3 { SHARE_ENTRY_BYTES } else if profile == 2 { RETURN_ENTRY_BYTES } else { ENTRY_BYTES };
+    let entry_bytes = if profile == 4 { DEFERRED_ENTRY_BYTES } else if profile == 3 { SHARE_ENTRY_BYTES } else if profile == 2 { RETURN_ENTRY_BYTES } else { ENTRY_BYTES };
     let book_entry = witness::bounded_entry(source::input(0), SHARE_ENTRY_BYTES);
     let wallet_entry = witness::bounded_entry(source::input(3), SHARE_ENTRY_BYTES);
     let authority_entry = witness::bounded_entry(authority, SHARE_ENTRY_BYTES);
@@ -423,18 +427,45 @@ private fn inventory_authority(intent: InventoryIntent, after: InventoryDelta, d
 }
 
 public fn inventory_settlement_hash(intent: InventoryIntent, deployment: InventoryDeployment, pool: Hash) -> Hash {
-    return settlement_hash(intent, new InventoryDelta { charge: 0, rebate: 0 }, deployment, pool, 1);
+    return settlement_hash(intent, new InventoryDelta { charge: 0, rebate: 0 }, deployment, pool, 1, 0);
 }
 
 public fn inventory_return_settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash) -> Hash {
-    return settlement_hash(intent, after, deployment, pool, 2);
+    return settlement_hash(intent, after, deployment, pool, 2, 0);
 }
 
 public fn inventory_share_swap_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash) -> Hash {
-    return settlement_hash(intent, after, deployment, pool, 3);
+    return settlement_hash(intent, after, deployment, pool, 3, 0);
 }
 
-private fn settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash, profile: u64) -> Hash {
+public fn inventory_deferred_settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment,
+pool: Hash, amount: u64, index: u64, rebate_code: Hash) -> Hash {
+    if amount > 0 {
+        let config = prior_terms(4);
+        let beneficiary = ckb::cell_lock_hash(source::input(3));
+        if (after.charge != 0) || (after.rebate != 0) || (amount > config.maximum_rebate) ||
+            !granted(config.permissions, RETURN_AFTER_SWAP) || (beneficiary == config.authority) {
+            return Hash::zero();
+        }
+        let buy = (intent.mode == 1) || (intent.mode == 10);
+        let asset = if buy { config.asset_b } else { config.asset_a };
+        let terms = new RebateTerms {
+            version: 1,
+            operation: inventory_deferred_operation_hash(),
+            asset,
+            beneficiary,
+            authority: config.authority,
+            amount,
+        };
+        if !held_rebate(index, rebate_code, terms) {
+            return Hash::zero();
+        }
+    }
+    return settlement_hash(intent, after, deployment, pool, 4, amount);
+}
+
+private fn settlement_hash(intent: InventoryIntent, after: InventoryDelta, deployment: InventoryDeployment, pool: Hash, profile: u64,
+reserved: u64) -> Hash {
     let lock = inventory_roles(deployment, pool, profile, false);
     if lock == Hash::zero() {
         return Hash::zero();
@@ -457,8 +488,8 @@ private fn settlement_hash(intent: InventoryIntent, after: InventoryDelta, deplo
     let before = new InventoryDelta { charge: intent.charge, rebate: intent.rebate };
     let first_delta = if buy { before } else { after };
     let second_delta = if buy { after } else { before };
-    let first = settle_lane(0, buy, config.asset_a, lock, wallet, first_delta);
-    let second = settle_lane(1, !buy, config.asset_b, lock, wallet, second_delta);
+    let first = settle_lane(0, buy, config.asset_a, lock, wallet, first_delta, if buy { 0 } else { reserved });
+    let second = settle_lane(1, !buy, config.asset_b, lock, wallet, second_delta, if buy { reserved } else { 0 });
     if !first.valid || !second.valid {
         return Hash::zero();
     }

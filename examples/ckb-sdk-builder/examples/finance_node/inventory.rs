@@ -7,8 +7,8 @@ use super::{
     concentrated_swaps::{Amount, Direction},
     inventory_curve::{Curve, CurveQuote, CurveSnapshot, FeeTerms},
     inventory_deployment::{
-        write_controller, write_return_controller, write_share_controller, DeploymentCode, LiquidityDeployment, QuoteDelivery,
-        ShareDeployment,
+        write_controller, write_deferred_controller, write_return_controller, write_share_controller, DeploymentCode,
+        LiquidityDeployment, QuoteDelivery, ShareDeployment,
     },
     protocol::{deploy_and_fund, issue_asset, token_cell, value},
     route_quote_rpc::{observe_freshness, QuoteFreshness},
@@ -44,6 +44,10 @@ const ASSERTION: i64 = CellScriptRuntimeError::AssertionFailed.code() as i64;
 const CHILD_DEPENDENCY: usize = 5;
 const ADJUSTMENT_DEPENDENCY: usize = CHILD_DEPENDENCY + 1;
 
+#[path = "inventory_deferred.rs"]
+mod deferred;
+#[path = "../../../finance_client/deferred_rebate.rs"]
+mod deferred_rebate;
 #[path = "inventory_liquidity.rs"]
 mod liquidity;
 #[path = "inventory_returns.rs"]
@@ -57,15 +61,16 @@ pub(super) enum Profile {
     Liquidity,
     ReturnDeltas,
     Shares,
+    Deferred,
 }
 
 impl Profile {
     fn liquidity(self) -> bool {
-        self != Self::Swap
+        matches!(self, Self::Liquidity | Self::ReturnDeltas | Self::Shares)
     }
 
     fn return_deltas(self) -> bool {
-        matches!(self, Self::ReturnDeltas | Self::Shares)
+        matches!(self, Self::ReturnDeltas | Self::Shares | Self::Deferred)
     }
 }
 
@@ -91,6 +96,7 @@ struct Programs {
     callback: Option<Program>,
     adjustment: Option<Program>,
     shares: Option<shares::Programs>,
+    rebate: Option<Program>,
     profile: Profile,
 }
 
@@ -106,6 +112,7 @@ impl Programs {
     ) -> Result<Self> {
         let return_deltas = profile.return_deltas();
         let shared = profile == Profile::Shares;
+        let deferred = profile == Profile::Deferred;
         let artifacts = node.run_dir.join("artifacts");
         let compile = |package: &Path, name: &str, entry| {
             Program::compile_entry(package, name, EntrySelection::Action(entry), cellc, node, &artifacts)
@@ -115,7 +122,9 @@ impl Programs {
             Route::Child => Some(compile(
                 &root.join("inventory-hook"),
                 "inventory-child-result",
-                if shared {
+                if deferred {
+                    "deferred_child"
+                } else if shared {
                     "share_child"
                 } else if return_deltas {
                     "return_child"
@@ -127,7 +136,9 @@ impl Programs {
             Route::Receipt => Some(compile(
                 &root.join("inventory-hook"),
                 "inventory-receipt-type",
-                if shared {
+                if deferred {
+                    "deferred_receipt"
+                } else if shared {
                     "share_receipt"
                 } else if return_deltas {
                     "return_receipt"
@@ -187,7 +198,15 @@ impl Programs {
         let package = root.join(format!("inventory-parent-{}", route.name()));
         let deployment =
             DeploymentCode { custody: hash(custody.code()), asset: hash(asset.code()), signer: node.secp_code.as_slice().try_into()? };
-        let shares = if shared {
+        let rebate = if deferred {
+            Some(Program::compile(&root.join("deferred-rebate"), "inventory-deferred-rebate", false, cellc, node, &artifacts)?)
+        } else {
+            None
+        };
+        let shares = if let Some(rebate) = &rebate {
+            write_deferred_controller(&package, deployment, delivery, hash(rebate.code())).map_err(anyhow::Error::from_boxed)?;
+            None
+        } else if shared {
             let share = compile(&root.join("inventory-share"), "inventory-share", "verify".into())?;
             let minimum = Program::compile(&root.join("minimum"), "inventory-minimum", false, cellc, node, &artifacts)?;
             let liquidity = liquidity.context("missing liquidity deployment")?;
@@ -205,13 +224,14 @@ impl Programs {
             None
         };
         let name = format!("inventory-controller-{}", route.name());
-        Ok(Self { controller: compile(&package, &name, "verify".into())?, callback, adjustment, shares, profile })
+        Ok(Self { controller: compile(&package, &name, "verify".into())?, callback, adjustment, shares, rebate, profile })
     }
 
     fn installed<'a>(&'a self, asset: &'a Program, custody: &'a Program) -> Vec<&'a Program> {
         let mut installed = vec![&self.controller, asset, custody];
         installed.extend(&self.callback);
         installed.extend(&self.adjustment);
+        installed.extend(&self.rebate);
         if let Some(shares) = &self.shares {
             installed.extend([&shares.share, &shares.minimum]);
         }
@@ -301,7 +321,7 @@ impl Trade {
         controller: &Program,
         expected: [u8; 32],
         after: Option<ExtensionAdjustment>,
-        shares: Option<[u64; 2]>,
+        extra: &[u64],
     ) -> Result<packed::WitnessArgs> {
         let words = |effect| {
             Ok::<[Arg; 2], anyhow::Error>(match effect {
@@ -315,9 +335,7 @@ impl Trade {
         if let Some(after) = after {
             args.extend(words(after)?);
         }
-        if let Some(shares) = shares {
-            args.extend(shares.map(Arg::U64));
-        }
+        args.extend(extra.iter().copied().map(Arg::U64));
         args.push(Arg::Hash(expected));
         controller.witness(&args)
     }
@@ -454,11 +472,18 @@ fn genesis_with_permissions(
         outputs.push(shares.cell(&identity, shares.minimum.script(&[]), shares::MINIMUM)?);
     }
     let order = Trade { mode: 0, specified: 0, limit: 0, extension: ExtensionAdjustment::None };
+    let extra: &[u64] = if shared {
+        &[0, 0]
+    } else if programs.profile == Profile::Deferred {
+        &[0]
+    } else {
+        &[]
+    };
     let witness = order.witness_order(
         &programs.controller,
         [0; 32],
         programs.profile.return_deltas().then_some(ExtensionAdjustment::None),
-        shared.then_some([0, 0]),
+        extra,
     )?;
     let tx = node.build(&inputs, outputs, 12, vec![witness])?;
     if programs.profile == Profile::ReturnDeltas && permissions == returns::ALL_RETURNS {
@@ -484,6 +509,7 @@ fn genesis_with_permissions(
 struct Candidate {
     transaction: TransactionView,
     balances: [u128; 10],
+    rebate: Option<deferred_rebate::EncodedTerms>,
     observed: Option<(ObservedInventory, InventoryPricing)>,
 }
 
@@ -528,6 +554,7 @@ impl ObservedInventory {
             Profile::ReturnDeltas => {
                 InventorySnapshot::inspect_profile(origin, roles, deployment, metadata, InventoryProfile::ReturnDeltas)?
             }
+            Profile::Deferred => InventorySnapshot::inspect_profile(origin, roles, deployment, metadata, InventoryProfile::Deferred)?,
             Profile::Shares => InventorySnapshot::inspect_profile(origin, roles, deployment, metadata, InventoryProfile::Shares)?,
         };
         let observed = Self { origin, inputs, code, snapshot };
@@ -627,6 +654,11 @@ fn swap_candidate(
     after: ExtensionAdjustment,
     quote: CurveQuote,
 ) -> Result<Candidate> {
+    let settlement = swap_postings(node, pool, trade, after, quote)?;
+    build_result_candidate(node, programs, asset, pool, trade, after, settlement)
+}
+
+fn swap_postings(node: &Backend, pool: &Pool, trade: Trade, after: ExtensionAdjustment, quote: CurveQuote) -> Result<Settlement> {
     let sold = trade.sold();
     let bought = 1 - sold;
     let mut balances = wallet_balances(node, pool)?;
@@ -650,8 +682,7 @@ fn swap_candidate(
             balances[8 + bought] = balances[8 + bought].checked_sub(rebate).context("unfunded after-swap rebate")?;
         }
     }
-    let settlement = Settlement { fields: quote_fields(quote)?, balances, curve: pool.curve, state: quote.next };
-    build_result_candidate(node, programs, asset, pool, trade, after, settlement)
+    Ok(Settlement { fields: quote_fields(quote)?, balances, curve: pool.curve, state: quote.next })
 }
 
 fn build_candidate(
@@ -674,10 +705,16 @@ fn build_result_candidate(
     after: ExtensionAdjustment,
     quote: Settlement,
 ) -> Result<Candidate> {
-    build_execution(node, programs, asset, pool, trade, after, quote, None)
+    build_execution(node, programs, asset, pool, trade, after, quote, ExecutionExtra::Ordinary)
 }
 
-#[allow(clippy::too_many_arguments)] // Quote and independently constructed share transaction roles.
+enum ExecutionExtra {
+    Ordinary,
+    Shares(shares::Movement),
+    Deferred(u64),
+}
+
+#[allow(clippy::too_many_arguments)] // Quote and independently constructed transaction roles.
 fn build_execution(
     node: &Backend,
     programs: &Programs,
@@ -686,13 +723,21 @@ fn build_execution(
     trade: Trade,
     after: ExtensionAdjustment,
     quote: Settlement,
-    share: Option<shares::Movement>,
+    extra: ExecutionExtra,
 ) -> Result<Candidate> {
     let quote_payload = std::iter::once(1).chain(quote.fields.into_iter().flat_map(u64::to_le_bytes)).collect::<Vec<_>>();
     let return_deltas = programs.profile.return_deltas();
     let shared = programs.profile == Profile::Shares;
-    let share_args = shared.then(|| share.as_ref().map_or([0, 0], |movement| [movement.shares, movement.a_limit]));
-    let entry = trade.witness_order(&programs.controller, hash(&quote_payload), return_deltas.then_some(after), share_args)?;
+    let deferred = match &extra {
+        ExecutionExtra::Deferred(amount) => Some(*amount),
+        _ => None,
+    };
+    let share_args = match &extra {
+        ExecutionExtra::Shares(movement) => [movement.shares, movement.a_limit],
+        _ => [0, 0],
+    };
+    let extra_args = if shared { &share_args[..] } else { deferred.as_slice() };
+    let entry = trade.witness_order(&programs.controller, hash(&quote_payload), return_deltas.then_some(after), extra_args)?;
     let mut witnesses = vec![packed::WitnessArgs::default(); 14];
     for index in [0, 3, 12] {
         witnesses[index] = entry.clone();
@@ -706,41 +751,62 @@ fn build_execution(
         outputs[index].1 = Bytes::from(asset.data("AssetData", &[("amount", amount.to_le_bytes().to_vec())])?);
     }
     let mut inputs = pool.points.clone();
-    if let Some(movement) = share {
+    if let ExecutionExtra::Shares(movement) = extra {
         inputs.extend(movement.prior);
         outputs[11].1 = Bytes::from(movement.config);
         outputs.push(movement.successor);
     }
     let callback = if trade.mode >= 20 { &programs.adjustment } else { &programs.callback };
+    let input_type = entry.input_type().to_opt().context("missing signed inventory entry")?.raw_data();
+    let predecessor = &pool.points[0];
+    let pool_hash = pool.identity.calc_script_hash();
+    let deferred_operation =
+        deferred.map(|_| deferred_rebate::operation(pool_hash.unpack(), predecessor, &prior_book, &next_book, &input_type));
     if let Some(receipt) = callback.as_ref().filter(|item| item.entry.ends_with("receipt")) {
-        let input_type = entry.input_type().to_opt().context("missing signed inventory entry")?.raw_data();
-        let predecessor = &pool.points[0];
-        let pool_hash = pool.identity.calc_script_hash();
-        let operation = hash(
-            [
-                &[if shared {
-                    3
-                } else if return_deltas {
-                    2
-                } else {
-                    1
-                }],
-                pool_hash.as_slice(),
-                predecessor.tx_hash().as_slice(),
-                predecessor.index().as_slice(),
-                &hash(&prior_book),
-                &hash(&next_book),
-                &hash(&input_type),
-            ]
-            .concat(),
-        );
+        let operation = deferred_operation.unwrap_or_else(|| {
+            hash(
+                [
+                    &[if shared {
+                        3
+                    } else if return_deltas {
+                        2
+                    } else {
+                        1
+                    }],
+                    pool_hash.as_slice(),
+                    predecessor.tx_hash().as_slice(),
+                    predecessor.index().as_slice(),
+                    &hash(&prior_book),
+                    &hash(&next_book),
+                    &hash(&input_type),
+                ]
+                .concat(),
+            )
+        });
         let data = receipt.data("InventoryQuoteReceipt", &[("operation", operation.to_vec()), ("quote", quote_payload)])?;
         let (output, bytes) = cell(outputs[3].0.lock(), Some(receipt.script(pool_hash.as_slice())), data);
         let occupied = output.occupied_capacity(Capacity::bytes(bytes.len())?)?;
         outputs.push((output.as_builder().capacity(occupied.as_u64()).build(), bytes));
     }
+    let rebate = if let Some(amount) = deferred.filter(|amount| *amount > 0) {
+        let rebate = programs.rebate.as_ref().context("missing deferred custody Lock")?;
+        let bought = 1 - trade.sold();
+        let asset = outputs[3 + bought].0.type_().to_opt().context("missing deferred rebate asset")?;
+        let terms = deferred_rebate::RebateTerms {
+            operation: deferred_operation.context("missing deferred operation")?,
+            asset: asset.calc_script_hash().unpack(),
+            beneficiary: outputs[3 + bought].0.lock().calc_script_hash().unpack(),
+            authority: outputs[12].0.lock().calc_script_hash().unpack(),
+            amount,
+        }
+        .encode(&rebate.metadata)?;
+        outputs.push(cell(rebate.script(&terms.commitment()), Some(asset), u128::from(amount).to_le_bytes().to_vec()));
+        Some(terms)
+    } else {
+        None
+    };
     let transaction = node.build(&inputs, outputs, 13, witnesses)?;
-    Ok(Candidate { transaction, balances: quote.balances, observed: None })
+    Ok(Candidate { transaction, balances: quote.balances, rebate, observed: None })
 }
 
 fn redirect(tx: &TransactionView, from: usize, to: usize, asset: &Program) -> Result<TransactionView> {
@@ -961,14 +1027,23 @@ pub(super) fn run(
     profile: Profile,
 ) -> Result<()> {
     let root = node.run_dir.join("packages/finance");
-    for package in ["inventory-settlement", "inventory-curve", "inventory-hook", "inventory-share", "minimum", "asset", "layouts"] {
+    for package in [
+        "inventory-settlement",
+        "inventory-curve",
+        "inventory-hook",
+        "inventory-share",
+        "deferred-rebate",
+        "minimum",
+        "asset",
+        "layouts",
+    ] {
         copy_package(&repository.join("examples/finance").join(package), &root.join(package))?;
     }
     copy_package(&repository.join("examples/finance_math"), &node.run_dir.join("packages/finance_math"))?;
     // Freeze each executable package's environment before a dependent
     // compilation locks its manifest. The hook and Share Type are also
     // dependencies of the controller.
-    for package in ["inventory-settlement", "inventory-hook", "inventory-share", "minimum", "asset"] {
+    for package in ["inventory-settlement", "inventory-hook", "inventory-share", "deferred-rebate", "minimum", "asset"] {
         pin_environment(&root.join(package), &node.chain, &node.genesis)?;
     }
     let artifacts = node.run_dir.join("artifacts");
@@ -983,7 +1058,9 @@ pub(super) fn run(
     let asset = Program::compile(&root.join("asset"), "inventory-asset", true, cellc, node, &artifacts)?;
     let genesis_dependencies = node.deps.clone();
     let mut reference = None;
-    for route in [Route::Direct, Route::Child, Route::Receipt] {
+    let routes: &[Route] =
+        if profile == Profile::Deferred { &[Route::Child, Route::Receipt] } else { &[Route::Direct, Route::Child, Route::Receipt] };
+    for &route in routes {
         node.deps.clone_from(&genesis_dependencies);
         let programs = Programs::compile(node, &root, cellc, &custody, &asset, route, profile)?;
         for program in programs.installed(&asset, &custody) {
@@ -991,6 +1068,7 @@ pub(super) fn run(
         }
         eprintln!("[finance-node] running inventory settlement route {}", route.name());
         let balances = match profile {
+            Profile::Deferred => deferred::exercise(node, &programs, &asset, &custody, route)?,
             Profile::ReturnDeltas => returns::exercise(node, &programs, &asset, &custody, route, &genesis_dependencies)?,
             Profile::Shares => shares::exercise(node, &programs, &asset, &custody, route)?,
             Profile::Liquidity => liquidity::exercise(node, &programs, &asset, &custody, route)?,

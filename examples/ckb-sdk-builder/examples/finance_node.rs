@@ -309,6 +309,7 @@ struct Options {
     inventory: bool,
     inventory_liquidity: bool,
     inventory_return_deltas: bool,
+    inventory_deferred_rebates: bool,
     inventory_shares: bool,
     native_settlement: bool,
     native_pool: bool,
@@ -369,6 +370,7 @@ impl Options {
             inventory: false,
             inventory_liquidity: false,
             inventory_return_deltas: false,
+            inventory_deferred_rebates: false,
             inventory_shares: false,
             native_settlement: false,
             native_pool: false,
@@ -470,10 +472,12 @@ impl Options {
                     };
                     value.inventory_liquidity = next == "inventory-liquidity";
                     value.inventory_return_deltas = next == "inventory-return-deltas";
+                    value.inventory_deferred_rebates = next == "inventory-deferred-rebates";
                     value.inventory_shares = next == "inventory-shares";
                     value.inventory = next == "inventory-settlement"
                         || value.inventory_liquidity
                         || value.inventory_return_deltas
+                        || value.inventory_deferred_rebates
                         || value.inventory_shares;
                     value.native_settlement = next == "native-settlement";
                     value.native_pool = next == "native-pool";
@@ -502,9 +506,9 @@ impl Options {
                     value.c4 = next == "complete-c4";
                     value.include_orders = match next.as_str() {
                         "complete" | "complete-c4" | "operations" | "wallet-deadlines" => true,
-                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
+                        "pool-route" | "concentrated-pool" | "concentrated-unified" | "concentrated-position-migration" | "concentrated-position-migration-split" | "concentrated-position-migration-unified" | "split-route" | "fee-tiers" | "fee-treasury" | "fee-extension" | "hook-lifecycle-child" | "hook-lifecycle-type" | "inventory-settlement" | "inventory-liquidity" | "inventory-return-deltas" | "inventory-deferred-rebates" | "inventory-shares" | "native-settlement" | "native-pool" | "backed-claims" | "liquidity-migration" | "authorized-pool-migration" | "temporal" | "lp-portfolio" | "signed-intent" | "signed-batch-intent" | "signed-claim-intent" | "signed-native-claim-intent" | "signed-position-intent" => false,
                         _ if value.mixed_pool_route.is_some() || value.price_observation || value.native_pool_storage || value.native_pool_retirement.is_some() || value.concentrated_wallet_settlement.is_some() || value.claim_swap_batch.is_some() => false,
-                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-shares, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
+                        _ => bail!("lane must be complete, complete-c4, pool-route, operations, concentrated-pool, concentrated-unified, concentrated-delegated-payment, concentrated-credit-forfeiture, concentrated-observation-split, concentrated-observation-unified, concentrated-position-migration, concentrated-position-migration-split, concentrated-position-migration-unified, split-route, mixed-pool-route, mixed-pool-route-unified, mixed-pool-split-route, mixed-pool-split-route-unified, fee-tiers, fee-treasury, fee-extension, hook-lifecycle-child, hook-lifecycle-type, inventory-settlement, inventory-liquidity, inventory-return-deltas, inventory-deferred-rebates, inventory-shares, native-settlement, native-pool, native-pool-retirement, native-pool-atomic-retirement, native-pool-storage, backed-claims, claim-swap-batch, mixed-claim-swap, concentrated-claim-batch, concentrated-governed-fees, concentrated-protocol-treasury, concentrated-independent-treasury, concentrated-protocol-claims, concentrated-independent-claims, liquidity-migration, authorized-pool-migration, temporal, wallet-deadlines, lp-portfolio, signed-intent, signed-batch-intent, signed-claim-intent, signed-native-claim-intent or signed-position-intent"),
                     }
                 }
                 "--profile" => {
@@ -654,6 +658,8 @@ impl Options {
             "inventory-shares"
         } else if self.inventory_return_deltas {
             "inventory-return-deltas"
+        } else if self.inventory_deferred_rebates {
+            "inventory-deferred-rebates"
         } else if self.inventory_liquidity {
             "inventory-liquidity"
         } else if self.inventory {
@@ -732,10 +738,12 @@ fn application_source_hashes() -> Value {
         ("finance_node/inventory.rs", include_str!("finance_node/inventory.rs")),
         ("finance_node/inventory_liquidity.rs", include_str!("finance_node/inventory_liquidity.rs")),
         ("finance_node/inventory_returns.rs", include_str!("finance_node/inventory_returns.rs")),
+        ("finance_node/inventory_deferred.rs", include_str!("finance_node/inventory_deferred.rs")),
         ("finance_node/inventory_shares.rs", include_str!("finance_node/inventory_shares.rs")),
         ("finance_client/inventory_curve.rs", include_str!("../../finance_client/inventory_curve.rs")),
         ("finance_client/inventory_route.rs", include_str!("../../finance_client/inventory_route.rs")),
         ("finance_client/inventory_deployment.rs", include_str!("../../finance_client/inventory_deployment.rs")),
+        ("finance_client/deferred_rebate.rs", include_str!("../../finance_client/deferred_rebate.rs")),
         (
             "finance/inventory-settlement/controller-template.cell",
             include_str!("../../finance/inventory-settlement/controller-template.cell"),
@@ -1201,6 +1209,8 @@ fn execute(options: &Options) -> Result<()> {
                 inventory::Profile::Shares
             } else if options.inventory_return_deltas {
                 inventory::Profile::ReturnDeltas
+            } else if options.inventory_deferred_rebates {
+                inventory::Profile::Deferred
             } else if options.inventory_liquidity {
                 inventory::Profile::Liquidity
             } else {

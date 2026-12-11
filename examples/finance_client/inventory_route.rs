@@ -29,6 +29,7 @@ pub enum InventoryProfile {
     Wallet,
     ReturnDeltas,
     Shares,
+    Deferred,
 }
 
 const BEFORE_SWAP: u64 = 1 << 6;
@@ -52,6 +53,7 @@ impl InventoryProfile {
             Self::Wallet => return Ok(()),
             Self::ReturnDeltas => &["after_charge", "after_rebate"],
             Self::Shares => &["after_charge", "after_rebate", "shares", "a_limit"],
+            Self::Deferred => &["after_charge", "after_rebate", "deferred"],
         };
         let entry = metadata.actions.iter().find(|action| action.name == "verify").context("missing inventory swap entry")?;
         let words = ["mode", "specified", "limit", "charge", "rebate"].into_iter().chain(middle.iter().copied());
@@ -66,7 +68,7 @@ impl InventoryProfile {
     fn valid_permissions(self, permissions: u64) -> bool {
         match self {
             Self::Wallet => permissions <= 3,
-            Self::ReturnDeltas | Self::Shares => {
+            Self::ReturnDeltas | Self::Shares | Self::Deferred => {
                 let supported = CALLBACKS.into_iter().chain(RETURNS).fold(0, |mask, flag| mask | flag);
                 permissions & !supported == 0
                     && CALLBACKS
@@ -118,6 +120,7 @@ pub struct InventorySnapshot {
     fee_balances: [[u128; 2]; 2],
     configuration: packed::OutPoint,
     authority: packed::OutPoint,
+    separate_authority: bool,
     extension_vaults: [packed::OutPoint; 2],
     deployment: InventoryDeployment,
     profile: InventoryProfile,
@@ -248,6 +251,7 @@ impl InventorySnapshot {
             fee_balances: [amounts[2], amounts[3]],
             configuration: config.out_point.clone(),
             authority: authority.out_point.clone(),
+            separate_authority: authority.output.lock() != wallet_lock,
             extension_vaults: [cells[9].out_point.clone(), cells[10].out_point.clone()],
             deployment,
             profile,
@@ -279,11 +283,28 @@ impl InventorySnapshot {
         self.quote_with_effects(sold, trade, InventoryEffects::before_only(adjustment))
     }
 
+    /// Admit a future rebate separately from the liquid curve quote.
+    pub fn check_deferred_rebate(&self, sold: Identity, after: ExtensionAdjustment, amount: u64) -> Result<()> {
+        ensure!(self.profile == InventoryProfile::Deferred, "inventory deployment has no deferred rebate entry");
+        if amount == 0 {
+            return Ok(());
+        }
+        ensure!(
+            after == ExtensionAdjustment::None && self.separate_authority,
+            "deferred rebate requires separate signer Locks and no immediate after-swap result"
+        );
+        let side = self.currencies.iter().position(|asset| *asset == sold).context("sold currency is outside the inventory pool")?;
+        self.check_effect(1 - side, ExtensionAdjustment::Rebate(amount.into()), [RETURN_AFTER_SWAP; 2], "deferred after-swap")?;
+        Ok(())
+    }
+
     pub fn quote_with_effects(&self, sold: Identity, trade: Trade, effects: InventoryEffects) -> Result<InventoryPricing> {
         let side = self.currencies.iter().position(|asset| *asset == sold).context("sold currency is outside the inventory pool")?;
         let [charge_grant, rebate_grant, after_grant] = match self.profile {
             InventoryProfile::Wallet => [1, 2, 0],
-            InventoryProfile::ReturnDeltas | InventoryProfile::Shares => [RETURN_BEFORE_SWAP, RETURN_BEFORE_SWAP, RETURN_AFTER_SWAP],
+            InventoryProfile::ReturnDeltas | InventoryProfile::Shares | InventoryProfile::Deferred => {
+                [RETURN_BEFORE_SWAP, RETURN_BEFORE_SWAP, RETURN_AFTER_SWAP]
+            }
         };
         let rebate = self.check_effect(side, effects.before, [charge_grant, rebate_grant], "before-swap")?;
         self.check_effect(1 - side, effects.after, [after_grant; 2], "after-swap")?;
@@ -295,7 +316,7 @@ impl InventorySnapshot {
         let terms = FeeTerms { schedule: self.schedule, proposed_bps: None, extension: effects.before };
         let quote = match self.profile {
             InventoryProfile::Wallet => self.curve.quote(self.state, direction, amount, terms),
-            InventoryProfile::ReturnDeltas | InventoryProfile::Shares => {
+            InventoryProfile::ReturnDeltas | InventoryProfile::Shares | InventoryProfile::Deferred => {
                 self.curve.quote_with_after_delta(self.state, direction, amount, terms, effects.after)
             }
         }

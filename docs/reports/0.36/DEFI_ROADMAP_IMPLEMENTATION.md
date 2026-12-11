@@ -47,7 +47,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#68](https://github.com/CellScript-Labs/CellScript/issues/68) | The [capacity SDK](../../../examples/finance_client/native_capacity.rs) separates tradable principal, occupied storage, claim backing and fees. Pinned-node evidence covers native claim issue and redemption, a [native CKB/token pool](../../../examples/ckb-sdk-builder/README.md#native-ckb-pool-custody), both swap modes and directions, LP entry and partial and full holder withdrawal. [Claim-funded native swaps](#claim-funded-native-pool-swaps) exercise all four direction and amount combinations in signed CKB-VM transactions and commit them on the pinned private node. [Owner-funded storage](#owner-funded-native-pool-storage) grows, contracts and closes an auxiliary pool page with exact refunds. The two [core retirement deployments](#native-pool-retirement) burn their minimum LP and refund deposits on the pinned node, including re-inclusion after rollback and a matched architecture comparison. |
 | [#69](https://github.com/CellScript-Labs/CellScript/issues/69) | The [matched check-only swap](../../../examples/finance/hook-policy/README.md) uses two exact children or a separate Type receipt with the same authorization, predicates and settlement. Both routes now have an [origin-bound persistent lifecycle profile](../../../examples/finance/hook-lifecycle/README.md) with distinct selectors for all ten check-only callbacks. The [pinned lifecycle comparison](#pinned-node-check-only-lifecycle) commits both routes in Developer and Architect modes. The separate [inventory result profile](#permissioned-inventory-return-deltas) exercises all four returned-delta permissions. |
 | [#70](https://github.com/CellScript-Labs/CellScript/issues/70) | The [fee SDK](../../../examples/finance_client/swap_fees.rs) covers bounded fee quotes, LP and protocol splits, and extension charges and rebates in 2,160 independent BigInt cases. The [fixed-fee node lane](../../../examples/ckb-sdk-builder/README.md#fixed-pool-fee-tiers) settles both directions and amount modes at three live fee tiers. The [governed fee profile](../../../examples/finance/fee-hook/README.md) admits scoped per-swap rates and signed state updates in both hook routes. The [protocol treasury](../../../examples/finance/protocol-fees/README.md) has signed and pinned-node evidence for mixed CKB/token vaults, beneficiary collection and wallet LP operations. The [extension treasury](../../../examples/finance/extension-fees/README.md) settles independent charges and prefunded rebates in signed mixed-pair CKB-VM swaps and on the pinned node under both rate routes. The [offline deployment builder](../../../examples/ckb-sdk-builder/README.md#build-a-governed-fee-deployment) exports both routes in Developer and Architect modes. The [governed concentrated pool](#governed-concentrated-lp-fees) commits an exact fee policy, authenticates signed updates and per-operation rate selection, and settles cross-tick LP accrual. The [concentrated protocol treasury](#concentrated-protocol-fee-custody) separates protocol accrual from LP growth and pays the signing beneficiary out of real reserves. The [matched custody comparison](#matched-concentrated-treasury-custody) covers in-pool and independent reserves under the same signed policy, trades and collections. Both custody models support [reserve-backed protocol fee Claims](#matched-concentrated-protocol-fee-claims). [Concentrated extension settlement](#matched-concentrated-extension-settlement) compares a Type and a child under signed wallet limits and independent backing. The same comparison covers [Claim-funded extension settlement](#claim-funded-concentrated-extension-settlement), including separate rebates and a full Claim redemption. The [signed two-owner batches](#ordered-two-owner-concentrated-extension-settlement) settle extension charges and rebates in one live pool. The [mixed Claim and wallet batches](#ordered-mixed-claim-and-wallet-extension-settlement) apply both funding orders and reconcile independent reserve successors in both deployments. |
-| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. The [version 2 inventory profile](#permissioned-inventory-return-deltas) settles separately granted before-swap, after-swap, post-add and post-remove results. The [version 3 inventory profile](#shared-inventory-lp-acceptance) adds independent LP issuance, transfer and redemption. Permission updates and deferred return settlement remain open. |
+| [#71](https://github.com/CellScript-Labs/CellScript/issues/71) | The [linear inventory library](../../../examples/finance/inventory-curve/README.md) quotes both directions and amount modes against independent per-unit summation. Signed VM fixtures and the [pinned private node lane](#pinned-node-inventory-settlement) exercise direct, exact-child and receipt Type settlement against the same reserve, fee and authorization rules. The [owner-funded inventory lifecycle](#owner-funded-inventory-lifecycle) also reconciles stock changes, post-liquidity charges and rebates, donations and both extension asset withdrawals. The [version 2 inventory profile](#permissioned-inventory-return-deltas) settles separately granted before-swap, after-swap, post-add and post-remove results. The [version 3 inventory profile](#shared-inventory-lp-acceptance) adds independent LP issuance, transfer and redemption. The [deferred rebate profile](#funded-deferred-inventory-rebates) reserves a separately authorised bought-asset rebate and supports later redemption or mutual cancellation. Permission updates remain open. |
 | [#72](https://github.com/CellScript-Labs/CellScript/issues/72) | The [time observation client](../../../examples/finance_client/time_observation.rs) decodes the six input `since` domains, binds supplied Header bytes to the transaction dependency index and applies a local wallet cutoff. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#ckb-temporal-admission) shows immature and mature admission for all six domains and includes an unchanged historical HeaderDep after a wallet-only deadline. The existing typed runtime-view tests exercise the CKB-VM readers. The [wallet cutoff fixture](#wallet-deadlines-for-orders-and-signed-intents) applies the client policy to an escrow order and both signed swap intent modes. An upper chain expiry requires an additional agreed source of freshness. |
 | [#73](https://github.com/CellScript-Labs/CellScript/issues/73) | The [client history](../../../examples/finance_client/price_history.rs) computes time-weighted price, tick and active liquidity. The independent model checks 820 irregular windows. The node adapters reconstruct [constant-product](../../../examples/finance_client/pool_history.rs) and [concentrated](../../../examples/finance_client/concentrated_history.rs) state through rollback and reinclusion. The [wallet consumer](../../../examples/finance_client/price_consumer.rs) binds a constant-product window to the exact pool, asset direction and live predecessor, then applies a price floor to a signed node transaction. The concentrated node lane integrates six intervals with active liquidity from confirmed states and checks the stale-window response. The [concentrated wallet consumer](#historical-price-limits-in-concentrated-wallet-swaps) writes directional price limits into signed swap receipts in both amount modes. The [persistent price reader](#persistent-price-history-for-long-lived-pools) resumes authenticated observations across restart, rollback and reinclusion for both pool models. The [on-chain observation page](#on-chain-concentrated-price-observation-pages) maintains a bounded pool-linked cumulative history. Both publication architectures feed the [external price-gated escrow](#external-price-gated-escrow), which pays a beneficiary from an authenticated window or returns funding through an absolute-block refund. |
 | [#74](https://github.com/CellScript-Labs/CellScript/issues/74) | The [LP portfolio client](../../../examples/finance_client/share_portfolio.rs) observes exact-owner constant-product LP holdings and emits read-only deltas across node tips. The [private-node fixture](../../../examples/ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations) confirms partial transfer, rollback and reinclusion, increase, merge, partial redemption and holder exit. The [range fixture](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) also executes ownership change and refunds capacity to the new owner after principal and fee settlement. The [read-only Position watcher](../../../examples/finance_client/concentrated_position_watch.rs) follows the exact Type and verifies the indexed owner and pool. The signed CKB-VM lifecycle is replayed as blocks to observe transfer, closure, rollback and re-inclusion. The [live fee quote](#live-concentrated-position-fee-quotes) follows the current Position and reserve Cells into the collection builder. The [fee-collection mandate](#delegated-position-fee-collection) exercises one delegated Position operation. [Shared subscriptions](#non-custodial-position-subscriptions) give multiple local subscribers versioned snapshots with branch continuity. The subscription profile uses best-effort off-chain delivery. Independent integrator evidence remains open. |
@@ -6257,3 +6257,66 @@ The Developer report SHA-256 is
 `69167495ae50960ff3b3dad462c7185b2031e4ceb319e2405d1dd200c16bcb8f`.
 The Architect report SHA-256 is
 `af02a921de2fd7b94019b2b9f4003f2293406b6e536dbeb9369c73ec790a77ef`.
+
+### Funded deferred inventory rebates
+
+The separate deferred inventory deployment adds a bought-asset rebate
+that is posted into a fully funded Cell. Its swap verifies the signed
+limits from the liquid wallet credit. The extension vault funds the entire
+additional amount in the same transaction. The rebate Lock commits the
+exact inventory operation and both parties, and the SDK retains the issued
+OutPoint with the encoded terms. A later spend either pays the trader or
+returns the asset to the authority with both signatures. Cancellation uses
+the authority's capacity for its asset output and refunds the held storage
+to the trader.
+
+Both deployments verify the same immediate curve result and apply the same
+permission, balance and terminal Lock rules. The exact child returns the
+result through the existing pinned IPC adapter. The receipt deployment
+publishes the result with its operation commitment in a separate Cell. The
+funded rebate is created in both deployments. Creating a persistent
+asset-backed obligation is a change in settlement timing. The result
+transport is an independent architectural choice.
+
+The CKB-VM fixture executes a buy with 2 liquid units and 2 reserved units,
+then a sell with 25 liquid units and 1 reserved unit. It later redeems the
+buy rebate and cancels the sell rebate. Each route also checks a zero-return
+baseline and rejects an ungranted return, an excessive reservation, a
+wrong Lock, premature credit toward the signed output floor, a foreign
+operation witness and a cancellation signed by the wrong party. Existing
+inventory swap and liquidity VM cases continue to pass.
+
+The pinned-node Developer and Architect runs each committed 18
+transactions and returned the same signed bytes within each delivery
+route. They rejected two signed cases per route for a double credit
+and foreign closing terms. The paired checker reconciles the two live
+curve quotes, the separate token reservations and the redeemed and
+cancelled OutPoints. It replays 10 frozen Developer bundles and verifies
+all seven Architect ELFs with source checking. It also rejects a changed
+reported rebate amount and a quote reference at the commitment height.
+
+| Pinned-node operation | Exact-child cycles | Receipt Type cycles | Exact-child signed bytes | Receipt Type signed bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Buy and reserve 2 | 3,933,992 | 3,907,845 | 4,920 | 5,251 |
+| Sell and reserve 1 | 3,974,518 | 3,901,737 | 4,920 | 5,251 |
+| Redeem the buy rebate | 1,689,859 | 1,676,683 | 1,019 | 1,019 |
+| Cancel the sell rebate | 3,361,226 | 3,350,213 | 1,156 | 1,156 |
+
+Receipt delivery saved cycles on both issuances and added 331 bytes
+to each signed issuance. The terminal spends execute the same funded
+rebate Lock and native signer groups in both deployments.
+
+The Rust SDK needed a named-field encoder for ordinary fixed Molecule
+structs used inside entry witnesses. The added encoder uses the same
+metadata-derived layout, field widths and canonical value checks as the
+existing Cell data codec. The live inventory reader also admits the exact
+new witness shape and checks the deferred reserve independently of the
+route's liquid quote. Both deployments use the existing source grammar,
+entry ABI and frozen package closure.
+
+The Developer report SHA-256 is
+`4b94fa296735042cda80725f399ac4de62141c31d5efa84ddd2e260ffedebf39`.
+The Architect report SHA-256 is
+`1ed8d770dbc7990717d89a05c3830a48f881800c1560963293239d9c2137fddf`.
+
+[Deferred custody and terms](../../../examples/finance/deferred-rebate/README.md) · [Pinned-node commands](../../../examples/ckb-sdk-builder/README.md#funded-deferred-inventory-rebates)

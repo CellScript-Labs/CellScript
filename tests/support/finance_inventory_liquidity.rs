@@ -69,7 +69,9 @@ fn liquidity_sequence(route: Delivery) -> Vec<(u64, usize)> {
     let temporary = tempfile::tempdir().unwrap();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let root = temporary.path().join("finance");
-    for package in ["inventory-hook", "inventory-curve", "inventory-settlement", "inventory-share", "asset", "layouts"] {
+    for package in
+        ["inventory-hook", "inventory-curve", "inventory-settlement", "inventory-share", "deferred-rebate", "asset", "layouts"]
+    {
         copy_package(&examples.join("finance").join(package), &root.join(package));
     }
     copy_package(&examples.join("finance_math"), &temporary.path().join("finance_math"));

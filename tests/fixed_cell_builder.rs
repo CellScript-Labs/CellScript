@@ -1,5 +1,5 @@
 #![cfg(feature = "cli")]
-use cellscript::fixed_cell_builder::{encode_fixed_cell_data, fixed_cell_contracts};
+use cellscript::fixed_cell_builder::{encode_fixed_cell_data, encode_fixed_struct_data, fixed_cell_contracts};
 use std::{collections::BTreeMap, process::Command};
 
 const SOURCE: &str = r#"
@@ -14,6 +14,31 @@ resource Dynamic has store { value: Vec<u8>, }
 resource __proto__ has store { value: u8, }
 action inspect() -> u64 {  return 0; }
 "#;
+
+#[test]
+fn ordinary_fixed_witness_records_use_named_fields_and_their_declared_layout() {
+    let source = r#"
+module fixed_witness;
+struct Terms has fixed, serializable { amount: u64, recipient: Hash, }
+resource Packet has store { amount: u64, recipient: Hash, }
+action inspect(witness terms: Terms) -> u64 { return terms.amount; }
+"#;
+    let mut metadata = cellscript::compile_metadata(source, cellscript::CellScriptEdition::Edition2027, None).unwrap();
+    let amount = 17u64.to_le_bytes();
+    let recipient = [0x73; 32];
+    let fields = BTreeMap::from([("recipient".to_owned(), recipient.as_slice()), ("amount".to_owned(), amount.as_slice())]);
+    assert_eq!(encode_fixed_struct_data(&metadata, "Terms", &fields).unwrap(), [amount.as_slice(), &recipient].concat());
+    assert!(encode_fixed_cell_data(&metadata, "Terms", &fields).is_err());
+    assert!(encode_fixed_struct_data(&metadata, "Packet", &fields).is_err());
+    let mut short = fields.clone();
+    short.insert("recipient".into(), &recipient[..31]);
+    assert!(encode_fixed_struct_data(&metadata, "Terms", &short).is_err());
+    short.remove("recipient");
+    assert!(encode_fixed_struct_data(&metadata, "Terms", &short).is_err());
+    let terms = metadata.types.iter_mut().find(|definition| definition.name == "Terms").unwrap();
+    terms.fields[1].offset += 1;
+    assert!(encode_fixed_struct_data(&metadata, "Terms", &fields).is_err());
+}
 
 #[test]
 fn fixed_cell_codecs_match_source_order_and_reject_noncanonical_or_unsupported_inputs() {
@@ -47,7 +72,12 @@ fn fixed_cell_codecs_match_source_order_and_reject_noncanonical_or_unsupported_i
     .concat();
     assert_eq!(encode(&fields).unwrap(), expected);
     let contracts = fixed_cell_contracts(&metadata).unwrap();
-    assert_eq!(contracts.keys().collect::<Vec<_>>(), vec!["Packet", "__proto__"]);
+    assert_eq!(contracts.keys().collect::<Vec<_>>(), vec!["Aggregate", "Packet", "__proto__"]);
+    let embedded = 19u64.to_le_bytes();
+    assert_eq!(
+        encode_fixed_cell_data(&metadata, "Aggregate", &BTreeMap::from([("value".into(), embedded.as_slice())])).unwrap(),
+        embedded
+    );
     let packet = &contracts["Packet"];
     let decoded = packet.decode_fields(&expected).unwrap();
     for (name, value) in &fields {
@@ -72,7 +102,7 @@ fn fixed_cell_codecs_match_source_order_and_reject_noncanonical_or_unsupported_i
     let mut boolean = fields.clone();
     boolean.insert("flag".into(), vec![2]);
     assert!(encode(&boolean).is_err());
-    for ty in ["Plain", "Aggregate", "Dynamic", "toString", "Unknown"] {
+    for ty in ["Plain", "Dynamic", "toString", "Unknown"] {
         assert!(encode_fixed_cell_data(&metadata, ty, &BTreeMap::new()).is_err());
     }
     for mutation in 0..6 {
@@ -118,6 +148,7 @@ import * as sdk from './sdk/src/index.ts';
 const v = JSON.parse(fs.readFileSync(new URL('./vectors.json', import.meta.url)));
 assert.deepEqual(sdk.fixedCellContracts, v.contracts);
 assert.deepEqual([...sdk.encodeFixedCellData('__proto__', {value:Uint8Array.of(7)})], [7]);
+assert.deepEqual([...sdk.encodeFixedCellData('Aggregate', {value:Uint8Array.of(19,0,0,0,0,0,0,0)})], [19,0,0,0,0,0,0,0]);
 const fields = Object.fromEntries(Object.entries(v.fields).reverse().map(([name, bytes]) => [name, Uint8Array.from(bytes)]));
 const encode = input => sdk.encodeFixedCellData('Packet', input);
 assert.deepEqual([...encode(fields)], v.expected);
@@ -141,7 +172,7 @@ assert.throws(() => encode({...fields, bytes: [1, 2, 3]}));
 assert.throws(() => encode({...fields, extra: new Uint8Array()}));
 assert.throws(() => encode({...fields, [Symbol('extra')]: 1}));
 assert.throws(() => encode(Object.create(fields)));
-for (const type of ['Plain','Aggregate','Dynamic','toString','Unknown']) {
+for (const type of ['Plain','Dynamic','toString','Unknown']) {
   assert.throws(() => sdk.encodeFixedCellData(type, fields));
   assert.throws(() => sdk.decodeFixedCellData(type, Uint8Array.from(v.expected)));
 }

@@ -4,6 +4,8 @@ use super::*;
 use ckb_testtool::ckb_types::core::Capacity;
 use finance_inventory_hooks::{book_for_inventory, book_for_rate, digest, quote_payload, receipt_payload};
 
+#[path = "finance_inventory_deferred.rs"]
+mod deferred;
 #[path = "../../examples/finance_client/inventory_deployment.rs"]
 mod inventory_deployment;
 #[path = "finance_inventory_liquidity.rs"]
@@ -92,6 +94,7 @@ struct Fixture {
     adjustment: Option<Program>,
     asset: Program,
     custody: Program,
+    rebate: Option<Program>,
     pool: packed::Script,
     spare_a: packed::OutPoint,
     spare_b: packed::OutPoint,
@@ -100,14 +103,20 @@ struct Fixture {
 
 impl Fixture {
     fn new(root: &Path, route: Delivery, liquidity: bool) -> Self {
+        Self::build(root, route, liquidity, None)
+    }
+
+    fn build(root: &Path, route: Delivery, liquidity: bool, defer_permissions: Option<u64>) -> Self {
         let custody = Program::compile_entry(&root.join("inventory-settlement"), "inventory-custody", false, "hold");
         let asset = Program::compile(&root.join("asset"), "inventory-asset", true);
-        let hook = Program::compile_entry(
-            &root.join("inventory-hook"),
-            "inventory-hook",
-            true,
-            if route == Delivery::Receipt { "receipt" } else { "child" },
-        );
+        let rebate = defer_permissions.map(|_| Program::compile(&root.join("deferred-rebate"), "deferred-rebate", false));
+        let entry = match (rebate.is_some(), route) {
+            (false, Delivery::Receipt) => "receipt",
+            (false, _) => "child",
+            (true, Delivery::Receipt) => "deferred_receipt",
+            (true, _) => "deferred_child",
+        };
+        let hook = Program::compile_entry(&root.join("inventory-hook"), "inventory-hook", true, entry);
         let adjustment = liquidity.then(|| {
             Program::compile_entry(
                 &root.join("inventory-hook"),
@@ -116,12 +125,25 @@ impl Fixture {
                 if route == Delivery::Receipt { "adjustment_receipt" } else { "adjustment_child" },
             )
         });
-        let controller = compile_controller(root, &custody, &asset, &hook, route, adjustment.as_ref());
+        let controller = if let Some(rebate) = &rebate {
+            let package = root.join("inventory-deferred-parent");
+            let deploy = DeploymentCode {
+                custody: digest(custody.code()),
+                asset: digest(asset.code()),
+                signer: owner_lock(TRADER).code_hash().unpack(),
+            };
+            inventory_deployment::write_deferred_controller(&package, deploy, delivery(route, &hook, 3), digest(rebate.code()))
+                .unwrap();
+            Program::compile(&package, "inventory-deferred-parent", true)
+        } else {
+            compile_controller(root, &custody, &asset, &hook, route, adjustment.as_ref())
+        };
         let mut programs = vec![&controller, &asset, &custody];
         if route != Delivery::Direct {
             programs.push(&hook);
             programs.extend(adjustment.iter());
         }
+        programs.extend(rebate.iter());
         let mut ledger = Ledger::new(&programs, &[TRADER, 0x62, AUTHORITY, 0x71, 0x72]);
         let (a, a_points) = issue(&mut ledger, &asset, 0x71);
         let (b, b_points) = issue(&mut ledger, &asset, 0x72);
@@ -137,13 +159,15 @@ impl Fixture {
                 ("asset_a", assets[0].calc_script_hash().as_slice().to_vec()),
                 ("asset_b", assets[1].calc_script_hash().as_slice().to_vec()),
                 ("authority", owner_lock(AUTHORITY).calc_script_hash().as_slice().to_vec()),
-                ("permissions", 3u64.to_le_bytes().to_vec()),
+                ("permissions", defer_permissions.unwrap_or(3).to_le_bytes().to_vec()),
                 ("maximum_charge", 8u64.to_le_bytes().to_vec()),
                 ("maximum_rebate", 4u64.to_le_bytes().to_vec()),
             ],
         );
         let a_reserve = cumulative(PRIOR_SOLD) as u128;
         let b_reserve = (100 - PRIOR_SOLD) as u128;
+        let mut args = vec![Arg::U64(0); if rebate.is_some() { 8 } else { 5 }];
+        args.push(Arg::Hash([0; 32]));
         let genesis = ledger.build(
             &[funding, a_points[0].clone(), b_points[0].clone()],
             vec![
@@ -162,7 +186,7 @@ impl Fixture {
                 cell(owner_lock(AUTHORITY), None, vec![]),
             ],
             12,
-            vec![controller.witness(&[Arg::U64(0), Arg::U64(0), Arg::U64(0), Arg::U64(0), Arg::U64(0), Arg::Hash([0; 32])])],
+            vec![controller.witness(&args)],
         );
         let mut points = ledger.commit(&genesis, "genesis-funds-inventory-principal-and-extension-vaults");
         points.push(ledger.seed_funding(TRADER, 42));
@@ -173,6 +197,7 @@ impl Fixture {
             adjustment,
             asset,
             custody,
+            rebate,
             pool,
             spare_a: a_points[1].clone(),
             spare_b: b_points[1].clone(),
@@ -189,6 +214,17 @@ impl Fixture {
         for index in [0, 3, 12] {
             witnesses[index] = entry.clone();
         }
+        let mut outputs = self.swap_outputs(request, fields);
+        if route == Delivery::Receipt {
+            let data = receipt_payload(&self.hook, &self.ledger, &self.pool, &self.points[0], &outputs[0].1, &entry, &quote);
+            let (output, bytes) = cell(owner_lock(TRADER), Some(self.hook.script(self.pool.calc_script_hash().as_slice())), data);
+            let occupied = output.occupied_capacity(Capacity::bytes(bytes.len()).unwrap()).unwrap();
+            outputs.push((output.as_builder().capacity(occupied.as_u64()).build(), bytes));
+        }
+        self.ledger.build(&self.points, outputs, 13, witnesses)
+    }
+
+    fn swap_outputs(&self, request: [u64; 5], fields: [u64; 10]) -> Vec<Cell> {
         let mut outputs = self.points.iter().map(|pt| self.ledger.live[pt].clone()).collect::<Vec<_>>();
         let inventory = u64::from_le_bytes(outputs[0].1[..8].try_into().unwrap());
         let revision = u64::from_le_bytes(outputs[0].1[64..72].try_into().unwrap());
@@ -208,13 +244,7 @@ impl Fixture {
         ] {
             outputs[index].1 = Bytes::from(amount(&self.asset, balance));
         }
-        if route == Delivery::Receipt {
-            let data = receipt_payload(&self.hook, &self.ledger, &self.pool, &self.points[0], &successor, &entry, &quote);
-            let (output, bytes) = cell(owner_lock(TRADER), Some(self.hook.script(self.pool.calc_script_hash().as_slice())), data);
-            let occupied = output.occupied_capacity(Capacity::bytes(bytes.len()).unwrap()).unwrap();
-            outputs.push((output.as_builder().capacity(occupied.as_u64()).build(), bytes));
-        }
-        self.ledger.build(&self.points, outputs, 13, witnesses)
+        outputs
     }
 
     fn redirect(&self, tx: &TransactionView, from: usize, to: usize) -> TransactionView {
@@ -263,7 +293,8 @@ fn run(route: Delivery) -> Vec<(u64, usize)> {
     let temporary = tempfile::tempdir().unwrap();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
     let root = temporary.path().join("finance");
-    for name in ["inventory-hook", "inventory-curve", "inventory-settlement", "inventory-share", "asset", "layouts"] {
+    for name in ["inventory-hook", "inventory-curve", "inventory-settlement", "inventory-share", "deferred-rebate", "asset", "layouts"]
+    {
         copy_package(&examples.join("finance").join(name), &root.join(name));
     }
     copy_package(&examples.join("finance_math"), &temporary.path().join("finance_math"));

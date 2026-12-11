@@ -1499,6 +1499,25 @@ cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
 
 [Version 3 contract](../finance/inventory-settlement/README.md#version-3-shared-inventory-liquidity)
 
+### Funded deferred inventory rebates
+
+Run `--lane inventory-deferred-rebates` with Developer defaults and again
+with `--artifact-assurance independent`. Both runs exercise the exact-child
+and receipt Type deployments. Each checks two swaps against live inventory,
+observes the exact funded rebate Cells, redeems the first and cancels the
+second with both signatures. The paired checker decodes the signed orders,
+reconstructs the curve and separate rebate, and follows the two issued
+OutPoints into the terminal transactions.
+
+```bash
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  check-finance-inventory-assurance \
+  target/inventory-deferred-developer target/inventory-deferred-architect \
+  --cellc target/debug/cellc
+```
+
+[Deferred rebate custody and witness contract](../finance/deferred-rebate/README.md)
+
 ### Check-only pool lifecycle hooks
 
 Run `--lane hook-lifecycle-type` and `--lane hook-lifecycle-child` with the

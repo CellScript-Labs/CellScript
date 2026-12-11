@@ -1,0 +1,64 @@
+module finance_deferred_rebate;
+
+use finance_layouts::AssetData;
+
+public struct RebateTerms has fixed, serializable {
+    version: u64,
+    operation: Hash,
+    asset: Hash,
+    beneficiary: Hash,
+    authority: Hash,
+    amount: u64,
+}
+
+public fn rebate_commitment(terms: RebateTerms) -> Hash {
+    return ckb::hash_data_packed(terms);
+}
+
+public fn held_rebate(index: u64, code: Hash, terms: RebateTerms) -> bool {
+    let held = source::output(index);
+    ckb::require_cell_lock_script_hash_type(held, code, 4);
+    ckb::require_cell_lock_args32(held, rebate_commitment(terms).0);
+    ckb::require_cell_type_hash(held, terms.asset);
+    return (ckb::cell_data_size(held) == 16) && (ckb::output::<AssetData>(index).data.amount == terms.amount as u128);
+}
+
+private fn signed_capacity(index: u64, owner: Hash) -> bool {
+    let funding = source::input(index);
+    ckb::require_cell_lock_hash(funding, owner);
+    return !ckb::cell_has_type(funding) && (ckb::cell_data_size(funding) == 0);
+}
+
+public lock verify(witness operation: u64, witness terms: RebateTerms) {
+    require (operation <= 1) && (terms.version == 1) && (terms.amount > 0) && (terms.beneficiary != terms.authority);
+    require ckb::cell_count(source::group_input(0)) == 1;
+    require ckb::cell_count(source::input(0)) == 2 + operation;
+    require ckb::cell_count(source::output(0)) == 2;
+    let held = source::input(0);
+    ckb::require_cell_lock_hash(held, ckb::current_script_hash());
+    ckb::require_cell_lock_args32(held, rebate_commitment(terms).0);
+    ckb::require_cell_type_hash(held, terms.asset);
+    require ckb::cell_data_size(held) == 16;
+    require ckb::input::<AssetData>(0).data.amount == terms.amount as u128;
+
+    require signed_capacity(1, terms.beneficiary);
+    if operation == 1 {
+        require signed_capacity(2, terms.authority);
+    }
+    let payment = source::output(0);
+    let owner = if operation == 0 { terms.beneficiary } else { terms.authority };
+    ckb::require_cell_lock_hash(payment, owner);
+    ckb::require_cell_type_hash(payment, terms.asset);
+    require (ckb::cell_data_size(payment) == 16) && (ckb::output::<AssetData>(0).data.amount == terms.amount as u128);
+    let change = source::output(1);
+    ckb::require_cell_lock_hash(change, terms.beneficiary);
+    require !ckb::cell_has_type(change) && (ckb::cell_data_size(change) == 0);
+    if operation == 1 {
+        // Authority funds its own asset Cell. The held storage returns to the beneficiary.
+        require ckb::cell_capacity(payment) == ckb::cell_capacity(source::input(2));
+        require ckb::cell_capacity(change) >= ckb::cell_capacity(held);
+    } else {
+        require ckb::cell_capacity(payment) == ckb::cell_capacity(held);
+    }
+    return true;
+}
