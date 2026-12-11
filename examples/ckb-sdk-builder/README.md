@@ -1660,6 +1660,43 @@ deltas use each fixture's opening balance as their baseline.
 
 [Campaign results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#generated-native-claim-campaign)
 
+### Replay a generated concentrated range campaign
+
+The split and unified lanes take the same seed as the signed CKB-VM test.
+Each node run opens four ranges, executes the generated operations, and
+reconstructs the tick index from committed blocks. Use fresh run directories.
+
+```bash
+seed=8231
+run_root="target/finance-node/range-campaign-$seed"
+for design in split unified; do
+  for assurance in compiled independent; do
+    cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
+      --ckb-repo /absolute/path/to/pinned-ckb-source \
+      --ckb-bin /absolute/path/to/pinned-ckb \
+      --cellc /absolute/path/to/cellc \
+      --lane "range-campaign-$design" --range-campaign-seed "$seed" \
+      --artifact-assurance "$assurance" --run-dir "$run_root/$design-$assurance"
+  done
+  cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+    check-finance-solvency "$run_root/$design-compiled" "$run_root/$design-independent" \
+    --cellc "$run_root/$design-compiled/toolchain/cellc" --output "$run_root/$design-solvency.json"
+done
+cargo test --locked -p cellscript --test finance_concentrated_pool \
+  generated_mixed_range_campaign_agrees_under_split_and_unified_receipts
+cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
+  compare-finance-range-campaign "$run_root/split-solvency.json" "$run_root/unified-solvency.json" \
+  target/finance-concentrated-campaign/0000000000002027/split/campaign.json \
+  --output "$run_root/comparison.json"
+```
+
+For the second plan, use seed `4410178` and the VM archive directory
+`0000000000434b42`. The solvency checker binds the generated observations
+to the signed Cells and proof tapes. The comparison matches every
+economic posting against the VM history under the same resource ceilings.
+
+[Campaign results](../../docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#pinned-node-concentrated-liquidity-replay)
+
 ### Measure archived Script rejection costs
 
 After both pinned-node runs exit, export each run's canonical blocks with

@@ -17,7 +17,7 @@ const REJECTIONS: &[&str] = &[
 pub(super) const SIGNING_CODE: &str = "0x709f3fda12f561cfacf92273c57a98fede188a3f1a59b1f888d113f9cce08649";
 pub(super) const MAX_AMOUNT: u128 = 1_000_000_000_000;
 const ROW_BYTES: usize = 96;
-const STEP_BYTES: usize = 1066;
+pub(super) const STEP_BYTES: usize = 1066;
 
 pub(super) type Cell = (packed::CellOutput, Vec<u8>);
 

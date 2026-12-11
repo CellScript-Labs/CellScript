@@ -4,6 +4,8 @@
 #[path = "../examples/finance_client/cell_index.rs"]
 #[allow(dead_code)]
 mod cell_index;
+#[path = "../examples/finance_client/concentrated_campaign.rs"]
+mod concentrated_campaign;
 #[path = "../examples/finance_client/concentrated_extension_pair.rs"]
 #[allow(dead_code)]
 mod concentrated_extension_pair;

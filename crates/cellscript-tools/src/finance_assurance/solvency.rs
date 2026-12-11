@@ -2,6 +2,8 @@
 
 mod accounts;
 mod native_campaign;
+mod range_campaign;
+pub(crate) use range_campaign::compare as compare_range_campaign;
 
 use super::{
     delegated_settlement::{reserve_amount, word},
@@ -20,6 +22,8 @@ type Live = BTreeMap<packed::OutPoint, Cell>;
 const LANES: &[&str] = &[
     "backed-claims",
     "native-claim-campaign",
+    "range-campaign-split",
+    "range-campaign-unified",
     "concentrated-mixed-extension-child",
     "concentrated-mixed-extension-type",
     "concentrated-multi-position-batch",
@@ -206,6 +210,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
     let mut steps = Vec::new();
     let mut rejected = Vec::new();
     let mut replay = Vec::new();
+    let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
     let mut campaign = (lane == "native-claim-campaign").then(native_campaign::Campaign::default);
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing campaign case name")?;
@@ -221,6 +226,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
                 let tx = validate_signed(dev)?;
                 let step =
                     ledger.commit(dev, &tx, &programs, &network, bootstrap).with_context(|| format!("{name}: campaign ledger"))?;
+                if let Some(range) = &mut range {
+                    range.committed(name, dev, &tx, &programs).with_context(|| format!("{name}: signed range transaction"))?;
+                }
                 steps.push(step);
                 if let Some(campaign) = &mut campaign {
                     campaign
@@ -253,6 +261,18 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
                 }));
             }
             Some("matched") => {
+                if let Some(range) = &mut range {
+                    ensure!(dev == arc, "{name}: paired range campaign observations differ");
+                    range
+                        .observed(
+                            dev,
+                            &ledger.live,
+                            steps.last().context("range observation precedes signed history")?,
+                            &programs,
+                            lane == "range-campaign-unified",
+                        )
+                        .with_context(|| format!("{name}: signed range posting"))?;
+                }
                 if let Some(campaign) = &mut campaign {
                     ensure!(dev == arc, "{name}: paired native campaign observations differ");
                     campaign.observe(dev, &ledger.live, &programs, &steps).with_context(|| format!("{name}: lifecycle posting"))?;
@@ -263,6 +283,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
     }
     ensure!(!replay.is_empty() && !ledger.issued.is_empty(), "campaign lacks signed financial evidence");
 
+    let range = range.map(range_campaign::Campaign::finish).transpose()?;
     let campaign = campaign.map(native_campaign::Campaign::finish).transpose()?;
 
     let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
@@ -305,6 +326,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path, destinati
         "verified_artifacts": executables.into_iter().map(|(hash, point)| (hash, hex0x(point.as_slice()))).collect::<BTreeMap<_, _>>(),
         "anchored_capacity_shannons": ledger.anchored_capacity,
         "native_campaign":campaign,
+        "range_campaign":range,
+        "range_campaign_model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("solvency/range_campaign.rs"))?),
+        "range_campaign_limits":lane.starts_with("range-campaign-").then(|| json!({"cycles":10_000_000,"transaction_bytes":12_288,"witness_bytes":8_192})),
         "steps": steps,
         "rejected": rejected,
     });

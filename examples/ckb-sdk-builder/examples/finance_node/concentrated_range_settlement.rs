@@ -1,5 +1,7 @@
 use super::*;
-use crate::concentrated_range_settlement::{funding_receipt_fields, prepare_range_swap, range_receipt_fields, RangeSwapPlan};
+use crate::concentrated_range_settlement::{
+    funding_receipt_fields, prepare_range_swap, range_receipt_fields, RangeSwapExecution, RangeSwapPlan,
+};
 use crate::concentrated_settlement::{receipt_script, swap_witnesses, RangeSwapWitness, SwapWitness, STEPS};
 
 pub(super) struct RangeSettlementOutputs {
@@ -21,8 +23,6 @@ pub(super) fn run(
     let owner = node.owner(wallet.key);
     let owner_hash = script_hash(&owner);
     let pool_hash = script_hash(&pool.identity);
-    let deployment = programs.settlement();
-    let swap_code = programs.swap.script(&[]).code_hash();
     let mut cases = Vec::new();
     let mut final_outputs = None;
     for withdraw in [false, true] {
@@ -57,62 +57,18 @@ pub(super) fn run(
             ensure!(execution.deposit.principal[1] > 0, "the deposit must use B acquired by the swap");
         }
         let closing = execution.deposit.balances;
-        let mut outputs = pool_cells(programs, pool, closing)?;
         position = execution.deposit.position;
-        outputs.push(cell(
-            owner.clone(),
-            Some(live.script.clone()),
-            programs.position.data("PositionState", &position.opening.fields_with_fees(position.account))?,
-        ));
-        let receipt = |code| Some(receipt_script(pool_hash, &custody[0], code));
-        outputs.push(cell(
-            owner.clone(),
-            receipt(swap_code.clone()),
-            programs.swap.data(
-                "RangeSwapReceipt",
-                &range_receipt_fields(pool_hash, owner_hash, plan.swap, deployment.funding, swap_code.unpack()),
-            )?,
-        ));
-        if let Some(funding) = &programs.funding {
-            outputs.push(cell(
-                owner.clone(),
-                receipt(funding.script(&[]).code_hash()),
-                funding.data("RangeFundingReceipt", &funding_receipt_fields(pool_hash, owner_hash, deployment.base))?,
-            ));
-        }
-        let wallet_index = outputs.len();
-        for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
-            outputs.push(if quantity == 0 {
-                cell(owner.clone(), None, vec![])
-            } else {
-                token_cell(&programs.asset, node, &pool.key.assets[asset], wallet.key, quantity)?
-            });
-        }
-        let expected = outputs.clone();
-        outputs.push(cell(owner.clone(), None, vec![]));
-        let inputs = custody.iter().cloned().chain(funding).chain([wallet.funding()?]).collect::<Vec<_>>();
-        let coordinates = [Arg::U64(0), Arg::U64(0)];
-        let tape = execution.tape(plan);
-        let witness = SwapWitness {
-            state_input: 0,
-            state_output: 0,
-            pool_entry: programs.pool.witness(&coordinates)?,
-            receipt_entry: programs.swap.witness(&coordinates)?,
-            range_entries: Some(RangeSwapWitness {
-                position: programs.position.witness(&coordinates)?,
-                funding: programs.funding.as_ref().map(|program| program.witness(&coordinates)).transpose()?,
-            }),
-            proof: &tape,
-        };
-        let witnesses = swap_witnesses([witness], inputs.len(), outputs.len())
-            .map_err(|error| anyhow::anyhow!("range witness layout: {error:?}"))?;
-        let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
-        let (signed, admission) = submit_with_limits(node, programs, &tx, 12_288, 8_192)?;
         let label = if withdraw { "concentrated-withdraw-swap-reinvest" } else { "concentrated-swap-reinvest" };
-        let points = node.complete_submitted(&signed, label, admission)?;
-        for (point, expected) in points.iter().zip(expected) {
-            ensure!(node.refresh(point)? == expected, "committed range settlement output differs from the quote");
-        }
+        let spend = RangeSpend { custody: &custody, funding, script: &live.script, plan, execution: &execution };
+        let (points, wallet_index) = commit(
+            node,
+            programs,
+            pool,
+            wallet,
+            spend,
+            label,
+            CommitBudget { cycles: 5_000_000, transaction_bytes: 12_288, witness_bytes: 8_192 },
+        )?;
         let restored = observe_ticks(node, programs, pool, current_tip(node)?, TickRead::Cold)?;
         ensure!(
             restored.state == points[0]
@@ -131,4 +87,86 @@ pub(super) fn run(
         });
     }
     Ok((json!(cases), final_outputs.context("no ordered range outputs")?))
+}
+
+pub(super) struct RangeSpend<'a> {
+    pub custody: &'a [packed::OutPoint; 4],
+    pub funding: [packed::OutPoint; 2],
+    pub script: &'a packed::Script,
+    pub plan: RangeSwapPlan,
+    pub execution: &'a RangeSwapExecution,
+}
+
+pub(super) fn commit(
+    node: &mut Backend,
+    programs: &Programs,
+    pool: &Pool,
+    wallet: &mut Wallet,
+    spend: RangeSpend<'_>,
+    label: &str,
+    budget: CommitBudget,
+) -> Result<(Vec<packed::OutPoint>, usize)> {
+    let RangeSpend { custody, funding, script, plan, execution } = spend;
+    let owner = node.owner(wallet.key);
+    let owner_hash = script_hash(&owner);
+    let pool_hash = script_hash(&pool.identity);
+    let deployment = programs.settlement();
+    let swap_code = programs.swap.script(&[]).code_hash();
+    let closing = execution.deposit.balances;
+    let mut outputs = pool_cells(programs, pool, closing)?;
+    let position = execution.deposit.position;
+    outputs.push(cell(
+        owner.clone(),
+        Some(script.clone()),
+        programs.position.data("PositionState", &position.opening.fields_with_fees(position.account))?,
+    ));
+    let receipt = |code| Some(receipt_script(pool_hash, &custody[0], code));
+    outputs.push(cell(
+        owner.clone(),
+        receipt(swap_code.clone()),
+        programs.swap.data(
+            "RangeSwapReceipt",
+            &range_receipt_fields(pool_hash, owner_hash, plan.swap, deployment.funding, swap_code.unpack()),
+        )?,
+    ));
+    if let Some(funding) = &programs.funding {
+        outputs.push(cell(
+            owner.clone(),
+            receipt(funding.script(&[]).code_hash()),
+            funding.data("RangeFundingReceipt", &funding_receipt_fields(pool_hash, owner_hash, deployment.base))?,
+        ));
+    }
+    let wallet_index = outputs.len();
+    for (asset, quantity) in execution.closing_wallet.into_iter().enumerate() {
+        outputs.push(if quantity == 0 {
+            cell(owner.clone(), None, vec![])
+        } else {
+            token_cell(&programs.asset, node, &pool.key.assets[asset], wallet.key, quantity)?
+        });
+    }
+    let expected = outputs.clone();
+    outputs.push(cell(owner.clone(), None, vec![]));
+    let inputs = custody.iter().cloned().chain(funding).chain([wallet.funding()?]).collect::<Vec<_>>();
+    let coordinates = [Arg::U64(0), Arg::U64(0)];
+    let tape = execution.tape(plan);
+    let witness = SwapWitness {
+        state_input: 0,
+        state_output: 0,
+        pool_entry: programs.pool.witness(&coordinates)?,
+        receipt_entry: programs.swap.witness(&coordinates)?,
+        range_entries: Some(RangeSwapWitness {
+            position: programs.position.witness(&coordinates)?,
+            funding: programs.funding.as_ref().map(|program| program.witness(&coordinates)).transpose()?,
+        }),
+        proof: &tape,
+    };
+    let witnesses =
+        swap_witnesses([witness], inputs.len(), outputs.len()).map_err(|error| anyhow::anyhow!("range witness layout: {error:?}"))?;
+    let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
+    let (signed, admission) = submit_with_budget(node, programs, &tx, budget)?;
+    let points = node.complete_submitted(&signed, label, admission)?;
+    for (point, expected) in points.iter().zip(expected) {
+        ensure!(node.refresh(point)? == expected, "committed range settlement output differs from the quote");
+    }
+    Ok((points, wallet_index))
 }

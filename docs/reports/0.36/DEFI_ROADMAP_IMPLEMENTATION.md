@@ -6759,5 +6759,63 @@ CELLSCRIPT_FINANCE_ARCHIVE=target/finance-concentrated-campaign/0000000000002027
   archived_financial_transactions_replay_from_bound_bytes_in_fresh_contexts -- --ignored
 ```
 
-The current evidence is signed local CKB-VM execution. Pinned-node versions of
-these histories and generated extension and multihop campaigns remain open.
+#### Pinned-node concentrated liquidity replay
+
+The disposable CKB node runs both seeds under Developer and Architect
+assurance for each receipt architecture. Its harness and the CKB-VM test
+share the generator and the same BigInt source files. For each history the
+node fixture observes the live successor Cells and reconstructs the final
+tick index from committed blocks.
+
+The archive checker rebuilds the live Cell set from the signed transactions
+in block order. It binds each posting to its own pool predecessor and
+Position Type, reconciles wallet assets, independently rebuilds the sparse
+tick root, and checks each Position's accrued fees. For mixed settlements it
+decodes the signed order terms, funding, wallet movements and tick steps.
+The comparison then matches the two qualified node histories to the VM
+history and compares resource use with the same ceilings.
+
+CKB was pinned to `f7fa4436737756f97a24e254f22c13a36316ecea` and
+ckb-sdk-rust v5.1.0 to `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`.
+Each run committed 44 transactions, including 34 generated commands.
+Developer and Architect committed identical signed bytes for each
+seed and architecture. Both owners' balances, collected fees and tick
+histories matched the signed VM campaigns. Altering a reported tick's
+growth in both assurance reports failed the signed root check. Altering
+a generated order amount in both reports failed the signed terms check.
+
+| Seed | Receipt architecture | Ordered signed transaction digest |
+| --- | --- | --- |
+| `0x2027` | Split | `64ac9d256bfcaf7918f4ddaca4c1550f371ba9acbae3450408efb0ddc01e31dc` |
+| `0x2027` | Unified | `38957cd4eb49b67be16066dfb1e76ecec8864041251501f2d1c5dc4dc74cc0b6` |
+| `0x434b42` | Split | `65ce72d701c5b6f5aba313b439f76a5b16a26e0314aeb50b232f027ec6aa2d1a` |
+| `0x434b42` | Unified | `c08625e42445dc52067901eedb4a416bdb26438a5574b38ee73f82e8f5aee8fd` |
+
+The digest hashes the ordered CKB BLAKE2b-256 hashes of the complete
+signed transactions, including setup. Each assurance pair rebuilt all
+44 balance sheets and replayed 39 frozen Developer bundles. The
+independent verifier qualified seven deployed ELFs for each split seed
+and six for each unified seed. The comparison command matched both
+qualified architectures to the archived VM history for each seed. After
+sharing the generator with the node example, the VM rerun reproduced all
+four campaign reports byte for byte.
+
+| Seed | Split peak swap cycles | Unified peak swap cycles | Split total swap cycles | Unified total swap cycles |
+| --- | ---: | ---: | ---: | ---: |
+| `0x2027` | 5,030,119 | 4,956,857 | 107,785,562 | 105,796,849 |
+| `0x434b42` | 5,037,394 | 4,945,833 | 107,722,466 | 105,664,365 |
+
+The unified receipt reduced total swap cycles by 1.88% across the two
+seeds. The largest split settlement was 10,154 bytes. The largest unified
+settlement was 9,767 bytes. Their peak witness totals were 6,455 and
+6,411 bytes. The node evidence uses the same protocol packages and witness
+ABI as the VM cases. The archive decoder uses the existing canonical tick
+step width to read the mixed-settlement proof.
+
+Within each architecture, the frozen source contexts were byte-identical
+across seeds. Multiple seed histories can share frozen-source compilation
+in a single replay batch while checking each signed bundle independently.
+
+[Replay the paired node histories](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-concentrated-range-campaign)
+
+Generated campaigns with extensions and multihop execution remain open.

@@ -229,6 +229,14 @@ enum Command {
         #[arg(long)]
         output: PathBuf,
     },
+    /// Compare qualified split and unified node histories against the same signed VM campaign.
+    CompareFinanceRangeCampaign {
+        split: PathBuf,
+        unified: PathBuf,
+        vm_campaign: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
     /// Compare partitioned and complete curve replay for the signed multi-pool batch.
     CompareFinanceOrderedBatchArchitectures {
         partitioned_developer: PathBuf,
@@ -714,6 +722,12 @@ fn main() -> ExitCode {
         }
         Command::CheckFinanceSolvency { developer_dir, architect_dir, cellc, output } => {
             match finance_assurance::solvency::check(&developer_dir, &architect_dir, &cellc, &output) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => failure(error),
+            }
+        }
+        Command::CompareFinanceRangeCampaign { split, unified, vm_campaign, output } => {
+            match finance_assurance::solvency::compare_range_campaign(&split, &unified, &vm_campaign, &output) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => failure(error),
             }

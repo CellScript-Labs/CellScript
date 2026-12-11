@@ -59,6 +59,9 @@ mod fee_vault;
 #[path = "concentrated_governed_fees.rs"]
 mod governed_fees;
 pub(super) use governed_fees::run as run_governed_fees;
+#[path = "concentrated_campaign.rs"]
+mod campaign;
+pub(super) use campaign::run as run_campaign;
 #[path = "concentrated_claim_batch.rs"]
 mod claim_batch;
 #[path = "concentrated_multi_batch.rs"]

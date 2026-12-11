@@ -1,119 +1,12 @@
 //! Generated signed mixed range histories under both receipt architectures.
 
 use super::*;
+use concentrated_campaign::{independent, plan, Command, Plan, Swap, CYCLES, TX_BYTES, WITNESS_BYTES};
 use concentrated_pool::PositionCell;
 use concentrated_range_settlement::{prepare_range_swap, PositionFunding, RangeSwapPlan};
 use concentrated_settlement::STEP_BYTES;
-use concentrated_swaps::{Amount, Direction, Request};
 use range_settlement::{range_candidate, range_witnesses, verify_replay, RangeCandidate};
-use serde::Serialize;
 use serde_json::{json, Value};
-use std::{
-    io::Write,
-    process::{Command as Process, Stdio},
-};
-
-const CYCLES: u64 = 10_000_000;
-const TX_BYTES: usize = 12_288;
-const WITNESS_BYTES: usize = 8_192;
-
-#[derive(Clone, Copy, Serialize)]
-struct Opening {
-    owner: usize,
-    bounds: [u64; 2],
-    liquidity: u64,
-}
-
-const OPENINGS: [Opening; 4] = [
-    Opening { owner: 0, bounds: [3976, 4156], liquidity: 48_000 },
-    Opening { owner: 1, bounds: [4036, 4216], liquidity: 45_000 },
-    Opening { owner: 0, bounds: [4156, 4336], liquidity: 50_500 },
-    Opening { owner: 1, bounds: [4216, 4396], liquidity: 52_000 },
-];
-
-#[derive(Clone, Copy, Serialize)]
-struct Swap {
-    position: usize,
-    left: bool,
-    exact_input: bool,
-    amount: u64,
-    cap: u64,
-    limit: u64,
-    withdraw: u64,
-    deposit: u64,
-}
-
-impl Swap {
-    fn request(self) -> Request {
-        let amount = if self.exact_input {
-            Amount::ExactInput { gross: self.amount, minimum_output: self.cap }
-        } else {
-            Amount::ExactOutput { output: self.amount, maximum_input: self.cap }
-        };
-        Request {
-            direction: if self.left { Direction::AToB } else { Direction::BToA },
-            amount,
-            price_limit: price_at_tick(self.limit).unwrap(),
-            fee_bps: 30,
-            step_limit: concentrated_settlement::STEPS,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-enum Command {
-    Swap(Swap),
-    Donate { amounts: [u64; 2] },
-    Collect { position: usize },
-}
-
-#[derive(Serialize)]
-struct Plan {
-    seed: u64,
-    openings: [Opening; 4],
-    commands: Vec<Command>,
-}
-
-fn plan(seed: u64) -> Plan {
-    let mut word = seed;
-    let mut draw = |bound| {
-        word = word.wrapping_add(0x9e3779b97f4a7c15);
-        let bits = (word ^ (word >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        let bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d049bb133111eb);
-        (bits ^ (bits >> 31)) % bound
-    };
-    let mut commands = Vec::new();
-    for round in 0..6 {
-        let first = draw(4) as usize;
-        let lower = 3998 + draw(24);
-        let upper = 4270 + draw(32);
-        for (index, (left, exact_input)) in [(false, true), (true, false), (true, true), (false, false)].into_iter().enumerate() {
-            let position = (first + round + index) % OPENINGS.len();
-            let (amount, cap) = if exact_input { (12_000 + draw(2_000), 1) } else { (1_380 + draw(210), 4_000) };
-            let withdraw = if (round + index) % 2 == 0 { 75 + draw(200) } else { 0 };
-            let deposit = 150 + draw(200);
-            let limit = if left { lower } else { upper };
-            commands.push(Command::Swap(Swap { position, left, exact_input, amount, cap, limit, withdraw, deposit }));
-            if index == 0 {
-                commands.push(Command::Donate { amounts: [100 + draw(500), 150 + draw(500)] });
-            }
-        }
-    }
-    for position in 0..OPENINGS.len() {
-        commands.push(Command::Collect { position });
-    }
-    Plan { seed, openings: OPENINGS, commands }
-}
-
-fn independent(plan: &Plan) -> anyhow::Result<Value> {
-    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/finance_concentrated_campaign.mjs");
-    let mut model = Process::new("node").arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    model.stdin.take().unwrap().write_all(&serde_json::to_vec(plan)?)?;
-    let result = model.wait_with_output()?;
-    anyhow::ensure!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    Ok(serde_json::from_slice(&result.stdout)?)
-}
 
 fn strings(values: [u128; 2]) -> [String; 2] {
     values.map(|value| value.to_string())
@@ -302,7 +195,7 @@ fn run(programs: &Programs, plan: &Plan, oracle: &Value, directory: &Path) -> an
 #[test]
 fn generated_mixed_range_campaign_agrees_under_split_and_unified_receipts() -> anyhow::Result<()> {
     let plans = [plan(0x2027), plan(0x434b42)];
-    let models = plans.each_ref().map(independent);
+    let models = plans.each_ref().map(|plan| independent(Path::new(env!("CARGO_MANIFEST_DIR")), plan));
     let models = [
         models[0].as_ref().map_err(|error| anyhow::anyhow!("{error:#}"))?,
         models[1].as_ref().map_err(|error| anyhow::anyhow!("{error:#}"))?,
