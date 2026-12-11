@@ -84,11 +84,50 @@ though they share the same verifier ELF. The SDK records the Recipe
 and layout alongside the checked bundle hash and the reference signed
 transaction hash.
 
-This first path uses explicit bindings. Its result references identify
-named output slots. The resolution contract above describes the next
-work needed for inferred roles and verified result sharing between
-separately executing Actions.
+This path uses explicit bindings. Its result references identify named
+output slots.
 [Claim swap reproduction and paired oracle](../examples/ckb-sdk-builder/README.md#atomic-exact-output-claim-swaps)
+
+Both node runs used CellScript `e47b702bec532cea302e18e5441fa866bd099d30`,
+CKB 0.207.0 at `f7fa4436737756f97a24e254f22c13a36316ecea`, and
+CKB SDK v5.1.0 at `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`.
+All three settlements committed in Developer and Architect modes. Each
+signed transaction reproduced the original builder byte for byte.
+The paired assurance command reconciled the independent ledger, replayed
+15 Developer bundles from frozen source and verified 9 Architect ELFs.
+
+| Settlement | Signed bytes | Witness bytes | Tx-pool cycles |
+| --- | ---: | ---: | ---: |
+| Sequential A for B | 3,458 | 401 | 3,381,234 |
+| Sequential B for A | 3,527 | 470 | 4,993,126 |
+| Atomic two-owner batch | 6,301 | 786 | 7,069,809 |
+
+The signed batch hash was
+`0x3f69211256a974ac38ef379596e26c4221ea387f516b547925096715c3dc686c`.
+The existing caps are 12,288 bytes, 2,048 witness bytes and 10,000,000
+cycles for each transaction. The two legs paid out 301 and 276 units and
+debited 202 and 187 units from their respective Claims. Both settlement
+orders left 398 and 413 units in the residual Claims. The atomic
+transaction paid 1 CKB in fees and the two sequential transactions paid
+2 CKB together.
+
+## Typed output sharing
+
+A Recipe typed result names a producer's output, the schema identity and
+the Actions that read it. The planner projects that declaration into an
+ordinary closed role on the ProtocolBundle draft. It derives the producer
+and reader claims from their selected entries, the shared output position
+and the resource type name. Each participant must have one matching claim.
+The ProtocolBundle checker admits the schema and records the resolved
+participants. A Script entry can anchor to a slot declared by another
+Action, so a Lock and Type can both identify one physical input.
+
+The existing three-artifact composition test builds a closed role from
+the Recipe, then materializes the resulting transaction. One producer
+and two readers share a single output. The test exercises a misplaced
+reader claim and a missing reader in the resolved record. This path
+uses the existing independent-assurance contract for closed roles.
+[Closed-role contract](CELLSCRIPT_PROTOCOL_BUNDLE.md#closed-typed-roles)
 
 ## Acceptance sequence
 

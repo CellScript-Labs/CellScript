@@ -52,6 +52,7 @@ pub(super) fn candidate(
                 entry: Some(RecipeEntry {
                     location: ProtocolCellLocation::Input,
                     port: "ticket".into(),
+                    slot_action: None,
                     entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Action, name: programs.claims.entry.clone() },
                     script_role: ProtocolScriptRole::Type,
                     script: bundle::script_identity(&leg.vault.layout.claim_type)?,
@@ -68,6 +69,7 @@ pub(super) fn candidate(
                 entry: Some(RecipeEntry {
                     location: ProtocolCellLocation::Input,
                     port: "pool".into(),
+                    slot_action: None,
                     entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Lock, name: programs.pool.pool.entry.clone() },
                     script_role: ProtocolScriptRole::Lock,
                     script: bundle::script_identity(&leg.pool.controller)?,
@@ -93,7 +95,7 @@ pub(super) fn candidate(
     inputs.insert(RecipeRole::new("fee", "funding"), fee);
     outputs.insert(RecipeRole::new("fee", "change"), cell(node.owner(payer), None, vec![]));
 
-    let definition = Recipe { roots: vec!["batch".into()], actions };
+    let definition = Recipe { roots: vec!["batch".into()], actions, typed_results: BTreeMap::new() };
     let layout = definition.plan()?;
     let inputs = layout.bind_inputs(inputs)?;
     let outputs = layout.bind_outputs(outputs)?;

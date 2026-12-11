@@ -845,6 +845,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/claim_swap_batch.rs", include_str!("finance_node/claim_swap_batch.rs")),
         ("finance_node/claim_swap_recipe.rs", include_str!("finance_node/claim_swap_recipe.rs")),
         ("protocol_bundle/recipe.rs", include_str!("../../../src/protocol_bundle/recipe.rs")),
+        ("protocol_bundle/recipe/results.rs", include_str!("../../../src/protocol_bundle/recipe/results.rs")),
         ("finance_node/mixed_claim_swap.rs", include_str!("finance_node/mixed_claim_swap.rs")),
         ("finance_client/claim_swap_plan.rs", include_str!("../../finance_client/claim_swap_plan.rs")),
         ("finance_node/native_claims.rs", include_str!("finance_node/native_claims.rs")),

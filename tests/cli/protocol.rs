@@ -47,6 +47,7 @@ fn cellc_audit_bundle_embeds_protocol_graph() {
 
 #[test]
 fn protocol_bundle_checks_three_independent_artifacts_and_hashes_canonical_composition() {
+    use cellscript::protocol_bundle::{ProtocolBundleInput, ResolvedProtocolBundle, recipe::Recipe};
     use ckb_testtool::ckb_types::prelude::Entity as _;
 
     let dir = tempfile::tempdir().unwrap();
@@ -293,6 +294,54 @@ lock authorize(witness approved: bool) {
             { "artifact": "auth", "name": "auth-code", "index": 2, "cell_dep": cell_deps[2].clone() },
         ],
     });
+    let entry = |i: usize, location, port, slot_action| {
+        let artifact = &manifest["artifacts"][i];
+        serde_json::json!({
+            "location": location, "port": port, "slot_action": slot_action,
+            "entry": artifact["entry"], "script_role": artifact["script_role"],
+            "script": artifact["deployment"]["script"]
+        })
+    };
+    let recipe: Recipe = serde_json::from_value(serde_json::json!({
+        "roots": ["batch"],
+        "actions": {
+            "batch": {"children": ["order", "fulfillment"]},
+            "fulfillment": {"children": ["auth", "token"]},
+            "order": {"inputs": ["order-input"], "entry": entry(0, "input", "order-input", None)},
+            "auth": {"entry": entry(2, "input", "order-input", Some("order"))},
+            "token": {"outputs": ["token-output"], "entry": entry(1, "output", "token-output", None)}
+        },
+        "typed_results": {
+            "settlement-record": {
+                "output": {"action": "token", "port": "token-output"},
+                "schema": manifest["closed_roles"][0]["schema_identity"],
+                "consumers": ["order", "auth"]
+            }
+        }
+    }))
+    .unwrap();
+    let plan = recipe.plan().unwrap();
+    let layout = serde_json::to_value(&plan).unwrap();
+    let order = layout["execution_order"].as_array().unwrap();
+    let producer = order.iter().position(|action| action == "token").unwrap();
+    for reader in ["order", "auth"] {
+        assert!(producer < order.iter().position(|action| action == reader).unwrap());
+    }
+    let mut draft: ProtocolBundleInput = serde_json::from_value(manifest.clone()).unwrap();
+    let mut expected = std::mem::take(&mut draft.closed_roles);
+    expected[0].consumers.sort();
+    let mut misplaced = draft.clone();
+    misplaced.roles.iter_mut().find(|role| role.artifact == "order" && role.name == "settlement-output").unwrap().index = 1;
+    assert!(plan.bind_typed_results(&mut misplaced).is_err());
+    assert!(misplaced.closed_roles.is_empty());
+    plan.bind_typed_results(&mut draft).unwrap();
+    plan.bind_typed_results(&mut draft).unwrap();
+    assert_eq!(draft.closed_roles, expected);
+    let mut authored = draft.clone();
+    authored.closed_roles[0].consumers.reverse();
+    plan.bind_typed_results(&mut authored).unwrap();
+    assert_eq!(authored.closed_roles.len(), 1);
+    manifest = serde_json::to_value(draft).unwrap();
     let manifest_path = root.join("protocol-bundle.json");
     std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
 
@@ -347,6 +396,11 @@ lock authorize(witness approved: bool) {
 
     let first: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(first["status"], "ok");
+    let resolved: ResolvedProtocolBundle = serde_json::from_value(first["bundle"].clone()).unwrap();
+    plan.check_bundle(&resolved).unwrap();
+    let mut mismatched = resolved.clone();
+    mismatched.closed_roles[0].consumers.pop();
+    assert!(plan.check_bundle(&mismatched).is_err());
     assert_eq!(first["bundle"]["artifacts"].as_array().unwrap().len(), 3);
     assert_eq!(first["bundle"]["closed_roles"].as_array().unwrap().len(), 1);
     assert_eq!(first["bundle"]["closed_roles"][0]["locality"], "closed-foreign");

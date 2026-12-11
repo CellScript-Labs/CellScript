@@ -5,6 +5,9 @@ use crate::error::{CompileError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod results;
+pub use results::RecipeTypedResult;
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeRole {
@@ -23,6 +26,8 @@ impl RecipeRole {
 pub struct RecipeEntry {
     pub location: ProtocolCellLocation,
     pub port: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_action: Option<String>,
     pub entry: ProtocolEntryIdentity,
     pub script_role: ProtocolScriptRole,
     pub script: ProtocolScriptIdentity,
@@ -48,6 +53,8 @@ pub struct RecipeAction {
 pub struct Recipe {
     pub roots: Vec<String>,
     pub actions: BTreeMap<String, RecipeAction>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub typed_results: BTreeMap<String, RecipeTypedResult>,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,6 +63,8 @@ pub struct RecipePlan {
     outputs: Vec<RecipeRole>,
     execution_order: Vec<String>,
     entries: BTreeMap<String, RecipeEntry>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    typed_results: BTreeMap<String, RecipeTypedResult>,
 }
 
 impl Recipe {
@@ -63,7 +72,13 @@ impl Recipe {
         if self.roots.is_empty() {
             return Err(CompileError::without_span("Recipe needs a root Action"));
         }
-        let mut plan = RecipePlan { inputs: Vec::new(), outputs: Vec::new(), execution_order: Vec::new(), entries: BTreeMap::new() };
+        let mut plan = RecipePlan {
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            execution_order: Vec::new(),
+            entries: BTreeMap::new(),
+            typed_results: self.typed_results.clone(),
+        };
         let mut visited = BTreeSet::new();
         let mut pending: Vec<_> = self.roots.iter().rev().collect();
         let mut dependencies = BTreeMap::new();
@@ -83,7 +98,6 @@ impl Recipe {
                 }
             }
             if let Some(entry) = &action.entry {
-                plan.index(entry.location, name, &entry.port)?;
                 plan.entries.insert(name.clone(), entry.clone());
             }
             pending.extend(action.children.iter().rev());
@@ -94,6 +108,9 @@ impl Recipe {
         if visited.len() != self.actions.len() {
             return Err(CompileError::without_span("Recipe contains Actions outside its roots"));
         }
+        for (name, entry) in &plan.entries {
+            plan.entry_index(name, entry)?;
+        }
         for (consumer, action) in &self.actions {
             for output in &action.requires {
                 plan.output_index(&output.action, &output.port).map_err(|_| {
@@ -102,6 +119,23 @@ impl Recipe {
                         output.action, output.port
                     ))
                 })?;
+            }
+        }
+        for (name, result) in &self.typed_results {
+            plan.output_index(&result.output.action, &result.output.port)?;
+            if name.is_empty() || result.consumers.is_empty() || !plan.entries.contains_key(&result.output.action) {
+                return Err(CompileError::without_span(format!(
+                    "Recipe typed result '{name}' needs a name, producer entry and consumers"
+                )));
+            }
+            let mut consumers = BTreeSet::new();
+            for consumer in &result.consumers {
+                if !plan.entries.contains_key(consumer) || !consumers.insert(consumer) {
+                    return Err(CompileError::without_span(format!(
+                        "Recipe typed result '{name}' has a missing or repeated consumer entry '{consumer}'"
+                    )));
+                }
+                dependencies.get_mut(consumer).expect("declared Recipe consumer").insert(&result.output.action);
             }
         }
         // The hierarchy determines physical layout. Required results determine
@@ -151,6 +185,10 @@ impl RecipePlan {
         self.index(ProtocolCellLocation::Output, action, port)
     }
 
+    fn entry_index(&self, name: &str, entry: &RecipeEntry) -> Result<usize> {
+        self.index(entry.location, entry.slot_action.as_deref().unwrap_or(name), &entry.port)
+    }
+
     pub fn bind_inputs<T>(&self, values: BTreeMap<RecipeRole, T>) -> Result<Vec<T>> {
         bind(&self.inputs, values)
     }
@@ -165,8 +203,9 @@ impl RecipePlan {
         if self.inputs.len() != bundle.transaction.inputs.len() || self.outputs.len() != bundle.transaction.outputs.len() {
             return Err(CompileError::without_span("Recipe Cell layout differs from the checked ProtocolBundle"));
         }
+        let mut entries = BTreeMap::new();
         for (name, entry) in &self.entries {
-            let index = self.index(entry.location, name, &entry.port)?;
+            let index = self.entry_index(name, entry)?;
             let slot = match entry.location {
                 ProtocolCellLocation::Input => &bundle.transaction.inputs[index],
                 ProtocolCellLocation::Output => &bundle.transaction.outputs[index],
@@ -176,7 +215,7 @@ impl RecipePlan {
                 (ProtocolScriptRole::Type, _) => slot.r#type.as_ref(),
                 _ => None,
             };
-            let matched = bundle.artifacts.iter().any(|artifact| {
+            let mut matched = bundle.artifacts.iter().filter(|artifact| {
                 script == Some(&entry.script)
                     && artifact.entry == entry.entry
                     && artifact.script_role == entry.script_role
@@ -186,14 +225,21 @@ impl RecipePlan {
                         .iter()
                         .any(|role| role.artifact == artifact.id && role.location == entry.location && role.index as usize == index)
             });
-            if !matched {
+            let Some(artifact) = matched.next() else {
                 return Err(CompileError::without_span(format!(
                     "Recipe Action '{name}' has no matching checked entry at '{}'",
                     entry.port
                 )));
+            };
+            if matched.next().is_some() {
+                return Err(CompileError::without_span(format!(
+                    "Recipe Action '{name}' matches multiple checked entries at '{}'",
+                    entry.port
+                )));
             }
+            entries.insert(name.as_str(), artifact.id.as_str());
         }
-        Ok(())
+        self.check_typed_results(bundle, &entries)
     }
 }
 
@@ -234,6 +280,7 @@ mod tests {
                     RecipeAction { inputs: vec!["reserve".into()], outputs: vec!["reserve".into()], ..Default::default() },
                 ),
             ]),
+            typed_results: BTreeMap::new(),
         }
     }
 
