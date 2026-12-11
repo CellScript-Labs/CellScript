@@ -339,6 +339,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut replay = Vec::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
     let standalone_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_SOURCE].is_string();
+    let composed_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_POOL_SOURCE].is_string();
     let standalone_pool = developer["application_compiled_source_hashes"][standalone_recipe::POOL_SOURCE].is_string();
     standalone_recipe::check_case_counts(&developer, lane, standalone_claims, standalone_pool)?;
     let range_recipes = developer["application_compiled_source_hashes"][range_campaign::RECIPE_SOURCE].is_string();
@@ -349,6 +350,11 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         .transpose()?;
     let extension = lane.starts_with("extension-campaign-");
     let mut campaign = (lane == "native-claim-campaign").then(native_campaign::Campaign::default);
+    let campaign_commands = developer["cases"]
+        .as_array()
+        .and_then(|cases| cases.iter().find(|case| case["case"] == "native-campaign-plan"))
+        .and_then(|case| case["plan"]["commands"].as_array())
+        .map_or(&[][..], Vec::as_slice);
     for (dev, arc) in paired_cases(&developer, &architect)? {
         let name = dev["case"].as_str().context("missing campaign case name")?;
         ensure!(dev["case"] == arc["case"] && dev["status"] == arc["status"], "{name}: paired case order differs");
@@ -356,6 +362,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
             Some("node-committed") => {
                 compare_case(dev, arc, name)?;
                 standalone_recipe::check(name, dev, arc, standalone_claims, standalone_pool)?;
+                if composed_claims {
+                    standalone_recipe::check_claim_pool(name, dev, arc, campaign_commands)?;
+                }
                 if extension && !dev["live_pair_quote"].is_null() {
                     ensure!(
                         execution_observation(dev["live_pair_quote"].clone()) == execution_observation(arc["live_pair_quote"].clone()),

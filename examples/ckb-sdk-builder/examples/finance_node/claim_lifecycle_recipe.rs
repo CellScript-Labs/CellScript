@@ -24,6 +24,8 @@ pub(super) enum Operation {
     Mint(Backing),
     Transfer,
     Redeem(Backing),
+    SwapFunding(Backing),
+    LiquidityFunding,
 }
 
 impl Operation {
@@ -36,7 +38,11 @@ impl Operation {
             Self::Mint(Token) => (&["vault", "backing", "asset"], &["vault", "backing", "ticket", "retained-asset"]),
             Self::Transfer => (&["ticket"], &["retained-ticket", "recipient-ticket"]),
             Self::Redeem(Native) => (&["vault", "ticket", "payout-storage"], &["vault", "payout", "residual"]),
-            Self::Redeem(Token) => (&["vault", "backing", "ticket"], &["vault", "backing", "payout", "residual"]),
+            Self::Redeem(Token) | Self::SwapFunding(Token) => {
+                (&["vault", "backing", "ticket"], &["vault", "backing", "payout", "residual"])
+            }
+            Self::SwapFunding(Native) => (&["vault", "ticket"], &["vault", "payout", "residual"]),
+            Self::LiquidityFunding => (&["vault", "backing", "ticket"], &["vault", "backing", "residual"]),
         }
     }
 
@@ -46,6 +52,7 @@ impl Operation {
             Self::Mint(_) => "mint-claim",
             Self::Transfer => "transfer-claim",
             Self::Redeem(_) => "redeem-claim",
+            Self::SwapFunding(_) | Self::LiquidityFunding => "release-claim",
         }
     }
 
@@ -53,14 +60,14 @@ impl Operation {
         match self {
             Self::Open(_) => (Output, "vault"),
             Self::Transfer => (Input, "ticket"),
-            Self::Mint(_) | Self::Redeem(_) => (Input, "vault"),
+            Self::Mint(_) | Self::Redeem(_) | Self::SwapFunding(_) | Self::LiquidityFunding => (Input, "vault"),
         }
     }
 
     fn ticket(self) -> Option<ProtocolCellLocation> {
         match self {
             Self::Mint(_) => Some(Output),
-            Self::Redeem(_) => Some(Input),
+            Self::Redeem(_) | Self::SwapFunding(_) | Self::LiquidityFunding => Some(Input),
             Self::Open(_) | Self::Transfer => None,
         }
     }
@@ -69,7 +76,7 @@ impl Operation {
         match self {
             Self::Open(_) => ("origin", "vault"),
             Self::Transfer => ("ticket", "retained-ticket"),
-            Self::Mint(_) | Self::Redeem(_) => ("vault", "vault"),
+            Self::Mint(_) | Self::Redeem(_) | Self::SwapFunding(_) | Self::LiquidityFunding => ("vault", "vault"),
         }
     }
 
@@ -79,14 +86,17 @@ impl Operation {
             Self::Mint(_) => "ticket",
             Self::Transfer => "recipient-ticket",
             Self::Redeem(_) => "payout",
+            Self::SwapFunding(_) | Self::LiquidityFunding => "released-principal",
         }
     }
 
-    fn reference_witnesses(self) -> &'static [usize] {
+    pub(super) fn reference_witnesses(self) -> &'static [usize] {
         match self {
             Self::Open(_) | Self::Transfer => &[0],
-            Self::Mint(Backing::Native) | Self::Redeem(Backing::Native) => &[0, 1],
-            Self::Mint(Backing::Token) | Self::Redeem(Backing::Token) => &[0, 2],
+            Self::Mint(Backing::Native) | Self::Redeem(Backing::Native) | Self::SwapFunding(Backing::Native) => &[0, 1],
+            Self::Mint(Backing::Token) | Self::Redeem(Backing::Token) | Self::SwapFunding(Backing::Token) | Self::LiquidityFunding => {
+                &[0, 2]
+            }
         }
     }
 }
@@ -114,19 +124,21 @@ impl Leg<'_> {
     }
 }
 
-struct Binding {
+pub(super) struct Binding {
     operation: Operation,
-    name: String,
+    pub(super) action: String,
+    pub(super) result: RecipeRole,
+    body: String,
 }
 
 impl Binding {
-    fn witnesses(&self, layout: &RecipePlan) -> Result<Vec<(usize, u64, u64)>> {
+    pub(super) fn witnesses(&self, layout: &RecipePlan) -> Result<Vec<(usize, u64, u64)>> {
         let (origin, successor) = self.operation.coordinates();
-        let input = layout.input_index(&self.name, origin)?.try_into()?;
-        let output = layout.output_index(&self.name, successor)?.try_into()?;
+        let input = layout.input_index(&self.body, origin)?.try_into()?;
+        let output = layout.output_index(&self.body, successor)?.try_into()?;
         let index = |location, port| match location {
-            Input => layout.input_index(&self.name, port),
-            Output => layout.output_index(&self.name, port),
+            Input => layout.input_index(&self.body, port),
+            Output => layout.output_index(&self.body, port),
         };
         let (location, port) = self.operation.primary();
         let mut slots = vec![(index(location, port)?, input, output)];
@@ -134,6 +146,49 @@ impl Binding {
             slots.push((index(location, "ticket")?, input, output));
         }
         Ok(slots)
+    }
+}
+
+impl Leg<'_> {
+    pub(super) fn attach(&self, recipe: &mut RecipeBuilder<'_>, node: &Backend, programs: &Programs, index: usize) -> Result<Binding> {
+        let operation = self.operation;
+        let (inputs, outputs) = operation.ports();
+        ensure!(inputs.len() == self.inputs.len() && outputs.len() == self.outputs.len(), "Claim Recipe has the wrong Cell count");
+        let action: String = if index == 0 { operation.action().into() } else { format!("{}-{index}", operation.action()) };
+        let body = format!("{action}-cells");
+        let (location, port) = operation.primary();
+        let entry = group_entry(&programs.claims, location, port, &self.script(node, location, port)?)?;
+        recipe.action(
+            &body,
+            RecipeAction {
+                inputs: inputs.iter().map(|&port| port.into()).collect(),
+                outputs: outputs.iter().map(|&port| port.into()).collect(),
+                results: matches!(operation, Operation::SwapFunding(_) | Operation::LiquidityFunding)
+                    .then(|| operation.result().into())
+                    .into_iter()
+                    .collect(),
+                entry: Some(entry),
+                ..Default::default()
+            },
+            self.inputs.iter().cloned(),
+            self.outputs.iter().cloned(),
+        )?;
+        let mut required = vec![body.clone()];
+        if let Some(location) = operation.ticket() {
+            let ticket = format!("{action}-ticket");
+            let mut entry = group_entry(&programs.claims, location, "ticket", &self.script(node, location, "ticket")?)?;
+            entry.slot_action = Some(body.clone());
+            recipe.action(
+                &ticket,
+                RecipeAction { requires: vec![RecipeRole::new(&body, "vault")], entry: Some(entry), ..Default::default() },
+                [],
+                [],
+            )?;
+            required.push(ticket);
+        }
+        let result = RecipeRole::new(&body, operation.result());
+        recipe.action(&action, RecipeAction { children: required, requires: vec![result.clone()], ..Default::default() }, [], [])?;
+        Ok(Binding { operation, action, result, body })
     }
 }
 
@@ -153,45 +208,13 @@ pub(super) fn complete(
     let mut reference_slots = Vec::new();
     let mut results = Vec::new();
     for (index, leg) in legs.iter().enumerate() {
-        let operation = leg.operation;
-        let (inputs, outputs) = operation.ports();
-        ensure!(inputs.len() == leg.inputs.len() && outputs.len() == leg.outputs.len(), "Claim Recipe has the wrong Cell count");
-        let action = if index == 0 { operation.action().into() } else { format!("{}-{index}", operation.action()) };
-        let body = format!("{action}-cells");
-        let (location, port) = operation.primary();
-        let entry = group_entry(&programs.claims, location, port, &leg.script(node, location, port)?)?;
-        recipe.action(
-            &body,
-            RecipeAction {
-                inputs: inputs.iter().map(|&port| port.into()).collect(),
-                outputs: outputs.iter().map(|&port| port.into()).collect(),
-                entry: Some(entry),
-                ..Default::default()
-            },
-            leg.inputs.iter().cloned(),
-            leg.outputs.iter().cloned(),
-        )?;
-        let mut required = vec![body.clone()];
-        if let Some(location) = operation.ticket() {
-            let ticket = format!("{action}-ticket");
-            let mut entry = group_entry(&programs.claims, location, "ticket", &leg.script(node, location, "ticket")?)?;
-            entry.slot_action = Some(body.clone());
-            recipe.action(
-                &ticket,
-                RecipeAction { requires: vec![RecipeRole::new(&body, "vault")], entry: Some(entry), ..Default::default() },
-                [],
-                [],
-            )?;
-            required.push(ticket);
-        }
-        let result = RecipeRole::new(&body, operation.result());
-        recipe.action(&action, RecipeAction { children: required, requires: vec![result.clone()], ..Default::default() }, [], [])?;
-        children.push(action);
-        results.push(result);
-        bindings.push(Binding { operation, name: body });
+        let binding = leg.attach(&mut recipe, node, programs, index)?;
+        children.push(binding.action.clone());
+        results.push(binding.result.clone());
+        bindings.push(binding);
         let input = reference_inputs.len();
         let output = reference_outputs.len();
-        for &slot in operation.reference_witnesses() {
+        for &slot in leg.operation.reference_witnesses() {
             reference_slots.push((input + slot, input.try_into()?, output.try_into()?));
         }
         reference_inputs.extend_from_slice(leg.inputs);

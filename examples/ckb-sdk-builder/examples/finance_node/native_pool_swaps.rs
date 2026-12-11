@@ -56,21 +56,26 @@ pub(super) fn native_sale(
     let mut change =
         if amount == 0 { cell(node.owner(holder.key), None, vec![]) } else { vault.ticket(node, programs, holder.key, amount)? };
     set_capacity(&mut change, capacity);
-    let mut outputs = vec![
+    let released = [
         vault.state(programs, next, vault.revision + 1)?,
         token_cell(&programs.pool.asset, node, &pool.cells.token, holder.key, quote.amount_out)?,
         change,
     ];
     let revision = pool.revision + 1;
-    outputs.extend(pool.outputs(&programs.pool, quote.next, revision)?);
-    outputs.push(cell(node.owner(holder.key), None, vec![]));
-    let mut inputs = vec![vault.point.clone(), claim.clone()];
-    inputs.extend(pool.points.iter().cloned());
-    inputs.push(holder.funding()?);
-    let mut witnesses = programs.witness(&[(0, 0, 0), (1, 0, 0)])?;
-    witnesses.push(protocol::composed_swap_witness(&programs.pool, [2, 3], quote.direction, swap.input)?);
-    let tx = node.build(&inputs, outputs, 6, witnesses)?;
-    let points = submit(node, programs, &tx, swap.label)?;
+    let successor = pool.outputs(&programs.pool, quote.next, revision)?;
+    let points = claim_pool::complete(
+        node,
+        programs,
+        &[Leg {
+            operation: ClaimOperation::SwapFunding(Backing::Native),
+            inputs: &[vault.point.clone(), claim.clone()],
+            outputs: &released,
+        }],
+        claim_pool::PoolCells { controller: &pool.cells.controller, inputs: &pool.points, outputs: &successor },
+        claim_pool::Mode::Swap { direction: quote.direction, amount: swap.input },
+        claim_pool::Funding { owner: holder.key, inputs: &[holder.funding()?] },
+        swap.label,
+    )?;
     vault.continue_at(node, &points[0], next)?;
     ensure!(value(node, &points[1])? == quote.amount_out, "token purchase amount differs");
     ensure!(measured(&node.refresh(&points[2])?)?.total == capacity, "native claim capacity differs");
@@ -90,18 +95,22 @@ pub(super) fn token_sale(
     let quote = swap.quote;
     let payout = wallet_output(node, holder.key, quote.amount_out)?;
     let storage = fund_payment_storage(node, holder, measured(&payout)?.occupied)?;
-    let mut outputs = vault.debit_claim(node, programs, holder.key, claim, quote.amount_in)?.to_vec();
-    outputs.insert(2, payout);
+    let [state, reserve, refund] = vault.debit_claim(node, programs, holder.key, claim, quote.amount_in)?;
     let revision = pool.revision + 1;
-    outputs.extend(pool.outputs(&programs.pool, quote.next, revision)?);
-    outputs.push(cell(node.owner(holder.key), None, vec![]));
-    let mut inputs = vec![vault.points[0].clone(), vault.points[1].clone(), claim.clone()];
-    inputs.extend(pool.points.iter().cloned());
-    inputs.extend([storage, holder.funding()?]);
-    let mut witnesses = programs.witness(&[(0, 0, 0), (2, 0, 0)])?;
-    witnesses.push(protocol::composed_swap_witness(&programs.pool, [3, 4], quote.direction, swap.input)?);
-    let tx = node.build(&inputs, outputs, 7, witnesses)?;
-    let points = submit(node, programs, &tx, swap.label)?;
+    let successor = pool.outputs(&programs.pool, quote.next, revision)?;
+    let points = claim_pool::complete(
+        node,
+        programs,
+        &[Leg {
+            operation: ClaimOperation::SwapFunding(Backing::Token),
+            inputs: &[vault.points[0].clone(), vault.points[1].clone(), claim.clone()],
+            outputs: &[state, reserve, payout, refund],
+        }],
+        claim_pool::PoolCells { controller: &pool.cells.controller, inputs: &pool.points, outputs: &successor },
+        claim_pool::Mode::Swap { direction: quote.direction, amount: swap.input },
+        claim_pool::Funding { owner: holder.key, inputs: &[storage, holder.funding()?] },
+        swap.label,
+    )?;
     vault.continue_at(&points, vault.supply - quote.amount_in);
     observe_vault(node, vault)?;
     ensure!(wallet_principal(node, &points[2])? == quote.amount_out, "native purchase amount differs");

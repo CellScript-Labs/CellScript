@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) const CLAIM_SOURCE: &str = "finance_node/claim_lifecycle_recipe.rs";
+pub(super) const CLAIM_POOL_SOURCE: &str = "finance_node/claim_pool_recipe.rs";
 pub(super) const POOL_SOURCE: &str = "finance_node/native_pool_recipe.rs";
 
 pub(super) fn check_case_counts(report: &Value, lane: &str, claim: bool, pool: bool) -> Result<()> {
@@ -106,6 +107,10 @@ pub(super) fn check(name: &str, compiled: &Value, independent: &Value, check_cla
             ensure!(required == &json!([{"action":body,"port":expected}]), "{name}: missing Claim action result");
         }
     }
+    check_budget(name, compiled, independent, cycles)
+}
+
+fn check_budget(name: &str, compiled: &Value, independent: &Value, cycles: u64) -> Result<()> {
     for record in [compiled, independent] {
         let pool = &record["node_admission"]["tx_pool"];
         let measured = pool.get("cycles").unwrap_or(&pool["tx_pool_cycles"]);
@@ -117,4 +122,55 @@ pub(super) fn check(name: &str, compiled: &Value, independent: &Value, check_cla
         );
     }
     Ok(())
+}
+
+pub(super) fn check_claim_pool(name: &str, compiled: &Value, independent: &Value, commands: &[Value]) -> Result<()> {
+    let planned_swap = name
+        .strip_prefix("native-campaign-step-")
+        .and_then(|index| index.parse::<usize>().ok())
+        .and_then(|index| commands.get(index))
+        .and_then(|command| command["operation"].as_str())
+        .is_some_and(|kind| matches!(kind, "exact_input" | "exact_output"));
+    let definition = &compiled["recipe"]["definition"];
+    let actions = &definition["actions"];
+    if name.starts_with("native-campaign-close-") {
+        super::super::claim_swap_batch::compare_recipe(compiled, independent, name, 4, 0)?;
+        for action in ["redeem-claim", "redeem-claim-1"] {
+            ensure!(
+                actions[action]["requires"] == json!([{"action":format!("{action}-cells"),"port":"payout"}]),
+                "{name}: closing Claim payout is missing"
+            );
+        }
+        return check_budget(name, compiled, independent, 7_000_000);
+    }
+    let deposit = name == "claim-funded-constant-product-liquidity";
+    let swap = name.starts_with("claim-funded-pool-")
+        || name.starts_with("native-pool-native-claim-")
+        || name.starts_with("native-pool-token-claim-")
+        || planned_swap;
+    if !deposit && !swap {
+        return Ok(());
+    }
+    super::super::claim_swap_batch::compare_recipe(compiled, independent, name, if deposit { 5 } else { 2 }, 1)?;
+    let release = |action| json!({"action":action,"port":"released-principal"});
+    let mut legs = vec!["release-claim-cells"];
+    if deposit {
+        legs.push("release-claim-1-cells");
+    }
+    let required = legs.iter().map(|&action| release(action)).collect::<Vec<_>>();
+    ensure!(
+        definition["roots"] == json!(["claim-funded-pool"])
+            && actions["pool"]["requires"] == json!(required)
+            && legs.iter().all(|&action| actions[action]["results"] == json!(["released-principal"])),
+        "{name}: pool Recipe did not bind each contributed principal"
+    );
+    let pool = json!({"action":"pool","port":"state"});
+    let settled = if deposit {
+        ensure!(actions["mint-shares"]["requires"] == json!([pool]), "{name}: LP output omits its funded pool");
+        json!({"action":"mint-shares","port":"shares"})
+    } else {
+        pool
+    };
+    ensure!(actions["claim-funded-pool"]["requires"] == json!([settled]), "{name}: missing funded settlement result");
+    check_budget(name, compiled, independent, 7_000_000)
 }

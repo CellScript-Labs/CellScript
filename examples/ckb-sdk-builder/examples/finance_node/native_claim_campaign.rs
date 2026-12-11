@@ -189,27 +189,27 @@ impl Holder {
         let [typed_state, reserve, token_payment, mut typed_refund] =
             self.typed.release(node, programs, key, key, &self.tickets[1], typed)?;
         set_capacity(&mut typed_refund, typed_storage);
-        let outputs = vec![
-            self.native.state(programs, 0, self.native.revision + 1)?,
-            native_payment,
-            native_refund,
-            typed_state,
-            reserve,
-            token_payment,
-            typed_refund,
+        let native_outputs = [self.native.state(programs, 0, self.native.revision + 1)?, native_payment, native_refund];
+        let typed_outputs = [typed_state, reserve, token_payment, typed_refund];
+        let points = lifecycle::complete(
+            node,
+            programs,
+            &[
+                Leg {
+                    operation: ClaimOperation::Redeem(Backing::Native),
+                    inputs: &[self.native.point.clone(), self.tickets[0].clone(), sponsor],
+                    outputs: &native_outputs,
+                },
+                Leg {
+                    operation: ClaimOperation::Redeem(Backing::Token),
+                    inputs: &[self.typed.points[0].clone(), self.typed.points[1].clone(), self.tickets[1].clone()],
+                    outputs: &typed_outputs,
+                },
+            ],
+            &[self.wallet.funding()?],
             cell(node.owner(key), None, vec![]),
-        ];
-        let inputs = [
-            self.native.point.clone(),
-            self.tickets[0].clone(),
-            sponsor,
-            self.typed.points[0].clone(),
-            self.typed.points[1].clone(),
-            self.tickets[1].clone(),
-            self.wallet.funding()?,
-        ];
-        let tx = node.build(&inputs, outputs, 7, programs.witness(&[(0, 0, 0), (1, 0, 0), (3, 3, 3), (5, 3, 3)])?)?;
-        let points = submit(node, programs, &tx, &format!("native-campaign-close-{index}"))?;
+            &format!("native-campaign-close-{index}"),
+        )?;
         self.native.continue_at(node, &points[0], 0)?;
         self.typed.continue_at(&points[3..], 0);
         observe_vault(node, &self.typed)?;

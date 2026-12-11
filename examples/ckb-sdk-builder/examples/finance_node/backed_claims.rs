@@ -1,5 +1,8 @@
 //! A funded two-asset claim lifecycle on the disposable pinned node.
 
+#[path = "claim_pool_recipe.rs"]
+mod claim_pool;
+
 #[path = "claim_lifecycle_recipe.rs"]
 mod lifecycle;
 
@@ -398,21 +401,25 @@ fn swap_claim(
     let quote = node.measure_quote("claim-funded-swap", || quote::swap_exact_in(pool.state, direction, sold, 1))?;
     let payment = token_cell(&programs.pool.asset, node, bought, holder.key, quote.amount_out)?;
     let [state, reserve, change] = vault.debit_claim(node, programs, holder.key, ticket, sold)?;
-    let mut outputs = vec![state, reserve, payment, change];
     let revision = pool.revision.checked_add(1).context("pool revision exhausted")?;
-    outputs.extend(pool_successor(node, programs, pool, quote.next, revision)?);
-    outputs.push(cell(node.owner(holder.key), None, vec![]));
-    let inputs = [&vault.points[..], std::slice::from_ref(ticket), &pool.points, &[holder.funding()?]].concat();
-    let mut witnesses = programs.witness(&[(0, 0, 0), (2, 0, 0)])?;
-    witnesses.push(protocol::composed_swap_witness(
-        &programs.pool,
-        [3, 4],
-        direction,
-        SwapAmount::ExactInput { gross: quote.amount_in, minimum_output: quote.amount_out },
-    )?);
-    let tx = node.build(&inputs, outputs, 7, witnesses)?;
+    let successor = pool_successor(node, programs, pool, quote.next, revision)?;
     let label = if direction == quote::Direction::AForB { "claim-funded-pool-a-for-b" } else { "claim-funded-pool-b-for-a" };
-    let points = submit(node, programs, &tx, label)?;
+    let points = claim_pool::complete(
+        node,
+        programs,
+        &[Leg {
+            operation: ClaimOperation::SwapFunding(Backing::Token),
+            inputs: &[vault.points[0].clone(), vault.points[1].clone(), ticket.clone()],
+            outputs: &[state, reserve, payment, change],
+        }],
+        claim_pool::PoolCells { controller: &pool.controller, inputs: &pool.points, outputs: &successor },
+        claim_pool::Mode::Swap {
+            direction,
+            amount: SwapAmount::ExactInput { gross: quote.amount_in, minimum_output: quote.amount_out },
+        },
+        claim_pool::Funding { owner: holder.key, inputs: &[holder.funding()?] },
+        label,
+    )?;
     vault.continue_at(&points, vault.supply - sold);
     observe_vault(node, vault)?;
     let (output, _) = node.refresh(&points[2])?;
@@ -453,22 +460,32 @@ fn fund_liquidity(
     let b_max = value(node, ticket_b)?;
     let quote = node.measure_quote("claim-funded-deposit", || quote::deposit(pool.state, a_max, b_max, 1))?;
     let revision = pool.revision.checked_add(1).context("pool revision exhausted")?;
-    let mut outputs = pool_successor(node, programs, pool, quote.next, revision)?.to_vec();
-    outputs.push(protocol::shares(&programs.pool, pool, node.owner(holder.key), quote.minted)?);
-    outputs.extend(vault_a.debit_claim(node, programs, holder.key, ticket_a, quote.used_a)?);
-    outputs.extend(vault_b.debit_claim(node, programs, holder.key, ticket_b, quote.used_b)?);
-    outputs.push(cell(node.owner(holder.key), None, vec![]));
-
-    let mut inputs = pool.points.clone();
-    for (vault, ticket) in [(&*vault_a, ticket_a), (&*vault_b, ticket_b)] {
-        inputs.extend(vault.points.iter().cloned());
-        inputs.push(ticket.clone());
-    }
-    inputs.push(holder.funding()?);
-    let mut witnesses = programs.witness(&[(3, 3, 4), (5, 3, 4), (6, 6, 7), (8, 6, 7)])?;
-    witnesses[0] = protocol::witness(&programs.pool, node, 9, 0, a_max, b_max, quote.minted, 0, 0, holder.key)?;
-    let tx = node.build(&inputs, outputs, 10, witnesses)?;
-    let points = submit(node, programs, &tx, "claim-funded-constant-product-liquidity")?;
+    let successor = pool_successor(node, programs, pool, quote.next, revision)?;
+    let shares = protocol::shares(&programs.pool, pool, node.owner(holder.key), quote.minted)?;
+    let [a_outputs, b_outputs] = [
+        vault_a.debit_claim(node, programs, holder.key, ticket_a, quote.used_a)?,
+        vault_b.debit_claim(node, programs, holder.key, ticket_b, quote.used_b)?,
+    ];
+    let points = claim_pool::complete(
+        node,
+        programs,
+        &[
+            Leg {
+                operation: ClaimOperation::LiquidityFunding,
+                inputs: &[vault_a.points[0].clone(), vault_a.points[1].clone(), ticket_a.clone()],
+                outputs: &a_outputs,
+            },
+            Leg {
+                operation: ClaimOperation::LiquidityFunding,
+                inputs: &[vault_b.points[0].clone(), vault_b.points[1].clone(), ticket_b.clone()],
+                outputs: &b_outputs,
+            },
+        ],
+        claim_pool::PoolCells { controller: &pool.controller, inputs: &pool.points, outputs: &successor },
+        claim_pool::Mode::Deposit { offered: [a_max, b_max], minimum_shares: quote.minted, shares },
+        claim_pool::Funding { owner: holder.key, inputs: &[holder.funding()?] },
+        "claim-funded-constant-product-liquidity",
+    )?;
     vault_a.continue_at(&points[4..], vault_a.supply - quote.used_a);
     vault_b.continue_at(&points[7..], vault_b.supply - quote.used_b);
     observe_vault(node, vault_a)?;
