@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     backend::{CELL_CAPACITY, FEE},
-    concentrated_position_migration::{migration_receipt_fields, quote, Order, Quote, Rebalance, Snapshot, ORDER_BYTES},
+    concentrated_position_migration::{migration_receipt_fields, quote, Order, Quote, QuoteError, Rebalance, Snapshot, ORDER_BYTES},
     concentrated_range_settlement::funding_receipt_fields,
     concentrated_settlement::receipt_script,
     protocol::{sum_amounts, type_id_for_output},
@@ -484,6 +484,20 @@ pub(crate) fn run(
     let receipt = [target.swap.as_ref()];
     let refund_verifiers: &[&Program] = if rebalance.is_some() { &receipt } else { &auth };
     node.reject_one_of(&rejected, refund_verifiers, "position-migration-redirects-refund", role_error)?;
+    if let Some(rebalance) = rebalance {
+        // Keep the original trade and funding proof while signing a valid command whose payout floor is one unit higher.
+        let payout = original.rebalance.as_ref().context("missing selected migration swap")?.amounts[1];
+        let impossible = Order {
+            rebalance: Some(Rebalance { amount: Amount::ExactInput { gross: 5, minimum_output: payout + 1 }, ..rebalance }),
+            ..order
+        };
+        ensure!(
+            matches!(quote(impossible, [first.snapshot(node)?, second.snapshot(node)?]), Err(QuoteError::Rebalance)),
+            "SDK produced a plan for the failing selected swap"
+        );
+        let rejected = build(node, owner.key, [&first, &second], impossible, &original, &fee)?;
+        node.reject(&rejected, &target.swap, "position-migration-rejects-failed-selected-rebalance", runtime_error)?;
+    }
 
     second.donate(node, &mut owner, [20, 15], "position-migration-active-donation")?;
     let stale = node.submit_stale_original(&signed)?;

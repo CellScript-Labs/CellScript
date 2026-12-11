@@ -8,8 +8,8 @@ const RELAYS: [(&str, &str); 2] = [
     ("deadline-intent-detached-external-relay", "deadline-intent-detached"),
     ("deadline-order-fill-external-relay", "deadline-order-fill"),
 ];
-const BIP340: &str = "0x988bab12eab02ebfccc2d2a84da46f4119c5343797ada24104683e61cd07d26e";
-const BIP340_INDEX: usize = 8;
+pub(super) const BIP340: &str = "0x988bab12eab02ebfccc2d2a84da46f4119c5343797ada24104683e61cd07d26e";
+pub(super) const BIP340_INDEX: usize = 8;
 
 fn transaction(case: &Value) -> Result<packed::Transaction> {
     let tx = packed::Transaction::from_slice(&hex_field(case, "transaction")?)?;
@@ -60,7 +60,7 @@ fn check_intent_routes(registered: &packed::Transaction, detached: &packed::Tran
     Ok(())
 }
 
-fn verifier_cell(case: &Value) -> Result<packed::OutPoint> {
+pub(super) fn verifier_cell(case: &Value) -> Result<packed::OutPoint> {
     let tx = transaction(case)?;
     ensure!(case["status"] == "node-committed" && case["commitment"]["status"] == "committed", "missing pinned verifier deployment");
     let mut matches = Vec::new();

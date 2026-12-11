@@ -383,8 +383,37 @@ pub(super) fn run(
     ensure!(replacement.hash() != detached.hash(), "the successor quote did not change the raw transaction");
     ensure!(replacement.witnesses().get(3) == detached.witnesses().get(3), "owner had to sign again");
     ensure!(replacement.witnesses().get(5) != detached.witnesses().get(5), "delegate failed to sign the new transaction");
+    let competing_funding = delegate.funding()?;
+    let (competing, _) = mandate.candidate(node, programs, &intent, &pool, &competing_funding, keys)?;
+    let competing = authorize(&competing, &intent, DETACHED, detached_signature)?;
+    let (competing, competing_evidence) = checked_signature(node, &admitted, &competing)?;
+    let revoke = mandate.admin(node, &intent, &mut owner, false)?;
+    let (revoke, revoke_evidence) = checked_signature(node, &admitted, &revoke)?;
+    let spent_nonce_cell = mandate.state.clone();
+    ensure!(
+        replacement.hash() != competing.hash()
+            && replacement.hash() != revoke.hash()
+            && [&replacement, &competing, &revoke].iter().all(|tx| tx.input_pts_iter().any(|point| point == spent_nonce_cell)),
+        "the nonce race lacks distinct contenders spending the same live mandate"
+    );
     let points = node.commit(&replacement, "settle-detached-intent-after-requote-and-delegate-resign")?;
     mandate.settle(node, &mut pool, &points, quote)?;
+    let nonce_state = mandate.scope.state(&intent.metadata, mandate.nonce, [0; 32]).map_err(anyhow::Error::msg)?;
+    ensure!(
+        mandate.nonce == 1
+            && node.refresh(&mandate.state)?.1.as_ref() == nonce_state.as_slice()
+            && protocol::value(node, &mandate.custody)? == FUNDED - TRADE,
+        "nonce race settled a different output state or debited custody more than once"
+    );
+    for (case, loser, preflight) in [
+        ("same-nonce-settlement-loses-to-first-execution", competing, competing_evidence),
+        ("same-nonce-revocation-loses-to-execution", revoke, revoke_evidence),
+    ] {
+        let rejected = node.submit_stale_original(&loser)?;
+        node.records.push(json!({"case":case,"status":"stale-input-rejected","observation":rejected,
+            "original_signed_transaction":prefixed(loser.data().as_slice()),"original_preflight":preflight,
+            "mandate_predecessor":prefixed(spent_nonce_cell.as_slice()),"winner_raw_hash":prefixed(replacement.hash().as_slice())}));
+    }
 
     let funding = delegate.funding()?;
     let (next, quote) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
@@ -408,11 +437,31 @@ pub(super) fn run(
     let (pending, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
     let signature = curve.sign_schnorr_no_aux_rand(&mandate.digest(&intent)?, &signing_key).to_byte_array();
     let pending = authorize(&pending, &intent, DETACHED, signature)?;
-    checked_signature(node, &admitted, &pending)?;
+    let (pending, pending_evidence) = checked_signature(node, &admitted, &pending)?;
     let revoke = mandate.admin(node, &intent, &mut owner, false)?;
     let (revoke, _) = checked_signature(node, &admitted, &revoke)?;
+    let spent_nonce_cell = mandate.state.clone();
+    let backed_before = protocol::value(node, &mandate.custody)?;
+    ensure!(
+        pending.input_pts_iter().any(|point| point == spent_nonce_cell)
+            && revoke.input_pts_iter().any(|point| point == spent_nonce_cell),
+        "settlement and revocation do not contend for the same live mandate"
+    );
     mandate.state = node.commit(&revoke, "owner-revokes-a-still-executable-signed-intent")?[0].clone();
     mandate.nonce += 1;
+    let rejected = node.submit_stale_original(&pending)?;
+    let nonce_state = mandate.scope.state(&intent.metadata, mandate.nonce, [0; 32]).map_err(anyhow::Error::msg)?;
+    ensure!(
+        mandate.nonce == 3
+            && node.refresh(&mandate.state)?.1.as_ref() == nonce_state.as_slice()
+            && protocol::value(node, &mandate.custody)? == backed_before,
+        "revocation changed custody or failed to advance its nonce"
+    );
+    node.records.push(
+        json!({"case":"same-nonce-settlement-loses-to-revocation","status":"stale-input-rejected","observation":rejected,
+        "original_signed_transaction":prefixed(pending.data().as_slice()),"original_preflight":pending_evidence,
+        "mandate_predecessor":prefixed(spent_nonce_cell.as_slice()),"winner_raw_hash":prefixed(revoke.hash().as_slice())}),
+    );
     let (revoked, _) = mandate.candidate(node, programs, &intent, &pool, &funding, keys)?;
     let revoked = authorize(&revoked, &intent, DETACHED, signature)?;
     node.reject(&revoked, &intent, "revoked-signature-rejects-with-live-inputs", CellScriptRuntimeError::Bip340ChildRejected as i64)?;

@@ -934,7 +934,9 @@ cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
 
 The comparison reconciles the signed opening and closing balances,
 checks each intermediate wallet and reserve posting, and verifies the
-same live transaction under both assurance modes.
+same live transaction under both assurance modes. The node also admits a
+signed single-operation candidate on the same predecessor and rejects
+the zero- and nine-operation candidates at the receipt Type.
 
 Run `--lane concentrated-multi-batch` for partitioned curve verification
 and `--lane concentrated-multi-batch-replay` for complete curve replay
@@ -2110,7 +2112,17 @@ The run report includes matching raw transaction hashes, separate
 witness-inclusive transaction hashes, measured cycles and byte sizes,
 and the actual BIP340 CellDep. It also records the executing Lock and exit code
 when a transaction omits the genesis dependency or selects another canonical
-header from the same private chain.
+header from the same private chain. The nonce cases preflight competing
+transactions against one live mandate. The fixture commits the selected
+winner and sends each original losing transaction to the node after the
+mandate Cell is consumed.
+
+Run the lane with Developer defaults and with `--artifact-assurance
+independent`, then qualify the pair with
+`cellscript-tools check-finance-delegated-settlement-assurance` using the
+same compiler snapshot. The checker traces the signed nonce predecessor,
+funding and owner refund and replays the losing candidates' original
+frozen-source admissions.
 
 ### Two-mandate swap batches
 

@@ -8,6 +8,9 @@ use ckb_types::{packed, prelude::*};
 use serde_json::json;
 
 const SETTLE: &str = "ordered-batch-settle-four-owners";
+const ONE: &str = "ordered-batch-admits-one-operation";
+const ZERO: &str = "ordered-batch-rejects-zero-operations";
+const NINE: &str = "ordered-batch-rejects-nine-operations";
 const REJECTIONS: &[&str] = &[
     "ordered-batch-rejects-future-credit",
     "ordered-batch-rejects-diverted-credit",
@@ -38,7 +41,8 @@ pub(super) fn witness(tx: &packed::Transaction, slot: usize) -> Result<packed::W
     Ok(packed::WitnessArgs::from_slice(&tx.witnesses().get(slot).context("missing owner or batch witness")?.raw_data())?)
 }
 
-fn verify_batch(report: &Value, case: &Value, pool: &Value, seed: &Value) -> Result<()> {
+fn verify_batch(report: &Value, case: &Value, pool: &Value, seed: &Value, count: usize) -> Result<()> {
+    let settled = count == 8;
     let tx = signed(case)?;
     let raw = tx.raw();
     let pool = signed(pool)?.raw();
@@ -62,7 +66,7 @@ fn verify_batch(report: &Value, case: &Value, pool: &Value, seed: &Value) -> Res
                     && point.as_slice() == hex_field(resolved, "out_point")?
                     && cell.0.as_slice() == hex_field(resolved, "output")?
                     && cell.1 == hex_field(resolved, "data")?,
-                "ordered batch did not spend the recorded live predecessor at input {slot}"
+                "ordered batch input record {slot} differs from signed history"
             );
             Ok(cell)
         })
@@ -81,13 +85,13 @@ fn verify_batch(report: &Value, case: &Value, pool: &Value, seed: &Value) -> Res
             && hex0x(receipt_type.code_hash().as_slice()) == report["protocol_elf_hashes"]["concentrated-swap"]
             && word(&receipt.1, 64)? == 72
             && word(&receipt.1, 72)? == 4
-            && word(&receipt.1, 80)? == 8
+            && word(&receipt.1, 80)? == count as u64
             && reserve_amount(&receipt.1[88..])? == 0,
         "ordered receipt changed its pool, owner, entry or bounds"
     );
     let tape = witness(&tx, 13)?.output_type().to_opt().context("missing ordered tape")?.raw_data();
     let table = 8 + 4 * 32;
-    let end = table + 8 * ROW_BYTES;
+    let end = table + count * ROW_BYTES;
     ensure!(
         tape.len() >= end
             && (tape.len() - end).is_multiple_of(STEP_BYTES)
@@ -211,15 +215,18 @@ fn verify_batch(report: &Value, case: &Value, pool: &Value, seed: &Value) -> Res
     }
     let summary = &report["concentrated_pools"];
     ensure!(
-        end + steps * STEP_BYTES == tape.len()
-            && balances == actual
-            && trades.len() == 3
-            && summary["opening_wallets"] == json!(opening)
-            && summary["closing_wallets"] == json!(balances)
-            && summary["trades"] == json!(trades)
-            && summary["surplus"] == json!(surplus),
+        end + steps * STEP_BYTES == tape.len() && balances == actual && trades.len() == if settled { 3 } else { 1 },
         "signed ordered postings differ from actual final balances"
     );
+    if settled {
+        ensure!(
+            summary["opening_wallets"] == json!(opening)
+                && summary["closing_wallets"] == json!(balances)
+                && summary["trades"] == json!(trades)
+                && summary["surplus"] == json!(surplus),
+            "ordered settlement summary differs from signed postings"
+        );
+    }
     for asset in 0..2 {
         let start = &inputs[asset + 1];
         let finish = output(&raw, asset + 1)?;
@@ -251,6 +258,49 @@ pub(super) fn debit(balance: &mut u128, amount: u128) -> Result<()> {
     Ok(())
 }
 
+fn check_command_boundary(cases: &BTreeMap<&str, &Value>, settled: &Value) -> Result<()> {
+    let one = cases.get(ONE).context("missing single-operation preflight")?;
+    let one = signed(one)?;
+    let full = signed(settled)?;
+    let tape = |tx: &packed::Transaction| -> Result<_> {
+        Ok(witness(tx, 13)?.output_type().to_opt().context("missing command tape")?.raw_data())
+    };
+    let table = 8 + 4 * 32;
+    for (name, count, reference) in [(ZERO, 0, &one), (NINE, 9, &full)] {
+        let tx = signed(cases.get(name).context("missing rejected command boundary")?)?;
+        let raw = tx.raw();
+        let good = reference.raw();
+        let mut expected = output(&good, 3)?.1;
+        expected[80..88].copy_from_slice(&u64::to_le_bytes(count));
+        ensure!(
+            raw.inputs().as_slice() == good.inputs().as_slice()
+                && raw.outputs().as_slice() == good.outputs().as_slice()
+                && raw.outputs_data().len() == good.outputs_data().len()
+                && raw.outputs_data().into_iter().zip(good.outputs_data()).enumerate().all(|(i, (a, b))| {
+                    if i == 3 {
+                        a.raw_data().as_ref() == expected
+                    } else {
+                        a == b
+                    }
+                }),
+            "command count rejection changed the valid transaction outside its receipt terms"
+        );
+        let rejected = tape(&tx)?;
+        let accepted = tape(reference)?;
+        if count == 0 {
+            ensure!(accepted.get(..table) == Some(rejected.as_ref()), "empty command boundary has additional operations");
+        } else {
+            let start = table + ROW_BYTES;
+            let mut twice = accepted.get(start..start + ROW_BYTES).context("missing original payment")?.to_vec();
+            ensure!(word(&twice, 0)? == 2 && word(&twice, 32)? == 12, "missing twelve-unit payment to split");
+            twice[32..40].copy_from_slice(&6u64.to_le_bytes());
+            let expected = [&accepted[..start], &twice, &twice, &accepted[start + ROW_BYTES..]].concat();
+            ensure!(rejected.as_ref() == expected, "nine-operation tape changes the original payment or curve proof");
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
     let mut cases = BTreeMap::new();
     let mut replay = Vec::new();
@@ -259,11 +309,13 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
         ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: signed node evidence differs");
         ensure!(cases.insert(name, dev).is_none(), "duplicate ordered case {name}");
         if compare_bundle(dev, arc, name)? {
-            ensure!(dev["status"] == "node-committed", "{name}: missing committed bundle");
+            let status = if name == ONE { "node-tx-pool-accepted" } else { "node-committed" };
+            ensure!(dev["status"] == status, "{name}: missing node acceptance for the signed bundle");
             replay.push(dev);
         }
     }
-    for name in REJECTIONS {
+    let boundaries = [ONE, ZERO, NINE].iter().any(|name| cases.contains_key(name));
+    for name in REJECTIONS.iter().chain([ZERO, NINE].iter().filter(|_| boundaries)) {
         let case = cases.get(name).context("missing required batch rejection")?;
         let code = &developer["protocol_elf_hashes"]["concentrated-swap"];
         let reason = case["observation"]["reason"].as_str().context("missing node rejection")?;
@@ -282,7 +334,13 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
     ensure!(replay.contains(&settled), "ordered settlement lacks paired admission");
     let predecessor = cases.get("ordered-batch-open-position").context("missing committed position opening")?;
     let funding = cases.get("ordered-batch-fund-participants").context("missing committed wallet funding")?;
-    verify_batch(developer, settled, predecessor, funding)?;
+    verify_batch(developer, settled, predecessor, funding, 8)?;
+    if boundaries {
+        let one = *cases.get(ONE).context("missing single-operation preflight")?;
+        ensure!(replay.contains(&one), "single-operation preflight lacks paired admission");
+        verify_batch(developer, one, predecessor, funding, 1)?;
+        check_command_boundary(&cases, settled)?;
+    }
     ensure!(developer["concentrated_pools"] == architect["concentrated_pools"], "paired ordered balances differ");
     qualify_pair(developer_dir, architect_dir, developer, architect, &replay, cellc, DeveloperReplay::Shared)
 }

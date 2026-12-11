@@ -19,6 +19,7 @@ pub mod delegated_settlement;
 pub mod fee_export;
 pub mod fee_node;
 pub mod hook_lifecycle;
+mod intent_races;
 pub mod inventory;
 mod inventory_deferred;
 mod inventory_governed;
@@ -250,6 +251,20 @@ fn compare_cases<'a>(developer: &'a Value, architect: &Value) -> Result<Vec<&'a 
         }
         if REJECTIONS.contains(&name) && developer["status"] == "node-dry-run-rejected" {
             rejected.insert(name);
+        }
+        if name == "position-migration-rejects-failed-selected-rebalance" {
+            let code = developer["expected_verifier_code_hashes"][0].as_str().context("missing destination receipt code hash")?;
+            ensure!(
+                developer["status"] == "node-dry-run-rejected"
+                    && developer["submitted"] == false
+                    && developer["observation"]["matched_expected"] == true
+                    && developer["observation"]["expected"]["error_code"] == 5
+                    && developer["observation"]["reason"]
+                        .as_str()
+                        .zip(code.strip_prefix("0x"))
+                        .is_some_and(|(reason, hash)| reason.contains(hash)),
+                "selected rebalance did not reach its signed receipt check"
+            );
         }
         if name == "position-migration-stale-destination" && developer["status"] == "stale-input-rejected" {
             stale = true;

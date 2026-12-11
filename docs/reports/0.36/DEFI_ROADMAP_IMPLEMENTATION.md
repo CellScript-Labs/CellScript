@@ -5464,6 +5464,72 @@ All eight CellScript ELF exports pass
 Measurements describe a disposable private node and this fixture.
 Independent review and frozen financial resource ceilings remain open.
 
+### Signed command boundaries and competing nonces
+
+The earlier signed two-order cases remain the evidence for ordered credit
+between swaps. The four-wallet signed batch now admits a single operation
+in the node pool and still commits all eight operations at the upper
+bound. A zero-operation receipt and a nine-operation receipt both reach
+the receipt Type and fail. The nine-operation candidate splits the existing
+12-unit payment into two six-unit payments. It keeps the same input Cells,
+economic outputs and curve proof. The SDK also rejects both out-of-range
+counts. The paired checker independently reconstructs the accepted
+single-operation balance and binds both rejected counts to their signed
+reference transactions.
+
+The selected migration swap is optional when the holder prepares the plan.
+After selection, its signed limit applies to the settlement. In both
+receipt designs, the fixture signs a floor one unit above the original
+swap's payout and retains the original economic outputs and proof. The
+SDK reports a failed rebalance for that order. The destination receipt
+rejects the signed candidate, and the original transaction can still be
+rebuilt and settled under its original terms. The existing explicit skip
+and full-exit cases retain their separate plans.
+
+For signed intents, two settlement candidates and an owner revocation
+pass preflight on the same live mandate Cell. The two settlements use
+different delegate fee inputs with the same owner authorization. When
+one settlement confirms, the node rejects the exact previously signed
+execution and revocation competitors as stale. At a later nonce, the
+owner revocation confirms first and the node rejects the already admitted
+settlement as stale. The advanced nonce also rejects the old signature
+when rebuilt with live inputs. Two confirmed swaps each debit 2,000 units
+from custody. The refund returns the remaining 2,000 units to the owner.
+
+The pinned-node runs exercise both confirmation orders using the existing
+authorization and receipt rules. The rejected transactions are the
+original signed candidates submitted after the winner confirms. The
+existing compiler, source grammar, witness ABI, and locked package
+resolution support all these cases.
+
+| Batch candidate | Node outcome | Cycles | Signed bytes | Witness bytes |
+| --- | --- | ---: | ---: | ---: |
+| One operation | Preflight accepted | 7,808,716 | 5,864 | 1,858 |
+| Eight operations | Committed | 9,005,174 | 8,971 | 4,662 |
+
+Both candidates fit the existing 16,000,000-cycle, 14,336-byte, and
+10,240-witness-byte ceilings. The node rejects both out-of-range counts
+and the failed selected rebalance at the receipt Type with exit code 5.
+All eight node runs used CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea` and the same application and
+compiler binaries. The four Developer and Architect pairs completed
+12 frozen-source bundle replays and independently verified 34 authored
+ELF instances. The intent checker authenticated the external BIP340 ELF
+through its exact pinned deployment bytes. The archived checkers also
+rejected a substituted nonce winner, a missing empty-command rejection,
+and a failed rebalance reported as a commitment.
+
+| Lane | Developer report SHA-256 | Architect report SHA-256 |
+| --- | --- | --- |
+| Ordered batch | `bfcca10521e6b96b8889e3f9a2684464271dc4e121e5fc172b038630f9fb3a5c` | `5e48b96a896a17a2805001447263f01b910294845ba01387a151baa2b110f32e` |
+| Migration, split receipt | `118f7609b0ffb5422f5d66cd8dcded364d1c916989b9356894459b1605c605f6` | `3b248e4d6aea7b2387e6ea7c20db9b0c9b2608aff375661a7c7eafc4543b9af7` |
+| Migration, unified receipt | `9f5b192fc9417cd53c392f2a4fb3db6ef4e7a6730cb2328164302d5f444d1195` | `4887dd67f5ff6fc88bc7d98e44228aa62636c68b142075761e0982d5de28e2fb` |
+| Signed intent | `ba93c8f275ddfc8ce0e993e61c4d60143870df410084ceac2c53902c634e60b8` | `60887ce5bb5e64916a9a397d599e2d1da40c6068e02ad57830c253d821ff81f8` |
+
+[Ordered batch reproduction](../../../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture) ·
+[Position migration reproduction](../../../examples/ckb-sdk-builder/README.md#atomic-concentrated-position-migration) ·
+[Signed intent reproduction](../../../examples/ckb-sdk-builder/README.md#signed-swap-intents)
+
 ### Scoped signed claim redemption
 
 The [delegated Claim Lock](../../../examples/finance/signed-claim-intent/README.md)
