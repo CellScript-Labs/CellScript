@@ -325,6 +325,38 @@ successor from an observation that changed after a reorganisation. The
 signed range-position fixture covers issuance, transfer, fee settlement,
 closure, rollback and re-inclusion.
 
+#### Subscribe to concentrated Positions
+
+Use `PositionSubscriptions::new` with the genesis hash, the admitted
+Position artifact's compile metadata, and the exact Position Type scripts
+and pool hashes. The index scope supports up to 64 Positions. Register up
+to 64 local subscribers with `subscribe(id, script_hash(&position))`.
+Several subscriber IDs can follow the same Position. Call `unsubscribe(id)`
+to stop delivery for that ID. To add a Position outside the selected scope,
+start a new index with the expanded scope and replay the selected history.
+
+Call `poll(tip, fetch_limit, fetch_block)` with a selected block hash and
+height and a function that fetches blocks by hash. The index verifies the
+block header and transaction root during replay. Every live Position is
+read through the generated layout and checked against its exact Type,
+pool and owner Lock. A fetch or validation error preserves the last
+successful snapshot and every subscription's delivery state.
+
+`PositionNotificationsV1` reports an initial snapshot and subsequent
+changes in subscriber ID order. A present Cell carries its OutPoint, full
+output and data bytes, and creation block. A Cell spent without a matching
+successor is absent at the new tip. When the common ancestor differs from
+the previous tip, all subscribers receive a new observation. A rollback
+beyond the retained index history returns `UnknownAncestor` and requires a
+fresh replay. Undo and reconciliation use the actual branch point even
+after a long forward catch-up prunes old journal entries.
+
+This interface provides best-effort snapshots at polled tips. Several
+transitions between polls can result in one observed change. Subscribers
+receive public Cell data and acquire zero transaction or signing authority.
+Registration and removal are local application operations.
+[Two-owner node example](../ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
+
 The [private-node lifecycle fixture](../ckb-sdk-builder/README.md#lp-ownership-and-portfolio-observations)
 tracks two wallet Locks and reconciles circulating shares plus the
 permanently locked minimum to the actual pool supply.

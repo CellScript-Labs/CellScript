@@ -882,6 +882,16 @@ and collect those fees before closing. Transfer and closure use the
 generated Position entry witness and the SDK's single-action transaction
 path. Both preserve the live pool and reserve Cells. Closure refunds
 the position's entire capacity to the recipient.
+
+The same fixture polls two independent Position watchers and one shared
+subscription index at identical confirmed tips. The `position_subscriptions`
+report records the subscriber IDs and block fetch counts when both
+positions are open, after one owner's partial fee collection, after both
+collect, after closure and after unsubscribe. The fixture compares the
+previous and current Cell records against the independent watchers and
+checks the live OutPoints against the actual transaction outputs.
+[Subscription API](../finance_client/README.md#subscribe-to-concentrated-positions)
+
 The fixture then commits a wallet-funded exact-input swap that reaches the
 upper boundary and leaves zero active liquidity. An exact-output swap in
 the opposite direction crosses back into the funded range. It checks

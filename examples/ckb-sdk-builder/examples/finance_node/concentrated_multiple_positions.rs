@@ -1,4 +1,6 @@
 use super::*;
+use crate::cell_index::BlockRef;
+use crate::concentrated_position_watch::{PositionSubscriptions, PositionWatch};
 use crate::{concentrated_pool::PositionCell, route_quote_rpc::QuoteFreshness, CommitBudget};
 
 #[path = "concentrated_swap_settlement.rs"]
@@ -50,6 +52,8 @@ pub(super) fn observe(
     let (second_position, opening) = mint_peer(node, programs, pool, live, peer, peer_assets)?;
     ensure!(second_position.script != first_position.script, "distinct positions shared a Type identity");
     ensure!(second_position.account.checkpoint != [0; 2], "identical-range mint omitted its current checkpoint");
+    let mut observers = PositionObservers::new(node, programs, [&first_position, &second_position])?;
+    observers.check(node, "both-open", [true, true], [Some(&first_position.point), Some(&second_position.point)])?;
     donate(node, programs, pool, live, first, LATE, "concentrated-with-two-position-owners")?;
     let first_payment = EARLY.map(|amount| 2 * u128::from(amount));
     let second_payment = EARLY.map(u128::from);
@@ -63,8 +67,9 @@ pub(super) fn observe(
         &second_position,
         CollectionRequest { expected: second_payment, payout: partial_payment, label: "concentrated-partial-fees-second-owner" },
     )?;
+    observers.check(node, "second-partial", [false, true], [Some(&first_position.point), Some(&continued.point)])?;
     let remaining = std::array::from_fn(|asset| second_payment[asset] - partial_payment[asset]);
-    let (_, second) = collect(
+    let (settled_peer, second) = collect(
         node,
         programs,
         pool,
@@ -77,7 +82,7 @@ pub(super) fn observe(
         node.refresh(&first_position.point)?.0.type_().to_opt() == Some(first_position.script.clone()),
         "collecting the second position changed the first"
     );
-    let (_, first_collection) = collect(
+    let (settled_first, first_collection) = collect(
         node,
         programs,
         pool,
@@ -86,14 +91,91 @@ pub(super) fn observe(
         &first_position,
         CollectionRequest { expected: first_payment, payout: first_payment, label: "concentrated-collect-first-owner" },
     )?;
+    observers.check(node, "both-collected", [true, true], [Some(&settled_first.point), Some(&settled_peer.point)])?;
     ensure!(live.balances.position_fees == [1; 2], "shared fees did not preserve the earlier rounding residue");
     let remaining_fee_inventory = live.balances.position_fees;
     let shared_active_liquidity = live.balances.liquidity;
     let lifecycle = transfer_and_close(node, programs, pool, live, first, peer)?;
+    observers.check(node, "first-closed", [true, false], [None, Some(&settled_peer.point)])?;
+    ensure!(observers.shared.unsubscribe(0), "closed Position subscription was missing");
+    observers.check(node, "unchanged-after-unsubscribe", [false, false], [None, Some(&settled_peer.point)])?;
     let swap_settlement = swaps::observe(node, programs, pool, live, first)?;
     Ok(json!({"opening":opening, "early_donation":EARLY, "late_donation":LATE, "active_liquidity":shared_active_liquidity,
         "first":first_collection, "second":second, "second_partial":partial, "remaining_fee_inventory":remaining_fee_inventory,
-        "transfer_and_close":lifecycle,"swap_settlement":swap_settlement}))
+        "transfer_and_close":lifecycle,"swap_settlement":swap_settlement,"position_subscriptions":observers.observations}))
+}
+
+struct PositionObservers<'a> {
+    metadata: &'a cellscript::CompileMetadata,
+    shared: PositionSubscriptions<'a>,
+    separate: [PositionWatch; 2],
+    identities: [[u8; 32]; 2],
+    observations: Vec<Value>,
+}
+
+impl<'a> PositionObservers<'a> {
+    fn new(node: &Backend, programs: &'a Programs, positions: [&Position; 2]) -> Result<Self> {
+        let metadata = &programs.position.metadata;
+        let scope = positions.map(|position| (position.script.clone(), position.opening.pool));
+        let identities = positions.map(|position| script_hash(&position.script));
+        let mut shared = PositionSubscriptions::new(node.network_domain, metadata, scope.clone(), 64)
+            .map_err(|error| anyhow::anyhow!("Position subscription scope: {error:?}"))?;
+        for (id, identity) in identities.into_iter().enumerate() {
+            shared.subscribe(id as u64, identity).map_err(|error| anyhow::anyhow!("subscribe to Position: {error:?}"))?;
+        }
+        let [first, second] = scope.map(|(script, pool)| {
+            PositionWatch::new(node.network_domain, script, pool, 64)
+                .map_err(|error| anyhow::anyhow!("independent Position watcher: {error:?}"))
+        });
+        Ok(Self { metadata, shared, separate: [first?, second?], identities, observations: Vec::new() })
+    }
+
+    fn check(&mut self, node: &Backend, stage: &str, changed: [bool; 2], points: [Option<&packed::OutPoint>; 2]) -> Result<()> {
+        let selected = || -> Result<BlockRef> {
+            let tip = node.rpc.get_tip_header()?;
+            Ok(BlockRef { hash: tip.hash.into(), height: tip.inner.number.value() })
+        };
+        let tip = selected()?;
+        let fetched = std::cell::Cell::new(0);
+        let fetch = |hash| -> Result<Option<ckb_types::core::BlockView>> {
+            fetched.set(fetched.get() + 1);
+            node.rpc
+                .get_packed_block(ckb_types::H256::from(hash))?
+                .map(|bytes| {
+                    packed::Block::from_compatible_slice(bytes.as_bytes())
+                        .map(IntoBlockView::into_view_without_reset_header)
+                        .context("decode packed Position observation block")
+                })
+                .transpose()
+        };
+        let mut separate = Vec::new();
+        for observer in &mut self.separate {
+            observer.sync_to(tip, 4096, fetch).map_err(|error| anyhow::anyhow!("read Position tip: {error:?}"))?;
+            separate.push(observer.update(self.metadata).map_err(|error| anyhow::anyhow!("read Position state: {error:?}"))?);
+        }
+        let separate_fetches = fetched.get();
+        let batch = self.shared.poll(tip, 4096, fetch).map_err(|error| anyhow::anyhow!("poll Position subscribers: {error:?}"))?;
+        let shared_fetches = fetched.get() - separate_fetches;
+        ensure!(selected()? == tip, "Position notification tip changed at {stage}");
+        ensure!(separate_fetches == 2 * shared_fetches, "Position observers replayed different history at {stage}");
+        ensure!(batch.common_ancestor == batch.previous_tip, "Position notification history reorganised at {stage}");
+        for (id, update) in separate.iter().enumerate() {
+            let event = batch.notifications.iter().find(|event| event.subscriber == id as u64);
+            ensure!(event.is_some() == changed[id], "unexpected Position notification for {stage} subscriber {id}");
+            ensure!(update.current.as_ref().map(|cell| &cell.out_point) == points[id], "unexpected live Position at {stage}");
+            if let Some(event) = event {
+                ensure!(
+                    event.position == self.identities[id] && event.previous == update.previous && event.current == update.current,
+                    "Position notification at {stage} differs from independent watcher {id}"
+                );
+            }
+        }
+        self.observations.push(json!({
+            "stage":stage, "tip":tip, "separate_block_fetches":separate_fetches, "shared_block_fetches":shared_fetches,
+            "notified_subscribers":batch.notifications.iter().map(|event| event.subscriber).collect::<Vec<_>>()
+        }));
+        Ok(())
+    }
 }
 
 fn transfer_and_close(

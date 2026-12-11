@@ -151,10 +151,24 @@ impl CellIndex {
         &mut self,
         target: BlockRef,
         fetch_limit: usize,
-        mut fetch: impl FnMut(Hash) -> Result<Option<BlockView>, E>,
+        fetch: impl FnMut(Hash) -> Result<Option<BlockView>, E>,
     ) -> Result<(), SyncError<E>> {
+        if let Some((candidate, _)) = self.stage_sync(target, fetch_limit, fetch)? {
+            *self = candidate;
+        }
+        Ok(())
+    }
+
+    /// Keep the actual branch point even when applying the new blocks prunes
+    /// it from the candidate's bounded rollback journal.
+    pub(super) fn stage_sync<E>(
+        &self,
+        target: BlockRef,
+        fetch_limit: usize,
+        mut fetch: impl FnMut(Hash) -> Result<Option<BlockView>, E>,
+    ) -> Result<Option<(Self, Option<BlockRef>)>, SyncError<E>> {
         if self.tip() == Some(target) {
-            return Ok(());
+            return Ok(None);
         }
         let mut wanted = target;
         let mut branch = Vec::new();
@@ -188,8 +202,7 @@ impl CellIndex {
         for block in branch.into_iter().rev() {
             candidate.apply(&block).map_err(SyncError::Index)?;
         }
-        *self = candidate;
-        Ok(())
+        Ok(Some((candidate, ancestor)))
     }
 
     pub fn rollback_to(&mut self, ancestor: BlockRef) -> Result<(), IndexError> {

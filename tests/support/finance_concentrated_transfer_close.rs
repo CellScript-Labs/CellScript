@@ -1,6 +1,6 @@
 use super::*;
 use concentrated_pool::PositionCell;
-use concentrated_position_watch::PositionWatch;
+use concentrated_position_watch::{PositionPollError, PositionSubscriptions, PositionWatch, SubscriptionError, WatchError};
 
 fn check_wallet_operation(ledger: &Ledger, tx: &TransactionView, label: &str) {
     let cycles = ledger.context.verify_tx(tx, 1_900_000).unwrap_or_else(|error| panic!("{label}: {error:?}"));
@@ -179,14 +179,26 @@ fn transferred_position_keeps_its_claim_and_closes_only_after_settlement() {
 }
 
 fn replay_position_updates(programs: &Programs, ledger: &Ledger, position: &Position) {
-    use cell_index::BlockRef;
+    use cell_index::{BlockRef, SyncError};
     use ckb_testtool::ckb_types::core::{BlockBuilder, EpochNumberWithFraction, HeaderBuilder};
     use std::collections::BTreeMap;
 
     let genesis = BlockBuilder::default().build();
     let mut parent = genesis.hash();
     let mut blocks = BTreeMap::from([(parent.unpack(), genesis)]);
+    let identity = hash(&position.script);
     let mut watcher = PositionWatch::new(parent.unpack(), position.script.clone(), position.opening.pool, 64).unwrap();
+    let mut subscriptions = PositionSubscriptions::new(
+        parent.unpack(),
+        &programs.position.metadata,
+        [(position.script.clone(), position.opening.pool)],
+        64,
+    )
+    .unwrap();
+    assert_eq!(subscriptions.subscribe(10, [0; 32]), Err(SubscriptionError::PositionOutsideScope([0; 32])));
+    subscriptions.subscribe(20, identity).unwrap();
+    subscriptions.subscribe(10, identity).unwrap();
+    assert_eq!(subscriptions.subscribe(10, identity), Err(SubscriptionError::DuplicateSubscriber(10)));
     let mut last_tx = None;
     let mut last_tip = None;
     let mut predecessor = None;
@@ -201,8 +213,24 @@ fn replay_position_updates(programs: &Programs, ledger: &Ledger, position: &Posi
         parent = block.hash();
         let tip = BlockRef { height, hash: parent.unpack() };
         blocks.insert(tip.hash, block);
+        let fetch = |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned());
+        assert_eq!(subscriptions.poll(tip, 0, fetch), Err(PositionPollError::Sync(SyncError::FetchLimit)));
         watcher.sync_to(tip, 64, |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned())).unwrap();
         let update = watcher.update(&programs.position.metadata).unwrap();
+        let batch = subscriptions.poll(tip, 64, fetch).unwrap();
+        assert_eq!(batch.previous_tip, last_tip);
+        assert_eq!(batch.common_ancestor, last_tip);
+        if last_tip.is_none() || update.previous != update.current {
+            assert_eq!(batch.notifications.iter().map(|event| event.subscriber).collect::<Vec<_>>(), [10, 20]);
+            for event in batch.notifications {
+                assert_eq!(event.position, identity);
+                assert_eq!(event.initial, last_tip.is_none());
+                assert_eq!(event.previous, update.previous);
+                assert_eq!(event.current, update.current);
+            }
+        } else {
+            assert!(batch.notifications.is_empty());
+        }
         match record["case"].as_str().unwrap() {
             "issue-transferable-range" => {
                 assert!(update.previous.is_none());
@@ -230,6 +258,15 @@ fn replay_position_updates(programs: &Programs, ledger: &Ledger, position: &Posi
     }
 
     let prior = predecessor.unwrap();
+    assert!(subscriptions.unsubscribe(10));
+    assert!(!subscriptions.unsubscribe(10));
+    let fetch = |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned());
+    let batch = subscriptions.poll(prior, 64, fetch).unwrap();
+    assert_eq!(batch.previous_tip, last_tip);
+    assert_eq!(batch.common_ancestor, Some(prior));
+    let [event] = batch.notifications.as_slice() else { panic!("expected one rollback notification") };
+    assert_eq!(event.subscriber, 20);
+    assert_eq!(event.current.as_ref().unwrap().out_point, position.point);
     watcher.sync_to(prior, 64, |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned())).unwrap();
     let rollback = watcher.update(&programs.position.metadata).unwrap();
     assert_eq!(rollback.previous_tip, last_tip);
@@ -250,9 +287,50 @@ fn replay_position_updates(programs: &Programs, ledger: &Ledger, position: &Posi
     let tip = BlockRef { height: replacement.number(), hash: replacement.hash().unpack() };
     assert_ne!(Some(tip), last_tip);
     blocks.insert(tip.hash, replacement);
+    let batch = subscriptions.poll(tip, 64, |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned())).unwrap();
+    assert_eq!(batch.common_ancestor, Some(prior));
+    let [event] = batch.notifications.as_slice() else { panic!("expected one re-inclusion notification") };
+    assert_eq!(event.subscriber, 20);
+    assert_eq!(event.previous, Some(restored.clone()));
+    assert!(event.current.is_none());
     watcher.sync_to(tip, 64, |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned())).unwrap();
     let reincluded = watcher.update(&programs.position.metadata).unwrap();
     assert!(reincluded.previous_tip_retained);
     assert_eq!(reincluded.previous, Some(restored));
     assert!(reincluded.current.is_none());
+
+    // The previous ABI exposes journal retention. Notification continuity is
+    // based on the branch used for replay, even after a long forward catch-up.
+    let genesis = blocks.values().find(|block| block.number() == 0).unwrap();
+    let genesis_tip = BlockRef { height: 0, hash: genesis.hash().unpack() };
+    let mut short = PositionSubscriptions::new(
+        genesis_tip.hash,
+        &programs.position.metadata,
+        [(position.script.clone(), position.opening.pool)],
+        1,
+    )
+    .unwrap();
+    short.subscribe(1, identity).unwrap();
+    let fetch = |hash| Ok::<_, std::convert::Infallible>(blocks.get(&hash).cloned());
+    assert!(short.poll(genesis_tip, 1, fetch).unwrap().notifications[0].initial);
+    let caught_up = short.poll(tip, 64, fetch).unwrap();
+    assert_eq!(caught_up.common_ancestor, Some(genesis_tip));
+    assert!(caught_up.notifications.is_empty());
+    assert_eq!(
+        short.poll(genesis_tip, 64, fetch),
+        Err(PositionPollError::Sync(SyncError::Index(cell_index::IndexError::UnknownAncestor)))
+    );
+
+    // A payload that cannot be read for the admitted pool cannot advance the
+    // subscription tip or consume its initial snapshot.
+    let mut wrong_pool =
+        PositionSubscriptions::new(genesis_tip.hash, &programs.position.metadata, [(position.script.clone(), [0; 32])], 64).unwrap();
+    wrong_pool.subscribe(1, identity).unwrap();
+    assert_eq!(
+        wrong_pool.poll(prior, 64, fetch),
+        Err(PositionPollError::Watch { position: identity, error: WatchError::InvalidPosition })
+    );
+    let initial = wrong_pool.poll(genesis_tip, 1, fetch).unwrap();
+    assert!(initial.previous_tip.is_none());
+    assert!(initial.notifications[0].initial);
 }

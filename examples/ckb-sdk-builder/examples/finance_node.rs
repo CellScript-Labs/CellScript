@@ -42,6 +42,8 @@ mod concentrated_position_fees;
 #[path = "../../finance_client/concentrated_position_migration.rs"]
 #[allow(dead_code)]
 mod concentrated_position_migration;
+#[path = "../../finance_client/concentrated_position_watch.rs"]
+mod concentrated_position_watch;
 #[path = "../../finance_client/concentrated_positions.rs"]
 #[allow(dead_code)]
 mod concentrated_positions;
