@@ -1779,16 +1779,20 @@ ordered same-pool pairs on the destination. The first pair makes the
 owner's unsigned migration stale. The owner rebuilds with the original
 command and later collects the whole-unit fees from both Positions. Use
 Node.js for the independent ledger and a fresh directory for each run.
+Reuse one compiler snapshot across the matrix so a Cargo rebuild cannot
+change the compiler between the node runs.
 
 ```bash
 seed=8231
 run_root="target/finance-node/migration-campaign-$seed"
+mkdir -p "$run_root/toolchain"
+cp /absolute/path/to/cellc "$run_root/toolchain/cellc"
 for design in split unified; do
   for assurance in compiled independent; do
     cargo run --locked -p cellscript-ckb-sdk-builder-example --example finance_node -- \
       --ckb-repo /absolute/path/to/pinned-ckb-source \
       --ckb-bin /absolute/path/to/pinned-ckb \
-      --cellc /absolute/path/to/cellc \
+      --cellc "$run_root/toolchain/cellc" \
       --lane "migration-campaign-$design" --migration-campaign-seed "$seed" \
       --artifact-assurance "$assurance" --run-dir "$run_root/$design-$assurance"
   done

@@ -7098,6 +7098,12 @@ permit, owner commitment, capacity limit, and refund predicates. Tagged
 ordinary operations carry only the two coordinates. Tagged migrations carry
 the full order in two separately keyed Type records. The replay checks each
 record against the exact Position identity before comparing the decoded order.
-The first tagged unified-receipt run confirmed all ten steps of seed `8231`
-in compiled mode on pinned CKB. Paired qualification and cost comparison are
-still running.
+
+All eight compiled runs on pinned CKB matched the ten reported commands,
+effects, and states for each of seeds `8231` and `4410178`. Four additional
+pinned-node runs exercised the existing rejection fixtures with both
+dispatch formats and both receipt designs. Each rejected a missing permit,
+a lookalike permit, a fee above the order limit, and a redirected refund in
+dry run. Each also rejected the stale destination and confirmed the rebuilt
+migration and full exit. Paired archive replay checks the signed bytes and
+the frozen artifact identities.
