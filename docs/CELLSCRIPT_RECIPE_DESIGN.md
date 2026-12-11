@@ -450,6 +450,59 @@ frozen sources and verified 46 Architect ELF instances.
 
 [Reproduction and architecture comparison](../examples/ckb-sdk-builder/README.md#concentrated-pool-node-fixture)
 
+### Wallet-signed constant-product routes
+
+Each quoted path is a Recipe Action with one child per pool. A hop
+requires the preceding hop's proceeds, and the wallet Action requires
+the terminal result of each path. Each pool Lock selects its state
+predecessor and binds two reserve successors. Intermediate assets move
+between pool reserves. The wallet supplies the two endpoint asset Cells
+and one capacity Cell.
+
+The existing quote and witness encoders use the planned coordinates.
+The builder compares unsigned and signed transactions with the
+positional reference. The same projection builds submitted routes, the
+signed single-path preflights evaluated against competing splits, and
+the unsigned draft retired after a competing pool spend. The route
+across fixed fee tiers uses this builder with the fees from the
+continuing pool states.
+[Atomic split route reproduction](../examples/ckb-sdk-builder/README.md#atomic-split-routes)
+
+The pinned-node campaign used CellScript
+`1ab8e1a2db9fad55d750e4e99b4f5d1309699a06`, CKB
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. The split route baseline
+used CellScript `be15764a0548968598783a70db33fe58211d995c`.
+The fee-tier baseline used
+`1b2fff39ccc2514511760f322aeb0ead6666e8ff`.
+
+| Fixture | Signed commitments per mode | Recipe settlements per mode | Signed Recipe preflights | Peak Recipe settlement cycles | Peak signed bytes | Peak witness bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Atomic split routes | 27 | 8 | 2 | 7,567,115 | 7,084 | 913 |
+| Fixed fee tiers | 23 | 1 | 0 | 4,423,347 | 4,164 | 517 |
+
+Both single-path alternatives stayed off chain. They used 4,423,946
+and 4,446,653 cycles, with 4,168 signed bytes and 521 witness bytes
+each. The fee-tier route used the pools at 0 and 30 basis points and
+left the 1,000-basis-point predecessor live.
+
+Each mode reproduced the baseline signed bytes, input Cells, ELF
+hashes and recorded cycles. The competing settlement kept its signed
+bytes and added a measurement of 3,046,295 cycles in both modes. The
+retired draft kept its baseline hash, and the rebuilt transaction
+spent the observed replacement. Wallet balances and pool reserves were
+reconstructed from the signed history using
+`check-finance-solvency`. The checker recomputed each floor-priced
+output and ceil-priced input from the signed reserve transitions. Each
+lane replayed 16 frozen Developer bundles and independently verified
+seven Architect ELFs. The split-route count includes both signed
+preflight bundles.
+
+| Node report SHA-256 | Developer | Architect |
+| --- | --- | --- |
+| Atomic split routes | `d5fc1724b756b1e1b97ced471edfc66c984f3c842cd81370889a895a20553265` | `46aff7cf3efdfba4940f24c146328f801d37c18e2ef3a7cdd5517df62e281316` |
+| Fixed fee tiers | `cf1745368441f5d3af20ef59c902f034873aa62abe11115b60a43d6aa08b922e` | `3343a27d9a5f7a4a5422d6526d52a2dedbbfbc9b2614ff63ad8e7829e648fc7f` |
+
 ### Mixed constant-product and concentrated routes
 
 Each path binds the constant-product Lock, the concentrated pool Type,
