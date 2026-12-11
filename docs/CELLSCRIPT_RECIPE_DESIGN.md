@@ -508,6 +508,36 @@ reconstructs the workload from the original and successor signed
 transactions and compares the observed live Cells.
 [Work Order example](../examples/recipe-work-order/README.md)
 
+The paired run used CellScript `d2ba7d57735e3e98df7ed321654951b2678f2e6d`,
+CKB 0.207.0 at `f7fa4436737756f97a24e254f22c13a36316ecea`, and CKB
+SDK Rust v5.1.0 at `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`.
+Each mode confirmed the same deployed programs, order creation and
+signed split. The split changed order 21 from revision zero to one
+and assigned all ten units. Both executing readers loaded output 1.
+The independent ledger matched the four live Cell records and the
+exact producer CellDep. The paired checker replayed one frozen
+Developer bundle and verified three Architect ELFs.
+
+| Measurement | CKB-VM and pinned node | Fixture ceiling |
+| --- | ---: | ---: |
+| Cycles | 1,663,569 | 5,000,000 |
+| Signed transaction bytes | 1,564 | 2,048 |
+| Witness bytes | 149 | 256 |
+
+Omitting the summary child prevented planning. Contradictory exact
+capacity claims produced `PB206`. Starting the second allocation at
+three overlapped the first allocation. Setting the unit ceiling to
+nine prevented a ten-unit plan. An opaque quantity reported
+`assign.team-2` as unknown.
+
+The signed serialization hash was
+`0xf985cbcaca9461b46bbd0995cb9d0a0516ee777ec39a6be4039e88a728c981ae`.
+The two node report SHA-256 digests were
+`8f1597ef25df9da137085adbd7663afa52b361e6537a1efe1099cb9c76d511d6`
+for Developer and
+`b5e6c4ca7f0f87a5d5ca284eb2c78400cd34d5d28e1379c7f6952fbaa9a659d2`
+for Architect.
+
 ## Acceptance sequence
 
 Start with an existing signed financial composition and the matching
