@@ -9,6 +9,7 @@ mod migration_campaign;
 mod native_campaign;
 mod native_mixed;
 mod order_composition;
+mod ordinary_recipe;
 pub(super) mod range_campaign;
 mod route_campaign;
 mod standalone_recipe;
@@ -38,6 +39,8 @@ const LANES: &[&str] = &[
     "native-pool",
     "split-route",
     "fee-tiers",
+    "operations",
+    "lp-portfolio",
     "liquidity-migration",
     "authorized-pool-migration",
     "pool-route",
@@ -100,10 +103,17 @@ fn compare_case(developer: &Value, architect: &Value, name: &str) -> Result<()> 
         ensure!(developer[field] == architect[field], "{name}: paired {field} differs");
     }
     for field in ["node_admission", "observation"] {
-        ensure!(
-            execution_observation(developer[field].clone()) == execution_observation(architect[field].clone()),
-            "{name}: paired {field} differs"
-        );
+        let normalize = |record: &Value| {
+            let mut value = execution_observation(record[field].clone());
+            if name == ordinary_recipe::FIRST_INCLUSION
+                && field == "node_admission"
+                && let Some(fields) = value.as_object_mut()
+            {
+                fields.remove("sdk_error");
+            }
+            value
+        };
+        ensure!(normalize(developer) == normalize(architect), "{name}: paired {field} differs");
     }
     Ok(())
 }
@@ -359,6 +369,17 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let funded = orders || matches!(lane, "pool-route" | "route-hook-child" | "route-hook-receipt");
     let mut funded_recipes = BTreeMap::<&str, usize>::new();
     let mut order_recipes = BTreeMap::<&str, usize>::new();
+    let ordinary = matches!(lane, "operations" | "complete" | "complete-c4" | "pool-route" | "fee-tiers" | "lp-portfolio")
+        && developer["application_compiled_source_hashes"][ordinary_recipe::POOL_SOURCE].is_string()
+        && developer["application_compiled_source_hashes"][ordinary_recipe::ORDER_SOURCE].is_string();
+    if ordinary {
+        ordinary_recipe::check_counts(&developer, lane)?;
+    }
+    let mut ordinary_recipes = 0;
+    let mut first_inclusion = None;
+    let mut replacement_inclusion = None;
+    let mut observed_reorg = false;
+    let mut observed_portfolio_rollback = false;
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
     let standalone_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_SOURCE].is_string();
     let composed_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_POOL_SOURCE].is_string();
@@ -407,6 +428,25 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 ensure!(!bootstrap || !kicked_off, "bootstrap funding appeared after campaign execution");
                 kicked_off |= !bootstrap;
                 let tx = validate_signed(dev)?;
+                if matches!(
+                    (lane, name),
+                    ("operations", ordinary_recipe::REINCLUSION) | ("lp-portfolio", ordinary_recipe::PORTFOLIO_REINCLUSION)
+                ) {
+                    let (first_dev, first_arc) = first_inclusion.context("missing first Recipe transaction inclusion")?;
+                    ordinary_recipe::check_reinclusion(first_dev, dev)?;
+                    ordinary_recipe::check_reinclusion(first_arc, arc)?;
+                    ensure!(replacement_inclusion.replace((dev, arc)).is_none(), "duplicate replacement transaction inclusion");
+                    continue;
+                }
+                if ordinary && ordinary_recipe::check(name, dev, arc, &tx)? {
+                    ordinary_recipes += 1;
+                }
+                if matches!(
+                    (lane, name),
+                    ("operations", ordinary_recipe::FIRST_INCLUSION) | ("lp-portfolio", ordinary_recipe::PORTFOLIO_TRANSFER)
+                ) {
+                    ensure!(first_inclusion.replace((dev, arc)).is_none(), "duplicate first transaction inclusion");
+                }
                 if let Some(rebuilt) = rebuilt_migration.take() {
                     ensure!(
                         expected_lp_migrations.contains(name) && &dev["raw_transaction_hash"] == rebuilt,
@@ -486,6 +526,27 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 }));
             }
             Some("matched") => {
+                if lane == "operations" && name == "operations-unsigned-requote-preserves-original-intent" {
+                    ordinary_recipe::check_requote(dev, arc, steps.last().context("requote preceded the signed candidate")?)?;
+                }
+                if lane == "lp-portfolio" && matches!(name, "portfolio-transfer-rollback" | "portfolio-transfer-reincluded") {
+                    let (first_dev, first_arc) = first_inclusion.context("missing portfolio transfer")?;
+                    let replacement = name == "portfolio-transfer-reincluded";
+                    ensure!(
+                        if replacement { observed_portfolio_rollback && !observed_reorg } else { !observed_portfolio_rollback },
+                        "portfolio branch observations are out of order"
+                    );
+                    let (second_dev, second_arc) = if replacement {
+                        let (dev, arc) = replacement_inclusion.context("missing portfolio replacement inclusion")?;
+                        (Some(dev), Some(arc))
+                    } else {
+                        (None, None)
+                    };
+                    ordinary_recipe::check_portfolio_reorg(dev, first_dev, second_dev)?;
+                    ordinary_recipe::check_portfolio_reorg(arc, first_arc, second_arc)?;
+                    observed_portfolio_rollback = true;
+                    observed_reorg = replacement;
+                }
                 if extension || funded || !route_cases.is_empty() || matches!(lane, "backed-claims" | "native-pool") {
                     ensure!(dev == arc, "{name}: paired financial observations differ");
                 }
@@ -521,6 +582,20 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                         )
                         .with_context(|| format!("{name}: signed migration history"))?;
                 }
+            }
+            Some("original-reincluded-depth-observed") if lane == "operations" && name == ordinary_recipe::REORG_OBSERVATION => {
+                let (first_dev, first_arc) = first_inclusion.context("missing orphaned inclusion")?;
+                let (second_dev, second_arc) = replacement_inclusion.context("missing replacement inclusion")?;
+                ordinary_recipe::check_reorg(dev, first_dev, second_dev)?;
+                ordinary_recipe::check_reorg(arc, first_arc, second_arc)?;
+                ensure!(!observed_reorg, "repeated transaction reorganization observation");
+                observed_reorg = true;
+            }
+            Some("conflict-observed") if lane == "operations" => {
+                ordinary_recipe::check_contention(name, dev, arc, steps.last().context("missing contention posting")?)?;
+            }
+            Some("signer-rejected" | "signer-cancelled") if lane == "operations" => {
+                ensure!(dev["submitted"] == false && arc["submitted"] == false, "aborted wallet operation was submitted");
             }
             Some("original-committed-depth-observed")
                 if funded && name == "durable-unknown-submission-follows-original-actual-node-transaction" =>
@@ -578,6 +653,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
             other => anyhow::bail!("{name}: unsupported campaign observation {other:?}"),
         }
     }
+    ensure!(!matches!(lane, "operations" | "lp-portfolio") || (ordinary && observed_reorg), "expected paired reorganization evidence");
     ensure!(!replay.is_empty() && !ledger.issued.is_empty(), "campaign lacks signed financial evidence");
     ensure!(routed_settlements.len() == route_cases.len(), "constant-product route coverage is incomplete");
     ensure!(lp_migrations == expected_lp_migrations && rebuilt_migration.is_none(), "incomplete LP migration coverage");
@@ -614,7 +690,13 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         .transpose()?;
 
     let hashes = developer["protocol_elf_hashes"].as_object().context("missing program inventory")?;
-    let requested = hashes.values().map(|hash| hash.as_str().context("missing deployed program hash")).collect::<Result<Vec<_>>>()?;
+    // The operations fixture compiles the complete order profile. Its standalone
+    // order transactions never deploy the two programs used by composed orders.
+    let requested = hashes
+        .iter()
+        .filter(|(name, _)| lane != "operations" || !matches!(name.as_str(), "settlement" | "allocation"))
+        .map(|(_, hash)| hash.as_str().context("missing deployed program hash"))
+        .collect::<Result<Vec<_>>>()?;
     let executables = deployment_executables(archive.values().copied(), &requested)?;
     let mut signed_code_cells = 0;
     for case in archive.values() {
@@ -661,6 +743,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         "range_campaign_model_blake2b":hex0x(&ckb_blake2b256(include_bytes!("solvency/range_campaign.rs"))?),
         "range_campaign_limits":lane.starts_with("range-campaign-").then(|| json!({"cycles":10_000_000,"transaction_bytes":12_288,"witness_bytes":8_192})),
         "extension_campaign":extension,
+        "ordinary_recipe_postings": ordinary_recipes,
+        "replayed_reinclusions": usize::from(observed_reorg),
+        "ordinary_recipe_oracle_blake2b": ordinary.then(|| ckb_blake2b256(include_bytes!("solvency/ordinary_recipe.rs")).map(|hash| hex0x(&hash))).transpose()?,
         "steps": steps,
         "rejected": rejected,
     });

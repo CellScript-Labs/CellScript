@@ -34,7 +34,7 @@ fn asset(cell: &Cell) -> Result<packed::Script> {
     cell.0.type_().to_opt().context("missing settlement asset")
 }
 
-fn fill(before: [&Cell; 2], after: [&Cell; 2]) -> Result<[u128; 2]> {
+pub(super) fn fill(before: [&Cell; 2], after: [&Cell; 2]) -> Result<[u128; 2]> {
     let [state, escrow] = before;
     let [next, remainder] = after;
     let [prior, successor] = [&state.1, &next.1];

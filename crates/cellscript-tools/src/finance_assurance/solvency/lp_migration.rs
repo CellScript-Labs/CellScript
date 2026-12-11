@@ -25,21 +25,21 @@ pub(super) fn cases(lane: &str) -> impl Iterator<Item = &'static str> {
     sets.iter().flat_map(|set| set.iter().copied())
 }
 
-fn amount(data: &[u8]) -> Result<u128> {
+pub(super) fn amount(data: &[u8]) -> Result<u128> {
     let value = reserve_amount(data)?;
     ensure!(value <= MAX_AMOUNT, "migration amount exceeds the accounting profile");
     Ok(value)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct Pool {
-    reserves: [u128; 2],
-    shares: u128,
-    fee: u128,
+pub(super) struct Pool {
+    pub(super) reserves: [u128; 2],
+    pub(super) shares: u128,
+    pub(super) fee: u128,
 }
 
 impl Pool {
-    fn read(cell: &Cell) -> Result<Self> {
+    pub(super) fn read(cell: &Cell) -> Result<Self> {
         let data = &cell.1;
         ensure!(data.len() == 264, "wrong migration pool state layout");
         let pool = Self {
@@ -54,7 +54,7 @@ impl Pool {
         Ok(pool)
     }
 
-    fn withdraw(&mut self, burn: u128) -> Result<[u128; 2]> {
+    pub(super) fn withdraw(&mut self, burn: u128) -> Result<[u128; 2]> {
         ensure!(burn > 0 && burn <= self.shares - 1000, "invalid LP amount for withdrawal");
         let proceeds = self.reserves.map(|reserve| reserve * burn / self.shares);
         self.shares -= burn;
@@ -77,7 +77,7 @@ impl Pool {
         Ok(output)
     }
 
-    fn deposit(&mut self, funds: &mut [u128; 2]) -> Result<u128> {
+    pub(super) fn deposit(&mut self, funds: &mut [u128; 2]) -> Result<u128> {
         let [a, b] = self.reserves;
         let minted = (funds[0] * self.shares / a).min(funds[1] * self.shares / b);
         ensure!(minted > 0, "migration mints no LP shares");
@@ -91,7 +91,7 @@ impl Pool {
     }
 }
 
-fn successor(before: &Cell, after: &Cell, expected: Pool) -> Result<()> {
+pub(super) fn successor(before: &Cell, after: &Cell, expected: Pool) -> Result<()> {
     ensure!(
         Pool::read(after)? == expected
             && before.0.lock() == after.0.lock()

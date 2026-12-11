@@ -67,6 +67,58 @@ horizon and named external assumptions. A one-transaction plan by itself
 establishes one-step feasibility.
 [#109 role compatibility](https://github.com/CellScript-Labs/CellScript/issues/109) · [#110 resource feasibility](https://github.com/CellScript-Labs/CellScript/issues/110) · [#133 producer results](https://github.com/CellScript-Labs/CellScript/issues/133)
 
+## Ordinary pools and escrowed orders
+
+An ordinary pool Recipe binds the state and both reserve Cells to the
+wallet exchange, the LP share group when present, and change. It covers
+pool creation, swaps in both directions, fixed-fee exact-input and
+exact-output swaps, proportional deposits, and partial and full LP
+redemptions. An order Recipe binds the order and escrow to the maker and
+taker proceeds. It covers opening, partial and final fills, cancellation,
+and the capacity refund on a final fill. The SDK keeps the existing quote
+arithmetic and entry witness encoders for both families.
+
+The application compares every Recipe candidate with the corresponding
+ordinary builder before signing. In the operations fixture, losing
+candidates still reach node preflight. An unsigned requote rebuilds from
+the actual successor Cells with new funding and a fee higher by one shannon.
+After the controlled RPC timeout, the node commits the original signed
+swap. A rollback removes that inclusion, and the node includes the exact
+same signed transaction on the replacement branch. The independent ledger
+posts the swap once.
+
+All six pairs ran from CellScript commit
+`b66beaf603aa365a94f1c76c2f3b0142e9b62acb` on CKB
+`f7fa4436737756f97a24e254f22c13a36316ecea` with CKB SDK Rust v5.1.0
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Both modes matched the
+historical signed transactions, resolved inputs, available node cycles,
+transaction and witness sizes, and ELF inventories.
+
+| Lane | Node commitment records per mode | Ordinary Recipe records per mode | Developer bundle replays | Architect ELFs checked |
+| --- | ---: | ---: | ---: | ---: |
+| `operations` | 22 | 15 | 14 | 10 |
+| `pool-route` | 23 | 5 | 12 | 7 |
+| `complete` | 57 | 18 | 31 | 10 |
+| `complete-c4` | 60 | 18 | 31 | 10 |
+| `fee-tiers` | 23 | 15 | 16 | 7 |
+| `lp-portfolio` | 12 | 4 | 4 | 7 |
+
+The baselines use `791bec9f6` for `operations`, `complete`, and
+`complete-c4`, `c8756504f` for `pool-route`, `1ab8e1a2d` for
+`fee-tiers`, and `d56225779` for `lp-portfolio`.
+
+The operations and LP portfolio commitment totals include one re-inclusion
+each. The operations run deploys eight of the ten compiled ELFs. The
+settlement and allocation ELFs are used in the composed-order lanes. The
+LP portfolio Recipe covers opening, deposit, and both redemptions. Its observer also follows the existing share transfer through
+rollback and re-inclusion. Across the listed ordinary Recipes, the measured
+maxima were 3,147,824 CKB-VM cycles, 3,235 transaction bytes and 357 witness
+bytes. The paired ledger checks a ceiling of 6,000,000 cycles, 4,096
+transaction bytes and 512 witness bytes for those Recipes. Run
+`cellscript-tools check-finance-solvency` on the matching Developer and
+Architect run directories to reproduce the ledger checks.
+[Ordinary finance roadmap](https://talk.nervos.org/t/cellscript-roadmap-expanding-the-frontier-of-ckb-native-defi/10936) · [Paired checker](../crates/cellscript-tools/src/finance_assurance/solvency/ordinary_recipe.rs)
+
 ## Native wallet operations and standalone Claims
 
 For native CKB and token swaps, the Recipe names the pool predecessor,
