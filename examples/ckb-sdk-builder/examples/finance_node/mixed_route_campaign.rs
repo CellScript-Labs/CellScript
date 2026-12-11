@@ -190,8 +190,8 @@ pub(super) fn run(
         ensure!(retry.signer != setup[0].signer && !retry.exact_input, "retry must preserve a distinct holder's exact-output intent");
         let (wallet, book) = &traders[retry.signer];
         let (_, _, quote) = observe_quote(node, programs, pools, book, retry.trade("route-campaign-trade-01"), true)?;
-        let tx = materialize(node, programs, pools, wallet, book, &quote)?.transaction;
-        let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &tx)?;
+        let candidate = materialize(node, programs, pools, wallet, book, &quote)?;
+        let prepared = candidate.recipe.prepare(node, &programs.all(), &candidate.reference)?;
         ensure!(
             observe_freshness(&node.rpc, quote.origin, &prepared.observed_inputs)? == QuoteFreshness::Current,
             "original quote was never current"

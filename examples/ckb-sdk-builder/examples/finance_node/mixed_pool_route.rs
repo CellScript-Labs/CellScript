@@ -553,7 +553,7 @@ fn step(
     }
     let candidate = materialize(node, programs, pools, wallet, book, &quote)?;
     let all = programs.all();
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &all, node, &candidate.transaction)?;
+    let prepared = candidate.recipe.prepare(node, &all, &candidate.reference)?;
     let freshness = observe_freshness(&node.rpc, quote.origin, &prepared.observed_inputs)?;
     ensure!(freshness == QuoteFreshness::Current, "mixed route changed before signing {freshness:?}");
     let [input, output] = case.endpoints;
@@ -608,7 +608,9 @@ fn step(
             transaction_bytes: if split { 24_576 } else { 12_288 },
             witness_bytes: limits.witness_bytes as usize,
         }),
+        Some(&candidate.reference),
     )?;
+    candidate.recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())?;
     ensure!(wallet.funding()? == candidate.capacity_funding, "mixed route spent a different capacity input");
     ensure!(points.len() == candidate.expected_outputs.len() + 1, "confirmed route output count differs");
     for (point, expected) in points.iter().zip(&candidate.expected_outputs) {

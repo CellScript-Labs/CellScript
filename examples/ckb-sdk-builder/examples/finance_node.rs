@@ -952,6 +952,7 @@ fn application_source_hashes() -> Value {
         ("finance_node/concentrated_migration_campaign.rs", include_str!("finance_node/concentrated_migration_campaign.rs")),
         ("finance_node/mixed_pool_route.rs", include_str!("finance_node/mixed_pool_route.rs")),
         ("finance_node/mixed_route_transaction.rs", include_str!("finance_node/mixed_route_transaction.rs")),
+        ("finance_node/mixed_route_recipe.rs", include_str!("finance_node/mixed_route_recipe.rs")),
         ("finance_node/mixed_route_campaign.rs", include_str!("finance_node/mixed_route_campaign.rs")),
         ("finance_client/concentrated_position_migration.rs", include_str!("../../finance_client/concentrated_position_migration.rs")),
         ("finance_client/signed_position_intent.rs", include_str!("../../finance_client/signed_position_intent.rs")),
@@ -1177,7 +1178,7 @@ fn checked_operation_with_budget(
     name: &str,
     budget: Option<CommitBudget>,
 ) -> Result<Vec<ckb_types::packed::OutPoint>> {
-    checked_operation_for_programs(node, &programs.all(), prepared, intent, name, budget)
+    checked_operation_for_programs(node, &programs.all(), prepared, intent, name, budget, None)
 }
 
 fn checked_operation_for_programs(
@@ -1187,6 +1188,7 @@ fn checked_operation_for_programs(
     intent: recovery::FinanceIntent,
     name: &str,
     budget: Option<CommitBudget>,
+    reference: Option<&ckb_types::core::TransactionView>,
 ) -> Result<Vec<ckb_types::packed::OutPoint>> {
     let operation_started = Instant::now();
     let journal = recovery::FinanceJournal::new(node.run_dir.join("journal"))?;
@@ -1205,7 +1207,10 @@ fn checked_operation_for_programs(
     client.prepare(prepared.candidate(), &prepared.observed_inputs)?;
     let recovery_prepare_ms = operation_started.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
-    let (signed, signing) = prepared.sign(programs, node)?;
+    let (signed, signing) = match reference {
+        Some(reference) => recipe_builder::Candidate::sign_compared(node, programs, prepared, reference)?,
+        None => prepared.sign(programs, node)?,
+    };
     client.bind_signed(&signed, &signing)?;
     let sign_ms = started.elapsed().as_secs_f64() * 1000.0;
     let acceptance = cellscript_ckb_adapter::CkbSdkAcceptance::new(&node.rpc);

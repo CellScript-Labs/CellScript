@@ -2,6 +2,7 @@
 
 use super::{compare_bundle, load_pair, paired_cases, qualify_pair, DeveloperReplay, RUN_IDENTITY_FIELDS};
 use anyhow::{ensure, Context, Result};
+use cellscript::protocol_bundle::recipe::{Recipe, RecipeRole};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -56,6 +57,55 @@ const SETTLEMENT_FIELDS: &[&str] = &[
 ];
 const PATH_SETTLEMENT_FIELDS: &[&str] = &["crossings", "constant_product_successor", "concentrated_successor"];
 const NODE_MEASUREMENTS: &[&str] = &["aggregate_dry_run_cycles", "tx_pool_cycles", "tx_pool_accepted", "fee_shannons"];
+pub(super) const RECIPE_SOURCE: &str = "finance_node/mixed_route_recipe.rs";
+
+pub(super) fn check_recipe(name: &str, developer: &Value, architect: &Value, paths: &[Value]) -> Result<()> {
+    super::claim_swap_batch::compare_recipe(developer, architect, name, 2 * paths.len(), paths.len())?;
+    let definition: Recipe = serde_json::from_value(developer["recipe"]["definition"].clone())?;
+    let layout = definition.plan()?;
+    let actions = &definition.actions;
+    let wallet = (0..paths.len()).map(|index| RecipeRole::new(format!("path-{index}"), "settlement")).collect::<Vec<_>>();
+    ensure!(
+        definition.roots == ["mixed-pool-route"]
+            && actions.get("mixed-pool-route").is_some_and(|root| root.requires == [RecipeRole::new("wallet", "change")])
+            && actions.get("wallet").is_some_and(|action| action.requires == wallet),
+        "{name}: mixed route does not require each wallet settlement"
+    );
+    for (index, path) in paths.iter().enumerate() {
+        let fixed = format!("fixed-{index}");
+        let range = format!("range-{index}");
+        let receipt = format!("receipt-{index}");
+        let payouts = format!("payouts-{index}");
+        let fixed_result = RecipeRole::new(&fixed, "fixed-proceeds");
+        let range_result = RecipeRole::new(&range, "range-proceeds");
+        let receipt_result = RecipeRole::new(&receipt, "receipt");
+        let fixed_first = path["legs"][0]["tick_root"].is_null();
+        let (first, second, result) = if fixed_first { (&fixed, &range, &fixed_result) } else { (&range, &fixed, &range_result) };
+        ensure!(
+            actions.get(first).is_some_and(|action| action.requires.is_empty())
+                && actions.get(second).is_some_and(|action| action.requires.as_slice() == std::slice::from_ref(result))
+                && actions.get(&receipt).is_some_and(|action| action.requires == [RecipeRole::new(&range, "state")])
+                && actions.get(&payouts).is_some_and(|action| action.requires == [receipt_result.clone()])
+                && actions.get(&format!("path-{index}")).is_some_and(|action| {
+                    action.requires == [fixed_result, range_result, receipt_result, RecipeRole::new(&payouts, "payout")]
+                }),
+            "{name}: path {index} does not order the quoted legs and receipt"
+        );
+        for (leg, action) in [first, second].into_iter().enumerate() {
+            let slot = layout.input_index(action, "state")?;
+            ensure!(
+                developer["inputs"][slot]["out_point"] == path["legs"][leg]["predecessor"],
+                "{name}: path {index} does not bind the quoted predecessor"
+            );
+        }
+        let payment = layout.input_index(&range, "payment")?;
+        ensure!(
+            developer["inputs"][payment]["out_point"] == path["range_funding"]["out_point"],
+            "{name}: path {index} does not bind its wallet funding Cell"
+        );
+    }
+    Ok(())
+}
 
 impl Fixture {
     fn paths<'a>(&self, route: &'a Value) -> Result<&'a [Value]> {
@@ -108,6 +158,7 @@ fn validate_paths(route: &Value, paths: &[Value], live_inputs: &BTreeSet<&str>) 
 }
 
 fn compare_node_cases<'a>(fixture: &Fixture, developer: &'a Value, architect: &Value) -> Result<BTreeMap<&'a str, &'a Value>> {
+    let has_recipe = developer["application_compiled_source_hashes"][RECIPE_SOURCE].is_string();
     let mut routes = BTreeMap::new();
     let mut rejected = false;
     for (developer, architect) in paired_cases(developer, architect)? {
@@ -168,6 +219,9 @@ fn compare_node_cases<'a>(fixture: &Fixture, developer: &'a Value, architect: &V
                 ensure!(!route[*field].is_null() && route[*field] == architect_route[*field], "{name}: {field} differs");
             }
             let paths = fixture.paths(route)?;
+            if has_recipe {
+                check_recipe(name, developer, architect, paths)?;
+            }
             for (developer, architect) in paths.iter().zip(fixture.paths(architect_route)?) {
                 for field in PATH_SETTLEMENT_FIELDS.iter().copied().chain(["legs", "range_funding", "tick_successor"]) {
                     ensure!(!developer[field].is_null() && developer[field] == architect[field], "{name}: path {field} differs");

@@ -344,6 +344,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     standalone_recipe::check_case_counts(&developer, lane, standalone_claims, standalone_pool)?;
     let range_recipes = developer["application_compiled_source_hashes"][range_campaign::RECIPE_SOURCE].is_string();
     let mut route = lane.starts_with("route-campaign-").then(|| route_campaign::Campaign::new(root, &developer)).transpose()?;
+    let route_recipe = developer["application_compiled_source_hashes"][super::mixed_routes::RECIPE_SOURCE].is_string();
     let mut migration = lane
         .starts_with("migration-campaign-")
         .then(|| migration_campaign::Campaign::new(root, &developer, &architect, &network))
@@ -392,6 +393,10 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 }
                 if let Some(route) = &mut route {
                     route.committed(name, dev, arc, &tx)?;
+                    if route_recipe && name.starts_with("route-campaign-trade-") {
+                        let paths = dev["mixed_split_route"]["paths"].as_array().context("missing generated route paths")?;
+                        super::mixed_routes::check_recipe(name, dev, arc, paths)?;
+                    }
                 }
                 if let Some(migration) = &mut migration {
                     migration.committed(name, dev, arc, &tx)?;

@@ -211,7 +211,7 @@ pub(super) fn confirm(
         maximum_occupied_capacity_shannons: MAX_OCCUPIED,
     })?;
     let prepared = bundle::prepare(&node.run_dir.join("artifacts"), entries, node, &pending.transaction)?;
-    let points = super::super::checked_operation_for_programs(node, entries, &prepared, intent, label, Some(BUDGET))?;
+    let points = super::super::checked_operation_for_programs(node, entries, &prepared, intent, label, Some(BUDGET), None)?;
     let ledger = &pending.quote.candidates;
     let source_market = advance(node, programs, source, &points[..3], ledger.steps[0].after)?;
     let destination_market =
