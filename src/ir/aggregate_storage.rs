@@ -474,19 +474,6 @@ fn renumber_locals(body: &mut IrBody, live: BTreeSet<usize>) {
     });
 }
 
-pub(crate) fn scalar_only_module(module: &IrModule) -> bool {
-    module.external_callable_abis.is_empty()
-        && module.items.iter().all(|item| {
-            let (body, params, output) = match item {
-                IrItem::Action(action) => (&action.body, &action.params, action.return_type.as_ref()),
-                IrItem::Lock(lock) => (&lock.body, &lock.params, None),
-                IrItem::Function(function) => (&function.body, &function.params, function.return_type.as_ref()),
-                _ => return true,
-            };
-            output.is_none_or(|ty| *ty == IrType::Unit || scalar(ty)) && scalar_locals(body, params).is_some()
-        })
-}
-
 fn scalar_locals(body: &IrBody, params: &[IrParam]) -> Option<BTreeSet<usize>> {
     if !body.borrow_regions.is_empty()
         || !compaction_preserves_positions(body, params)

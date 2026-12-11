@@ -55,7 +55,7 @@ finance gates require equivalent signed bytes and node results across profiles.
 | [#76](https://github.com/CellScript-Labs/CellScript/issues/76) | The [A-for-B mandate](#signed-intent-acceptance-on-the-pinned-ckb-node), [typed-asset Claim mandate](#scoped-signed-claim-redemption), [native CKB Claim mandate](#native-ckb-claim-authorization) and [Position fee-collection mandate](#delegated-position-fee-collection) bind owner-registered and detached authorization to an exact genesis HeaderDep. The [two-mandate batch](#atomic-two-mandate-swap-batch) combines two pool-disjoint swaps with independent nonce and revocation state. |
 | [#77](https://github.com/CellScript-Labs/CellScript/issues/77) | The [route search client](../../../examples/finance_client/route_search.rs) quotes bounded simple paths and pool-disjoint splits and ranks by net amounts and fee estimates. The [Cell index](../../../examples/finance_client/cell_index.rs), [RPC bridge](../../../examples/finance_client/cell_index_rpc.rs) and [automatic recovery](#automatic-cell-index-recovery) support bounded rollback across process restarts. [Multi-pool materialization](#constant-product-multi-pool-route-materialization) builds a single route or a split through existing constant-product pool deployments. The pinned-node fixture covers a same-tip stale rebuild, single-route execution and signed comparisons with two two-hop branches. Confirmed block replay and verified disk checkpoints feed the concentrated quotes. The [mixed-model fixture](#mixed-constant-product-and-concentrated-routes) settles one prefunded route in both directions and amount modes. The [mixed split fixture](#split-paths-through-constant-product-and-concentrated-pools) settles two disjoint paths and compares their quotes against the best single path at the same tip. [Authenticated inventory quotes](#extension-aware-inventory-quotes) support direct, child and Type receipt settlement for the original, return-delta and shared-LP profiles. [Automatic tick checkpoint recovery](#automatic-tick-checkpoint-recovery) selects and reauthenticates cached state before quoting. The [governed fee claim query](#live-governed-fee-claims) feeds protocol collections and extension adjustments from live custody. The [live concentrated Position fee query](#live-concentrated-position-fee-quotes) feeds partial and final owner collections and signed mandate collection. The [governed fee reader](#live-concentrated-fee-policy-quotes) prices from the current policy Cell and joins the authenticated tick state at the same tip. [Bounded discovery for governed swaps](#governed-quotes-in-bounded-route-discovery) carries the exact order and dependencies through signing for all three custody profiles. [Live extension charge and rebate routes](#live-concentrated-extension-routes) cover the single-swap wallet and Claim receipts under both extension architectures. [Live ordered extension quotes](#live-ordered-extension-batch-quotes) also cover both wallet and mixed wallet-Claim pairs. [Live multi-pool ledger quotes](#live-multi-pool-ledger-quotes) cover wallet, Claim and Position openings and re-quote the original transcript when the tip advances. Other extension policies still need their own quote coverage. |
 | [#78](https://github.com/CellScript-Labs/CellScript/issues/78) | The [same-manager route hook](#same-manager-hook-across-two-pools) composes a public check-only extension with two separately held pools. Exact-child and Type receipt delivery have matched signed-node evidence. Independent human review of the broader extension corpus remains open. |
-| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconciles physical reserves, Position liquidity, Claim backing and occupied CKB at each signed checkpoint. The [native Claim campaign](#generated-native-claim-campaign) shrinks a failing signed history. The [concentrated range campaign](#pinned-node-concentrated-liquidity-replay) compares split and unified receipts. The [mixed extension campaign](#generated-mixed-extension-campaign) compares exact child and receipt Type delivery. The [two-hop route campaign](#generated-two-hop-route-campaign) checks exhaustive splits. The [Position migration campaign](#generated-position-migration-campaign) checks repeated-pool commands, stale rebuilds and owner fee collection. |
+| [#79](https://github.com/CellScript-Labs/CellScript/issues/79) | The [stateful solvency checker](#stateful-differential-solvency) reconciles physical reserves, Position liquidity, Claim backing and occupied CKB at each signed checkpoint. The [native Claim campaign](#generated-native-claim-campaign) shrinks a failing signed history. The [concentrated range campaign](#pinned-node-concentrated-liquidity-replay) compares split and unified receipts. The [mixed extension campaign](#generated-mixed-extension-campaign) compares exact child and receipt Type delivery. The [two-hop route campaign](#generated-two-hop-route-campaign) checks exhaustive splits. The [Position migration campaign](#generated-position-migration-campaign) checks repeated-pool commands, stale rebuilds and owner fee collection. The [protocol treasury replay](#protocol-fee-custody-and-claim-solvency) compares physical fee backing and all Claim liabilities at each signed checkpoint under both custody models. |
 
 ### Concentrated tick proofs and route inputs
 
@@ -6755,6 +6755,72 @@ ceilings for three paired architecture comparisons. This tooling uses the
 existing compiler, grammar, ABI and package formats.
 
 [Run the paired campaigns](../../../examples/ckb-sdk-builder/README.md#replay-financial-solvency-across-a-signed-history)
+
+### Protocol fee custody and Claim solvency
+
+The concentrated custody comparison now replays both signed histories from
+bootstrap funding through final payout. It resolves each input against the
+previous signed output and reconciles issued assets and occupied CKB after
+each commitment. The independent vault is linked to its exact pool and
+current fee policy. Its balance must equal the amount in each of its two
+reserve siblings. The pool's protocol-fee columns are zero for this design,
+so a liability can enter the balance sheet only once.
+
+The comparison matches both designs at the same signed operations. It compares
+the pool's accounting columns by asset, Position balances by owner and range,
+wallet balances by full Lock, and Claim vault balances and ticket holdings by
+asset. Each report also retains the custody identities, signed transaction hashes
+and physical capacity costs. The matched accounting
+lets the two custody layouts keep their own genesis costs and live Cell
+footprints.
+
+The paired checks retain the existing governance, trade, collection and
+redemption assertions, frozen-source replay and standalone ELF verification.
+The Claim profile requires 20 named operations and six named rejections.
+Coverage checks their exact dispositions independently of how many
+transactions deploy code and fund the wallets. The original Claim archives
+also pass the new replay. Their solvency report SHA-256 is
+`be81683984d21bd67127afdc371b4307f6ac9918da4e00c04873a776a0c583d0`.
+
+The rebuilt fixtures accrued two units of asset A and four of asset B.
+They moved the same fees into Claim backing across three collections and
+settled all five redemptions with zero remaining Claim supply. Each of the
+four pinned-node runs committed 23 transactions, including three deployment
+and wallet funding transactions, and rejected six signed candidates on
+CKB revision `f7fa4436737756f97a24e254f22c13a36316ecea`. Within each
+custody design, the assurance modes produced identical signed transaction
+hashes, capacity movements and cycle counts. The checker reconciled 20
+checkpoints, replayed 36 frozen-source bundles and independently verified
+17 deployed ELFs. The fresh solvency report SHA-256 is
+`3bf2c9bf7505015c73c0ac8286a6fc92bee6091a24b25bb9237a9111cf76d027`.
+
+Independent custody adds a vault and its two reserves to fee accrual.
+Collection can then spend those Cells while leaving the live pool and
+its reserves available.
+
+| Signed operation | In-pool cycles | Independent cycles | In-pool bytes | Independent bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Initial fee accrual | 3,027,587 | 3,368,785 | 5,382 | 6,861 |
+| Two-asset Claim collection | 3,054,103 | 2,812,050 | 4,794 | 4,345 |
+
+#### ELF size regression found by the custody replay
+
+Both in-pool builds initially produced a 131,144-byte ELF and failed the
+existing 131,072-byte ceiling. The compiler emitted field names and numeric
+type descriptors into read-only data even though generated code had no
+references to them. Code generation now omits those descriptors for all
+programs. Field layouts remain available through the typed metadata and
+artifact sidecars.
+
+A controlled rebuild of the same frozen in-pool sources produced a
+130,720-byte ELF with identical public interface and typed-semantics
+hashes. It removed 424 bytes of read-only data and relocated 48 references
+to the same 12 constants. Both versions contained 32,502 instructions.
+A `--frozen` build reproduced the compact artifact with the same package
+lock hash. The existing grammar, witness ABI and frozen package format
+support this change. Cache generation v357 invalidates affected artifacts.
+
+[Run the concentrated treasury and Claim comparisons](../../../examples/ckb-sdk-builder/README.md#concentrated-protocol-fee-claims)
 
 ### Script costs through first rejection
 

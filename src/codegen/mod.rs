@@ -1263,26 +1263,6 @@ impl CodeGenerator {
 
         self.emit_header();
 
-        let unused_descriptors = if self.options.diagnostics.enabled(crate::OptimizationPass::Inlining)
-            && self.options.diagnostics.enabled(crate::OptimizationPass::DeadCode)
-        {
-            let records = crate::ir::fixed_nominal_layouts(ir).records;
-            if !records.is_empty() && crate::ir::scalar_only_module(ir) {
-                records
-            } else {
-                HashMap::new()
-            }
-        } else {
-            HashMap::new()
-        };
-        for item in &ir.items {
-            if let IrItem::TypeDef(type_def) = item
-                && !unused_descriptors.contains_key(type_def.name.as_str())
-            {
-                self.generate_type_def(type_def).map_err(|error| with_codegen_code(error, crate::error::DiagnosticCode::E2100))?;
-            }
-        }
-
         self.emit_section(".text");
         if let IrEntrySelection::Artifact(declaration) = &ir.entry_selection {
             self.emit_policy_entry_wrapper(declaration, ir)
@@ -1406,22 +1386,6 @@ impl CodeGenerator {
             });
         }
         scratch
-    }
-
-    fn generate_type_def(&mut self, type_def: &IrTypeDef) -> Result<()> {
-        self.emit_section(".rodata");
-        self.emit_label(&format!("__type_desc_{}", type_def.name));
-
-        self.emit(format!(".word {}", type_def.fields.len()));
-
-        for field in &type_def.fields {
-            self.emit(format!(".byte {}", field.name.len()));
-            self.emit(format!(".ascii \"{}\"", field.name));
-            self.emit(".align 3");
-            self.emit(format!(".word {}", self.type_id(&field.ty)));
-        }
-
-        Ok(())
     }
 
     fn register_type_def(&mut self, type_def: &IrTypeDef) {
@@ -1556,36 +1520,6 @@ impl CodeGenerator {
             );
         }
         Ok(())
-    }
-
-    fn type_id(&self, ty: &IrType) -> u32 {
-        match ty {
-            IrType::U8 => 1,
-            IrType::U16 => 2,
-            IrType::U32 => 3,
-            IrType::U64 => 4,
-            IrType::U128 => 5,
-            IrType::Bool => 6,
-            IrType::Address => 7,
-            IrType::Hash => 8,
-            IrType::Array(_, _) => 9,
-            IrType::Tuple(_) => 10,
-            IrType::Named(_)
-            | IrType::Applied(_)
-            | IrType::Context(_)
-            | IrType::Vector(_)
-            | IrType::Bounded(_)
-            | IrType::Commitment(_)
-            | IrType::Opening(_)
-            | IrType::OpenHandle(_)
-            | IrType::Selection(_)
-            | IrType::WitnessBytes(_)
-            | IrType::Nested(_) => 11,
-            IrType::Ref(_) => 12,
-            IrType::MutRef(_) => 13,
-            IrType::Unit => 14,
-            IrType::I32 => 15,
-        }
     }
 
     fn generate_action(&mut self, action: &IrAction) -> Result<()> {

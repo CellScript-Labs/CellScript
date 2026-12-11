@@ -779,21 +779,29 @@ a redirected payout and collection beyond the outstanding balance.
 Run `--lane concentrated-independent-treasury` to execute the same
 governance, quotes and collections with a dedicated vault. Each lane accepts
 the Developer default or Architect `--artifact-assurance independent`.
-Use the same pinned node, matching CellScript binary and fresh directories
-for all four runs. Pass those directories to the comparison command.
+Use the same pinned node and fresh directories for all four runs. Build
+`finance_node` and `cellc` from the same checkout. The example compiles the
+ELFs with its linked CellScript library, and the paired checker uses the
+`cellc` binary to reproduce the frozen-source builds. Pass the four run
+directories to the comparison command.
 
 ```bash
 cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
   compare-finance-concentrated-custody \
   target/in-pool-developer target/in-pool-architect \
   target/independent-developer target/independent-architect \
-  --cellc target/debug/cellc
+  --cellc target/debug/cellc \
+  --solvency-output target/concentrated-custody-solvency.json
 ```
 
-The command qualifies each assurance pair, then compares signed fee rates,
+The command qualifies each assurance pair and compares signed fee rates,
 wallet limits, payouts, principal, liquidity, LP inventory and fee growth.
-It reports cycles, signed bytes, witness bytes and Cell counts for genesis,
-swaps and collections. See the [vault package](../finance/concentrated-fee-vault/README.md).
+Its solvency replay resolves each input against its signed predecessor and
+checks the physical backing of pool, treasury and Claim balances. It compares
+wallet balances, Position accounts, fee liabilities and Claim holders after
+each committed operation. The optional JSON report includes both ledgers and
+their matched balances. The comparison also reports cycles, signed bytes,
+witness bytes and Cell counts for genesis, swaps and collections. See the [vault package](../finance/concentrated-fee-vault/README.md).
 
 ### Concentrated protocol fee Claims
 

@@ -192,6 +192,9 @@ enum Command {
         independent_architect: PathBuf,
         #[arg(long)]
         cellc: PathBuf,
+        /// Save the independent balance sheets for each signed checkpoint.
+        #[arg(long)]
+        solvency_output: Option<PathBuf>,
     },
     /// Compare concentrated extension fee settlement in the Type and child execution routes.
     CompareFinanceConcentratedExtension {
@@ -697,12 +700,14 @@ fn main() -> ExitCode {
             independent_developer,
             independent_architect,
             cellc,
+            solvency_output,
         } => match finance_assurance::fee_node::compare_concentrated_custody(
             &in_pool_developer,
             &in_pool_architect,
             &independent_developer,
             &independent_architect,
             &cellc,
+            solvency_output.as_deref(),
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => failure(error),

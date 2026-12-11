@@ -17,6 +17,18 @@ fn compile_relation(source: &str, diagnostics: cellscript::CompilerDiagnostics) 
 }
 
 #[test]
+fn typed_record_fields_remain_in_metadata_without_elf_descriptors() {
+    let compiled = compile_relation(SOURCE, CompilerDiagnostics::without_optimizations());
+    execute(&compiled, [2, 3, 4, 1, 2], 0);
+    assert!(compiled.metadata.types.iter().any(|record| record.name == "Document"));
+    let fixture = Fixture::from_result(compiled);
+    let elf = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+    let start = elf.rodata.offset as usize;
+    let rodata = &fixture.artifact[start..start + elf.rodata.size as usize];
+    assert!(!rodata.windows(b"revision".len()).any(|window| window == b"revision"));
+}
+
+#[test]
 fn typed_document_nested_product_sum_relation_has_a_bounded_runtime_closure() {
     for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
         for (name, call) in [

@@ -820,10 +820,50 @@ pub(super) fn compare_custody(in_pool: &Value, independent: &Value) -> Result<()
     };
     let in_pool_outcomes = outcomes(in_pool)?;
     ensure!(in_pool_outcomes == outcomes(independent)?, "the custody lanes must cover the same node cases and outcomes");
+    let commitments = [
+        POLICY_OPEN,
+        "range-fee-issue-a",
+        "range-fee-issue-b",
+        GENESIS,
+        "range-fee-open-position",
+        "range-fee-adjacent-position",
+        INITIAL,
+        POLICY_UPDATE,
+        OVERRIDE,
+        UPDATED,
+        PARTIAL_COLLECTION,
+        FINAL_COLLECTION,
+    ]
+    .into_iter()
+    .chain(
+        [
+            "range-fee-open-claim-a",
+            "range-fee-open-claim-b",
+            SINGLE_COLLECTION,
+            "range-fee-redeem-claim-1",
+            "range-fee-redeem-claim-2",
+            "range-fee-redeem-claim-3",
+            "range-fee-redeem-claim-4",
+            "range-fee-redeem-claim-5",
+        ]
+        .into_iter()
+        .filter(|_| pays_claims),
+    );
+    let rejections = [
+        "range-fee-rejects-governor-change",
+        "range-fee-rejects-stale-revision",
+        "range-fee-rejects-missing-policy",
+        "range-treasury-rejects-diverted-payment",
+        "range-treasury-rejects-governor-collection",
+        "range-treasury-rejects-excess-collection",
+    ];
+    let expected = commitments
+        .map(|name| (name, "node-committed"))
+        .chain(rejections.into_iter().map(|name| (name, "node-dry-run-rejected")))
+        .collect::<BTreeMap<_, _>>();
     ensure!(
-        in_pool_outcomes.values().filter(|status| *status == "node-committed").count() == if pays_claims { 21 } else { 12 }
-            && in_pool_outcomes.values().filter(|status| *status == "node-dry-run-rejected").count() == 6,
-        "incomplete custody comparison"
+        in_pool_outcomes.iter().map(|(name, status)| (name.as_str(), status.as_str())).eq(expected),
+        "custody comparison is missing a required signed operation or rejection"
     );
 
     for name in [POLICY_OPEN, POLICY_UPDATE] {

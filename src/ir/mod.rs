@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod aggregate_storage;
-pub(crate) use aggregate_storage::{eliminate_dead_record_storage, fixed_nominal_layouts, scalar_only_module};
+pub(crate) use aggregate_storage::{eliminate_dead_record_storage, fixed_nominal_layouts};
 mod assignments;
 mod call_lowering;
 mod constant_values;

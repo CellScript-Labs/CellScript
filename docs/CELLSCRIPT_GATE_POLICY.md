@@ -533,8 +533,11 @@ for changes to the corresponding settlements or shared admission paths.
 admission requirements to offline governed fee exports. Use
 `cellscript-tools compare-finance-concentrated-custody` with both
 Developer and Architect pairs to compare in-pool and independent
-concentrated treasury custody. The command qualifies each pair before
-comparing the fee authority, signed orders, balances and resource costs.
+concentrated treasury custody. The command qualifies each pair and
+reconstructs the signed history to compare balances at every commitment.
+It also compares fee authority, signed orders and resource costs. Pass
+`--solvency-output PATH` to save each architecture's balance sheets and
+the common economics.
 [Finance integration acceptance](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#integration-acceptance-criteria)
 
 `ci` and `backend` invalidate cost reports before running the complete compiler

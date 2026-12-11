@@ -7,6 +7,7 @@ mod native_campaign;
 mod native_mixed;
 pub(super) mod range_campaign;
 mod route_campaign;
+pub(super) mod treasury;
 pub(crate) use extension_campaign::compare as compare_extension_campaign;
 pub(crate) use migration_campaign::{compare as compare_migration_campaign, MigrationComparisonAxis};
 pub(crate) use range_campaign::compare as compare_range_campaign;

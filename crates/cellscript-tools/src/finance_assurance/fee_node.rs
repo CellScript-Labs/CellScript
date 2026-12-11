@@ -111,6 +111,7 @@ pub fn compare_concentrated_custody(
     independent_developer: &Path,
     independent_architect: &Path,
     cellc: &Path,
+    solvency_output: Option<&Path>,
 ) -> Result<()> {
     let (in_pool, in_pool_review) = load_pair(in_pool_developer, in_pool_architect)?;
     let (independent, independent_review) = load_pair(independent_developer, independent_architect)?;
@@ -122,9 +123,24 @@ pub fn compare_concentrated_custody(
         ),
         "expected matching in-pool and independent custody lanes"
     );
+    let mut solvency = super::solvency::treasury::compare(&in_pool, &independent)?;
     range::check(in_pool_developer, in_pool_architect, &in_pool, &in_pool_review, cellc)?;
     range::check(independent_developer, independent_architect, &independent, &independent_review, cellc)?;
-    range::compare_custody(&in_pool, &independent)
+    range::compare_custody(&in_pool, &independent)?;
+    if let Some(destination) = solvency_output {
+        let digest = |directory: &Path| -> Result<String> {
+            let bytes = std::fs::read(directory.join("finance-node-report.json"))?;
+            Ok(super::hex0x(&super::ckb_blake2b256(&bytes)?))
+        };
+        solvency["archive_blake2b"] = json!({
+            "in_pool":{"compiled":digest(in_pool_developer)?,"independent":digest(in_pool_architect)?},
+            "independent":{"compiled":digest(independent_developer)?,"independent":digest(independent_architect)?}});
+        std::fs::write(destination, serde_json::to_vec_pretty(&solvency)?)
+            .with_context(|| format!("write treasury solvency report {}", destination.display()))?;
+    }
+    let checkpoints = solvency["checkpoints"].as_array().context("missing custody checkpoints")?.len();
+    println!("Reconciled {checkpoints} signed custody checkpoints across both architectures");
+    Ok(())
 }
 
 pub fn compare_concentrated_extension(

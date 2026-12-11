@@ -89,7 +89,8 @@ pub(super) fn issue(accounts: &mut Balances, programs: &Programs, inputs: &[Cell
 }
 
 #[derive(Default)]
-struct RangeBalance {
+struct RangeBalance<'a> {
+    data: &'a [u8],
     tick: u64,
     active: u128,
     position_fees: [u128; 2],
@@ -143,6 +144,15 @@ impl PoolAccount {
 }
 
 #[derive(Serialize)]
+struct ProtocolTreasury {
+    vault_type_hash: String,
+    policy_type_hash: String,
+    beneficiary_lock_hash: String,
+    balances: [u128; 2],
+    revision: u64,
+}
+
+#[derive(Serialize)]
 struct PositionAccount {
     pool_type_hash: String,
     owner_lock_hash: String,
@@ -165,6 +175,8 @@ pub(super) struct Snapshot {
     claim_vaults: BTreeMap<String, VaultAccount>,
     pool_accounts: BTreeMap<String, [PoolAccount; 2]>,
     extension_accounts: BTreeMap<String, [u128; 2]>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    protocol_treasuries: BTreeMap<String, ProtocolTreasury>,
     positions: BTreeMap<String, PositionAccount>,
     legacy_pool_reserves: BTreeMap<String, [u128; 2]>,
     share_supply: BTreeMap<String, u128>,
@@ -176,7 +188,7 @@ struct Reserves<'a> {
     allocated: BTreeSet<packed::OutPoint>,
 }
 
-impl Reserves<'_> {
+impl<'a> Reserves<'a> {
     fn take(
         &mut self,
         parent: &packed::OutPoint,
@@ -185,7 +197,7 @@ impl Reserves<'_> {
         domain: &Hash,
         asset: &Hash,
         expected: u128,
-    ) -> Result<()> {
+    ) -> Result<&'a Cell> {
         let slot = u32::from(parent.index()).checked_add(offset).context("reserve sibling outside OutPoint range")?;
         let point = packed::OutPoint::new(parent.tx_hash(), slot);
         let cell = self.live.get(&point).context("missing live reserve sibling")?;
@@ -214,8 +226,43 @@ impl Reserves<'_> {
             "reserve custody points outside its own parent, asset or controller"
         );
         ensure!(self.allocated.insert(point), "one physical reserve backs two accounts");
-        Ok(())
+        Ok(cell)
     }
+}
+
+fn read_fee_vault<'a>(
+    reserves: &mut Reserves<'_>,
+    point: &packed::OutPoint,
+    cell: &'a Cell,
+    ty: &packed::Script,
+    id: &Hash,
+    network: &[u8],
+) -> Result<(&'a [u8], ProtocolTreasury)> {
+    let data = &cell.1;
+    let lock = cell.0.lock();
+    ensure!(
+        data.len() == 336
+            && ty.args().raw_data().as_ref() == &data[..32]
+            && &data[64..96] == network
+            && reserves.programs.role(&lock) == Some("concentrated-state-lock")
+            && lock.args().raw_data().as_ref() == id.as_slice(),
+        "invalid protocol treasury domain, identity or controller"
+    );
+    let balances = [amount(data, 304)?, amount(data, 320)?];
+    for (side, balance) in balances.into_iter().enumerate() {
+        let reserve = reserves.take(point, 1 + side as u32, &cell.0, id, &hash(data, 96 + 32 * side)?, balance)?;
+        ensure!(reserve.0.lock().code_hash().as_slice() == &data[192..224], "treasury reserve code differs from the recorded code");
+    }
+    Ok((
+        data,
+        ProtocolTreasury {
+            vault_type_hash: hex0x(id.as_slice()),
+            policy_type_hash: hex0x(&data[32..64]),
+            beneficiary_lock_hash: hex0x(&data[160..192]),
+            balances,
+            revision: word(data, 296)?,
+        },
+    ))
 }
 
 fn owner_amount(ledger: &mut BTreeMap<String, BTreeMap<String, u128>>, identity: &Hash, cell: &Cell, value: u128) -> Result<()> {
@@ -233,7 +280,9 @@ pub(super) fn snapshot(programs: &Programs, live: &Live, issued: &Balances, netw
     let mut vaults = BTreeMap::new();
     let mut actual_shares = BTreeMap::new();
     let mut declared_shares = BTreeMap::new();
-    let mut range = BTreeMap::<Hash, RangeBalance>::new();
+    let mut range = BTreeMap::<Hash, RangeBalance<'_>>::new();
+    let mut fee_vaults = BTreeMap::new();
+    let mut fee_policies = BTreeMap::new();
     let mut positions = BTreeMap::new();
     let mut custody = BTreeSet::new();
     for (point, cell) in live {
@@ -305,6 +354,7 @@ pub(super) fn snapshot(programs: &Programs, live: &Live, issued: &Balances, netw
                     reserves.take(point, 1 + side as u32, &cell.0, &id, &hash(data, 32 * side)?, account.total())?;
                 }
                 let state = RangeBalance {
+                    data,
                     tick: word(data, 216)?,
                     active: amount(data, 224)?,
                     position_fees: [accounts[0].position_fees, accounts[1].position_fees],
@@ -316,6 +366,13 @@ pub(super) fn snapshot(programs: &Programs, live: &Live, issued: &Balances, netw
             Some("concentrated-position") => {
                 ensure!(data.len() == 176 && hash(data, 32)? == cell.0.lock().calc_script_hash(), "invalid Position owner or layout");
                 ensure!(positions.insert(id, data.as_slice()).is_none(), "duplicate live Position Type");
+            }
+            Some("concentrated-fee-policy") => {
+                ensure!(fee_policies.insert(id, data.as_slice()).is_none(), "duplicate live fee policy");
+            }
+            Some("concentrated-fee-vault") => {
+                let treasury = read_fee_vault(&mut reserves, point, cell, &ty, &id, network)?;
+                ensure!(fee_vaults.insert(hash(data, 0)?, treasury).is_none(), "multiple live treasuries name the same pool");
             }
             Some("concentrated-extension") => {
                 ensure!(
@@ -344,6 +401,25 @@ pub(super) fn snapshot(programs: &Programs, live: &Live, issued: &Balances, netw
             _ => {}
         }
     }
+    for (identity, pool) in &range {
+        if word(pool.data, 168)? == 3 {
+            let (vault, treasury) = fee_vaults.remove(identity).context("external-treasury pool lacks its live vault")?;
+            let policy = fee_policies.get(&hash(pool.data, 128)?).context("external treasury lacks its live fee policy")?;
+            ensure!(
+                vault[96..160] == pool.data[..64]
+                    && vault[32..64] == pool.data[128..160]
+                    && word(vault, 288)? == word(pool.data, 176)?
+                    && policy.len() == 96
+                    && &policy[..32] == network
+                    && vault[160..192] == policy[64..96]
+                    && amount(pool.data, 336)? == 0
+                    && amount(pool.data, 352)? == 0,
+                "external treasury differs from its pool, policy or beneficiary, or fees are counted in both"
+            );
+            sheet.protocol_treasuries.insert(hex0x(identity.as_slice()), treasury);
+        }
+    }
+    ensure!(fee_vaults.is_empty(), "external treasury lacks its own live pool");
     for (identity, position) in positions {
         let pool_identity = hash(position, 0)?;
         let pool = range.get_mut(&pool_identity).context("live Position has no live pool")?;
@@ -413,11 +489,69 @@ mod tests {
         let mut live = Live::new();
         live.insert(child.clone(), (reserve(100), data.clone()));
         let check = |live: &Live| {
-            Reserves { programs: &programs, live, allocated: Default::default() }.take(&parent, 1, &owner, &origin, &asset, 100)
+            Reserves { programs: &programs, live, allocated: Default::default() }
+                .take(&parent, 1, &owner, &origin, &asset, 100)
+                .map(|_| ())
         };
         check(&live)?;
         live.insert(child, (reserve(99), data));
         assert!(check(&live).is_err_and(|error| error.to_string().contains("native reserve does not equal")));
+        Ok(())
+    }
+
+    #[test]
+    fn protocol_vault_cannot_count_a_sibling_from_another_vault() -> Result<()> {
+        let [asset_code, reserve_code, state_code, vault_code] = [1, 2, 3, 4].map(|id| Hash::from_slice(&[id; 32]).unwrap());
+        let programs = Programs(BTreeMap::from([
+            (asset_code.clone(), "asset".to_owned()),
+            (reserve_code.clone(), "reserve".to_owned()),
+            (state_code.clone(), "concentrated-state-lock".to_owned()),
+            (vault_code.clone(), "concentrated-fee-vault".to_owned()),
+        ]));
+        let script = |code: &Hash, args: &[u8]| {
+            packed::Script::new_builder()
+                .code_hash(code.clone())
+                .hash_type(4u8)
+                .args(ckb_types::bytes::Bytes::copy_from_slice(args).pack())
+                .build()
+        };
+        let pool = [5; 32];
+        let network = [6; 32];
+        let ty = script(&vault_code, &pool);
+        let identity = ty.calc_script_hash();
+        let lock = script(&state_code, identity.as_slice());
+        let [a, b] = [7, 8].map(|id| script(&asset_code, &[id; 32]));
+        let output = |lock: packed::Script, ty: packed::Script| {
+            packed::CellOutput::new_builder().capacity(1_000 * SHANNONS as u64).lock(lock).type_(Some(ty).pack()).build()
+        };
+        let mut data = vec![0; 336];
+        data[..32].copy_from_slice(&pool);
+        data[64..96].copy_from_slice(&network);
+        data[96..128].copy_from_slice(a.calc_script_hash().as_slice());
+        data[128..160].copy_from_slice(b.calc_script_hash().as_slice());
+        data[192..224].copy_from_slice(reserve_code.as_slice());
+        data[304..320].copy_from_slice(&2u128.to_le_bytes());
+        data[320..336].copy_from_slice(&4u128.to_le_bytes());
+        let vault = (output(lock.clone(), ty.clone()), data);
+        let reserve = |asset: &packed::Script, balance: u128, parent: &[u8]| -> Result<Cell> {
+            let data =
+                [balance.to_le_bytes().as_slice(), parent, lock.calc_script_hash().as_slice(), asset.calc_script_hash().as_slice()]
+                    .concat();
+            let lock = script(&reserve_code, &ckb_blake2b256(&data[16..])?);
+            Ok((output(lock, asset.clone()), data))
+        };
+        let origin = Hash::from_slice(&[9; 32])?;
+        let point = |index| packed::OutPoint::new(origin.clone(), index);
+        let mut live =
+            Live::from([(point(1), reserve(&a, 2, identity.as_slice())?), (point(2), reserve(&b, 4, identity.as_slice())?)]);
+        let check = |live: &Live| {
+            let mut reserves = Reserves { programs: &programs, live, allocated: Default::default() };
+            read_fee_vault(&mut reserves, &point(0), &vault, &ty, &identity, &network).map(|(_, treasury)| treasury.balances)
+        };
+        assert_eq!(check(&live)?, [2, 4]);
+
+        live.insert(point(2), reserve(&b, 4, &[10; 32])?);
+        assert!(check(&live).is_err_and(|error| error.to_string().contains("reserve custody points outside")));
         Ok(())
     }
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+RISC-V output omits unused type descriptors. Record schemas remain in
+typed metadata and the independent verifier still checks field access
+against the actual instructions. Artifact cache generation v357 refreshes
+affected builds.
+
+The concentrated protocol treasury comparison now reconstructs live Cell
+balances from signed predecessors at every commitment. Both custody designs
+reconcile pool principal, fee liabilities, Claim backing and holder balances.
+The comparison can save the per-transaction balance sheets as JSON.
+
 The native Claim close and wallet sweep fixture now retires an unsigned
 quote after a competing trade spends its pool state and reserve Cells.
 The SDK reprices the wallet leg within the original cap and checks the
