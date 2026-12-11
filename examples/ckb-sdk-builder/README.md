@@ -640,6 +640,13 @@ Use `--lane mixed-claim-swap` in the same two-mode commands and choose
 fresh run directories. The same paired assurance command accepts the
 mixed lane's Developer and Architect directories.
 
+The atomic Recipe requires the Claim exchange and wallet swap in one
+transaction. The sequential comparison builds each as its own Recipe.
+Both use named slots to lay out the Cells and fill the existing witnesses.
+Each run compares the signed bytes with the original builder before
+submission. The paired tool also checks the reported Recipe layout
+against the admitted ProtocolBundle in each mode.
+
 One holder buys 301 B with a backed A Claim. A separate holder uses a
 wallet B Cell to buy 276 A from a different pool. Both trades cap the
 gross input at 550 units. The Claim Type checks the actual payout and

@@ -111,6 +111,49 @@ orders left 398 and 413 units in the residual Claims. The atomic
 transaction paid 1 CKB in fees and the two sequential transactions paid
 2 CKB together.
 
+## Mixed Claim and wallet settlement
+
+The `mixed-claim-swap` lane uses the same Recipe builder as the two-Claim
+batch. The atomic Recipe requires the Claim exchange and a separate
+wallet-funded pool swap. The sequential comparison gives each exchange
+its own Recipe. Both layouts bind the live input Cells and quoted outputs
+by name. The existing Claim and wallet encoders place their witnesses at
+the indexes returned by the layout.
+
+The shared submission path checks the admitted Script projections and
+compares signed bytes with the original builder before submitting.
+The paired oracle checks the recorded Recipe against the checked
+ProtocolBundle and derives the actual debits, balances, reserves and
+retained capacities from the signed Cells.
+[Mixed swap reproduction](../examples/ckb-sdk-builder/README.md#mixed-claim-and-wallet-swaps)
+
+The Developer and Architect node runs used CellScript
+`5be5f17efe9414f02af6201e8dc9beeccdc21122`, CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea`, and CKB SDK v5.1.0 at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. The three committed signed
+transactions matched the original mixed swap builder byte for byte.
+The input Cell observations and measured tx-pool cycles also matched.
+The mixed swap oracle reconciled the independent ledger, replayed
+11 Developer bundles from frozen source and verified 9 Architect ELFs.
+
+| Settlement | Signed bytes | Witness bytes | Tx-pool cycles |
+| --- | ---: | ---: | ---: |
+| Sequential Claim swap | 3,458 | 401 | 3,349,844 |
+| Sequential wallet swap | 2,944 | 398 | 4,685,961 |
+| Atomic mixed swap | 5,718 | 714 | 6,639,948 |
+
+The atomic transaction hash over the signed serialization was
+`0xdb396ceb8ea263e43fa759ba2cdcc21bf0ea26fbd581beb80002c60a102a4b4d`.
+The Claim delivered 301 B for a debit of 202 A and left a residual Claim
+of 398 A. The wallet bought 276 A for 187 B and finished with 301 A and
+413 B. The atomic transaction paid 1 CKB in fees and retained the
+existing transaction, witness and cycle ceilings.
+
+The shared builder also reproduced the earlier two-Claim fixture on
+the same commit in both modes. All three signed transactions matched
+their archived bytes and tx-pool cycles. That pair passed 15 Developer
+frozen-source replays and 9 Architect ELF verifications.
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and
