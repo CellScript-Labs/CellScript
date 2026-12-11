@@ -294,7 +294,17 @@ pub(super) fn check(
         if dev["status"] != "node-committed" {
             continue;
         }
-        ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: signed evidence differs");
+        for field in
+            ["transaction", "inputs", "raw_transaction_hash", "serialized_transaction_hash", "transaction_bytes", "witness_bytes"]
+        {
+            ensure!(dev[field] == arc[field], "{name}: signed {field} differs");
+        }
+        for field in ["node_admission", "commitment"] {
+            ensure!(
+                execution_observation(dev[field].clone()) == execution_observation(arc[field].clone()),
+                "{name}: node {field} differs"
+            );
+        }
         if expected.contains(&name) {
             let (types, locks) = if expected == BATCH {
                 (0, 4)

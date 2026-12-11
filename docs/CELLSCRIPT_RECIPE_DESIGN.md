@@ -366,6 +366,49 @@ recovers the full capacity of the exhausted mandate ticket.
 
 [Swap replay](../examples/ckb-sdk-builder/README.md#signed-swap-intents) · [Claim replay](../examples/ckb-sdk-builder/README.md#delegated-typed-asset-claim-redemption)
 
+### Batch, native Claim and Position Intents
+
+Each leg of a two-mandate batch uses the single-swap Recipe and binds
+its own pool, payout and nonce successor. The batch requires both legs
+and has one shared fee input. The native Claim uses the redemption
+Recipe with a payment-storage input. Its payout draws spendable
+capacity from the vault and occupied capacity from that input.
+
+Position collection ties both fee outputs to the Position successor and
+marks the mandate pending. A subsequent Recipe consumes the exact fee
+Cells and clears the pending state while paying the beneficiary. A
+zero amount keeps the existing untyped Cell in that slot. Both steps
+project to the existing ProtocolBundle groups.
+
+All five Signed Intent lanes ran from CellScript commit
+`acf167da72616ac910eb1d1edeb2c11585bb9b9b` using the same CKB and
+SDK pins listed above. The three added lanes used the pre-Recipe
+baseline at `4bc464c192e961e1f58ae700cc6a62186e0ec285`. The negative
+native Claim header controls each used a non-genesis header from the
+chain on which they ran.
+
+Developer and Architect reproduced all 83 signed commitments across
+the five lanes, including 14 Recipe transactions. The deployed ELFs,
+input Cells and node cycle measurements matched the baselines. Each
+node report retains its setup tip and local timings.
+
+The independent ledger calculated both swaps in each batch and
+reconciled residual refunds of 2,000 and 2,400. The native Claim paid
+80 CKB of spendable capacity to the recipient and settled the remaining
+vault through the independent holder's redemption. The Position
+releases paid 63 A and 33 B, followed by 11 A and zero B. The five
+paired runs completed 17 Developer frozen-source replays and standalone
+verification of 32 Architect ELF instances.
+
+| Recipe path | Committed settlements | Maximum cycles | Maximum signed bytes | Maximum witness bytes | Fixture ceilings in the same order |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Two-mandate batch | 2 | 14,144,334 | 6,084 | 741 | 16,000,000 / 8,192 / 1,024 |
+| Native Claim redemption | 3 | 6,639,640 | 2,266 | 289 | 10,000,000 / 8,192 / 1,024 |
+| Position fee collection | 2 | 7,260,441 | 5,084 | 1,367 | 10,000,000 / 8,192 / 2,048 |
+| Position fee release | 2 | 2,756,891 | 2,030 | 217 | 10,000,000 / 8,192 / 1,024 |
+
+[Two-mandate replay](../examples/ckb-sdk-builder/README.md#two-mandate-swap-batches) · [Native Claim replay](../examples/ckb-sdk-builder/README.md#delegated-native-ckb-claim-redemption) · [Position replay](../examples/ckb-sdk-builder/README.md#delegated-concentrated-position-fees)
+
 ## Typed output sharing
 
 A Recipe typed result names a producer's output, the schema identity and

@@ -2209,3 +2209,9 @@ and signs. It also exercises
 a one-sided fee collection, exact release to the beneficiary, nonce reuse,
 revocation, and owner recovery of the Position and mandate capacity.
 [Position mandate layout](../finance/signed-position-intent/README.md)
+
+Run the two-mandate, native Claim and Position fee lanes in both
+assurance modes. The same `check-finance-delegated-settlement-assurance`
+command accepts each matching pair. It replays the committed Recipe
+bundles and reconciles swap reserves and refunds, native payment
+capacity, and Position accrual and release.
