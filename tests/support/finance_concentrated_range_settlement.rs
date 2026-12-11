@@ -188,16 +188,22 @@ fn execute(programs: &Programs, withdraw: bool, archive: Option<&str>) -> Settle
     }
 }
 
-fn verify_transaction(
+pub(super) struct RangeCandidate {
+    pub inputs: Vec<packed::OutPoint>,
+    pub outputs: Vec<Cell>,
+    pub wallet_output: usize,
+}
+
+pub(super) fn range_candidate(
     fixture: &mut PoolFixture<'_>,
     owned: &Position,
     funding: [packed::OutPoint; 2],
     plan: RangeSwapPlan,
     execution: &RangeSwapExecution,
-    archive: Option<&str>,
-) {
+) -> RangeCandidate {
     let programs = fixture.programs;
-    let owner = owner_lock(ALICE);
+    let key = fixture.wallets[owned.wallet].owner;
+    let owner = owner_lock(key);
     let successor = &execution.deposit;
     let mut outputs = successor.balances.cells(programs, &fixture.key, &fixture.script);
     outputs.push(cell(
@@ -227,28 +233,41 @@ fn verify_transaction(
         outputs.push(if quantity == 0 {
             cell(owner.clone(), None, vec![])
         } else {
-            wallet_asset(&programs.asset, &fixture.key.assets[asset], ALICE, quantity)
+            wallet_asset(&programs.asset, &fixture.key.assets[asset], key, quantity)
         });
     }
-    let change_output = outputs.len();
     outputs.push(cell(owner.clone(), None, vec![]));
-    let fee = fixture.fee_input(ALICE);
+    let fee = fixture.fee_input(key);
     let inputs = fixture.cells.iter().chain([&owned.point]).chain(&funding).chain([&fee]).cloned().collect::<Vec<_>>();
+    RangeCandidate { inputs, outputs, wallet_output }
+}
+
+pub(super) fn range_witnesses(programs: &Programs, proof: &[u8], inputs: usize, outputs: usize) -> Vec<packed::Bytes> {
     let entry = |program: &Program| packed::WitnessArgs::from_slice(&program.witness(&[Arg::U64(0), Arg::U64(0)]).raw_data()).unwrap();
-    let witness = |proof: &[u8]| {
-        let leg = SwapWitness {
-            state_input: 0,
-            state_output: 0,
-            pool_entry: entry(&programs.pool),
-            receipt_entry: entry(&programs.swap),
-            range_entries: Some(RangeSwapWitness {
-                position: entry(&programs.position),
-                funding: programs.funding.as_ref().map(entry),
-            }),
-            proof,
-        };
-        swap_witnesses([leg], inputs.len(), outputs.len()).unwrap().into_iter().map(|witness| witness.as_bytes().pack()).collect()
+    let leg = SwapWitness {
+        state_input: 0,
+        state_output: 0,
+        pool_entry: entry(&programs.pool),
+        receipt_entry: entry(&programs.swap),
+        range_entries: Some(RangeSwapWitness { position: entry(&programs.position), funding: programs.funding.as_ref().map(entry) }),
+        proof,
     };
+    swap_witnesses([leg], inputs, outputs).unwrap().into_iter().map(|witness| witness.as_bytes().pack()).collect()
+}
+
+fn verify_transaction(
+    fixture: &mut PoolFixture<'_>,
+    owned: &Position,
+    funding: [packed::OutPoint; 2],
+    plan: RangeSwapPlan,
+    execution: &RangeSwapExecution,
+    archive: Option<&str>,
+) {
+    let programs = fixture.programs;
+    let owner = owner_lock(ALICE);
+    let RangeCandidate { inputs, outputs, wallet_output } = range_candidate(fixture, owned, funding, plan, execution);
+    let change_output = outputs.len() - 1;
+    let witness = |proof: &[u8]| range_witnesses(programs, proof, inputs.len(), outputs.len());
     let proof = execution.tape(plan);
     assert_eq!(proof.len(), 184 + 1364 * (1 + usize::from(plan.withdraw > 0)) + execution.swap_tape.len());
     let tx = fixture.ledger.build(&inputs, outputs.clone(), change_output, witness(&proof));
@@ -324,14 +343,14 @@ fn verify_transaction(
             assert_eq!(amount(&fixture.ledger, &points[wallet_output + asset]), quantity);
         }
     }
-    verify_replay(fixture, &points[0], execution);
+    verify_replay(fixture, &points[0], execution.deposit.balances, &execution.index);
     if let Some(prefix) = archive {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/finance-protocol-evidence").join(prefix).join(label);
         fixture.ledger.archive(&directory, &programs.all());
     }
 }
 
-fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, execution: &RangeSwapExecution) {
+pub(super) fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, balances: PoolBalances, index: &TickIndex) {
     use cell_index::BlockRef;
     use cellscript::fixed_cell_builder::fixed_cell_contracts;
     use ckb_testtool::ckb_types::core::{BlockBuilder, EpochNumberWithFraction, HeaderBuilder};
@@ -355,7 +374,7 @@ fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, exec
         let header = HeaderBuilder::default()
             .parent_hash(parent)
             .number(height as u64)
-            .epoch(EpochNumberWithFraction::new(0, height as u64, 10))
+            .epoch(EpochNumberWithFraction::new(height as u64 / 10, height as u64 % 10, 10))
             .build();
         let block = BlockBuilder::default().header(header).transaction(tx.clone()).build();
         parent = block.hash();
@@ -397,6 +416,6 @@ fn verify_replay(fixture: &PoolFixture<'_>, final_point: &packed::OutPoint, exec
     })
     .unwrap();
     assert_eq!(&replayed.state, final_point);
-    assert_eq!(replayed.balances, execution.deposit.balances);
-    assert!(replayed.index.initialized().eq(execution.index.initialized()));
+    assert_eq!(replayed.balances, balances);
+    assert!(replayed.index.initialized().eq(index.initialized()));
 }

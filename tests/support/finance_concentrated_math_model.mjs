@@ -1,81 +1,10 @@
-// Integer specification for the admitted concentrated-liquidity math profile.
-const maxTick = 4096;
-const scale = 1n << 32n;
-const maxUnits = 1_000_000_000_000n;
-const denominator = 10_000n;
-const prices = Array(2 * maxTick + 1);
-for (let tick = 0, numerator = 1n, divisor = 1n; tick <= maxTick; tick++) {
-    prices[maxTick + tick] = scale * numerator / divisor;
-    prices[maxTick - tick] = scale * divisor / numerator;
-    numerator *= 10001n;
-    divisor *= 10000n;
-}
-if (prices.some((price, index) => index > 0 && price <= prices[index - 1])) {
-    throw new Error("the tick grid must be strictly increasing");
-}
+import { maxTick, scale, maxUnits, prices, rangeAmounts, lastTrue, swapStep } from "./finance_concentrated_reference_math.mjs";
+
 const minPrice = prices[0];
 const maxPrice = prices.at(-1);
 const price = tick => prices[tick + maxTick];
 const cases = [];
 const record = (entry, id, args, exit = 0) => cases.push({ entry, id, args, exit });
-
-function divide(numerator, divisor, roundUp) {
-    return (numerator + (roundUp ? divisor - 1n : 0n)) / divisor;
-}
-
-function rangeAmounts(lower, upper, current, liquidity, roundUp) {
-    const clamped = current < lower ? lower : current > upper ? upper : current;
-    return [
-        divide(liquidity * scale * (upper - clamped), upper * clamped, roundUp),
-        divide(liquidity * (clamped - lower), scale, roundUp),
-    ];
-}
-
-function lastTrue(high, predicate) {
-    let low = 0n;
-    while (low < high) {
-        const mid = (low + high + 1n) / 2n;
-        if (predicate(mid)) low = mid;
-        else high = mid - 1n;
-    }
-    return low;
-}
-
-function firstTrue(high, predicate) {
-    let low = 0n;
-    while (low < high) {
-        const mid = (low + high) / 2n;
-        if (predicate(mid)) high = mid;
-        else low = mid + 1n;
-    }
-    return low;
-}
-
-// Search the integer price grid using reserve deltas as the predicate.
-// The on-chain implementation solves the price equations algebraically.
-function swapStep(current, limit, liquidity, specified, fee, aToB, exactInput) {
-    const distance = aToB ? current - limit : limit - current;
-    const at = movement => aToB ? current - movement : current + movement;
-    function deltas(movement) {
-        const next = at(movement);
-        const lower = aToB ? next : current;
-        const upper = aToB ? current : next;
-        const deltaA = divide(liquidity * scale * (upper - lower), upper * lower, aToB);
-        const deltaB = divide(liquidity * (upper - lower), scale, !aToB);
-        const [net, out] = aToB ? [deltaA, deltaB] : [deltaB, deltaA];
-        return { net, out, gross: divide(net * denominator, denominator - fee, true) };
-    }
-    let movement = 0n;
-    if (exactInput) {
-        movement = lastTrue(distance, moved => deltas(moved).gross <= specified);
-    } else if (specified > 0n) {
-        movement = deltas(distance).out <= specified
-            ? distance
-            : firstTrue(distance, moved => deltas(moved).out >= specified);
-    }
-    const { net, out, gross } = deltas(movement);
-    return [at(movement), !exactInput && out > specified ? specified : out, net, gross - net, movement === distance];
-}
 
 prices.forEach((value, tick) => record("tick_price", `tick-${tick - maxTick}`, [tick, value]));
 record("tick_price", "above-tick-domain", [8193, 0], 5);

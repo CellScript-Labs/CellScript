@@ -6513,12 +6513,13 @@ aggregate backing.
 
 This model covers the listed finite histories and the current fixed record
 layouts. Complete tick-index reconstruction, pricing and operation-order
-checks are covered by the existing profile-specific comparisons. A
-[Generated sequences and shrinking](#generated-native-claim-campaign) now
-cover the native pool and its backed Claims. Other profiles still need
-generated long histories. [Script replay](#script-costs-through-first-rejection)
-records late rejection ceilings for three paired architecture comparisons.
-This tooling uses the existing compiler, grammar, ABI and package formats.
+checks are covered by the existing profile-specific comparisons.
+[Native Claim histories](#generated-native-claim-campaign) exercise generated
+sequences and shrinking. [Concentrated liquidity histories](#generated-concentrated-liquidity-campaign)
+exercise mixed funding, tick crossings and fee collection.
+[Script replay](#script-costs-through-first-rejection) records late rejection
+ceilings for three paired architecture comparisons. This tooling uses the
+existing compiler, grammar, ABI and package formats.
 
 [Run the paired campaigns](../../../examples/ckb-sdk-builder/README.md#replay-financial-solvency-across-a-signed-history)
 
@@ -6688,5 +6689,75 @@ two assurance modes for this same protocol architecture.
 
 [Run the paired node replay](../../../examples/ckb-sdk-builder/README.md#replay-a-generated-native-claim-campaign)
 
-Generated campaigns that include concentrated tick crossing, extensions
-or multihop execution remain open.
+### Generated concentrated liquidity campaign
+
+Each seed opens four overlapping and disjoint ranges under two owners.
+Six rounds interleave mixed range settlements and fee donations. Every
+mixed settlement trades in the same transaction as a Position deposit.
+Half withdraw part of their Position first. The plans cover both trade
+directions and amount modes, and every swap crosses at least one initialized
+tick. Each owner collects the proceeds from their two Positions.
+
+The [BigInt ledger](../../../tests/support/finance_concentrated_campaign.mjs)
+derives active liquidity and growth entitlement directly from ranges over
+the complete ordered tick set. It independently calculates wallet postings,
+principal, fees and carried rounding fractions. The
+[signed execution harness](../../../tests/support/finance_concentrated_campaign.rs)
+checks both owners' live Cells at each revision. It compares the tick order
+from the signed proof with the model and reconstructs the final tick index
+through the signed pool history. The oracle shares its integer primitives
+with the existing math specification. Extracting them preserved all 8,516
+reference vectors byte for byte.
+
+Split receipts use two Type groups for mixed settlement. The unified receipt
+runs the same two checks in one Type group. Both deployments receive the
+same generated economic terms, custody and owner requirements, and resource
+ceilings of 10,000,000 cycles, 12,288 transaction bytes and 8,192 witness bytes.
+The comparison uses wallet balances, reserves, positions, and tick contents.
+The tree roots commit to each deployment's actual pool identity. Both
+deployments use the existing compiler, witness ABI and package resolution.
+
+Each seed produced 42 accepted signed transactions per architecture,
+including 34 generated operations. The 24 swaps in each history crossed
+37 initialized boundaries. Both deployments agreed at all checkpoints and
+conserved 100,000 units of each issued asset. All four Positions collected
+their own whole-unit fees. The remaining fee inventory was [1, 3] units
+for the first seed and [2, 2] for the second.
+
+| Seed | Split peak swap cycles | Unified peak swap cycles | Split total swap cycles | Unified total swap cycles |
+| --- | ---: | ---: | ---: | ---: |
+| `0x2027` | 5,060,885 | 4,967,662 | 107,863,403 | 105,870,529 |
+| `0x434b42` | 5,050,127 | 4,946,114 | 107,875,194 | 105,797,322 |
+
+For both seeds the largest mixed settlement was 10,117 bytes with split
+receipts and 9,730 bytes with the unified receipt. Peak witness totals
+were 6,455 and 6,411 bytes respectively. The unified deployment saves a
+receipt output and Type execution while still checking the curve and the
+funding transcript under the same signed terms.
+
+```bash
+cargo test --locked -p cellscript --test finance_concentrated_pool \
+  generated_mixed_range_campaign_agrees_under_split_and_unified_receipts
+```
+
+The generated plan, per-command balance sheets and signed transaction archives
+are under `target/finance-concentrated-campaign/<seed>/<architecture>`.
+
+| Seed | Receipt architecture | VM transaction archive ID |
+| --- | --- | --- |
+| `0x2027` | Split | `691db49f3fbfbdfa60f32285a354d7d57f7908af76ec2458efcdcc4b619c99b0` |
+| `0x2027` | Unified | `5d9b8bdb5c980834427a51fb5d90398d805d6b7ebb39a7a340730936c373b432` |
+| `0x434b42` | Split | `2e69465a6d141b97567ee930e403067a5a624843f54fe17ef689255eb400967d` |
+| `0x434b42` | Unified | `2f5d56ea981e5456fdf912657b0679f73d9b06e0ffc84c04af9702646b15e2e0` |
+
+Fresh VM contexts reproduced all 168 transaction verdicts and cycle
+counts from the archived signed bytes.
+
+```bash
+CELLSCRIPT_FINANCE_ARCHIVE=target/finance-concentrated-campaign/0000000000002027/split \
+  cargo test --locked -p cellscript --test finance_archive_replay \
+  archived_financial_transactions_replay_from_bound_bytes_in_fresh_contexts -- --ignored
+```
+
+The current evidence is signed local CKB-VM execution. Pinned-node versions of
+these histories and generated extension and multihop campaigns remain open.
