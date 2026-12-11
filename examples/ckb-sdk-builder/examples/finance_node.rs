@@ -125,6 +125,8 @@ mod operations;
 mod operations_limits;
 #[path = "finance_node/order.rs"]
 mod order;
+#[path = "finance_node/order_composition_recipe.rs"]
+mod order_composition_recipe;
 #[path = "finance_node/pool_discovery.rs"]
 mod pool_discovery;
 #[path = "../../finance_client/pool_history.rs"]
@@ -933,6 +935,7 @@ fn application_source_hashes() -> Value {
         ("finance_client/native_pool_storage.rs", include_str!("../../finance_client/native_pool_storage.rs")),
         ("finance_node/protocol.rs", include_str!("finance_node/protocol.rs")),
         ("finance_node/order.rs", include_str!("finance_node/order.rs")),
+        ("finance_node/order_composition_recipe.rs", include_str!("finance_node/order_composition_recipe.rs")),
         ("finance_node/operations.rs", include_str!("finance_node/operations.rs")),
         ("finance_node/operations_limits.rs", include_str!("finance_node/operations_limits.rs")),
         ("finance_node/pool_discovery.rs", include_str!("finance_node/pool_discovery.rs")),

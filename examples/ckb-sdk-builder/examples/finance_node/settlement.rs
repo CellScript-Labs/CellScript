@@ -2,19 +2,16 @@
 
 use super::{
     backend::{cell, prefixed, Backend, CELL_CAPACITY, FEE},
-    bundle, checked_operation, order,
+    order,
+    order_composition_recipe::{self, submit},
     protocol::{self, Programs, Wallet},
     quote,
-    recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
+    recovery::{AmountEncoding, AssetAmountBound, FinanceIntentParameters},
 };
 use anyhow::{bail, Context, Result};
 use cellscript::EntryWitnessArg as Arg;
 use cellscript_ckb_adapter::recovery::RecoverySubject;
-use ckb_types::{
-    core::{Capacity, TransactionView},
-    packed,
-    prelude::*,
-};
+use ckb_types::{core::Capacity, packed, prelude::*};
 use serde_json::json;
 
 fn bound(asset: &packed::Script, amount: u128) -> AssetAmountBound {
@@ -22,39 +19,6 @@ fn bound(asset: &packed::Script, amount: u128) -> AssetAmountBound {
 }
 fn id(label: &str, identity: &packed::Script) -> ckb_types::H256 {
     ckb_hash::blake2b_256([label.as_bytes(), identity.as_slice()].concat()).into()
-}
-
-fn submit(
-    node: &mut Backend,
-    programs: &Programs,
-    tx: &TransactionView,
-    parameters: FinanceIntentParameters,
-    single: bool,
-) -> Result<Vec<packed::OutPoint>> {
-    let label = parameters.operation.clone();
-    let intent = FinanceIntent::new(parameters)?;
-    if single {
-        let cells = tx
-            .inputs()
-            .into_iter()
-            .map(|input| {
-                let (output, data) = &node.live[&input.previous_output()];
-                cellscript_ckb_adapter::ProtocolBundleLiveCellObservation {
-                    out_point: input.previous_output(),
-                    output: output.clone(),
-                    data: data.clone(),
-                }
-            })
-            .collect::<Vec<_>>();
-        intent.verify_candidate(tx, &cells)?;
-        let points = node.commit(&node.sign(tx)?, &label)?;
-        node.records.last_mut().context("missing C1 funding")?["application_policy"] = json!({"adapter_path":"ordinary-single-action","custom_groups":1,
-            "candidate_constraints":"checked-against-actual-resolved-inputs-and-packed-outputs","protocol_bundle_evidence":"not-applicable","durable_recovery_journal":"not-used-for-this-funding-step"});
-        Ok(points)
-    } else {
-        let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
-        checked_operation(node, programs, &prepared, intent, &label)
-    }
 }
 
 pub fn run(
@@ -116,6 +80,7 @@ pub fn run(
             maximum_capacity_debit_shannons: 3 * CELL_CAPACITY + FEE,
             maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
         },
+        None,
         false,
     )?;
     pool.points = points[..3].to_vec();
@@ -192,6 +157,7 @@ pub fn run(
         3,
         vec![packed::WitnessArgs::default(), programs.asset.witness(&[])?],
     )?;
+    let funding_recipe = order_composition_recipe::fund(node, programs, &unsigned, false)?;
     let points = submit(
         node,
         programs,
@@ -208,6 +174,7 @@ pub fn run(
             maximum_capacity_debit_shannons: 7 * CELL_CAPACITY + FEE,
             maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
         },
+        Some(&funding_recipe),
         true,
     )?;
     let rejection_clock = if node.c4 { Some(super::operations::Clock::start(node, programs, &pool.points)?) } else { None };
@@ -283,6 +250,8 @@ pub fn run(
     } else {
         unsigned
     };
+    let issuer = assets[1].args().raw_data().as_ref().try_into().context("requested issuer width")?;
+    let execution = order_composition_recipe::direct(node, programs, &unsigned, pool_quote, order_quote, issuer)?;
     let points = submit(
         node,
         programs,
@@ -303,6 +272,7 @@ pub fn run(
             maximum_capacity_debit_shannons: 2 * CELL_CAPACITY,
             maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
         },
+        Some(&execution),
         false,
     )?;
     node.records.last_mut().context("missing C1 commitment")?["settlement_flows"] = json!({"pool_input_a":"50","order_sold_a":"100","net_taker_profit_a":"50",
@@ -317,6 +287,7 @@ pub fn run(
         1,
         vec![settlement.witness(&[Arg::U64(1), Arg::U64(2), Arg::U64(3)])?, programs.asset.witness(&[])?],
     )?;
+    let release = order_composition_recipe::release(node, programs, &unsigned, false)?;
     submit(
         node,
         programs,
@@ -333,6 +304,7 @@ pub fn run(
             maximum_capacity_debit_shannons: 20 * CELL_CAPACITY,
             maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
         },
+        Some(&release),
         false,
     )?;
     clock.record(node, programs, "c1-fund-execute-and-unwrap")?;

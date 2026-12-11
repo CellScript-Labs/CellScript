@@ -7,6 +7,7 @@ mod funded_route;
 mod migration_campaign;
 mod native_campaign;
 mod native_mixed;
+mod order_composition;
 pub(super) mod range_campaign;
 mod route_campaign;
 mod standalone_recipe;
@@ -39,6 +40,8 @@ const LANES: &[&str] = &[
     "pool-route",
     "route-hook-child",
     "route-hook-receipt",
+    "complete",
+    "complete-c4",
     "native-mixed-claim-swap",
     "native-mixed-claim-sweep",
     "native-mixed-sweep-recovery",
@@ -346,8 +349,10 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut replay = Vec::new();
     let mut routed_settlements = BTreeSet::new();
     let route_cases = constant_routes::cases(lane);
-    let funded = matches!(lane, "pool-route" | "route-hook-child" | "route-hook-receipt");
+    let orders = matches!(lane, "complete" | "complete-c4");
+    let funded = orders || matches!(lane, "pool-route" | "route-hook-child" | "route-hook-receipt");
     let mut funded_recipes = BTreeMap::<&str, usize>::new();
+    let mut order_recipes = BTreeMap::<&str, usize>::new();
     let mut range = lane.starts_with("range-campaign-").then(range_campaign::Campaign::default);
     let standalone_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_SOURCE].is_string();
     let composed_claims = developer["application_compiled_source_hashes"][standalone_recipe::CLAIM_POOL_SOURCE].is_string();
@@ -397,6 +402,10 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 if funded && funded_route::check(lane, name, dev, arc, &tx)? {
                     *funded_recipes.entry(name).or_default() += 1;
                 }
+                if orders && order_composition::CASE_COUNTS.iter().any(|(case, _)| *case == name) {
+                    order_composition::check(name, dev, arc, &tx)?;
+                    *order_recipes.entry(name).or_default() += 1;
+                }
                 if route_cases.contains(&name) {
                     ensure!(routed_settlements.insert(name), "{name}: repeated routed settlement");
                     constant_routes::check_case(name, dev, arc, &mut ledger, &mut replay)?;
@@ -425,7 +434,13 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                         .committed(name, dev, &tx, &ledger.live, &programs)
                         .with_context(|| format!("{name}: signed lifecycle"))?;
                 }
-                if bootstrap {
+                if bootstrap
+                    || orders
+                        && matches!(
+                            name,
+                            "signed-deployment-of-ordinary-settlement-verifier" | "signed-deployment-of-ordinary-allocation-verifier"
+                        )
+                {
                     archive.insert(name, dev);
                 }
                 if compare_bundle(dev, arc, name)? {
@@ -488,7 +503,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 }
             }
             Some("original-committed-depth-observed")
-                if lane == "pool-route" && name == "durable-unknown-submission-follows-original-actual-node-transaction" =>
+                if funded && name == "durable-unknown-submission-follows-original-actual-node-transaction" =>
             {
                 ensure!(
                     dev["new_economic_operation_executed"] == false
@@ -498,12 +513,29 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                     "recovery observation differs from the recorded posting"
                 );
             }
-            Some("conflict-observed") if lane == "pool-route" && name == "two-builders-one-authentic-pool-predecessor" => {
+            Some("conflict-observed") if funded && name == "two-builders-one-authentic-pool-predecessor" => {
                 ensure!(
                     dev["new_economic_retry_executed"] == false
                         && arc["new_economic_retry_executed"] == false
                         && dev["shared_pool_predecessor"] == arc["shared_pool_predecessor"],
                     "pool observation differs from the recorded posting"
+                );
+            }
+            Some("conflict-observed") if orders && name == "actual-competing-allocation-plan-is-stale-after-shared-fill" => {
+                ensure!(
+                    dev["new_economic_retry_executed"] == false
+                        && arc["new_economic_retry_executed"] == false
+                        && dev["classification"] == arc["classification"],
+                    "stale allocation observation differs"
+                );
+            }
+            Some("both-preflighted-one-selected") if lane == "complete-c4" => {
+                ensure!(
+                    dev["selected_raw_hash"].is_string()
+                        && dev["selected_raw_hash"] == arc["selected_raw_hash"]
+                        && dev["whole_cell_refunds_verified"] == true
+                        && arc["whole_cell_refunds_verified"] == true,
+                    "selected trailing permutation differs across assurance modes"
                 );
             }
             other => anyhow::bail!("{name}: unsupported campaign observation {other:?}"),
@@ -524,6 +556,11 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 funded_recipes.get(case).copied().unwrap_or_default() == required,
                 "{case}: incomplete funded route Recipe evidence"
             );
+        }
+    }
+    if orders {
+        for &(case, required) in order_composition::CASE_COUNTS {
+            ensure!(order_recipes.get(case).copied().unwrap_or_default() == required, "{case}: incomplete order composition Recipe");
         }
     }
 

@@ -2,10 +2,11 @@
 
 use super::{
     backend::{cell, prefixed, Backend, CELL_CAPACITY, FEE},
-    bundle, checked_operation, order,
+    order,
+    order_composition_recipe::{self, submit},
     protocol::{self, Programs, Wallet},
     quote,
-    recovery::{AmountEncoding, AssetAmountBound, FinanceIntent, FinanceIntentParameters},
+    recovery::{AmountEncoding, AssetAmountBound, FinanceIntentParameters},
 };
 use anyhow::{bail, Context, Result};
 use cellscript::EntryWitnessArg as Arg;
@@ -69,38 +70,6 @@ fn table(programs: &Programs, node: &Backend, orders: &[order::Order; 2], buyer:
     Ok(data)
 }
 
-fn submit(
-    node: &mut Backend,
-    programs: &Programs,
-    tx: &TransactionView,
-    parameters: FinanceIntentParameters,
-    single: bool,
-) -> Result<Vec<packed::OutPoint>> {
-    let label = parameters.operation.clone();
-    let intent = FinanceIntent::new(parameters)?;
-    if single {
-        let cells = tx
-            .inputs()
-            .into_iter()
-            .map(|input| {
-                let (output, data) = &node.live[&input.previous_output()];
-                cellscript_ckb_adapter::ProtocolBundleLiveCellObservation {
-                    out_point: input.previous_output(),
-                    output: output.clone(),
-                    data: data.clone(),
-                }
-            })
-            .collect::<Vec<_>>();
-        intent.verify_candidate(tx, &cells)?;
-        let points = node.commit(&node.sign(tx)?, &label)?;
-        node.records.last_mut().context("missing C2 funding")?["application_policy"] = json!({"adapter_path":"ordinary-single-action","custom_groups":1,"protocol_bundle_evidence":"not-applicable","durable_recovery_journal":"not-used-for-this-funding-step","candidate_constraints":"actual-resolved-inputs-and-packed-outputs"});
-        Ok(points)
-    } else {
-        let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
-        checked_operation(node, programs, &prepared, intent, &label)
-    }
-}
-
 fn fund(
     programs: &Programs,
     node: &mut Backend,
@@ -137,6 +106,7 @@ fn fund(
         5,
         vec![programs.asset.witness(&[])?],
     )?;
+    let recipe = order_composition_recipe::fund(node, programs, &unsigned, true)?;
     let points = submit(
         node,
         programs,
@@ -153,6 +123,7 @@ fn fund(
             maximum_capacity_debit_shannons: 5 * CELL_CAPACITY + FEE,
             maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
         },
+        Some(&recipe),
         true,
     )?;
     buyer.b = points[4].clone();
@@ -251,8 +222,31 @@ fn execute(
     intent: &Intent,
     buyer: &Wallet,
     candidate: Candidate,
-    maximum: bool,
+    plan: &Plan,
 ) -> Result<()> {
+    let maximum = plan.credits.len() == 4;
+    let payment_outputs = 4..usize::try_from(plan.change)?.checked_sub(2).context("allocation has no change output")?;
+    let by_order = orders.each_ref().map(|order| {
+        let id: [u8; 32] = order.identity.calc_script_hash().unpack();
+        plan.credits
+            .iter()
+            .filter(|line| line.order == id)
+            .map(|line| usize::try_from(line.output))
+            .collect::<std::result::Result<std::collections::BTreeSet<_>, _>>()
+            .map(|slots| slots.into_iter().collect::<Vec<_>>())
+    });
+    let [left, right] = by_order;
+    let recipe = order_composition_recipe::allocate(
+        node,
+        programs,
+        &candidate.tx,
+        order_composition_recipe::Payments {
+            quotes: candidate.quotes,
+            outputs: payment_outputs,
+            by_order: [left?, right?],
+            payment_issuer: orders[0].assets[1].args().raw_data().as_ref().try_into().context("requested issuer width")?,
+        },
+    )?;
     let points = submit(
         node,
         programs,
@@ -278,6 +272,7 @@ fn execute(
             maximum_capacity_debit_shannons: 20 * CELL_CAPACITY,
             maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
         },
+        Some(&recipe),
         false,
     )?;
     for (index, order) in orders.iter_mut().enumerate() {
@@ -312,6 +307,7 @@ fn cancel(programs: &Programs, node: &mut Backend, intent: &Intent, buyer: &mut 
         ],
     )?;
     let requested = before[3].0.type_().to_opt().context("allocation has no requested asset")?;
+    let recipe = order_composition_recipe::release(node, programs, &unsigned, true)?;
     let points = submit(
         node,
         programs,
@@ -328,6 +324,7 @@ fn cancel(programs: &Programs, node: &mut Backend, intent: &Intent, buyer: &mut 
             maximum_capacity_debit_shannons: 20 * CELL_CAPACITY,
             maximum_occupied_capacity_shannons: 100 * CELL_CAPACITY,
         },
+        Some(&recipe),
         false,
     )?;
     for (index, (output, data)) in before.iter().enumerate() {
@@ -402,7 +399,7 @@ pub fn run(
     )?;
     let valid_clock = super::operations::Clock::start(node, programs, &orders[0].points)?;
     let valid = candidate(programs, node, &orders, &current, buyer.key, authority, &[12], &[])?;
-    execute(programs, node, &mut orders, &current, buyer, valid, false)?;
+    execute(programs, node, &mut orders, &current, buyer, valid, &plan)?;
     valid_clock.record(node, programs, "c2-two-rows-shared-payment-execute")?;
     let stale_error = node
         .node
@@ -451,7 +448,7 @@ pub fn run(
     if valid.tx.inputs().len() != 32 || valid.tx.outputs().len() != 32 {
         bail!("C2 maximum candidate is not 32 inputs and outputs");
     }
-    execute(programs, node, &mut orders, &maximum, buyer, valid, true)?;
+    execute(programs, node, &mut orders, &maximum, buyer, valid, &four)?;
     maximum_clock.record(node, programs, "c2-c4-four-rows-32-input-output-execute")?;
     for order in &mut orders {
         order::cancel(programs, node, order, maker)?;
