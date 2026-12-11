@@ -180,8 +180,7 @@ pub(super) fn exercise(
         ("buy", Trade { mode: 10, specified: 10, limit: 180, extension: Charge(8) }, Rebate(1)),
         ("sell", Trade { mode: 2, specified: 5, limit: 73, extension: None }, Charge(1)),
     ] {
-        let quote = returns::quote(&pool, trade, after)?;
-        let candidate = swap_candidate(node, programs, asset, &pool, trade, after, quote)?;
+        let (candidate, quote) = observed_swap_candidate(node, programs, asset, custody, &pool, trade, after)?;
         let result = (pool.curve, quote.next, quote_fields(quote)?);
         effects.push(confirm(node, &installed, &mut pool, &candidate, result, &format!("{prefix}-{label}"))?);
     }

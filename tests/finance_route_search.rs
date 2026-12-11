@@ -370,7 +370,7 @@ fn bounds_hold_and_equal_scores_are_deterministic() {
 fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
     use cellscript_ckb_adapter::ProtocolBundleLiveCellObservation;
     use ckb_types::bytes::Bytes;
-    use route_search::inventory::{InventoryDeployment, InventorySnapshot};
+    use route_search::inventory::{InventoryDeployment, InventoryEffects, InventoryProfile, InventorySnapshot};
     use swap_fees::ExtensionAdjustment;
 
     let controller = [31; 32];
@@ -410,8 +410,7 @@ fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
     cells.push(cell(12, authority, None, vec![]));
     cells.push(cell(13, wallet, None, vec![]));
     let cells: [ProtocolBundleLiveCellObservation; 14] = cells.try_into().unwrap();
-    let mut metadata = cellscript::compile_metadata(
-        r#"
+    let layouts = r#"
         module inventory_quote_fixture;
 
         public resource InventoryBook has store {
@@ -421,11 +420,8 @@ fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
         public resource InventoryConfig has store {
             asset_a: Hash, asset_b: Hash, authority: Hash, permissions: u64, maximum_charge: u64, maximum_rebate: u64,
         }
-        "#,
-        cellscript::edition::CURRENT_EDITION,
-        None,
-    )
-    .unwrap();
+        "#;
+    let mut metadata = cellscript::compile_metadata(layouts, cellscript::edition::CURRENT_EDITION, None).unwrap();
     let deployment = InventoryDeployment { controller, custody, asset, signer, callback: Some([35; 32]) };
     assert!(InventorySnapshot::inspect(CHAIN, &cells, deployment, &metadata)
         .unwrap_err()
@@ -469,4 +465,65 @@ fn inventory_routes_bind_the_live_policy_and_rank_rebates_after_gross_caps() {
     wrong[11].out_point = packed::OutPoint::new([45; 32].pack(), 11);
     assert!(InventorySnapshot::inspect(CHAIN, &wrong, deployment, &metadata).unwrap_err().to_string().contains("sibling"));
     assert!(observed.quote(b, search.trade, ExtensionAdjustment::Rebate(3)).unwrap_err().to_string().contains("backing"));
+
+    let effects = InventoryEffects { before: ExtensionAdjustment::Rebate(4), after: ExtensionAdjustment::Rebate(1) };
+    let exact_out = Trade::ExactOutput { output: 3, maximum_input: 26 };
+    assert!(observed.quote_with_effects(a, exact_out, effects).unwrap_err().to_string().contains("after-swap"));
+    assert!(InventorySnapshot::inspect_profile(CHAIN, &cells, deployment, &metadata, InventoryProfile::ReturnDeltas)
+        .unwrap_err()
+        .to_string()
+        .contains("swap entry"));
+    let mut returns_metadata = cellscript::compile_metadata(
+        &format!(
+            "{layouts}
+                public action verify(witness mode: u64, witness specified: u64, witness limit: u64,
+                witness charge: u64, witness rebate: u64, witness after_charge: u64, witness after_rebate: u64,
+                witness expected: Hash) -> u64 {{ return 0; }}"
+        ),
+        cellscript::edition::CURRENT_EDITION,
+        None,
+    )
+    .unwrap();
+    returns_metadata.artifact_hash = metadata.artifact_hash.clone();
+    let with_permissions = |permissions: u64| {
+        let mut modified = cells.clone();
+        let mut config = modified[11].data.to_vec();
+        config[96..104].copy_from_slice(&permissions.to_le_bytes());
+        modified[11].data = Bytes::from(config);
+        modified
+    };
+    let missing_after = with_permissions((1 << 6) | (1 << 7) | (1 << 10));
+    let before_only =
+        InventorySnapshot::inspect_profile(CHAIN, &missing_after, deployment, &returns_metadata, InventoryProfile::ReturnDeltas)
+            .unwrap();
+    assert!(before_only.quote_with_effects(a, exact_out, effects).unwrap_err().to_string().contains("after-swap"));
+    let orphan_return = with_permissions(1 << 11);
+    assert!(InventorySnapshot::inspect_profile(CHAIN, &orphan_return, deployment, &returns_metadata, InventoryProfile::ReturnDeltas)
+        .unwrap_err()
+        .to_string()
+        .contains("adjustment policy"));
+    let returns_cells = with_permissions((1 << 6) | (1 << 7) | (1 << 10) | (1 << 11));
+    let returns =
+        InventorySnapshot::inspect_profile(CHAIN, &returns_cells, deployment, &returns_metadata, InventoryProfile::ReturnDeltas)
+            .unwrap();
+    let search_with_returns = Search { trade: exact_out, ..search };
+    let staged = returns.indexed_pool_with_effects(effects, costs);
+    let selected = discover(CHAIN, &[cp, staged], search_with_returns).unwrap().best.unwrap();
+    assert_eq!(selected.amounts, [26, 3]);
+    let pricing = selected.legs[0].inventory.as_ref().unwrap();
+    assert_eq!(pricing.after, effects.after);
+    assert_eq!(pricing.extension_vault, returns_cells[9].out_point);
+    assert_eq!(pricing.bought_extension_vault, returns_cells[10].out_point);
+    assert_eq!(pricing.quote.fees.wallet_delta().unwrap(), -22);
+    assert_eq!(RoutePlan::from(&selected).validate([a, b], exact_out), Ok(()));
+    let tighter = Trade::ExactOutput { output: 3, maximum_input: 25 };
+    assert!(returns.quote_with_effects(a, tighter, effects).unwrap_err().to_string().contains("GrossCap"));
+    let unbacked = InventoryEffects { after: ExtensionAdjustment::Rebate(3), ..effects };
+    assert!(returns.quote_with_effects(a, exact_out, unbacked).unwrap_err().to_string().contains("after-swap rebate exceeds"));
+    let reverse = Trade::ExactInput { gross: 4, minimum_output: 32 };
+    let result = returns
+        .quote_with_effects(b, reverse, InventoryEffects { before: ExtensionAdjustment::None, after: ExtensionAdjustment::Rebate(2) })
+        .unwrap();
+    assert_eq!(result.bought_extension_vault, returns_cells[9].out_point);
+    assert_eq!(result.quote.output, 32);
 }

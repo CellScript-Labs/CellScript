@@ -14,8 +14,8 @@ use super::{
     route_quote_rpc::{observe_freshness, QuoteFreshness},
     route_search::{
         discover,
-        inventory::{InventoryDeployment, InventorySnapshot},
-        ChainSnapshot, Costs, RoutePlan, Search, Trade as RouteTrade, Unavailable,
+        inventory::{InventoryDeployment, InventoryEffects, InventoryPricing, InventoryProfile, InventorySnapshot},
+        ChainSnapshot, Costs, IndexedPool, Route as PricedRoute, RoutePlan, Search, Trade as RouteTrade, Unavailable,
     },
     swap_fees::{ExtensionAdjustment, FeeMode, Schedule},
     CommitBudget,
@@ -484,7 +484,7 @@ fn genesis_with_permissions(
 struct Candidate {
     transaction: TransactionView,
     balances: [u128; 10],
-    observed: Option<ObservedInventory>,
+    observed: Option<(ObservedInventory, InventoryPricing)>,
 }
 
 struct ObservedInventory {
@@ -522,7 +522,14 @@ impl ObservedInventory {
             callback: programs.callback.as_ref().map(|program| hash(program.code())),
         };
         let roles = inputs.as_slice().try_into().map_err(|_| anyhow!("expected fourteen inventory spending inputs"))?;
-        let snapshot = InventorySnapshot::inspect(origin, roles, deployment, &programs.controller.metadata)?;
+        let metadata = &programs.controller.metadata;
+        let snapshot = match programs.profile {
+            Profile::Swap | Profile::Liquidity => InventorySnapshot::inspect(origin, roles, deployment, metadata)?,
+            Profile::ReturnDeltas => {
+                InventorySnapshot::inspect_profile(origin, roles, deployment, metadata, InventoryProfile::ReturnDeltas)?
+            }
+            Profile::Shares => InventorySnapshot::inspect_profile(origin, roles, deployment, metadata, InventoryProfile::Shares)?,
+        };
         let observed = Self { origin, inputs, code, snapshot };
         ensure!(observed.freshness(node)? == QuoteFreshness::Current, "inventory inputs or deployment changed during observation");
         Ok(observed)
@@ -532,6 +539,59 @@ impl ObservedInventory {
         let cells = self.inputs.iter().chain(&self.code).cloned().collect::<Vec<_>>();
         Ok(observe_freshness(&node.rpc, self.origin, &cells)?)
     }
+
+    fn request(&self, trade: Trade, effects: InventoryEffects) -> (IndexedPool<'_>, Search) {
+        let costs = Costs {
+            fee_shannons: FEE,
+            occupied_shannons: 1_200_000_000_000,
+            witness_bytes: BUDGET.witness_bytes as u64,
+            cycles: BUDGET.cycles,
+        };
+        let indexed = self.snapshot.indexed_pool_with_effects(effects, costs);
+        let [currency_in, currency_out] =
+            if trade.sold() == 0 { indexed.currencies } else { [indexed.currencies[1], indexed.currencies[0]] };
+        let request = Search {
+            currency_in,
+            currency_out,
+            trade: trade.route_trade(),
+            maximum_hops: 4,
+            maximum_examined: 16,
+            costs,
+            fee_units_per_shannon: (0, 1),
+        };
+        (indexed, request)
+    }
+}
+
+fn quote_route(node: &Backend, origin: ChainSnapshot, indexed: &IndexedPool<'_>, request: Search) -> Result<PricedRoute> {
+    let selected = node.measure_quote("inventory-linear-curve-route", || {
+        discover(origin, std::slice::from_ref(indexed), request).map_err(|reason| anyhow!("inventory route search {reason:?}"))
+    })?;
+    let route = selected.best.context("no eligible inventory route")?;
+    RoutePlan::from(&route)
+        .validate([request.currency_in, request.currency_out], request.trade)
+        .map_err(|reason| anyhow!("inventory route plan {reason:?}"))?;
+    ensure!(route.legs[0].predecessor == indexed.predecessor, "inventory route selected a different book");
+    Ok(route)
+}
+
+fn observed_swap_candidate(
+    node: &mut Backend,
+    programs: &Programs,
+    asset: &Program,
+    custody: &Program,
+    pool: &Pool,
+    trade: Trade,
+    after: ExtensionAdjustment,
+) -> Result<(Candidate, CurveQuote)> {
+    let observed = ObservedInventory::observe(node, programs, asset, custody, pool)?;
+    let (indexed, request) = observed.request(trade, InventoryEffects { before: trade.extension, after });
+    let route = quote_route(node, observed.origin, &indexed, request)?;
+    let pricing = route.legs[0].inventory.clone().context("missing authenticated inventory price")?;
+    let mut candidate = swap_candidate(node, programs, asset, pool, trade, pricing.after, pricing.quote)?;
+    let quote = pricing.quote;
+    candidate.observed = Some((observed, pricing));
+    Ok((candidate, quote))
 }
 
 fn inventory_origin(node: &Backend) -> Result<ChainSnapshot> {
@@ -728,34 +788,9 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
         (Trade { mode: 11, specified: 39, limit: 4, extension: ExtensionAdjustment::None }, [17, 170, 83, 2, 39, 3, 0, 1, 0, 1]),
     ] {
         let state = ObservedInventory::observe(node, programs, asset, custody, &pool)?;
-        let costs = Costs {
-            fee_shannons: FEE,
-            occupied_shannons: 1_200_000_000_000,
-            witness_bytes: BUDGET.witness_bytes as u64,
-            cycles: BUDGET.cycles,
-        };
-        let indexed = state.snapshot.indexed_pool(trade.extension, costs);
-        let [currency_in, currency_out] =
-            if trade.sold() == 0 { indexed.currencies } else { [indexed.currencies[1], indexed.currencies[0]] };
-        let request = Search {
-            currency_in,
-            currency_out,
-            trade: trade.route_trade(),
-            maximum_hops: 4,
-            maximum_examined: 16,
-            costs,
-            fee_units_per_shannon: (0, 1),
-        };
-        let selected = node.measure_quote("inventory-linear-curve-route", || {
-            discover(state.origin, std::slice::from_ref(&indexed), request)
-                .map_err(|reason| anyhow!("inventory route search {reason:?}"))
-        })?;
-        let route_quote = selected.best.context("no eligible inventory route")?;
-        RoutePlan::from(&route_quote)
-            .validate([currency_in, currency_out], request.trade)
-            .map_err(|reason| anyhow!("inventory route plan {reason:?}"))?;
+        let (indexed, request) = state.request(trade, InventoryEffects::before_only(trade.extension));
+        let route_quote = quote_route(node, state.origin, &indexed, request)?;
         let leg = &route_quote.legs[0];
-        ensure!(leg.predecessor == pool.points[0], "inventory route selected a different book");
         let pricing = leg.inventory.as_ref().context("missing authenticated inventory price")?;
         let quote = pricing.quote;
         let curve = pool.curve;
@@ -780,7 +815,7 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
             };
             let error = state
                 .snapshot
-                .quote(currency_in, request.trade, adjustment)
+                .quote(request.currency_in, request.trade, adjustment)
                 .err()
                 .context("inventory quoted an unauthorized adjustment")?;
             ensure!(error.to_string().contains(expected), "inventory refused the quote for a different reason {error:#}");
@@ -788,7 +823,7 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
         }
         let label = format!("inventory-live-{}-mode-{}", route.name(), trade.mode);
         let mut proposed = candidate(node, programs, asset, &pool, trade, quote)?;
-        proposed.observed = Some(state);
+        proposed.observed = Some((state, pricing.clone()));
         let bought = 1 - trade.sold();
         node.reject(
             &redirect(&proposed.transaction, 1 + bought, 3 + bought, asset)?,
@@ -814,7 +849,7 @@ fn exercise(node: &mut Backend, programs: &Programs, asset: &Program, custody: &
             node.reject_one_of(&capped.transaction, &allowed, &format!("{label}-reject-debit-cap"), ASSERTION)?;
         }
         let actual = confirm(node, &installed, &mut pool, &proposed, (curve, quote.next, expected), &label)?;
-        let state = proposed.observed.as_ref().context("missing submitted inventory observation")?;
+        let (state, _) = proposed.observed.as_ref().context("missing submitted inventory observation")?;
         ensure!(matches!(state.freshness(node)?, QuoteFreshness::TipChanged(_)), "older inventory quote did not become stale");
         let stale = observe_freshness(&node.rpc, inventory_origin(node)?, &state.inputs)?;
         ensure!(
@@ -856,7 +891,7 @@ fn confirm(
     label: &str,
 ) -> Result<[u128; 10]> {
     let (curve, next, quote) = successor;
-    let points = if let Some(observed) = &candidate.observed {
+    let points = if let Some((observed, _)) = &candidate.observed {
         let prepared = bundle::prepare(&node.run_dir.join("artifacts"), installed, node, &candidate.transaction)?;
         ensure!(
             prepared.observed_inputs.len() == observed.inputs.len()
@@ -884,6 +919,32 @@ fn confirm(
     ensure!(actual == candidate.balances, "confirmed inventory balances differ from the signed quote");
     node.records.last_mut().context("missing confirmed inventory case")?["inventory_settlement"] =
         json!({"quote": quote, "asset_balances_in_slot_order": actual, "pool": prefixed(pool.identity.calc_script_hash().as_slice())});
+    if let Some((observed, pricing)) = &candidate.observed {
+        let effect_words = |effect| match effect {
+            ExtensionAdjustment::None => [0, 0],
+            ExtensionAdjustment::Charge(amount) => [amount, 0],
+            ExtensionAdjustment::Rebate(amount) => [0, amount],
+        };
+        node.records.last_mut().context("missing live inventory quote")?["inventory_live_quote"] = json!({
+            "reference": {
+                "genesis": prefixed(&observed.origin.genesis),
+                "block_hash": prefixed(&observed.origin.tip),
+                "block_number": observed.origin.height,
+                "confirmed": observed.origin.confirmed,
+            },
+            "book": prefixed(observed.inputs[0].out_point.as_slice()),
+            "configuration": prefixed(pricing.configuration.as_slice()),
+            "authority": prefixed(pricing.authority.as_slice()),
+            "sold_extension_vault": prefixed(pricing.extension_vault.as_slice()),
+            "bought_extension_vault": prefixed(pricing.bought_extension_vault.as_slice()),
+            "controller": prefixed(&pricing.controller),
+            "callback": pricing.callback.map(|hash| prefixed(&hash)),
+            "before": effect_words(pricing.quote.fees.extension),
+            "after": effect_words(pricing.after),
+            "gross_debit": pricing.quote.fees.gross_debit,
+            "wallet_output": pricing.quote.output,
+        });
+    }
     pool.points = points[..14].to_vec();
     pool.last_extra = points.get(14).cloned();
     pool.curve = curve;

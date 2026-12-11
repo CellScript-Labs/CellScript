@@ -9,7 +9,7 @@ use std::{
 
 #[path = "inventory_route.rs"]
 pub mod inventory;
-use inventory::{InventoryPricing, InventorySnapshot};
+use inventory::{InventoryEffects, InventoryPricing, InventorySnapshot};
 
 pub type Identity = [u8; 32];
 const MAX_ROUTE_HOPS: usize = 4;
@@ -59,7 +59,7 @@ pub enum Unavailable {
 pub enum PoolModel<'a> {
     ConstantProduct(quote::PoolState),
     Concentrated { state: range::Snapshot, ticks: &'a TickIndex, root: Identity, limits: [u128; 2], fee_bps: u64, step_limit: usize },
-    Inventory { snapshot: &'a InventorySnapshot, adjustment: ExtensionAdjustment },
+    Inventory { snapshot: &'a InventorySnapshot, effects: InventoryEffects },
     Unavailable(Unavailable),
 }
 
@@ -302,8 +302,8 @@ fn oriented_quote(pool: &IndexedPool<'_>, asset_in: Identity, trade: Trade) -> O
             }
             (quoted.gross_input, quoted.output, Some(root), None)
         }
-        PoolModel::Inventory { snapshot, adjustment } => {
-            let priced = snapshot.quote(asset_in, trade, adjustment).ok()?;
+        PoolModel::Inventory { snapshot, effects } => {
+            let priced = snapshot.quote_with_effects(asset_in, trade, effects).ok()?;
             (u64::try_from(priced.quote.fees.gross_debit).ok()?, u64::try_from(priced.quote.output).ok()?, None, Some(priced))
         }
         PoolModel::Unavailable(_) => return None,

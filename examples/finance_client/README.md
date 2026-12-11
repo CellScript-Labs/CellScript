@@ -204,6 +204,18 @@ the rebate when calculating the net debit after admission under the
 original gross cap. The inventory controller has fourteen fixed input
 roles, so these quotes require standalone settlement.
 
+For the return-delta and shared-LP controllers, use
+`InventorySnapshot::inspect_profile` with the admitted controller hash
+and compiled metadata. The SDK checks the generated witness parameters
+and decodes the appropriate configuration layout. Pass the separate
+sold-asset and bought-asset adjustments through `InventoryEffects` to
+`indexed_pool_with_effects` or `quote_with_effects`. The quote checks
+each phase's permission, amount cap and asset-specific vault. Exact-output
+quotes use the final wallet receipt after the bought-asset adjustment.
+The pricing record carries both vault OutPoints, the authority and
+configuration OutPoints, and the selected controller and callback hashes.
+[Live return-delta fixtures](../ckb-sdk-builder/README.md#inventory-return-delta-permissions)
+
 [`route_quote_rpc.rs`](route_quote_rpc.rs) checks the quote's genesis and
 exact tip coordinates and compares the observed OutPoints, Cell outputs and
 data with the node's transaction-pool view. It rechecks the tip after the

@@ -163,7 +163,66 @@ pub(super) fn require_rejection(case: &Value, name: &str, codes: &[&Value], erro
     Ok(())
 }
 
-fn reconcile(case: &Value, delivery: &str, previous: &BTreeMap<Vec<u8>, packed::RawTransaction>) -> Result<Posting> {
+pub(super) fn check_live_quote(
+    case: &Value,
+    raw: &packed::RawTransaction,
+    controller: &packed::Script,
+    order: [u64; 7],
+    quote: [u64; 10],
+    codes: &Value,
+    delivery: &str,
+) -> Result<()> {
+    let record = &case["inventory_live_quote"];
+    // Earlier run archives predate the live quote record.
+    if record.is_null() {
+        return Ok(());
+    }
+    let [mode, _, _, charge, rebate, after_charge, after_rebate] = order;
+    ensure!(matches!(mode, 1 | 2 | 10 | 11), "live inventory quote is not a swap");
+    let side = usize::from(matches!(mode, 2 | 11));
+    for (field, slot) in [
+        ("book", 0),
+        ("configuration", 11),
+        ("authority", 12),
+        ("sold_extension_vault", 9 + side),
+        ("bought_extension_vault", 10 - side),
+    ] {
+        let point = raw.inputs().get(slot).context("missing signed inventory quote input")?.previous_output();
+        ensure!(hex_field(record, field)? == point.as_slice(), "live quote {field} differs from the signed input");
+    }
+    let callback = match delivery {
+        "direct" => &Value::Null,
+        "child" => &codes["inventory-child-result"],
+        "receipt" => &codes["inventory-receipt-type"],
+        _ => anyhow::bail!("unknown inventory delivery"),
+    };
+    ensure!(
+        record["controller"] == hex0x(controller.code_hash().as_slice())
+            && &record["callback"] == callback
+            && (delivery == "direct" || hex_field(record, "callback")?.len() == 32)
+            && record["before"] == json!([charge, rebate])
+            && record["after"] == json!([after_charge, after_rebate])
+            && record["gross_debit"] == quote[5]
+            && record["wallet_output"] == quote[4],
+        "live quote differs from the signed terms or independently calculated amounts"
+    );
+    let reference = &record["reference"];
+    let committed = case["commitment"]["block_number"]
+        .as_str()
+        .and_then(|height| height.strip_prefix("0x"))
+        .and_then(|height| u64::from_str_radix(height, 16).ok())
+        .context("missing inventory commitment height")?;
+    ensure!(
+        reference["confirmed"] == true
+            && hex_field(reference, "genesis")?.len() == 32
+            && hex_field(reference, "block_hash")?.len() == 32
+            && reference["block_number"].as_u64().is_some_and(|height| height < committed),
+        "live inventory quote lacks a reference before commitment"
+    );
+    Ok(())
+}
+
+fn reconcile(case: &Value, delivery: &str, previous: &BTreeMap<Vec<u8>, packed::RawTransaction>, codes: &Value) -> Result<Posting> {
     let tx = signed(case)?;
     let raw = tx.raw();
     let inputs = observed_inputs(&raw, case)?;
@@ -225,6 +284,8 @@ fn reconcile(case: &Value, delivery: &str, previous: &BTreeMap<Vec<u8>, packed::
     let (opening, closing) = balances(&inputs, &outputs)?;
     let (expected_book, expected_balances, quote) =
         if order[0] < 20 { reconcile_swap(prior, opening, order)? } else { reconcile_adjustment(prior, opening, order)? };
+    let controller = state.type_().to_opt().context("missing inventory pool Type")?;
+    check_live_quote(case, &raw, &controller, order, quote, codes, delivery)?;
     for side in 0..2 {
         let total = |balances: [u128; 10]| balances.into_iter().skip(side).step_by(2).sum::<u128>();
         ensure!(total(opening) == total(closing), "staged return was not balanced by the wallet or extension vault");
@@ -292,7 +353,7 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
             let name = format!("{prefix}-{operation}");
             let case = *cases.get(name.as_str()).context("missing inventory return settlement")?;
             ensure!(case["status"] == "node-committed" && replay.contains(&case), "{name}: missing paired committed result");
-            postings.push(reconcile(case, delivery, &previous).with_context(|| name.clone())?);
+            postings.push(reconcile(case, delivery, &previous, &developer["protocol_elf_hashes"]).with_context(|| name.clone())?);
             let admission = &case["node_admission"];
             let cycles = &admission["tx_pool"]["cycles"];
             ensure!(

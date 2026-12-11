@@ -45,9 +45,8 @@ pub(super) fn exercise(
         ("buy-exact-in", Trade { mode: 1, specified: 60, limit: 2, extension: Rebate(1) }, Charge(1), (19, 2)),
         ("sell-exact-out", Trade { mode: 11, specified: 41, limit: 8, extension: Charge(1) }, Rebate(2), (17, 41)),
     ] {
-        let quote = node.measure_quote("inventory-return-deltas", || quote(&pool, trade, after))?;
+        let (candidate, quote) = observed_swap_candidate(node, programs, asset, custody, &pool, trade, after)?;
         ensure!((quote.next.units_sold, quote.output) == expected, "staged swap differs from the independent fixture");
-        let candidate = swap_candidate(node, programs, asset, &pool, trade, after, quote)?;
         if name == "buy-exact-out" {
             reject_wrong_binding(node, programs, &candidate.transaction, route)?;
             let mut entries = candidate.transaction.witnesses().into_iter().collect::<Vec<_>>();
@@ -93,7 +92,15 @@ pub(super) fn exercise(
 
     node.deps = genesis_dependencies.to_vec();
     let mut check_only = genesis_with_permissions(node, programs, asset, custody, true, CHECK_ONLY)?;
+    let observed = ObservedInventory::observe(node, programs, asset, custody, &check_only)?;
     for (phase, trade, after) in [("before-swap", first, None), ("after-swap", Trade { extension: None, ..first }, Rebate(1))] {
+        let (_, request) = observed.request(trade, InventoryEffects { before: trade.extension, after });
+        let error = observed
+            .snapshot
+            .quote_with_effects(request.currency_in, request.trade, InventoryEffects { before: trade.extension, after })
+            .err()
+            .with_context(|| format!("SDK quoted an ungranted {phase} delta"))?;
+        ensure!(error.to_string().contains(phase), "SDK refused the quote at a different phase: {error:#}");
         let quoted = quote(&check_only, trade, after)?;
         let denied = swap_candidate(node, programs, asset, &check_only, trade, after, quoted)?;
         node.reject(&denied.transaction, &programs.controller, &format!("{prefix}-reject-ungranted-{phase}"), ASSERTION)?;
@@ -108,9 +115,8 @@ pub(super) fn exercise(
     }
     let zero_delta = Trade { extension: None, ..first };
     let baseline = zero_delta.quote(check_only.curve, check_only.state)?;
-    let quoted = quote(&check_only, zero_delta, None)?;
+    let (candidate, quoted) = observed_swap_candidate(node, programs, asset, custody, &check_only, zero_delta, None)?;
     ensure!(quoted == baseline, "zero grants changed the alternate curve quote");
-    let candidate = swap_candidate(node, programs, asset, &check_only, zero_delta, None, quoted)?;
     let successor = (check_only.curve, quoted.next, quote_fields(quoted)?);
     balances.push(confirm(node, &installed, &mut check_only, &candidate, successor, &format!("{prefix}-check-only"))?);
     Ok(balances)

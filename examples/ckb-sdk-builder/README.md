@@ -1442,7 +1442,11 @@ cargo run --locked -p cellscript-tools --bin cellscript-tools -- \
 The comparison reconstructs the discrete curve and per-asset postings
 from signed predecessors and successors. It checks the authority and
 wallet entry bindings, exact-result replay, and each rejection for an
-ungranted phase. [Version 2 contract](../finance/inventory-settlement/README.md#version-2-returned-deltas)
+ungranted phase. The live quote record binds both extension vaults and
+the configured authority to the inputs of each signed swap. The fixture
+also exercises SDK refusal of an ungranted before-swap or after-swap
+adjustment on the check-only controller.
+[Version 2 contract](../finance/inventory-settlement/README.md#version-2-returned-deltas)
 
 ### Shared inventory liquidity
 
@@ -1451,7 +1455,9 @@ and again with `--artifact-assurance independent`. For each delivery path,
 an independently funded provider joins an active pool, contributes stock
 and both accrued LP fees, transfers part of the resulting position and
 redeems the remaining shares. The lane records the signed mint, transfer,
-redemption, capacity refund and verifier rejections.
+redemption, capacity refund and verifier rejections. Its two swaps quote
+from the live share configuration and enforce the same signed swap
+limits as the return-delta controller.
 
 ```bash
 cargo run --locked -p cellscript-tools --bin cellscript-tools -- \

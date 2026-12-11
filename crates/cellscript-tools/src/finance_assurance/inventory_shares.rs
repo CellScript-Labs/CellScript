@@ -2,7 +2,7 @@
 
 use super::{
     delegated_settlement::word,
-    inventory_returns::{balances, observed_inputs, reconcile_adjustment, reconcile_swap, require_rejection},
+    inventory_returns::{balances, check_live_quote, observed_inputs, reconcile_adjustment, reconcile_swap, require_rejection},
     ordered_settlement::{output, signed, witness, Cell},
     *,
 };
@@ -149,6 +149,7 @@ fn reconcile(case: &Value, delivery: &str, history: &History, codes: &Value) -> 
         ensure!(shares == 0 && a_limit == 0 && supply == next_supply, "swap changed share supply");
         reconcile_swap(&inputs[0].1, opening, order)?
     };
+    check_live_quote(case, &raw, &pool, order, quote, codes, delivery)?;
     if adjusts {
         let [quoted_stock, fee_a, fee_b] = proportional(opening, supply, shares, mint)?;
         let provider = inputs[3].0.lock();
