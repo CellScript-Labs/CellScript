@@ -26,6 +26,7 @@ impl Programs {
         self.0.get(&script.code_hash()).map(|name| match name.as_str() {
             "concentrated-migration-export-pool" | "concentrated-migration-import-pool" => "concentrated-pool",
             "concentrated-migration-export-position" | "concentrated-migration-import-position" => "concentrated-position",
+            "migration-export" | "migration-import" => "pool",
             role => role,
         })
     }

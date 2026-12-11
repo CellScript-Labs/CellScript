@@ -919,6 +919,7 @@ fn application_source_hashes() -> Value {
             include_str!("../../finance/inventory-settlement/controller-template.cell"),
         ),
         ("finance_node/migration.rs", include_str!("finance_node/migration.rs")),
+        ("finance_node/migration_recipe.rs", include_str!("finance_node/migration_recipe.rs")),
         ("finance_node/migration_policy.rs", include_str!("finance_node/migration_policy.rs")),
         ("finance_node/native_settlement.rs", include_str!("finance_node/native_settlement.rs")),
         ("finance_node/native_pool.rs", include_str!("finance_node/native_pool.rs")),

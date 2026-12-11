@@ -2,7 +2,7 @@
 
 use super::{
     backend::{cell, prefixed, Backend, Cell, CELL_CAPACITY, FEE},
-    bundle, checked_operation_with_budget,
+    bundle, checked_operation_for_programs,
     liquidity_migration::{quote_funded_migration, FundedMigration, PoolSnapshot, Rebalance, Request},
     operations, protocol,
     protocol::{Pool, Programs, Wallet},
@@ -19,6 +19,8 @@ use serde_json::json;
 
 #[path = "migration_policy.rs"]
 pub(super) mod policy;
+#[path = "migration_recipe.rs"]
+mod recipe;
 #[path = "migration_repeated.rs"]
 mod repeated;
 #[path = "migration_target.rs"]
@@ -111,7 +113,9 @@ fn migrate(
             cellscript::runtime_errors::CellScriptRuntimeError::AssertionFailed.code() as i64,
         )?;
     }
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, &transaction)?;
+    let recipe = recipe::funded(node, programs, &transaction, rebalance.is_some())?;
+    let installed = programs.all();
+    let prepared = recipe.prepare(node, &installed, &transaction)?;
     let capacity = super::native_capacity::capacity_report(&prepared.transaction, &prepared.observed_inputs)
         .map_err(|error| anyhow::anyhow!("atomic migration capacity: {error:?}"))?;
     ensure!(capacity.outputs.occupied <= MAX_OCCUPIED && capacity.fee == FEE, "migration capacity outside its budget");
@@ -139,14 +143,16 @@ fn migrate(
         maximum_capacity_debit_shannons: CELL_CAPACITY + FEE,
         maximum_occupied_capacity_shannons: MAX_OCCUPIED,
     })?;
-    let points = checked_operation_with_budget(
+    let points = checked_operation_for_programs(
         node,
-        programs,
+        &installed,
         &prepared,
         intent,
         label,
         Some(CommitBudget { cycles: 15_000_000, transaction_bytes: 12_288, witness_bytes: 1024 }),
+        Some(&transaction),
     )?;
+    recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())?;
 
     let steps = &quote.plan.candidates.steps;
     let source_after = advance(node, programs, source, &points[..3], steps[0].after)?;

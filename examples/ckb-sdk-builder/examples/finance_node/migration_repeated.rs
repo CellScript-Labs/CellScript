@@ -138,7 +138,9 @@ fn confirm(
     tx: &TransactionView,
     label: &str,
 ) -> Result<()> {
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs.all(), node, tx)?;
+    let recipe = recipe::repeated(node, programs, tx, owner.key, &plan.witness, request.rebalance.is_some())?;
+    let installed = programs.all();
+    let prepared = recipe.prepare(node, &installed, tx)?;
     let owner_lock = node.owner(owner.key);
     let commitment = ckb_hash::blake2b_256(plan.witness);
     let intent = FinanceIntent::new(FinanceIntentParameters {
@@ -157,7 +159,8 @@ fn confirm(
         maximum_capacity_debit_shannons: LIMITS.maximum_capacity_debit,
         maximum_occupied_capacity_shannons: MAX_OCCUPIED,
     })?;
-    let points = checked_operation_with_budget(node, programs, &prepared, intent, label, Some(BUDGET))?;
+    let points = checked_operation_for_programs(node, &installed, &prepared, intent, label, Some(BUDGET), Some(tx))?;
+    recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())?;
     let successor =
         advance(node, programs, pool, &points[..3], plan.candidates.steps.last().context("missing final migration step")?.after)?;
     let mut holdings = Vec::new();

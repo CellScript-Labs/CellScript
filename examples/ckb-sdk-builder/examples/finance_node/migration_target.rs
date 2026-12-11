@@ -210,8 +210,11 @@ pub(super) fn confirm(
         maximum_capacity_debit_shannons: LIMITS.maximum_capacity_debit,
         maximum_occupied_capacity_shannons: MAX_OCCUPIED,
     })?;
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), entries, node, &pending.transaction)?;
-    let points = super::super::checked_operation_for_programs(node, entries, &prepared, intent, label, Some(BUDGET), None)?;
+    let recipe =
+        recipe::target(node, programs, entries, &pending.transaction, owner.key, &pending.proof, pending.request.rebalance.is_some())?;
+    let prepared = recipe.prepare(node, entries, &pending.transaction)?;
+    let points = checked_operation_for_programs(node, entries, &prepared, intent, label, Some(BUDGET), Some(&pending.transaction))?;
+    recipe.record_settlement(node, prepared.report["offline_report"]["bundle_hash"].clone())?;
     let ledger = &pending.quote.candidates;
     let source_market = advance(node, programs, source, &points[..3], ledger.steps[0].after)?;
     let destination_market =

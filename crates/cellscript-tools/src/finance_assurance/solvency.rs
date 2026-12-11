@@ -4,6 +4,7 @@ mod accounts;
 mod constant_routes;
 mod extension_campaign;
 mod funded_route;
+mod lp_migration;
 mod migration_campaign;
 mod native_campaign;
 mod native_mixed;
@@ -37,6 +38,8 @@ const LANES: &[&str] = &[
     "native-pool",
     "split-route",
     "fee-tiers",
+    "liquidity-migration",
+    "authorized-pool-migration",
     "pool-route",
     "route-hook-child",
     "route-hook-receipt",
@@ -348,6 +351,9 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
     let mut rejected = Vec::new();
     let mut replay = Vec::new();
     let mut routed_settlements = BTreeSet::new();
+    let expected_lp_migrations = lp_migration::cases(lane).collect::<BTreeSet<_>>();
+    let mut lp_migrations = BTreeSet::new();
+    let mut rebuilt_migration = None;
     let route_cases = constant_routes::cases(lane);
     let orders = matches!(lane, "complete" | "complete-c4");
     let funded = orders || matches!(lane, "pool-route" | "route-hook-child" | "route-hook-receipt");
@@ -399,6 +405,16 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                 ensure!(!bootstrap || !kicked_off, "bootstrap funding appeared after campaign execution");
                 kicked_off |= !bootstrap;
                 let tx = validate_signed(dev)?;
+                if let Some(rebuilt) = rebuilt_migration.take() {
+                    ensure!(
+                        expected_lp_migrations.contains(name) && &dev["raw_transaction_hash"] == rebuilt,
+                        "{name}: migration rebuild differs from its confirmed transaction"
+                    );
+                }
+                if expected_lp_migrations.contains(name) {
+                    ensure!(lp_migrations.insert(name), "repeated LP migration {name}");
+                    lp_migration::check(name, dev, arc, &tx).with_context(|| format!("{name}: LP migration posting"))?;
+                }
                 if funded && funded_route::check(lane, name, dev, arc, &tx)? {
                     *funded_recipes.entry(name).or_default() += 1;
                 }
@@ -435,6 +451,7 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                         .with_context(|| format!("{name}: signed lifecycle"))?;
                 }
                 if bootstrap
+                    || lane == "authorized-pool-migration" && name == "deploy-source-and-destination-migration-policies"
                     || orders
                         && matches!(
                             name,
@@ -538,11 +555,29 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
                     "selected trailing permutation differs across assurance modes"
                 );
             }
+            Some("stale-input-rejected") if !expected_lp_migrations.is_empty() => {
+                let old = &dev["old_raw_hash"];
+                let rebuilt = &dev["rebuilt_raw_hash"];
+                ensure!(
+                    matches!(
+                        name,
+                        "same-pool-migration-stale" | "target-migration-stale-destination" | "migration-policy-stale-destination"
+                    ) && old.is_string()
+                        && rebuilt.is_string()
+                        && old == &arc["old_raw_hash"]
+                        && rebuilt == &arc["rebuilt_raw_hash"]
+                        && old != rebuilt
+                        && rebuilt_migration.is_none(),
+                    "{name}: paired migration rebuild observation differs"
+                );
+                rebuilt_migration = Some(rebuilt);
+            }
             other => anyhow::bail!("{name}: unsupported campaign observation {other:?}"),
         }
     }
     ensure!(!replay.is_empty() && !ledger.issued.is_empty(), "campaign lacks signed financial evidence");
     ensure!(routed_settlements.len() == route_cases.len(), "constant-product route coverage is incomplete");
+    ensure!(lp_migrations == expected_lp_migrations && rebuilt_migration.is_none(), "incomplete LP migration coverage");
     if funded {
         let hooked = lane.starts_with("route-hook-");
         for (case, required) in [
