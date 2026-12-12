@@ -496,6 +496,27 @@ lock authorize(witness approved: bool) {
 
     let builder_manifest_path = root.join("order-builder/cellscript-builder-manifest.json");
     let mut builder_manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(&builder_manifest_path).unwrap()).unwrap();
+    // Both builders use the same Cell schema. Each identity still has to
+    // match the selected action and its actual deployment before signing.
+    let peer: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("token-builder/cellscript-builder-manifest.json")).unwrap()).unwrap();
+    let input: ProtocolBundleInput = serde_json::from_value(manifest.clone()).unwrap();
+    for field in ["interface_hash", "runtime_abi_hash", "artifact_hash"] {
+        let mut stale = builder_manifest.clone();
+        assert_ne!(stale[field], peer[field]);
+        stale[field] = peer[field].clone();
+        std::fs::write(&builder_manifest_path, serde_json::to_vec(&stale).unwrap()).unwrap();
+        let err = cellscript::protocol_bundle::check_protocol_bundle(&input, root).unwrap_err().to_string();
+        assert!(err.contains(&format!("builder manifest field '{field}'")), "{err}");
+    }
+    std::fs::write(&builder_manifest_path, serde_json::to_vec(&builder_manifest).unwrap()).unwrap();
+    let mut wrong_deployment = input.clone();
+    let order = wrong_deployment.artifacts.iter_mut().find(|artifact| artifact.id == "order").unwrap();
+    order.deployment.script.code_hash = format!("0x{}", artifact_hashes["token"]);
+    let err = cellscript::protocol_bundle::check_protocol_bundle(&wrong_deployment, root).unwrap_err().to_string();
+    assert!(err.contains("deployment code_hash does not match the checked ELF"), "{err}");
+    assert_eq!(cellscript::protocol_bundle::check_protocol_bundle(&input, root).unwrap().status, "ok");
+
     let created_outputs = {
         let settle = builder_manifest["actions"].as_array_mut().unwrap().iter_mut().find(|action| action["name"] == "settle").unwrap();
         let created_outputs = settle["created_outputs"].clone();
