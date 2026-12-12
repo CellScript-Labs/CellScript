@@ -434,8 +434,8 @@ fn validate_source_units_at_paths(metadata: &CompileMetadata, resolve: impl Fn(&
         }
 
         let path = resolve(Path::new(&unit.path))?;
-        let bytes = std::fs::read(&path)
-            .map_err(|error| CompileError::without_span(format!("failed to read source unit '{}': {error}", path.display())))?;
+        let bytes = cellscript_artifact_checker::read_bounded_input(&path, "source unit", crate::MAX_SOURCE_BYTES as u64)
+            .map_err(|error| CompileError::without_span(error.to_string()).with_code(error.code))?;
         if bytes.len() != unit.size_bytes {
             return Err(CompileError::without_span(format!(
                 "source unit '{}' size {} does not match metadata size {}",

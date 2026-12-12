@@ -1,4 +1,4 @@
-use super::super::output::{read_json_value, CommandOutcome};
+use super::super::output::CommandOutcome;
 use super::check_policy::{
     checked_pool_invariant_family_count, fail_closed_obligation_count, pool_invariant_family_blocker_class_count,
     pool_invariant_family_blocker_class_summaries, pool_runtime_input_requirement_count, pool_runtime_input_requirement_summaries,
@@ -20,6 +20,23 @@ use camino::Utf8Path;
 use colored::Colorize;
 use std::path::PathBuf;
 
+pub(super) fn read_verification_input(path: &std::path::Path, label: &str, limit: u64) -> Result<Vec<u8>> {
+    cellscript_artifact_checker::read_bounded_input(path, label, limit)
+        .map_err(|error| crate::error::CompileError::without_span(error.to_string()).with_code(error.code))
+}
+
+pub(super) fn read_verification_artifact(
+    path: &std::path::Path,
+    metadata: &CompileMetadata,
+    budgets: &crate::CheckerBudgets,
+) -> Result<Vec<u8>> {
+    let limit = match crate::ArtifactFormat::from_display_name(&metadata.artifact_format)? {
+        crate::ArtifactFormat::RiscvAssembly => crate::protocol_bundle::MAX_ARTIFACT_BYTES,
+        crate::ArtifactFormat::RiscvElf => budgets.artifact_bytes,
+    };
+    read_verification_input(path, "artifact", limit)
+}
+
 impl CommandExecutor {
     pub(super) fn verify_artifact(args: VerifyArtifactArgs) -> Result<()> {
         let artifact_path = Utf8Path::from_path(&args.artifact).ok_or_else(|| {
@@ -30,12 +47,8 @@ impl CommandExecutor {
             None => default_metadata_path_for_artifact(artifact_path).into_std_path_buf(),
         };
 
-        let artifact_bytes = std::fs::read(&args.artifact).map_err(|error| {
-            crate::error::CompileError::without_span(format!("failed to read artifact '{}': {}", args.artifact.display(), error))
-        })?;
-        let metadata_bytes = std::fs::read(&metadata_path).map_err(|error| {
-            crate::error::CompileError::without_span(format!("failed to read metadata '{}': {}", metadata_path.display(), error))
-        })?;
+        let budgets = crate::CheckerBudgets::default();
+        let metadata_bytes = read_verification_input(&metadata_path, "metadata", budgets.record_bytes)?;
         let metadata: CompileMetadata = serde_json::from_slice(&metadata_bytes).map_err(|error| {
             crate::error::CompileError::without_span(format!("failed to parse metadata '{}': {}", metadata_path.display(), error))
         })?;
@@ -49,6 +62,7 @@ impl CommandExecutor {
         if elf && args.production && !independent {
             return Err(crate::error::CompileError::without_span("ELF production verification requires independent evidence"));
         }
+        let artifact_bytes = read_verification_artifact(&args.artifact, &metadata, &budgets)?;
         let (checker_report, lowering_record_path, source_map_path) = if elf && independent {
             let lowering_record_path = args
                 .lowering_record
@@ -58,26 +72,14 @@ impl CommandExecutor {
                 .source_map
                 .clone()
                 .unwrap_or_else(|| crate::source_map_output_path_from_artifact(artifact_path).into_std_path_buf());
-            let lowering_record_bytes = std::fs::read(&lowering_record_path).map_err(|error| {
-                crate::error::CompileError::without_span(format!(
-                    "failed to read lowering record '{}': {}",
-                    lowering_record_path.display(),
-                    error
-                ))
-            })?;
-            let source_map_bytes = std::fs::read(&source_map_path).map_err(|error| {
-                crate::error::CompileError::without_span(format!(
-                    "failed to read source map '{}': {}",
-                    source_map_path.display(),
-                    error
-                ))
-            })?;
+            let lowering_record_bytes = read_verification_input(&lowering_record_path, "lowering record", budgets.record_bytes)?;
+            let source_map_bytes = read_verification_input(&source_map_path, "source map", budgets.source_map_bytes)?;
             let report = cellscript_artifact_checker::check_bundle(
                 &artifact_bytes,
                 &metadata_bytes,
                 &lowering_record_bytes,
                 &source_map_bytes,
-                &crate::CheckerBudgets::default(),
+                &budgets,
             )
             .map_err(|error| crate::error::CompileError::without_span(error.to_string()))?;
             (Some(report), Some(lowering_record_path), Some(source_map_path))
@@ -119,7 +121,13 @@ impl CommandExecutor {
             },
         )?;
         let receipt_report = if let Some(receipt_path) = args.receipt.as_deref() {
-            let receipt = read_json_value(receipt_path)?;
+            let bytes = read_verification_input(receipt_path, "compile receipt", budgets.record_bytes)?;
+            let receipt = serde_json::from_slice(&bytes).map_err(|error| {
+                crate::error::CompileError::without_span(format!(
+                    "failed to parse compile receipt '{}': {error}",
+                    receipt_path.display()
+                ))
+            })?;
             Some(verify_compile_receipt_against_metadata(&receipt, &result.metadata)?)
         } else {
             None

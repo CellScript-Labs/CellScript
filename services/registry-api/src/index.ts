@@ -11,6 +11,7 @@ import {
   REGISTRY_SCHEMA_VERSION,
   WebCryptoP256Verifier,
   assertPlainObject,
+  authenticatePublishSnapshot,
   base64ToBytes,
   canonicalJson,
   capabilityKeyId,
@@ -153,6 +154,9 @@ export interface RegistryCommitmentCell {
 
 const DEFAULT_MAX_JSON_BODY_BYTES = 6 * 1024 * 1024;
 const DEFAULT_MAX_SNAPSHOT_BYTES = 5 * 1024 * 1024;
+const FAILURE_AUDIT_WINDOW_SECONDS = 60;
+const FAILURE_AUDIT_LOCAL_LIMIT = 30;
+const FAILURE_AUDIT_GLOBAL_LIMIT = 120;
 const DEFAULT_QUOTA_EVENT_RETENTION_HOURS = 48;
 const DEFAULT_NAMESPACE_CLAIM_COOLDOWN_SECONDS = 60 * 60;
 const TESTNET_SANDBOX_TTL_HOURS = 72;
@@ -226,14 +230,34 @@ export const CKB_TESTNET_SIGHASH_DEP_GROUP = Object.freeze({
 });
 
 export function createApp(deps: AppDeps = {}) {
+  const auditWindows = {
+    auth: { minute: -1, count: 0, sources: new Map<string, number>() },
+    request: { minute: -1, count: 0, sources: undefined },
+  };
   return {
     async fetch(request: Request, env: Env = {}, ctx?: ExecutionContext): Promise<Response> {
-      const requestId = request.headers.get("cf-ray") ?? crypto.randomUUID();
+      const requestId = crypto.randomUUID();
       try {
         return await routeRequest(request, env, requestId, deps, ctx);
       } catch (error) {
-        await appendFailureAuditEvent(request, env, requestId, deps, error);
-        return errorResponse(error, requestId);
+        const status = error instanceof ApiError ? error.status : 500;
+        const bucket = status === 401 || status === 403 ? "auth" : "request";
+        const allowance = auditWindows[bucket];
+        const minute = Math.floor((deps.now?.().getTime() ?? Date.now()) / (FAILURE_AUDIT_WINDOW_SECONDS * 1_000));
+        if (minute !== allowance.minute) {
+          allowance.minute = minute;
+          allowance.count = 0;
+          allowance.sources?.clear();
+        }
+        const source = request.headers.get("cf-connecting-ip")?.slice(0, 64) || "unknown";
+        const alreadySampled = allowance.sources?.get(source) ?? 0;
+        if (allowance.count < FAILURE_AUDIT_LOCAL_LIMIT && alreadySampled < 5) {
+          allowance.count += 1;
+          allowance.sources?.set(source, alreadySampled + 1);
+          await appendFailureAuditEvent(request, env, requestId, deps, error, bucket, status);
+        }
+        const response = errorResponse(error, requestId);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
       }
     },
     async scheduled(_controller: ScheduledController, env: Env = {}, _ctx?: ExecutionContext): Promise<void> {
@@ -385,16 +409,12 @@ async function routeRequest(
     return handleReadiness(env, deps, requestId, headers);
   }
   const staticPackageVersionMatch = url.pathname.match(/^\/artifacts\/([^/]+)\/([^/]+)\/releases\/([^/]+)[.]json$/);
-  if (request.method === "GET" && staticPackageVersionMatch) {
-    const runtime = registryRuntimeConfig(env);
-    const staticStore = runtime.environment === "testnet-sandbox"
-      ? deps.store ?? getProductionStore(env)
-      : deps.store;
+  if ((request.method === "GET" || request.method === "HEAD") && staticPackageVersionMatch) {
     return handleStaticPackageVersionRead(
-      env,
-      deps,
-      staticStore,
+      deps.store ?? getProductionStore(env),
       requestId,
+      env.STATIC_REGISTRY_ORIGIN ?? DEFAULT_STATIC_REGISTRY_ORIGIN,
+      request.method === "HEAD",
       decodeURIComponent(staticPackageVersionMatch[1] ?? ""),
       decodeURIComponent(staticPackageVersionMatch[2] ?? ""),
       decodeURIComponent(staticPackageVersionMatch[3] ?? ""),
@@ -710,7 +730,7 @@ async function handleLsIdlRead(
     network,
     ...(hashType ? { hash_type: hashType } : {}),
     ...(dataHash ? { data_hash: dataHash } : {}),
-    limit: 17,
+    limit: 2,
   });
   if (candidates.length === 0) {
     throw new ApiError(404, "ls_idl_not_found", "no active chain-verified LS-IDL release matches this script identity");
@@ -719,7 +739,7 @@ async function handleLsIdlRead(
     throw new ApiError(
       409,
       "ls_idl_ambiguous",
-      "multiple active LS-IDL releases match this code hash; provide hash_type and data_hash on the versioned endpoint",
+      "multiple distinct LS-IDL bindings match this code hash; provide hash_type and data_hash on the versioned endpoint",
     );
   }
   const candidate = candidates[0]!;
@@ -810,10 +830,10 @@ function canonicalLookupHash(value: string, label: string): string {
 }
 
 async function handleStaticPackageVersionRead(
-  env: Env,
-  deps: AppDeps,
-  store: RegistryStore | undefined,
+  store: RegistryStore,
   requestId: string,
+  staticOrigin: string,
+  head: boolean,
   namespaceFromPath: string,
   nameFromPath: string,
   versionFromPath: string,
@@ -821,22 +841,17 @@ async function handleStaticPackageVersionRead(
   const namespace = validatePackageIdent(namespaceFromPath, "namespace");
   const name = validatePackageIdent(nameFromPath, "name");
   const version = validateVersion(versionFromPath);
-  if (store && !await store.getPackageVersion(namespace, name, version)) {
+  const record = await store.getPackageVersion(namespace, name, version);
+  if (!record || record.availability_status === "quarantined") {
     throw new ApiError(404, "registry_object_not_found", "artifact release registry object was not found");
   }
-  const key = staticPackageVersionKey(namespace, name, version);
-  const reader = deps.registryObjectReader ?? r2RegistryObjectReader(env);
-  const object = await reader.get(key);
-  if (!object) {
-    throw new ApiError(404, "registry_object_not_found", "artifact release registry object was not found");
-  }
+  const snapshot = await requireSnapshot(store, record);
+  const evidence = await store.listPackageEvidence(namespace, name, version);
+  const body = `${JSON.stringify(staticRegistryVersionPayload(record, snapshot, staticOrigin, evidence), null, 2)}\n`;
   const headers = corsHeaders(requestId);
-  headers.set("content-type", object.contentType ?? "application/json; charset=utf-8");
-  headers.set("cache-control", "public, max-age=60, stale-while-revalidate=300");
-  if (object.etag) {
-    headers.set("etag", object.etag);
-  }
-  return new Response(object.body, { status: 200, headers });
+  headers.set("content-type", "application/json; charset=utf-8");
+  headers.set("etag", `"sha256-${await sha256Hex(body)}"`);
+  return new Response(head ? null : body, { status: 200, headers });
 }
 
 async function handleListPackages(
@@ -900,7 +915,7 @@ async function handleListPackages(
       deployment_status: latest.deployment_status,
       availability_status: latest.availability_status,
       description: typeof entry["description"] === "string" ? entry["description"] : null,
-      repository: typeof entry["repository"] === "string" ? entry["repository"] : null,
+      repository: publicRepositoryHref(entry["repository"]),
       keywords: Array.isArray(entry["keywords"]) ? entry["keywords"] : [],
       categories: Array.isArray(entry["categories"]) ? entry["categories"] : [],
       releases: versions.map((version) => staticRegistryVersionPayload(version, snapshotForVersion(snapshots, version), staticOrigin)),
@@ -922,6 +937,16 @@ async function handleListPackages(
     200,
     headers,
   );
+}
+
+function publicRepositoryHref(value: unknown): string | null {
+  if (typeof value !== "string" || !/^https:\/\//i.test(value)) return null;
+  try {
+    const url = new URL(value);
+    return url.hostname && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 async function handlePublicPackageDetail(
@@ -962,7 +987,7 @@ async function handlePublicPackageDetail(
       namespace,
       name,
       description: typeof entry["description"] === "string" ? entry["description"] : null,
-      repository: typeof entry["repository"] === "string" ? entry["repository"] : null,
+      repository: publicRepositoryHref(entry["repository"]),
       homepage: typeof entry["homepage"] === "string" ? entry["homepage"] : null,
       documentation: typeof entry["documentation"] === "string" ? entry["documentation"] : null,
       keywords: Array.isArray(entry["keywords"]) ? entry["keywords"] : [],
@@ -1106,7 +1131,7 @@ async function handleRecordDeployment(
   nameFromPath: string,
   releaseFromPath: string,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "deployment", 40, 60 * 60, now);
+  await throttleRequestSource(store, request, "deployment", 40, 60 * 60);
   const body = await readJson(request, Math.min(maxJsonBytes(env), 512 * 1024));
   const payload = validateDeploymentPayload(body["payload"], registryOrigin, now, runtime.network);
   const namespace = validatePackageIdent(namespaceFromPath, "namespace");
@@ -1148,8 +1173,8 @@ async function handleRecordDeployment(
   if (!(await verifier.verify(canonicalJson(payload), capability.capability_pubkey, signature))) {
     throw new ApiError(401, "capability_signature_invalid", "capability signature verification failed");
   }
-  await throttle(store, requestId, `capability:${capability.key_id}`, "deployment", 20, 60 * 60, now);
-  await throttle(store, requestId, `artifact:${namespace}/${name}`, "deployment", 20, 60 * 60, now);
+  await throttle(store, `capability:${capability.key_id}`, "deployment", 20, 60 * 60);
+  await throttle(store, `artifact:${namespace}/${name}`, "deployment", 20, 60 * 60);
 
   const requestHash = await sha256Hex(canonicalJson({
     route: "record_deployment",
@@ -1240,6 +1265,7 @@ async function handleRecordDeployment(
       evidence,
       request_id: requestId,
       admin_actor: `publisher:${capability.principal_id}`,
+      ...(deps.now ? { authorization_clock: deps.now } : {}),
       capability_usage: {
         key_id: capability.key_id,
         principal_type: capability.principal_type,
@@ -1293,7 +1319,7 @@ async function handlePublisherAvailability(
   nameFromPath: string,
   releaseFromPath: string,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "availability", 40, 60 * 60, now);
+  await throttleRequestSource(store, request, "availability", 40, 60 * 60);
   const body = await readJson(request, Math.min(maxJsonBytes(env), 128 * 1024));
   const payload = validateAvailabilityPayload(body["payload"], registryOrigin, now);
   const namespace = validatePackageIdent(namespaceFromPath, "namespace");
@@ -1330,8 +1356,8 @@ async function handlePublisherAvailability(
   if (!(await verifier.verify(canonicalJson(payload), capability.capability_pubkey, signature))) {
     throw new ApiError(401, "capability_signature_invalid", "capability signature verification failed");
   }
-  await throttle(store, requestId, `capability:${capability.key_id}`, "availability", 30, 60 * 60, now);
-  await throttle(store, requestId, `artifact:${namespace}/${name}`, "availability", 20, 60 * 60, now);
+  await throttle(store, `capability:${capability.key_id}`, "availability", 30, 60 * 60);
+  await throttle(store, `artifact:${namespace}/${name}`, "availability", 20, 60 * 60);
 
   const requestHash = await sha256Hex(canonicalJson({
     route: "set_availability",
@@ -1378,21 +1404,6 @@ async function handlePublisherAvailability(
       availability_status: payload.availability_status,
       status: prospective.status,
     };
-    if (isSuppressivePackageVersionStatus(payload.availability_status)) {
-      await writeStaticRegistryVersionObject(
-        env,
-        deps,
-        {
-          ...version,
-          status: payload.availability_status === "active" ? version.status : payload.availability_status,
-          availability_status: payload.availability_status,
-          direct_url: directUrl,
-        },
-        snapshot,
-        staticOrigin,
-        evidence,
-      );
-    }
     const record = await store.updatePackageVersionStatus({
       namespace,
       name,
@@ -1402,6 +1413,7 @@ async function handlePublisherAvailability(
       request_id: requestId,
       admin_actor: `publisher:${capability.principal_id}`,
       audit_event_type: "publisher.package_version.availability_updated",
+      ...(deps.now ? { authorization_clock: deps.now } : {}),
       capability_usage: {
         key_id: capability.key_id,
         principal_type: capability.principal_type,
@@ -1420,18 +1432,16 @@ async function handlePublisherAvailability(
       },
     });
     commandCommitted = true;
-    if (!isSuppressivePackageVersionStatus(payload.availability_status)) {
-      await tryWriteStaticRegistryVersionObject(
-        env,
-        deps,
-        store,
-        requestId,
-        { ...record, direct_url: directUrl },
-        snapshot,
-        staticOrigin,
-        evidence,
-      );
-    }
+    await tryWriteStaticRegistryVersionObject(
+      env,
+      deps,
+      store,
+      requestId,
+      { ...record, direct_url: directUrl },
+      snapshot,
+      staticOrigin,
+      evidence,
+    );
     return json(responseBody, 200, headers);
   } catch (error) {
     if (!commandCommitted) {
@@ -2724,18 +2734,6 @@ async function handleAdminPackageVersionStatus(
   if (!existing) {
     throw new ApiError(404, "artifact_release_not_found", "artifact release is not known to the registry");
   }
-  const snapshot = await requireSnapshot(store, existing);
-  const evidence = await store.listPackageEvidence(namespace, name, version);
-  if (isSuppressivePackageVersionStatus(status)) {
-    await writeStaticRegistryVersionObject(
-      env,
-      deps,
-      { ...existing, status: status === "active" ? existing.status : status, availability_status: status, direct_url: directUrl },
-      snapshot,
-      staticOrigin,
-      evidence,
-    );
-  }
   const record = await store.updatePackageVersionStatus({
     namespace,
     name,
@@ -2746,16 +2744,15 @@ async function handleAdminPackageVersionStatus(
     admin_actor: adminActor,
     allow_quarantine_transition: true,
   });
-  if (!isSuppressivePackageVersionStatus(status)) {
+  if (!record.source_purged_at) {
     await tryWriteStaticRegistryVersionObject(
       env,
       deps,
       store,
       requestId,
       { ...record, direct_url: directUrl },
-      snapshot,
+      undefined,
       staticOrigin,
-      evidence,
     );
   }
   return json({ request_id: requestId, ...record }, 200, headers);
@@ -2890,10 +2887,6 @@ async function handleAdminPackageVersionPromotion(
   );
 }
 
-function isSuppressivePackageVersionStatus(status: string): boolean {
-  return status === "deprecated" || status === "yanked" || status === "quarantined";
-}
-
 function getProductionStore(env: Env): RegistryStore {
   if (!env.HYPERDRIVE) {
     throw new ApiError(503, "registry_store_unconfigured", "HYPERDRIVE binding is required for production registry writes");
@@ -2917,7 +2910,7 @@ async function handleCreateAuthorisationSession(
   now: Date,
   headers: Headers,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "authorisation_session_create", 30, 60, now);
+  await throttleRequestSource(store, request, "authorisation_session_create", 30, 60);
   const body = await readJson(request, Math.min(maxJsonBytes(env), 64 * 1024));
   const capabilityPubkey = String(body["capability_pubkey"] ?? "").trim();
   if (!isCanonicalP256SpkiPublicKey(capabilityPubkey) || !await isImportableP256SpkiPublicKey(capabilityPubkey)) {
@@ -3035,7 +3028,7 @@ async function handlePrepareAuthorisationSession(
   headers: Headers,
   sessionIdFromPath: string,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "authorisation_session_challenge", 60, 60, now);
+  await throttleRequestSource(store, request, "authorisation_session_challenge", 60, 60);
   const sessionId = validateAuthorisationSessionId(sessionIdFromPath);
   const session = await requireReadableAuthorisationSession(store, sessionId, now);
   await requireAuthorisationBrowserToken(request, session.browser_token_hash);
@@ -3091,7 +3084,7 @@ async function handleCompleteAuthorisationSession(
   headers: Headers,
   sessionIdFromPath: string,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "authorisation_session_complete", 40, 60, now);
+  await throttleRequestSource(store, request, "authorisation_session_complete", 40, 60);
   const sessionId = validateAuthorisationSessionId(sessionIdFromPath);
   const session = await requireReadableAuthorisationSession(store, sessionId, now);
   await requireAuthorisationBrowserToken(request, session.browser_token_hash);
@@ -3116,8 +3109,8 @@ async function handleCompleteAuthorisationSession(
   const payload = validateCapabilityPayload(session.payload, registryOrigin, now);
   const signature = requirePrincipalSignature(body, payload.principal_type);
   await verifyPrincipalAuthorisationPayload(payload, signature, deps.joyidVerifier ?? productionJoyidVerifier());
-  await throttle(store, requestId, `principal:${payload.principal_type}:${payload.principal_id}`, "capability", 8, 60 * 60, now);
-  await throttle(store, requestId, `principal:${payload.principal_type}:${payload.principal_id}`, "namespace_claim", 12, 24 * 60 * 60, now);
+  await throttle(store, `principal:${payload.principal_type}:${payload.principal_id}`, "capability", 8, 60 * 60);
+  await throttle(store, `principal:${payload.principal_type}:${payload.principal_id}`, "namespace_claim", 12, 24 * 60 * 60);
   const existing = await store.getNamespace(session.namespace);
   if (existing && (existing.owner_principal_type !== payload.principal_type || existing.owner_principal_id !== payload.principal_id)) {
     throw new ApiError(409, "namespace_already_claimed", "namespace is already claimed by another principal");
@@ -3211,12 +3204,12 @@ async function handleCreateCapability(
   deps: AppDeps,
   headers: Headers,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "capability_create", 120, 60, now);
+  await throttleRequestSource(store, request, "capability_create", 120, 60);
   const body = await readJson(request, maxJsonBytes(env));
   const payload = validateCapabilityPayload(body["payload"], registryOrigin, now);
   const signature = requirePrincipalSignature(body, payload.principal_type);
   await verifyPrincipalAuthorisationPayload(payload, signature, deps.joyidVerifier ?? productionJoyidVerifier());
-  await throttle(store, requestId, `principal:${payload.principal_type}:${payload.principal_id}`, "capability", 8, 60 * 60, now);
+  await throttle(store, `principal:${payload.principal_type}:${payload.principal_id}`, "capability", 8, 60 * 60);
   const nonceKey = await consumeSignedNonce(store, requestId, {
     protocol: payload.protocol,
     action: `${payload.action}:capability_create`,
@@ -3257,7 +3250,7 @@ async function handleClaimNamespace(
   deps: AppDeps,
   headers: Headers,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "namespace_claim", 40, 60 * 60, now);
+  await throttleRequestSource(store, request, "namespace_claim", 40, 60 * 60);
   const body = await readJson(request, maxJsonBytes(env));
   const namespace = validatePackageIdent(String(body["namespace"] ?? ""), "namespace");
   const payload = validateCapabilityPayload(body["payload"], registryOrigin, now);
@@ -3266,7 +3259,7 @@ async function handleClaimNamespace(
     throw new ApiError(403, "namespace_scope_missing", "namespace claim requires a publish scope for that namespace");
   }
   await verifyPrincipalAuthorisationPayload(payload, signature, deps.joyidVerifier ?? productionJoyidVerifier());
-  await throttle(store, requestId, `principal:${payload.principal_type}:${payload.principal_id}`, "namespace_claim", 12, 24 * 60 * 60, now);
+  await throttle(store, `principal:${payload.principal_type}:${payload.principal_id}`, "namespace_claim", 12, 24 * 60 * 60);
   const existing = await store.getNamespace(namespace);
   if (
     existing
@@ -3322,7 +3315,7 @@ async function handleCapabilityCheck(
   headers: Headers,
   keyIdFromPath: string,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "capability_check", 240, 60, now);
+  await throttleRequestSource(store, request, "capability_check", 240, 60);
   const keyId = keyIdFromPath.trim().toLowerCase();
   if (!/^cap_[0-9a-f]{32}$/.test(keyId)) {
     throw new ApiError(400, "invalid_capability_key_id", "capability key ID must use the canonical cap_<32 lowercase hex> form");
@@ -3398,7 +3391,7 @@ async function handleRevokeCapability(
   headers: Headers,
   keyIdFromPath: string,
 ): Promise<Response> {
-  await throttleRequestSource(store, request, requestId, "capability_revoke", 60, 60 * 60, now);
+  await throttleRequestSource(store, request, "capability_revoke", 60, 60 * 60);
   const body = await readJson(request, maxJsonBytes(env));
   const payload = validateCapabilityRevocationPayload(body["payload"], registryOrigin, now);
   if (payload.capability_key_id !== keyIdFromPath) {
@@ -3413,7 +3406,7 @@ async function handleRevokeCapability(
   }
   const signature = requirePrincipalSignature(body, payload.principal_type);
   await verifyPrincipalPayloadSignature(payload, signature, deps.joyidVerifier ?? productionJoyidVerifier());
-  await throttle(store, requestId, `principal:${payload.principal_type}:${payload.principal_id}`, "capability_revoke", 8, 60 * 60, now);
+  await throttle(store, `principal:${payload.principal_type}:${payload.principal_id}`, "capability_revoke", 8, 60 * 60);
   const nonceKey = await consumeSignedNonce(store, requestId, {
     protocol: payload.protocol,
     action: payload.action,
@@ -3465,7 +3458,7 @@ async function handlePublishVersion(
   nameFromPath: string,
 ): Promise<Response> {
   const runtime = registryRuntimeConfig(env);
-  await throttleRequestSource(store, request, requestId, "publish", 80, 60 * 60, now);
+  await throttleRequestSource(store, request, "publish", 80, 60 * 60);
   const body = await readJson(request, maxJsonBytes(env));
   const payload = validatePublishPayload(body["payload"], registryOrigin, now);
   if (payload.namespace !== validatePackageIdent(namespaceFromPath, "namespace") || payload.name !== validatePackageIdent(nameFromPath, "name")) {
@@ -3510,11 +3503,12 @@ async function handlePublishVersion(
   if (!(await verifier.verify(canonicalPayload, capability.capability_pubkey, signature))) {
     throw new ApiError(401, "capability_signature_invalid", "capability signature verification failed");
   }
-  await throttle(store, requestId, `capability:${capability.key_id}`, "publish", 60, 60 * 60, now);
-  await throttle(store, requestId, `artifact:${payload.namespace}/${payload.name}`, "publish", 12, 60 * 60, now);
+  const authenticatedSnapshot = await authenticatePublishSnapshot(payload, snapshot);
+  await throttle(store, `capability:${capability.key_id}`, "publish", 60, 60 * 60);
+  await throttle(store, `artifact:${payload.namespace}/${payload.name}`, "publish", 12, 60 * 60);
   if (runtime.environment === "testnet-sandbox") {
-    await throttle(store, requestId, `sandbox-principal:${capability.principal_type}:${capability.principal_id}`, "sandbox_publish", 20, 24 * 60 * 60, now);
-    await throttle(store, requestId, `sandbox-artifact:${payload.namespace}/${payload.name}`, "sandbox_publish", 5, 24 * 60 * 60, now);
+    await throttle(store, `sandbox-principal:${capability.principal_type}:${capability.principal_id}`, "sandbox_publish", 20, 24 * 60 * 60);
+    await throttle(store, `sandbox-artifact:${payload.namespace}/${payload.name}`, "sandbox_publish", 5, 24 * 60 * 60);
   }
   if (await store.getPackageVersion(payload.namespace, payload.name, payload.version)) {
     throw new ApiError(409, "artifact_release_exists", "artifact release already exists and cannot be overwritten");
@@ -3581,7 +3575,7 @@ async function handlePublishVersion(
       capability_key_id: capability.key_id,
     });
 
-    const snapshotRecord = await writeSnapshot(env, deps, payload.namespace, payload.name, payload.version, snapshot);
+    const snapshotRecord = await writeSnapshot(env, deps, payload.namespace, payload.name, payload.version, snapshot, authenticatedSnapshot);
     const sourceRepo = typeof payload.registry_entry["repository"] === "string" ? payload.registry_entry["repository"] : undefined;
     const packageInput = {
       namespace: payload.namespace,
@@ -3663,6 +3657,7 @@ async function handlePublishVersion(
       purge_after: purgeAfter,
     };
     await store.admitPackageVersion({
+      ...(deps.now ? { authorization_clock: deps.now } : {}),
       package: packageInput,
       snapshot: snapshotRecord,
       version: versionInput,
@@ -3835,12 +3830,14 @@ async function tryWriteStaticRegistryVersionObject(
   store: RegistryStore,
   requestId: string,
   version: SnapshotPackageVersionRecord,
-  snapshot: SnapshotRecord,
+  snapshot: SnapshotRecord | undefined,
   staticOrigin: string,
-  evidence: PackageEvidenceRecord[] = [],
+  evidence?: PackageEvidenceRecord[],
 ): Promise<void> {
   try {
-    await writeStaticRegistryVersionObject(env, deps, version, snapshot, staticOrigin, evidence);
+    const source = snapshot ?? await requireSnapshot(store, version);
+    const records = evidence ?? await store.listPackageEvidence(version.namespace, version.name, version.version);
+    await writeStaticRegistryVersionObject(env, deps, version, source, staticOrigin, records);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     await store.requestStaticSync({
@@ -4006,12 +4003,9 @@ async function writeSnapshot(
   name: string,
   version: string,
   snapshot: SourceSnapshotInput,
+  authenticated: Awaited<ReturnType<typeof authenticatePublishSnapshot>>,
 ): Promise<SnapshotRecord> {
-  const bytes = base64ToBytes(snapshot.content_base64);
-  if (bytes.byteLength !== snapshot.size_bytes) {
-    throw new ApiError(400, "snapshot_size_mismatch", "snapshot size_bytes does not match decoded content");
-  }
-  const snapshotHash = `sha256:${await sha256Hex(bytes)}`;
+  const { bytes, hash: snapshotHash } = authenticated;
   const extension = snapshotExtension(snapshot.content_type);
   const r2Key = `source-snapshots/${namespace}/${name}/${version}/${snapshotHash.slice("sha256:".length)}.${extension}`;
   const writer = deps.snapshotWriter ?? r2SnapshotWriter(env);
@@ -4092,22 +4086,15 @@ function productionJoyidVerifier(): JoyidVerifier {
 
 async function throttle(
   store: RegistryStore,
-  requestId: string,
   quotaKey: string,
   bucket: string,
   limit: number,
   windowSeconds: number,
-  now: Date,
 ): Promise<void> {
   // The count and the record must be atomic per quota key: a bare
   // count-then-insert pair lets concurrent requests share one slot.
   const allowed = await store.tryConsumeQuota(quotaKey, bucket, limit, windowSeconds);
   if (!allowed) {
-    await store.appendAuditEvent({
-      request_id: requestId,
-      event_type: "rate_limit.blocked",
-      data: { quota_key: quotaKey, bucket, limit, window_seconds: windowSeconds },
-    });
     throw new ApiError(429, "rate_limited", "rate limit exceeded");
   }
 }
@@ -4119,41 +4106,33 @@ async function appendFailureAuditEvent(
   requestId: string,
   deps: AppDeps,
   error: unknown,
+  bucket: "auth" | "request",
+  status: number,
 ): Promise<void> {
-  const status = error instanceof ApiError ? error.status : 500;
   const code = error instanceof ApiError ? error.code : "internal_error";
-  const eventType = status === 401 || status === 403 ? "auth.failure" : "request.failed";
+  const eventType = bucket === "auth" ? "auth.failure" : code === "rate_limited" ? "rate_limit.blocked" : "request.failed";
   const store = optionalStore(env, deps);
   if (!store) {
     return;
   }
-  // Unauthenticated callers can generate failures at network speed; one
-  // audit row per rejection is an unbounded storage write. Auth failures
-  // stay auditable but rate-bounded per source.
+  // The caller bounds attempts before accessing storage. An atomic shared
+  // quota also limits durable writes when many processes serve requests.
   try {
-    if (eventType === "auth.failure") {
-      const ipHash = await requestIpHash(request);
-      const quotaKey = ipHash ? `auth-failure-audit:${ipHash}` : "auth-failure-audit:unknown";
-      const allowed = await store.tryConsumeQuota(quotaKey, "auth_failure_audit", 20, 60 * 60);
-      if (!allowed) {
-        return;
-      }
-    }
-    const url = new URL(request.url);
     const ipHash = await requestIpHash(request);
-    const userAgent = request.headers.get("user-agent") ?? undefined;
-    await store.appendAuditEvent({
+    const url = new URL(request.url);
+    const userAgent = request.headers.get("user-agent")?.slice(0, 256);
+    await store.appendPublicFailureAuditEvent({
       request_id: requestId,
       event_type: eventType,
       ...(ipHash ? { ip_hash: ipHash } : {}),
       ...(userAgent ? { user_agent: userAgent } : {}),
       data: {
-        method: request.method,
-        path: url.pathname,
+        method: request.method.slice(0, 16),
+        path: url.pathname.slice(0, 256),
         status,
         code,
       },
-    });
+    }, FAILURE_AUDIT_GLOBAL_LIMIT, FAILURE_AUDIT_WINDOW_SECONDS);
   } catch {
     // Failure audit is best effort and must not replace the original response.
   }
@@ -4162,19 +4141,17 @@ async function appendFailureAuditEvent(
 async function throttleRequestSource(
   store: RegistryStore,
   request: Request,
-  requestId: string,
   bucket: string,
   ipLimit: number,
   windowSeconds: number,
-  now: Date,
 ): Promise<void> {
   const ipHash = await requestIpHash(request);
   if (ipHash) {
-    await throttle(store, requestId, `ip:${ipHash}`, bucket, ipLimit, windowSeconds, now);
+    await throttle(store, `ip:${ipHash}`, bucket, ipLimit, windowSeconds);
   }
   const asn = requestAsn(request);
   if (asn) {
-    await throttle(store, requestId, `asn:${asn}`, bucket, ipLimit * 20, windowSeconds, now);
+    await throttle(store, `asn:${asn}`, bucket, ipLimit * 20, windowSeconds);
   }
 }
 
@@ -4794,7 +4771,7 @@ function requestAsn(request: Request): string | undefined {
 function corsHeaders(requestId: string): Headers {
   return new Headers({
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-methods": "GET,HEAD,POST,OPTIONS",
     "access-control-allow-headers": "content-type,authorization,idempotency-key,x-registry-admin-token,x-registry-admin-actor",
     "access-control-expose-headers": "x-request-id,x-idempotency-status,etag,x-ls-idl-format-version,x-ls-idl-sha256,x-ls-idl-coordinate,x-ls-idl-commitment,x-ls-idl-verification",
     "cache-control": "no-store",

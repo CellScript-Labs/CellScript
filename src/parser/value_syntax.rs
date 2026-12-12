@@ -55,6 +55,19 @@ impl Parser<'_> {
     }
 
     pub(super) fn parse_if_expr(&mut self) -> Result<Expr> {
+        if self.if_depth >= MAX_PARSE_RECURSION_DEPTH {
+            return Err(CompileError::new(
+                format!("if nesting exceeds the parser limit of {MAX_PARSE_RECURSION_DEPTH}"),
+                self.current().span,
+            ));
+        }
+        self.if_depth += 1;
+        let result = self.parse_if_expr_inner();
+        self.if_depth -= 1;
+        result
+    }
+
+    fn parse_if_expr_inner(&mut self) -> Result<Expr> {
         let start_span = self.current().span;
         self.expect(TokenKind::If)?;
         let condition = self.parse_expr()?;

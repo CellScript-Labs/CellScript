@@ -3716,7 +3716,8 @@ fn resolve_input_file(input: &Utf8Path) -> Result<Utf8PathBuf> {
 }
 
 fn resolve_package_entry(package_root: &Utf8Path) -> Result<Utf8PathBuf> {
-    let manifest = load_manifest(package_root)?;
+    let package_root = canonical_utf8_path(package_root)?;
+    let manifest = load_manifest(&package_root)?;
 
     let entry = manifest.package.entry;
     let entry_path = package_root.join(entry);
@@ -3726,7 +3727,13 @@ fn resolve_package_entry(package_root: &Utf8Path) -> Result<Utf8PathBuf> {
             .with_file(entry_path));
     }
 
-    canonical_utf8_path(&entry_path)
+    let entry = source_loading::confined_package_source_path(&package_root, &entry_path)?;
+    if !entry.is_file() {
+        return Err(CompileError::without_span(format!("package entry '{}' is not a regular file", entry))
+            .with_category(error::CompileErrorCategory::Io)
+            .with_file(entry));
+    }
+    Ok(entry)
 }
 
 fn default_output_path_from_input(

@@ -195,7 +195,7 @@ fn verify_cellscript_source(args: Args, snapshot: &[u8]) -> Result<VerificationO
     // The verifier compiles publisher-supplied snapshots inside an isolated
     // subprocess: a missing locked dependency must be an error here, never
     // an outbound fetch toward an arbitrary locked URL.
-    let result = cellscript::package::with_offline_dependencies(|| {
+    let result = cellscript::package::with_verifier_dependency_scope(|| {
         cellscript::compile_path(&compile_root, cellscript::CompileOptions::default())
     })
     .context("CellScript package compilation failed")?;

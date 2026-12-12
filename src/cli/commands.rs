@@ -1550,7 +1550,8 @@ fn publish_declared_artifact(args: PublishArgs, manifest_path: &Path) -> Result<
         version: manifest.release,
         source_hash: source_hash.clone(),
         manifest_hash,
-        lockfile_hash: crate::package::registry::compute_lockfile_hash(std::path::Path::new(".")),
+        lockfile_hash: None,
+        snapshot_hash: Some(crate::package::registry::snapshot_sha256(&bundle_bytes)),
         capability_key_id,
         nonce,
         issued_at,
@@ -2028,7 +2029,7 @@ fn build_registry_source_snapshot(
     root: &Path,
     manifest: &PackageManifest,
     source_hash: &str,
-) -> Result<crate::package::registry::RegistrySourceSnapshot> {
+) -> Result<(crate::package::registry::RegistrySourceSnapshot, String)> {
     let (bytes, content_type) = if let Some(path) = source_snapshot {
         let bytes = std::fs::read(path).map_err(|error| {
             crate::error::CompileError::without_span(format!("failed to read source snapshot '{}': {}", path.display(), error))
@@ -2040,12 +2041,14 @@ fn build_registry_source_snapshot(
     if bytes.is_empty() {
         return Err(crate::error::CompileError::without_span("source snapshot is empty"));
     }
-    Ok(crate::package::registry::RegistrySourceSnapshot {
+    let hash = crate::package::registry::snapshot_sha256(&bytes);
+    let snapshot = crate::package::registry::RegistrySourceSnapshot {
         content_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
         content_type,
         size_bytes: bytes.len() as u64,
         source_hash: source_hash.to_string(),
-    })
+    };
+    Ok((snapshot, hash))
 }
 
 fn source_snapshot_content_type(path: &Path) -> &'static str {

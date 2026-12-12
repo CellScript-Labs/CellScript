@@ -52,6 +52,34 @@ pub use policy::{
 };
 pub use schema::*;
 
+/// Read a regular on-disk checker input within its configured byte budget.
+pub fn read_bounded_input(path: &std::path::Path, label: &str, limit: u64) -> Result<Vec<u8>, CheckerError> {
+    use std::io::Read;
+
+    let io_error = |error| CheckerError {
+        code: CheckerRejectionCode::V2401MalformedJson,
+        message: format!("failed to read {label} '{}': {error}", path.display()),
+    };
+    let budget_error =
+        || CheckerError { code: CheckerRejectionCode::V2400BudgetExceeded, message: format!("{label} exceeds byte budget {limit}") };
+    let metadata = std::fs::metadata(path).map_err(io_error)?;
+    if !metadata.is_file() {
+        return Err(CheckerError {
+            code: CheckerRejectionCode::V2401MalformedJson,
+            message: format!("{label} '{}' must be a regular file", path.display()),
+        });
+    }
+    if metadata.len() > limit {
+        return Err(budget_error());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).map_err(io_error)?.take(limit.saturating_add(1)).read_to_end(&mut bytes).map_err(io_error)?;
+    if bytes.len() as u64 > limit {
+        return Err(budget_error());
+    }
+    Ok(bytes)
+}
+
 pub const CKB_HASH_PERSONALIZATION: &[u8; 16] = b"ckb-default-hash";
 
 pub fn ckb_blake2b256(data: &[u8]) -> [u8; 32] {

@@ -2,6 +2,11 @@ import { Client } from "pg";
 import {
   assertArtifactPageSize,
   MAX_ARTIFACT_PAGE_RELEASES,
+  PUBLIC_FAILURE_AUDIT_EVENTS,
+  PUBLIC_FAILURE_AUDIT_RETENTION_DAYS,
+  PUBLIC_AUTH_FAILURE_SOURCE_LIMIT,
+  PUBLIC_AUTH_FAILURE_WINDOW_SECONDS,
+  publicFailureAuditTypes,
   assertPromotionTransition,
   AUTHORISATION_SESSION_TERMINAL_RETENTION_HOURS,
   deriveRegistryEntryStatus,
@@ -10,6 +15,7 @@ import {
   pendingRejectedSnapshotPurge,
   assertSnapshotCleanupLimit,
   assertPackageNamespace,
+  assertPublisherAuthority,
   namespaceClaimWindow,
   type PendingRejectedSnapshotPurge,
   type AuditEventInput,
@@ -36,6 +42,7 @@ import {
   type SnapshotRecord,
   type ScriptInterfaceCandidate,
   type ScriptInterfaceLookup,
+  type UpdatePackageVersionStatusInput,
   type VerificationJobRecord,
   type VerificationJobStatus,
   type VerificationQueueMetrics,
@@ -45,8 +52,8 @@ import {
   capabilityKeyId,
   canonicalJson,
   sha256Hex,
-  type AvailabilityStatus,
   type CapabilityAuthorisationPayload,
+  type CapabilityScopeAction,
   type PrincipalType,
   type RegistryEntryStatus,
 } from "./domain";
@@ -84,6 +91,39 @@ export class SqlRegistryStore implements RegistryStore {
     } finally {
       await client.end();
     }
+  }
+
+  private async lockPublisher(
+    client: Client,
+    usage: PublishAdmissionInput["capability_usage"],
+    action: CapabilityScopeAction,
+    namespace: string,
+    name: string,
+  ): Promise<void> {
+    const owner = await client.query(
+      "select namespace, status, owner_principal_type, owner_principal_id from namespaces where namespace = $1 for update",
+      [namespace],
+    );
+    assertPackageNamespace(owner.rows[0], usage);
+    const result = await client.query(
+      "select principal_type, principal_id, scopes, expires_at, revoked_at from capabilities where key_id = $1 for update",
+      [usage.key_id],
+    );
+    const row = result.rows[0];
+    const time = await client.query("select clock_timestamp() as checked_at");
+    const capability = row && { ...row, expires_at: new Date(row.expires_at).toISOString() };
+    assertPublisherAuthority(capability, usage, action, namespace, name, new Date(time.rows[0].checked_at).getTime());
+  }
+
+  private async commitPublisherWrite(client: Client, usage?: PublishAdmissionInput["capability_usage"]): Promise<void> {
+    if (usage) {
+      // Other transaction locks can delay the write after publisher admission.
+      const current = await client.query("select expires_at > clock_timestamp() as active from capabilities where key_id = $1", [usage.key_id]);
+      if (current.rows[0]?.active !== true) {
+        throw new ApiError(403, "capability_inactive", "publisher capability expired before the write committed");
+      }
+    }
+    await client.query("commit");
   }
 
   async recordCapability(input: {
@@ -1208,18 +1248,7 @@ export class SqlRegistryStore implements RegistryStore {
     await this.withClient(async (client) => {
       await client.query("begin");
       try {
-        // Re-validate authorization under row locks: a capability revocation
-        // or namespace suspension that lands between the route-level checks
-        // and this transaction must still abort the write.
-        const namespace = await client.query(
-          "select namespace, status, owner_principal_type, owner_principal_id from namespaces where namespace = $1 for update",
-          [input.version.namespace],
-        );
-        assertPackageNamespace(namespace.rows[0], input.package);
-        const guard = await client.query("select revoked_at from capabilities where key_id = $1 for update", [input.version.capability_key_id]);
-        if (guard.rows[0]?.revoked_at != null) {
-          throw new ApiError(403, "capability_revoked", "capability was revoked before the write committed");
-        }
+        await this.lockPublisher(client, input.capability_usage, "publish", input.version.namespace, input.version.name);
         await client.query(
           `insert into packages(namespace, name, source_repo)
            values ($1, $2, $3)
@@ -1376,7 +1405,7 @@ export class SqlRegistryStore implements RegistryStore {
             throw new ApiError(409, "idempotency_key_conflict", "idempotency key is reserved for another request");
           }
         }
-        await client.query("commit");
+        await this.commitPublisherWrite(client, input.capability_usage);
       } catch (error) {
         await client.query("rollback");
         throw error;
@@ -1416,7 +1445,12 @@ export class SqlRegistryStore implements RegistryStore {
   async findScriptInterfaceCandidates(input: ScriptInterfaceLookup): Promise<ScriptInterfaceCandidate[]> {
     return this.withClient(async (client) => {
       const result = await client.query(
-        `select pv.namespace, pv.name, pv.version, pv.status, pv.artifact,
+        `select * from (
+         select distinct on (
+           e.evidence->>'hash_type',
+           lower(regexp_replace(e.evidence->>'data_hash', '^0x', '', 'i')),
+           lower(regexp_replace(pv.registry_entry #>> '{versions,0,profile_contract,interface,commitment,digest}', '^0x', '', 'i'))
+         ) pv.namespace, pv.name, pv.version, pv.status, pv.artifact,
                 pv.verification_status, pv.deployment_status, pv.availability_status,
                 pv.current_commitment_evidence_hash,
                 pv.source_hash, pv.manifest_hash, pv.edition, pv.compatibility_profile_hash,
@@ -1435,7 +1469,7 @@ export class SqlRegistryStore implements RegistryStore {
              and candidate.name = pv.name
              and candidate.version = pv.version
              and candidate.kind = 'deployed'
-           order by candidate.created_at desc
+           order by candidate.created_at desc, candidate.evidence_hash
            limit 1
          ) e on true
          where pv.artifact->>'kind' = 'deployable_contract'
@@ -1449,7 +1483,12 @@ export class SqlRegistryStore implements RegistryStore {
            and e.evidence->>'network' = $2
            and ($3::text is null or e.evidence->>'hash_type' = $3)
            and ($4::text is null or lower(regexp_replace(e.evidence->>'data_hash', '^0x', '', 'i')) = lower(regexp_replace($4, '^0x', '', 'i')))
-         order by e.created_at desc
+         order by e.evidence->>'hash_type',
+                  lower(regexp_replace(e.evidence->>'data_hash', '^0x', '', 'i')),
+                  lower(regexp_replace(pv.registry_entry #>> '{versions,0,profile_contract,interface,commitment,digest}', '^0x', '', 'i')),
+                  e.created_at desc, pv.namespace, pv.name, pv.version
+         ) bindings
+         order by evidence_created_at desc, namespace, name, version
          limit $5`,
         [input.code_hash, input.network, input.hash_type ?? null, input.data_hash ?? null, input.limit],
       );
@@ -1640,6 +1679,9 @@ export class SqlRegistryStore implements RegistryStore {
     return this.withClient(async (client) => {
       await client.query("begin");
       try {
+        if (input.capability_usage) {
+          await this.lockPublisher(client, input.capability_usage, "deployment", input.namespace, input.name);
+        }
         const locked = await client.query(
           `select namespace, name, version, status, artifact, verification_status, deployment_status, availability_status,
                   current_commitment_evidence_hash,
@@ -1658,6 +1700,9 @@ export class SqlRegistryStore implements RegistryStore {
           throw new ApiError(404, "artifact_release_not_found", "artifact release is not known to the registry");
         }
         const current = packageVersionFromRow(currentRow);
+        if (input.capability_usage && current.availability_status === "quarantined") {
+          throw new ApiError(403, "quarantine_admin_required", "a quarantined release only accepts administrative transitions");
+        }
         if (current.deployment_status === "not_applicable") {
           throw new ApiError(409, "deployment_not_applicable", "this artifact profile cannot have a CKB deployment");
         }
@@ -1738,7 +1783,7 @@ export class SqlRegistryStore implements RegistryStore {
            where namespace = $1 and name = $2 and version = $3 and kind = 'deployed' and evidence_hash = $4`,
           [input.namespace, input.name, input.version, input.evidence_hash],
         );
-        await client.query("commit");
+        await this.commitPublisherWrite(client, input.capability_usage);
         return {
           version: packageVersionFromRow(updated.rows[0]),
           evidence: packageEvidenceFromRow(evidenceResult.rows[0]),
@@ -1845,22 +1890,13 @@ export class SqlRegistryStore implements RegistryStore {
     });
   }
 
-  async updatePackageVersionStatus(input: {
-    namespace: string;
-    name: string;
-    version: string;
-    status: AvailabilityStatus;
-    reason?: string;
-    request_id: string;
-    admin_actor: string;
-    audit_event_type?: string;
-    capability_usage?: PublishAdmissionInput["capability_usage"];
-    idempotency?: PublishAdmissionInput["idempotency"];
-    allow_quarantine_transition?: boolean;
-  }): Promise<PackageVersionRecord> {
+  async updatePackageVersionStatus(input: UpdatePackageVersionStatusInput): Promise<PackageVersionRecord> {
     const row = await this.withClient(async (client) => {
       await client.query("begin");
       try {
+        if (input.capability_usage) {
+          await this.lockPublisher(client, input.capability_usage, "availability", input.namespace, input.name);
+        }
         // Re-check under the row lock: a publisher availability write must
         // never land on top of a concurrent administrative quarantine.
         const guarded = await client.query(
@@ -1941,7 +1977,7 @@ export class SqlRegistryStore implements RegistryStore {
         if (input.idempotency) {
           await completeIdempotencyInTransaction(client, input.idempotency);
         }
-        await client.query("commit");
+        await this.commitPublisherWrite(client, input.capability_usage);
         return record;
       } catch (error) {
         await client.query("rollback");
@@ -1952,8 +1988,44 @@ export class SqlRegistryStore implements RegistryStore {
   }
 
   async appendAuditEvent(event: AuditEventInput): Promise<void> {
+    await this.withClient((client) => this.insertAuditEvent(client, event));
+  }
+
+  async appendPublicFailureAuditEvent(event: AuditEventInput, limit: number, windowSeconds: number): Promise<void> {
+    const eventTypes = publicFailureAuditTypes(event);
+    const authentication = event.event_type === "auth.failure";
     await this.withClient(async (client) => {
-      await client.query(
+      await client.query("begin");
+      try {
+        const lock = await client.query("select pg_try_advisory_xact_lock(hashtext($1)) as acquired", [
+          `cellscript-registry:failure-audit:${eventTypes[0]}`,
+        ]);
+        if (lock.rows[0]?.acquired === true) {
+          const quota = await client.query(
+            `select count(*) filter (where created_at > statement_timestamp() - $2 * interval '1 second') < $3
+                    and (not $4::boolean or count(*) filter (where ip_hash is not distinct from $5::text) < $6) as admitted
+             from audit_events
+             where event_type = any($1::text[])
+               and created_at > statement_timestamp() - $7 * interval '1 second'`,
+            [
+              eventTypes, windowSeconds, limit, authentication, event.ip_hash ?? null,
+              PUBLIC_AUTH_FAILURE_SOURCE_LIMIT, authentication ? PUBLIC_AUTH_FAILURE_WINDOW_SECONDS : windowSeconds,
+            ],
+          );
+          if (quota.rows[0]?.admitted === true) {
+            await this.insertAuditEvent(client, event);
+          }
+        }
+        await client.query("commit");
+      } catch (error) {
+        await client.query("rollback");
+        throw error;
+      }
+    });
+  }
+
+  private async insertAuditEvent(client: Client, event: AuditEventInput): Promise<void> {
+    await client.query(
         `insert into audit_events(
            request_id, event_type, principal_type, principal_id, capability_key_id,
            namespace, name, version, ip_hash, user_agent, data
@@ -1972,8 +2044,7 @@ export class SqlRegistryStore implements RegistryStore {
           event.user_agent ?? null,
           JSON.stringify(event.data ?? {}),
         ],
-      );
-    });
+    );
   }
 
   async listAuditEvents(input: ListAuditEventsInput): Promise<AuditEventRecord[]> {
@@ -2588,6 +2659,12 @@ export class SqlRegistryStore implements RegistryStore {
           [input.now_iso, AUTHORISATION_SESSION_TERMINAL_RETENTION_HOURS],
         );
         const quotaEvents = await client.query("delete from quota_events where created_at < $1", [input.quota_events_before_iso]);
+        const publicFailureEvents = await client.query(
+          `delete from audit_events
+           where event_type = any($1::text[])
+             and created_at < $2::timestamptz - ($3 * interval '1 day')`,
+          [PUBLIC_FAILURE_AUDIT_EVENTS, input.now_iso, PUBLIC_FAILURE_AUDIT_RETENTION_DAYS],
+        );
         const expiredVersions = await client.query(
           `update package_versions
            set expired_at = $1
@@ -2624,6 +2701,7 @@ export class SqlRegistryStore implements RegistryStore {
           idempotency_keys_deleted: idempotencyKeys.rowCount ?? 0,
           authorisation_sessions_deleted: authorisationSessions.rowCount ?? 0,
           quota_events_deleted: quotaEvents.rowCount ?? 0,
+          public_failure_audit_events_deleted: publicFailureEvents.rowCount ?? 0,
           package_versions_expired: expiredVersions.rowCount ?? 0,
           static_objects: staticObjects.rows.map((row) => ({
             key: `artifacts/${row.namespace}/${row.name}/releases/${row.version}.json`,

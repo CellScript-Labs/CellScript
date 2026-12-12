@@ -1,4 +1,4 @@
-use super::{Parser, MAX_BINARY_CHAIN_LINKS, MAX_PARSE_RECURSION_DEPTH};
+use super::{Parser, MAX_BINARY_CHAIN_LINKS, MAX_EXPRESSION_WRAPPER_DEPTH, MAX_PARSE_RECURSION_DEPTH};
 use crate::ast::{
     AssignExpr, AssignOp, BinaryExpr, BinaryOp, CallExpr, CastExpr, Expr, FieldAccessExpr, IndexExpr, RangeExpr, UnaryExpr, UnaryOp,
 };
@@ -25,6 +25,7 @@ impl Parser<'_> {
         // on parentheses would let `(1) + (1) + ...` grow an unbounded AST.
         if self.expression_depth == 0 {
             self.binary_chain_links = 0;
+            self.expression_wrapper_depth = 0;
         }
         self.expression_depth += 1;
         let result = self.parse_expr_inner();
@@ -436,6 +437,30 @@ impl Parser<'_> {
     }
 
     fn parse_cast(&mut self) -> Result<Expr> {
+        self.with_expression_wrapper_depth(Self::parse_cast_inner)
+    }
+
+    fn with_expression_wrapper_depth(&mut self, parse: fn(&mut Self) -> Result<Expr>) -> Result<Expr> {
+        // A sibling expression does not deepen an existing expression. Its
+        // caller needs only the maximum depth among its successfully parsed children.
+        let sibling_depth = std::mem::take(&mut self.expression_wrapper_depth);
+        let result = parse(self);
+        self.expression_wrapper_depth = if result.is_ok() { sibling_depth.max(self.expression_wrapper_depth) } else { sibling_depth };
+        result
+    }
+
+    fn add_expression_wrapper(&mut self) -> Result<()> {
+        if self.expression_wrapper_depth >= MAX_EXPRESSION_WRAPPER_DEPTH {
+            return Err(CompileError::new(
+                format!("expression wrapper depth exceeds the parser limit of {MAX_EXPRESSION_WRAPPER_DEPTH}"),
+                self.current().span,
+            ));
+        }
+        self.expression_wrapper_depth += 1;
+        Ok(())
+    }
+
+    fn parse_cast_inner(&mut self) -> Result<Expr> {
         let mut expr = self.parse_unary()?;
         loop {
             self.skip_newlines();
@@ -447,6 +472,7 @@ impl Parser<'_> {
             self.advance();
             self.skip_newlines();
             let ty = self.parse_type()?;
+            self.add_expression_wrapper()?;
             expr = Expr::Cast(CastExpr {
                 expr: Box::new(expr),
                 ty,
@@ -507,6 +533,10 @@ impl Parser<'_> {
     }
 
     fn parse_postfix(&mut self) -> Result<Expr> {
+        self.with_expression_wrapper_depth(Self::parse_postfix_inner)
+    }
+
+    fn parse_postfix_inner(&mut self) -> Result<Expr> {
         let start_span = self.current().span;
         let mut expr = self.parse_primary()?;
 
@@ -526,6 +556,7 @@ impl Parser<'_> {
                         return Err(CompileError::new("expected field name", self.current().span));
                     }
                 };
+                self.add_expression_wrapper()?;
                 expr = Expr::FieldAccess(FieldAccessExpr { expr: Box::new(expr), field, span: self.current().span });
             } else if self.check(&TokenKind::Lt)
                 && matches!(
@@ -571,6 +602,7 @@ impl Parser<'_> {
                 }
                 let allow_labels = matches!(&expr, Expr::Identifier(_));
                 let ParsedArguments { values: args, spans: arg_spans, labels: arg_labels } = self.parse_args(allow_labels)?;
+                self.add_expression_wrapper()?;
                 expr =
                     Expr::Call(CallExpr { func: Box::new(expr), type_args, args, arg_spans, arg_labels, span: self.current().span });
             } else if self.check(&TokenKind::LParen) {
@@ -586,11 +618,13 @@ impl Parser<'_> {
                 } else {
                     self.current().span
                 };
+                self.add_expression_wrapper()?;
                 expr = Expr::Call(CallExpr { func: Box::new(expr), type_args: Vec::new(), args, arg_spans, arg_labels, span });
             } else if self.check(&TokenKind::LBracket) {
                 self.advance();
                 let index = self.parse_expr()?;
                 self.expect(TokenKind::RBracket)?;
+                self.add_expression_wrapper()?;
                 expr = Expr::Index(IndexExpr { expr: Box::new(expr), index: Box::new(index), span: self.current().span });
             } else {
                 break;

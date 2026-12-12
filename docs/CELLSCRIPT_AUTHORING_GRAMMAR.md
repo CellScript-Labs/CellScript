@@ -414,6 +414,10 @@ fails with `bounds-check-failed`. Other elements and earlier value copies
 retain their original contents. The same rule applies to a fixed array
 inside a local record or tuple.
 
+The parser limits the combined depth of nested casts, calls, indexing, and
+field access to 64 wrappers per expression path. Sibling arguments and
+elements have independent paths through that limit.
+
 The `and { a, b, }` and `or { a, b, }` blocks use the same rule over two
 or more comma-separated terms. Pure Boolean combinations are valid in
 `require` and type validity predicates. Use separate requirement statements

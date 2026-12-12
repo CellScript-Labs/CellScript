@@ -929,10 +929,35 @@ async function lsIdlLookupApp(idlBytes: Uint8Array) {
       },
     },
   });
-  return { app, codeHash, digest, idl };
+  return { app, store, codeHash, digest, idl, version };
 }
 
 describe("registry api", () => {
+  it("groups equivalent LS-IDL releases before applying the distinct binding limit", async () => {
+    const idl = '{"witness":[]}\n';
+    const { app, store, codeHash, version } = await lsIdlLookupApp(new TextEncoder().encode(idl));
+    const base = store.packageEvidence.get("cellscript/demo@1.2.3:deployed:test")!;
+    for (let index = 0; index < 20; index += 1) {
+      const name = `equivalent-${index}`;
+      store.packageVersions.set(`cellscript/${name}@1.2.3`, { ...version, name });
+      store.packageEvidence.set(`cellscript/${name}@1.2.3:deployed:test`, { ...base, name });
+    }
+    const formalPath = `/v1/ckb/scripts/${codeHash}/interfaces/ls-idl?hash_type=data1&data_hash=${codeHash}`;
+    for (const path of [formalPath, `/idl/${codeHash.slice(2)}`]) {
+      const response = await get(app, path);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe(idl);
+    }
+    const different = structuredClone(version);
+    different.name = "different";
+    const definition = different.registry_entry.versions[0]!.profile_contract!["interface"] as Record<string, unknown>;
+    definition["commitment"] = { algorithm: "sha256", digest: `0x${"12".repeat(32)}` };
+    store.packageVersions.set("cellscript/different@1.2.3", different);
+    store.packageEvidence.set("cellscript/different@1.2.3:deployed:test", { ...base, name: "different" });
+    expect((await get(app, formalPath)).status).toBe(409);
+    expect((await get(app, `/idl/${codeHash.slice(2)}`)).status).toBe(409);
+  });
+
   it("serves exact LS-IDL bytes by chain-verified code hash without JSON reserialization", async () => {
     const idl = "{\n  \"witness\": [{\"name\":\"signature\",\"type\":\"secp256k1_sig\",\"required\":true}]\n}\n";
     const { app, codeHash, digest } = await lsIdlLookupApp(new TextEncoder().encode(idl));
@@ -2063,25 +2088,88 @@ describe("registry api", () => {
     expect((await store.getVerificationQueueMetrics()).counts.succeeded).toBe(1);
   });
 
-  it("serves package-version JSON from the static registry read path without the write store", async () => {
+  it("fails closed when the direct release route cannot consult Registry state", async () => {
     const app = createApp({
       registryObjectReader: {
-        async get(key) {
-          expect(key).toBe("artifacts/cellscript/demo/releases/1.2.3.json");
-          return {
-            body: JSON.stringify({ schema_version: 1, coordinate: "cellscript/demo@1.2.3", status: "source_published" }),
-            contentType: "application/json; charset=utf-8",
-            etag: "\"static-entry\"",
-          };
-        },
+        get: vi.fn(async () => { throw new Error("direct release must not consult the object mirror"); }),
       },
     });
-
     const response = await app.fetch(new Request("https://registry.cellscript.dev/artifacts/cellscript/demo/releases/1.2.3.json"));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toContain("max-age=60");
-    expect(response.headers.get("etag")).toBe("\"static-entry\"");
-    expect((await response.json() as any).coordinate).toBe("cellscript/demo@1.2.3");
+    expect(response.status).toBe(503);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("limits durable audit writes for ordinary public failures", async () => {
+    const { app, store } = testApp();
+    const replies = await Promise.all(Array.from({ length: 45 }, () =>
+      app.fetch(new Request(`https://api.registry.cellscript.dev/missing/${"a".repeat(280)}`, {
+        headers: { "user-agent": "testing".repeat(50) },
+      }))));
+    expect(replies.every(({ status }) => status === 404)).toBe(true);
+    const failures = store.auditEvents.filter((event) => event.event_type === "request.failed");
+    expect(failures).toHaveLength(30);
+    expect(failures.every((event) => String(event.data?.["path"]).length <= 256 && event.user_agent!.length <= 256)).toBe(true);
+  });
+
+  it("uses the same bounded audit path for quota denials", async () => {
+    const { app, store } = testApp();
+    vi.spyOn(store, "tryConsumeQuota").mockResolvedValue(false);
+    for (let index = 0; index < 35; index += 1) {
+      const denied = await post(app, "/v1/authorisation-sessions", {}, {}, { "cf-connecting-ip": "192.0.2.10" });
+      expect(denied.status).toBe(429);
+    }
+    expect(store.auditEvents.filter((event) => event.event_type === "rate_limit.blocked")).toHaveLength(30);
+    expect(store.auditEvents.some((event) => event.event_type === "request.failed")).toBe(false);
+  });
+
+  it("authenticates signed snapshot and lockfile digests before storing a release", async () => {
+    const { app, store, snapshots } = testApp();
+    const authorization = authPayload();
+    const registered = await post(app, "/v1/capabilities", {
+      payload: authorization,
+      joyid_signature: joyidSignature(authorization),
+    });
+    const { key_id: keyId } = await registered.json() as { key_id: string };
+    store.namespaces.set("cellscript", {
+      namespace: "cellscript",
+      status: "active",
+      owner_principal_type: "joyid_ckb",
+      owner_principal_id: authorization.principal_id,
+    });
+    const payload = await publishPayload(keyId);
+    const lockfile = "version = 5\n";
+    const snapshotBytes = JSON.stringify({
+      schema: "cellscript-source-snapshot-v1",
+      package: { namespace: payload.namespace, name: payload.name, version: payload.version },
+      files: [{ path: "Cell.lock", content_base64: base64(lockfile) }],
+    });
+    const signed = {
+      ...payload,
+      lockfile_hash: `sha256:${await sha256Hex(lockfile)}`,
+      snapshot_hash: `sha256:${await sha256Hex(snapshotBytes)}`,
+    };
+    const request = (candidate: typeof signed) => ({
+      payload: candidate,
+      capability_signature: { algorithm: "p256-sha256", signature: "sig" },
+      source_snapshot: {
+        content_base64: base64(snapshotBytes),
+        content_type: "application/vnd.cellscript.source-snapshot+json",
+        size_bytes: snapshotBytes.length,
+        source_hash: payload.source_hash,
+      },
+    });
+    const path = "/v1/artifacts/cellscript/demo/releases";
+    for (const [field, code] of [
+      ["snapshot_hash", "snapshot_hash_mismatch"],
+      ["lockfile_hash", "lockfile_hash_mismatch"],
+    ] as const) {
+      const response = await post(app, path, request({ ...signed, [field]: `sha256:${"0".repeat(64)}` }));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code } });
+    }
+    expect(snapshots).toHaveLength(0);
+    expect((await post(app, path, request(signed))).status).toBe(202);
+    expect(utf8(snapshots[0]!.body)).toBe(snapshotBytes);
   });
 
   it("rejects unknown schemas, incomplete entries, and mismatched nested identities", async () => {
@@ -3144,7 +3232,7 @@ describe("registry api", () => {
     expect((await get(app, "/v1/packages/cellscript/demo")).status).toBe(404);
   });
 
-  it("does not change DB package status when a suppressive static update fails", async () => {
+  it("enforces quarantine even when the object mirror still contains an active record", async () => {
     const store = new MemoryRegistryStore();
     const snapshots: Array<{ key: string; body: Uint8Array; contentType: string }> = [];
     let failStaticWrites = false;
@@ -3187,6 +3275,16 @@ describe("registry api", () => {
     });
     expect(publishResponse.status).toBe(202);
 
+    const direct = "https://registry.cellscript.dev/artifacts/cellscript/demo/releases/1.2.3.json";
+    const initial = await app.fetch(new Request(direct));
+    expect(initial.status).toBe(200);
+    expect(initial.headers.get("cache-control")).toBe("no-store");
+    expect(initial.headers.get("etag")).toMatch(/^"sha256-/);
+    expect(await initial.json()).toMatchObject({ coordinate: "cellscript/demo@1.2.3", availability_status: "active" });
+    const head = await app.fetch(new Request(direct, { method: "HEAD" }));
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+
     failStaticWrites = true;
     const response = await post(
       app,
@@ -3196,10 +3294,11 @@ describe("registry api", () => {
       { authorization: "Bearer secret" },
     );
 
-    expect(response.status).toBe(500);
-    expect((await response.json() as any).error.code).toBe("internal_error");
-    expect(store.packageVersions.get("cellscript/demo@1.2.3")?.availability_status).toBe("active");
-    expect(store.auditEvents.some((event) => event.event_type === "admin.package_version.status_updated")).toBe(false);
+    expect(response.status).toBe(200);
+    expect(store.packageVersions.get("cellscript/demo@1.2.3")?.availability_status).toBe("quarantined");
+    expect(store.auditEvents.some((event) => event.event_type === "admin.package_version.status_updated")).toBe(true);
+    expect((await app.fetch(new Request(direct))).status).toBe(404);
+    expect((await app.fetch(new Request(direct, { method: "HEAD" }))).status).toBe(404);
     const staticEntryWrites = snapshots.filter((snapshot) => snapshot.key === "artifacts/cellscript/demo/releases/1.2.3.json");
     expect(staticEntryWrites).toHaveLength(1);
     expect(JSON.parse(utf8(staticEntryWrites[0]!.body)).availability_status).toBe("active");
