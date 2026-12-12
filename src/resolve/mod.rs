@@ -755,6 +755,7 @@ mod tests {
 
         let module = Module {
             name: "test".to_string(),
+            failure_abi: Vec::new(),
             interface_templates: Vec::new(),
             specializations: Default::default(),
             visibilities: Default::default(),
@@ -785,6 +786,7 @@ mod tests {
         resolver
             .register_module(Module {
                 name: "cellscript::fungible_token".to_string(),
+                failure_abi: Vec::new(),
                 interface_templates: Vec::new(),
                 specializations: Default::default(),
                 visibilities: Default::default(),
@@ -819,6 +821,7 @@ mod tests {
         resolver
             .register_module(Module {
                 name: "cellscript::launch".to_string(),
+                failure_abi: Vec::new(),
                 interface_templates: Vec::new(),
                 specializations: Default::default(),
                 visibilities: Default::default(),
@@ -844,6 +847,7 @@ mod tests {
         let err = resolver
             .register_module(Module {
                 name: "test".to_string(),
+                failure_abi: Vec::new(),
                 interface_templates: Vec::new(),
                 specializations: Default::default(),
                 visibilities: Default::default(),
@@ -885,6 +889,7 @@ mod tests {
         resolver
             .register_module(Module {
                 name: "cellscript::token".to_string(),
+                failure_abi: Vec::new(),
                 interface_templates: Vec::new(),
                 specializations: Default::default(),
                 visibilities: Default::default(),
@@ -906,6 +911,7 @@ mod tests {
         let err = resolver
             .register_module(Module {
                 name: "app".to_string(),
+                failure_abi: Vec::new(),
                 interface_templates: Vec::new(),
                 specializations: Default::default(),
                 visibilities: Default::default(),

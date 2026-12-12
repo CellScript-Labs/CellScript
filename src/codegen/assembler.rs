@@ -646,7 +646,7 @@ fn ir_runtime_error_labels(ir: &IrModule) -> BTreeMap<String, Vec<u64>> {
             IrItem::TypeDef(_) | IrItem::Invariant(_) => continue,
         };
         for block in &body.blocks {
-            if let Some(error) = block.runtime_error {
+            if let Some(error) = &block.failure {
                 labels.insert(format!(".L{}_block_{}", name, block.id.0), vec![error.code()]);
             }
         }
@@ -3353,7 +3353,7 @@ mod tests {
                         id: BlockId(0),
                         instructions: vec![],
                         terminator: IrTerminator::Return(Some(IrOperand::Const(IrConst::U64(7)))),
-                        runtime_error: None,
+                        failure: None,
                     }],
                 },
             })],

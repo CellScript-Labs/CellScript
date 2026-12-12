@@ -29,7 +29,7 @@ fn reassigned_copies_have_own_storage_and_conflicting_pointer_aliases_terminate(
                     IrInstruction::Move { dest: selected, src: IrOperand::Var(second) },
                 ],
                 terminator: IrTerminator::Return(None),
-                runtime_error: None,
+                failure: None,
             }],
         };
         let mut generator = CodeGenerator::new(CodegenOptions::default());

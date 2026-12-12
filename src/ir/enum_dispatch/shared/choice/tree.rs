@@ -37,7 +37,7 @@ impl<'a> Tree<'a> {
             if *parent == join
                 || nodes.contains_key(parent)
                 || cond.ty() != IrType::Bool
-                || block.runtime_error.is_some()
+                || block.failure.is_some()
                 || analysis.protected.contains(parent)
                 || (!retains_borrows && analysis.borrow_anchors.contains(parent))
                 || children.iter().any(|id| analysis.predecessors(*id) != [*parent])
@@ -140,7 +140,7 @@ impl<'a> Tree<'a> {
             if node == self.entry {
                 head.terminator = terminator;
             } else {
-                branches.insert(node, IrBlock { id, instructions: Vec::new(), terminator, runtime_error: None });
+                branches.insert(node, IrBlock { id, instructions: Vec::new(), terminator, failure: None });
             }
             targets.insert(node, id);
         }

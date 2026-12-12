@@ -45,12 +45,16 @@ Cargo release version and of deployed wire/hash domains.
 
 The shared kernel below applies inside ordinary and group-bound entries.
 Newlines and comments are whitespace; they never terminate an operation.
-Braces delimit executable scopes and structured lifecycle bodies. Each
-`require` checks one pure Boolean condition.
+Braces delimit executable scopes and structured lifecycle bodies. An ordinary
+`require` checks one pure Boolean condition. A mapped guard may also
+check a direct, hash-bound child invocation as described below.
 
 ```ebnf
 module-header = "module", path, ";" ;
-module        = module-header, item*, EOF ;
+module        = module-header, error-decl*, item*, EOF ;
+error-decl    = "error", identifier, "{", error-member, (",", error-member)*, ","?, "}" ;
+error-member  = identifier, "=", "-"?, integer ;
+failure-name  = identifier, "::", identifier ;
 item          = attribute*, visibility?, declaration ;
 visibility    = "public" | "public(package)" | "private" ;
 attribute     = "#[type_id(", string, ")]"
@@ -60,7 +64,7 @@ statement     = "let", "mut"?, binding-pattern, (":", type)?, "=", expression, "
               | "require", "let", variant-pattern, (":", type)?, "=", expression, ";"
               | "return", expression?, ";"
               | ("break" | "continue"), identifier?, ";"
-              | "require", expression, (",", message)?, ";"
+              | "require", expression, ((",", message) | ("else", failure-name))?, ";"
               | assignment, ";" | expression, ";" | block-statement ;
 block-statement = if-statement | for-statement | while-statement
                 | labelled-loop | borrow-scope | lifecycle-block ;
@@ -678,6 +682,62 @@ Use `policy-witness-v1` and an `actions` table to give each action-defined
 operation its own numeric tag and witness parameters. Each selected body
 continues to check its complete transaction obligations. The artifact omits
 `layout` because each action owns its transaction coordinates and coverage.
+
+## Failure ABI
+
+The native compiler advertises `failure_abi = "cellscript-failure-abi-v1"` in
+its language contract. Declare module-local errors after the module header
+and before other items. The declaration gives each identity one nonzero
+signed byte in -128 through -1 or 1 through 127. The compiler rejects
+unknown references, duplicate names and duplicate business codes.
+Runtime identities live in a separate namespace. An exit byte alone can
+be ambiguous when a protocol reuses a runtime code.
+
+```cell
+module payments;
+
+error PaymentError {
+    BelowMinimum = 7,
+    MissingLimit = -128,
+}
+
+private fn payable(amount: u64, limit: u64) -> bool {
+    require limit != 0 else PaymentError::MissingLimit;
+    return amount >= limit;
+}
+
+lock unlock(witness amount: u64, lock_args limit: u64) {
+    require payable(amount, limit) else PaymentError::BelowMinimum;
+    true
+}
+```
+
+An explicit mapping applies only when the condition evaluates to false.
+A rejection in a called helper terminates the current process. Arithmetic,
+bounds and load failures during evaluation retain their own semantics.
+The first executed failure wins. Short-circuited operands do no work.
+Ordinary guard messages and explicit error mappings are mutually exclusive.
+An unannotated requirement retains its assertion failure. A Lock still
+authorizes through its Boolean return value.
+
+For a direct `require ckb::trusted_spawn_wait_cell_dep_hex4(...) else E::Denied;`,
+the compiler requires the existing exact manifest and dependency bindings.
+Only a successful WAIT reporting a nonzero child status uses the mapping.
+Transport errors retain status 1. The child mapping must be distinct from
+1 and 0. The emitted transport is shared, so all hex4 SPAWN/WAIT calls in
+an artifact must use one mapping if any does. One mapped site is allowed
+per callable. EXEC has no remappable child status. The checker validates
+the parent control flow within this boundary. Child cryptography remains
+an external assumption.
+
+The selected artifact records used assignments in
+`typed_semantics.failure_abi`. Each typed failure retains its source
+identity and signed exit. Machine records store the corresponding byte.
+The checker reconstructs the assignment set from typed failure sites,
+checks the terminal exits, validates mapped transport branches and checks
+the associated ProofPlan records. EffectFacts retain the context,
+lifecycle and process dimensions. This evidence does not establish
+whole-program equivalence or recover errors hidden in a Boolean helper.
 
 ## Explicit Lock Script group
 

@@ -906,7 +906,12 @@ impl<'a> TypeChecker<'a> {
     }
 
     fn validate_expr_allowed_in_current_callable(&self, expr: &Expr) -> Result<()> {
+        // A mapped guard has a terminal failure edge even in a helper.
+        // Unmapped verifier assertions remain confined to entry points.
+        let mapped_guard =
+            matches!(expr, Expr::Require(guard) if guard.failure.is_some()) && self.current_callable == Some(CallableKind::Function);
         if matches!(expr, Expr::Require(_) | Expr::RequireBlock(_))
+            && !mapped_guard
             && !matches!(self.current_callable, Some(CallableKind::Action | CallableKind::Invariant | CallableKind::Lock))
         {
             return Err(CompileError::new(

@@ -474,7 +474,7 @@ fn analyze(
                 | IrInstruction::CollectionSwap { .. } => {}
             }
         }
-        if terminated || block.runtime_error.is_some() {
+        if terminated || block.failure.is_some() {
             continue;
         }
         let successors = match &block.terminator {

@@ -22,7 +22,7 @@ impl IrGenerator<'_> {
         let fail_block = self.push_block(blocks);
         self.block_mut(blocks, active).terminator = IrTerminator::Branch { cond, then_block: ok_block, else_block: fail_block };
         self.block_mut(blocks, fail_block).terminator = IrTerminator::Return(Some(self.fail_closed_return_operand()));
-        self.block_mut(blocks, fail_block).runtime_error = Some(CellScriptRuntimeError::AssertionFailed);
+        self.block_mut(blocks, fail_block).failure = Some(CellScriptRuntimeError::AssertionFailed.into());
 
         LoweredExpr { operand: IrOperand::Const(IrConst::Unit), current: Some(ok_block) }
     }
@@ -40,6 +40,41 @@ impl IrGenerator<'_> {
         } else {
             require_expr.span
         };
+        // Predicate evaluation can itself fail. Attach the mapping only to
+        // the final false edge, never to a failure raised during evaluation.
+        if let Some(failure) = &require_expr.failure {
+            let first_call = self.trusted_external_calls.len();
+            let condition = self.lower_expr(&require_expr.condition, current, blocks, vars);
+            if require_expr.child_verifier().is_some() {
+                match &mut self.trusted_external_calls[first_call..] {
+                    [call]
+                        if call.operation == "spawn-wait"
+                            && call.adapter == "hex4-v1"
+                            && matches!(condition.operand, IrOperand::Const(IrConst::Unit)) =>
+                    {
+                        call.child_rejection = Some(failure.clone());
+                    }
+                    _ => self.record_error("expected one resolved, hash-bound returning verifier", require_expr.span),
+                }
+                return LoweredExpr { operand: IrOperand::Const(IrConst::Bool(true)), current: condition.current };
+            }
+            let Some(active) = condition.current else { return condition };
+            let first = self.enforced_claims.len();
+            let next = self.lower_requirement(
+                condition.operand,
+                active,
+                blocks,
+                crate::fmt::format_expression(&require_expr.condition),
+                claim_span,
+            );
+            let reject = self.enforced_claims[first].failure_block;
+            let failed = self.block_mut(blocks, reject);
+            failed.failure = Some(super::IrFailure::Protocol(std::sync::Arc::new(failure.clone())));
+            if !self.lowering_lock_entry {
+                self.block_mut(blocks, reject).terminator = IrTerminator::Return(Some(IrOperand::Const(IrConst::U64(failure.code()))));
+            }
+            return LoweredExpr { operand: IrOperand::Const(IrConst::Bool(true)), current: Some(next) };
+        }
         self.lower_require_condition(&require_expr.condition, current, blocks, vars, claim_span)
     }
 
@@ -77,7 +112,7 @@ impl IrGenerator<'_> {
         let fail_block = self.push_block(blocks);
         self.block_mut(blocks, active).terminator = IrTerminator::Branch { cond, then_block: ok_block, else_block: fail_block };
         self.block_mut(blocks, fail_block).terminator = IrTerminator::Return(Some(self.fail_closed_return_operand()));
-        self.block_mut(blocks, fail_block).runtime_error = Some(CellScriptRuntimeError::AssertionFailed);
+        self.block_mut(blocks, fail_block).failure = Some(CellScriptRuntimeError::AssertionFailed.into());
         self.enforced_claims.push(IrEnforcedClaim {
             statement,
             condition_block: active,

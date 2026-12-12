@@ -68,7 +68,7 @@ pub(super) fn reusable_slots(body: &IrBody, owners: &[(usize, &IrAllocatedValue)
             return None;
         }
         let block = blocks[&id];
-        if block.runtime_error.is_some() {
+        if block.failure.is_some() {
             continue;
         }
         let mut enqueue = |target| {

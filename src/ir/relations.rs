@@ -57,7 +57,7 @@ impl IrGenerator<'_> {
                 right: Box::new(input_field),
                 span: preserve.span,
             });
-            let require_expr = RequireExpr { condition: Box::new(equality), message: None, span: preserve.span };
+            let require_expr = RequireExpr { failure: None, condition: Box::new(equality), message: None, span: preserve.span };
             let lowered = self.lower_require_expr(&require_expr, active, blocks, vars);
             let Some(next) = lowered.current else {
                 return lowered;

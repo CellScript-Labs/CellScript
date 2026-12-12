@@ -1,7 +1,7 @@
 //! Persistent compile results, source-set identity, suppression and safe eviction.
 use super::*;
 
-const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v360-authoring-v14";
+const ARTIFACT_CACHE_VERSION: &str = "project-source-set-v361-authoring-v14";
 
 thread_local! {
     static INCREMENTAL_CACHE_SUPPRESSION_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -134,6 +134,7 @@ pub(super) fn incremental_cache_result(
         ast: ast::Module {
             name: String::new(),
             items: Vec::new(),
+            failure_abi: Vec::new(),
             interface_templates: Vec::new(),
             specializations: Default::default(),
             visibilities: BTreeMap::new(),

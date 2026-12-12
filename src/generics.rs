@@ -731,6 +731,7 @@ impl<'bounds> Monomorphizer<'bounds> {
             visibilities.insert(name.to_string(), visibility);
         }
         let result = Module {
+            failure_abi: module.failure_abi.clone(),
             name: module.name.clone(),
             items,
             interface_templates,

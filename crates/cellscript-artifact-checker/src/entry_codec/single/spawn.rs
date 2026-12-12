@@ -2,12 +2,20 @@
 use super::*;
 
 pub(crate) fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str, index: u64) -> Result<(), CheckerError> {
-    if let Some((logical, decoded)) = crate::policy_machine::normalize_relaxed_branches(record, elf).map_err(invalid)? {
-        return verify_logical(&logical, &decoded, owner, index);
-    }
-    verify_logical(record, elf, owner, index)
+    check(record, elf, Some((owner, index)))
 }
-fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str, index: u64) -> Result<(), CheckerError> {
+
+pub(crate) fn verify_mapped(record: &VerifiedLoweringRecord, elf: &ParsedElf) -> Result<(), CheckerError> {
+    check(record, elf, None)
+}
+
+fn check(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Option<(&str, u64)>) -> Result<(), CheckerError> {
+    if let Some((logical, decoded)) = crate::policy_machine::normalize_relaxed_branches(record, elf).map_err(invalid)? {
+        return verify_logical(&logical, &decoded, selected);
+    }
+    verify_logical(record, elf, selected)
+}
+fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Option<(&str, u64)>) -> Result<(), CheckerError> {
     let helper = record
         .entries
         .iter()
@@ -113,9 +121,16 @@ fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str,
     c.expect(|w| w == 0x73)?;
     c.b(10, 0, 1, fail)?;
     c.load(5, 2, 616, true)?;
-    c.b(5, 0, 1, fail)?;
+    let rejection = record.typed_semantics.trusted_external_verifiers.iter().find_map(|v| v.child_rejection.as_ref());
+    let child = if rejection.is_some() { labels(".Lspawn_child_rejected_", 1)?[0] } else { fail };
+    c.b(5, 0, 1, child)?;
     c.li(10, 0)?;
     c.jump(done)?;
+    if let Some(mapping) = rejection {
+        c.at(child)?;
+        c.li(10, u64::from(mapping.exit as u8))?;
+        c.jump(done)?;
+    }
     c.at(fail)?;
     c.li(10, 1)?;
     c.at(done)?;
@@ -125,23 +140,40 @@ fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str,
     if owned.iter().any(|b| b.range.start < start || b.range.end > c.address) {
         return Err(invalid("unchecked spawn/wait helper code"));
     }
-    let calls = elf
-        .control_flow
-        .iter()
-        .filter(|f| f.target == start && record.blocks.iter().any(|b| b.owner_entry == owner && b.range.contains(f.address)))
-        .collect::<Vec<_>>();
-    if calls.len() != 1 {
-        return Err(invalid("expected one actual selected child invocation"));
-    }
-    let call = calls[0];
-    let block = crate::checker::block_for_address(record, call.address).ok_or_else(|| invalid("missing spawn caller block"))?;
-    if crate::checker::register_constant_before(elf, block, call.address, 10) != Some(index) {
-        return Err(invalid("actual spawn dependency differs from the selected direct index"));
-    }
     let abort = record.entries.iter().find(|e| e.name == "__cellscript_abort").ok_or_else(|| invalid("missing caller abort"))?;
-    let mut c = Cursor { elf, address: call.address };
-    c.expect(is_jalr_call)?;
-    c.b(10, 0, 0, call.address + 12)?;
-    c.jump(entry_start(record, &abort.id)?)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for call in elf.control_flow.iter().filter(|edge| edge.target == start) {
+        let block = crate::checker::block_for_address(record, call.address).ok_or_else(|| invalid("missing spawn caller block"))?;
+        if let Some((owner, index)) = selected {
+            if block.owner_entry != owner {
+                continue;
+            }
+            if crate::checker::register_constant_before(elf, block, call.address, 10) != Some(index) {
+                return Err(invalid("actual spawn dependency differs from the selected direct index"));
+            }
+        }
+        if !seen.insert(block.owner_entry.as_str()) {
+            return Err(invalid("expected one actual child invocation per mapped scope"));
+        }
+        let mut c = Cursor { elf, address: call.address };
+        c.expect(is_jalr_call)?;
+        c.b(10, 0, 0, call.address + 12)?;
+        c.jump(entry_start(record, &abort.id)?)?;
+    }
+    if selected.is_some() && seen.len() != 1 {
+        return Err(invalid("missing actual selected child invocation"));
+    }
+    if selected.is_none() {
+        let expected = record
+            .typed_semantics
+            .trusted_external_verifiers
+            .iter()
+            .filter(|v| v.child_rejection.is_some())
+            .map(|v| v.scope.as_str())
+            .collect();
+        if seen != expected || seen.is_empty() {
+            return Err(invalid("child rejection differs from actual caller inventory"));
+        }
+    }
     Ok(())
 }

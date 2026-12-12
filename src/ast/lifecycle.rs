@@ -183,6 +183,7 @@ fn lower_pool_body(pool: &NextPool) -> Result<Vec<Stmt>> {
             let left = sum_pool_field(&pool.inputs, &field.field, pool.span)?;
             let right = sum_pool_field(&pool.outputs, &field.field, pool.span)?;
             body.push(Stmt::Discard(Expr::Require(RequireExpr {
+                failure: None,
                 condition: Box::new(Expr::Binary(BinaryExpr {
                     op: BinaryOp::Eq,
                     left: Box::new(left),

@@ -204,7 +204,7 @@ impl IrGenerator<'_> {
                     let fail = self.block_mut(blocks, fail_block);
                     fail.terminator =
                         IrTerminator::Return(Some(IrOperand::Const(IrConst::U64(CellScriptRuntimeError::FlowNewStateInvalid.code()))));
-                    fail.runtime_error = Some(CellScriptRuntimeError::FlowNewStateInvalid);
+                    fail.failure = Some(CellScriptRuntimeError::FlowNewStateInvalid.into());
                     fail_block
                 };
                 self.block_mut(blocks, check_block).terminator =

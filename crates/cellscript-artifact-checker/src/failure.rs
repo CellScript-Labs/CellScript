@@ -145,17 +145,102 @@ pub(crate) fn validate_verifier_failures<'a>(
             typed_bindings.entry((block.owner_entry.as_str(), id)).or_insert(block.range.start);
         }
     }
+    let mut identities = BTreeMap::new();
+    let mut codes = BTreeMap::new();
+    let mut obligations = BTreeSet::new();
+    let mut assignments = BTreeSet::new();
+    let mut register = |identity: &crate::ProtocolFailureIdentity| -> Result<String, CheckerError> {
+        let name = format!("{}::{}::{}", identity.module, identity.declaration, identity.variant);
+        let code = u64::from(identity.exit as u8);
+        if code == 0
+            || identity
+                .module
+                .split("::")
+                .chain([identity.declaration.as_str(), identity.variant.as_str()])
+                .any(|part| part.is_empty() || part.contains([':', '#', '=']) || part.contains(char::is_whitespace))
+            || identities.insert(name.clone(), code).is_some_and(|old| old != code)
+            || codes.insert(code, name.clone()).is_some_and(|old| old != name)
+        {
+            return Err(invalid("inconsistent or conflicting protocol failure identity"));
+        }
+        assignments.insert(identity.clone());
+        Ok(name)
+    };
+    let mut claims = BTreeMap::new();
+    for claim in &record.typed_semantics.foundation.claims {
+        if let Some(edge) = &claim.execution {
+            *claims.entry((claim.entry_id.as_str(), edge.failure_block, edge.failure_error_code)).or_insert(0usize) += 1;
+        }
+    }
+    let mut mapped = None;
+    let mut owners = BTreeSet::new();
+    for verifier in &record.typed_semantics.trusted_external_verifiers {
+        let Some(identity) = &verifier.child_rejection else { continue };
+        let name = register(identity)?;
+        let Some(entry) = record.typed_semantics.entries.iter().find(|e| e.id == verifier.scope) else {
+            return Err(invalid("child rejection lacks a typed owner"));
+        };
+        if identity.exit == 1
+            || verifier.operation != "spawn-wait"
+            || verifier.adapter != "hex4-v1"
+            || mapped.replace(identity).is_some_and(|previous| previous != identity)
+            || !owners.insert(entry.id.as_str())
+        {
+            return Err(invalid("child rejection conflicts with transport or another mapping"));
+        }
+        obligations.insert((
+            entry.id.as_str(),
+            format!("{}#child-{}-{name}={}:failure-abi:checked", entry.name, verifier.code_hash, identity.exit),
+        ));
+    }
+    if mapped.is_some() {
+        for entry in &record.typed_semantics.entries {
+            let sites = entry
+                .blocks
+                .iter()
+                .flat_map(|b| &b.operations)
+                .filter(|op| {
+                    op.call
+                        .as_ref()
+                        .is_some_and(|c| c.contract == "versioned-runtime-helper" && c.target == "__ckb_spawn_wait_cell_dep_hex4")
+                })
+                .count();
+            if sites != usize::from(owners.contains(entry.id.as_str())) {
+                return Err(invalid("mapped spawn call inventory differs from typed operations"));
+            }
+        }
+        crate::entry_codec::verify_mapped_spawn(record, elf)?;
+    } else if record
+        .blocks
+        .iter()
+        .any(|b| b.machine_label.as_deref().is_some_and(|label| label.starts_with(".Lspawn_child_rejected_")))
+    {
+        return Err(invalid("mapped child exit lacks a verified declaration"));
+    }
     // Every explicit IR/typed failure must reach a registered terminal site.
     // Follow only tail jumps, not claimed CFG edges, calls or arbitrary operations.
     for entry in &record.typed_semantics.entries {
         for typed in entry.blocks.iter().filter(|block| block.runtime_error.is_some()) {
             let error = typed.runtime_error.as_ref().expect("filtered runtime error");
+            if let Some(identity) = &error.protocol {
+                let name = register(identity)?;
+                if u64::from(identity.exit as u8) != error.code || error.name != name {
+                    return Err(invalid("protocol failure differs from its declared exit"));
+                }
+                if claims.get(&(entry.id.as_str(), typed.id, error.code)) != Some(&1) {
+                    return Err(invalid("protocol failure needs exactly one enforced failure edge"));
+                }
+                obligations.insert((
+                    entry.id.as_str(),
+                    format!("{}#failure-{}-{}={}:failure-abi:checked", entry.name, typed.id, name, identity.exit),
+                ));
+            }
             let mut address = *typed_bindings
                 .get(&(entry.id.as_str(), typed.id))
                 .ok_or_else(|| invalid("typed verifier failure has no machine binding"))?;
             let mut matched = false;
             for _ in 0..4 {
-                if exits.get(&address).is_some_and(|exit| exit.code as u64 == error.code) {
+                if exits.get(&address).is_some_and(|exit| exit.code as u64 == error.code && exit.name == error.name) {
                     matched = true;
                     break;
                 }
@@ -169,6 +254,23 @@ pub(crate) fn validate_verifier_failures<'a>(
                 )));
             }
         }
+    }
+    match &record.typed_semantics.failure_abi {
+        None if assignments.is_empty() => {}
+        Some(abi)
+            if abi.schema == crate::FAILURE_ABI_SCHEMA && !assignments.is_empty() && abi.assignments.iter().eq(assignments.iter()) => {
+        }
+        _ => return Err(invalid("failure ABI catalogue does not match the typed rejection sites")),
+    }
+    for proof in &record.proof_records {
+        if proof.obligation.rsplit(':').nth(1) == Some("failure-abi")
+            && (proof.evidence_tier != "checked-runtime" || !obligations.remove(&(proof.entry_id.as_str(), proof.obligation.clone())))
+        {
+            return Err(invalid("unbound or duplicated failure ABI proof"));
+        }
+    }
+    if !obligations.is_empty() {
+        return Err(invalid("missing failure ABI proof"));
     }
     Ok(sink.map(|block| block.id.as_str()))
 }

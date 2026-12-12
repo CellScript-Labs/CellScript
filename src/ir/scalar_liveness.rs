@@ -39,7 +39,7 @@ fn prune_literal_writes(body: &mut IrBody, params: &[IrParam]) {
     let mut literal_types = HashMap::new();
     let mut steps = body.blocks.len();
     for block in &body.blocks {
-        let eligible = block.runtime_error.is_none();
+        let eligible = block.failure.is_none();
         steps += block.instructions.len();
         for instruction in &block.instructions {
             match instruction {
@@ -72,7 +72,7 @@ fn prune_literal_writes(body: &mut IrBody, params: &[IrParam]) {
         .map(|block| {
             // Lifecycle anchors identify blocks and operations. Removing a
             // dead literal leaves those anchors and the pinned operands intact.
-            if block.runtime_error.is_some() {
+            if block.failure.is_some() {
                 return Vec::new();
             }
             block

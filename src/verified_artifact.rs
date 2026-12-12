@@ -349,7 +349,7 @@ pub(crate) fn build_verified_artifact_boundary(
         })
         .collect::<Result<Vec<_>>>()?;
     let runtime_error_exits = runtime_error_exits(&draft.machine_layout, &blocks);
-    let verifier_failure_exits = verifier_failure_exits(&draft.machine_layout, &blocks)?;
+    let verifier_failure_exits = verifier_failure_exits(&draft.machine_layout, &blocks, metadata)?;
     fixed_results::bind(&mut entries, &blocks, metadata, &draft.machine_layout)?;
 
     let mut record = VerifiedLoweringRecord {
@@ -746,9 +746,35 @@ fn runtime_error_exits(layout: &MachineLayoutEvidence, blocks: &[LoweringBlock])
     exits
 }
 
-fn verifier_failure_exits(layout: &MachineLayoutEvidence, blocks: &[LoweringBlock]) -> Result<Vec<RuntimeErrorExit>> {
+fn verifier_failure_exits(
+    layout: &MachineLayoutEvidence,
+    blocks: &[LoweringBlock],
+    metadata: &CompileMetadata,
+) -> Result<Vec<RuntimeErrorExit>> {
     let mut exits = Vec::new();
     for (label, address) in &layout.symbols {
+        if label.starts_with(".Lprotocol_failure_") {
+            let block = blocks
+                .iter()
+                .find(|block| block.range.contains(*address))
+                .ok_or_else(|| boundary_error("protocol failure lies outside machine coverage"))?;
+            let error = metadata
+                .typed_semantics
+                .entries
+                .iter()
+                .find(|entry| entry.id == block.owner_entry)
+                .and_then(|entry| entry.blocks.iter().find(|b| Some(b.id) == block.lowering_block_id))
+                .and_then(|b| b.runtime_error.as_ref())
+                .filter(|e| e.protocol.is_some())
+                .ok_or_else(|| boundary_error("protocol failure has no typed owner"))?;
+            exits.push(RuntimeErrorExit {
+                block_id: block.id.clone(),
+                address: *address,
+                code: error.code as i32,
+                name: error.name.clone(),
+            });
+            continue;
+        }
         let Some(suffix) = label.strip_prefix(".Lverifier_failure_") else { continue };
         let code = suffix
             .split('_')

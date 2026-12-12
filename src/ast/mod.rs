@@ -29,6 +29,7 @@ use std::fmt;
 
 #[derive(Debug, Clone)]
 pub struct Module {
+    pub failure_abi: Vec<FailureDeclaration>,
     pub name: String,
     pub items: Vec<Item>,
     /// Generic source declarations retained by monomorphization for public
@@ -1672,12 +1673,47 @@ pub struct AssertExpr {
     pub span: Span,
 }
 
+/// One typed, nonzero signed exit in an explicitly declared failure ABI.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProtocolFailure {
+    pub module: String,
+    pub name: String,
+    pub variant: String,
+    pub exit: i8,
+}
+
+impl ProtocolFailure {
+    pub fn qualified_name(&self) -> String {
+        format!("{}::{}::{}", self.module, self.name, self.variant)
+    }
+    pub fn code(&self) -> u64 {
+        u64::from(self.exit as u8)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailureDeclaration {
+    pub name: String,
+    pub variants: Vec<ProtocolFailure>,
+}
+
 /// Lock/action failure requirement expression.
 #[derive(Debug, Clone)]
 pub struct RequireExpr {
+    pub failure: Option<ProtocolFailure>,
     pub condition: Box<Expr>,
     pub message: Option<Box<Expr>>,
     pub span: Span,
+}
+
+impl RequireExpr {
+    /// Only the direct, hash-bound, returning verifier has a child status
+    /// that may select a protocol failure. EXEC replaces the caller.
+    pub(crate) fn child_verifier(&self) -> Option<&CallExpr> {
+        self.failure.as_ref()?;
+        let Expr::Call(call) = self.condition.as_ref() else { return None };
+        matches!(call.func.as_ref(), Expr::Identifier(name) if name == "ckb::trusted_spawn_wait_cell_dep_hex4").then_some(call)
+    }
 }
 
 /// Anonymous require block: `require { expr; expr; }`

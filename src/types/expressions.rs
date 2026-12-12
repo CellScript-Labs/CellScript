@@ -731,6 +731,13 @@ impl TypeChecker<'_> {
             Expr::Require(require_expr) => {
                 Self::validate_require_condition_is_pure(&require_expr.condition, "require condition")?;
                 let cond_ty = self.infer_expr(env, &require_expr.condition)?;
+                if let Some(call) = require_expr.child_verifier()
+                    && let Expr::Identifier(name) = call.func.as_ref()
+                    && self.resolve_source_signature(name, call.span)?.is_none()
+                    && cond_ty == Type::Unit
+                {
+                    return Ok(Type::Bool);
+                }
                 if !self.is_bool_type(&cond_ty) {
                     return Err(CompileError::new("require condition must be boolean", require_expr.span));
                 }

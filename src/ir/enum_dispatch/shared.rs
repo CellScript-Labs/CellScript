@@ -324,7 +324,7 @@ fn fold_scalar_joins(analysis: &Analysis<'_>, plan: &mut Rewrite) {
             continue;
         }
         let join = analysis.blocks[&target];
-        if join.runtime_error.is_none()
+        if join.failure.is_none()
             && let [step @ IrInstruction::Move { dest, .. }] = join.instructions.as_slice()
             && scalar(&dest.ty)
             && let IrTerminator::Jump(next) = join.terminator

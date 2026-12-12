@@ -51,6 +51,16 @@ impl Formatter {
         self.push_line(&format!("module {};", module.name));
         self.push_line("");
 
+        for declaration in &module.failure_abi {
+            self.push_line(&format!("error {} {{", declaration.name));
+            self.indent_level += 1;
+            for variant in &declaration.variants {
+                self.push_line(&format!("{} = {},", variant.variant, variant.exit));
+            }
+            self.indent_level -= 1;
+            self.push_line("}");
+            self.push_line("");
+        }
         let mut first = true;
         for item in &module.items {
             if !first {
@@ -877,6 +887,9 @@ impl Formatter {
             }
             Expr::Require(require_expr) => {
                 let condition = self.format_expr(&require_expr.condition);
+                if let Some(failure) = &require_expr.failure {
+                    return format!("require {condition} else {}::{}", failure.name, failure.variant);
+                }
                 match &require_expr.message {
                     Some(message) => format!("require {condition}, {}", self.format_expr(message)),
                     None => format!("require {condition}"),

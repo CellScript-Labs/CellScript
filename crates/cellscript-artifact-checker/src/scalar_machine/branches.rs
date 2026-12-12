@@ -226,7 +226,7 @@ mod tests {
         assert!(resolve(&block).is_err());
         block.operations[0].operands[0].local = None;
         block.operations[0].operands[0].constant = Some(TypedSemanticConstant::Bool(false));
-        block.runtime_error = Some(TypedSemanticRuntimeError { code: 5, name: "AssertionFailed".into() });
+        block.runtime_error = Some(TypedSemanticRuntimeError { protocol: None, code: 5, name: "AssertionFailed".into() });
         assert!(resolve(&block).is_err());
     }
 }

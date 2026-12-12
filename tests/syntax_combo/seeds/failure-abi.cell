@@ -1,0 +1,18 @@
+// audit:edition=2027
+// audit:phase=accept
+module cellscript::audit::failures;
+
+error CheckError {
+    Denied = 7,
+    InvalidLimit = -128,
+}
+
+private fn permits(value: u64, limit: u64) -> bool {
+    require limit != 0 else CheckError::InvalidLimit;
+    return value <= limit;
+}
+
+public lock bounded(witness value: u64, lock_args limit: u64) {
+    require permits(value, limit) else CheckError::Denied;
+    true
+}

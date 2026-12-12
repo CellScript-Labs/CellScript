@@ -544,7 +544,7 @@ fn pure_const_return(body: &IrBody) -> Option<IrConst> {
     let [block] = body.blocks.as_slice() else {
         return None;
     };
-    if block.runtime_error.is_some() {
+    if block.failure.is_some() {
         return None;
     }
     match (&block.instructions[..], &block.terminator) {
@@ -724,6 +724,7 @@ impl Default for CodegenOptions {
 }
 
 pub struct CodeGenerator {
+    child_rejection: Option<u64>,
     options: CodegenOptions,
     storage: FunctionStoragePlan,
     assembly: Vec<String>,
@@ -1023,6 +1024,7 @@ impl CodeGenerator {
             flow_state_fields: HashMap::new(),
             flow_rules: HashMap::new(),
             current_state_transition_edges: Vec::new(),
+            child_rejection: None,
             auto_aggregate_runtime_helpers_by_action: HashMap::new(),
             callable_abis: HashMap::new(),
             local_callable_names: BTreeSet::new(),
@@ -1142,6 +1144,7 @@ impl CodeGenerator {
 
     fn generate_artifact(mut self, ir: &IrModule, format: ArtifactFormat, include_evidence: bool) -> Result<GeneratedArtifact> {
         crate::executable_surface::validate_ir_types(ir)?;
+        self.child_rejection = crate::ir::spawn_rejection(ir)?.map(crate::ast::ProtocolFailure::code);
         self.nominal_identities = ir.nominal_identities.clone();
         self.specialized_type_names = ir
             .generic_contracts
@@ -2949,8 +2952,16 @@ impl CodeGenerator {
             }
         }
 
-        if let Some(error) = block.runtime_error {
-            self.emit_process_failure(error);
+        if let Some(error) = &block.failure {
+            match error {
+                crate::ir::IrFailure::Runtime(error) => self.emit_process_failure(*error),
+                crate::ir::IrFailure::Protocol(failure) => {
+                    let failure_label = self.fresh_label(&format!("protocol_failure_{}", failure.code()));
+                    self.emit_label(&failure_label);
+                    self.emit(format!("li a0, {}", failure.code()));
+                    self.emit_process_failure_status();
+                }
+            }
         } else if !fused {
             let branch_marker = (self.checked_scalar_values
                 && matches!(block.terminator, IrTerminator::Branch { .. } | IrTerminator::Jump(_)))

@@ -350,3 +350,40 @@ fn guest_page_measurement_counts_crossings_initialization_and_repeated_access_on
     assert!(memory.load_bytes(memory.memory_size() as u64, 1).is_err());
     assert_eq!(memory.touched_page_bytes(), 12288);
 }
+
+#[test]
+fn failure_abi_cost_against_an_explicit_entry_exit() {
+    let typed=compile_cellscript_source_to_elf(
+        "module measured; error Check { Denied = 7, } action verify() -> u64 { let count = ckb::cell_count(source::input(0)); require count == 1 else Check::Denied; return 0; }","verify",None,
+    );
+    let explicit=compile_cellscript_source_to_elf(
+        "module measured; action verify() -> u64 { let count = ckb::cell_count(source::input(0)); if count == 1 { return 0; } else { return 7; } }","verify",None,
+    );
+    for (inputs, expected) in [(1, 0), (2, 7)] {
+        let fixture = build_simple_fixture(Bytes::default(), inputs, 1);
+        let mut control = None;
+        for (label, elf) in [("explicit", &explicit), ("typed", &typed)] {
+            let (oracle, trace) = execute_cellscript_script_with_observer(
+                elf,
+                &fixture,
+                |tx, _| tx,
+                |context, tx, script| cost_trace::measure(context, tx, script, ScriptGroupType::Type, 10_000_000),
+            );
+            assert_eq!(oracle.exit_code, expected);
+            assert_eq!(trace.exit_code, Some(expected as i8));
+            assert_eq!(trace.status, "measured");
+            assert_eq!(trace.authoritative_cycles, trace.stepped_cycles);
+            assert_eq!(trace.vms.len(), 1);
+            let cost = (elf.len(), trace.authoritative_cycles.unwrap(), trace.vms[0].observed_stack_bytes);
+            if let Some((bytes, cycles, stack)) = control.replace(cost) {
+                assert!(cost.0 <= bytes && cost.1 <= cycles && cost.2 <= stack, "typed cost {cost:?} exceeds explicit control");
+            }
+            eprintln!(
+                "{label} exit={expected} bytes={} cycles={} stack={}",
+                elf.len(),
+                trace.authoritative_cycles.unwrap(),
+                trace.vms[0].observed_stack_bytes
+            );
+        }
+    }
+}

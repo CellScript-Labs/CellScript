@@ -298,7 +298,7 @@ fn match_source_memory_equality_loop(function: &super::IrFunction) -> Option<(Bl
                 id: loop_shape.condition.id,
                 instructions,
                 terminator: IrTerminator::Return(Some(IrOperand::Var(loop_shape.result.clone()))),
-                runtime_error: None,
+                failure: None,
             },
         ));
     }
@@ -346,7 +346,7 @@ fn match_source_zero_loop(function: &super::IrFunction) -> Option<(BlockId, IrBl
                 id: loop_shape.condition.id,
                 instructions,
                 terminator: IrTerminator::Return(Some(IrOperand::Var(loop_shape.result.clone()))),
-                runtime_error: None,
+                failure: None,
             },
         ));
     }
@@ -509,7 +509,7 @@ fn match_source_byte_equality_loop(function: &super::IrFunction) -> Option<(Bloc
                 id: condition.id,
                 instructions,
                 terminator: IrTerminator::Return(Some(IrOperand::Var(result.clone()))),
-                runtime_error: None,
+                failure: None,
             },
         ));
     }
@@ -724,7 +724,7 @@ fn match_exact_cell_data_equality(function: &super::IrFunction) -> Option<IrBloc
             name: bytes_differ.name.clone(),
             ty: IrType::Bool,
         }))),
-        runtime_error: None,
+        failure: None,
     })
 }
 

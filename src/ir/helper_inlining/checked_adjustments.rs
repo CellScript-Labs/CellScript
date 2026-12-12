@@ -80,7 +80,7 @@ impl WideProgram {
     fn identify(function: &IrFunction) -> Option<Self> {
         let [block] = function.body.blocks.as_slice() else { return None };
         let IrTerminator::Return(Some(IrOperand::Var(result))) = &block.terminator else { return None };
-        if block.runtime_error.is_some()
+        if block.failure.is_some()
             || block.instructions.len() > MAX_DUPLICATED_STEPS
             || function.return_type.as_ref() != Some(&result.ty)
             || !function.effects.is_empty()

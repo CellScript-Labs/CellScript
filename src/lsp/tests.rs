@@ -2039,3 +2039,18 @@ action inspect(token: Token) -> u64 {
         assert!(server.rename(&uri, offset_to_position(source, offset + 1), "Asset".into()).is_empty());
     }
 }
+
+#[test]
+fn failure_abi_checks_names_and_offers_mapped_guard_snippets() {
+    let source = include_str!("../../tests/syntax_combo/seeds/failure-abi.cell");
+    let mut server = LspServer::new();
+    let uri = "untitled:failure-abi";
+    server.open_document_with_edition(uri.into(), source.into(), crate::CURRENT_EDITION);
+    assert!(server.get_diagnostics(uri).is_empty(), "{:?}", server.get_diagnostics(uri));
+    let items = server.keyword_completions(uri);
+    for label in ["error", "require_else"] {
+        assert!(items.iter().any(|v| v.label == label));
+    }
+    server.open_document_with_edition(uri.into(), source.replace("::Denied", "::Unknown"), crate::CURRENT_EDITION);
+    assert!(server.get_diagnostics(uri).iter().any(|d| d.message.contains("unknown failure")));
+}

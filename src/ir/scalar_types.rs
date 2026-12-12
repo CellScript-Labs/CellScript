@@ -263,7 +263,7 @@ impl IrGenerator<'_> {
             IrTerminator::Branch { cond: IrOperand::Var(condition), then_block: ok_block, else_block: fail_block };
         self.block_mut(blocks, fail_block).terminator =
             IrTerminator::Return(Some(self.fail_closed_runtime_return_operand(CellScriptRuntimeError::NumericOrDiscriminantInvalid)));
-        self.block_mut(blocks, fail_block).runtime_error = Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid);
+        self.block_mut(blocks, fail_block).failure = Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid.into());
 
         let cast_value = self.new_var("cast_value", target);
         self.block_mut(blocks, ok_block).instructions.push(IrInstruction::Move { dest: cast_value.clone(), src: operand });

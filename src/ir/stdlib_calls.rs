@@ -79,7 +79,7 @@ impl IrGenerator<'_> {
                     right: Box::new(input_type_hash),
                     span: call.span,
                 });
-                let require_expr = RequireExpr { condition: Box::new(equality), message: None, span: call.span };
+                let require_expr = RequireExpr { failure: None, condition: Box::new(equality), message: None, span: call.span };
                 self.lower_require_expr(&require_expr, active, blocks, vars)
             }
             "std::cell::preserve_capacity" => {
@@ -108,7 +108,7 @@ impl IrGenerator<'_> {
                     right: Box::new(input_amount),
                     span: call.span,
                 });
-                let require_expr = RequireExpr { condition: Box::new(equality), message: None, span: call.span };
+                let require_expr = RequireExpr { failure: None, condition: Box::new(equality), message: None, span: call.span };
                 self.lower_require_expr(&require_expr, active, blocks, vars)
             }
 
@@ -202,7 +202,7 @@ impl IrGenerator<'_> {
                     right: Box::new(input_type_hash),
                     span: call.span,
                 });
-                let require_type = RequireExpr { condition: Box::new(type_eq), message: None, span: call.span };
+                let require_type = RequireExpr { failure: None, condition: Box::new(type_eq), message: None, span: call.span };
                 let lowered = self.lower_require_expr(&require_type, active, blocks, vars);
                 let Some(next) = lowered.current else {
                     return lowered;

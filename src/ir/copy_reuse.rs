@@ -71,7 +71,7 @@ pub(super) fn eliminate_scalar_copies(body: &mut IrBody, params: &[IrParam], wit
     let mut changed = false;
     for (index, (block, values)) in blocks.iter_mut().zip(incoming).enumerate() {
         let Some(mut values) = values else { continue };
-        if protected.contains(&block.id) || block.runtime_error.is_some() {
+        if protected.contains(&block.id) || block.failure.is_some() {
             continue;
         }
         for (position, instruction) in block.instructions.iter_mut().enumerate() {
@@ -147,7 +147,7 @@ fn prune_decided_copy_paths(
     for (index, block) in blocks.iter().enumerate() {
         if !retained[index]
             && (protected.contains(&block.id)
-                || block.runtime_error.is_some()
+                || block.failure.is_some()
                 || matches!(block.terminator, IrTerminator::Return(_))
                 || copies[index].len() != block.instructions.len()
                 || copies[index].iter().any(Option::is_none))
@@ -190,7 +190,7 @@ fn propagate_scalar_destinations(
         }
     }
     let mut changed = false;
-    for block in blocks.iter_mut().filter(|block| !protected.contains(&block.id) && block.runtime_error.is_none()) {
+    for block in blocks.iter_mut().filter(|block| !protected.contains(&block.id) && block.failure.is_none()) {
         let mut removed = Vec::new();
         for index in 1..block.instructions.len() {
             let (before, after) = block.instructions.split_at_mut(index);

@@ -391,7 +391,7 @@ impl InlineHelpers {
             }
         };
         let IrTerminator::Return(returned) = &block.terminator else { return None };
-        if block.runtime_error.is_some() || returned.as_ref().map_or(IrType::Unit, IrOperand::ty) != result {
+        if block.failure.is_some() || returned.as_ref().map_or(IrType::Unit, IrOperand::ty) != result {
             return None;
         }
         let borrows = InlineBorrows::plan(function, std::slice::from_ref(block), allocated_owners, None)?;

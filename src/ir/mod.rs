@@ -70,7 +70,7 @@ pub use generic_contract::{IrGenericContract, IrGenericDeclaration, IrGenericKin
 pub use nested::NestedViewType;
 pub(crate) use nominal::resolved_types_equal;
 pub(crate) use type_visit::visit_instruction_types;
-pub(crate) use validate::validate_structure;
+pub(crate) use validate::{spawn_rejection, validate_structure};
 pub mod allocated;
 mod operand_uses;
 mod optimize;
@@ -890,7 +890,7 @@ pub(crate) fn effective_reachable_blocks(body: &IrBody) -> HashSet<BlockId> {
             continue;
         }
         let Some(block) = blocks.get(&id) else { continue };
-        if block.runtime_error.is_some() {
+        if block.failure.is_some() {
             continue;
         }
         match &block.terminator {
@@ -910,6 +910,7 @@ pub(crate) fn effective_reachable_blocks(body: &IrBody) -> HashSet<BlockId> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IrTrustedExternalCall {
+    pub child_rejection: Option<crate::ast::ProtocolFailure>,
     pub operation: String,
     pub adapter: String,
     pub code_hash: [u8; 32],
@@ -1109,12 +1110,35 @@ pub enum CellMetadataField {
     Capacity,
 }
 
+/// A terminal failure is distinct from a helper return. Equal ABI bytes do
+/// not imply equal causes or allow two failure branches to be merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IrFailure {
+    Runtime(CellScriptRuntimeError),
+    Protocol(std::sync::Arc<crate::ast::ProtocolFailure>),
+}
+
+impl From<CellScriptRuntimeError> for IrFailure {
+    fn from(error: CellScriptRuntimeError) -> Self {
+        Self::Runtime(error)
+    }
+}
+
+impl IrFailure {
+    pub fn code(&self) -> u64 {
+        match self {
+            Self::Runtime(error) => error.code(),
+            Self::Protocol(failure) => failure.code(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct IrBlock {
     pub id: BlockId,
     pub instructions: Vec<IrInstruction>,
     pub terminator: IrTerminator,
-    pub runtime_error: Option<CellScriptRuntimeError>,
+    pub failure: Option<IrFailure>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2171,7 +2195,7 @@ impl<'scope> IrGenerator<'scope> {
 
     fn push_block(&mut self, blocks: &mut Vec<IrBlock>) -> BlockId {
         let id = self.new_block();
-        blocks.push(IrBlock { id, instructions: Vec::new(), terminator: IrTerminator::Return(None), runtime_error: None });
+        blocks.push(IrBlock { id, instructions: Vec::new(), terminator: IrTerminator::Return(None), failure: None });
         id
     }
 

@@ -13,6 +13,7 @@ mod control_flow;
 mod data_declarations;
 mod data_shape;
 mod expressions;
+mod failure_abi;
 mod invariants;
 mod replace_relations;
 mod statements;
@@ -27,6 +28,7 @@ const MAX_EXPRESSION_WRAPPER_DEPTH: usize = 64;
 const MAX_PARAM_COUNT: usize = 1024;
 
 pub struct Parser<'a> {
+    failure_abi: std::collections::BTreeMap<String, std::collections::BTreeMap<String, crate::ast::ProtocolFailure>>,
     tokens: &'a [Token],
     position: usize,
     recover: bool,
@@ -75,6 +77,7 @@ impl<'a> Parser<'a> {
             syntax_nodes: Vec::new(),
             record_syntax: false,
             entry_outputs: None,
+            failure_abi: Default::default(),
         }
     }
 
@@ -95,6 +98,7 @@ impl<'a> Parser<'a> {
             syntax_nodes: Vec::new(),
             record_syntax: false,
             entry_outputs: None,
+            failure_abi: Default::default(),
         }
     }
 
@@ -570,6 +574,7 @@ impl<'a> Parser<'a> {
 
         self.skip_newlines();
 
+        let failure_abi = self.parse_failure_abi(&full_name)?;
         let mut items = Vec::new();
         let mut visibilities = std::collections::BTreeMap::new();
         while !self.check(&TokenKind::Eof) {
@@ -581,6 +586,9 @@ impl<'a> Parser<'a> {
             match self.parse_item() {
                 Ok((item, visibility)) => {
                     if let Some(name) = item.name() {
+                        if self.failure_abi.contains_key(name) {
+                            return Err(CompileError::new(format!("item name conflicts with declared error '{name}'"), start_span));
+                        }
                         visibilities.insert(name.to_string(), visibility);
                     }
                     items.push(item);
@@ -597,6 +605,7 @@ impl<'a> Parser<'a> {
         let end_span = self.current().span;
         Ok(Module {
             name: full_name,
+            failure_abi,
             items,
             interface_templates: Vec::new(),
             specializations: Default::default(),

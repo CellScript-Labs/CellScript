@@ -19,6 +19,17 @@ use cellscript_artifact_checker::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+impl From<&crate::ast::ProtocolFailure> for cellscript_artifact_checker::ProtocolFailureIdentity {
+    fn from(failure: &crate::ast::ProtocolFailure) -> Self {
+        Self {
+            module: failure.module.clone(),
+            declaration: failure.name.clone(),
+            variant: failure.variant.clone(),
+            exit: failure.exit,
+        }
+    }
+}
+
 mod constants;
 pub(crate) use constants::constant_catalog;
 mod declarations;
@@ -251,7 +262,18 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
             identity_includes_phantom_arguments: item.identity_includes_phantom_arguments,
         })
         .collect::<Vec<_>>();
+    let failures = entries
+        .iter()
+        .flat_map(|entry| &entry.blocks)
+        .filter_map(|block| block.runtime_error.as_ref()?.protocol.as_ref())
+        .chain(metadata.runtime.trusted_external_verifiers.iter().filter_map(|verifier| verifier.child_rejection.as_ref()))
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut record = TypedSemanticRecord {
+        failure_abi: (!failures.is_empty()).then(|| cellscript_artifact_checker::FailureAbi {
+            schema: cellscript_artifact_checker::FAILURE_ABI_SCHEMA.into(),
+            assignments: failures.into_iter().collect(),
+        }),
         schema: TYPED_SEMANTICS_SCHEMA.to_string(),
         version: TYPED_SEMANTICS_VERSION,
         module: module.name.clone(),
@@ -1235,9 +1257,11 @@ fn append_dispositions(
     let entry_id = typed_entry.id.as_str();
     let entry_kind = typed_entry.kind.as_str();
     let reachable = ir::effective_reachable_blocks(body);
-    if !body.blocks.iter().any(|block| {
-        reachable.contains(&block.id) && block.runtime_error.is_none() && matches!(block.terminator, IrTerminator::Return(_))
-    }) {
+    if !body
+        .blocks
+        .iter()
+        .any(|block| reachable.contains(&block.id) && block.failure.is_none() && matches!(block.terminator, IrTerminator::Return(_)))
+    {
         return;
     }
     if entry_kind == "lock" {
@@ -1906,7 +1930,7 @@ fn build_entry(
         .map(|block| {
             let mut operations =
                 block.instructions.iter().map(|instruction| operation(instruction, &mut locals, signatures)).collect::<Vec<_>>();
-            if let Some(error) = block.runtime_error {
+            if let Some(error) = &block.failure {
                 operations.push(TypedSemanticOperation {
                     index: 0,
                     opcode: "verifier-failure".to_string(),
@@ -1939,7 +1963,7 @@ fn build_entry(
                 operation.index = u32::try_from(index).unwrap_or(u32::MAX);
             }
             let (terminator, successors) = match &block.terminator {
-                _ if block.runtime_error.is_some() => ("verifier-failure", Vec::new()),
+                _ if block.failure.is_some() => ("verifier-failure", Vec::new()),
                 IrTerminator::Return(_) => ("return", Vec::new()),
                 IrTerminator::Jump(target) => ("jump", vec![u32::try_from(target.0).unwrap_or(u32::MAX)]),
                 IrTerminator::Branch { then_block, else_block, .. } => {
@@ -1951,9 +1975,16 @@ fn build_entry(
                 operations,
                 successors,
                 terminator: terminator.to_string(),
-                runtime_error: block
-                    .runtime_error
-                    .map(|error| TypedSemanticRuntimeError { code: error.code(), name: error.name().to_string() }),
+                runtime_error: block.failure.as_ref().map(|error| match error {
+                    ir::IrFailure::Runtime(value) => {
+                        TypedSemanticRuntimeError { code: value.code(), name: value.name().to_string(), protocol: None }
+                    }
+                    ir::IrFailure::Protocol(value) => TypedSemanticRuntimeError {
+                        code: value.code(),
+                        name: value.qualified_name(),
+                        protocol: Some(value.as_ref().into()),
+                    },
+                }),
             }
         })
         .collect::<Vec<_>>();

@@ -211,7 +211,7 @@ impl IrGenerator<'_> {
             IrTerminator::Branch { cond: IrOperand::Var(in_bounds), then_block: success, else_block: failure };
         let error = CellScriptRuntimeError::BoundsCheckFailed;
         self.block_mut(blocks, failure).terminator = IrTerminator::Return(Some(self.fail_closed_runtime_return_operand(error)));
-        self.block_mut(blocks, failure).runtime_error = Some(error);
+        self.block_mut(blocks, failure).failure = Some(error.into());
         (IrOperand::Var(index), success)
     }
 
