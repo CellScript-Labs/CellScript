@@ -1,10 +1,10 @@
 {
   "artifact_identities": {
     "exact_handle": {
-      "artifact_hash": "0x9226cbb8fde4560dcbd860f0bdf8d1ca12e13f738c505d955bd3a12293f193c6",
-      "lowering_record_hash": "0x12e7d099147882e176f24ec172bb5d57ef41922e84ce583331072457ee4d0d7b",
-      "source_map_hash": "0xefc46815a514056397c45498e57da4a03d28cb695af92c835e6f0d3dfc1c2690",
-      "verified_bundle_id": "0x8f06ecb942ff468d17d33e0a9bb4f854a74c714b9b95bd032f1cadbea47c6f46"
+      "artifact_hash": "0xdc6593061e52bbfbe50b6e192dfbe4ee726b58c06213e40861f6a477ad10aebf",
+      "lowering_record_hash": "0x5dc529b5d2ea9717bee447c3fedb69b52bcafd407cd69644736f2d4285d4e6e7",
+      "source_map_hash": "0xe9d778fe619e1f20bbee22a19aa58156e056e4faec38a0b07c2894b7da7b1a09",
+      "verified_bundle_id": "0x0eaf945c7c8ea654329a324423bcaa993d9ea08f369a99a8660f6ce68e0468d9"
     },
     "exec": {
       "artifact_hash": "0x4dc862d2224a8afec5274f658eb521d934b8ed733b36f2d6f182be749c980286",
@@ -75,10 +75,10 @@
       "artifact": "exact_handle",
       "expected_exit_code": 70,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xc245350d1bcf18e92040d041dd591bdbaf3ecc6383860253f89d817d28276a08",
+      "raw_transaction_hash": "0xb1293d7f78783006f49607002c8fe44e361ecfe0182e65e75e6025a37ee73a9c",
       "rejection_stage": "ckb-vm",
       "scenario": "post_build_substitution",
-      "serialized_transaction_hash": "0x392223eb3ecfbe7621791a6330d2e1c51c6bf905dbe0cbe3ed67d84370d4c31d"
+      "serialized_transaction_hash": "0x7e129e0d6360c40e8458e89ab51f0634064b82b86828f5847b0fa41fa28cc999"
     },
     {
       "artifact": "wrong_adapter",
@@ -120,19 +120,19 @@
       "artifact": "exact_handle",
       "expected_exit_code": 70,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xc245350d1bcf18e92040d041dd591bdbaf3ecc6383860253f89d817d28276a08",
+      "raw_transaction_hash": "0xb1293d7f78783006f49607002c8fe44e361ecfe0182e65e75e6025a37ee73a9c",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_scope",
-      "serialized_transaction_hash": "0x169893809f9429817b2ebfbccf43ac418fc1f9ae1091a268c8d1bc92bb16d985"
+      "serialized_transaction_hash": "0xf70e5728d94d8d234efe4cb9ae62d4e91286d6ef999f918f2a4a15ee47849821"
     },
     {
       "artifact": "exact_handle",
       "expected_exit_code": 70,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0xc245350d1bcf18e92040d041dd591bdbaf3ecc6383860253f89d817d28276a08",
+      "raw_transaction_hash": "0xb1293d7f78783006f49607002c8fe44e361ecfe0182e65e75e6025a37ee73a9c",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_statement",
-      "serialized_transaction_hash": "0x547231eaa5f6405b5c085a398e24af900bc293af789ffdbc1b25164304263138"
+      "serialized_transaction_hash": "0x9e1f2562dbe94670762c5df7eebb0a561e2418dc8aa547f0115ad2cde030f696"
     }
   ],
   "dependency_identities": {

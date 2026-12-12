@@ -1,10 +1,10 @@
 {
   "artifact_identities": {
     "amm_swap": {
-      "artifact_hash": "0x9e538171f3cfb1cebac185165e7042f75894c5adb30c353e45972c74ba14d1bf",
-      "lowering_record_hash": "0x27c45604608eeeee5cba715a44938823769704c1d4a989ddad9fcd293cddbe85",
-      "source_map_hash": "0xef341f3650564c2f4caa1cc4d7965bf8ecc0b5cca472a77b13b52c02d8a8ede4",
-      "verified_bundle_id": "0x99c39e9174005196d9eb673eba13dc468516b4a06e48422db4f2ff304c2b438d"
+      "artifact_hash": "0x50aa1b1c1fd23e638bbac7d59dd71c234543a9a4ef3d8a96b8915e2ce73478fe",
+      "lowering_record_hash": "0x3f4740f338bd2eb259d3a27f42bc82beb46fe88564876838a8dcbde60b472508",
+      "source_map_hash": "0x86de8d1093fc12e0aff435dd1614ff93cfd8969b3aecd8a238bbddc46f9987aa",
+      "verified_bundle_id": "0xe8288ac9635fb2142ec5c6694c003f22a8c50b2b9958ad5e45ceeb9d48d8636b"
     },
     "pool_merge": {
       "artifact_hash": "0x7ffdfdaea7c50c621099e6edfd9207130c1ca972665cf7dcb300cf1575a04079",
@@ -18,10 +18,10 @@
       "artifact": "amm_swap",
       "expected_exit_code": 5,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x313987e7b133ca494b32e332c5f9ffac9facdb989ac3d09b76a578347f587f9f",
+      "raw_transaction_hash": "0xecc05bfe9a4e8267b817c5b426f44b19ed6ff02262660ede1997e59c7c21d962",
       "rejection_stage": "ckb-vm",
       "scenario": "output_reordering",
-      "serialized_transaction_hash": "0x8d26fc41aa13f83d5611639c9f45d204703eed142194796a702cfde3292a4f23"
+      "serialized_transaction_hash": "0x1d22c439445c65be11c1c977dfb0781a523f37b6c3b3c93d0ef8365251ee1950"
     },
     {
       "artifact": "pool_merge",
@@ -45,10 +45,10 @@
       "artifact": "amm_swap",
       "expected_exit_code": 5,
       "outcome": "adversarial",
-      "raw_transaction_hash": "0x32338d479db9310df51c8017d37828c6b69fbfa0a3794ed0d1972c99e836dec8",
+      "raw_transaction_hash": "0xac9280cc8a6cbdf2e7737b3cd1167e317c350e7f264aaff10e0812c54c4c69b5",
       "rejection_stage": "ckb-vm",
       "scenario": "wrong_price",
-      "serialized_transaction_hash": "0x864756c8df57511fe3fcc34869c13b0a2e53a52d2541ac5f244d0d900617e5f7"
+      "serialized_transaction_hash": "0xb3a10c18dc554e98d712cae162beeff3c445716c3764aa57dab660e0812c9394"
     }
   ],
   "schema": "cellscript-order-amm-scenarios-v1",

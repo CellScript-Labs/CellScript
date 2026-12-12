@@ -1153,7 +1153,7 @@
     "release": "pending"
   },
   "scenario_evidence_manifest": "tests/fixtures/business_scenario_evidence.json",
-  "scenario_evidence_sha256": "0x4ca9db03b4240b1127934ef80ba58bfea37783c8df9049bc978b7c8188e1debe",
+  "scenario_evidence_sha256": "0x22ac78b7342660b0797a6cf0e048ea835cb3f3c4ce2a423b5231bc54c8d2cb62",
   "schema": "cellscript-business-corpus-v1",
   "status": "candidate"
 }

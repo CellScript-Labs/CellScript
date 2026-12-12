@@ -1,10 +1,10 @@
 {
   "artifact_identities": {
     "capacity": {
-      "artifact_hash": "0x063084680591ef8cfd365ac437f02dfa8c9906fb729095a49e5542ce10a55134",
-      "lowering_record_hash": "0xc4bdc1c954921add2bc0c48e8420bc9369de62374220ea6112d680e992326a91",
-      "source_map_hash": "0x6c9fbf91b6739c1f9be4e2d5228b75df33cb63617389db18b604d081f4316818",
-      "verified_bundle_id": "0x876252284caaf0572c5497d19275f912c30d47140cca1f3b553f7d6b206ba50a"
+      "artifact_hash": "0x4a5c2e2840b7320b074eb31c2d5f7d549181890f4437dde8a539f70130327eed",
+      "lowering_record_hash": "0x9c0fe12acfc70ed756dd80d21bf5d5a3da96d18aa8b91024a22435b1843df6f6",
+      "source_map_hash": "0xb63b0a8b41fae758a73450002a547c48eeaa41b708277eb0f13623ad82541f45",
+      "verified_bundle_id": "0x146d9c60c1fd48c72186d62f52d8f15bb692bee0870a71533cc89747122b9dfc"
     },
     "policy": {
       "artifact_hash": "0x7b9936214292d78942622436162bebbdf900c436af43b66875c9d78ec06e327f",
@@ -25,10 +25,10 @@
     {
       "expected_exit_code": 0,
       "outcome": "positive",
-      "raw_transaction_hash": "0x977bc0489facd8719f0ead5f6e3587f095219f470d20caf9f6efea04247ed9c7",
+      "raw_transaction_hash": "0x93e9b12482b6d919b3332bfa6d3f06e49e36e7876391176e505d14cc45e678ce",
       "rejection_stage": "ckb-vm",
       "scenario": "capacity_adjustment",
-      "serialized_transaction_hash": "0x0b0a008cc2f596bf2e6d02606a2c007477975f6bc57f7877ab23729282a04fb2"
+      "serialized_transaction_hash": "0xb9a7358a1185fcc8749388b4afb0d9d43d82987f59989289933fe5351bcc8c79"
     },
     {
       "expected_exit_code": 21,
