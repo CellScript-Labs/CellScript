@@ -55,6 +55,38 @@ struct LockArgsParamLayout {
     pointer: bool,
 }
 
+const ENTRY_SCRIPT_BUFFER_SIZE: usize = 1024;
+
+/// The script and its cursors must stay live across the call. Only a
+/// stand-alone Script.args decoder can omit the preceding witness buffer.
+#[derive(Clone, Copy)]
+struct EntryScriptFrame {
+    size: usize,
+    start: usize,
+    length: usize,
+    cursor: usize,
+    buffer: usize,
+    frame_size: usize,
+}
+
+impl EntryScriptFrame {
+    const MIXED: Self = Self::new(ENTRY_WITNESS_BUFFER_SIZE);
+    const SCRIPT_ONLY: Self = Self::new(0);
+
+    const fn new(witness_capacity: usize) -> Self {
+        // Retain the existing size slot and space before the saved return address.
+        const RESERVED: usize = 208;
+        let size = ENTRY_WITNESS_BUFFER_OFFSET + witness_capacity;
+        let start = size + 8;
+        let length = start + 8;
+        let cursor = length + 8;
+        let buffer = cursor + 8;
+        let frame_size = buffer + ENTRY_SCRIPT_BUFFER_SIZE + RESERVED + 8;
+        assert!(frame_size.is_multiple_of(16));
+        Self { size, start, length, cursor, buffer, frame_size }
+    }
+}
+
 fn lock_args_param_layout(ty: &IrType, enum_layouts: &HashMap<String, IrEnumLayout>) -> Option<LockArgsParamLayout> {
     let enum_width = match ty {
         IrType::Named(name) => enum_layouts.get(name).filter(|layout| layout.has_payload()).map(|layout| layout.encoded_size),
@@ -278,8 +310,13 @@ impl CodeGenerator {
         } else {
             ENTRY_WITNESS_BUFFER_SIZE
         };
-        let frame_size =
-            if compact { align_up(ENTRY_WITNESS_BUFFER_OFFSET + private_capacity + 8, 16) } else { ENTRY_WITNESS_FRAME_SIZE };
+        let script_only = policy_record_label.is_none()
+            && !decoder_only
+            && has_lock_args
+            && !has_witness_payload
+            && params.iter().all(|param| param.source == ParamSource::LockArgs);
+        let script = if script_only { EntryScriptFrame::SCRIPT_ONLY } else { EntryScriptFrame::MIXED };
+        let frame_size = if compact { align_up(ENTRY_WITNESS_BUFFER_OFFSET + private_capacity + 8, 16) } else { script.frame_size };
         let return_address_offset = frame_size - 8;
         self.entry_frame_sizes.insert(wrapper_label.to_string(), if decoder_only { 0 } else { frame_size as u32 });
         let loaded_label = self.fresh_label("entry_witness_loaded");
@@ -294,6 +331,8 @@ impl CodeGenerator {
         self.emit_label(wrapper_label);
         if policy_record_label.is_some() {
             self.emit(format!("# cellscript policy adapter: {wrapper_label} decodes preloaded record args for {target}"));
+        } else if script_only {
+            self.emit(format!("# cellscript entry abi: {wrapper_label} loads only Script.args for {target}"));
         } else {
             self.emit(format!(
                 "# cellscript entry abi: {} loads GroupInput#0 witness args for {} and falls back to GroupOutput#0",
@@ -315,7 +354,7 @@ impl CodeGenerator {
             self.emit_policy_preload_entry_args(has_witness_payload, private_capacity, &fail_label);
         }
         if has_lock_args {
-            self.emit_entry_load_script_args(&fail_label);
+            self.emit_entry_load_script_args(script, &fail_label);
         }
         if has_witness_payload {
             if policy_record_label.is_none() {
@@ -407,7 +446,7 @@ impl CodeGenerator {
                 let param_is_runtime_bound =
                     runtime_bound_param_indices.contains(&param_index) || matches!(param.ty, IrType::Ref(_) | IrType::MutRef(_));
                 if param.source == ParamSource::LockArgs {
-                    self.emit_entry_lock_args_param(&mut abi_index, param, outgoing_stack_arg_bytes, &fail_label);
+                    self.emit_entry_lock_args_param(script, &mut abi_index, param, outgoing_stack_arg_bytes, &fail_label);
                 } else if param_is_runtime_bound {
                     self.emit(format!("# cellscript entry abi: runtime-bound param {} is loaded from transaction cells", param.name));
                     self.emit_entry_abi_zero_arg(abi_index, outgoing_stack_arg_bytes);
@@ -541,7 +580,7 @@ impl CodeGenerator {
             self.emit(format!("j {}", fail_label));
             self.emit_label(&exact_size_label);
             if has_lock_args {
-                self.emit_entry_lock_args_exact_size_check(&fail_label);
+                self.emit_entry_lock_args_exact_size_check(script, &fail_label);
             }
             if !decoder_only {
                 self.emit_entry_call_target(target, outgoing_stack_arg_bytes);
@@ -555,7 +594,7 @@ impl CodeGenerator {
                 let param_is_runtime_bound =
                     runtime_bound_param_indices.contains(&param_index) || matches!(param.ty, IrType::Ref(_) | IrType::MutRef(_));
                 if param.source == ParamSource::LockArgs {
-                    self.emit_entry_lock_args_param(&mut abi_index, param, outgoing_stack_arg_bytes, &fail_label);
+                    self.emit_entry_lock_args_param(script, &mut abi_index, param, outgoing_stack_arg_bytes, &fail_label);
                 } else if param_is_runtime_bound {
                     self.emit(format!("# cellscript entry abi: runtime-bound param {} is loaded from transaction cells", param.name));
                     self.emit_entry_abi_zero_arg(abi_index, outgoing_stack_arg_bytes);
@@ -631,7 +670,7 @@ impl CodeGenerator {
             }
             callable_abi.layout.check_input_words(abi_index, target, "entry")?;
             if has_lock_args {
-                self.emit_entry_lock_args_exact_size_check(&fail_label);
+                self.emit_entry_lock_args_exact_size_check(script, &fail_label);
             }
             if !decoder_only {
                 self.emit_entry_call_target(target, outgoing_stack_arg_bytes);
@@ -914,7 +953,7 @@ impl CodeGenerator {
         }
     }
 
-    pub(super) fn emit_entry_load_script_args(&mut self, fail_label: &str) {
+    fn emit_entry_load_script_args(&mut self, script: EntryScriptFrame, fail_label: &str) {
         let loaded_label = self.fresh_label("entry_script_loaded");
         let buffer_ok_label = self.fresh_label("entry_script_buffer_ok");
         let total_ok_label = self.fresh_label("entry_script_total_ok");
@@ -924,25 +963,20 @@ impl CodeGenerator {
         let args_span_ok_label = self.fresh_label("entry_script_args_span_ok");
 
         self.emit("# cellscript entry abi: lock_args parameters are decoded from the executing Script.args bytes");
-        self.emit_load_script_syscall_to_offsets(
-            "entry_lock_args",
-            ENTRY_SCRIPT_SIZE_OFFSET,
-            ENTRY_SCRIPT_BUFFER_OFFSET,
-            ENTRY_SCRIPT_BUFFER_SIZE,
-        );
+        self.emit_load_script_syscall_to_offsets("entry_lock_args", script.size, script.buffer, ENTRY_SCRIPT_BUFFER_SIZE);
         self.emit(format!("beqz a0, {}", loaded_label));
         self.emit(format!("j {}", fail_label));
         self.emit_label(&loaded_label);
 
-        self.emit_stack_load("t0", ENTRY_SCRIPT_SIZE_OFFSET);
+        self.emit_stack_load("t0", script.size);
         self.emit(format!("li t1, {}", ENTRY_SCRIPT_BUFFER_SIZE + 1));
         self.emit("sltu t2, t0, t1");
         self.emit(format!("bnez t2, {}", buffer_ok_label));
         self.emit(format!("j {}", fail_label));
         self.emit_label(&buffer_ok_label);
 
-        self.emit_entry_load_u32_from_stack("t3", ENTRY_SCRIPT_BUFFER_OFFSET);
-        self.emit_stack_load("t0", ENTRY_SCRIPT_SIZE_OFFSET);
+        self.emit_entry_load_u32_from_stack("t3", script.buffer);
+        self.emit_stack_load("t0", script.size);
         self.emit("sub t2, t0, t3");
         self.emit(format!("beqz t2, {}", total_ok_label));
         self.emit(format!("j {}", fail_label));
@@ -954,7 +988,7 @@ impl CodeGenerator {
         self.emit(format!("j {}", fail_label));
         self.emit_label(&table_header_ok_label);
 
-        self.emit_entry_load_u32_from_stack("t4", ENTRY_SCRIPT_BUFFER_OFFSET + 12);
+        self.emit_entry_load_u32_from_stack("t4", script.buffer + 12);
         self.emit("li t1, 16");
         self.emit("sltu t2, t4, t1");
         self.emit(format!("beqz t2, {}", args_offset_min_ok_label));
@@ -966,7 +1000,7 @@ impl CodeGenerator {
         self.emit(format!("j {}", fail_label));
         self.emit_label(&args_offset_ok_label);
 
-        self.emit_sp_addi("t0", ENTRY_SCRIPT_BUFFER_OFFSET);
+        self.emit_sp_addi("t0", script.buffer);
         self.emit("add t0, t0, t4");
         self.emit_entry_load_u32_from_reg("t5", "t0", "t1");
         self.emit_add_immediate("t6", "t4", 4);
@@ -975,14 +1009,15 @@ impl CodeGenerator {
         self.emit(format!("beqz t2, {}", args_span_ok_label));
         self.emit(format!("j {}", fail_label));
         self.emit_label(&args_span_ok_label);
-        self.emit_stack_store_with_avoid("t6", ENTRY_SCRIPT_ARGS_START_OFFSET, &["t5"]);
-        self.emit_stack_store("t5", ENTRY_SCRIPT_ARGS_LEN_OFFSET);
+        self.emit_stack_store_with_avoid("t6", script.start, &["t5"]);
+        self.emit_stack_store("t5", script.length);
         self.emit("li t0, 0");
-        self.emit_stack_store("t0", ENTRY_SCRIPT_ARGS_CURSOR_OFFSET);
+        self.emit_stack_store("t0", script.cursor);
     }
 
-    pub(super) fn emit_entry_lock_args_param(
+    fn emit_entry_lock_args_param(
         &mut self,
+        script: EntryScriptFrame,
         abi_index: &mut usize,
         param: &IrParam,
         outgoing_stack_arg_bytes: usize,
@@ -997,16 +1032,16 @@ impl CodeGenerator {
         self.emit(format!("# cellscript entry abi: lock_args param {} consumes {} script arg byte(s)", param.name, width));
         let witness_cursor_live = ["t5", "t6"];
         let witness_and_script_cursor_live = ["t3", "t5", "t6"];
-        self.emit_stack_load_with_avoid("t3", ENTRY_SCRIPT_ARGS_CURSOR_OFFSET, &witness_cursor_live);
-        self.emit_stack_load_with_avoid("t4", ENTRY_SCRIPT_ARGS_LEN_OFFSET, &witness_and_script_cursor_live);
+        self.emit_stack_load_with_avoid("t3", script.cursor, &witness_cursor_live);
+        self.emit_stack_load_with_avoid("t4", script.length, &witness_and_script_cursor_live);
         self.emit_add_immediate("t1", "t3", width);
         self.emit("sltu t2, t4, t1");
         self.emit(format!("beqz t2, {}", bytes_ok_label));
         self.emit(format!("j {}", fail_label));
         self.emit_label(&bytes_ok_label);
-        self.emit_stack_load_with_avoid("t4", ENTRY_SCRIPT_ARGS_START_OFFSET, &witness_and_script_cursor_live);
+        self.emit_stack_load_with_avoid("t4", script.start, &witness_and_script_cursor_live);
         self.emit("add t4, t4, t3");
-        self.emit_sp_addi("t0", ENTRY_SCRIPT_BUFFER_OFFSET);
+        self.emit_sp_addi("t0", script.buffer);
         self.emit("add t0, t0, t4");
 
         if pointer {
@@ -1022,16 +1057,16 @@ impl CodeGenerator {
             *abi_index += 1;
         }
 
-        self.emit_stack_load_with_avoid("t3", ENTRY_SCRIPT_ARGS_CURSOR_OFFSET, &witness_cursor_live);
+        self.emit_stack_load_with_avoid("t3", script.cursor, &witness_cursor_live);
         self.emit_large_addi_with_avoid("t3", "t3", width as i64, &witness_cursor_live);
-        self.emit_stack_store_with_avoid("t3", ENTRY_SCRIPT_ARGS_CURSOR_OFFSET, &witness_cursor_live);
+        self.emit_stack_store_with_avoid("t3", script.cursor, &witness_cursor_live);
     }
 
-    pub(super) fn emit_entry_lock_args_exact_size_check(&mut self, fail_label: &str) {
+    fn emit_entry_lock_args_exact_size_check(&mut self, script: EntryScriptFrame, fail_label: &str) {
         let exact_label = self.fresh_label("entry_lock_args_exact_size_ok");
         self.emit("# cellscript entry abi: reject trailing Script.args bytes after typed lock_args");
-        self.emit_stack_load("t0", ENTRY_SCRIPT_ARGS_CURSOR_OFFSET);
-        self.emit_stack_load("t1", ENTRY_SCRIPT_ARGS_LEN_OFFSET);
+        self.emit_stack_load("t0", script.cursor);
+        self.emit_stack_load("t1", script.length);
         self.emit("sub t2, t1, t0");
         self.emit(format!("beqz t2, {}", exact_label));
         self.emit(format!("j {}", fail_label));

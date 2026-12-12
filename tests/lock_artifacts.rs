@@ -273,3 +273,102 @@ fn failure_abi_round_trips_and_binds_signed_assignments() {
     assert_eq!(abi.assignments.iter().map(|v| v.exit).collect::<Vec<_>>(), [7, -128]);
     compiled.validate().unwrap();
 }
+
+fn script_args_exit(code: &[u8], args: &[u8]) -> i8 {
+    let mut context = Context::new_with_deterministic_rng();
+    let program = context.deploy_cell(Bytes::copy_from_slice(strip_vm_abi_trailer(code)));
+    let lock = context.build_script(&program, Bytes::copy_from_slice(args)).unwrap();
+    let cell = packed::CellOutput::new_builder().lock(lock).capacity(200_000_000_000u64).build();
+    let prev = context.create_cell(cell.clone(), Bytes::new());
+    let tx = TransactionBuilder::default()
+        .input(packed::CellInput::new_builder().previous_output(prev).build())
+        .output(cell)
+        .output_data(Bytes::new().pack())
+        .witness(Bytes::from_static(b"opaque external bytes").pack())
+        .build();
+    let tx = context.complete_tx(tx);
+    let Err(error) = context.verify_tx(&tx, 10_000_000) else { return 0 };
+    let script = error.root_cause().downcast_ref::<TransactionScriptError>().unwrap();
+    let ScriptError::ValidationFailure(_, code) = script.script_error() else { panic!("unexpected script failure: {error}") };
+    *code
+}
+
+#[test]
+fn script_args_only_keep_fixed_pointers_and_outgoing_words_in_a_smaller_frame() {
+    let source = r#"module fixed_arguments;
+lock unlock(lock_args first: Hash, lock_args second: Hash, lock_args wide: u128,
+            lock_args small: u8, lock_args medium: u16, lock_args last: u64) {
+    require first == second;
+    require wide == 18446744073709551617;
+    require small == 7;
+    require medium == 513;
+    require last == 19;
+    true
+}"#;
+    let args =
+        [[0x23u8; 64].as_slice(), &((1u128 << 64) + 1).to_le_bytes(), &[7], &513u16.to_le_bytes(), &19u64.to_le_bytes()].concat();
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let result = compile_artifact(
+            source,
+            CompileOptions { diagnostics, ..options() },
+            ArtifactDeclaration::single_lock_group("fixed", "unlock"),
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        let mut record = result.verified_lowering_record.clone().unwrap();
+        let wrapper = record.entries.iter().position(|e| e.name == "_cellscript_entry").unwrap();
+        assert_eq!(record.entries[wrapper].frame_size_bytes, 1280 + 16);
+        let metadata = serde_json::to_vec(&result.metadata).unwrap();
+        let map = serde_json::to_vec(result.source_artifact_map.as_ref().unwrap()).unwrap();
+        let check = |record: &_| {
+            cellscript_artifact_checker::check_bundle(
+                &result.artifact_bytes,
+                &metadata,
+                &serde_json::to_vec(record).unwrap(),
+                &map,
+                &Default::default(),
+            )
+        };
+        check(&record).unwrap();
+        record.entries[wrapper].frame_size_bytes -= 16;
+        assert!(check(&record).is_err());
+        assert!(result.metadata.locks[0].entry_witness_args(&[]).unwrap().is_empty());
+        assert_eq!(script_args_exit(&result.artifact_bytes, &args), 0);
+        for offset in [0, 32, 64, 72, 80, 81, 83, 90] {
+            let mut changed = args.clone();
+            changed[offset] ^= 1;
+            assert_eq!(script_args_exit(&result.artifact_bytes, &changed), 5, "offset {offset}");
+        }
+        assert_eq!(script_args_exit(&result.artifact_bytes, &args[..90]), 25);
+        assert_eq!(script_args_exit(&result.artifact_bytes, &[args.as_slice(), &[0]].concat()), 25);
+    }
+}
+
+#[test]
+fn script_args_only_retain_the_full_load_script_bound() {
+    let source = "module large_parameter; lock unlock(lock_args payload: [u8; 971]) { require payload[970] == 7; true }";
+    let result = compile_artifact(
+        source,
+        options(),
+        ArtifactDeclaration::single_lock_group("large", "unlock"),
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    result.validate().unwrap();
+    let wrapper = result.verified_lowering_record.as_ref().unwrap().entries.iter().find(|e| e.name == "_cellscript_entry").unwrap();
+    assert_eq!(wrapper.frame_size_bytes, 1280);
+    // The canonical Script adds 53 bytes to the argument array.
+    assert_eq!(script_args_exit(&result.artifact_bytes, &[7; 970]), 25);
+    assert_eq!(script_args_exit(&result.artifact_bytes, &[7; 971]), 0);
+    assert_eq!(script_args_exit(&result.artifact_bytes, &[7; 972]), 25);
+    let mixed = compile_artifact(
+        SOURCE,
+        options(),
+        ArtifactDeclaration::single_lock_group("mixed", "unlock"),
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    let wrapper = mixed.verified_lowering_record.as_ref().unwrap().entries.iter().find(|e| e.name == "_cellscript_entry").unwrap();
+    assert_eq!(wrapper.frame_size_bytes, 5376);
+}

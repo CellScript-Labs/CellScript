@@ -148,20 +148,6 @@ const ENTRY_WITNESS_HEADER_SIZE: usize = 8;
 const ENTRY_WITNESS_SIZE_OFFSET: usize = 0;
 const ENTRY_WITNESS_BUFFER_OFFSET: usize = 8;
 const ENTRY_WITNESS_BUFFER_SIZE: usize = crate::MAX_ENTRY_WITNESS_ARGS_BYTES;
-const ENTRY_SCRIPT_SIZE_OFFSET: usize = ENTRY_WITNESS_BUFFER_OFFSET + ENTRY_WITNESS_BUFFER_SIZE;
-const ENTRY_SCRIPT_ARGS_START_OFFSET: usize = ENTRY_SCRIPT_SIZE_OFFSET + 8;
-const ENTRY_SCRIPT_ARGS_LEN_OFFSET: usize = ENTRY_SCRIPT_ARGS_START_OFFSET + 8;
-const ENTRY_SCRIPT_ARGS_CURSOR_OFFSET: usize = ENTRY_SCRIPT_ARGS_LEN_OFFSET + 8;
-const ENTRY_SCRIPT_BUFFER_OFFSET: usize = ENTRY_SCRIPT_ARGS_CURSOR_OFFSET + 8;
-const ENTRY_SCRIPT_BUFFER_SIZE: usize = 1024;
-// Reserved local-frame space keeps the entry trampoline's buffers isolated
-// from its saved return address and preserves the v1 frame contract.
-const ENTRY_WITNESS_RESERVED_FRAME_BYTES: usize = 208;
-const ENTRY_WITNESS_FRAME_SIZE: usize =
-    ENTRY_SCRIPT_BUFFER_OFFSET + ENTRY_SCRIPT_BUFFER_SIZE + ENTRY_WITNESS_RESERVED_FRAME_BYTES + core::mem::size_of::<u64>();
-const ENTRY_WITNESS_RA_OFFSET: usize = ENTRY_WITNESS_FRAME_SIZE - 8;
-const _: () = assert!(ENTRY_SCRIPT_BUFFER_OFFSET + ENTRY_SCRIPT_BUFFER_SIZE <= ENTRY_WITNESS_RA_OFFSET);
-const _: () = assert!(ENTRY_WITNESS_FRAME_SIZE.is_multiple_of(16));
 
 #[derive(Debug, Clone, Copy)]
 struct RuntimeSyscallAbi {

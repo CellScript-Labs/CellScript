@@ -124,18 +124,19 @@ from an author's identifier spelling.
 
 ## Compiler Buffer And Frame Bounds
 
-The generated entry trampoline has a 4096-byte local witness decode buffer and
-a 1024-byte local `Script` buffer. These are CellScript process-safety limits,
-not CKB consensus limits. A witness that cannot fit the local decode buffer is
-rejected before copying.
+An ordinary entry with only `lock_args` parameters loads the executing Script
+into a 1,024-byte buffer. Its 1,280-byte frame omits the unused witness buffer.
+The limit covers the complete serialized Script. A parameter list that also
+requires a witness keeps the 5,376-byte frame with disjoint Script and
+4,096-byte witness buffers. The wrapper rejects an oversized load. These local
+limits are specific to the compiler. The CKB witness vector can also contain
+unrelated bytes consumed by other scripts.
 
-The trampoline frame size is derived from the two buffers, their size/cursor
-slots, 208 reserved ABI bytes, and the saved return address. It is currently
-5376 bytes and 16-byte aligned. The return-address offset is derived from that
-frame size rather than maintained as an independent magic number. Outgoing
-arguments beyond `a7` are staged below the current frame, then exposed by the
-caller's stack adjustment; a callee prologue grows in the opposite direction
-and cannot overlap the entry buffers.
+Both frames retain the size and cursor slots, 208 reserved bytes and the
+saved return address. The frame size determines the return-address offset.
+Arguments beyond `a7` use a separate 16-byte-aligned outgoing area below
+the frame. The lowering record includes that area in the wrapper extent.
+Private policy adapters have separate bounds for their selected records.
 
 ## Parameter Order
 

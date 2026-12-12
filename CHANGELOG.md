@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Lock entries with only `lock_args` omit the 4,096-byte witness reservation.
+The [entry frame](docs/CELLSCRIPT_ENTRY_WITNESS_ABI.md#compiler-buffer-and-frame-bounds)
+retains its Script size bound, argument checks and 16-byte alignment. Rebuild
+the ELF and sidecars together. Cache generation v362 separates these products.
+
 Development continues on `0.40`, renamed from `0.36`. Artifact verification
 applies bounded reads to relocated source files as well as the original paths.
 Metadata schema 80 requires `cellscript-ckb-runtime-access-provenance-v2`.
