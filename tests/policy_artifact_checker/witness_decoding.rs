@@ -64,6 +64,38 @@ fn single_entry_source_fixture(source: &str, diagnostics: cellscript::CompilerDi
 }
 
 #[test]
+fn single_entry_codec_separates_live_parameter_spills_from_compact_scalar_temporaries() {
+    let fixture = single_entry_source_fixture(
+        "module compact_reception;
+         public action verify(witness a: u64, witness b: u64, witness c: u64, witness d: u64) {
+             require accepted(a, b, c, d);
+         }
+         private fn accepted(a: u64, b: u64, c: u64, d: u64) -> bool {
+             return a == b && c == d;
+         }",
+        cellscript::CompilerDiagnostics::default(),
+    );
+    let owner = fixture.record.entries.iter().find(|entry| entry.name == "verify").unwrap();
+    let entry = fixture.record.typed_semantics.entries.iter().find(|entry| entry.id == owner.id).unwrap();
+    assert_eq!(entry.params.len(), 4);
+    assert!(entry.locals.len() as u64 * 8 > u64::from(owner.frame_size_bytes) - 16);
+    fixed_external_codec(&fixture).unwrap();
+    for (index, source_id) in [(0, 4), (4, 0), (4, 256)] {
+        let mut changed = fixture.clone();
+        let typed = changed.record.typed_semantics.entries.iter_mut().find(|entry| entry.id == owner.id).unwrap();
+        typed.locals[index].source_id = source_id;
+        changed.rebind_layered_identities();
+        assert_eq!(fixed_external_codec(&changed).unwrap_err().code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+    }
+    let prologue = fixture.record.blocks.iter().find(|block| block.id == owner.entry_block).unwrap().range;
+    let elf = parse_elf(&fixture.artifact, CheckerBudgets::default().instructions).unwrap();
+    let spill = elf.instructions.iter().find(|word| prologue.contains(word.address) && word.word == 0x00a13023).unwrap();
+    let mut changed = fixture.clone();
+    changed.replace_machine_word(spill.address, spill.word | (1 << 20));
+    assert!(fixed_external_codec(&changed).unwrap_err().message.contains("actual ABI register spill"));
+}
+
+#[test]
 fn single_entry_codec_proves_large_frame_reception_and_binds_argument_spills() {
     let fixture = single_entry_source_fixture(
         "module wide_scalar_reception;

@@ -98,14 +98,25 @@ pub(super) fn check(
     }
     let cells = fields.map(|fields| fields.storage().cells()).unwrap_or_default();
     let scalar_end = cells.iter().filter(|cell| cell.entry == entry.id).map(|cell| cell.size_offset).min().unwrap_or(frame - 16);
+    if entry.locals.len() > 256 || entry.params.len() > 8 {
+        return Err(invalid("external entry exceeds the local or parameter budget"));
+    }
+    // Source IDs identify values. Only ABI parameters are simultaneously live
+    // on entry. A compact scalar body can reuse their slots after the last use.
+    // Direct Cell storage keeps its separate uncompressed layout proof.
+    let compact_scalars = entry.cell_bindings.is_empty()
+        && entry.locals.iter().enumerate().all(|(index, local)| {
+            local.source_id == index as u64
+                && u64::from(local.id) == local.source_id
+                && matches!(local.ty.as_str(), "bool" | "u8" | "u16" | "u32" | "u64" | "i32")
+        });
     let mut source_ids = BTreeSet::new();
-    if entry.locals.len() > 256
-        || entry.locals.iter().any(|local| {
-            !source_ids.insert(local.source_id)
-                || local.source_id.checked_mul(8).and_then(|slot| slot.checked_add(8)).is_none_or(|end| end > u64::from(scalar_end))
-        })
-    {
-        return Err(invalid("external local source IDs duplicate or escape their scalar frame"));
+    for local in &entry.locals {
+        let parameter = entry.params.iter().any(|parameter| parameter.binding_id == local.id);
+        let in_frame = local.source_id < u64::from(scalar_end / 8);
+        if !source_ids.insert(local.source_id) || (!in_frame && (!compact_scalars || parameter)) {
+            return Err(invalid("external local source IDs duplicate or escape their scalar frame"));
+        }
     }
     let mut expected = Vec::new();
     let mut slots = BTreeSet::new();

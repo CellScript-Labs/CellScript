@@ -34,11 +34,20 @@ checked module projection; a coincidental scalar width does not create ownership
 Each external action admits at most one directly bound non-output Cell. Witness
 parameters use u8/u16/u32/u64/i32 scalar transport. No references, common-check
 call ABI, hidden results, Script.args decoder or output Cell encoder belongs to
-this profile. Actual source-ID locals must have disjoint bounded frame slots;
-all initial argument-register spills and the Cell size spill must agree with
-those slots. Incoming flow cannot skip or repeat this reception. Parameters
-remain limited to eight machine argument registers and a compact <=2047-byte
-frame. Existing decoder/Cell budgets and aggregate bundle ceilings remain intact.
+this profile. Every incoming parameter and Cell size must have a distinct,
+in-frame spill matching the actual register and slot. Incoming flow cannot
+skip or repeat this reception. The checker verifies large stack displacements
+against the actual prologue. The limits remain eight argument registers and
+256 local identities, with separate decoder, Cell and bundle budgets.
+
+For a scalar-only entry without Cell bindings, a temporary result can reuse
+an argument slot after its last use. The checker permits such entries with
+dense, unique source IDs matching their typed local IDs. It bounds every
+parameter spill independently. For example, a four-word call followed by a
+boolean result can occupy four words plus the saved registers. The external
+codec proves initial reception only. It makes no claim about the subsequent
+lifetime of a temporary. Direct Cell storage still requires the uncompressed
+local layout and independently checked size and buffer boundaries.
 
 The certificate establishes this initial external reception and bitpattern
 layout boundary. It does not prove application predicates, source-to-machine
