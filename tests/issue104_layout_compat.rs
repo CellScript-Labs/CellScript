@@ -91,6 +91,20 @@ const COMPACT_SCALAR_FRAME_HASHES: [(&str, &str); 2] = [
     ("scalar_cfg/unoptimized", "25066d747bf1f3fc1102ca331cd4099ac63230647fd6b47c3ed7ff596ed58bd4"),
 ];
 
+// Removing unused type descriptors changes the read-only data extent.
+// Keep the previous layouts above and check the exact reduction per profile.
+const REMOVED_TYPE_DESCRIPTORS: [(&str, u64, &str); 9] = [
+    ("document_cache_scalar_forwarding/default", 24, "06a66fc73c27470a70868582b2b67a2ed5aef9b149630a56d981e990f068bb84"),
+    ("document_cache_scalar_forwarding/unoptimized", 24, "833f9667346d4a5a775b9ede20139bf94f2e72d3832e2bbc80fb574bb7467e55"),
+    ("document_product_sum_relation/default", 24, "ef50808022c8cde59cf05d33dece102b36a0acd733fdd5e2a5e92aae43013e03"),
+    ("document_product_sum_relation/unoptimized", 24, "7f6620689d949cd61f11f80deaaaa2c76c626c0f970f445f636c353d2536f5f2"),
+    ("nested_migration/default", 80, "a84a24793a55a584c9b887168f5e72373ff2d74cad3ff47fdf561ad5bf5de8f8"),
+    ("nested_migration/unoptimized", 80, "04187367b8c9d7559bcafd689fe81d50a44d8eda2d82843c2c6e1100cec95193"),
+    ("typed_cell_predicate/default", 32, "bca03052f9acbf4a4b5e34da58ec22bd99a1b465474df50686a8e731c288de2c"),
+    ("typed_cell_predicate/unoptimized", 32, "1f55c55206734f406f02588462d2a71228493df484685937d0b755057cde7dcd"),
+    ("wide_record_return/unoptimized", 40, "d6bed3c96f6548b2708f3a68f301cbaeba0b89a3d6412fe6ac69e039c79b56fb"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -207,6 +221,12 @@ fn ordinary_source_layout_matches_frozen_baseline() {
     }
     for (name, sha256) in COMPACT_SCALAR_FRAME_HASHES {
         cases.get_mut(name).unwrap()["elf_sha256"] = json!(sha256);
+    }
+    for (name, removed_bytes, sha256) in REMOVED_TYPE_DESCRIPTORS {
+        let entry = cases.get_mut(name).unwrap();
+        let previous = entry["elf_bytes"].as_u64().unwrap();
+        entry["elf_bytes"] = json!(previous.checked_sub(removed_bytes).unwrap());
+        entry["elf_sha256"] = json!(sha256);
     }
     assert_eq!(actual, expected, "ordinary layout diverged from the recorded ELF or checker expectations");
 }
