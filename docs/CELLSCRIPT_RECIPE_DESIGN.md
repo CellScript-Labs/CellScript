@@ -488,14 +488,22 @@ Position. The existing comparison checks the principal, refunds and tick
 leaves against separate pool creation and first-range provision.
 
 On CellScript `2055a930f4f04c629f09c78faed5c32e8a9104b1`, the split and
-unified liquidity lanes, four-wallet batch and funded genesis matched
-106 signed commitments per mode from `7dff15783da85e7d642bf5ae498538161875013d`.
-The packed transactions, observed input Cells, fees and deployed ELFs
-matched. The four-wallet lane also reproduced the original one-command
-preflight and six signed rejections in both modes. Its eight-command
+unified liquidity lanes, four-wallet batch, funded genesis, delegated
+payment and credit forfeiture matched the fixture at
+`7dff15783da85e7d642bf5ae498538161875013d`. Each mode reproduced
+198 signed commitments and eight dry-run rejections, including the
+observed input Cells, fees and deployed ELFs. The four-wallet lane
+also reproduced the original one-command preflight. Its eight-command
 settlement used 9,005,174 cycles, 8,971 signed bytes and 4,662 witness
 bytes under the existing ceilings of 16,000,000 cycles, 14,336 signed
 bytes and 10,240 witness bytes.
+
+The six paired checkers replayed 33 frozen Developer bundles and
+independently verified 41 Architect ELF instances. The delegated payment
+and credit forfeiture checkers reconciled both wallet balances and the
+pool reserves against the signed Cells. The funded-genesis checker
+reconciled the initial Position and both asset refunds against the
+sequential fixture.
 
 [Wallet Recipe](../examples/ckb-sdk-builder/examples/finance_node/concentrated_wallet_recipe.rs) · [Command boundary evidence](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#signed-command-boundaries-and-competing-nonces)
 
@@ -1293,4 +1301,4 @@ compare exact Cells and signed bytes for equivalent candidates, reconcile
 the independent ledger, and retain the existing two-mode artifact and
 resource evidence. The business calculations remain in their existing
 domain components throughout the builder migration.
-[DeFi acceptance record](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md)
+[DeFi acceptance record](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#defi-acceptance-after-the-recipe-migration)

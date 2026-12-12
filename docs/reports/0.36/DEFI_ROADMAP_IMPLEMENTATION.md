@@ -7817,3 +7817,126 @@ The solvency report SHA-256 digests are
 for partitioned verification and
 `a2def4b424b5373d563421682dd04dd7a7bf8eb29fd74c7c0655ef37a3b175a3`
 for complete replay.
+
+## DeFi acceptance after the Recipe migration
+
+The paired acceptance ran from CellScript
+`2055a930f4f04c629f09c78faed5c32e8a9104b1`, with CKB 0.207.0 at
+`f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust v5.1.0 at
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Both modes used the same
+finance application and compiler binaries. Each run kept its compiler
+snapshot intact. The fourteen pairs cover the ten roadmap acceptance
+lanes, three additional concentrated wallet settlement lanes, and the
+non-financial Work Order. The paired checkers replayed 74 frozen
+Developer bundles and independently verified 98 Architect ELF instances.
+[DeFi roadmap](https://talk.nervos.org/t/cellscript-roadmap-expanding-the-frontier-of-ckb-native-defi/10936) · [FIN-29](https://github.com/CellScript-Labs/CellScript/issues/79)
+
+### Catalog and signed settlement
+
+Both two-pool receipt designs compared full discovery with creation
+coordinate reuse on the orphaned branch, after rollback and on the
+replacement branch. The recovered pool and reserve identities, quote
+and final signed settlement agreed. Reuse read zero origin blocks at
+each checkpoint, compared with 34, 31 and 35 for full discovery. These
+counts exclude the shared Cell index replay. The SDK selects reuse for
+creation records whose coordinates are proved at the retained common
+block. The bounded scan handles the remaining origins.
+Each independent solvency run reconciled 20 committed checkpoints and
+six rejections. [Catalog recovery](#catalog-origin-reuse-across-a-chain-reorganization)
+
+The four-wallet Recipe admitted the one-command preflight and settled
+all eight commands. The zero- and nine-command candidates and the
+failed selected rebalance were rejected. Both Position migration receipt
+designs rebuilt the original command after the destination predecessor
+changed. The signed intent replay covered execution winning the nonce
+race and revocation winning it. The independent checks reconciled the
+resulting wallet, pool and Position balances from the signed Cells. The
+rebuilt detached intent used 7,796,422 cycles, 3,400 signed bytes and 413
+witness bytes. Three dry-run controls used a different canonical HeaderDep
+from each node. Their other raw transaction fields matched, and both nodes
+reported the expected rejection. [Signed command fixtures](#signed-command-boundaries-and-competing-nonces)
+
+### Chain time, wallet deadlines and observations
+
+The six absolute and relative `since` cases met their lower bounds on the
+pinned node. The absolute timestamp candidate and the historical
+HeaderDep control each used values derived from their own node. The
+historical HeaderDep control still entered a block after the wallet's
+local cutoff. The wallet deadline governs the wallet's own construction
+and submission decision. The relay controls showed what happens when
+an already signed candidate reaches the node.
+
+The reader rejected observations beyond the caller's maximum coverage
+age and returned `SnapshotChanged` when a quote from the previous branch
+was checked against the replacement tip. The price replay recovered the
+rollback checkpoint and the replacement observation. The rollback
+notified both Position subscribers. Re-inclusion notified the subscriber
+whose Position was spent. Subscription delivery is an off-chain view of
+the indexed chain at application-selected tips. The independent check
+traced the signed closure to its predecessor, refund output and network
+fee. [Time and recovery fixtures](#time-price-history-and-position-recovery)
+
+### Composition and resource evidence
+
+The wallet Recipes reconstructed six existing fixtures, matching 198
+signed commitments and eight dry-run rejections per mode. They preserved
+the physical inputs, receipts, fees and signed outputs. The Work Order
+checked a separate producer and two readers in a single signed
+transaction. Its nested allocation split ten units across two
+outputs and bound the readers to the same typed result. The layout and
+result bindings used the ordinary ProtocolBundle and the actual
+executing Script groups. The fixture's planning outcomes apply to its
+bounded roles and explicit resource inputs. [Recipe design and bounded planning](../../CELLSCRIPT_RECIPE_DESIGN.md)
+
+The broader regression at `7dff15783da85e7d642bf5ae498538161875013d`
+ran 68 pairs and recorded 1,448 commitments per mode. The Developer
+reports carried Recipe evidence on 677 commitments across wallet,
+range, Claim, Hook, accounting, intent, routing and migration fixtures.
+Its fee regressions reconciled both custody models and both extension
+deployments. Fiber's separate CKB
+0.210.0 fixture checked four fills and the signed inventory rebalance
+against its actual channel-closing outputs. [Fee, Claim and extension evidence](../../CELLSCRIPT_RECIPE_DESIGN.md#concentrated-fee-policy-and-extension-settlement) · [Fiber RFQ and inventory evidence](DEFI_FIBER_RFQ.md)
+
+| Settlement | Cycles | Signed bytes | Witness bytes | Fixture ceilings in the same order |
+| --- | ---: | ---: | ---: | --- |
+| Two-pool Position batch, partitioned | 17,065,443 | 18,121 | 8,624 | 28,000,000 / 20,480 / 13,312 |
+| Two-pool Position batch, complete replay | 19,827,878 | 18,121 | 8,624 | 28,000,000 / 20,480 / 13,312 |
+| Eight-command batch | 9,005,174 | 8,971 | 4,662 | 16,000,000 / 14,336 / 10,240 |
+| Funded pool genesis | 2,219,295 | 3,108 | 237 | 5,000,000 / 4,096 / 512 |
+| Delegated payment | 7,009,820 | 7,115 | 3,753 | 9,000,000 / 12,288 / 8,192 |
+| Credit forfeiture | 7,083,877 | 7,131 | 3,769 | 9,000,000 / 12,288 / 8,192 |
+| Rebuilt Position migration, split receipt | 5,019,523 | 10,810 | 5,063 | 12,000,000 / 16,384 / 8,192 |
+| Rebuilt Position migration, unified receipt | 4,914,807 | 10,423 | 5,019 | 12,000,000 / 16,384 / 8,192 |
+| Re-included closure, split receipts | 1,692,623 | 889 | 129 | 1,900,000 / 1,800 / 256 |
+| Re-included closure, unified receipt | 1,692,443 | 852 | 129 | 1,900,000 / 1,800 / 256 |
+| Work Order split | 1,663,569 | 1,564 | 149 | 5,000,000 / 2,048 / 256 |
+
+### Archive identities
+
+Both modes reported the same application and compiler BLAKE2b hashes.
+
+- Application `0xcf0d7f48d354b77750bfc3bcb2ecbab9fd7d0cfef2be241a8ae90dee1f8660b5`
+- Compiler `0xcebfdbe592b5a022b1fbb8115aeb0deb3ceb44a6ac78e874e7cc3a2e59aec9b2`
+
+| Node lane | Developer report SHA-256 | Architect report SHA-256 |
+| --- | --- | --- |
+| `concentrated-credit-forfeiture` | `324b3f8f1694c67b2588e421aa9ad7f696428a70ab1cccf68161295842644320` | `6faf22f2d1ff6f4c2fdd8241570f45eb383fc52c2ed3a594d029ffce121b3fd5` |
+| `concentrated-delegated-payment` | `132f8a2e9cd6f5590b18917f03cd809228a8938eb3032ee8275a467a895ec8d5` | `28f2de9fab81258264c7b43608cce32a2f2e1dea0579be589d048c3ddcf87d68` |
+| `concentrated-funded-genesis` | `34ea68a856253fe862f3a1ef344fe97fdbb7a418c322f9da1e0f50f7ac62f24e` | `32bc728749acdd3d7e048f6e0a7e3ee76dc6bbb216956ba6779d77f0bf4a58f4` |
+| `concentrated-multi-position-batch` | `b9e6e40ded121bfc8b2442533241c8bb9ad32a075e00d7c4e8617477d0d83583` | `3f6f7c55c28a6fce903df420e7208f386d8b934c368dd6bc64269e7645493b37` |
+| `concentrated-multi-position-batch-replay` | `de565b2be90452b9aab521a376b9d4fe914d77fe0b5cef5bec91f746725d9b05` | `6b2b5145f77e14182d442ae1f578c64a481784bc17a738d5d14c07309d121878` |
+| `concentrated-ordered-batch` | `46b2bee08602bffa67eeaa764345d3fdb179a791ed5f5e1e40cc6b566101ac17` | `9ea8e6ef23cbb1d6faaff7cfbec5e1a92bb219a33877bee5d97a41d0c38971cd` |
+| `concentrated-pool` | `4d181e376673237f24c4d55bc1d25746c42bf900bbf813f65b309405f193f32d` | `fac19a07ba0137c400a14c49b3e770d8502fa29c41ea1e9d40bf2cbab142bb16` |
+| `concentrated-position-migration-split` | `5ce7224cce833383e6ca6dffe364097f82f5c69232a3c742a44c17cbc7cd9afc` | `3d5a72fd42ae451e9ee899bb80d9c9f95ed35eba8592e5040eb02df62b4123a6` |
+| `concentrated-position-migration-unified` | `787d8b0e9b584608072b695b228f5a912c2415b5ff591a27e1a3943a79cc3f62` | `153c3fb849ff732d50a601bc1d750dbac8759a523916b0dda253158ff1334271` |
+| `concentrated-unified` | `b7a322f5036347f92977ef1f9e29f1bf2a931fcec44b3550f49d78cd400f7126` | `ffe5f78cf9f4f9b84f66ab9fe499ff329ee03eb06a535ec8fab67d17b14c62f8` |
+| `signed-intent` | `766ad430ca4a54af9b78153fab1df499d41dbac46d07087bd50c3c49db4d3a1d` | `98d5dce94285176448b203dfa3e309fb98b9cc6a54bc54584be1338dc33a4778` |
+| `temporal` | `39e8d8053db78d1c0f35204637f10fda922c3bf39e4f610c923cb44b111c8a62` | `ac25e18cd43a3c578e5e0dba671bd2079ed6bc3009c498a36fc7fc8c032d3ec5` |
+| `wallet-deadlines` | `db5063db56b8850396dc50eebaad8e184ea11b34e10566c0947761dbd5a6bf2c` | `eeeed7470ce42fa5e378dffcd281b1cb121da309497d1030698774e80a111487` |
+| `work-order-recipe` | `e52e74a36635d61a2d3f16eb15edabba1a85d274d21422d78ca7e6c9e976f9a4` | `391e0663dd543130d4c086608ed4c0bcc707ac2276eea6fa58fe279e30aeb9fc` |
+
+The independent catalog solvency report SHA-256 digests are
+`c1ce16e7c05512387d0f60ddcb462aa2436d562eebc2bf22454e76fb0396849c`
+for partitioned verification and
+`4ea8afaebe2a66e34335c1e25c017785a754c04e6c2a8bce91d8b25c4acd1460`
+for complete replay.
