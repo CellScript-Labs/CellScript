@@ -895,18 +895,20 @@ The mixed pair binds the Claim debit to its selected leg, and the paired
 checker reads that order from the signed receipt. The Type and exact-child
 deployments use the same composition for the generated campaign.
 
-The Developer baseline comparison used CellScript
-`7dff15783da85e7d642bf5ae498538161875013d` and its predecessor fixture
+The Developer and Architect runs used CellScript
+`7dff15783da85e7d642bf5ae498538161875013d` and compared against the earlier fixture at
 `e7c75e4add1c0c5c34aea7488676d901243ff05a` with CKB 0.207.0 at
 `f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust v5.1.0 at
-`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. All 15 lanes matched 298
-signed commitments and 99 dry-run rejections, including the same
-input Cells, fees and deployed ELFs. The concentrated fee Recipes
-constructed 192 of the commitments. The comparison includes both
-custody designs, both extension deployments and the generated campaign
-at seed 8231. The paired checks reuse the independent fee and campaign
-ledgers and verify the Recipe's slot and entry claims against the
-admitted ProtocolBundles.
+`1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Each mode matched the earlier
+builder's 298 signed commitments and 99 dry-run rejections across 15
+lanes, including the input Cells, fees and deployed ELFs. The concentrated
+fee Recipes constructed 192 commitments per mode. The comparison
+includes both custody designs, both extension deployments and the
+generated campaign at seed 8231. Seed 4410178 added 58 commitments and
+six dry-run rejections per mode across the two extension deployments.
+These also matched the earlier builder. The paired checkers reconcile
+the signed fee and campaign ledgers and verify Recipe slots and entries
+against the admitted ProtocolBundles.
 
 | Recipe operation | Peak pool cycles | Peak signed bytes | Peak witness bytes | Fixture ceilings in the same order |
 | --- | ---: | ---: | ---: | --- |
@@ -914,7 +916,7 @@ admitted ProtocolBundles.
 | Governed swap | 5,809,071 | 8,041 | 2,766 | 6,000,000 / 8,192 / 4,096 |
 | Protocol fee collection | 3,054,103 | 4,794 | 445 | 6,000,000 / 8,192 / 4,096 |
 | Two-wallet extension pair | 8,204,530 | 9,831 | 4,991 | 12,000,000 / 12,288 / 8,192 |
-| Mixed wallet and Claim pair | 8,780,858 | 10,958 | 5,159 | 12,000,000 / 12,288 / 8,192 |
+| Mixed wallet and Claim pair | 8,796,490 | 10,958 | 5,159 | 12,000,000 / 12,288 / 8,192 |
 
 [Range fee Recipe](../examples/ckb-sdk-builder/examples/finance_node/concentrated_fee_recipe.rs) · [Paired custody commands](../examples/ckb-sdk-builder/README.md#governed-concentrated-fees) · [Extension campaign commands](../examples/ckb-sdk-builder/README.md#replay-a-generated-mixed-extension-campaign)
 
@@ -1193,11 +1195,7 @@ nine prevented a ten-unit plan. An opaque quantity reported
 
 The signed serialization hash was
 `0xf985cbcaca9461b46bbd0995cb9d0a0516ee777ec39a6be4039e88a728c981ae`.
-The paired Work Order replay on
-`7dff15783da85e7d642bf5ae498538161875013d` reproduced that hash. Its
-ledger checked the ten assigned units, replayed one frozen Developer
-bundle and independently verified three Architect ELFs.
-The two node report SHA-256 digests were
+The initial node report SHA-256 digests were
 `8f1597ef25df9da137085adbd7663afa52b361e6537a1efe1099cb9c76d511d6`
 for Developer and
 `b5e6c4ca7f0f87a5d5ca284eb2c78400cd34d5d28e1379c7f6952fbaa9a659d2`
@@ -1212,6 +1210,16 @@ SHA-256 digests were
 `6d7dc5b85d9d1f4aac3ace7ca158aa7a18bba1dd62faa3e4872e67ea0d543c05`
 for Developer and
 `d18714c89a7beb2f0ad13ae002c595844a5661af5334ed86af1de95f757604a9`
+for Architect.
+
+The paired Work Order replay on
+`7dff15783da85e7d642bf5ae498538161875013d` reproduced the signed hash.
+Its ledger checked all ten assigned units, replayed one frozen Developer
+bundle and independently verified three Architect ELFs. The node report
+SHA-256 digests were
+`953c765d7e0eb4e9ec5e85c0fcb8332bc2f46009cdca40fad027f81bb8494717`
+for Developer and
+`9642a4c25e33573c2ed9a260284ee3995290e4e5a1025100e7a6e6d2c984e636`
 for Architect.
 
 ## Acceptance sequence
