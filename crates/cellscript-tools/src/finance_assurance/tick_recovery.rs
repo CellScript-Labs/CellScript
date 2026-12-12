@@ -106,6 +106,8 @@ pub fn check(
         }
     }
     let mut settlements = BTreeMap::new();
+    let uses_wallet_recipe = super::range_wallet_recipe::enabled(&developer);
+    let mut wallet_settlements = BTreeMap::new();
     let mut collections = BTreeMap::new();
     for (developer, architect) in paired_cases(&developer, &architect)? {
         let name = developer["case"].as_str().context("missing concentrated case name")?;
@@ -122,6 +124,14 @@ pub fn check(
             ensure!(developer[field] == architect[field], "{name}: {field} differs");
         }
         let has_bundle = compare_bundle(developer, architect, name)?;
+        if uses_wallet_recipe && name == super::range_wallet_recipe::INDEPENDENT_WALLETS {
+            ensure!(has_bundle && developer["status"] == "node-committed", "missing signed two-wallet settlement");
+            super::range_wallet_recipe::check_order(developer, architect, &["swap", "swap"])?;
+            ensure!(wallet_settlements.insert(name, developer).is_none(), "duplicate two-wallet settlement");
+        } else if uses_wallet_recipe && super::range_wallet_recipe::WALLET_SWAPS.contains(&name) {
+            super::range_wallet_recipe::check_swap(developer, architect, name)?;
+            ensure!(wallet_settlements.insert(name, developer).is_none(), "{name}: duplicate wallet swap settlement");
+        }
         let is_collection = require_position_fee_quotes && COLLECTIONS.contains(&name);
         if TRADES.contains(&name) || is_collection {
             ensure!(
@@ -175,6 +185,13 @@ pub fn check(
                 && retired["remaining"] == serde_json::json!([0, 0]),
             "missing partial, same-range, or retired Position fee continuity"
         );
+    }
+    if uses_wallet_recipe {
+        ensure!(
+            wallet_settlements.len() == super::range_wallet_recipe::WALLET_SWAPS.len() + 1,
+            "missing committed concentrated wallet Recipes"
+        );
+        settlements.extend(wallet_settlements);
     }
     qualify_pair(
         developer_dir,

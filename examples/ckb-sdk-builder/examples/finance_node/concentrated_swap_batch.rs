@@ -72,8 +72,16 @@ pub(super) fn run(
     let witnesses = swap_witnesses(witness_legs, inputs.len(), outputs.len())
         .map_err(|error| anyhow::anyhow!("concentrated batch witness layout: {error:?}"))?;
     let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
-    let (signed, admission) = submit_with_limits(node, programs, &tx, 12_288, 6_144)?;
-    let points = node.complete_submitted(&signed, "concentrated-same-wallet-two-pool-batch", admission)?;
+    let candidate = wallet_recipe::settle_two_pools(node, programs, tx)?;
+    let budget = CommitBudget { cycles: 5_000_000, transaction_bytes: 12_288, witness_bytes: 6_144 };
+    let points = range_recipe::submit(
+        node,
+        programs,
+        candidate.recipe,
+        &candidate.reference,
+        "concentrated-same-wallet-two-pool-batch",
+        budget,
+    )?;
     for (point, output) in points.iter().zip(&expected) {
         ensure!(node.refresh(point)? == *output, "committed batch Cell differs from its quote");
     }

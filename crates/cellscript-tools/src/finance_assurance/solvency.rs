@@ -409,6 +409,12 @@ pub fn check(root: &Path, developer_dir: &Path, architect_dir: &Path, cellc: &Pa
         match dev["status"].as_str() {
             Some("node-committed") => {
                 compare_case(dev, arc, name)?;
+                if lane == "concentrated-funded-genesis"
+                    && name == super::range_wallet_recipe::FUNDED_GENESIS
+                    && super::range_wallet_recipe::enabled(&developer)
+                {
+                    super::range_wallet_recipe::check_genesis(dev, arc)?;
+                }
                 standalone_recipe::check(name, dev, arc, standalone_claims, standalone_pool)?;
                 if composed_claims {
                     standalone_recipe::check_claim_pool(name, dev, arc, campaign_commands)?;

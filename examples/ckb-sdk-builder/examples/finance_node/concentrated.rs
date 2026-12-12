@@ -81,6 +81,8 @@ mod swap_batch;
 mod swap_transcript;
 #[path = "concentrated_two_owner.rs"]
 mod two_owner;
+#[path = "concentrated_wallet_recipe.rs"]
+mod wallet_recipe;
 pub(super) use claim_batch::run as run_claim_batch;
 pub(super) use multi_batch::run as run_multi_batch;
 pub(super) use ordered_batch::run as run_ordered_batch;

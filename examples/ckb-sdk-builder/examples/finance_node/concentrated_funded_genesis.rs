@@ -106,8 +106,9 @@ fn atomic_open(
             programs.position.witness(&coords)?,
         ],
     )?;
-    let (signed, admission) = submit(node, programs, &candidate)?;
-    let points = node.complete_submitted(&signed, ATOMIC, admission)?;
+    let candidate = wallet_recipe::funded_genesis(node, programs, candidate)?;
+    let budget = CommitBudget { cycles: 5_000_000, transaction_bytes: 4096, witness_bytes: 512 };
+    let points = range_recipe::submit(node, programs, candidate.recipe, &candidate.reference, ATOMIC, budget)?;
     let (output, data) = node.refresh(&points[3])?;
     ensure!(
         output.lock() == owner && output.type_().to_opt() == Some(position_type) && data.as_ref() == position_data.as_slice(),

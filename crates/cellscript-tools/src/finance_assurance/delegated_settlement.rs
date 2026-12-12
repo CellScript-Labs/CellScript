@@ -127,9 +127,15 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
     ensure!(developer["selected_lane"] == "concentrated-delegated-payment", "expected the delegated settlement lane");
     let mut accepted = None;
     let mut rejected = false;
+    let uses_recipe = super::range_wallet_recipe::enabled(&developer);
+    let mut wallet_swaps = Vec::new();
     for (dev, arc) in paired_cases(&developer, &architect)? {
         ensure!(dev["case"] == arc["case"], "node case sequence differs");
         let name = dev["case"].as_str().context("missing node case")?;
+        if uses_recipe && super::range_wallet_recipe::WALLET_SWAPS.contains(&name) {
+            super::range_wallet_recipe::check_swap(dev, arc, name)?;
+            wallet_swaps.push(dev);
+        }
         if ![ACCEPTED, REJECTED].contains(&name) {
             continue;
         }
@@ -141,6 +147,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
         }
         if name == ACCEPTED {
             ensure!(dev["status"] == "node-committed" && compare_bundle(dev, arc, name)?, "missing signed bundled settlement");
+            if uses_recipe {
+                super::range_wallet_recipe::check_order(dev, arc, &["swap", "pay", "swap"])?;
+            }
             ensure!(accepted.replace(dev).is_none(), "duplicate accepted settlement");
             check_balances(&developer, dev)?;
             check_balances(&architect, arc)?;
@@ -161,6 +170,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
         }
     }
     ensure!(rejected, "missing unpaid settlement rejection");
-    let selected = [accepted.context("missing signed delegated settlement")?];
-    qualify_pair(developer_dir, architect_dir, &developer, &architect, &selected, cellc, DeveloperReplay::Shared)
+    ensure!(!uses_recipe || wallet_swaps.len() == super::range_wallet_recipe::WALLET_SWAPS.len(), "missing wallet swap Recipes");
+    wallet_swaps.push(accepted.context("missing signed delegated settlement")?);
+    qualify_pair(developer_dir, architect_dir, &developer, &architect, &wallet_swaps, cellc, DeveloperReplay::Shared)
 }

@@ -118,11 +118,19 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     };
     let table = 8 + opening.len() * 32;
     let row = batch::OPERATION_BYTES;
+    let operation_names = operations.map(|operation| match operation.action {
+        Action::Swap(_) => "swap",
+        Action::Pay { .. } => "pay",
+        Action::Forfeit { .. } => "forfeit",
+        Action::Donate(_) => "donate",
+    });
     let single = prepare(&operations[..1])?.context("cannot quote a single pool operation")?;
     let one = construct(node, &outputs(node, &single, 1)?, &single.tape)?;
+    let one =
+        wallet_recipe::settle(node, programs, &operation_names[..1], wallet_recipe::WalletFunding::Sponsored(opening.len()), one)?;
     let programs_for_bundle = programs.all();
-    let prepared = bundle::prepare(&node.run_dir.join("artifacts"), &programs_for_bundle, node, &one)?;
-    let (signed, signing) = prepared.sign(&programs_for_bundle, node)?;
+    let prepared = one.prepare(node, &programs_for_bundle)?;
+    let (signed, signing) = one.sign(node, &programs_for_bundle, &prepared)?;
     let acceptance = CkbSdkAcceptance::new(&node.rpc);
     let dry = acceptance.dry_run_signed_protocol_bundle(&signed, &prepared.materialization, &signing)?;
     let admitted = acceptance.test_signed_protocol_bundle(&signed, &prepared.materialization, &signing, &dry)?;
@@ -134,9 +142,11 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
             json!({"out_point":prefixed(point.as_slice()),"output":prefixed(output.as_slice()),"data":prefixed(data)})
         })
         .collect::<Vec<_>>();
+    let signed_hash = json!(prefixed(&ckb_hash::blake2b_256(signed.data().as_slice())));
+    let recipe = one.recipe.evidence(&prepared.report["offline_report"]["bundle_hash"], &signed_hash);
     node.records.push(json!({"case":"ordered-batch-admits-one-operation","status":"node-tx-pool-accepted",
         "transaction":prefixed(signed.data().as_slice()),"raw_transaction_hash":prefixed(signed.hash().as_slice()),
-        "serialized_transaction_hash":prefixed(&ckb_hash::blake2b_256(signed.data().as_slice())),"inputs":observations,
+        "serialized_transaction_hash":signed_hash,"inputs":observations,"recipe":recipe,
         "node_admission":{"formal_bundle":prepared.report,"signing":signing,"signed_node_execution":dry,"tx_pool":admitted}}));
 
     let mut over_limit = operations.to_vec();
@@ -171,8 +181,10 @@ pub(crate) fn run(node: &mut Backend, programs: &Programs) -> Result<Value> {
     node.reject(&construct(node, &expected, &excess)?, &programs.swap, "ordered-batch-rejects-excess-forfeiture", 5)?;
 
     let candidate = construct(node, &expected, &plan.tape)?;
-    let (signed, admission) = submit_with_budget(node, programs, &candidate, BUDGET)?;
-    let points = node.complete_submitted(&signed, "ordered-batch-settle-four-owners", admission)?;
+    let candidate =
+        wallet_recipe::settle(node, programs, &operation_names, wallet_recipe::WalletFunding::Sponsored(opening.len()), candidate)?;
+    let points =
+        range_recipe::submit(node, programs, candidate.recipe, &candidate.reference, "ordered-batch-settle-four-owners", BUDGET)?;
     for (point, output) in points.iter().zip(expected.into_iter().take(points.len() - 1)) {
         ensure!(node.refresh(point)? == output, "ordered batch committed different wallet or reserve Cells");
     }

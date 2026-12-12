@@ -121,8 +121,15 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
     ensure!(developer["selected_lane"] == "concentrated-credit-forfeiture", "expected the credit forfeiture lane");
     let mut accepted = None;
     let mut rejected = false;
+    let uses_recipe = super::range_wallet_recipe::enabled(&developer);
+    let mut wallet_swaps = Vec::new();
     for (dev, arc) in paired_cases(&developer, &architect)? {
         ensure!(dev["case"] == arc["case"], "case sequence differs");
+        if uses_recipe && let Some(name) = dev["case"].as_str().filter(|name| super::range_wallet_recipe::WALLET_SWAPS.contains(name))
+        {
+            super::range_wallet_recipe::check_swap(dev, arc, name)?;
+            wallet_swaps.push(dev);
+        }
         let Some(name) = dev["case"].as_str().filter(|name| [ACCEPTED, REJECTED].contains(name)) else { continue };
         for field in ["status", "transaction", "inputs", "witness_bytes", "transaction_bytes", "expected_verifier_code_hashes"] {
             ensure!(dev[field] == arc[field], "{name}: {field} differs");
@@ -132,6 +139,9 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
         }
         if name == ACCEPTED {
             ensure!(dev["status"] == "node-committed" && compare_bundle(dev, arc, name)?, "missing signed forfeiture");
+            if uses_recipe {
+                super::range_wallet_recipe::check_order(dev, arc, &["swap", "forfeit", "swap", "forfeit"])?;
+            }
             ensure!(accepted.replace(dev).is_none(), "duplicate accepted forfeiture");
             check_balances(&developer, dev)?;
             check_balances(&architect, arc)?;
@@ -153,6 +163,7 @@ pub fn check(developer_dir: &Path, architect_dir: &Path, cellc: &Path) -> Result
         }
     }
     ensure!(rejected, "missing excess-credit rejection");
-    let selected = [accepted.context("missing accepted credit forfeiture")?];
-    qualify_pair(developer_dir, architect_dir, &developer, &architect, &selected, cellc, DeveloperReplay::Shared)
+    ensure!(!uses_recipe || wallet_swaps.len() == super::range_wallet_recipe::WALLET_SWAPS.len(), "missing wallet swap Recipes");
+    wallet_swaps.push(accepted.context("missing accepted credit forfeiture")?);
+    qualify_pair(developer_dir, architect_dir, &developer, &architect, &wallet_swaps, cellc, DeveloperReplay::Shared)
 }

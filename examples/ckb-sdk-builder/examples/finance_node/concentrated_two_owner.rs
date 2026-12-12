@@ -155,15 +155,15 @@ pub(super) fn run(
     let witnesses = witnesses(&plan.proof)?;
     let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
     let budget = CommitBudget { cycles: 9_000_000, transaction_bytes: 12_288, witness_bytes: 8192 };
-    let (signed, admission) = submit_with_budget(node, programs, &tx, budget)?;
-    let name = if delegated {
-        "concentrated-two-wallets-with-delegated-payment"
+    let (name, operations) = if delegated {
+        ("concentrated-two-wallets-with-delegated-payment", &["swap", "pay", "swap"][..])
     } else if forfeiture.is_some() {
-        "concentrated-two-wallets-with-credit-forfeiture"
+        ("concentrated-two-wallets-with-credit-forfeiture", &["swap", "forfeit", "swap", "forfeit"][..])
     } else {
-        "concentrated-two-independent-wallets"
+        ("concentrated-two-independent-wallets", &["swap", "swap"][..])
     };
-    let points = node.complete_submitted(&signed, name, admission)?;
+    let candidate = wallet_recipe::settle(node, programs, operations, wallet_recipe::WalletFunding::Sponsored(2), tx)?;
+    let points = range_recipe::submit(node, programs, candidate.recipe, &candidate.reference, name, budget)?;
     for (point, expected) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == expected, "committed wallet or pool output differs from the two-owner quote");
     }

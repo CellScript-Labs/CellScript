@@ -171,8 +171,17 @@ pub(super) fn run(
     let witnesses = swap_witnesses([witness], inputs.len(), outputs.len())
         .map_err(|error| anyhow::anyhow!("ordered witness layout: {error:?}"))?;
     let tx = node.build(&inputs, outputs, expected.len(), witnesses)?;
-    let (signed, admission) = submit_with_limits(node, programs, &tx, 12_288, 8_192)?;
-    let points = node.complete_submitted(&signed, "concentrated-same-pool-swaps-and-donations", admission)?;
+    let operations = ["donate", "swap", "donate", "swap", "donate"];
+    let candidate = wallet_recipe::settle(node, programs, &operations, wallet_recipe::WalletFunding::SelfFunded, tx)?;
+    let budget = CommitBudget { cycles: 5_000_000, transaction_bytes: 12_288, witness_bytes: 8_192 };
+    let points = range_recipe::submit(
+        node,
+        programs,
+        candidate.recipe,
+        &candidate.reference,
+        "concentrated-same-pool-swaps-and-donations",
+        budget,
+    )?;
     for (point, output) in points.iter().zip(expected) {
         ensure!(node.refresh(point)? == output, "committed ordered swap Cells differ from the quote");
     }

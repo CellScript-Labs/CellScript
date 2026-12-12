@@ -161,7 +161,7 @@ fn settlement(case: &Value, lock: &LockMetadata, directions: &[usize], wallet: b
     Ok(observed)
 }
 
-fn compare_case(dev: &Value, arc: &Value, name: &str) -> Result<bool> {
+pub(super) fn compare_case(dev: &Value, arc: &Value, name: &str) -> Result<bool> {
     for field in [
         "case",
         "status",

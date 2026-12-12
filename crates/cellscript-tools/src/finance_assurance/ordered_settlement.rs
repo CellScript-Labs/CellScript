@@ -304,6 +304,7 @@ fn check_command_boundary(cases: &BTreeMap<&str, &Value>, settled: &Value) -> Re
 pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Value, architect: &Value, cellc: &Path) -> Result<()> {
     let mut cases = BTreeMap::new();
     let mut replay = Vec::new();
+    let uses_recipe = super::range_wallet_recipe::enabled(developer);
     for (dev, arc) in paired_cases(developer, architect)? {
         let name = dev["case"].as_str().context("missing ordered case name")?;
         ensure!(execution_observation(dev.clone()) == execution_observation(arc.clone()), "{name}: signed node evidence differs");
@@ -313,8 +314,14 @@ pub(super) fn check(developer_dir: &Path, architect_dir: &Path, developer: &Valu
             ensure!(dev["status"] == status, "{name}: missing node acceptance for the signed bundle");
             replay.push(dev);
         }
+        if uses_recipe && name == ONE {
+            super::range_wallet_recipe::check_order(dev, arc, &["swap"])?;
+        } else if uses_recipe && name == SETTLE {
+            super::range_wallet_recipe::check_order(dev, arc, &["swap", "pay", "swap", "pay", "swap", "pay", "forfeit", "donate"])?;
+        }
     }
     let boundaries = [ONE, ZERO, NINE].iter().any(|name| cases.contains_key(name));
+    ensure!(!uses_recipe || boundaries, "ordered Recipe requires evidence for the command boundaries");
     for name in REJECTIONS.iter().chain([ZERO, NINE].iter().filter(|_| boundaries)) {
         let case = cases.get(name).context("missing required batch rejection")?;
         let code = &developer["protocol_elf_hashes"]["concentrated-swap"];
