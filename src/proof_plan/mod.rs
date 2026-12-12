@@ -185,6 +185,40 @@ pub fn build_for_body(
     plans.extend(zk::plans(scope_kind, name, body));
     plans.extend(deployment_line_handle_plans(scope_kind, name, body));
     plans.extend(committed_state_plans(scope_kind, name, body));
+    for (index, call) in body.trusted_external_calls.iter().enumerate() {
+        let Some(failure) = &call.child_rejection else { continue };
+        let identity = failure.qualified_name();
+        plans.push(ProofPlanMetadata {
+            name: format!("{name}#child-{}-{identity}={}", cellscript_artifact_checker::hex_encode(&call.code_hash), failure.exit),
+            origin: format!("{origin}#child-{index}"),
+            category: "failure-abi".into(),
+            feature: identity.clone(),
+            evidence_tier: EvidenceTier::CheckedRuntime,
+            source_span: None,
+            trigger: trigger_for_scope_kind(scope_kind).into(),
+            scope: "child-exit".into(),
+            reads: vec!["cell_dep".into(), "child-exit".into()],
+            coverage: vec![format!("cell-dep-data-hash:{}", cellscript_artifact_checker::hex_encode(&call.code_hash))],
+            input_output_relation_checks: vec!["wait-success-and-child-nonzero".into()],
+            group_cardinality: "entry".into(),
+            identity_lifecycle_policy: "none".into(),
+            preserved_fields: Vec::new(),
+            witness_fields: Vec::new(),
+            lock_args_fields: Vec::new(),
+            on_chain_checked: true,
+            on_chain_checked_obligations: vec![
+                format!("failure-abi:{identity}=checked"),
+                format!("child-rejection:{}", failure.exit),
+                "transport-failure:1".into(),
+            ],
+            builder_assumptions: Vec::new(),
+            codegen_coverage_status: "covered".into(),
+            status: "checked".into(),
+            detail: "The parent checks transport status before reading the child exit. The child implementation remains external."
+                .into(),
+            diagnostics: Vec::new(),
+        });
+    }
     let failures = body
         .blocks
         .iter()

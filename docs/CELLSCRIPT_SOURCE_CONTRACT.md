@@ -6,6 +6,10 @@ and language-service defaults use the same contract, and browser callers pass
 it explicitly.
 
 Source semantics are `cellscript-source-semantics-2027-0.33-authoring-v14`.
+Consumers of [mapped requirements](CELLSCRIPT_AUTHORING_GRAMMAR.md#failure-abi)
+also check the language contract's `failure_abi` field for
+`cellscript-failure-abi-v1`. This field identifies the optional syntax
+and its typed artifact catalogue independently of the base grammar.
 Ordinary statements end with `;`; a final admitted expression without `;`
 provides a tail value. Lists require commas. Construct ordinary values with
 `new Type { ... }`; generic calls use `function::<Type>(...)`. The optional

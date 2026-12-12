@@ -724,6 +724,7 @@ impl Default for CodegenOptions {
 }
 
 pub struct CodeGenerator {
+    child_rejection: Option<u64>,
     options: CodegenOptions,
     storage: FunctionStoragePlan,
     assembly: Vec<String>,
@@ -1023,6 +1024,7 @@ impl CodeGenerator {
             flow_state_fields: HashMap::new(),
             flow_rules: HashMap::new(),
             current_state_transition_edges: Vec::new(),
+            child_rejection: None,
             auto_aggregate_runtime_helpers_by_action: HashMap::new(),
             callable_abis: HashMap::new(),
             local_callable_names: BTreeSet::new(),
@@ -1142,6 +1144,7 @@ impl CodeGenerator {
 
     fn generate_artifact(mut self, ir: &IrModule, format: ArtifactFormat, include_evidence: bool) -> Result<GeneratedArtifact> {
         crate::executable_surface::validate_ir_types(ir)?;
+        self.child_rejection = crate::ir::spawn_rejection(ir)?.map(crate::ast::ProtocolFailure::code);
         self.nominal_identities = ir.nominal_identities.clone();
         self.specialized_type_names = ir
             .generic_contracts

@@ -251,3 +251,25 @@ fn failure_abi_rejects_invalid_declarations_and_unresolved_variants() {
         assert!(cellscript::compile(&TYPED_LOCK.replace(from, to), options()).is_err());
     }
 }
+
+#[test]
+fn failure_abi_preserves_short_circuit_traps_and_helper_precedence() {
+    let src = TYPED_LOCK.replace("resource Vault", "private fn permits(value: u64, limit: u64) -> bool { require value != 9 else SpendError::WrongClaim; return value == limit || 42 / value == 6; }\nresource Vault")
+        .replace("require claimed == limit else SpendError::WrongClaim;","require permits(claimed, limit) else SpendError::WrongValue;");
+    // A skipped division, a taken trap, a nested rejection, then an ordinary false result.
+    assert!(execute_code(&src, 0, 0, 0, true).unwrap() > 0);
+    assert_eq!(execute_code(&src, 3, 0, 7, true), Err(20));
+    assert_eq!(execute_code(&src, 3, 9, 7, true), Err(7));
+    assert_eq!(execute_code(&src, 3, 2, 7, true), Err(-128));
+}
+
+#[test]
+fn failure_abi_round_trips_and_binds_signed_assignments() {
+    let source = include_str!("syntax_combo/seeds/failure-abi.cell");
+    cellscript::fmt::verify_idempotent(source, Default::default()).unwrap();
+    let compiled = cellscript::compile(source, options()).unwrap();
+    let abi = compiled.metadata.typed_semantics.failure_abi.as_ref().unwrap();
+    assert_eq!(abi.schema, cellscript_artifact_checker::FAILURE_ABI_SCHEMA);
+    assert_eq!(abi.assignments.iter().map(|v| v.exit).collect::<Vec<_>>(), [7, -128]);
+    compiled.validate().unwrap();
+}

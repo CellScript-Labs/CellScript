@@ -70,7 +70,7 @@ pub use generic_contract::{IrGenericContract, IrGenericDeclaration, IrGenericKin
 pub use nested::NestedViewType;
 pub(crate) use nominal::resolved_types_equal;
 pub(crate) use type_visit::visit_instruction_types;
-pub(crate) use validate::validate_structure;
+pub(crate) use validate::{spawn_rejection, validate_structure};
 pub mod allocated;
 mod operand_uses;
 mod optimize;
@@ -910,6 +910,7 @@ pub(crate) fn effective_reachable_blocks(body: &IrBody) -> HashSet<BlockId> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IrTrustedExternalCall {
+    pub child_rejection: Option<crate::ast::ProtocolFailure>,
     pub operation: String,
     pub adapter: String,
     pub code_hash: [u8; 32],

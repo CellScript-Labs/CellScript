@@ -206,10 +206,10 @@ impl PackageManager {
             if !output.status.success() {
                 return Err(format!("git checkout failed: {}", String::from_utf8_lossy(&output.stderr).trim()));
             }
-            if let Err(error) = std::fs::rename(&checkout, target) {
-                if !registry::git_cache_checkout_exists(target)? || Self::git_revision(target)? != revision {
-                    return Err(format!("failed to install immutable git checkout: {error}"));
-                }
+            if let Err(error) = std::fs::rename(&checkout, target)
+                && (!registry::git_cache_checkout_exists(target)? || Self::git_revision(target)? != revision)
+            {
+                return Err(format!("failed to install immutable git checkout: {error}"));
             }
             Ok(())
         })();

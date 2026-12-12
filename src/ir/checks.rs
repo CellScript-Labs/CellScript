@@ -43,7 +43,21 @@ impl IrGenerator<'_> {
         // Predicate evaluation can itself fail. Attach the mapping only to
         // the final false edge, never to a failure raised during evaluation.
         if let Some(failure) = &require_expr.failure {
+            let first_call = self.trusted_external_calls.len();
             let condition = self.lower_expr(&require_expr.condition, current, blocks, vars);
+            if require_expr.child_verifier().is_some() {
+                match &mut self.trusted_external_calls[first_call..] {
+                    [call]
+                        if call.operation == "spawn-wait"
+                            && call.adapter == "hex4-v1"
+                            && matches!(condition.operand, IrOperand::Const(IrConst::Unit)) =>
+                    {
+                        call.child_rejection = Some(failure.clone());
+                    }
+                    _ => self.record_error("expected one resolved, hash-bound returning verifier", require_expr.span),
+                }
+                return LoweredExpr { operand: IrOperand::Const(IrConst::Bool(true)), current: condition.current };
+            }
             let Some(active) = condition.current else { return condition };
             let first = self.enforced_claims.len();
             let next = self.lower_requirement(

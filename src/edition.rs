@@ -27,6 +27,7 @@ pub struct SourceLanguageContract {
     pub compiler_version: &'static str,
     pub edition: CellScriptEdition,
     pub source_semantics: &'static str,
+    pub failure_abi: &'static str,
     pub identifier_unicode_version: String,
     pub max_source_bytes: usize,
 }
@@ -38,6 +39,7 @@ pub fn source_language_contract() -> SourceLanguageContract {
         compiler_version: crate::VERSION,
         edition: CURRENT_EDITION,
         source_semantics: CURRENT_EDITION.source_semantics(),
+        failure_abi: cellscript_artifact_checker::FAILURE_ABI_SCHEMA,
         identifier_unicode_version: format!("{major}.{minor}.{patch}"),
         max_source_bytes: crate::MAX_SOURCE_BYTES,
     }

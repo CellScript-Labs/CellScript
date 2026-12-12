@@ -110,6 +110,7 @@ pub(super) const TRUSTED_EXTERNAL_VERIFIER_SCHEMA: &str = "cellscript-trusted-ex
 
 #[derive(Debug, Clone)]
 struct TrustedExternalInvocation {
+    child_rejection: Option<cellscript_artifact_checker::ProtocolFailureIdentity>,
     scope: String,
     operation: String,
     adapter: String,
@@ -149,6 +150,7 @@ fn trusted_external_invocations(ir: &ir::IrModule) -> Result<Vec<TrustedExternal
             }
         }
         invocations.extend(body.trusted_external_calls.iter().map(|call| TrustedExternalInvocation {
+            child_rejection: call.child_rejection.as_ref().map(Into::into),
             scope: scope.clone(),
             operation: call.operation.clone(),
             adapter: call.adapter.clone(),
@@ -241,6 +243,7 @@ pub(super) fn apply_trusted_external_verifiers(
         guarantees.sort();
         guarantees.dedup();
         records.push(cellscript_artifact_checker::TrustedExternalVerifierRecord {
+            child_rejection: invocation.child_rejection.clone(),
             proof_policy: declaration.proof_policy.clone(),
             schema: TRUSTED_EXTERNAL_VERIFIER_SCHEMA.to_string(),
             version: 1,

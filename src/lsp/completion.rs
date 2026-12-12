@@ -1154,6 +1154,8 @@ impl LspServer {
             ("create", "create ${1:output} = ${2:Type} { $0 }"),
             ("consume", "consume ${1:input};"),
             ("destroy", "destroy ${1:expr};"),
+            ("error", "error ${1:CheckError} { ${2:Rejected} = ${3:7}, }"),
+            ("require_else", "require ${1:condition} else ${2:CheckError}::${3:Rejected};"),
             ("require", "require ${1:condition};"),
             ("forall", "forall ${1:output} ${2:item} in ${3:group_outputs<CellType>} {\n    require ${2:item}.${4:field} ${5:>} ${6:0};\n}"),
             ("count", "count(${1:outputs<CellType>} where ${2:field} == ${3:value}) == ${4:1};"),

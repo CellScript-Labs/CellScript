@@ -7,7 +7,74 @@ fn invalid(detail: impl std::fmt::Display) -> CompileError {
     CompileError::without_span(format!("invalid executable IR: {detail}")).with_code(DiagnosticCode::E2105)
 }
 
+// Each artifact emits one implementation of the hex4 transport. Mixing
+// policies would silently change the meaning of another call to the same
+// helper. A future per-call ABI could relax this restriction.
+pub(crate) fn spawn_rejection(module: &IrModule) -> Result<Option<&crate::ast::ProtocolFailure>> {
+    use cellscript_artifact_checker::runtime_contract::RuntimeHelper;
+    let mut policy = None;
+    let mut mapped = 0;
+    let mut sites = 0;
+    let mut names = HashMap::new();
+    let mut codes = HashMap::new();
+    let mut register = |failure: &crate::ast::ProtocolFailure| -> Result<()> {
+        let name = failure.qualified_name();
+        if failure.exit == 0
+            || names.insert(name.clone(), failure.exit).is_some_and(|prior| prior != failure.exit)
+            || codes.insert(failure.exit, name.clone()).is_some_and(|prior| prior != name)
+        {
+            return Err(invalid("zero or conflicting protocol failure assignment"));
+        }
+        Ok(())
+    };
+    for item in &module.items {
+        let body = match item {
+            IrItem::Function(value) => &value.body,
+            IrItem::Action(value) => &value.body,
+            IrItem::Lock(value) => &value.body,
+            _ => continue,
+        };
+        for block in &body.blocks {
+            if let Some(IrFailure::Protocol(failure)) = &block.failure {
+                register(failure)?;
+                if !block.instructions.is_empty() || !matches!(block.terminator, IrTerminator::Return(_)) {
+                    return Err(invalid("a protocol rejection must be a terminal block"));
+                }
+            }
+            sites += block
+                .instructions
+                .iter()
+                .filter(|op| {
+                    matches!(op, IrInstruction::Call { func, .. } if func.runtime_helper() == Some(RuntimeHelper::CkbSpawnWaitCellDepHex4))
+                })
+                .count();
+        }
+        let mut has_mapping = false;
+        for call in &body.trusted_external_calls {
+            let Some(rejection) = &call.child_rejection else { continue };
+            if has_mapping {
+                return Err(invalid("expected one mapped hex4 invocation per callable"));
+            }
+            has_mapping = true;
+            register(rejection)?;
+            if call.operation != "spawn-wait"
+                || call.adapter != "hex4-v1"
+                || rejection.code() == CellScriptRuntimeError::SyscallFailed.code()
+                || policy.replace(rejection).is_some_and(|prior| prior != rejection)
+            {
+                return Err(invalid("child rejection requires one uniform nonzero hex4 mapping distinct from syscall failure"));
+            }
+            mapped += 1;
+        }
+    }
+    if mapped != 0 && sites != mapped {
+        return Err(invalid("all hex4 SPAWN/WAIT calls must use the same explicit child mapping"));
+    }
+    Ok(policy)
+}
+
 pub(crate) fn validate_structure(module: &IrModule) -> Result<()> {
+    spawn_rejection(module)?;
     let declarations = module
         .items
         .iter()

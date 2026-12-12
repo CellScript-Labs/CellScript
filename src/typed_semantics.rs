@@ -19,6 +19,17 @@ use cellscript_artifact_checker::{
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+impl From<&crate::ast::ProtocolFailure> for cellscript_artifact_checker::ProtocolFailureIdentity {
+    fn from(failure: &crate::ast::ProtocolFailure) -> Self {
+        Self {
+            module: failure.module.clone(),
+            declaration: failure.name.clone(),
+            variant: failure.variant.clone(),
+            exit: failure.exit,
+        }
+    }
+}
+
 mod constants;
 pub(crate) use constants::constant_catalog;
 mod declarations;
@@ -251,7 +262,18 @@ pub(crate) fn build(module: &ir::IrModule, metadata: &CompileMetadata) -> TypedS
             identity_includes_phantom_arguments: item.identity_includes_phantom_arguments,
         })
         .collect::<Vec<_>>();
+    let failures = entries
+        .iter()
+        .flat_map(|entry| &entry.blocks)
+        .filter_map(|block| block.runtime_error.as_ref()?.protocol.as_ref())
+        .chain(metadata.runtime.trusted_external_verifiers.iter().filter_map(|verifier| verifier.child_rejection.as_ref()))
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let mut record = TypedSemanticRecord {
+        failure_abi: (!failures.is_empty()).then(|| cellscript_artifact_checker::FailureAbi {
+            schema: cellscript_artifact_checker::FAILURE_ABI_SCHEMA.into(),
+            assignments: failures.into_iter().collect(),
+        }),
         schema: TYPED_SEMANTICS_SCHEMA.to_string(),
         version: TYPED_SEMANTICS_VERSION,
         module: module.name.clone(),
@@ -1960,12 +1982,7 @@ fn build_entry(
                     ir::IrFailure::Protocol(value) => TypedSemanticRuntimeError {
                         code: value.code(),
                         name: value.qualified_name(),
-                        protocol: Some(cellscript_artifact_checker::ProtocolFailureIdentity {
-                            module: value.module.clone(),
-                            declaration: value.name.clone(),
-                            variant: value.variant.clone(),
-                            exit: value.exit,
-                        }),
+                        protocol: Some(value.as_ref().into()),
                     },
                 }),
             }

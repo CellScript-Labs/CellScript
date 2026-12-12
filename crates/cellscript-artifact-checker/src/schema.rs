@@ -129,6 +129,10 @@ impl VerifiedLoweringRecord {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TypedSemanticRecord {
+    /// Active source-declared mappings for this selected artifact. Runtime
+    /// errors are a separate namespace and may share the same exit byte.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_abi: Option<FailureAbi>,
     pub schema: String,
     pub version: u32,
     pub module: String,
@@ -318,6 +322,9 @@ pub struct ExternalProofPolicy {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrustedExternalVerifierRecord {
+    /// Nonzero child exit after successful WAIT. Transport failures never use this identity.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_rejection: Option<ProtocolFailureIdentity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof_policy: Option<ExternalProofPolicy>,
     pub schema: String,
@@ -1020,7 +1027,16 @@ pub struct TypedSemanticBlock {
     pub runtime_error: Option<TypedSemanticRuntimeError>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub const FAILURE_ABI_SCHEMA: &str = "cellscript-failure-abi-v1";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailureAbi {
+    pub schema: String,
+    pub assignments: Vec<ProtocolFailureIdentity>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProtocolFailureIdentity {
     pub module: String,

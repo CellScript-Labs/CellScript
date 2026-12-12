@@ -584,7 +584,7 @@ impl SimulateInterpreter {
                 Ok(SimValue::Unit)
             }
             Expr::Require(require) => {
-                self.eval_requirement(&require.condition)?;
+                self.eval_requirement(&require.condition, require.failure.as_ref())?;
                 Ok(SimValue::Bool(true))
             }
             Expr::Block(stmts) => {
@@ -676,7 +676,7 @@ impl SimulateInterpreter {
             Expr::Assign(assign) => self.eval_assignment(assign),
             Expr::RequireBlock(require_block) => {
                 for expr in &require_block.expressions {
-                    self.eval_requirement(expr)?;
+                    self.eval_requirement(expr, None)?;
                 }
                 Ok(SimValue::Unit)
             }
@@ -1289,10 +1289,17 @@ impl SimulateInterpreter {
         }
     }
 
-    fn eval_requirement(&mut self, expression: &Expr) -> Result<(), SimulateError> {
+    fn eval_requirement(&mut self, expression: &Expr, failure: Option<&crate::ast::ProtocolFailure>) -> Result<(), SimulateError> {
         let mut comparisons = Vec::new();
         let condition = self.eval_assert_condition(expression, &mut comparisons)?;
-        self.check_assertion(condition, "require failed".to_string(), &comparisons)
+        // The only remappable failure is the false result. Evaluation
+        // errors above, including failures in called functions, propagate.
+        let message = failure.map_or_else(|| "require failed".to_owned(), |value| value.qualified_name());
+        let result = self.check_assertion(condition, message, &comparisons);
+        if let (Err(_), Some(value)) = (&result, failure) {
+            return Err(SimulateError::RuntimeError { code: value.code(), name: value.qualified_name() });
+        }
+        result
     }
 
     fn check_assertion(&mut self, condition: SimValue, mut message: String, comparisons: &[String]) -> Result<(), SimulateError> {
@@ -1354,6 +1361,19 @@ mod tests {
     fn parse_module(source: &str) -> Module {
         let tokens = lexer::lex(source).expect("lex");
         parser::parse(&tokens).expect("parse")
+    }
+
+    #[test]
+    fn failure_abi_maps_false_but_preserves_helper_failure() {
+        let module=parse_module("module checked; error Check { Inner = -128, Outer = 7, } private fn allowed(n: u64) -> bool {require n != 0 else Check::Inner; return n < 5;} action run(witness n: u64) { require allowed(n) else Check::Outer; }");
+        for (n, exit, variant) in [(0, 128, "Inner"), (7, 7, "Outer")] {
+            let mut interpreter = SimulateInterpreter::new(&module, 1000);
+            let result = interpreter.simulate_action("run", &[SimValue::Integer(n)]);
+            assert!(
+                matches!(result,Err(SimulateError::RuntimeError{code,ref name}) if code==exit && name==&format!("checked::Check::{variant}")),
+                "{result:?}"
+            );
+        }
     }
 
     #[test]

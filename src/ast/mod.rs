@@ -1706,6 +1706,16 @@ pub struct RequireExpr {
     pub span: Span,
 }
 
+impl RequireExpr {
+    /// Only the direct, hash-bound, returning verifier has a child status
+    /// that may select a protocol failure. EXEC replaces the caller.
+    pub(crate) fn child_verifier(&self) -> Option<&CallExpr> {
+        self.failure.as_ref()?;
+        let Expr::Call(call) = self.condition.as_ref() else { return None };
+        matches!(call.func.as_ref(), Expr::Identifier(name) if name == "ckb::trusted_spawn_wait_cell_dep_hex4").then_some(call)
+    }
+}
+
 /// Anonymous require block: `require { expr; expr; }`
 /// Desugars into independent atomic `require` statements.
 #[derive(Debug, Clone)]

@@ -1439,6 +1439,13 @@ the same record at `capabilities.experimental.cellscript`; the browser compiler
 exports `source_language_contract_json`. Tooling must compare source semantics,
 rather than infer grammar compatibility from an unchanged Cargo version.
 
+For mapped requirements also compare `failure_abi` with
+`cellscript-failure-abi-v1`. The base source identifier alone cannot
+establish this capability. Regression owners include `lock_artifacts`,
+`trusted_external`, `artifact_checker`, and `cost_measurement`.
+Their VM and machine checks apply to the native compiler. The browser
+summary does not certify machine execution.
+
 The 0.40 editor and playground use authoring-v14 snippets and reject a compiler
 with a different source contract. This does not claim target execution,
 publication, deployment or production acceptance. Component builds and focused

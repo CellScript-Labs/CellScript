@@ -61,7 +61,12 @@ impl IrGenerator<'_> {
             }
             _ => unreachable!("trusted external calls use a closed runtime-helper set"),
         };
-        self.trusted_external_calls.push(IrTrustedExternalCall { operation: operation.to_string(), adapter, code_hash });
+        self.trusted_external_calls.push(IrTrustedExternalCall {
+            child_rejection: None,
+            operation: operation.to_string(),
+            adapter,
+            code_hash,
+        });
         if let Some(result) = result {
             self.block_mut(blocks, active).instructions.push(IrInstruction::Call {
                 dest: Some(result.clone()),

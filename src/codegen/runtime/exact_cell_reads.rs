@@ -434,9 +434,19 @@ impl CodeGenerator {
             self.emit("ecall");
             self.emit(format!("bnez a0, {failed}"));
             self.emit_stack_load_byte("t0", EXIT);
-            self.emit(format!("bnez t0, {failed}"));
+            // Only a successful WAIT makes the child byte meaningful. Keep
+            // all earlier transport errors on the existing failure path.
+            let rejected = self.child_rejection.map(|code| (self.fresh_label("spawn_child_rejected"), code));
+            let target = rejected.as_ref().map_or(&failed, |(label, _)| label);
+            self.emit(format!("bnez t0, {target}"));
             self.emit("li a0, 0");
-            self.emit(format!("j {}", done.as_ref().expect("returning label")));
+            let finish = done.as_ref().expect("returning label");
+            self.emit(format!("j {finish}"));
+            if let Some((label, code)) = rejected {
+                self.emit_label(&label);
+                self.emit(format!("li a0, {code}"));
+                self.emit(format!("j {finish}"));
+            }
         } else {
             self.emit("li a4, 4");
             self.emit_sp_addi("a5", ARGV);

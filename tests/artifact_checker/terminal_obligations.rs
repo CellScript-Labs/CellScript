@@ -1,4 +1,34 @@
 #[test]
+fn failure_abi_rejects_rebound_assignments_edges_proofs_and_exit_bytes() {
+    let valid = Fixture::from_source(
+        "module check_failure; error Guard { TooSmall = 7, TooLarge = -128, } action main(witness n: u64) { require n > 2 else Guard::TooSmall; require n < 10 else Guard::TooLarge; }",
+    );
+    let terminal = valid.record.verifier_failure_exits.iter().find(|e|e.code == 128).unwrap();
+    let mut changed=valid.clone();
+    changed.replace_machine_word(terminal.address,0x00000513);
+    assert_code(&changed,CheckerRejectionCode::V2414ControlFlowInvalid);
+    for mutation in ["missing","other-schema","wrong-exit","reordered","wrong-origin","proof","claim","duplicate"] {
+        let mut changed=valid.clone();
+        let typed=&mut changed.record.typed_semantics;
+        let catalog=typed.failure_abi.as_mut().unwrap();
+        match mutation {
+            "missing" => typed.failure_abi=None,
+            "other-schema" => catalog.schema.push('x'),
+            "wrong-exit" => catalog.assignments[0].exit=23,
+            "reordered" => catalog.assignments.reverse(),
+            "wrong-origin" => typed.entries.iter_mut().flat_map(|entry|&mut entry.blocks)
+                .find_map(|block|block.runtime_error.as_mut()?.protocol.as_mut()).unwrap().module="other".into(),
+            "proof" => changed.record.proof_records.iter_mut().find(|p|p.obligation.contains(":failure-abi:")).unwrap().obligation.push('x'),
+            "claim" => typed.foundation.claims.iter_mut().find_map(|claim|claim.execution.as_mut()).unwrap().failure_error_code=5,
+            "duplicate" => catalog.assignments.push(catalog.assignments[0].clone()),
+            _=>unreachable!(),
+        }
+        changed.rebind_typed_semantics();
+        assert!(changed.check().is_err(),"{mutation}");
+    }
+}
+
+#[test]
 fn terminal_verifier_failures_reject_hash_rebound_machine_and_record_mutations() {
     let source = "module fatal_checker;\naction main(witness value: u64) {  require value > 0; }";
     {

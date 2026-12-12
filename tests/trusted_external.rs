@@ -802,3 +802,54 @@ fn counter_proof_record_binds_vk_context_and_proof_width() {
         assert_eq!(error.code, CheckerRejectionCode::V2419TypedSemanticsInvalid, "{field}: {error}");
     }
 }
+
+#[test]
+fn failure_abi_separates_child_rejection_from_transport_and_hash_failures() {
+    let child = compile_with_executable_surface_policy(
+        "module rejected; action verify() -> u64 { return 17; }",
+        options(CellScriptEdition::Edition2027),
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    let child = Bytes::copy_from_slice(strip_vm_abi_trailer(&child.artifact_bytes));
+    for (data, expected) in [(ALWAYS_SUCCESS.clone(), 0), (child, 23)] {
+        let hash = cellscript_artifact_checker::ckb_blake2b256(&data);
+        let mut binding = declaration(&hash);
+        binding.operation = "spawn-wait".into();
+        binding.adapter = "hex4-v1".into();
+        binding.guarantees = vec!["test child returns its fixture status".into()];
+        let source = spawn_source(&hash)
+            .replace("module trusted_external_spawn;", "module trusted_external_spawn; error Check { Denied = 23, }")
+            .replace("ckb::trusted_spawn", "require ckb::trusted_spawn")
+            .replace("    );", "    ) else Check::Denied;");
+        let compile = |source: &str| compile_custom_package(source, vec![binding.clone()]);
+        let result = compile(&source).unwrap();
+        result.validate().unwrap();
+        let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+        fixture.current_type_script_input_indices = vec![0];
+        fixture.cell_deps = vec![FixtureCell { capacity: 100_000_000_000, type_script: None, data }];
+        let execute = |r: &CompileResult| execute_cellscript_script(strip_vm_abi_trailer(&r.artifact_bytes), &fixture).exit_code;
+        assert_eq!(execute(&result), expected);
+        // Segment count differs from the local buffer. The transport must
+        // reject before starting a child and retain its own failure code.
+        assert_eq!(execute(&compile(&source.replace("        1,", "        2,")).unwrap()), 1);
+        assert!(compile(&source.replace("Denied = 23", "Denied = 1")).is_err());
+        assert!(compile(&source.replace("trusted_spawn_wait", "trusted_exec")).is_err());
+        fixture.cell_deps[0].data = Bytes::from_static(b"different hash");
+        let mismatch = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture).exit_code;
+        assert!(!matches!(mismatch, 0 | 23));
+        for replacement in [None, Some(0), Some(1), Some(22)] {
+            let mut record = result.verified_lowering_record.clone().unwrap();
+            let mut map = result.source_artifact_map.clone().unwrap();
+            let mut metadata = serde_json::to_value(&result.metadata).unwrap();
+            let mapping = &mut record.typed_semantics.trusted_external_verifiers[0].child_rejection;
+            if let Some(code) = replacement {
+                mapping.as_mut().unwrap().exit = code;
+            } else {
+                *mapping = None;
+            }
+            rebind(&mut record, &mut map, &mut metadata);
+            assert!(check_bundle_values(&result.artifact_bytes, &metadata, &record, &map, &CheckerBudgets::default()).is_err());
+        }
+    }
+}
