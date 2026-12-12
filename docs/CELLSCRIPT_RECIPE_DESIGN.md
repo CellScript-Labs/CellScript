@@ -473,6 +473,32 @@ and verified seven Architect ELFs.
 | Unified campaign | `cefc830e4fd972ffb65cb99d17bae2823fda5c0e24370174eba986f593fc2f9c` | `adcd4eff891093369beb50998cc76e37981322e9710059408cddc9df6bfbcd8b` |
 | Fixed concentrated pool | `cd2f93718e45286de8cd681f90ab0ab9be0836b7798bbaf5cb378ae253642480` | `4e62552f64c35da61e381627ec8fcd397e2c059c785025ccf0d7409ad04d8a30` |
 
+### Wallet-funded transcripts and funded genesis
+
+The wallet transcript Recipe takes the existing signed operation order and
+links each posting to the next. The final posting supplies the pool
+successor, the receipt requires that successor, and each wallet requires
+the receipt. A delegated payment sits between the two swaps. A credit
+forfeiture follows the swap that earned that credit. The two-pool wallet
+settlement binds each payout to the receipt for its own pool.
+
+Atomic funded genesis uses the same physical slot binding. The Position
+requires the new pool state, and the wallet refunds require the funded
+Position. The existing comparison checks the principal, refunds and tick
+leaves against separate pool creation and first-range provision.
+
+On CellScript `2055a930f4f04c629f09c78faed5c32e8a9104b1`, the split and
+unified liquidity lanes, four-wallet batch and funded genesis matched
+106 signed commitments per mode from `7dff15783da85e7d642bf5ae498538161875013d`.
+The packed transactions, observed input Cells, fees and deployed ELFs
+matched. The four-wallet lane also reproduced the original one-command
+preflight and six signed rejections in both modes. Its eight-command
+settlement used 9,005,174 cycles, 8,971 signed bytes and 4,662 witness
+bytes under the existing ceilings of 16,000,000 cycles, 14,336 signed
+bytes and 10,240 witness bytes.
+
+[Wallet Recipe](../examples/ckb-sdk-builder/examples/finance_node/concentrated_wallet_recipe.rs) · [Command boundary evidence](reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md#signed-command-boundaries-and-competing-nonces)
+
 ## Claim-funded concentrated swaps
 
 Each exchange requires a Claim redemption, a concentrated pool swap and
