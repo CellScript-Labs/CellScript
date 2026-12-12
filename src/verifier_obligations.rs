@@ -209,14 +209,15 @@ pub(super) fn body_verifier_obligations(
     }
 
     for access in ckb_runtime_accesses {
+        let index = access.index_label();
         push_verifier_obligation(
             &mut obligations,
             &mut seen,
             &scope,
             "cell-access",
-            &format!("{}:{}#{}", access.operation, access.source, access.index),
+            &format!("{}:{}#{}", access.operation, access.source, index),
             "ckb-runtime",
-            &format!("{} {} from {}#{} bound to {}", access.syscall, access.operation, access.source, access.index, access.binding),
+            &format!("{} {} from {}#{} bound to {}", access.syscall, access.operation, access.source, index, access.binding),
         );
         if access.operation == "spawn" {
             push_verifier_obligation(
@@ -224,7 +225,7 @@ pub(super) fn body_verifier_obligations(
                 &mut seen,
                 &scope,
                 "spawn-target",
-                &format!("spawn-target:{}#{}", access.source, access.index),
+                &format!("spawn-target:{}#{}", access.source, index),
                 "runtime-required",
                 "Spawn target must resolve to a transaction CellDep or DepGroup script reference; DSL spawn syntax does not inline or authenticate the child script",
             );

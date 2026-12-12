@@ -161,19 +161,14 @@ fn diagnostic_list(items: &[String]) -> String {
     }
 }
 
-fn diagnostic_access_list(accesses: &[crate::CkbRuntimeAccessMetadata]) -> String {
+pub(super) fn diagnostic_access_list(accesses: &[crate::CkbRuntimeAccessMetadata]) -> String {
     if accesses.is_empty() {
         return "none".to_string();
     }
     accesses
         .iter()
         .map(|access| {
-            let index = match access.provenance.index.kind.as_str() {
-                "dynamic" => format!("${}", access.provenance.index.binding.as_deref().unwrap_or("?")),
-                "bounded-scan" => format!("0..={}", access.provenance.index.max_inclusive.unwrap_or_default()),
-                "not-applicable" => "n/a".to_string(),
-                _ => access.provenance.index.value.unwrap_or(access.index as u64).to_string(),
-            };
+            let index = access.index_label();
             format!("{}:{}#{} ({})", access.operation, access.source, index, access.binding)
         })
         .collect::<Vec<_>>()

@@ -934,6 +934,10 @@ fn dynamic_source_indexes_execute_and_emit_checked_provenance() {
         .filter(|access| access.provenance.index.kind == "dynamic")
         .collect::<Vec<_>>();
     assert!(!dynamic_accesses.is_empty(), "runtime metadata must preserve dynamic source-index provenance");
+    for access in &dynamic_accesses {
+        let feature = format!("{}:{}#$source_index", access.operation, access.source);
+        assert!(result.metadata.runtime.proof_plan.iter().any(|plan| plan.feature == feature), "{feature}");
+    }
     assert!(dynamic_accesses.iter().all(|access| {
         access.provenance.contract == cellscript::CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT
             && access.provenance.index.binding.as_deref() == Some("source_index")

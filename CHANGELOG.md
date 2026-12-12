@@ -4,7 +4,10 @@
 
 Development continues on `0.40`, renamed from `0.36`. Artifact verification
 applies bounded reads to relocated source files as well as the original paths.
-Cache generation v358 separates these compiler changes from earlier builds.
+Cache generation v359 refreshes verifier obligations and ProofPlan records.
+Runtime access labels now distinguish a dynamic selector, a bounded scan
+and an access with no index from the literal index zero. Native library
+consumers can use the VM runner without enabling the CLI.
 
 The concentrated pool SDK discovers confirmed pools from admitted keys
 and the deployed Type code. It recovers each pool's genesis OutPoint,

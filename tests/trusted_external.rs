@@ -311,6 +311,35 @@ fn rebind(record: &mut VerifiedLoweringRecord, source_map: &mut SourceArtifactMa
 }
 
 #[test]
+fn trusted_exec_proof_keeps_the_selected_index_separate_from_policy() {
+    let hash = cellscript_artifact_checker::ckb_blake2b256(ALWAYS_SUCCESS.as_ref());
+    let mut plans = Vec::new();
+    for index in ["0", "3", "header_group_type_id_capacity"] {
+        let dynamic = index.parse::<u64>().is_err();
+        let mut program = source(&hash, true).replace("exec_cell_dep_u8_args(0,", &format!("exec_cell_dep_u8_args({index},"));
+        if dynamic {
+            program = program.replace("verify()", &format!("verify(witness {index}: u64)"));
+        }
+        let result = compile_custom_package(&program, vec![declaration(&hash)]).unwrap();
+        result.validate().unwrap();
+        let runtime = &result.metadata.runtime;
+        let access = runtime.ckb_runtime_accesses.iter().find(|item| item.operation == "exec-process-replacement").unwrap();
+        assert_eq!(access.index, index.parse::<usize>().unwrap_or_default());
+        assert_eq!(access.provenance.index.binding.as_deref(), dynamic.then_some(index));
+        let label = if dynamic { format!("${index}") } else { index.to_string() };
+        let feature = format!("exec-process-replacement:CellDep#{label}");
+        let item = runtime.verifier_obligations.iter().find(|item| item.feature == feature).expect(&feature);
+        assert!(item.detail.contains(&format!("from CellDep#{label} bound to ")));
+        let plan = runtime.proof_plan.iter().find(|plan| plan.feature == feature).expect(&feature);
+        assert_eq!(plan.category, "cell-access");
+        assert!(!plan.reads.iter().any(|read| read == "header_dep"));
+        assert_eq!(plan.detail, item.detail);
+        plans.push((plan.identity_lifecycle_policy.clone(), plan.group_cardinality.clone(), plan.evidence_tier));
+    }
+    assert!(plans.windows(2).all(|pair| pair[0] == pair[1]));
+}
+
+#[test]
 fn trusted_external_is_explicit_hash_bound_and_executes_in_ckb_vm() {
     let hash = cellscript_artifact_checker::ckb_blake2b256(ALWAYS_SUCCESS.as_ref());
     let result = compile_package(&hash, &hash).unwrap();

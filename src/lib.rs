@@ -1857,6 +1857,22 @@ pub struct CkbRuntimeAccessMetadata {
     pub provenance: CkbRuntimeAccessProvenanceMetadata,
 }
 
+impl CkbRuntimeAccessMetadata {
+    /// Render the structured selector. The numeric projection is only authoritative
+    /// for older records without provenance.
+    pub(crate) fn index_label(&self) -> String {
+        let index = &self.provenance.index;
+        match index.kind.as_str() {
+            "" if self.provenance.contract.is_empty() => self.index.to_string(),
+            "dynamic" => format!("${}", index.binding.as_deref().unwrap_or("?")),
+            "bounded-scan" => index.max_inclusive.map_or_else(|| "0..=?".to_string(), |end| format!("0..={end}")),
+            "not-applicable" => "n/a".to_string(),
+            "static" | "metadata-ordinal" => index.value.map_or_else(|| "?".to_string(), |value| value.to_string()),
+            _ => "?".to_string(),
+        }
+    }
+}
+
 fn runtime_scalar_not_applicable() -> CkbRuntimeScalarProvenanceMetadata {
     CkbRuntimeScalarProvenanceMetadata { kind: "not-applicable".to_string(), ..Default::default() }
 }

@@ -1482,6 +1482,19 @@ fn plan_from_obligation(
     }
 }
 
+// An access selector can name an arbitrary user binding. Policy heuristics
+// must never treat that name as a source, identity rule or evidence requirement.
+fn classification_terms(obligation: &VerifierObligationMetadata) -> (&str, &str) {
+    match obligation.category.as_str() {
+        "cell-access" | "spawn-target" => {
+            let feature = obligation.feature.split('#').next().unwrap_or_default();
+            let detail = obligation.detail.split_once(" bound to ").map_or("", |(_, binding)| binding);
+            (feature, detail)
+        }
+        _ => (&obligation.feature, &obligation.detail),
+    }
+}
+
 fn evidence_tier_for_obligation(
     obligation: &VerifierObligationMetadata,
     on_chain_checked: bool,
@@ -1491,15 +1504,16 @@ fn evidence_tier_for_obligation(
         return if obligation.status == "checked-static" { EvidenceTier::CheckedStatic } else { EvidenceTier::CheckedRuntime };
     }
 
-    if obligation.status == "metadata-only" || obligation.detail.to_ascii_lowercase().contains("metadata-only") {
+    let (feature, detail) = classification_terms(obligation);
+    if obligation.status == "metadata-only" || detail.to_ascii_lowercase().contains("metadata-only") {
         return EvidenceTier::MetadataOnly;
     }
     if obligation.status == "chain-evidence-required"
-        || obligation.feature.contains("capacity")
-        || obligation.feature.contains("dry-run")
-        || obligation.feature.contains("tx-pool")
-        || obligation.feature.contains("commit")
-        || obligation.feature.contains("cycle")
+        || feature.contains("capacity")
+        || feature.contains("dry-run")
+        || feature.contains("tx-pool")
+        || feature.contains("commit")
+        || feature.contains("cycle")
     {
         return EvidenceTier::ChainEvidenceRequired;
     }
@@ -1633,10 +1647,11 @@ fn reads_for_obligation(obligation: &VerifierObligationMetadata, body_reads: &[S
             reads.push(read.to_string());
         }
     }
-    if obligation.detail.contains("witness") || obligation.feature.contains("witness") {
+    let (feature, detail) = classification_terms(obligation);
+    if detail.contains("witness") || feature.contains("witness") {
         reads.push("witness".to_string());
     }
-    if obligation.detail.contains("header") || obligation.feature.contains("header") {
+    if detail.contains("header") || feature.contains("header") {
         reads.push("header_dep".to_string());
     }
     dedup(&mut reads);
@@ -1713,7 +1728,7 @@ fn witness_fields(params: &[ir::IrParam], runtime_accesses: &[CkbRuntimeAccessMe
     }
     for access in runtime_accesses {
         if access.source == "Witness" || access.operation.contains("witness") {
-            fields.push(format!("{}#{}:{}", access.source, access.index, access.binding));
+            fields.push(format!("{}#{}:{}", access.source, access.index_label(), access.binding));
         }
     }
     dedup(&mut fields);
@@ -1729,7 +1744,7 @@ fn lock_args_fields(params: &[ir::IrParam], runtime_accesses: &[CkbRuntimeAccess
     }
     for access in runtime_accesses {
         if access.source == "ScriptArgs" || access.operation.contains("lock-args") {
-            fields.push(format!("{}#{}:{}", access.source, access.index, access.binding));
+            fields.push(format!("{}#{}:{}", access.source, access.index_label(), access.binding));
         }
     }
     dedup(&mut fields);
@@ -1858,7 +1873,8 @@ fn diagnostics_for_plan(
 }
 
 fn group_cardinality(obligation: &VerifierObligationMetadata, scope_kind: &str) -> &'static str {
-    let text = format!("{} {}", obligation.feature, obligation.detail).to_ascii_lowercase();
+    let (feature, detail) = classification_terms(obligation);
+    let text = format!("{feature} {detail}").to_ascii_lowercase();
     if text.contains("type_id") || text.contains("type-id") {
         "ckb_type_id: at-most-one-input-and-one-output"
     } else if scope_kind == "lock" {
@@ -1871,7 +1887,8 @@ fn group_cardinality(obligation: &VerifierObligationMetadata, scope_kind: &str) 
 }
 
 fn identity_lifecycle_policy(obligation: &VerifierObligationMetadata) -> &'static str {
-    let text = format!("{} {}", obligation.feature, obligation.detail).to_ascii_lowercase();
+    let (feature, detail) = classification_terms(obligation);
+    let text = format!("{feature} {detail}").to_ascii_lowercase();
     if text.contains("identity field(") || text.contains("field identity") {
         "identity field"
     } else if text.contains("script_args") || text.contains("script args") {

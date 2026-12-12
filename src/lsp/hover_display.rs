@@ -195,16 +195,7 @@ pub(super) fn action_metadata_hover(name: &str, metadata: Option<&crate::Compile
     };
     let ckb_features =
         if action.ckb_runtime_features.is_empty() { "none".to_string() } else { action.ckb_runtime_features.join(", ") };
-    let accesses = if action.ckb_runtime_accesses.is_empty() {
-        "none".to_string()
-    } else {
-        action
-            .ckb_runtime_accesses
-            .iter()
-            .map(|access| format!("{}:{}#{} ({})", access.operation, access.source, access.index, access.binding))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let accesses = super::diagnostics::diagnostic_access_list(&action.ckb_runtime_accesses);
     let obligations = if action.verifier_obligations.is_empty() {
         "none".to_string()
     } else {

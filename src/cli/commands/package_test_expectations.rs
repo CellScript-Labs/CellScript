@@ -396,7 +396,7 @@ fn compile_test_runtime_summary(metadata: &crate::CompileMetadata) -> String {
             access.operation,
             access.syscall,
             access.source,
-            access.index,
+            access.index_label(),
             access.binding,
             serde_json::to_string(&access.provenance).expect("runtime access provenance must serialize")
         ));

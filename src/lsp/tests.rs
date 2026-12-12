@@ -1247,6 +1247,27 @@ fn test_hover() {
 }
 
 #[test]
+fn action_hover_distinguishes_dynamic_and_static_cell_deps() {
+    let mut server = LspServer::new();
+    let uri = "untitled:access-index";
+    let source = r#"module access_index;
+action inspect(witness source_index: u64, witness expected: Hash) -> u64 {
+    let selected = ckb::cell_dep(source_index);
+    let first = ckb::cell_dep(0);
+    require selected.data_hash == expected;
+    require first.data_hash == expected;
+    return 0;
+}"#;
+    server.open_document_with_edition(uri.into(), source.into(), crate::CURRENT_EDITION);
+    let hover = server.hover(uri, Position { line: 1, character: 8 }).expect("hover");
+    for index in ["$source_index", "0"] {
+        let label = format!("source-cell-dep:CellDep#{index}");
+        assert!(hover.contents.contains(&format!("{label} (")), "{}", hover.contents);
+        assert!(hover.contents.contains(&format!("cell-access:{label} (ckb-runtime)")), "{}", hover.contents);
+    }
+}
+
+#[test]
 fn test_action_hover_includes_lowering_metadata() {
     let mut server = LspServer::new();
     let uri = "file:///metadata_hover.cell".to_string();

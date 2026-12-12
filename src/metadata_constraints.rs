@@ -503,7 +503,7 @@ fn collect_ckb_entry_script_references(
                 code_hash: None,
                 hash_type: None,
                 args: None,
-                dep_source: format!("CellDep#{}", access.index),
+                dep_source: format!("CellDep#{}", access.index_label()),
                 profile: "ckb".to_string(),
                 status: "checked-runtime-load-cell-dep".to_string(),
             }),
