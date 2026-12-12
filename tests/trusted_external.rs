@@ -560,24 +560,7 @@ action verify() -> u64 {{
             (width_instruction, width_instruction.word ^ (1 << 20), "machine transport length"),
             (publication, publication.word ^ (1 << 20), "invalid child result publication"),
         ] {
-            let mut artifact = compiled.artifact_bytes.clone();
-            let offset = (elf.text.offset + instruction.address - elf.text.address) as usize;
-            artifact[offset..offset + 4].copy_from_slice(&replacement.to_le_bytes());
-            let artifact_hash = hex::encode(cellscript_artifact_checker::ckb_blake2b256(&artifact));
-            let mut record = record.clone();
-            let block = record.blocks.iter_mut().find(|block| block.range.contains(instruction.address)).unwrap();
-            let start = (elf.text.offset + block.range.start - elf.text.address) as usize;
-            let end = (elf.text.offset + block.range.end - elf.text.address) as usize;
-            block.byte_digest = cellscript_artifact_checker::domain_hash_bytes("cellscript-machine-block-v1", &artifact[start..end]);
-            let mut source_map = compiled.source_artifact_map.clone().unwrap();
-            let mut metadata = serde_json::to_value(&compiled.metadata).unwrap();
-            record.artifact_hash.clone_from(&artifact_hash);
-            source_map.artifact_hash.clone_from(&artifact_hash);
-            metadata["artifact_hash"] = Value::String(artifact_hash.clone());
-            metadata["verified_artifact"]["deployable_artifact_id"] = Value::String(artifact_hash);
-            rebind(&mut record, &mut source_map, &mut metadata);
-            let error = check_bundle_values(&artifact, &metadata, &record, &source_map, &CheckerBudgets::default()).unwrap_err();
-            assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid, "{error}");
+            let error = rejected_instruction(compiled, &elf, instruction.address, replacement);
             assert!(error.message.contains(message), "{error}");
         }
     };
@@ -851,5 +834,135 @@ fn failure_abi_separates_child_rejection_from_transport_and_hash_failures() {
             rebind(&mut record, &mut map, &mut metadata);
             assert!(check_bundle_values(&result.artifact_bytes, &metadata, &record, &map, &CheckerBudgets::default()).is_err());
         }
+    }
+}
+
+fn packed_delegation(kind: &str, data: &Bytes) -> CompileResult {
+    let hash = cellscript_artifact_checker::ckb_blake2b256(data);
+    let mut binding = declaration(&hash);
+    let body = match kind {
+        "exec-byte" => source(&hash, true),
+        "exec-hex" => {
+            binding.adapter = "hex4-v1".into();
+            spawn_source(&hash)
+                .replace("trusted_spawn_wait", "trusted_exec")
+                .replace("    return 0;", "    require false;\n    return 1;")
+        }
+        "spawn" => {
+            binding.operation = "spawn-wait".into();
+            binding.adapter = "hex4-v1".into();
+            spawn_source(&hash)
+        }
+        _ => unreachable!(),
+    };
+    let expected = cellscript_artifact_checker::ckb_blake2b256(b"ckb!");
+    let check = format!(
+        r#"action verify() -> u64 {{
+    require ckb::hash_data_packed(b"ckb!") == Hash::from_bytes(b"{}");"#,
+        hash_literal(&expected)
+    );
+    let program = body.replace("action verify() -> u64 {", &check);
+    compile_custom_package(&program, vec![binding]).unwrap()
+}
+
+#[test]
+fn packed_hash_and_byte_exec() {
+    run_packed_delegation("exec-byte");
+}
+#[test]
+fn packed_hash_and_hex_exec() {
+    run_packed_delegation("exec-hex");
+}
+#[test]
+fn packed_hash_and_hex_spawn() {
+    run_packed_delegation("spawn");
+}
+
+fn run_packed_delegation(kind: &str) {
+    let result = packed_delegation(kind, &ALWAYS_SUCCESS);
+    result.validate().unwrap();
+    let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+    fixture.current_type_script_input_indices = vec![0];
+    fixture.cell_deps = vec![FixtureCell { capacity: 100_000_000_000, type_script: None, data: ALWAYS_SUCCESS.clone() }];
+    let execute = |f: &_| execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), f).exit_code;
+    assert_eq!(execute(&fixture), 0);
+    fixture.cell_deps[0].data = Bytes::from_static(b"wrong program");
+    assert_ne!(execute(&fixture), 0);
+}
+
+fn rejected_instruction(
+    compiled: &CompileResult,
+    elf: &cellscript_artifact_checker::ParsedElf,
+    address: u64,
+    replacement: u32,
+) -> cellscript_artifact_checker::CheckerError {
+    let record = compiled.verified_lowering_record.as_ref().unwrap();
+    let mut artifact = compiled.artifact_bytes.clone();
+    let offset = (elf.text.offset + address - elf.text.address) as usize;
+    artifact[offset..offset + 4].copy_from_slice(&replacement.to_le_bytes());
+    let artifact_hash = hex::encode(cellscript_artifact_checker::ckb_blake2b256(&artifact));
+    let mut record = record.clone();
+    let block = record.blocks.iter_mut().find(|block| block.range.contains(address)).unwrap();
+    let start = (elf.text.offset + block.range.start - elf.text.address) as usize;
+    let end = (elf.text.offset + block.range.end - elf.text.address) as usize;
+    block.byte_digest = cellscript_artifact_checker::domain_hash_bytes("cellscript-machine-block-v1", &artifact[start..end]);
+    let mut source_map = compiled.source_artifact_map.clone().unwrap();
+    let mut metadata = serde_json::to_value(&compiled.metadata).unwrap();
+    record.artifact_hash.clone_from(&artifact_hash);
+    source_map.artifact_hash.clone_from(&artifact_hash);
+    metadata["artifact_hash"] = Value::String(artifact_hash.clone());
+    metadata["verified_artifact"]["deployable_artifact_id"] = Value::String(artifact_hash);
+    rebind(&mut record, &mut source_map, &mut metadata);
+    let error = check_bundle_values(&artifact, &metadata, &record, &source_map, &CheckerBudgets::default()).unwrap_err();
+    assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid, "{error}");
+    error
+}
+
+#[test]
+fn packed_hash_binds_process_bounds_private_writes_and_failure_status() {
+    for (kind, name) in [
+        ("exec-byte", "__ckb_exec_cell_dep_u8_args"),
+        ("exec-hex", "__ckb_exec_cell_dep_hex4"),
+        ("spawn", "__ckb_spawn_wait_cell_dep_hex4"),
+    ] {
+        let result = packed_delegation(kind, &ALWAYS_SUCCESS);
+        let elf = parse_elf(&result.artifact_bytes, CheckerBudgets::default().instructions).unwrap();
+        let record = result.verified_lowering_record.as_ref().unwrap();
+        let owner = record.entries.iter().find(|e| e.name == name).unwrap();
+        let instructions = elf
+            .instructions
+            .iter()
+            .filter(|i| record.blocks.iter().any(|block| block.owner_entry == owner.id && block.range.contains(i.address)))
+            .collect::<Vec<_>>();
+        let limit = if kind == "exec-byte" { 4 } else { 256 };
+        let bound = instructions.iter().find(|w| w.word == ((limit << 20) | (5 << 7) | 0x13)).unwrap();
+        let failed = instructions.iter().find(|w| w.word == ((1 << 20) | (10 << 7) | 0x13)).unwrap();
+        let write_base = if kind == "exec-byte" { 5 } else { 7 };
+        let store = instructions.iter().find(|w| w.word & 0x000f_807f == (write_base << 15 | 0x23)).unwrap();
+        for (insn, replacement) in
+            [(bound, bound.word ^ (1 << 20)), (store, (store.word & !(31 << 15)) | (11 << 15)), (failed, failed.word ^ (1 << 20))]
+        {
+            let error = rejected_instruction(&result, &elf, insn.address, replacement);
+            assert!(error.message.contains("process adapter"), "{kind}: {error}");
+        }
+    }
+}
+
+#[test]
+fn packed_hash_preserves_rejection_and_process_replacement() {
+    let rejected = compile_with_executable_surface_policy(
+        "module closed; action verify() -> u64 { return 17; }",
+        options(CellScriptEdition::Edition2027),
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    let data = Bytes::copy_from_slice(strip_vm_abi_trailer(&rejected.artifact_bytes));
+    let mut fixture = build_simple_fixture(Bytes::new(), 1, 1);
+    fixture.current_type_script_input_indices = vec![0];
+    fixture.cell_deps = vec![FixtureCell { capacity: 100_000_000_000, type_script: None, data: data.clone() }];
+    for (kind, expected) in [("exec-byte", 17), ("exec-hex", 17), ("spawn", 1)] {
+        let result = packed_delegation(kind, &data);
+        let execution = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &fixture);
+        assert_eq!(execution.exit_code, expected, "{kind}");
     }
 }

@@ -324,6 +324,7 @@ pub(super) fn validate(
         child_byte_calls: effect.child_byte_calls,
         terminal_sink,
         done: BTreeSet::new(),
+        may_replace: BTreeSet::new(),
         active: BTreeSet::new(),
         resident_cells: 0,
         total_steps: 0,
@@ -443,6 +444,7 @@ struct Proof<'a> {
     allocated: &'a crate::allocated_values::machine::Checked,
     child_byte_calls: &'a BTreeMap<u64, crate::child_result_machine::ByteCall>,
     done: BTreeSet<String>,
+    may_replace: BTreeSet<String>,
     active: BTreeSet<String>,
     terminal_sink: Option<u64>,
     resident_cells: usize,
@@ -1186,6 +1188,16 @@ impl Proof<'_> {
                             if self.cache_call(&mut state, pointer, frame, &non_cache_protected, pc)? {
                                 self.cache_borrowers.insert(owner.to_string());
                             }
+                        } else if let Some(adapter) = crate::entry_codec::ProcessAdapter::for_entry(callee_entry) {
+                            if !self.done.contains(&callee) {
+                                adapter
+                                    .verify_body(self.record, self.elf, callee_entry)
+                                    .map_err(|error| invalid(format!("process adapter {callee}: {error}")))?;
+                                self.done.insert(callee.clone());
+                                if adapter != crate::entry_codec::ProcessAdapter::SpawnHex {
+                                    self.may_replace.insert(callee.clone());
+                                }
+                            }
                         } else if let Some(arity) = product_buffers::operands(&callee) {
                             if !self.done.contains(&callee) {
                                 product_buffers::validate(self.record, self.elf, &callee)?;
@@ -1392,6 +1404,13 @@ impl Proof<'_> {
                                     self.cache_borrowers.insert(owner.to_string());
                                 }
                             }
+                        }
+                        // EXEC can succeed without a return. Obligations of
+                        // every caller must hold before a replacing call, even
+                        // through a chain of private helpers.
+                        if self.may_replace.contains(&callee) {
+                            self.require_comparisons(owner, &state)?;
+                            self.may_replace.insert(owner.to_string());
                         }
                         // Outgoing argument scratch is not permanent caller
                         // storage and can be reused by a subsequent callee.

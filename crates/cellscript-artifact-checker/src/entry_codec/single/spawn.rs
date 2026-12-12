@@ -1,4 +1,4 @@
-//! Complete bounded hex4 spawn/wait helper and fail-closed caller recognition.
+//! Complete bounded process adapters and fail-closed SPAWN/WAIT caller recognition.
 use super::*;
 
 pub(crate) fn verify(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str, index: u64) -> Result<(), CheckerError> {
@@ -22,37 +22,173 @@ fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Op
         .find(|e| e.name == "__ckb_spawn_wait_cell_dep_hex4")
         .ok_or_else(|| invalid("missing spawn/wait machine helper"))?;
     let start = entry_start(record, &helper.id)?;
-    let mut c = Cursor { elf, address: start };
-    let owned = record.blocks.iter().filter(|b| b.owner_entry == helper.id).collect::<Vec<_>>();
-    if elf.control_flow.iter().any(|f| {
-        owned.iter().any(|b| b.range.contains(f.target)) && !owned.iter().any(|b| b.range.contains(f.address)) && f.target != start
-    }) {
-        return Err(invalid("incoming flow bypasses spawn/wait guards"));
-    }
-    let labels = |prefix: &str, count: usize| -> Result<Vec<u64>, CheckerError> {
-        let mut addresses = owned
-            .iter()
-            .filter(|b| {
-                b.machine_label
-                    .as_deref()
-                    .and_then(|l| l.strip_prefix(prefix))
-                    .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
-            })
-            .map(|b| b.range.start)
-            .collect::<Vec<_>>();
-        addresses.sort();
-        if addresses.len() != count {
-            return Err(invalid("spawn/wait block cardinality differs"));
+    ProcessAdapter::SpawnHex.verify_body(record, elf, helper)?;
+    let abort = record.entries.iter().find(|e| e.name == "__cellscript_abort").ok_or_else(|| invalid("missing caller abort"))?;
+    let mut seen = std::collections::BTreeSet::new();
+    for call in elf.control_flow.iter().filter(|edge| edge.target == start) {
+        let block = crate::checker::block_for_address(record, call.address).ok_or_else(|| invalid("missing spawn caller block"))?;
+        if let Some((owner, index)) = selected {
+            if block.owner_entry != owner {
+                continue;
+            }
+            if crate::checker::register_constant_before(elf, block, call.address, 10) != Some(index) {
+                return Err(invalid("actual spawn dependency differs from the selected direct index"));
+            }
         }
-        Ok(addresses)
-    };
+        if !seen.insert(block.owner_entry.as_str()) {
+            return Err(invalid("expected one actual child invocation per mapped scope"));
+        }
+        let mut c = Cursor { elf, address: call.address };
+        c.expect(is_jalr_call)?;
+        c.b(10, 0, 0, call.address + 12)?;
+        c.jump(entry_start(record, &abort.id)?)?;
+    }
+    if selected.is_some() && seen.len() != 1 {
+        return Err(invalid("missing actual selected child invocation"));
+    }
+    if selected.is_none() {
+        let expected = record
+            .typed_semantics
+            .trusted_external_verifiers
+            .iter()
+            .filter(|v| v.child_rejection.is_some())
+            .map(|v| v.scope.as_str())
+            .collect();
+        if seen != expected || seen.is_empty() {
+            return Err(invalid("child rejection differs from actual caller inventory"));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProcessAdapter {
+    ExecByte,
+    ExecHex,
+    SpawnHex,
+}
+
+impl ProcessAdapter {
+    pub(crate) fn for_entry(helper: &crate::LoweringEntry) -> Option<Self> {
+        if helper.kind != crate::EntryKind::Runtime {
+            return None;
+        }
+        match helper.id.as_str() {
+            "runtime:__ckb_exec_cell_dep_u8_args" => Some(Self::ExecByte),
+            "runtime:__ckb_exec_cell_dep_hex4" => Some(Self::ExecHex),
+            "runtime:__ckb_spawn_wait_cell_dep_hex4" => Some(Self::SpawnHex),
+            _ => None,
+        }
+    }
+
+    /// Check normalized machine instructions before publishing the private
+    /// frame effect. The caller and verifier identity are checked separately.
+    pub(crate) fn verify_body(
+        self,
+        record: &VerifiedLoweringRecord,
+        elf: &ParsedElf,
+        helper: &crate::LoweringEntry,
+    ) -> Result<(), CheckerError> {
+        if Self::for_entry(helper) != Some(self) || helper.id.strip_prefix("runtime:") != Some(helper.name.as_str()) {
+            return Err(invalid("process adapter identity differs"));
+        }
+        let start = entry_start(record, &helper.id)?;
+        let mut owned = record.blocks.iter().filter(|b| b.owner_entry == helper.id).collect::<Vec<_>>();
+        owned.sort_by_key(|block| block.range.start);
+        let end = owned.last().ok_or_else(|| invalid("empty process helper"))?.range.end;
+        if owned[0].range.start != start
+            || owned.windows(2).any(|w| w[0].range.end != w[1].range.start)
+            || elf.control_flow.iter().any(|flow| start < flow.target && flow.target < end && !(start..end).contains(&flow.address))
+        {
+            return Err(invalid("partial entry or noncontiguous process helper"));
+        }
+        let mut c = Cursor { elf, address: start };
+        let labels = |prefix: &str, count: usize| -> Result<Vec<u64>, CheckerError> {
+            let mut addresses = owned
+                .iter()
+                .filter(|b| {
+                    b.machine_label
+                        .as_deref()
+                        .and_then(|l| l.strip_prefix(prefix))
+                        .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+                })
+                .map(|b| b.range.start)
+                .collect::<Vec<_>>();
+            addresses.sort();
+            if addresses.len() != count {
+                return Err(invalid("process helper block cardinality differs"));
+            }
+            Ok(addresses)
+        };
+
+        if self == Self::ExecByte {
+            byte_args(&mut c, labels(".Lexec_cell_dep_failed_", 1)?[0])?;
+        } else {
+            hex_args(&mut c, record, self == Self::SpawnHex, labels)?;
+        }
+        c.at(end)
+    }
+}
+
+// Four two-byte C strings occupy [0, 8). The unsigned argc bound makes
+// argv[argc] an aligned store inside [8, 48), disjoint from saved ra at 56.
+fn byte_args(c: &mut Cursor<'_>, fail: u64) -> Result<(), CheckerError> {
+    c.i(2, 2, -64)?;
+    c.store(1, 2, 56, false)?;
+    c.li(5, 4)?;
+    c.b(5, 11, 6, fail)?;
+    c.li(5, 255)?;
+    for register in 12..=15 {
+        c.b(5, register, 6, fail)?;
+    }
+    c.store(0, 2, 0, false)?;
+    for i in 0..4 {
+        c.store(12 + i as u32, 2, 2 * i, true)?;
+        c.i(5, 2, 2 * i)?;
+        c.store(5, 2, 8 + 8 * i, false)?;
+    }
+    c.store(0, 2, 40, false)?;
+    c.shift(5, 11, 3, false)?;
+    c.i(6, 2, 8)?;
+    c.r(5, 5, 6, 0)?;
+    c.store(0, 5, 0, false)?;
+    c.i(14, 11, 0)?;
+    c.i(15, 2, 8)?;
+    c.li(11, 3)?;
+    c.li(12, 0)?;
+    c.li(13, 0)?;
+    exec(c, fail)?;
+    c.load(1, 2, 56, false)?;
+    c.i(2, 2, 64)?;
+    c.expect(|w| w == 0x00008067)?;
+    Ok(())
+}
+
+fn exec(c: &mut Cursor<'_>, fail: u64) -> Result<(), CheckerError> {
+    c.li(17, 2043)?;
+    c.expect(|w| w == 0x73)?;
+    // Replacement has no successful fallthrough. Every returning EXEC
+    // and every rejected shape must report SyscallFailed.
+    c.at(fail)?;
+    c.li(10, 1)
+}
+
+// The four segment lengths sum to the checked input length (at most 256).
+// Each loop writes two digits per byte plus one terminator per segment.
+// At most 516 bytes are written before the argv region at 520.
+fn hex_args(
+    c: &mut Cursor<'_>,
+    record: &VerifiedLoweringRecord,
+    spawn: bool,
+    labels: impl Fn(&str, usize) -> Result<Vec<u64>, CheckerError>,
+) -> Result<(), CheckerError> {
     let fail = labels(".Lexec_hex4_failed_", 1)?[0];
-    let done = labels(".Lspawn_hex4_done_", 1)?[0];
     let scans = labels(".Lexec_hex4_encode_", 4)?;
     let ends = labels(".Lexec_hex4_encoded_", 4)?;
     let digits = labels(".Lexec_hex4_digit_", 8)?;
     let chars = labels(".Lexec_hex4_char_", 8)?;
-    c.i(2, 2, -624)?;
+    let frame = if spawn { 624 } else { 576 };
+    c.i(2, 2, -frame)?;
     c.store(1, 2, 560, false)?;
     c.store(10, 2, 568, false)?;
     c.li(5, 256)?;
@@ -101,79 +237,48 @@ fn verify_logical(record: &VerifiedLoweringRecord, elf: &ParsedElf, selected: Op
     c.li(11, 3)?;
     c.li(12, 0)?;
     c.li(13, 0)?;
-    c.li(5, 4)?;
-    c.store(5, 2, 576, false)?;
-    c.i(5, 2, 520)?;
-    c.store(5, 2, 584, false)?;
-    c.i(5, 2, 608)?;
-    c.store(5, 2, 592, false)?;
-    for offset in [600, 608, 616] {
-        c.store(0, 2, offset, false)?;
-    }
-    c.i(14, 2, 576)?;
-    c.li(15, 0)?;
-    c.li(17, 2601)?;
-    c.expect(|w| w == 0x73)?;
-    c.b(10, 0, 1, fail)?;
-    c.load(10, 2, 608, false)?;
-    c.i(11, 2, 616)?;
-    c.li(17, 2602)?;
-    c.expect(|w| w == 0x73)?;
-    c.b(10, 0, 1, fail)?;
-    c.load(5, 2, 616, true)?;
-    let rejection = record.typed_semantics.trusted_external_verifiers.iter().find_map(|v| v.child_rejection.as_ref());
-    let child = if rejection.is_some() { labels(".Lspawn_child_rejected_", 1)?[0] } else { fail };
-    c.b(5, 0, 1, child)?;
-    c.li(10, 0)?;
-    c.jump(done)?;
-    if let Some(mapping) = rejection {
-        c.at(child)?;
-        c.li(10, u64::from(mapping.exit as u8))?;
+    if spawn {
+        let done = labels(".Lspawn_hex4_done_", 1)?[0];
+        c.li(5, 4)?;
+        c.store(5, 2, 576, false)?;
+        c.i(5, 2, 520)?;
+        c.store(5, 2, 584, false)?;
+        c.i(5, 2, 608)?;
+        c.store(5, 2, 592, false)?;
+        for offset in [600, 608, 616] {
+            c.store(0, 2, offset, false)?;
+        }
+        c.i(14, 2, 576)?;
+        c.li(15, 0)?;
+        c.li(17, 2601)?;
+        c.expect(|w| w == 0x73)?;
+        c.b(10, 0, 1, fail)?;
+        c.load(10, 2, 608, false)?;
+        c.i(11, 2, 616)?;
+        c.li(17, 2602)?;
+        c.expect(|w| w == 0x73)?;
+        c.b(10, 0, 1, fail)?;
+        c.load(5, 2, 616, true)?;
+        let rejection = record.typed_semantics.trusted_external_verifiers.iter().find_map(|v| v.child_rejection.as_ref());
+        let child = if rejection.is_some() { labels(".Lspawn_child_rejected_", 1)?[0] } else { fail };
+        c.b(5, 0, 1, child)?;
+        c.li(10, 0)?;
         c.jump(done)?;
+        if let Some(mapping) = rejection {
+            c.at(child)?;
+            c.li(10, u64::from(mapping.exit as u8))?;
+            c.jump(done)?;
+        }
+        c.at(fail)?;
+        c.li(10, 1)?;
+        c.at(done)?;
+    } else {
+        c.li(14, 4)?;
+        c.i(15, 2, 520)?;
+        exec(c, fail)?;
     }
-    c.at(fail)?;
-    c.li(10, 1)?;
-    c.at(done)?;
     c.load(1, 2, 560, false)?;
-    c.i(2, 2, 624)?;
+    c.i(2, 2, frame)?;
     c.expect(|w| w == 0x00008067)?;
-    if owned.iter().any(|b| b.range.start < start || b.range.end > c.address) {
-        return Err(invalid("unchecked spawn/wait helper code"));
-    }
-    let abort = record.entries.iter().find(|e| e.name == "__cellscript_abort").ok_or_else(|| invalid("missing caller abort"))?;
-    let mut seen = std::collections::BTreeSet::new();
-    for call in elf.control_flow.iter().filter(|edge| edge.target == start) {
-        let block = crate::checker::block_for_address(record, call.address).ok_or_else(|| invalid("missing spawn caller block"))?;
-        if let Some((owner, index)) = selected {
-            if block.owner_entry != owner {
-                continue;
-            }
-            if crate::checker::register_constant_before(elf, block, call.address, 10) != Some(index) {
-                return Err(invalid("actual spawn dependency differs from the selected direct index"));
-            }
-        }
-        if !seen.insert(block.owner_entry.as_str()) {
-            return Err(invalid("expected one actual child invocation per mapped scope"));
-        }
-        let mut c = Cursor { elf, address: call.address };
-        c.expect(is_jalr_call)?;
-        c.b(10, 0, 0, call.address + 12)?;
-        c.jump(entry_start(record, &abort.id)?)?;
-    }
-    if selected.is_some() && seen.len() != 1 {
-        return Err(invalid("missing actual selected child invocation"));
-    }
-    if selected.is_none() {
-        let expected = record
-            .typed_semantics
-            .trusted_external_verifiers
-            .iter()
-            .filter(|v| v.child_rejection.is_some())
-            .map(|v| v.scope.as_str())
-            .collect();
-        if seen != expected || seen.is_empty() {
-            return Err(invalid("child rejection differs from actual caller inventory"));
-        }
-    }
     Ok(())
 }
