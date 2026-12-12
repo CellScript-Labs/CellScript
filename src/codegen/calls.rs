@@ -1980,12 +1980,8 @@ impl CodeGenerator {
             Some(ExpectedFixedByteSource::Const(bytes)) => {
                 let value = u128::from_le_bytes(bytes.as_slice().try_into().expect("expected fixed u128 width"));
                 let buffer_offset = self.runtime_scratch_buffer_offset();
-                self.emit_store_fixed_byte_const_to_scratch(
-                    &IrOperand::Const(IrConst::U128(value)),
-                    self.runtime_scratch_size_offset(),
-                    buffer_offset,
-                    16,
-                );
+                let size_offset = self.runtime_scratch_size_offset();
+                self.emit_store_fixed_byte_const_to_scratch(&IrOperand::Const(IrConst::U128(value)), size_offset, buffer_offset, 16);
                 self.emit_sp_addi("a0", buffer_offset);
             }
             Some(source) => {
@@ -2083,9 +2079,10 @@ impl CodeGenerator {
                 Some(ExpectedFixedByteSource::Const(bytes)) => {
                     let value = u128::from_le_bytes(bytes.as_slice().try_into().expect("expected fixed u128 width"));
                     let buffer_offset = scratch_base + index * 16;
+                    let size_offset = self.runtime_scratch_size_offset();
                     self.emit_store_fixed_byte_const_to_scratch(
                         &IrOperand::Const(IrConst::U128(value)),
-                        self.runtime_scratch_size_offset(),
+                        size_offset,
                         buffer_offset,
                         16,
                     );

@@ -1517,11 +1517,7 @@ impl CodeGenerator {
         self.current_state_transition_edges = action.state_transition_edges.clone();
         self.bind_readonly_schema_params = true;
         self.fail_handler_codes.clear();
-        self.prepare_function_layout(&action.body, &action.params)?;
-        self.entry_frame_sizes
-            .entry(action.name.clone())
-            .and_modify(|size| *size = (*size).max(self.storage.frame_size as u32))
-            .or_insert(self.storage.frame_size as u32);
+        let bounds = self.prepare_function_layout(&action.body, &action.params)?;
         self.next_virtual_output = 0;
         self.set_schema_pointer_params(&action.params);
         self.set_consumed_schema_pointers(&action.body);
@@ -1538,14 +1534,14 @@ impl CodeGenerator {
         self.emit_global(&action.name);
         self.emit_label(&action.name);
 
-        self.emit_prologue();
+        let body_start = self.assembly.len();
         self.emit_param_spills(&action.params)?;
         self.emit_auto_aggregate_invariant_checks(&action.name);
 
         let exact_group_coverage =
             action.entry_cells.as_ref().is_some_and(|cells| cells.coverage == crate::artifact::EntryCoverage::FixedGroup);
         self.generate_body(&action.body, exact_group_coverage)?;
-        self.emit_shared_epilogue();
+        self.finish_function_frame(&action.name, body_start, bounds)?;
 
         self.current_function = None;
         self.current_function_owns_exact_read_cache = false;
@@ -1603,8 +1599,7 @@ impl CodeGenerator {
         self.current_function_owns_exact_read_cache = false;
         self.bind_readonly_schema_params = false;
         self.fail_handler_codes.clear();
-        self.prepare_function_layout(&function.body, &function.params)?;
-        self.entry_frame_sizes.insert(function.name.clone(), self.storage.frame_size as u32);
+        let bounds = self.prepare_function_layout(&function.body, &function.params)?;
         self.next_virtual_output = 0;
         self.set_schema_pointer_params(&function.params);
         self.set_consumed_schema_pointers(&function.body);
@@ -1618,10 +1613,10 @@ impl CodeGenerator {
         self.emit_global(&function.name);
         self.emit_label(&function.name);
 
-        self.emit_prologue();
+        let body_start = self.assembly.len();
         self.emit_param_spills(&function.params)?;
         self.generate_body(&function.body, false)?;
-        self.emit_shared_epilogue();
+        self.finish_function_frame(&function.name, body_start, bounds)?;
 
         self.current_function = None;
         self.schema_pointer_vars.clear();
@@ -1658,11 +1653,7 @@ impl CodeGenerator {
         self.bind_readonly_schema_params = true;
         self.current_lock_entry = true;
         self.fail_handler_codes.clear();
-        self.prepare_function_layout(&lock.body, &lock.params)?;
-        self.entry_frame_sizes
-            .entry(lock.name.clone())
-            .and_modify(|size| *size = (*size).max(self.storage.frame_size as u32))
-            .or_insert(self.storage.frame_size as u32);
+        let bounds = self.prepare_function_layout(&lock.body, &lock.params)?;
         self.next_virtual_output = 0;
         self.set_schema_pointer_params(&lock.params);
         self.set_consumed_schema_pointers(&lock.body);
@@ -1679,11 +1670,11 @@ impl CodeGenerator {
         self.emit_global(&lock.name);
         self.emit_label(&lock.name);
 
-        self.emit_prologue();
+        let body_start = self.assembly.len();
         self.emit_param_spills(&lock.params)?;
 
         self.generate_body(&lock.body, false)?;
-        self.emit_shared_epilogue();
+        self.finish_function_frame(&lock.name, body_start, bounds)?;
 
         self.current_function = None;
         self.current_function_owns_exact_read_cache = false;

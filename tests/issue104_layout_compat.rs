@@ -105,6 +105,19 @@ const REMOVED_TYPE_DESCRIPTORS: [(&str, u64, &str); 9] = [
     ("wide_record_return/unoptimized", 40, "d6bed3c96f6548b2708f3a68f301cbaeba0b89a3d6412fe6ac69e039c79b56fb"),
 ];
 
+// Dropping unused scratch changes prologues and epilogues. Only the cache
+// forwarding diagnostic profile crosses the signed immediate boundary.
+const COMPACT_RUNTIME_TAILS: [(&str, u64, &str); 8] = [
+    ("document_cache_scalar_forwarding/unoptimized", 72, "f217c68cc31367dde089990508ab083b29ca0b02ee0142c9eee79cd176bf8738"),
+    ("document_product_sum_relation/unoptimized", 0, "fbc9417f76ec96afdc8edb87d33d7de385a86c53749b69e10432d115e36ba579"),
+    ("nested_migration/default", 0, "d0aafe56574ff5372e1d5d7d6daaec1fbf8cd8bb527dddd08dd7bbf2bc76f316"),
+    ("nested_migration/unoptimized", 0, "aa301db7ea2830d62bbf48b69099c19d28dfb36f5b0aeec630f36bbcc3330135"),
+    ("scalar_cfg/unoptimized", 0, "66f9ddc2504ec823b2a425b8bc4eaa802a39f53c6ce31cb811e15ca05ada58e8"),
+    ("typed_cell_predicate/unoptimized", 0, "ab7069c0f762e08f618911df6fc6eea90e7b5654ad75905f2ff33e86ba8029d6"),
+    ("wide_record_return/default", 0, "64eeb190e89eb586ea1626b6d0041bd7dfab7979b983e144cd63f205b9e47266"),
+    ("wide_record_return/unoptimized", 0, "f96aa8d75f9a39c2d6b0b7827cee5621996986359dae12ff6443110e275fb31b"),
+];
+
 fn embedded_wide_source() -> &'static str {
     let test = include_str!("value_return_abi.rs");
     test.split_once("r#\"module wide_arguments").unwrap().1.split_once("\"#;").map(|(body, _)| body).unwrap()
@@ -222,7 +235,7 @@ fn ordinary_source_layout_matches_frozen_baseline() {
     for (name, sha256) in COMPACT_SCALAR_FRAME_HASHES {
         cases.get_mut(name).unwrap()["elf_sha256"] = json!(sha256);
     }
-    for (name, removed_bytes, sha256) in REMOVED_TYPE_DESCRIPTORS {
+    for (name, removed_bytes, sha256) in REMOVED_TYPE_DESCRIPTORS.into_iter().chain(COMPACT_RUNTIME_TAILS) {
         let entry = cases.get_mut(name).unwrap();
         let previous = entry["elf_bytes"].as_u64().unwrap();
         entry["elf_bytes"] = json!(previous.checked_sub(removed_bytes).unwrap());

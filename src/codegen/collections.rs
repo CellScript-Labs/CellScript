@@ -111,6 +111,9 @@ impl CodeGenerator {
         let IrOperand::Var(array_var) = array else { return Ok(false) };
         let IrType::Array(_, count) = &array_var.ty else { return Ok(false) };
         let Some((width, bytes)) = self.fixed_record_array_layout(&array_var.ty) else { return Ok(false) };
+        // validate_record_index proves the copied element ends before the
+        // two scratch slots, even when this instruction only copies a local.
+        self.reserve_runtime_scratch();
         if !matches!(self.expected_fixed_byte_source(array, bytes), Some(ExpectedFixedByteSource::PointerBytes { .. })) {
             return Err(CompileError::without_span("fixed record array requires materialized local storage"));
         }

@@ -261,7 +261,7 @@ impl CodeGenerator {
         }
     }
 
-    pub(super) fn prepare_function_layout(&mut self, body: &IrBody, params: &[IrParam]) -> Result<()> {
+    pub(super) fn prepare_function_layout(&mut self, body: &IrBody, params: &[IrParam]) -> Result<layout::StorageBoundaries> {
         if let Some(name) = &self.current_function
             && let Some(displacements) = self.witness_u128_displacements.get_mut(name)
             && !displacements.is_empty()
@@ -304,22 +304,6 @@ impl CodeGenerator {
         }
 
         let scalar_slots = scalar_slots::allocate(body, params, &self.callable_abis, &self.local_callable_names);
-        // The scalar slot analysis already excludes cells, borrows, aggregates
-        // and unclassified instructions. A leaf in that domain has no emitter
-        // operation that needs the reserved expression or syscall buffers.
-        self.storage.compact_scalar_leaf = scalar_slots.is_some()
-            && params.iter().all(|param| matches!(param.source, ParamSource::Default | ParamSource::Witness | ParamSource::LockArgs))
-            && self.current_function.as_ref().is_some_and(|name| {
-                self.callable_abis.get(name).is_some_and(|abi| abi.layout.outgoing_stack_bytes == 0)
-                    && !self.auto_aggregate_runtime_helpers_by_action.get(name).is_some_and(|helpers| !helpers.is_empty())
-            })
-            && self.current_return_buffer_bytes().is_none()
-            && !(self.current_function_owns_exact_read_cache && self.module_uses_exact_read_cache)
-            && !body
-                .blocks
-                .iter()
-                .flat_map(|block| &block.instructions)
-                .any(|instruction| matches!(instruction, IrInstruction::Call { .. }));
         let scalar_slots = match scalar_slots {
             Some(slots) => slots,
             None => scalar_ids
@@ -993,9 +977,10 @@ impl CodeGenerator {
             self.exact_selection_offset = Some(next_cell_slot);
             next_cell_slot += shared_selection_bytes;
         }
-        let (expression_temporary_bytes, scratch_bytes) =
-            if self.storage.compact_scalar_leaf { (0, 0) } else { (RUNTIME_EXPR_TEMP_SIZE, RUNTIME_SCRATCH_SIZE) };
-        let unaligned = crate::ir::checked_fixed_size(next_cell_slot.checked_add(expression_temporary_bytes + scratch_bytes + 16))?;
+        // Only the tail after the aligned locals is provisional. Spill addresses,
+        // incoming FP arguments and outgoing SP arguments do not depend on its length.
+        self.storage.runtime_tail_bytes = 0;
+        let unaligned = crate::ir::checked_fixed_size(next_cell_slot.checked_add(RUNTIME_EXPR_TEMP_SIZE + RUNTIME_SCRATCH_SIZE + 16))?;
         self.storage.frame_size = crate::ir::checked_fixed_size(unaligned.checked_add(15).map(|size| size & !15))?;
         self.bounded_index_heads = self.bounded_index_heads_for(body, params);
         let outgoing_bytes = body
@@ -1011,14 +996,39 @@ impl CodeGenerator {
         let cache = self.storage.exact_read_cache_offset.map(|offset| {
             (offset, self.exact_read_cache_header_size() + RUNTIME_EXACT_READ_CACHE_WAYS * RUNTIME_EXACT_READ_CACHE_ENTRY_SIZE)
         });
-        self.storage.finish(layout::StorageBoundaries {
+        Ok(layout::StorageBoundaries {
             local_end: next_cell_slot,
             cache,
             collection_bytes,
-            expression_temporary_bytes,
-            scratch_bytes,
+            expression_temporary_bytes: RUNTIME_EXPR_TEMP_SIZE,
+            scratch_bytes: RUNTIME_SCRATCH_SIZE,
             outgoing_bytes,
-        })?;
+        })
+    }
+
+    /// Emit the prologue after the body has requested its last temporary.
+    /// Keep the complete prefix through the highest region used. In particular,
+    /// scratch addresses retain both bounded slots and the full expression area.
+    pub(super) fn finish_function_frame(
+        &mut self,
+        name: &str,
+        body_start: usize,
+        mut bounds: layout::StorageBoundaries,
+    ) -> Result<()> {
+        let reserved = bounds.expression_temporary_bytes + bounds.scratch_bytes;
+        let used = self.storage.runtime_tail_bytes;
+        self.storage.frame_size -= reserved - used;
+        bounds.expression_temporary_bytes = used.min(RUNTIME_EXPR_TEMP_SIZE);
+        bounds.scratch_bytes = used - bounds.expression_temporary_bytes;
+        self.storage.finish(bounds)?;
+        let size = self.storage.frame_size as u32;
+        self.entry_frame_sizes.entry(name.to_owned()).and_modify(|bytes| *bytes = (*bytes).max(size)).or_insert(size);
+
+        let prologue = self.assembly.len();
+        self.emit_prologue();
+        let lines = self.assembly.len() - prologue;
+        self.assembly[body_start..].rotate_right(lines);
+        self.emit_shared_epilogue();
         Ok(())
     }
 
@@ -1056,29 +1066,34 @@ impl CodeGenerator {
         }
     }
 
-    pub(super) fn runtime_expr_temp_offset(&self, depth: usize) -> usize {
-        debug_assert!(depth < RUNTIME_EXPR_TEMP_SLOTS);
-        self.runtime_scratch_size_offset() - RUNTIME_EXPR_TEMP_SIZE + depth * 8
+    pub(super) fn runtime_expr_temp_offset(&mut self, depth: usize) -> usize {
+        assert!(depth < RUNTIME_EXPR_TEMP_SLOTS);
+        self.storage.runtime_tail_bytes = self.storage.runtime_tail_bytes.max(RUNTIME_EXPR_TEMP_SIZE);
+        self.storage.frame_size - 16 - RUNTIME_SCRATCH_SIZE - RUNTIME_EXPR_TEMP_SIZE + depth * 8
     }
 
-    pub(super) fn checked_runtime_expr_temp_offset(&self, depth: usize) -> Option<usize> {
+    pub(super) fn checked_runtime_expr_temp_offset(&mut self, depth: usize) -> Option<usize> {
         (depth < RUNTIME_EXPR_TEMP_SLOTS).then(|| self.runtime_expr_temp_offset(depth))
     }
 
-    pub(super) fn runtime_scratch_size_offset(&self) -> usize {
-        assert!(!self.storage.compact_scalar_leaf, "compact scalar leaf cannot use runtime scratch storage");
+    pub(super) fn reserve_runtime_scratch(&mut self) {
+        self.storage.runtime_tail_bytes = RUNTIME_EXPR_TEMP_SIZE + RUNTIME_SCRATCH_SIZE;
+    }
+
+    pub(super) fn runtime_scratch_size_offset(&mut self) -> usize {
+        self.reserve_runtime_scratch();
         self.storage.frame_size - 16 - RUNTIME_SCRATCH_SIZE
     }
 
-    pub(super) fn runtime_scratch_buffer_offset(&self) -> usize {
+    pub(super) fn runtime_scratch_buffer_offset(&mut self) -> usize {
         self.runtime_scratch_size_offset() + 8
     }
 
-    pub(super) fn runtime_scratch2_size_offset(&self) -> usize {
+    pub(super) fn runtime_scratch2_size_offset(&mut self) -> usize {
         self.runtime_scratch_size_offset() + RUNTIME_SCRATCH_SLOT_SIZE
     }
 
-    pub(super) fn runtime_scratch2_buffer_offset(&self) -> usize {
+    pub(super) fn runtime_scratch2_buffer_offset(&mut self) -> usize {
         self.runtime_scratch2_size_offset() + 8
     }
 

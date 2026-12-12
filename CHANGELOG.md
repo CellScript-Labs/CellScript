@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+Typed function frames omit unused runtime scratch and expression storage.
+The [allocation rules](docs/CELLSCRIPT_COMPILATION_POLICY.md#runtime-frame-allocation)
+preserve fixed-record index bounds, scratch slot offsets and entry wrappers.
+Rebuild affected artifacts and verification sidecars with cache generation v363.
+
 Lock entries with only `lock_args` omit the 4,096-byte witness reservation.
 The [entry frame](docs/CELLSCRIPT_ENTRY_WITNESS_ABI.md#compiler-buffer-and-frame-bounds)
 retains its Script size bound, argument checks and 16-byte alignment. Rebuild

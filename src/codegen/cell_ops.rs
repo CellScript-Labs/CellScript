@@ -1072,6 +1072,7 @@ impl CodeGenerator {
                 start_offset,
                 len_offset,
             );
+            let output_len_offset = self.runtime_expr_temp_offset(3);
             self.emit_dynamic_table_field_span_to_stack(
                 output_size_offset,
                 output_buffer_offset,
@@ -1079,10 +1080,10 @@ impl CodeGenerator {
                 field_count,
                 &format!("{} output.{}", type_name, field),
                 output_start_offset,
-                self.runtime_expr_temp_offset(3),
+                output_len_offset,
             );
             self.emit_stack_load("t0", len_offset);
-            self.emit_stack_load("t1", self.runtime_expr_temp_offset(3));
+            self.emit_stack_load("t1", output_len_offset);
             self.emit("sub t2, t0, t1");
             let len_ok = self.fresh_label("mutate_table_field_len_ok");
             self.emit(format!("beqz t2, {}", len_ok));

@@ -13,6 +13,28 @@ byte equality lowering, repeated exact-read hot-cache selection, immediate stack
 reload elimination and scalar branch fusion. Required validation, overflow
 checks, failure propagation and memory boundaries remain mandatory.
 
+## Runtime frame allocation
+
+Actions, Locks and ordinary functions keep typed locals, copied results, read
+caches and outgoing call arguments at their selected offsets. The emitter
+tracks which temporary regions the body requests, including parameter spills.
+It validates the final storage plan and emits the prologue and shared epilogue
+with the same 16-byte aligned size. The lowering record carries that size.
+
+| Body requirement | Temporary area | Scratch area |
+| --- | ---: | ---: |
+| Neither region | 0 | 0 |
+| Expression temporaries alone | 128 | 0 |
+| Runtime scratch or checked fixed-record indexing | 128 | 1,040 |
+
+The last case reserves both 512-byte buffers and their eight-byte lengths.
+The independent record-index check bounds each copied result against the
+start of this region even when the index reads a local array. The expression
+area stays at its original offset when scratch is absent. Entry wrappers
+and handwritten runtime helpers keep their own frames. A smaller function
+frame can change code identity and sometimes eliminates address arithmetic.
+Rebuild the ELF, sidecars and deployment metadata together.
+
 ## Zero-cost abstractions
 
 Named argument labels and named array bounds resolve at compile time. The

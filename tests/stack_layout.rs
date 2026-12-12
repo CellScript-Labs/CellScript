@@ -49,6 +49,49 @@ fn scalar_leaf_requires_only_local_slots_and_linkage() {
 }
 
 #[test]
+fn retained_read_helpers_keep_their_own_results_without_syscall_scratch() {
+    use cellscript::runtime_errors::CellScriptRuntimeError as Error;
+    let source = r#"module retained_reads;
+private fn matches_at(index: u64, identity: Hash) -> bool {
+    let w = source::input(index);
+    if witness::size(w) != 32 { return false; }
+    return Hash::from_bytes(witness::bytes32(w, 0)) == identity;
+}
+action inspect() {
+    let identity = Hash::zero();
+    require matches_at(0, identity);
+    require matches_at(1, identity);
+    require matches_at(2, identity);
+}"#;
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let result = compile_with_executable_surface_policy(
+            source,
+            CompileOptions { diagnostics, target: Some("riscv64-elf".into()), ..Default::default() },
+            ExecutableSurfacePolicy::DenyFailClosed,
+        )
+        .unwrap();
+        result.validate().unwrap();
+        let record = result.verified_lowering_record.as_ref().unwrap();
+        for (name, limit) in [("matches_at", 512), ("inspect", 1664)] {
+            let entry = record.entries.iter().find(|entry| entry.name == name).unwrap();
+            let bytes = entry.frame_size_bytes;
+            assert!(bytes.is_multiple_of(16) && bytes <= limit, "{diagnostics} {name} frame {bytes}");
+        }
+        let mut fixture = ckb_script_runner::build_simple_fixture(Bytes::new(), 3, 1);
+        for (middle, exit) in [
+            (vec![0; 32], 0),
+            (vec![0; 31], Error::AssertionFailed as i64),
+            (vec![1; 32], Error::AssertionFailed as i64),
+            (vec![0; 33], Error::AssertionFailed as i64),
+        ] {
+            fixture.witnesses = vec![vec![0u8; 32].into(), middle.into(), vec![0u8; 32].into()];
+            let execution = ckb_script_runner::execute_cellscript_script(&result.artifact_bytes, &fixture);
+            assert_eq!(execution.exit_code, exit, "{diagnostics}: {execution:?}");
+        }
+    }
+}
+
+#[test]
 fn incoming_stack_arguments_cross_the_signed_immediate_boundary() {
     let parameters = (0..270).map(|index| format!("p{index}: u64")).collect::<Vec<_>>().join(", ");
     let arguments = (0..270).map(|index| (index + 100).to_string()).collect::<Vec<_>>().join(", ");
