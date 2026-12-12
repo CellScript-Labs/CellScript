@@ -9,6 +9,7 @@ thread_local! {
 
 /// Run an in-memory analysis compile without reading, writing, touching, or
 /// pruning the persistent incremental cache.
+#[cfg(feature = "cli")]
 pub(crate) fn without_incremental_cache<T>(operation: impl FnOnce() -> T) -> T {
     INCREMENTAL_CACHE_SUPPRESSION_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
     struct RestoreIncrementalCache;

@@ -52,8 +52,11 @@ pub const PROTOCOL_CLOSED_ROLE_SCHEMA: &str = "cellscript-protocol-closed-role-v
 pub(crate) const PROTOCOL_BUNDLE_ARTIFACT_BINDING_SCHEMA: &str = "cellscript-protocol-bundle-artifact-binding-v1";
 pub(crate) const PROTOCOL_BUNDLE_BOUNDED_OUTPUT_PLAN_EVIDENCE_SCHEMA: &str = "cellscript-bounded-output-plan-evidence-v1";
 pub(crate) const PROTOCOL_BUNDLE_BOUNDED_OUTPUT_PLAN_EVIDENCE_VERSION: u32 = 1;
+#[cfg(feature = "cli")]
 pub(crate) const PROTOCOL_OPEN_HANDLE_SCHEMA: &str = "cellscript-protocol-open-handle-v1";
+#[cfg(feature = "cli")]
 pub(crate) const PROTOCOL_INSTANCE_HANDLE_SCHEMA: &str = "cellscript-protocol-instance-handle-v1";
+#[cfg(feature = "cli")]
 pub(crate) const PROTOCOL_INSTANCE_ADMISSION_SCHEMA: &str = "cellscript-protocol-instance-admission-v1";
 
 const MAX_ARTIFACTS: usize = 64;

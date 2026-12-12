@@ -277,7 +277,7 @@ pub(super) fn compile_ast_with_build(
 /// Compile a package from the source closure already admitted by an owning
 /// locked graph. Upgrade review uses this for dependency-owned actions without
 /// consulting the dependency's independent lockfile or selecting new versions.
-#[cfg(not(feature = "wasm"))]
+#[cfg(all(feature = "cli", not(feature = "wasm")))]
 pub(crate) fn compile_loaded_package_modules(
     root: &std::path::Path,
     entry_path: &Utf8Path,

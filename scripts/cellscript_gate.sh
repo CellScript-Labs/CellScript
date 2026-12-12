@@ -731,6 +731,8 @@ run_dev_gate() {
     run cargo check --locked -p cellscript --all-targets --features novaseal-certification
     run cargo test --locked -p cellscript --features novaseal-certification --lib cli::certification::tests
     run cargo check --locked -p cellscript --all-targets
+    # Isolate the dependency surface from workspace feature unification.
+    run cargo check --locked -p cellscript --lib --no-default-features --features vm-runner
     run cargo check --locked -p cellscript-artifact-checker --all-targets
     run cargo test --locked -p cellscript-artifact-checker
     run cargo test --locked -p cellscript --test artifact_checker --test myelin_handoff \

@@ -368,6 +368,7 @@ pub(crate) fn build_optional_schema_change_plan(
     Ok(plan)
 }
 
+#[cfg(feature = "cli")]
 pub(crate) fn bind_schema_review_context(mut plan: SchemaChangePlan, context: SchemaReviewContext) -> Result<SchemaChangePlan> {
     validate_plan(&plan)?;
     plan.context = Some(context);

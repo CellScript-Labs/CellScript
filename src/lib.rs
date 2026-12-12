@@ -62,14 +62,14 @@ use deployment_metadata::parse_ckb_cell_dep_location;
 #[cfg(not(feature = "wasm"))]
 use entry_scope::fungible_type_group_entry_metadata;
 use entry_scope::scope_ir_to_entry;
-#[cfg(not(feature = "wasm"))]
+#[cfg(all(feature = "cli", not(feature = "wasm")))]
 pub(crate) use entry_witness::entry_witness_static_type_len;
 pub use entry_witness::{
     decode_scheduler_witness_hex, encode_bounded_output_plan_v1, encode_entry_witness_args_for_params,
     encode_entry_witness_args_for_params_with_runtime_bound, EntryWitnessArg,
 };
 use entry_witness::{entry_witness_scalar_param_width, runtime_bound_param_names};
-#[cfg(not(feature = "wasm"))]
+#[cfg(all(feature = "cli", not(feature = "wasm")))]
 use entry_witness::{entry_witness_type_is_small_aggregate, param_consumes_entry_witness_payload};
 use metadata_abi_binding::cell_pattern_metadata;
 #[cfg(not(feature = "wasm"))]
@@ -111,7 +111,7 @@ pub use source_loading::{
     explicit_manifest_entry, load_modules_for_input, load_own_package_modules_for_input, package_source_file_set, source_edition,
     LoadedModule,
 };
-#[cfg(not(feature = "wasm"))]
+#[cfg(all(feature = "cli", not(feature = "wasm")))]
 use source_loading::{loaded_module_package_id, parse_loaded_module};
 use source_provenance::{bind_compile_result_source_metadata, bind_source_metadata};
 #[cfg(not(feature = "wasm"))]
@@ -136,7 +136,7 @@ pub use optimization_policy::{CompilerDiagnostics, OptimizationPass};
 // stays ungated and is what the browser playground calls.
 mod cell_data_view;
 pub mod cell_selection;
-#[cfg(not(feature = "wasm"))]
+#[cfg(all(feature = "cli", not(feature = "wasm")))]
 pub mod cli;
 pub mod codegen;
 #[cfg(not(feature = "wasm"))]
@@ -153,7 +153,7 @@ pub mod flow;
 pub mod fmt;
 pub mod frontend;
 mod generics;
-#[cfg(not(feature = "wasm"))]
+#[cfg(all(feature = "cli", not(feature = "wasm")))]
 pub mod incremental;
 pub mod interface;
 pub mod ir;
@@ -170,7 +170,7 @@ pub mod policy_witness;
 pub mod proof_plan;
 #[cfg(not(feature = "wasm"))]
 pub mod protocol_bundle;
-#[cfg(not(feature = "wasm"))]
+#[cfg(all(feature = "cli", not(feature = "wasm")))]
 pub mod repl;
 pub mod resolve;
 pub mod runtime_errors;

@@ -245,6 +245,7 @@ impl SimulateInterpreter {
         self.simulate_entry("lock", name, args)
     }
 
+    #[cfg(feature = "cli")]
     pub(crate) fn failure_observation(&self) -> (u64, Vec<String>) {
         (self.steps, self.trace.last().iter().map(ToString::to_string).collect())
     }

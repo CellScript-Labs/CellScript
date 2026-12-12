@@ -15,7 +15,7 @@ mod locked_resolution;
 mod registry_resolution;
 mod resolution;
 
-#[cfg(all(feature = "cli", not(feature = "wasm")))]
+#[cfg(not(feature = "wasm"))]
 pub mod frozen_interface;
 pub mod inspection;
 pub mod registry;
@@ -1638,6 +1638,7 @@ impl Lockfile {
     /// Old lock generations contribute no trusted state:
     /// the caller must resolve and write a fresh graph from the current manifest.
     /// Ordinary build/check/test readers continue to reject these files.
+    #[cfg(any(test, feature = "cli"))]
     pub(crate) fn read_for_explicit_repin(root: &Path) -> Result<Self> {
         match Self::read_from_root(root) {
             Ok(Some(lockfile)) => Ok(lockfile),

@@ -66,11 +66,13 @@ exclude = [
 
 [[bin]]
 name = "cellc"
+required-features = ["cli"]
 path = "src/main.rs"
 test = false
 
 [[bin]]
 name = "cellscript-mcp"
+required-features = ["cli"]
 path = "src/mcp_main.rs"
 test = false
 

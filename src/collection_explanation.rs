@@ -545,6 +545,7 @@ impl Storage {
     }
 }
 
+#[cfg(feature = "cli")]
 impl Report {
     pub(crate) fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();

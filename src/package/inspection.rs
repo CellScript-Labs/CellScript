@@ -252,6 +252,7 @@ pub fn resolve_graph(input: &Path, selected_package: Option<&str>, requested_opt
 
 /// Inspect one package even when its manifest also owns a workspace. Upgrade
 /// planning uses this for the root package's independently authoritative lock.
+#[cfg(feature = "cli")]
 pub(crate) fn resolve_package_graph(input: &Path, requested_options: &ResolutionOptions) -> Result<ResolveGraph> {
     resolve_graph_with_mode(input, None, requested_options, true)
 }

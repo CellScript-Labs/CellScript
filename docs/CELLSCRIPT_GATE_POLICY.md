@@ -426,6 +426,12 @@ still require `release`; `release-quick` remains a heavy compile-only preflight.
 
 ### Integration and release evidence
 
+The `dev` gate checks the native library with only `vm-runner` enabled in a
+separate Cargo invocation. Workspace feature unification can otherwise hide
+accidental dependencies on CLI crates. Native source-compiled ProtocolBundle
+admission remains available to library consumers. The executables, REPL and
+incremental session require `cli`.
+
 NovaSeal is maintained in its own Git repository. The `dev`, `ci` and
 `backend` business corpus uses a sibling `../NovaSeal` checkout by default.
 Set `CELLSCRIPT_NOVASEAL_ROOT` to use a different location. With neither
