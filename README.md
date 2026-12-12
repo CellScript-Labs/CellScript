@@ -2,7 +2,7 @@
   <img src="assets/readme-logo.png" alt="CellScript" width="560">
 </p>
 
-[![Development: 0.36](https://img.shields.io/badge/development-0.36-5865f2.svg)](BRANCHES.md)
+[![Development: 0.40](https://img.shields.io/badge/development-0.40-5865f2.svg)](BRANCHES.md)
 [![Prerelease: v0.33.0-alpha.2](https://img.shields.io/badge/prerelease-v0.33.0--alpha.2-d99b27.svg)](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0-alpha.2)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE-MIT)
 [![Rust 1.97.1](https://img.shields.io/badge/rust-1.97.1-orange.svg)](rust-toolchain.toml)
@@ -22,7 +22,7 @@ contracts to concrete transaction bytes, signing and execution evidence.
 
 ## Current status
 
-This is the **`0.36` development branch**, based on `0.35`. It retains Part 2's
+This is the **`0.40` development branch**, renamed from `0.36`. It retains Part 2's
 basic pools, orders and settlement as ordinary protocol packages and implements
 [the layout and lowering contract](docs/CELLSCRIPT_LAYOUT_LOWERING_CONTRACT.md)
 under the closed [issue #104](https://github.com/CellScript-Labs/CellScript/issues/104).
@@ -73,7 +73,7 @@ measurements that describe the delivered work.
 
 | Identity | Current value | Meaning |
 | --- | --- | --- |
-| Development branch | `0.36`, based on `0.35` | A source workstream, not a published release |
+| Development branch | `0.40`, formerly `0.36` | A source workstream, not a published release |
 | Native workspace version | `0.33.0-alpha.2` | The version in the current Cargo manifests |
 | Source edition | `2027` | The sole current source contract across native and browser analysis |
 | Latest published prerelease | [`v0.33.0-alpha.2`](https://github.com/CellScript-Labs/CellScript/releases/tag/v0.33.0-alpha.2) | Published 2026-11-05, before this branch's Part 2 changes |
@@ -125,7 +125,7 @@ parent directory where the two repositories can be siblings. An existing
 `../ckb-sdk-rust` checkout must match the documented `v5.1.0` pin.
 
 ~~~bash
-git clone --branch 0.36 --single-branch https://github.com/CellScript-Labs/CellScript.git
+git clone --branch 0.40 --single-branch https://github.com/CellScript-Labs/CellScript.git
 git clone --branch v5.1.0 --depth 1 https://github.com/nervosnetwork/ckb-sdk-rust.git
 cd CellScript
 
@@ -201,7 +201,7 @@ The [alpha.2 release page](https://github.com/CellScript-Labs/CellScript/release
 lists its actual assets, checksums and publication receipt. Its current native
 archive is Linux x86_64 GNU; it does not include an `install.sh`, browser WASM
 or VSIX attachment. Use the release's instructions or build from matching
-source. A published binary does not include the later `0.35` or `0.36` branch changes.
+source. A published binary does not include the later development work on `0.35`, `0.36` and `0.40`.
 
 ## Language example
 

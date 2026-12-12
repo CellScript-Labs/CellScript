@@ -1,5 +1,17 @@
 # Branch Context
 
+## 0.40 — current development branch
+
+On 2026-12-12, the maintainer renamed `0.36` to `0.40` after integrating the
+[DeFi and Recipe work](docs/reports/0.36/DEFI_ROADMAP_IMPLEMENTATION.md),
+compiler and Registry hardening, and the matching browser compiler.
+The previous branch tip was `1f4652965`. Records under `docs/reports/0.36/`
+retain their original scope and revisions.
+
+The branch name is independent of the Cargo version (`0.33.0-alpha.2`),
+authoring-v14 source contract and published releases. The rename does not
+publish packages, deploy a website or expand the scope of prior acceptance.
+
 ## 0.36 — compiler consistency, explicit source and machine lowering
 
 `0.36` starts from `0.35` commit `c31e3175` under the maintainer's

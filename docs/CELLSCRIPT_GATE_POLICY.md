@@ -1433,7 +1433,7 @@ the same record at `capabilities.experimental.cellscript`; the browser compiler
 exports `source_language_contract_json`. Tooling must compare source semantics,
 rather than infer grammar compatibility from an unchanged Cargo version.
 
-The 0.36 editor and playground use authoring-v14 snippets and reject a compiler
+The 0.40 editor and playground use authoring-v14 snippets and reject a compiler
 with a different source contract. This does not claim target execution,
 publication, deployment or production acceptance. Component builds and focused
 behavioral checks retain their own evidence; they do not replace gates.

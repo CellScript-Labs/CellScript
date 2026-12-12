@@ -1,7 +1,7 @@
 # CellScript IR contract
 
 This document describes the compiler-owned intermediate representation and its
-consumers on development branch `0.36`. It records the consistency work in
+consumers on development branch `0.40`. It records the consistency work in
 [issue #105](https://github.com/CellScript-Labs/CellScript/issues/105).
 The [layout and lowering contract](CELLSCRIPT_LAYOUT_LOWERING_CONTRACT.md)
 continues to own the machine argument, storage and assembler decisions from
