@@ -134,7 +134,7 @@ pub fn encode_policy_action_record(
     let action_metadata = selected_action(metadata, action)?;
     let role = match &policy.declaration.context {
         ArtifactContext::TypeGroup { .. } => PolicyScriptRole::Type,
-        ArtifactContext::LockGroup { .. } => {
+        ArtifactContext::LockGroup { .. } | ArtifactContext::LockAndType {} => {
             return Err(policy_metadata_error("Lock artifacts do not use tagged policy witness dispatch"))
         }
     };

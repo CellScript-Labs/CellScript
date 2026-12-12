@@ -72,6 +72,86 @@ fn options() -> CompileOptions {
     CompileOptions { edition: CURRENT_EDITION, target: Some("riscv64-elf".to_string()), ..Default::default() }
 }
 
+fn shared_status() -> ArtifactDeclaration {
+    ArtifactDeclaration {
+        name: "payment".into(),
+        context: ArtifactContext::LockAndType {},
+        bindings: EntryCellBindings::TransactionAbsolute,
+        coverage: EntryCoverage::ActionDefined,
+        layout: None,
+        dispatch: ArtifactDispatch::SingleEntry,
+        entry: Some("verify".into()),
+        actions: vec![],
+        common_checks: vec![],
+    }
+}
+
+#[test]
+fn lock_and_type_checks_status_in_each_group_without_extra_instructions() {
+    let source = r#"module shared_status;
+public action verify() -> u64 {
+    if ckb::cell_count(source::input(0)) != 1 { return 23; }
+    return 0;
+}"#;
+    let compiled = compile_artifact(source, options(), shared_status(), ExecutableSurfacePolicy::DenyFailClosed).unwrap();
+    compiled.validate().unwrap();
+    let plain = compile_artifact(
+        source,
+        options(),
+        ArtifactDeclaration { context: ArtifactContext::TypeGroup {}, ..shared_status() },
+        ExecutableSurfacePolicy::DenyFailClosed,
+    )
+    .unwrap();
+    assert_eq!(strip_vm_abi_trailer(&compiled.artifact_bytes), strip_vm_abi_trailer(&plain.artifact_bytes));
+    let metadata = compile_artifact_metadata(source, options(), shared_status()).unwrap();
+    let contract = &metadata.typed_semantics.foundation.entry_contract;
+    assert_eq!(contract, &compiled.metadata.typed_semantics.foundation.entry_contract);
+    assert_eq!(contract.script_role, "lock-and-type");
+    assert_eq!(contract.trigger, "lock-or-type-group");
+    assert_ne!(metadata.typed_semantics_hash, plain.metadata.typed_semantics_hash);
+    for (as_lock, as_type) in [(true, false), (false, true), (true, true)] {
+        let mut ctx = Context::new_with_deterministic_rng();
+        let script = deploy(&mut ctx, &compiled, &[]);
+        let other = deploy(&mut ctx, foreign(), &[]);
+        let target = cell(if as_lock { &script } else { &other }, as_type.then_some(&script));
+        let mut tx = TransactionBuilder::default().output(cell(&other, None)).output_data(data(1).pack());
+        for count in 1..=2 {
+            let point = ctx.create_cell(target.clone(), data(1));
+            tx = tx.input(packed::CellInput::new_builder().previous_output(point).build());
+            let transaction = ctx.complete_tx(tx.clone().build());
+            let result = ctx.verify_tx(&transaction, 30_000_000);
+            if count == 1 {
+                result.expect("single input succeeds");
+            } else {
+                assert_exit(format!("{:?}", result.expect_err("second input must reject")), 23);
+            }
+        }
+    }
+}
+
+#[test]
+fn lock_and_type_rejects_role_specific_inputs_and_implicit_results() {
+    for source in [
+        "action verify(witness value: u64) -> u64 { return value; }",
+        "action verify() -> bool { true }",
+        "action verify() { require true; }",
+        "fn count() -> u64 { return ckb::cell_count(source::group_input(0)); } action verify() -> u64 { return count(); }",
+        "action verify() -> u64 { return ckb::cell_count(source::group_output(0)); }",
+    ] {
+        let source = format!("module shared_invalid;\n{source}");
+        let err = compile_artifact_metadata(&source, options(), shared_status()).unwrap_err();
+        assert!(err.message.contains("lock-and-type"), "{err:?}");
+    }
+    for bad in [
+        ArtifactDeclaration { bindings: EntryCellBindings::GroupRelative, ..shared_status() },
+        ArtifactDeclaration { coverage: EntryCoverage::AuthorizationOnly, ..shared_status() },
+        ArtifactDeclaration { layout: Some("Token".into()), ..shared_status() },
+        ArtifactDeclaration { dispatch: ArtifactDispatch::PolicyWitnessV1, ..shared_status() },
+    ] {
+        assert!(bad.validate().is_err());
+    }
+}
+
 fn policy(failing_common: bool) -> &'static CompileResult {
     static POLICY: OnceLock<CompileResult> = OnceLock::new();
     static FAILING: OnceLock<CompileResult> = OnceLock::new();

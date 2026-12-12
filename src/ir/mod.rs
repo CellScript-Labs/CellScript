@@ -248,6 +248,7 @@ impl<'a> IrEntryPoint<'a> {
     #[cfg(not(feature = "wasm"))]
     pub(crate) fn script_role(self) -> &'static str {
         match self {
+            Self::Action(action) if action.is_lock_and_type() => "lock-and-type",
             Self::Action(_) => "type",
             Self::Lock(_) => "lock",
         }
@@ -256,6 +257,7 @@ impl<'a> IrEntryPoint<'a> {
     #[cfg(not(feature = "wasm"))]
     pub(crate) fn trigger(self) -> &'a str {
         match self {
+            Self::Action(action) if action.is_lock_and_type() => "lock-or-type-group",
             Self::Action(_) => "type-group",
             Self::Lock(_) => "lock-group",
         }
@@ -308,6 +310,11 @@ impl IrModule {
         for item in &self.items {
             if let IrItem::Lock(lock) = item {
                 lock_policy::validate_entry_cells(self, lock)?;
+            } else if let IrItem::Action(action) = item
+                && let Some(cells) = &action.entry_cells
+                && action.is_lock_and_type()
+            {
+                policy::validate_lock_and_type(self, action, cells)?;
             }
         }
         let (kind, name) = match &self.entry_selection {
@@ -672,6 +679,7 @@ pub struct IrAction {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IrEntryCells {
+    pub context: crate::artifact::ArtifactContext,
     pub bindings: crate::artifact::EntryCellBindings,
     pub coverage: crate::artifact::EntryCoverage,
     pub layout: Option<String>,

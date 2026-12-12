@@ -644,6 +644,7 @@ for worked examples.
 | Type group | `group-relative` | `fixed-group` | One named Cell-backed schema | `single-entry`, `policy-witness-v1` |
 | Type group | `transaction-absolute` | `action-defined` | Layouts used by the action | `single-entry`, `policy-witness-v1` |
 | Lock group | `group-relative` | `authorization-only` | No Type-group layout | `single-entry` |
+| Lock and Type | `transaction-absolute` | `action-defined` | None | `single-entry` |
 
 Fixed coverage checks the complete current Type group. The compiler derives
 the exact input and output counts from the resolved roles and rejects extra
@@ -663,6 +664,11 @@ value and the complete Cell must match the declared extent. Use
 `ckb::cell_dep(index)` for the dependency's Script
 identity or creation header. Another Script can verify the same funding Cell in the same
 transaction. [CKB Script group execution](https://docs.nervos.org/docs/tech-explanation/script-group-exe)
+
+A transaction-wide status action can serve both roles when the package
+explicitly declares the [shared entry contract](CELLSCRIPT_PROTOCOL_BUNDLE.md#one-status-entry-for-lock-and-type-groups).
+The compiler checks the selected action and its inferred effects. The source
+spelling of ordinary actions and Boolean Locks stays the same.
 
 An action-defined artifact keeps coverage in the body. For example, a
 hand-written `action verify()` can scan the current group, read distinct

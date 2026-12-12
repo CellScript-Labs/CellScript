@@ -7,7 +7,7 @@
 //! verification failures terminate execution rather than become return values.
 
 use super::*;
-use crate::artifact::{ArtifactDeclaration, ArtifactDispatch};
+use crate::artifact::{ArtifactContext, ArtifactDeclaration, ArtifactDispatch, EntryCellBindings, EntryCoverage};
 use cellscript_artifact_checker::counted_loops::{self, Limit, Write};
 
 const MAX_COMMON_CALL_DEPTH: usize = 256;
@@ -137,6 +137,40 @@ pub(crate) fn bind_artifact_policy(module: &mut IrModule, declaration: &Artifact
     Ok(())
 }
 
+impl IrAction {
+    pub(super) fn is_lock_and_type(&self) -> bool {
+        self.entry_cells.as_ref().is_some_and(|cells| matches!(cells.context, ArtifactContext::LockAndType {}))
+    }
+}
+
+// A shared status entry uses only transaction-wide state. The transitive
+// effect set includes reads and process operations performed by helpers.
+pub(super) fn validate_lock_and_type(module: &IrModule, action: &IrAction, cells: &IrEntryCells) -> Result<()> {
+    use cellscript_artifact_checker::effect_facts::ContextSource;
+    if !matches!(&module.entry_selection, IrEntrySelection::Action(name) if name == &action.name)
+        || !matches!(
+            cells,
+            IrEntryCells {
+                context: ArtifactContext::LockAndType {},
+                bindings: EntryCellBindings::TransactionAbsolute,
+                coverage: EntryCoverage::ActionDefined,
+                layout: None,
+            }
+        )
+        || !action.params.is_empty()
+        || action.return_type != Some(IrType::U64)
+        || !action.body.cell_bindings.is_empty()
+        || !action.effects.lifecycle_ops().is_empty()
+        || !action.effects.process_ops().is_empty()
+        || action.effects.context_reads().iter().any(|read| {
+            matches!(read.source, ContextSource::GroupInput | ContextSource::GroupOutput | ContextSource::Parameter { .. })
+        })
+    {
+        return Err(policy_error("lock-and-type requires a parameterless u64 status action with transaction-wide reads only"));
+    }
+    Ok(())
+}
+
 pub(crate) fn bind_single_entry_cells(module: &mut IrModule, declaration: &ArtifactDeclaration) -> Result<()> {
     let name = declaration.entry.as_deref().ok_or_else(|| policy_error("single-entry requires an action"))?;
     let index = module
@@ -145,6 +179,10 @@ pub(crate) fn bind_single_entry_cells(module: &mut IrModule, declaration: &Artif
         .position(|item| matches!(item, IrItem::Action(action) if action.name == name))
         .ok_or_else(|| policy_error(format!("single-entry action '{name}' is missing")))?;
     let IrItem::Action(action) = &module.items[index] else { unreachable!("selected an action above") };
+    let cells = resolved_entry_cells(declaration);
+    if matches!(cells.context, ArtifactContext::LockAndType {}) {
+        validate_lock_and_type(module, action, &cells)?;
+    }
     let group_bindings = declaration
         .layout
         .as_deref()
@@ -154,12 +192,17 @@ pub(crate) fn bind_single_entry_cells(module: &mut IrModule, declaration: &Artif
     if let Some(bindings) = group_bindings {
         action.body.cell_bindings = bindings;
     }
-    action.entry_cells = Some(resolved_entry_cells(declaration));
+    action.entry_cells = Some(cells);
     Ok(())
 }
 
 fn resolved_entry_cells(declaration: &ArtifactDeclaration) -> IrEntryCells {
-    IrEntryCells { bindings: declaration.bindings, coverage: declaration.coverage, layout: declaration.layout.clone() }
+    IrEntryCells {
+        context: declaration.context.clone(),
+        bindings: declaration.bindings,
+        coverage: declaration.coverage,
+        layout: declaration.layout.clone(),
+    }
 }
 
 fn cell_types_for_entry<'a>(module: &'a IrModule, fixed_layout: Option<&str>) -> Result<BTreeSet<&'a str>> {

@@ -433,3 +433,46 @@ fn fixed_coverage_machine_probe_must_use_the_resolved_role_count() {
     assert_eq!(error.code, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
     assert!(error.message.contains("fixed group machine coverage"), "{error}");
 }
+
+#[test]
+fn lock_and_type_requires_a_role_independent_status_entry_after_rebinding() {
+    let declaration = ArtifactDeclaration {
+        name: "shared".into(),
+        context: ArtifactContext::TypeGroup {},
+        bindings: cellscript::artifact::EntryCellBindings::TransactionAbsolute,
+        coverage: cellscript::artifact::EntryCoverage::ActionDefined,
+        layout: None,
+        dispatch: ArtifactDispatch::SingleEntry,
+        entry: Some("verify".into()),
+        actions: vec![],
+        common_checks: vec![],
+    };
+    for body in [
+        "action verify(witness value: u64) -> u64 { return value; }",
+        "action verify() -> bool { true }",
+        "fn count() -> u64 { return ckb::cell_count(source::group_input(0)); } action verify() -> u64 { return count(); }",
+    ] {
+        let mut fixture = Fixture::new_source_with(
+            &format!("module shared_checker;\n{body}"),
+            CellScriptEdition::Edition2027,
+            cellscript::CompilerDiagnostics::without_optimizations(),
+            declaration.clone(),
+        );
+        let contract = &mut fixture.record.typed_semantics.foundation.entry_contract;
+        contract.script_role = "lock-and-type".into();
+        contract.trigger = "lock-or-type-group".into();
+        fixture.rebind_policy_identity();
+        let err = fixture.check().unwrap_err();
+        assert!(err.to_string().contains("lock-and-type"), "{err}");
+    }
+    let mut fixture = Fixture::new_source_with(
+        "module shared_checker;\npublic action verify() -> u64 { return 0; }",
+        CellScriptEdition::Edition2027,
+        cellscript::CompilerDiagnostics::default(),
+        ArtifactDeclaration { context: ArtifactContext::LockAndType {}, ..declaration },
+    );
+    fixture.record.typed_semantics.foundation.entry_contract.trigger = "lock-group".into();
+    fixture.rebind_policy_identity();
+    let err = fixture.check().unwrap_err();
+    assert!(err.to_string().contains("binding, coverage or dispatch"), "{err}");
+}

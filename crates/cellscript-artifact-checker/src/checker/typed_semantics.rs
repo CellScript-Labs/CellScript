@@ -8,6 +8,26 @@ fn validate_entry_cells(typed: &TypedSemanticRecord) -> Result<(), CheckerError>
         let type_context = contract.script_role == "type" && contract.trigger == "type-group";
         match (&contract.dispatch, cells.coverage) {
             (EntryDispatchContract::SingleEntry, EntryCoverage::ActionDefined)
+                if contract.script_role == "lock-and-type"
+                    && contract.trigger == "lock-or-type-group"
+                    && cells.bindings == EntryCellBindings::TransactionAbsolute
+                    && cells.layout.is_none() =>
+            {
+                use crate::effect_facts::ContextSource;
+                let entry = crate::policy::action_entry(typed, &contract.exact_entry)?;
+                if entry.return_type != "u64"
+                    || !entry.params.is_empty()
+                    || !entry.cell_bindings.is_empty()
+                    || !entry.effects.process_ops().is_empty()
+                    || !entry.effects.lifecycle_ops().is_empty()
+                    || entry.effects.context_reads().iter().any(|read| {
+                        matches!(read.source, ContextSource::GroupInput | ContextSource::GroupOutput | ContextSource::Parameter { .. })
+                    })
+                {
+                    return typed_error("lock-and-type requires a parameterless transaction-wide status action");
+                }
+            }
+            (EntryDispatchContract::SingleEntry, EntryCoverage::ActionDefined)
                 if type_context && cells.bindings == EntryCellBindings::TransactionAbsolute && cells.layout.is_none() =>
             {
                 crate::policy::action_entry(typed, &contract.exact_entry)?;
@@ -680,6 +700,7 @@ pub(super) fn validate_semantic_foundation(typed: &TypedSemanticRecord, record: 
         )?
     };
     let trigger_valid = match contract.script_role.as_str() {
+        "lock-and-type" => contract.trigger == "lock-or-type-group" && contract.cells.is_some(),
         "type" => contract.trigger == "type-group",
         "lock" => contract.trigger == "lock-group",
         "none" => contract.trigger == "none",

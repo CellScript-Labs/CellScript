@@ -1308,6 +1308,44 @@ action update(witness amount: u64) -> u64 {
 }
 
 #[test]
+fn lock_and_type_package_diagnostics_validate_the_selected_action_and_unsaved_changes() {
+    let temp = tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("Cell.toml"),
+        r#"[package]
+name = "shared"
+version = "0.1.0"
+edition = "2027"
+cellscript_version = ">=0.33.0-alpha.1"
+entry = "src/main.cell"
+[[artifacts]]
+name = "shared"
+context = { kind = "lock-and-type" }
+bindings = "transaction-absolute"
+coverage = "action-defined"
+dispatch = "single-entry"
+entry = "verify"
+"#,
+    )
+    .unwrap();
+    let source = "module shared; public action verify() -> u64 { return 0; }";
+    let path = root.join("src/main.cell");
+    std::fs::write(&path, source).unwrap();
+    let uri = utf8_path_to_file_uri(&path);
+    let mut server = LspServer::new();
+    server.artifact_name = Some(Arc::from("shared"));
+    server.open_document(uri.clone(), source.into());
+    let report = workspace::WorkspaceInputs::capture(&server, &uri).diagnostics();
+    assert_eq!(report.metadata.unwrap().typed_semantics.foundation.entry_contract.script_role, "lock-and-type");
+    server.open_document(uri.clone(), source.replace("verify()", "verify(witness payment: u64)"));
+    let report = workspace::WorkspaceInputs::capture(&server, &uri).diagnostics();
+    assert!(report.metadata.is_none());
+    assert!(report.diagnostics.iter().any(|e| e.message.contains("lock-and-type")), "{:?}", report.diagnostics);
+}
+
+#[test]
 fn lifecycle_role_hover_uses_the_selected_artifact_policy_projection() {
     let temp = tempdir().unwrap();
     let root = Utf8PathBuf::from_path_buf(temp.path().to_path_buf()).unwrap();

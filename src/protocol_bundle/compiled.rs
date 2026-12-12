@@ -72,6 +72,11 @@ fn rebuild_compiled_artifact(
     })?;
     let entry = match (input.script_role, input.entry.kind) {
         (ProtocolScriptRole::Lock, ProtocolEntryKind::Lock) => EntrySelection::Lock(input.entry.name.clone()),
+        // A named artifact may explicitly select a shared status entry.
+        // Resolve its locked declaration before admitting either concrete role.
+        (ProtocolScriptRole::Lock, ProtocolEntryKind::Action) if source.artifact.is_some() => {
+            EntrySelection::Action(input.entry.name.clone())
+        }
         (ProtocolScriptRole::Type, ProtocolEntryKind::Action) => EntrySelection::Action(input.entry.name.clone()),
         _ => return Err(CompileError::without_span("compiled ProtocolBundle requires a direct Lock or Type artifact")),
     };
@@ -107,6 +112,7 @@ fn admit_compiled_artifact(
     }
     let kind = match (input.script_role, input.entry.kind) {
         (ProtocolScriptRole::Lock, ProtocolEntryKind::Lock) => "lock",
+        (ProtocolScriptRole::Lock, ProtocolEntryKind::Action) if source.artifact.is_some() => "action",
         (ProtocolScriptRole::Type, ProtocolEntryKind::Action) => "action",
         _ => return Err(CompileError::without_span("compiled ProtocolBundle requires a direct Lock or Type artifact")),
     };

@@ -1540,6 +1540,17 @@ fn validate_entry(input: &ProtocolArtifactInput, metadata: &CompileMetadata) -> 
             input.id, input.entry.kind, input.entry.name
         )));
     }
+    let contract = &metadata.typed_semantics.foundation.entry_contract;
+    if contract.script_role == "lock-and-type" {
+        if contract.trigger != "lock-or-type-group"
+            || input.entry.kind != ProtocolEntryKind::Action
+            || contract.exact_entry != format!("action:{}", input.entry.name)
+            || !matches!(input.script_role, ProtocolScriptRole::Lock | ProtocolScriptRole::Type)
+        {
+            return Err(CompileError::without_span("lock-and-type requires its exact action and one concrete Lock or Type role"));
+        }
+        return Ok(());
+    }
     let compatible = matches!(
         (input.script_role, input.entry.kind),
         (ProtocolScriptRole::Lock, ProtocolEntryKind::Lock)
@@ -2418,6 +2429,58 @@ mod tests {
 
     fn network(chain_id: &str, byte: &str) -> ProtocolNetworkIdentity {
         ProtocolNetworkIdentity { chain_id: chain_id.to_string(), genesis_hash: hash(byte) }
+    }
+
+    #[test]
+    fn lock_and_type_admission_uses_the_checked_entry_and_one_concrete_role() {
+        use crate::artifact::{
+            compile_artifact_metadata, ArtifactContext, ArtifactDeclaration, ArtifactDispatch, EntryCellBindings, EntryCoverage,
+        };
+        let compile = |context| {
+            compile_artifact_metadata(
+                "module shared; public action verify() -> u64 { return 0; }",
+                crate::CompileOptions { edition: crate::CURRENT_EDITION, ..Default::default() },
+                ArtifactDeclaration {
+                    name: "shared".into(),
+                    entry: Some("verify".into()),
+                    context,
+                    bindings: EntryCellBindings::TransactionAbsolute,
+                    coverage: EntryCoverage::ActionDefined,
+                    layout: None,
+                    dispatch: ArtifactDispatch::SingleEntry,
+                    actions: vec![],
+                    common_checks: vec![],
+                },
+            )
+            .unwrap()
+        };
+        let metadata = compile(ArtifactContext::LockAndType {});
+        let plain = compile(ArtifactContext::TypeGroup {});
+        let mut input = ProtocolArtifactInput {
+            id: "payment".into(),
+            package_coordinate: "example/payment@1.0.0".into(),
+            lock_node_id: "payment".into(),
+            entry: ProtocolEntryIdentity { kind: ProtocolEntryKind::Action, name: "verify".into() },
+            script_role: ProtocolScriptRole::Lock,
+            deployment: artifact("payment", network("local", "a")).deployment,
+            files: ProtocolArtifactFiles {
+                artifact: "payment.elf".into(),
+                metadata: "payment.json".into(),
+                lowering_record: None,
+                source_map: None,
+                builder_manifest: None,
+            },
+            compiled_source: None,
+        };
+        assert!(validate_entry(&input, &plain).is_err());
+        validate_entry(&input, &metadata).unwrap();
+        input.script_role = ProtocolScriptRole::Type;
+        validate_entry(&input, &metadata).unwrap();
+        input.script_role = ProtocolScriptRole::SpawnedVerifier;
+        assert!(validate_entry(&input, &metadata).is_err());
+        input.script_role = ProtocolScriptRole::Lock;
+        input.entry.kind = ProtocolEntryKind::Lock;
+        assert!(validate_entry(&input, &metadata).is_err());
     }
 
     #[test]

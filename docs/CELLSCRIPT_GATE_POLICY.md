@@ -1,5 +1,11 @@
 # CellScript Gate Policy
 
+For [shared Lock and Type status entries](CELLSCRIPT_PROTOCOL_BUNDLE.md#one-status-entry-for-lock-and-type-groups),
+run `cargo test --locked -p cellscript --lib --test policy_artifact_checker lock_and_type`.
+The focused tests compare machine bytes, execute both roles, exercise editor
+diagnostics and reject inconsistent entry contracts after sidecar rebinding.
+Role admission and authorization correctness require separate evidence.
+
 Default native builds retain the bounded declaration/owner evidence needed for
 nominal aliases and interface handles even without `--source-contracts`. Optional export cannot bypass
 required independent type admission. The flag still requests complete source

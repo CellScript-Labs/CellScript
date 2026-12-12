@@ -78,6 +78,55 @@ closed roles and Type-hash deployment-line admission use that route.
 Both routes validate transaction roles, witness claims and dependencies.
 [Finance SDK runs](../examples/ckb-sdk-builder/README.md#disposable-financial-node-example)
 
+### One status entry for Lock and Type groups
+
+Use `lock-and-type` when a deployed program applies the same transaction
+checks in either role. Select the artifact by name in the locked package.
+
+```toml
+[[artifacts]]
+name = "payment"
+context = { kind = "lock-and-type" }
+bindings = "transaction-absolute"
+coverage = "action-defined"
+dispatch = "single-entry"
+entry = "verify"
+```
+
+The selected entry must be a parameterless action with an explicit `u64`
+status result. It has no entry payload, bound Cells, lifecycle operations or
+process calls. Group-relative reads are rejected, including reads in helpers.
+The checker validates this boundary against the typed entry and inferred
+effects. A small example of the status convention follows. It checks only
+input count and cannot authenticate a payment.
+
+```cell
+module shared_status;
+public action verify() -> u64 {
+    if ckb::cell_count(source::input(0)) != 1 { return 23; }
+    return 0;
+}
+```
+
+The existing VM exit convention applies. Use zero for success and explicit
+nonzero failure codes representable in the target exit byte. The author
+must enforce authorization and state invariants in the action. Declaring
+the two roles proves neither property.
+
+Both routes bind `entry.kind = "action"` and the exact action name. For
+compiled admission, set `compiled_source.artifact = "payment"`. The typed
+entry records `script_role = "lock-and-type"` and
+`trigger = "lock-or-type-group"`. This changes the entry contract identity
+even if the ELF matches an ordinary Type build. Check the generated builder
+and the intended deployment against that contract.
+
+Each transaction descriptor and Recipe port still specifies one concrete
+`script_role`. Use `lock` for spent inputs or `type` for typed inputs and
+outputs. An output Lock is dormant. CKB tracks the two groups separately
+even when their Script hashes match. Account for both executions if both
+groups are active. A single admission supplies evidence for its own role
+only. Ordinary Type actions remain ineligible for Lock admission.
+
 ### Tagged Type groups
 
 For a `policy-witness-v1` Type artifact, the bundle entry names the action

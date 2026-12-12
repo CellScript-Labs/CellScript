@@ -52,6 +52,8 @@ pub struct ArtifactDeclaration {
 pub enum ArtifactContext {
     TypeGroup {},
     LockGroup {},
+    /// One transaction-wide status entry, invoked independently by either CKB group.
+    LockAndType {},
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,9 +107,12 @@ impl ArtifactDeclaration {
         match (&self.context, self.bindings, self.coverage, self.layout.as_deref()) {
             (ArtifactContext::TypeGroup {}, EntryCellBindings::GroupRelative, EntryCoverage::FixedGroup, Some(layout)) => validate_name(layout, "group layout")?,
             (ArtifactContext::TypeGroup {}, EntryCellBindings::TransactionAbsolute, EntryCoverage::ActionDefined, None) => {}
+            (ArtifactContext::LockAndType {}, EntryCellBindings::TransactionAbsolute, EntryCoverage::ActionDefined, None)
+                if self.dispatch == ArtifactDispatch::SingleEntry => {}
             (ArtifactContext::LockGroup {}, EntryCellBindings::GroupRelative, EntryCoverage::AuthorizationOnly, None)
                 if self.dispatch == ArtifactDispatch::SingleEntry => {}
             _ => return Err(policy_error(match self.context {
+                ArtifactContext::LockAndType {} => "lock-and-type requires single-entry dispatch, transaction-absolute bindings, action-defined coverage and no layout",
                 ArtifactContext::LockGroup {} => "Lock artifacts require single-entry dispatch, group-relative bindings, authorization-only coverage, and no layout",
                 ArtifactContext::TypeGroup {} => "fixed-group coverage requires group-relative bindings and a layout; action-defined coverage uses transaction-absolute bindings",
             })),
@@ -187,7 +192,8 @@ pub(crate) fn resolve_single_entry_scope<'a>(
             && match &scope {
                 None => true,
                 Some(CompileEntryScope::Action(name)) => {
-                    matches!(declaration.context, ArtifactContext::TypeGroup {}) && declaration.entry.as_ref() == Some(name)
+                    matches!(declaration.context, ArtifactContext::TypeGroup {} | ArtifactContext::LockAndType {})
+                        && declaration.entry.as_ref() == Some(name)
                 }
                 Some(CompileEntryScope::Lock(name)) => {
                     matches!(declaration.context, ArtifactContext::LockGroup {}) && declaration.entry.as_ref() == Some(name)
@@ -218,8 +224,11 @@ pub(crate) fn scope_ir_to_artifact(ir: &IrModule, declaration: &ArtifactDeclarat
     let mut scoped = project_ir_to_artifact(ir, &declaration)?;
     match (&declaration.context, declaration.dispatch) {
         (ArtifactContext::LockGroup {}, _) => crate::ir::bind_single_lock_entry(&mut scoped, &declaration)?,
-        (ArtifactContext::TypeGroup {}, ArtifactDispatch::SingleEntry) => {
+        (ArtifactContext::TypeGroup {} | ArtifactContext::LockAndType {}, ArtifactDispatch::SingleEntry) => {
             crate::ir::bind_single_entry_cells(&mut scoped, &declaration)?;
+        }
+        (ArtifactContext::LockAndType {}, ArtifactDispatch::PolicyWitnessV1) => {
+            return Err(policy_error("lock-and-type requires a single entry"));
         }
         (ArtifactContext::TypeGroup {}, ArtifactDispatch::PolicyWitnessV1) => {
             crate::ir::bind_artifact_policy(&mut scoped, &declaration)?;
@@ -235,7 +244,7 @@ pub(crate) fn project_ir_to_artifact(ir: &IrModule, declaration: &ArtifactDeclar
     if let Some(name) = &declaration.entry {
         let scope = match declaration.context {
             ArtifactContext::LockGroup {} => CompileEntryScope::Lock(name.clone()),
-            ArtifactContext::TypeGroup {} => CompileEntryScope::Action(name.clone()),
+            ArtifactContext::TypeGroup {} | ArtifactContext::LockAndType {} => CompileEntryScope::Action(name.clone()),
         };
         return crate::scope_ir_to_entry(ir, &scope);
     }

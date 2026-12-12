@@ -27,13 +27,19 @@ pub(crate) fn bind_single_lock_entry(module: &mut IrModule, declaration: &Artifa
     let bindings = group_bindings(module, lock)?;
     let IrItem::Lock(lock) = &mut module.items[index] else { unreachable!("selected a Lock") };
     lock.body.cell_bindings = bindings;
-    lock.entry_cells = Some(IrEntryCells { bindings: declaration.bindings, coverage: declaration.coverage, layout: None });
+    lock.entry_cells = Some(IrEntryCells {
+        context: declaration.context.clone(),
+        bindings: declaration.bindings,
+        coverage: declaration.coverage,
+        layout: None,
+    });
     Ok(())
 }
 
 pub(super) fn validate_entry_cells(module: &IrModule, lock: &IrLock) -> Result<()> {
     let Some(cells) = &lock.entry_cells else { return Ok(()) };
-    if cells.bindings != EntryCellBindings::GroupRelative
+    if !matches!(cells.context, ArtifactContext::LockGroup {})
+        || cells.bindings != EntryCellBindings::GroupRelative
         || cells.coverage != EntryCoverage::AuthorizationOnly
         || cells.layout.is_some()
     {
