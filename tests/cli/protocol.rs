@@ -1066,7 +1066,7 @@ action mint(witness amount: u64, witness owner: Address) -> Token {
     assert_eq!(manifest["schema"], "cellscript-generated-action-builder-v1");
     assert_eq!(manifest["target"], "typescript");
     assert_eq!(manifest["actions"][0]["name"], "mint");
-    assert_eq!(manifest["cell_data_codec_manifest"]["schema"], "cellscript-cell-data-codec-manifest-v1");
+    assert_eq!(manifest["cell_data_codec_manifest"]["schema"], "cellscript-cell-data-codec-manifest-v2");
     assert_eq!(manifest["cell_data_codec_manifest"]["abi"], "molecule");
     assert_eq!(manifest["cell_data_codec_manifest"]["raw_bytes_required"], false);
     assert_eq!(
@@ -1326,14 +1326,14 @@ action inspect(witness source_index: u64) -> u64 {
 
     let metadata: serde_json::Value = serde_json::from_slice(&std::fs::read(&metadata_path).unwrap()).unwrap();
     assert_eq!(metadata["metadata_schema_version"], cellscript::METADATA_SCHEMA_VERSION);
-    assert_eq!(metadata["runtime"]["ckb_runtime_access_provenance_contract"], "cellscript-ckb-runtime-access-provenance-v1");
+    assert_eq!(metadata["runtime"]["ckb_runtime_access_provenance_contract"], "cellscript-ckb-runtime-access-provenance-v2");
     let dynamic_access = metadata["actions"][0]["ckb_runtime_accesses"]
         .as_array()
         .unwrap()
         .iter()
         .find(|access| access["operation"] == "source-input")
         .expect("source-input access");
-    assert_eq!(dynamic_access["index"], 0);
+    assert!(dynamic_access.get("index").is_none());
     assert_eq!(dynamic_access["provenance"]["source"]["resolved_source"], "Input");
     assert_eq!(dynamic_access["provenance"]["index"]["kind"], "dynamic");
     assert_eq!(dynamic_access["provenance"]["index"]["binding"], "source_index");
@@ -1356,8 +1356,8 @@ action inspect(witness source_index: u64) -> u64 {
 
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(output_dir.join("cellscript-builder-manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest["runtime_contract"]["runtime_access_provenance"], "cellscript-ckb-runtime-access-provenance-v1");
-    assert_eq!(manifest["actions"][0]["runtime_accesses"][0]["provenance"]["contract"], "cellscript-ckb-runtime-access-provenance-v1");
+    assert_eq!(manifest["runtime_contract"]["runtime_access_provenance"], "cellscript-ckb-runtime-access-provenance-v2");
+    assert_eq!(manifest["actions"][0]["runtime_accesses"][0]["provenance"]["contract"], "cellscript-ckb-runtime-access-provenance-v2");
 
     let index_ts = std::fs::read_to_string(output_dir.join("src").join("index.ts")).unwrap();
     assert!(index_ts.contains("export const runtimeAccessProvenanceContract"), "{index_ts}");

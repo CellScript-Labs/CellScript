@@ -836,10 +836,10 @@ CKB-VM execution, deployment, and chain evidence.
 
 ### 0.30 typed CKB runtime-view evidence
 
-The current compiler retains the 0.30 runtime-view contract in metadata schema 79 and binds
+The current compiler retains the 0.30 runtime-view contract in metadata schema 80 and binds
 `runtime.ckb_runtime_view_contract = cellscript-ckb-runtime-view-v1` plus
 `runtime.ckb_runtime_access_provenance_contract =
-cellscript-ckb-runtime-access-provenance-v1`. The first
+cellscript-ckb-runtime-access-provenance-v2`. The first
 runtime-view tranche adds fixed-width Input, Output, CellDep, HeaderDep,
 OutPoint, and Script field reads. The CKB-VM regression uses a nonzero header
 epoch and block number, checks occupied/unoccupied capacity arithmetic and
@@ -886,7 +886,7 @@ The same lowering record version binds `script::hash` to its typed
 the exact 53-byte Molecule prefix and offsets, all four admitted hash types,
 the bounded Blake2b call, error 72, and hash-rebound checker mutations.
 
-Metadata schema 79 additionally binds the existing
+Metadata schema 80 additionally binds the existing
 `cellscript-ckb-sighash-all-zero-lock-v1`. Reviewers must check the current
 input Script-group scope, complete first-lock zero transform, witness order,
 `SighashAllDigest` type, and all four resolved unsigned bounds together. The standalone
@@ -943,7 +943,7 @@ outside this exact-line contract. See
 
 ### Semantic-foundation evidence
 
-Current metadata schema 79 binds lowering and typed semantics v16, semantic
+Current metadata schema 80 binds lowering and typed semantics v16, semantic
 foundation v8 and source maps v4. The foundation records a bounded provenance
 DAG, entry selection, role binding, Cell disposition, enforcement-classified
 claims, operation nodes and layered semantic IDs. The standalone checker

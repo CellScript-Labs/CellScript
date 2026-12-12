@@ -56,7 +56,7 @@ resolved compatibility profile:
 | Primitive assurance | selected independently, or `default` |
 | Payload ABI | Single entry: `cellscript-entry-witness-v1` (`CSARGv1\0`); explicit Type policy: `cellscript-policy-witness-v1` (`CSPOLv1\0`) |
 | Placement ABI | Single entry: `cellscript-witnessargs-input-type-v2`; explicit Type policy: `cellscript-policy-witnessargs-input-type-v1` |
-| Metadata schemas | metadata 79, source 2, artifact 1, constraints 4 |
+| Metadata schemas | metadata 80, source 2, artifact 1, constraints 4 |
 
 The compiler release is recorded next to the profile but is not part of the
 profile itself. A compiler patch may change diagnostics or optimization
@@ -135,7 +135,7 @@ The 0.23 line deliberately starts new persisted identities:
 Readers reject earlier versions. They do not silently fill edition/profile
 fields or rewrite old files.
 
-The current contract supersedes the affected rows above: metadata 79 (source 2 /
+The current contract supersedes the affected rows above: metadata 80 (source 2 /
 artifact 1 / constraints 4), compile receipt v4, package interface v7 and
 `cellscript-source-semantics-2027-0.33-authoring-v14` are required.
 Old effect/interface/receipt readers are removed; rebuild the

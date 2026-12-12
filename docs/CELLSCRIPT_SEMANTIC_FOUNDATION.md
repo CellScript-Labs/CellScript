@@ -7,7 +7,7 @@ this contract does not promise additional runtime features.
 
 ## Records and identities
 
-Metadata 79 binds typed semantics v16 and semantic foundation v8.
+Metadata 80 binds typed semantics v16 and semantic foundation v8.
 Each structured successor occurrence binds its actual entry/CFG sites, so a
 role accounted for in one branch cannot discharge another accepting branch.
 Its execution binding also records each actual typed Create field operand and

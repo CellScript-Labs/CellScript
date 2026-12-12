@@ -13,15 +13,19 @@ current post-alpha candidate, including raw `[u8; 32]` reads and removal of
 implicit witness fields. It does not extend the 0.30 acceptance receipt to the
 current compiler. See the [byte access contract](CELLSCRIPT_BYTE_ACCESS.md).
 
-Compile metadata schema 79 records the view contract name in
+Compile metadata schema 80 records the view contract name in
 `runtime.ckb_runtime_view_contract` and binds
-`cellscript-ckb-runtime-access-provenance-v1` in
+`cellscript-ckb-runtime-access-provenance-v2` in
 `runtime.ckb_runtime_access_provenance_contract`. Metadata validation and the
 standalone artifact checker reject an absent, older, changed, or internally
 inconsistent provenance record. Every runtime access identifies the resolved
 source, source origin, static/dynamic/bounded index and admitted byte range.
-The legacy numeric `index` remains a compatibility projection; it is zero for
-dynamic accesses and the structured index is authoritative. The contract
+The only selector is `provenance.index`. A static index carries its value.
+A dynamic index identifies a binding and has no numeric placeholder.
+Bounded scans carry an inclusive upper bound. An access without an index
+uses `not-applicable`. A top-level `index` or a missing selector is invalid.
+The `cellscript-cell-data-codec-manifest-v2` raw access list binds the same
+structured provenance to its digest. The contract
 covers typed, read-only views and the bounded CKB runtime operations listed
 below. It does not grant Cell lifecycle authority and does not turn a value
 read from a transaction into authorization.
@@ -178,7 +182,7 @@ values, malformed/truncated Molecule data, and GroupOutput provenance.
 the pinned `ckb-sdk-rust` message generator across a non-contiguous two-input
 Script group, an unrelated input witness, and a transaction-level extra
 witness. It also proves post-message witness mutation changes verification and
-all four declared bounds terminate with error 69. Metadata schema 79 records
+all four declared bounds terminate with error 69. Metadata schema 80 records
 the exact transform, order, digest domain, scope, and limits; the independent
 checker binds those records to runtime access provenance and typed call
 operands after outer hashes are rebound. Generated TypeScript builder manifests

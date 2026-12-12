@@ -942,7 +942,7 @@ fn dynamic_source_indexes_execute_and_emit_checked_provenance() {
         access.provenance.contract == cellscript::CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT
             && access.provenance.index.binding.as_deref() == Some("source_index")
             && access.provenance.index.max_inclusive == Some(u64::from(u32::MAX))
-            && access.index == 0
+            && access.provenance.index.value.is_none()
     }));
     assert!(dynamic_accesses.iter().any(|access| {
         access.operation == "cell-data-hash-field"
@@ -956,6 +956,16 @@ fn dynamic_source_indexes_execute_and_emit_checked_provenance() {
             && handle.provenance.index.kind == "dynamic"
             && handle.provenance.index.binding.as_deref() == Some("source_index")
     }));
+
+    let record = serde_json::to_value(dynamic_accesses[0]).unwrap();
+    assert!(record.get("index").is_none());
+    assert!(record["provenance"]["index"].get("value").is_none());
+    let mut duplicate = record.clone();
+    duplicate["index"] = serde_json::json!(0);
+    assert!(serde_json::from_value::<cellscript::CkbRuntimeAccessMetadata>(duplicate).is_err());
+    let mut missing = record;
+    missing["provenance"].as_object_mut().unwrap().remove("index");
+    assert!(serde_json::from_value::<cellscript::CkbRuntimeAccessMetadata>(missing).is_err());
 
     let invalid = fixture(dep_data, dynamic_index_witness(&result, u64::from(u32::MAX) + 1, expected_hash));
     let execution = execute_cellscript_script(strip_vm_abi_trailer(&result.artifact_bytes), &invalid);

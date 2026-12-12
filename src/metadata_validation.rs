@@ -717,7 +717,7 @@ fn validate_transaction_view_handle_metadata(metadata: &CompileMetadata) -> Resu
                 prefix
             )));
         }
-        validate_ckb_runtime_access_provenance(&prefix, &handle.source, None, &handle.provenance)?;
+        validate_ckb_runtime_access_provenance(&prefix, &handle.source, &handle.provenance)?;
     }
     Ok(())
 }

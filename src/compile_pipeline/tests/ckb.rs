@@ -834,7 +834,7 @@ action mint(witness amount: u64) -> Token {
                 access.operation == "create_unique-identity-lock_hash"
                     && access.syscall == "LOAD_CELL_BY_FIELD"
                     && access.source == "GroupInput"
-                    && access.index == 0
+                    && access.provenance.index.value == Some(0)
             }),
             "missing create_unique script_args identity runtime access evidence"
         );
@@ -867,7 +867,7 @@ action replace(input old: Token, witness amount: u64) -> Token {
                 access.operation == "replace_unique-identity-lock_hash"
                     && access.syscall == "LOAD_CELL_BY_FIELD"
                     && access.source == "Input"
-                    && access.index == 0
+                    && access.provenance.index.value == Some(0)
             }),
             "missing script_args identity runtime access evidence"
         );
@@ -900,7 +900,7 @@ action replace(input old: Config, witness value: u64) -> Config {
                 access.operation == "replace_unique-identity-type_hash"
                     && access.syscall == "LOAD_CELL_BY_FIELD"
                     && access.source == "Output"
-                    && access.index == 0
+                    && access.provenance.index.value == Some(0)
             }),
             "missing singleton identity runtime access evidence"
         );

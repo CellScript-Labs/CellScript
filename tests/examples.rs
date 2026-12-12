@@ -86,7 +86,7 @@ const BUNDLED_EXAMPLE_ELF_SIZE_BUDGETS: [(&str, usize); 9] = [
 
 const ARTIFACT_SIZE_EXPERIMENT_EXAMPLES: [&str; 4] = ["amm_pool.cell", "nft.cell", "token.cell", "vesting.cell"];
 
-// Metadata 79 carries typed-CFG lifecycle/kernel occurrences and receipt result
+// Metadata 80 carries typed-CFG lifecycle/kernel occurrences and receipt result
 // policies in addition to provenance, roles, claims and layered identities.
 // The reviewed v229 measurements are recorded in the convergence report. Keep
 // base + nominal allowances equal to the whole-envelope cap where applicable;
@@ -2143,10 +2143,16 @@ fn token_mint_authority_input_output_binding_is_explicit() {
         mint.fail_closed_runtime_features
     );
     assert!(mint.ckb_runtime_accesses.iter().any(|access| {
-        access.operation == "input" && access.source == "Input" && access.index == 0 && access.binding == "auth_before"
+        access.operation == "input"
+            && access.source == "Input"
+            && access.provenance.index.value == Some(0)
+            && access.binding == "auth_before"
     }));
     assert!(mint.ckb_runtime_accesses.iter().any(|access| {
-        access.operation == "output" && access.source == "Output" && access.index == 0 && access.binding == "auth_after"
+        access.operation == "output"
+            && access.source == "Output"
+            && access.provenance.index.value == Some(0)
+            && access.binding == "auth_after"
     }));
     assert!(
         asm.contains("# cellscript abi: LOAD_CELL_DATA reason=input source=Input index=0")

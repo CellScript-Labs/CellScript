@@ -324,7 +324,7 @@ fn trusted_exec_proof_keeps_the_selected_index_separate_from_policy() {
         result.validate().unwrap();
         let runtime = &result.metadata.runtime;
         let access = runtime.ckb_runtime_accesses.iter().find(|item| item.operation == "exec-process-replacement").unwrap();
-        assert_eq!(access.index, index.parse::<usize>().unwrap_or_default());
+        assert_eq!(access.provenance.index.value, index.parse::<u64>().ok());
         assert_eq!(access.provenance.index.binding.as_deref(), dynamic.then_some(index));
         let label = if dynamic { format!("${index}") } else { index.to_string() };
         let feature = format!("exec-process-replacement:CellDep#{label}");

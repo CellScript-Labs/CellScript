@@ -15,7 +15,7 @@ fn checker_rejects_runtime_access_provenance_tampering_after_hash_rebinding() {
     assert_eq!(valid.metadata["metadata_schema_version"], Value::from(cellscript::METADATA_SCHEMA_VERSION));
     assert_eq!(
         valid.metadata["runtime"]["ckb_runtime_access_provenance_contract"],
-        Value::String("cellscript-ckb-runtime-access-provenance-v1".to_string())
+        Value::String("cellscript-ckb-runtime-access-provenance-v2".to_string())
     );
 
     let mut changed = valid.clone();
@@ -33,6 +33,20 @@ fn checker_rejects_runtime_access_provenance_tampering_after_hash_rebinding() {
             mutation(access);
         }
     };
+
+    // A current selector has one representation even when a legacy index
+    // would have agreed with a literal or a dynamic placeholder.
+    for pointer in ["/runtime/ckb_runtime_accesses/0", "/actions/0/ckb_runtime_accesses/0"] {
+        assert!(valid.metadata.pointer(pointer).unwrap().get("index").is_none());
+        let mut changed = valid.clone();
+        changed.metadata.pointer_mut(pointer).unwrap()["index"] = Value::from(0);
+        changed.rebind_sidecars();
+        assert_code(&changed, CheckerRejectionCode::V2410MetadataBindingMismatch);
+    }
+    let mut previous = valid.clone();
+    previous.metadata["metadata_schema_version"] = Value::from(79);
+    previous.rebind_sidecars();
+    assert_code(&previous, CheckerRejectionCode::V2410MetadataBindingMismatch);
 
     let mut changed = valid.clone();
     mutate_matching_accesses(&mut changed.metadata, |access| {

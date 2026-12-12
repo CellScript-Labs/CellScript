@@ -185,13 +185,13 @@ pub(super) fn validate_molecule_schema_manifest_metadata(metadata: &CompileMetad
 
 pub(super) fn validate_cell_data_codec_manifest_metadata(metadata: &CompileMetadata) -> Result<()> {
     let manifest = &metadata.cell_data_codec_manifest;
-    if manifest.schema != "cellscript-cell-data-codec-manifest-v1" {
+    if manifest.schema != "cellscript-cell-data-codec-manifest-v2" {
         return Err(CompileError::without_span(format!(
             "metadata cell_data_codec_manifest.schema '{}' is unsupported",
             manifest.schema
         )));
     }
-    if manifest.version != 1 {
+    if manifest.version != 2 {
         return Err(CompileError::without_span(format!(
             "metadata cell_data_codec_manifest.version {} is unsupported",
             manifest.version

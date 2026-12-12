@@ -103,7 +103,7 @@ fn compile_native(source: &str) -> CompileResult {
                     cellscript_artifact_checker::CellBindingSource::CellDep => "CellDep",
                 };
                 access.source == source
-                    && access.index == binding.ordinal as usize
+                    && access.provenance.index.value == Some(u64::from(binding.ordinal))
                     && access.provenance.source.resolved_source == source
             }),
             "runtime access must use a real physical role, including alternative branches: {access:?}"

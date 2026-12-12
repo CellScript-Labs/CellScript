@@ -4,7 +4,12 @@
 
 Development continues on `0.40`, renamed from `0.36`. Artifact verification
 applies bounded reads to relocated source files as well as the original paths.
-Cache generation v359 refreshes verifier obligations and ProofPlan records.
+Metadata schema 80 requires `cellscript-ckb-runtime-access-provenance-v2`.
+Every runtime selector lives at `provenance.index`. Producers omit the old
+numeric projection and both native readers reject it, including a duplicate
+literal zero. Raw cell data codec manifest v2 binds the full provenance.
+Recompile and rebuild sidecars and ProtocolBundle reports together.
+Cache generation v360 separates the new format from earlier artifacts.
 Runtime access labels now distinguish a dynamic selector, a bounded scan
 and an access with no index from the literal index zero. Native library
 consumers can use the VM runner without enabling the CLI.
