@@ -121,7 +121,8 @@ pub struct CheckedProtocolTransaction<'a> {
     raw: &'a [u8],
     inputs: Vec<&'a [u8]>,
     outputs: Vec<&'a [u8]>,
-    witnesses: Vec<&'a [u8]>,
+    // None reserves the index of a frozen raw slot.
+    witness_args: Vec<Option<&'a [u8]>>,
 }
 impl<'a> CheckedProtocolTransaction<'a> {
     pub fn raw_transaction(&self) -> &'a [u8] {
@@ -157,7 +158,7 @@ impl<'a> CheckedProtocolTransaction<'a> {
         if field > 2 {
             return Err(invalid("unknown WitnessArgs field"));
         }
-        let witness = self.witnesses.get(index).ok_or_else(|| invalid("missing selected witness"))?;
+        let witness = self.witness_args.get(index).copied().flatten().ok_or_else(|| invalid("missing selected WitnessArgs slot"))?;
         let fields = molecule::fields(witness, 3)?;
         if fields[field].is_empty() {
             return Ok(&[]);
@@ -283,7 +284,25 @@ pub fn check_protocol_transaction<'a>(
             return Err(invalid("HeaderDep bytes differ from skeleton"));
         }
     }
+    let mut witness_args = Vec::with_capacity(witnesses.len());
     for (slot, witness) in witness_slots.iter().zip(&witnesses) {
+        if let Some(raw) = slot.get("raw") {
+            let canonical_schema = raw["schema_hash"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("0x"))
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+            if slot.as_object().is_none_or(|s| s.len() != 1)
+                || raw.as_object().is_none_or(|r| r.len() != 3)
+                || !canonical_schema
+                || !bytes_equal(&raw["bytes"], witness)
+                || !bytes_equal(&raw["commitment"], &ckb_blake2b256(witness))
+            {
+                return Err(invalid("raw witness schema, bytes or commitment differ from skeleton"));
+            }
+            witness_args.push(None);
+            continue;
+        }
+        witness_args.push(Some(*witness));
         let fields = molecule::fields(witness, 3)?;
         for (name, field) in ["lock", "input_type", "output_type"].into_iter().zip(fields) {
             let data_key = format!("{name}_bytes");
@@ -299,5 +318,5 @@ pub fn check_protocol_transaction<'a>(
             }
         }
     }
-    Ok(CheckedProtocolTransaction { full, raw: parts[0], inputs: ordered_inputs, outputs, witnesses })
+    Ok(CheckedProtocolTransaction { full, raw: parts[0], inputs: ordered_inputs, outputs, witness_args })
 }

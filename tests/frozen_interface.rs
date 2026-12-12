@@ -389,6 +389,54 @@ fn compiled_and_independent_bundles_produce_the_same_signed_transaction() {
     assert_eq!(context.verify_tx(&independent_signed, 3_000_000).unwrap(), cycles);
     assert!(signing.entry_witness_fields_preserved && independent_signing.entry_witness_fields_preserved);
 
+    // Bind an opaque extra and an empty raw slot. Both participate in the
+    // signing digest and neither may be wrapped in a WitnessArgs table.
+    let mut compiled_raw: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut checked_raw = independent_manifest.clone();
+    let raw_bytes = [b"opaque-protocol-payload".as_slice(), &[]];
+    for manifest in [&mut compiled_raw, &mut checked_raw] {
+        let mut claims = vec![];
+        for (i, bytes) in raw_bytes.iter().enumerate() {
+            let abi = hex(&cellscript::ckb_blake2b256(format!("ordered-layout-{i}").as_bytes()));
+            let commitment = hex(&cellscript::ckb_blake2b256(bytes));
+            manifest["transaction"]["witnesses"].as_array_mut().unwrap().push(serde_json::json!({
+                "raw":{"schema_hash":abi, "commitment":commitment, "bytes":hex(bytes)}
+            }));
+            claims.push(serde_json::json!({
+                "artifact":"app","name":format!("payload-{i}"),"index":i+1,"field":"raw",
+                "ownership":"exclusive-write","abi":abi,"value_commitment":commitment,"signing_domain":"sighash-all"
+            }));
+        }
+        manifest["witnesses"] = Value::Array(claims);
+    }
+    let write_raw = |name: &str, manifest: &Value| {
+        let file = root.join(name);
+        std::fs::write(&file, serde_json::to_vec(manifest).unwrap()).unwrap();
+        file
+    };
+    let a = cellscript::protocol_bundle::check_compiled_protocol_bundle_file(&write_raw("compiled-raw.json", &compiled_raw)).unwrap();
+    let b = cellscript::protocol_bundle::check_protocol_bundle_file(&write_raw("checked-raw.json", &checked_raw)).unwrap();
+    assert_ne!(a.bundle_hash, expected_hash);
+    let (first, ordinary) =
+        cellscript_ckb_adapter::materialize_compiled_protocol_bundle_report(&serde_json::to_vec(&a).unwrap(), &a.bundle_hash).unwrap();
+    let (second, independent) = cellscript_ckb_adapter::materialize_protocol_bundle_report(&serde_json::to_vec(&b).unwrap()).unwrap();
+    assert_eq!(first.data().as_slice(), second.data().as_slice());
+    assert_eq!(first.hash(), tx.hash());
+    let (signed_raw, evidence_raw) = sign(&first, &ordinary);
+    let (signed_checked, _) = sign(&second, &independent);
+    assert_eq!(signed_raw.data().as_slice(), signed_checked.data().as_slice());
+    assert_eq!(evidence_raw.changed_lock_witness_indexes, [0]);
+    assert_eq!(signed_raw.witnesses().len(), 3);
+    for (i, bytes) in raw_bytes.iter().enumerate() {
+        assert_eq!(signed_raw.witnesses().get(i + 1).unwrap().raw_data().as_ref(), *bytes);
+    }
+    assert!(context.verify_tx(&signed_raw, 3_000_000).unwrap() > 0);
+    let stale = signed_raw
+        .as_advanced_builder()
+        .set_witnesses(vec![signed_raw.witnesses().get(0).unwrap(), Bytes::from_static(b"changed").pack(), Bytes::new().pack()])
+        .build();
+    assert!(context.verify_tx(&stale, 3_000_000).is_err());
+
     let mut hostile = report;
     hostile["bundle"]["artifacts"][0]["verified_bundle_id"] = serde_json::json!("00".repeat(32));
     let rebound =
@@ -2132,6 +2180,32 @@ fn open_lock_and_verifier_profiles_materialize_and_execute_identical_transaction
                     bindings: &bindings,
                 };
                 let report = check_protocol_bundle_with_open_handles(&input, root, &supplied).unwrap();
+                // Reclassifying identical table bytes as opaque is valid for
+                // byte parity, but never authorizes reading the handle field.
+                let mut opaque = skeleton.clone();
+                let bytes = tx.witnesses().get(0).unwrap().raw_data();
+                opaque["witnesses"][0] = serde_json::json!({
+                    "raw":{"schema_hash":hex(&[0xab;32]),"bytes":hex(&bytes),
+                    "commitment":hex(&cellscript_artifact_checker::ckb_blake2b256(&bytes))}
+                });
+                let concrete = |s: &serde_json::Value| {
+                    cellscript_artifact_checker::code_origin::check_protocol_transaction(
+                        tx.as_slice(),
+                        &inputs,
+                        s,
+                        &Default::default(),
+                    )
+                };
+                let checked = concrete(&opaque).unwrap();
+                assert!(checked.witness_field(0, 1).is_err());
+                assert_eq!(checked.witness_field(1, 1).unwrap(), payloads[1]);
+                for (key, value) in [("bytes", "0x".to_owned()), ("schema_hash", "0x00".to_owned()), ("commitment", hex(&[0u8; 32]))] {
+                    let mut changed = opaque.clone();
+                    changed["witnesses"][0]["raw"][key] = value.into();
+                    assert!(concrete(&changed).is_err());
+                }
+                opaque["witnesses"][0]["input_type"] = serde_json::Value::Null;
+                assert!(concrete(&opaque).is_err());
                 if !verifier {
                     // A deployed, independently compatible Lock with no input
                     // group cannot be represented as an executing participant.
@@ -2262,9 +2336,13 @@ fn open_lock_and_verifier_profiles_materialize_and_execute_identical_transaction
                         .as_builder()
                         .witnesses(vec![tx.witnesses().get(0).unwrap(), witness.as_bytes().pack()].pack())
                         .build();
-                    rejected_input.transaction.witnesses[1].input_type =
-                        Some(hex(&cellscript_artifact_checker::ckb_blake2b256(&bytes)));
-                    rejected_input.transaction.witnesses[1].input_type_bytes = Some(hex(&bytes));
+                    let cellscript::protocol_bundle::ProtocolWitnessSlot::WitnessArgs(fields) =
+                        &mut rejected_input.transaction.witnesses[1]
+                    else {
+                        panic!("expected a WitnessArgs input");
+                    };
+                    fields.input_type = Some(hex(&cellscript_artifact_checker::ckb_blake2b256(&bytes)));
+                    fields.input_type_bytes = Some(hex(&bytes));
                     let supplied = ProtocolOpenTransaction { full_transaction: rejected_tx.as_slice(), ..supplied };
                     let rejected_report = check_protocol_bundle_with_open_handles(&rejected_input, root, &supplied).unwrap();
                     (rejected_tx, rejected_report)
@@ -3483,9 +3561,12 @@ assert.throws(() => instanceHandleWitnessFromCheckedBundle(missingInstance, arti
         let rejected_tx =
             tx.clone().as_builder().witnesses(vec![witnesses[0].as_bytes().pack(), rejected_witness.as_bytes().pack()].pack()).build();
         let mut rejected_input = input.clone();
-        rejected_input.transaction.witnesses[1].input_type =
-            Some(hex(&cellscript_artifact_checker::ckb_blake2b256(&rejected_payload)));
-        rejected_input.transaction.witnesses[1].input_type_bytes = Some(hex(&rejected_payload));
+        let cellscript::protocol_bundle::ProtocolWitnessSlot::WitnessArgs(fields) = &mut rejected_input.transaction.witnesses[1]
+        else {
+            panic!("expected a WitnessArgs input");
+        };
+        fields.input_type = Some(hex(&cellscript_artifact_checker::ckb_blake2b256(&rejected_payload)));
+        fields.input_type_bytes = Some(hex(&rejected_payload));
         let rejected_report = admit(&rejected_input, rejected_tx.as_slice(), false).unwrap();
         let (rejected_materialized, _) =
             cellscript_ckb_adapter::materialize_protocol_bundle_report(&serde_json::to_vec(&rejected_report).unwrap()).unwrap();

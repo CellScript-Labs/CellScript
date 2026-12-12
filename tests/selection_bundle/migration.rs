@@ -412,7 +412,10 @@ fn run_pipeline(shape: Shape, explicit: bool, diagnostics: cellscript::CompilerD
         let payload = compiled[0].metadata.actions[0]
             .entry_witness_args(&[cellscript::EntryWitnessArg::Bytes(hex::decode(sdk["noteWire"].as_str().unwrap()).unwrap())])
             .unwrap();
-        rebuilt.transaction.witnesses[1].input_type_bytes = Some(format!("0x{}", hex::encode(payload)));
+        let cellscript::protocol_bundle::ProtocolWitnessSlot::WitnessArgs(fields) = &mut rebuilt.transaction.witnesses[1] else {
+            panic!("expected a migration WitnessArgs slot");
+        };
+        fields.input_type_bytes = Some(format!("0x{}", hex::encode(payload)));
         assert_eq!(serde_json::to_value(&rebuilt).unwrap(), serde_json::to_value(input).unwrap());
         let report = check_protocol_bundle(&rebuilt, root).unwrap();
         assert_eq!(report.status, "ok", "{report:?}");

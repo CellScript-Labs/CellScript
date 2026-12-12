@@ -265,6 +265,7 @@ pub struct ProtocolClosedRoleBinding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProtocolWitnessField {
+    Raw,
     Lock,
     InputType,
     OutputType,
@@ -355,9 +356,28 @@ pub struct ProtocolCellSlot {
     pub data: Option<String>,
 }
 
+/// A complete slot has exactly one representation. Its payload is never
+/// decoded to choose a representation, even for a zero-length witness.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum ProtocolWitnessSlot {
+    Raw { raw: ProtocolRawWitness },
+    WitnessArgs(ProtocolWitnessArgs),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProtocolRawWitness {
+    /// Digest of the protocol's ordered layout, shared by all claimants.
+    pub schema_hash: String,
+    /// CKB Blake2b-256 of every byte in the slot, excluding the outer Bytes framing.
+    pub commitment: String,
+    pub bytes: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ProtocolWitnessSlot {
+pub struct ProtocolWitnessArgs {
     /// CKB Blake2b-256 commitment to the exact field bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lock: Option<String>,
@@ -989,6 +1009,17 @@ fn validate_transaction(transaction: &ProtocolTransactionSkeleton) -> Result<()>
         validate_cell_slot(cell, &format!("output[{index}]"))?;
     }
     for (index, witness) in transaction.witnesses.iter().enumerate() {
+        let witness = match witness {
+            ProtocolWitnessSlot::Raw { raw } => {
+                canonical_hash32(&raw.schema_hash, "raw witness schema hash")?;
+                if raw.bytes.len() as u64 > MAX_MANIFEST_BYTES {
+                    return Err(CompileError::without_span("ProtocolBundle raw witness exceeds the input manifest budget"));
+                }
+                validate_witness_materialization(index, "raw", Some(&raw.commitment), Some(&raw.bytes))?;
+                continue;
+            }
+            ProtocolWitnessSlot::WitnessArgs(args) => args,
+        };
         for (field, commitment, bytes) in [
             ("lock", witness.lock.as_deref(), witness.lock_bytes.as_deref()),
             ("input_type", witness.input_type.as_deref(), witness.input_type_bytes.as_deref()),
@@ -1016,6 +1047,9 @@ fn validate_transaction(transaction: &ProtocolTransactionSkeleton) -> Result<()>
             return Err(CompileError::without_span(
                 "ProtocolBundle bounded output plan evidence witness index is outside the transaction skeleton",
             ));
+        }
+        if !matches!(transaction.witnesses[evidence.witness_index as usize], ProtocolWitnessSlot::WitnessArgs(_)) {
+            return Err(CompileError::without_span("ProtocolBundle bounded output plan requires a WitnessArgs slot"));
         }
         canonical_hex_bytes(&evidence.plan_payload, "bounded output plan payload")?;
         canonical_hash32(&evidence.current_script_hash, "bounded output plan current_script_hash")?;
@@ -2048,10 +2082,25 @@ fn detect_witness_conflicts(bundle: &ResolvedProtocolBundle, conflicts: &mut Vec
             );
             continue;
         };
-        let actual = match claim.field {
-            ProtocolWitnessField::Lock => witness.lock.as_ref(),
-            ProtocolWitnessField::InputType => witness.input_type.as_ref(),
-            ProtocolWitnessField::OutputType => witness.output_type.as_ref(),
+        let actual = match (witness, claim.field) {
+            (ProtocolWitnessSlot::Raw { raw }, ProtocolWitnessField::Raw) => {
+                if claim.abi != raw.schema_hash || claim.value_commitment.as_ref() != Some(&raw.commitment) {
+                    return Err(CompileError::without_span(format!(
+                        "raw witness {} requires matching schema and byte commitments",
+                        claim.index
+                    )));
+                }
+                let domain = claim.signing_domain.as_deref().unwrap_or_default();
+                validate_name(domain, "raw witness signing domain")?;
+                if domain.trim().is_empty() {
+                    return Err(CompileError::without_span("empty raw witness signing domain"));
+                }
+                Some(&raw.commitment)
+            }
+            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::Lock) => args.lock.as_ref(),
+            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::InputType) => args.input_type.as_ref(),
+            (ProtocolWitnessSlot::WitnessArgs(args), ProtocolWitnessField::OutputType) => args.output_type.as_ref(),
+            _ => return Err(CompileError::without_span(format!("witness {} mixes raw and WitnessArgs claims", claim.index))),
         };
         if let Some(commitment) = &claim.value_commitment {
             canonical_hash32(commitment, "witness value_commitment")?;
@@ -2067,6 +2116,19 @@ fn detect_witness_conflicts(bundle: &ResolvedProtocolBundle, conflicts: &mut Vec
             }
         }
         groups.entry((claim.index, claim.field)).or_default().push(claim);
+    }
+    for (index, slot) in bundle.transaction.witnesses.iter().enumerate() {
+        if matches!(slot, ProtocolWitnessSlot::Raw { .. }) {
+            let writers = groups
+                .get(&(index as u32, ProtocolWitnessField::Raw))
+                .into_iter()
+                .flatten()
+                .filter(|claim| claim.ownership == ProtocolWitnessOwnership::ExclusiveWrite)
+                .count();
+            if writers != 1 {
+                return Err(CompileError::without_span(format!("raw witness {index} requires exactly one whole-slot writer")));
+            }
+        }
     }
     for ((index, field), claims) in groups {
         let artifacts = claim_artifacts(claims.iter().map(|claim| claim.artifact.as_str()));
@@ -2522,14 +2584,14 @@ mod tests {
                     since: None,
                     data: None,
                 }],
-                witnesses: vec![ProtocolWitnessSlot {
+                witnesses: vec![ProtocolWitnessSlot::WitnessArgs(ProtocolWitnessArgs {
                     lock: Some(hash("7")),
                     input_type: None,
                     output_type: None,
                     lock_bytes: None,
                     input_type_bytes: None,
                     output_type_bytes: None,
-                }],
+                })],
                 cell_deps: vec![cell_dep("8", 0)],
                 header_deps: vec![hash("9")],
                 fee_policy_hash: hash("a"),
@@ -2549,8 +2611,9 @@ mod tests {
     #[test]
     fn bounded_output_plan_evidence_is_hash_bound_and_projects_the_runtime_validation_view() {
         let mut transaction = bundle().transaction;
-        transaction.witnesses[0].input_type = Some(format!("0x{}", hex_encode(&ckb_blake2b256(&[1_u8, 2]))));
-        transaction.witnesses[0].input_type_bytes = Some("0x0102".to_string());
+        let ProtocolWitnessSlot::WitnessArgs(args) = &mut transaction.witnesses[0] else { unreachable!() };
+        args.input_type = Some(format!("0x{}", hex_encode(&ckb_blake2b256(&[1_u8, 2]))));
+        args.input_type_bytes = Some("0x0102".to_string());
         transaction.bounded_output_plan_evidence.push(ProtocolBoundedOutputPlanEvidence {
             schema: PROTOCOL_BUNDLE_BOUNDED_OUTPUT_PLAN_EVIDENCE_SCHEMA.to_string(),
             version: PROTOCOL_BUNDLE_BOUNDED_OUTPUT_PLAN_EVIDENCE_VERSION,
@@ -2656,6 +2719,63 @@ mod tests {
                 "PB200", "PB201", "PB202", "PB203", "PB204", "PB205", "PB206", "PB207", "PB208", "PB209", "PB210", "PB211"
             ])
         );
+    }
+
+    #[test]
+    fn raw_slots_bind_exact_bytes_schema_owner_and_signing_domain() {
+        let mut valid = bundle();
+        let commitment = format!("0x{}", hex_encode(&ckb_blake2b256(&[])));
+        let slot = serde_json::json!({"raw": {"schema_hash": hash("a"), "bytes": "0x", "commitment": commitment}});
+        valid.transaction.witnesses = vec![serde_json::from_value(slot.clone()).unwrap()];
+        let mut mixed = slot.clone();
+        mixed["input_type"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<ProtocolWitnessSlot>(mixed).is_err());
+        let mut incomplete = slot;
+        incomplete["raw"].as_object_mut().unwrap().remove("bytes");
+        assert!(serde_json::from_value::<ProtocolWitnessSlot>(incomplete).is_err());
+
+        let writer = ProtocolWitnessClaim {
+            artifact: "order".into(),
+            name: "payload".into(),
+            index: 0,
+            field: ProtocolWitnessField::Raw,
+            ownership: ProtocolWitnessOwnership::ExclusiveWrite,
+            abi: hash("a"),
+            value_commitment: Some(commitment),
+            signing_domain: Some("ordered-message".into()),
+        };
+        valid.witnesses = vec![
+            writer.clone(),
+            ProtocolWitnessClaim { artifact: "token".into(), ownership: ProtocolWitnessOwnership::SharedRead, ..writer.clone() },
+        ];
+        validate_transaction(&valid.transaction).unwrap();
+        assert!(detect_conflicts(&valid).unwrap().is_empty());
+        let mut altered = valid.clone();
+        let ProtocolWitnessSlot::Raw { raw } = &mut altered.transaction.witnesses[0] else { unreachable!() };
+        raw.bytes = "0x00".into();
+        assert!(validate_transaction(&altered.transaction).unwrap_err().message.contains("commitment"));
+        let mut no_writer = valid.clone();
+        no_writer.witnesses.remove(0);
+        assert!(detect_conflicts(&no_writer).unwrap_err().message.contains("exactly one"));
+        let mut duplicate = valid.clone();
+        duplicate.witnesses.push(ProtocolWitnessClaim { name: "also-write".into(), ..writer });
+        assert!(detect_conflicts(&duplicate).unwrap_err().message.contains("exactly one"));
+        let mut disagreement = valid.clone();
+        disagreement.witnesses[1].signing_domain = Some("different".into());
+        assert!(detect_conflicts(&disagreement).unwrap().iter().any(|c| c.code == "PB210"));
+        for edit in [
+            (|c: &mut ProtocolWitnessClaim| c.field = ProtocolWitnessField::Lock) as fn(&mut ProtocolWitnessClaim),
+            |c| c.abi = hash("b"),
+            |c| c.value_commitment = None,
+            |c| c.signing_domain = None,
+            |c| c.signing_domain = Some(" ".into()),
+        ] {
+            let mut altered = valid.clone();
+            edit(&mut altered.witnesses[1]);
+            assert!(detect_conflicts(&altered).is_err());
+        }
+        valid.transaction.witnesses = bundle().transaction.witnesses;
+        assert!(detect_conflicts(&valid).unwrap_err().message.contains("mixes"));
     }
 
     #[test]
@@ -2813,11 +2933,13 @@ mod tests {
     #[test]
     fn concrete_witness_bytes_must_match_their_ckb_commitment() {
         let mut transaction = bundle().transaction;
-        transaction.witnesses[0].lock = Some(format!("0x{}", hex_encode(&ckb_blake2b256(&[1, 2]))));
-        transaction.witnesses[0].lock_bytes = Some("0x0102".to_string());
+        let ProtocolWitnessSlot::WitnessArgs(args) = &mut transaction.witnesses[0] else { unreachable!() };
+        args.lock = Some(format!("0x{}", hex_encode(&ckb_blake2b256(&[1, 2]))));
+        args.lock_bytes = Some("0x0102".to_string());
         validate_transaction(&transaction).unwrap();
 
-        transaction.witnesses[0].lock_bytes = Some("0x03".to_string());
+        let ProtocolWitnessSlot::WitnessArgs(args) = &mut transaction.witnesses[0] else { unreachable!() };
+        args.lock_bytes = Some("0x03".to_string());
         let error = validate_transaction(&transaction).unwrap_err();
         assert!(error.to_string().contains("does not match its CKB Blake2b-256 commitment"), "{error}");
     }

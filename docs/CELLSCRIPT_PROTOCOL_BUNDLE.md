@@ -126,7 +126,7 @@ The top-level input contains:
 | `transaction` | Version-0 transaction skeleton with exact ordered cell, witness, CellDep, HeaderDep, fee-policy, and change-policy commitments; optional concrete adapter fields and bounded-output-plan evidence are hash-bound when present |
 | `roles` | Named input/output indexes with exclusive or shared-read ownership and optional exact Script/resource/cell/capacity requirements |
 | `closed_roles` | Typed provider/consumer relations over existing Cell or witness claims, using `cellscript-protocol-closed-role-v1` |
-| `witnesses` | Exact `WitnessArgs` index/field, ABI, commitment, signing domain, and write/read ownership |
+| `witnesses` | Exact `WitnessArgs` field or frozen raw slot, ABI, commitment, signing domain, and write/read ownership |
 | `cell_deps` / `header_deps` | Named logical dependencies mapped to exact global positions |
 | `policies` | Fee or change policy hashes with exclusive or shared ownership |
 
@@ -201,6 +201,61 @@ the corresponding commitment is present, it must equal CKB Blake2b-256 of
 those bytes. This records ownership and materialization; it does not
 manufacture a signature or canonical signing message.
 
+### Frozen whole witnesses
+
+Select the encoding at each absolute transaction index. A table object
+describes `WitnessArgs`. An object whose only key is `raw` freezes a complete
+payload, including an explicitly empty payload. For example, this slot
+preserves zero bytes under an illustrative schema identity.
+
+```json
+{
+  "raw": {
+    "schema_hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bytes": "0x",
+    "commitment": "0x44f4c69744d5f8c55d642062949dcae49bc4e7ef43d388c5a12f42b5633d163e"
+  }
+}
+```
+
+For slot 1 owned by the artifact `app`, include the following claim in the
+top-level `witnesses` array.
+
+```json
+{
+  "artifact": "app",
+  "name": "extra",
+  "index": 1,
+  "field": "raw",
+  "ownership": "exclusive-write",
+  "abi": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "value_commitment": "0x44f4c69744d5f8c55d642062949dcae49bc4e7ef43d388c5a12f42b5633d163e",
+  "signing_domain": "sighash-all"
+}
+```
+
+Use the digest of the agreed ordered schema in both `schema_hash` and `abi`.
+The protocol defines that schema and its digest procedure. A tag alone can
+refer to several incompatible layouts. Both digests in the slot are 32 bytes
+in lowercase hex prefixed with `0x`. Compute `commitment` as CKB Blake2b-256
+of the exact payload before the outer Molecule Bytes framing. Every raw slot
+requires exactly one writer. Optional shared readers must agree on both
+digests and the nonblank signing domain. Ownership authorizes construction
+only. The adapter packs the committed bytes once, rejects any change during
+SDK signing and records the frozen indexes. A missing slot, `"0x"`, an
+encoded empty table and a present zero-length field remain distinct.
+
+The compiler and adapter validate identity and byte consistency. Protocol
+code still has to validate the layout, signing preimage and authorization.
+A raw slot can never supply a selected handle, policy dispatch or bounded
+output Plan field, even if its bytes decode as a table. The byte checker
+compares raw content directly. It exposes field access only on table slots.
+Resolve any mutable raw signature regions before freezing the payload.
+When signing order requires changing frozen bytes, stop and rebuild the
+bundle with new evidence. No arbitrary byte range can be unlocked here.
+
+### Bounded output plans
+
 An action that uses the admitted bounded output Plan contract adds one
 `cellscript-bounded-output-plan-evidence-v1` record to the transaction
 skeleton. The record binds the action and parameter, `WitnessArgs.input_type`
@@ -236,7 +291,7 @@ Cell or witness claim:
 
 The provider must own the physical Cell claim with `exclusive`, or the witness
 claim with `exclusive-write`. Consumers must use `shared-read`. Every claim
-must resolve to the identical Cell slot or `WitnessArgs` field and name the
+must resolve to the identical Cell slot, raw slot or `WitnessArgs` field and name the
 same resource/ABI as `schema_identity.type_name`. Checked metadata for every
 participant must expose that exact Molecule type name and schema hash.
 
@@ -348,7 +403,7 @@ The signing path is an ordered state machine:
    byte length before invoking the CKB SDK. Changing a witness, even without
    changing its length, requires a fresh preparation. After the SDK unlockers
    return, the adapter rejects remaining Lock groups, rechecks the unsigned
-   binding, requires the same raw transaction and compiler-owned witness fields,
+   binding, requires the same raw transaction, frozen raw slots and compiler-owned witness fields,
    and records the indexes of changed witness lock fields.
 3. `dry_run_signed_protocol_bundle` executes those signed bytes and upgrades
    signature verification from pending to node-verified.

@@ -53,6 +53,9 @@ pub(super) fn verify_selection(
     let (first_output, outputs) = group(&tx.outputs);
     let index = first_input.or(first_output).ok_or_else(|| invalid(input, "complete Type Script has no transaction group"))?;
     let witness = tx.witnesses.get(index).ok_or_else(|| invalid(input, "first Type group witness is absent"))?;
+    let ProtocolWitnessSlot::WitnessArgs(witness) = witness else {
+        return Err(invalid(input, "policy dispatch requires a WitnessArgs slot"));
+    };
     let bytes = witness.input_type_bytes.as_deref().ok_or_else(|| invalid(input, "concrete input_type bytes are required"))?;
     if (witness.lock.is_some() && witness.lock_bytes.is_none())
         || (witness.output_type.is_some() && witness.output_type_bytes.is_none())

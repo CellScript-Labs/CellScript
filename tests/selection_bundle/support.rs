@@ -262,6 +262,9 @@ pub(super) fn reference(input: &ProtocolBundleInput) -> Vec<u8> {
         tx = tx.output(packed_cell(cell)).output_data(Bytes::from(hex::decode(&cell.data.as_ref().unwrap()[2..]).unwrap()).pack());
     }
     for witness in &input.transaction.witnesses {
+        let cellscript::protocol_bundle::ProtocolWitnessSlot::WitnessArgs(witness) = witness else {
+            panic!("expected a selection WitnessArgs slot");
+        };
         let bytes = witness.input_type_bytes.as_ref().map(|bytes| Bytes::from(hex::decode(&bytes[2..]).unwrap()));
         tx = tx.witness(packed::WitnessArgs::new_builder().input_type(bytes.pack()).build().as_bytes().pack());
     }

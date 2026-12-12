@@ -23,6 +23,9 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 mod selection;
+mod witness;
+use std::collections::BTreeSet;
+use witness::WitnessWire;
 
 const PROTOCOL_BUNDLE_SELECTION_SCHEMA: &str = "cellscript-protocol-bundle-v2";
 const PROTOCOL_BUNDLE_SELECTION_REPORT_SCHEMA: &str = "cellscript-protocol-bundle-report-v2";
@@ -105,6 +108,9 @@ pub struct ProtocolBundleDeploymentLineCellExpectation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProtocolBundleMaterializationEvidence {
+    /// Whole-slot protocol bytes must survive SDK signing unchanged.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    frozen_witness_indexes: BTreeSet<usize>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub exact_role_selections:
         std::collections::BTreeMap<String, Vec<cellscript_artifact_checker::cell_selection::transaction::Selection>>,
@@ -251,6 +257,9 @@ pub struct ProtocolBundleDependencyResolutionEvidence {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ProtocolBundleReadyToSignEvidence {
+    /// Whole-slot protocol bytes must survive SDK signing unchanged.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    frozen_witness_indexes: BTreeSet<usize>,
     pub schema: &'static str,
     pub state: &'static str,
     pub artifact_assurance: &'static str,
@@ -377,6 +386,8 @@ struct BundleWire {
     open_handles: Vec<cellscript_artifact_checker::code_origin::ResolvedOpenHandle>,
     transaction: TransactionWire,
     #[serde(default)]
+    witnesses: Vec<witness::Claim>,
+    #[serde(default)]
     roles: Vec<RoleWire>,
 }
 
@@ -496,7 +507,7 @@ struct CellWire {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct WitnessWire {
+struct WitnessArgsWire {
     #[serde(default)]
     lock: Option<String>,
     #[serde(default)]
@@ -637,6 +648,7 @@ fn materialize_bundle_report(
         bail!("ProtocolBundle network chain_id must not be empty");
     }
     require_hash32("ProtocolBundle network genesis_hash", &bundle.network.genesis_hash)?;
+    let frozen_witness_indexes = witness::frozen_slots(&bundle)?;
     let (tx, capacities) = materialize_transaction(&bundle.transaction)?;
     let exact_role_selections = selection::verify(&bundle, &report.evidence, &tx)?;
     let packed_transaction = tx.data();
@@ -651,6 +663,7 @@ fn materialize_bundle_report(
     Ok((
         tx,
         ProtocolBundleMaterializationEvidence {
+            frozen_witness_indexes,
             exact_role_selections,
             schema: PROTOCOL_BUNDLE_MATERIALIZATION_SCHEMA,
             state: "MaterializedProtocolBundleTx",
@@ -818,6 +831,9 @@ fn validate_open_materialization(bundle: &BundleWire, tx: &TransactionView) -> R
         });
         if first != Some(binding.witness_index as usize) {
             bail!("open root is not committed by the consumer's first input group Cell");
+        }
+        if !matches!(bundle.transaction.witnesses.get(binding.witness_index as usize), Some(WitnessWire::WitnessArgs(_))) {
+            bail!("open selection requires a WitnessArgs slot");
         }
         let witness = tx.witnesses().get(binding.witness_index as usize).ok_or_else(|| anyhow::anyhow!("open witness is absent"))?;
         let args = WitnessArgs::from_slice(&witness.raw_data()).context("invalid open WitnessArgs")?;
@@ -1184,6 +1200,7 @@ pub fn protocol_bundle_ready_to_sign_evidence(
     validate_live_resolution_binding(materialization, live_resolution)?;
     validate_dependency_resolution_binding(materialization, dependency_resolution)?;
     Ok(ProtocolBundleReadyToSignEvidence {
+        frozen_witness_indexes: materialization.frozen_witness_indexes.clone(),
         schema: "cellscript-protocol-bundle-ready-to-sign-v1",
         state: "ReadyToSignProtocolBundleTx",
         artifact_assurance: materialization.artifact_assurance,
@@ -1202,7 +1219,7 @@ pub fn protocol_bundle_ready_to_sign_evidence(
 }
 
 /// Bind the result of SDK unlockers to the prepared raw transaction while
-/// requiring all compiler-owned WitnessArgs fields to remain byte-identical.
+/// requiring frozen raw slots and compiler-owned WitnessArgs fields to remain byte-identical.
 /// Lock fields may change; inputs, outputs, deps, headers, and the raw
 /// transaction hash may not.
 pub(crate) fn protocol_bundle_signed_transaction_evidence(
@@ -1223,6 +1240,12 @@ pub(crate) fn protocol_bundle_signed_transaction_evidence(
     }
     let mut changed_lock_witness_indexes = Vec::new();
     for index in 0..unsigned_witnesses.len() {
+        if preparation.frozen_witness_indexes.contains(&index) {
+            if unsigned_witnesses.get(index) != signed_witnesses.get(index) {
+                bail!("ProtocolBundle signing changed frozen raw witness at index {index}");
+            }
+            continue;
+        }
         let unsigned = WitnessArgs::from_slice(unsigned_witnesses.get(index).expect("bounded witness index").raw_data().as_ref())
             .map_err(|error| anyhow::anyhow!("unsigned ProtocolBundle witness {index} is not canonical WitnessArgs: {error}"))?;
         let signed = WitnessArgs::from_slice(signed_witnesses.get(index).expect("bounded witness index").raw_data().as_ref())
@@ -1922,8 +1945,7 @@ fn materialize_transaction(transaction: &TransactionWire) -> Result<(Transaction
     }
 
     for (index, witness) in transaction.witnesses.iter().enumerate() {
-        let packed = parse_witness(index, witness)?;
-        builder.witness(packed.as_bytes().pack());
+        builder.witness(witness::pack_slot(index, witness)?.pack());
     }
     for (index, dep) in transaction.cell_deps.iter().enumerate() {
         builder.cell_dep(parse_cell_dep(&format!("cell_deps[{index}]"), dep)?);
@@ -2261,7 +2283,7 @@ fn index_bindings(indexes: &[usize]) -> Result<Vec<ProtocolBundleIndexBinding>> 
         .collect()
 }
 
-fn parse_witness(index: usize, witness: &WitnessWire) -> Result<WitnessArgs> {
+fn parse_witness(index: usize, witness: &WitnessArgsWire) -> Result<WitnessArgs> {
     let mut builder = WitnessArgs::new_builder();
     for (field, commitment, bytes) in [
         ("lock", witness.lock.as_deref(), witness.lock_bytes.as_deref()),
@@ -2618,6 +2640,53 @@ mod tests {
         }
     }
 
+    fn append_raw_slot(report: &mut Value, bytes: &[u8]) {
+        let schema = hash_hex(b"layout-v1");
+        let commitment = hash_hex(bytes);
+        report["bundle"]["transaction"]["witnesses"].as_array_mut().unwrap().push(serde_json::json!({
+            "raw":{"schema_hash":schema, "commitment":commitment, "bytes":format!("0x{}",hex::encode(bytes))}
+        }));
+        report["bundle"]["witnesses"] = serde_json::json!([{
+            "artifact":"auth", "name":"payload", "index":1,"field":"raw","ownership":"exclusive-write",
+            "abi":schema, "value_commitment":commitment, "signing_domain":"committed-extra"
+        }]);
+        rebind_bundle_hash(report);
+    }
+
+    #[test]
+    fn rechecks_raw_slots_before_packing_rebound_reports() {
+        let mut valid = report();
+        append_raw_slot(&mut valid, b"");
+        let mut reader = valid["bundle"]["witnesses"][0].clone();
+        reader["artifact"] = "token".into();
+        reader["ownership"] = "shared-read".into();
+        valid["bundle"]["witnesses"].as_array_mut().unwrap().push(reader);
+        rebind_bundle_hash(&mut valid);
+        let (tx, _) = materialize_protocol_bundle_report(&serde_json::to_vec(&valid).unwrap()).unwrap();
+        assert!(tx.witnesses().get(1).unwrap().raw_data().is_empty());
+        for (pointer, value) in [
+            ("/witnesses/0/ownership", "shared-read"),
+            ("/witnesses/1/ownership", "exclusive-write"),
+            ("/witnesses/1/field", "input_type"),
+            ("/witnesses/1/artifact", "absent"),
+            ("/witnesses/1/artifact", "auth"),
+            ("/witnesses/1/signing_domain", "different"),
+            ("/witnesses/0/signing_domain", " "),
+            ("/witnesses/1/abi", "unknown"),
+            ("/witnesses/0/value_commitment", "0x"),
+            ("/transaction/witnesses/1/raw/schema_hash", "0xab"),
+            ("/transaction/witnesses/1/raw/bytes", "0x00"),
+        ] {
+            let mut altered = valid.clone();
+            *altered["bundle"].pointer_mut(pointer).unwrap() = value.into();
+            rebind_bundle_hash(&mut altered);
+            assert!(materialize_protocol_bundle_report(&serde_json::to_vec(&altered).unwrap()).is_err(), "{pointer}");
+        }
+        valid["bundle"]["transaction"]["witnesses"][1]["lock"] = Value::Null;
+        rebind_bundle_hash(&mut valid);
+        assert!(materialize_protocol_bundle_report(&serde_json::to_vec(&valid).unwrap()).is_err());
+    }
+
     #[test]
     fn rejects_report_and_witness_mutations_at_separate_boundaries() {
         let mut report = report();
@@ -2708,7 +2777,7 @@ mod tests {
             &materialization,
             "ckb-testnet",
             &format!("0x{}", "0".repeat(64)),
-            &[(live_input, Bytes::new())],
+            &[(live_input.clone(), Bytes::new())],
         )
         .unwrap();
 
@@ -2750,6 +2819,29 @@ mod tests {
         let preparation = protocol_bundle_ready_to_sign_evidence(&transaction, &materialization, &live_resolution, &evidence).unwrap();
         let unsigned_witness = WitnessArgs::from_slice(transaction.witnesses().get(0).unwrap().raw_data().as_ref()).unwrap();
         let signed_witness = unsigned_witness.clone().as_builder().lock(Some(Bytes::from(vec![0xabu8; 65])).pack()).build();
+        // Even a valid WitnessArgs encoding can be opaque protocol data.
+        // The manifest, never a successful decode, selects signing authority.
+        let mut with_extra = report.clone();
+        append_raw_slot(&mut with_extra, unsigned_witness.as_slice());
+        let (opaque, materialized) = materialize_protocol_bundle_report(&serde_json::to_vec(&with_extra).unwrap()).unwrap();
+        let resolved = protocol_bundle_live_resolution_evidence(
+            &opaque,
+            &materialized,
+            "ckb-testnet",
+            &format!("0x{}", "0".repeat(64)),
+            &[(live_input, Bytes::new())],
+        )
+        .unwrap();
+        let deps = protocol_bundle_dependency_resolution_evidence(&opaque, &materialized, &resolved, &observations).unwrap();
+        let ready = protocol_bundle_ready_to_sign_evidence(&opaque, &materialized, &resolved, &deps).unwrap();
+        let change_locks = |extra: &WitnessArgs| {
+            opaque.as_advanced_builder().set_witnesses(vec![signed_witness.as_bytes().pack(), extra.as_bytes().pack()]).build()
+        };
+        protocol_bundle_signed_transaction_evidence(&opaque, &change_locks(&unsigned_witness), &ready, 1).unwrap();
+        let error =
+            protocol_bundle_signed_transaction_evidence(&opaque, &change_locks(&signed_witness), &ready, 1).unwrap_err().to_string();
+        assert!(error.contains("frozen raw witness at index 1"), "{error}");
+
         let signed_transaction = transaction.as_advanced_builder().set_witnesses(vec![signed_witness.as_bytes().pack()]).build();
         let signing = protocol_bundle_signed_transaction_evidence(&transaction, &signed_transaction, &preparation, 1).unwrap();
         assert_eq!(signing.changed_lock_witness_indexes, vec![0]);
