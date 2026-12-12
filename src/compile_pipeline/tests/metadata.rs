@@ -134,7 +134,7 @@ action verify(
         assert_eq!(result.metadata.source_units.len(), 1);
         assert_eq!(result.metadata.source_units[0].path, "<memory>");
         assert_eq!(result.metadata.source_units[0].role, "memory");
-        assert_eq!(result.metadata.cell_data_codec_manifest.schema, "cellscript-cell-data-codec-manifest-v1");
+        assert_eq!(result.metadata.cell_data_codec_manifest.schema, "cellscript-cell-data-codec-manifest-v2");
         assert_eq!(result.metadata.cell_data_codec_manifest.abi, "molecule");
         assert_eq!(result.metadata.cell_data_codec_manifest.default_codec, "molecule");
         assert!(!result.metadata.cell_data_codec_manifest.raw_bytes_required);
@@ -173,7 +173,16 @@ action inspect() -> u64 {
             compile(program, CompileOptions { target: Some("riscv64-elf".to_string()), ..CompileOptions::default() }).unwrap();
         let manifest = &result.metadata.cell_data_codec_manifest;
 
-        assert_eq!(manifest.schema, "cellscript-cell-data-codec-manifest-v1");
+        assert_eq!(manifest.schema, "cellscript-cell-data-codec-manifest-v2");
+        assert_eq!(manifest.version, 2);
+        let mut raw = serde_json::to_value(&manifest.raw_runtime_accesses[0]).unwrap();
+        assert!(raw.get("index").is_none());
+        assert!(raw["provenance"]["index"]["kind"].is_string());
+        raw["index"] = serde_json::json!(0);
+        assert!(serde_json::from_value::<crate::CellDataCodecRuntimeAccessMetadata>(raw).is_err());
+        let mut changed = manifest.clone();
+        changed.raw_runtime_accesses[0].provenance.index = crate::runtime_scalar_dynamic("dependent", None);
+        assert_ne!(crate::template_metadata::cell_data_codec_manifest_hash(&changed), manifest.manifest_hash);
         assert_eq!(manifest.abi, "molecule+raw-bytes-v1");
         assert_eq!(manifest.default_codec, "molecule");
         assert!(manifest.raw_bytes_required);

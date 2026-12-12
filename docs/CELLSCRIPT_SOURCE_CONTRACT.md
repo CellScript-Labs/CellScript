@@ -45,7 +45,7 @@ depth and the original domain-specific limits remain checked. See the
 
 ## Artifact and interface contract
 
-The native convergence candidate uses metadata 79, typed semantics and lowering
+The native convergence candidate uses metadata 80, typed semantics and lowering
 records v16, semantic foundation v8 and package interface v7. The native,
 editor and canonical distributed WASM consumers use the same authoring-v14
 identity. The [source grammar pairing gate](CELLSCRIPT_GATE_POLICY.md#source-grammar-pairing-for-authoring-v14)

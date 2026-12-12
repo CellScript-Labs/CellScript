@@ -1230,7 +1230,14 @@ pub(super) fn scheduler_accesses_from_metadata(accesses: &[CkbRuntimeAccessMetad
         .map(|access| crate::stdlib::SchedulerAccess {
             operation: access.operation.clone(),
             source: access.source.clone(),
-            index: u32::try_from(access.index).unwrap_or(u32::MAX),
+            // This witness only describes statically allocated lifecycle roles.
+            // Runtime selectors, scans and summary ordinals are never scheduler slots.
+            index: access
+                .provenance
+                .index
+                .value
+                .and_then(|n| u32::try_from(n).ok())
+                .expect("scheduler lifecycle access must have an allocated u32 ordinal"),
             binding: access.binding.clone(),
         })
         .collect()

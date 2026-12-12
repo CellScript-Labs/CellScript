@@ -167,7 +167,7 @@ pub struct CheckerReport {
     pub elf: ElfSummary,
 }
 
-const CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT: &str = "cellscript-ckb-runtime-access-provenance-v1";
+const CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT: &str = "cellscript-ckb-runtime-access-provenance-v2";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -209,7 +209,6 @@ struct RuntimeAccess {
     operation: String,
     syscall: String,
     source: String,
-    index: u64,
     binding: String,
     provenance: RuntimeAccessProvenance,
 }
@@ -717,7 +716,7 @@ fn validate_runtime_access_provenance_metadata(
         let provenance: RuntimeAccessProvenance = serde_json::from_value(provenance).map_err(|error| {
             metadata_binding_error(format!("runtime.transaction_view_handles[{index}].provenance has an invalid shape: {error}"))
         })?;
-        validate_runtime_access_provenance(&format!("runtime.transaction_view_handles[{index}]"), source, None, &provenance)?;
+        validate_runtime_access_provenance(&format!("runtime.transaction_view_handles[{index}]"), source, &provenance)?;
         let typed: RuntimeTransactionViewHandle = serde_json::from_value(handle.clone()).map_err(|error| {
             metadata_binding_error(format!("runtime.transaction_view_handles[{index}] has an invalid current shape: {error}"))
         })?;
@@ -1079,7 +1078,7 @@ fn parse_runtime_accesses(value: Option<&Value>, label: &str) -> Result<Vec<Runt
                 access.syscall, access.source
             )));
         }
-        validate_runtime_access_provenance(&prefix, &access.source, Some(access.index), &access.provenance)?;
+        validate_runtime_access_provenance(&prefix, &access.source, &access.provenance)?;
         validate_canonical_transaction_hash_runtime_access(&prefix, access)?;
         validate_canonical_sighash_zero_lock_runtime_access(&prefix, access)?;
         validate_canonical_script_hash_runtime_access(&prefix, access)?;
@@ -1421,7 +1420,6 @@ fn validate_canonical_transaction_hash_runtime_access(prefix: &str, access: &Run
     if access.operation != "transaction-hash"
         || access.syscall != "LOAD_TX_HASH"
         || access.source != "Transaction"
-        || access.index != 0
         || access.binding != "ckb::transaction_hash"
         || access.provenance.source.resolved_source != "Transaction"
         || access.provenance.source.origin != "implicit-lowering"
@@ -1445,7 +1443,6 @@ fn validate_canonical_sighash_zero_lock_runtime_access(prefix: &str, access: &Ru
     if access.operation != "sighash-all-zero-lock-v1"
         || access.syscall != "CKB_SIGHASH_ALL_ZERO_LOCK_V1"
         || access.source != "GroupInput"
-        || access.index != 0
         || access.binding != "env::sighash_all_zero_lock"
         || access.provenance.source.resolved_source != "GroupInput"
         || access.provenance.source.origin != "bounded-scan"
@@ -1481,7 +1478,6 @@ fn validate_canonical_script_hash_runtime_access(prefix: &str, access: &RuntimeA
     if access.operation != "script-hash-v1"
         || access.syscall != "CKB_BLAKE2B"
         || access.source != "Script"
-        || access.index != 0
         || access.binding != "script::hash"
         || access.provenance.source.resolved_source != "Script"
         || access.provenance.source.origin != "constructed-script"
@@ -1508,7 +1504,6 @@ fn validate_canonical_script_hash_runtime_access(prefix: &str, access: &RuntimeA
 fn validate_runtime_access_provenance(
     prefix: &str,
     declared_source: &str,
-    compatibility_index: Option<u64>,
     provenance: &RuntimeAccessProvenance,
 ) -> Result<(), CheckerError> {
     if provenance.contract != CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT
@@ -1554,14 +1549,6 @@ fn validate_runtime_access_provenance(
         return Err(metadata_binding_error(format!(
             "{prefix}.provenance.index must bind a static or dynamic 32-bit source-view index"
         )));
-    }
-    if let Some(compatibility_index) = compatibility_index {
-        let expected = provenance.index.value.unwrap_or(0);
-        if compatibility_index != expected {
-            return Err(metadata_binding_error(format!(
-                "{prefix}.index does not match the structured provenance compatibility projection"
-            )));
-        }
     }
     validate_runtime_range(&format!("{prefix}.provenance.range"), &provenance.range)?;
     if declared_source == "SourceView"

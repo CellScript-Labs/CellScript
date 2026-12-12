@@ -393,7 +393,7 @@ pub const SOURCE_METADATA_SCHEMA_VERSION: u32 = 2;
 pub const ARTIFACT_METADATA_SCHEMA_VERSION: u32 = 1;
 pub const CONSTRAINTS_METADATA_SCHEMA_VERSION: u32 = 4;
 pub const CKB_RUNTIME_VIEW_CONTRACT: &str = "cellscript-ckb-runtime-view-v1";
-pub const CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT: &str = "cellscript-ckb-runtime-access-provenance-v1";
+pub const CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT: &str = "cellscript-ckb-runtime-access-provenance-v2";
 pub const CKB_SIGHASH_ALL_ZERO_LOCK_CONTRACT: &str = "cellscript-ckb-sighash-all-zero-lock-v1";
 /// Maximum args payload admitted by source-level canonical CKB Script hashing.
 ///
@@ -820,11 +820,12 @@ pub struct CellDataCodecManifestMetadata {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CellDataCodecRuntimeAccessMetadata {
     pub operation: String,
     pub syscall: String,
     pub source: String,
-    pub index: usize,
+    pub provenance: CkbRuntimeAccessProvenanceMetadata,
     pub binding: String,
     pub codec: String,
 }
@@ -1133,7 +1134,6 @@ pub struct RuntimeMetadata {
     pub syscall_abi: String,
     #[serde(default)]
     pub ckb_runtime_view_contract: String,
-    #[serde(default)]
     pub ckb_runtime_access_provenance_contract: String,
     pub vm_abi: VmAbiMetadata,
     pub pure_elf_runner: String,
@@ -1231,7 +1231,6 @@ pub struct TransactionViewHandleMetadata {
     pub binding: String,
     pub handle_type: String,
     pub source: String,
-    #[serde(default)]
     pub provenance: CkbRuntimeAccessProvenanceMetadata,
     pub ownership: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1804,66 +1803,59 @@ pub fn validate_artifact_metadata(artifact_bytes: Vec<u8>, metadata: CompileMeta
     Ok(result)
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub struct CkbRuntimeScalarProvenanceMetadata {
     pub kind: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_inclusive: Option<u64>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub struct CkbRuntimeSourceProvenanceMetadata {
     pub resolved_source: String,
     pub origin: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub struct CkbRuntimeRangeProvenanceMetadata {
     pub kind: String,
-    #[serde(default)]
     pub offset: CkbRuntimeScalarProvenanceMetadata,
-    #[serde(default)]
     pub length: CkbRuntimeScalarProvenanceMetadata,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub struct CkbRuntimeAccessProvenanceMetadata {
     pub contract: String,
-    #[serde(default)]
     pub source: CkbRuntimeSourceProvenanceMetadata,
-    #[serde(default)]
     pub index: CkbRuntimeScalarProvenanceMetadata,
-    #[serde(default)]
     pub range: CkbRuntimeRangeProvenanceMetadata,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct CkbRuntimeAccessMetadata {
     pub operation: String,
     pub syscall: String,
     pub source: String,
-    /// Compatibility projection for consumers that predate structured index
-    /// provenance. Dynamic accesses use zero here; `provenance.index` is
-    /// authoritative in metadata schema 69 and later.
-    pub index: usize,
     pub binding: String,
-    #[serde(default)]
     pub provenance: CkbRuntimeAccessProvenanceMetadata,
 }
 
 impl CkbRuntimeAccessMetadata {
-    /// Render the structured selector. The numeric projection is only authoritative
-    /// for older records without provenance.
+    /// Format the only runtime selector carried by the current wire contract.
     pub(crate) fn index_label(&self) -> String {
         let index = &self.provenance.index;
         match index.kind.as_str() {
-            "" if self.provenance.contract.is_empty() => self.index.to_string(),
             "dynamic" => format!("${}", index.binding.as_deref().unwrap_or("?")),
             "bounded-scan" => index.max_inclusive.map_or_else(|| "0..=?".to_string(), |end| format!("0..={end}")),
             "not-applicable" => "n/a".to_string(),
@@ -1965,12 +1957,10 @@ fn runtime_access_metadata(
     index: CkbRuntimeScalarProvenanceMetadata,
     range: CkbRuntimeRangeProvenanceMetadata,
 ) -> CkbRuntimeAccessMetadata {
-    let compatibility_index = index.value.and_then(|value| usize::try_from(value).ok()).unwrap_or_default();
     CkbRuntimeAccessMetadata {
         operation: operation.into(),
         syscall: syscall.into(),
         source: source.into(),
-        index: compatibility_index,
         binding: binding.into(),
         provenance: CkbRuntimeAccessProvenanceMetadata {
             contract: CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT.to_string(),

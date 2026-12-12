@@ -16,7 +16,7 @@ is recorded separately in the exact-candidate production receipt.
 `cellscript-verified-artifact-boundary-v4`, plus
 `cellscript-artifact-checker-policy-v1`
 
-**Metadata schema**: 79
+**Metadata schema**: 80
 
 ## Purpose
 
@@ -74,7 +74,7 @@ Entry selection retains nominal type evidence referenced only by specialization
 identities, without granting runtime Cell roles to phantom parameters.
 Private template layout/phantom-use projection, universal template admission
 and full compatible-open receipts remain pending. The nested schema advances independently
-of metadata schema 79 and lowering record v16; v8 records are not silently upgraded.
+of metadata schema 80 and lowering record v16; v8 records are not silently upgraded.
 
 Every CKB RISC-V ELF build now emits two canonical sidecars in addition to the
 artifact and compile metadata:

@@ -616,7 +616,7 @@ action verify(witness verifier_data_hash: Hash, witness message: Hash, witness p
             action
                 .ckb_runtime_accesses
                 .iter()
-                .any(|access| access.operation == "bip340-spawn" && access.source == "CellDep" && access.index == 3),
+                .any(|access| access.operation == "bip340-spawn" && access.source == "CellDep" && access.provenance.index.value == Some(3)),
             "explicit verifier CellDep index must remain visible in metadata: {:?}",
             action.ckb_runtime_accesses
         );

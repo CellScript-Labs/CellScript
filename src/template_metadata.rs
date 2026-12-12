@@ -126,8 +126,8 @@ pub(super) fn cell_data_codec_manifest_metadata(
     let raw_bytes_required = !raw_runtime_accesses.is_empty();
     let external_codec_adapters = Vec::new();
     let mut manifest = CellDataCodecManifestMetadata {
-        schema: "cellscript-cell-data-codec-manifest-v1".to_string(),
-        version: 1,
+        schema: "cellscript-cell-data-codec-manifest-v2".to_string(),
+        version: 2,
         target_profile: target_profile.name().to_string(),
         abi: if raw_bytes_required { "molecule+raw-bytes-v1" } else { "molecule" }.to_string(),
         default_codec: "molecule".to_string(),
@@ -150,17 +150,17 @@ pub(super) fn raw_cell_data_codec_accesses(accesses: &[CkbRuntimeAccessMetadata]
             operation: access.operation.clone(),
             syscall: access.syscall.clone(),
             source: access.source.clone(),
-            index: access.index,
+            provenance: access.provenance.clone(),
             binding: access.binding.clone(),
             codec: "raw-bytes-v1".to_string(),
         })
         .collect::<Vec<_>>();
     raw.sort_by(|left, right| {
-        (left.operation.as_str(), left.syscall.as_str(), left.source.as_str(), left.index, left.binding.as_str()).cmp(&(
+        (left.operation.as_str(), left.syscall.as_str(), left.source.as_str(), &left.provenance, left.binding.as_str()).cmp(&(
             right.operation.as_str(),
             right.syscall.as_str(),
             right.source.as_str(),
-            right.index,
+            &right.provenance,
             right.binding.as_str(),
         ))
     });
@@ -196,7 +196,7 @@ pub(super) fn cell_data_codec_manifest_hash(manifest: &CellDataCodecManifestMeta
         canonical.push('|');
         canonical.push_str(&access.source);
         canonical.push('|');
-        canonical.push_str(&access.index.to_string());
+        canonical.push_str(&serde_json::to_string(&access.provenance).expect("runtime access provenance must serialize"));
         canonical.push('|');
         canonical.push_str(&access.binding);
         canonical.push('|');

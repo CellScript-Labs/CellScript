@@ -430,7 +430,7 @@ pub(super) fn validate_fungible_type_group_entry_metadata(metadata: &CompileMeta
     Ok(())
 }
 
-type CkbRuntimeAccessFingerprint = (String, String, String, usize, String, String);
+type CkbRuntimeAccessFingerprint = (String, String, String, String, String);
 
 fn ckb_runtime_access_fingerprints<'a>(
     accesses: impl Iterator<Item = &'a CkbRuntimeAccessMetadata>,
@@ -441,7 +441,6 @@ fn ckb_runtime_access_fingerprints<'a>(
                 access.operation.clone(),
                 access.syscall.clone(),
                 access.source.clone(),
-                access.index,
                 access.binding.clone(),
                 serde_json::to_string(&access.provenance).expect("runtime access provenance must serialize"),
             )
@@ -496,7 +495,7 @@ fn validate_ckb_runtime_access_list(scope: &str, name: &str, accesses: &[CkbRunt
                 prefix, access.syscall, access.source
             )));
         }
-        validate_ckb_runtime_access_provenance(&prefix, &access.source, Some(access.index), &access.provenance)?;
+        validate_ckb_runtime_access_provenance(&prefix, &access.source, &access.provenance)?;
         validate_canonical_transaction_hash_runtime_access(&prefix, access)?;
         validate_canonical_sighash_zero_lock_runtime_access(&prefix, access)?;
         validate_canonical_script_hash_runtime_access(&prefix, access)?;
@@ -513,7 +512,6 @@ fn validate_canonical_transaction_hash_runtime_access(prefix: &str, access: &Ckb
     if access.operation != "transaction-hash"
         || access.syscall != "LOAD_TX_HASH"
         || access.source != "Transaction"
-        || access.index != 0
         || access.binding != "ckb::transaction_hash"
         || access.provenance.source.resolved_source != "Transaction"
         || access.provenance.source.origin != "implicit-lowering"
@@ -537,7 +535,6 @@ fn validate_canonical_sighash_zero_lock_runtime_access(prefix: &str, access: &Ck
     if access.operation != "sighash-all-zero-lock-v1"
         || access.syscall != "CKB_SIGHASH_ALL_ZERO_LOCK_V1"
         || access.source != "GroupInput"
-        || access.index != 0
         || access.binding != "env::sighash_all_zero_lock"
         || access.provenance.source.resolved_source != "GroupInput"
         || access.provenance.source.origin != "bounded-scan"
@@ -575,7 +572,6 @@ fn validate_canonical_script_hash_runtime_access(prefix: &str, access: &CkbRunti
     if access.operation != "script-hash-v1"
         || access.syscall != "CKB_BLAKE2B"
         || access.source != "Script"
-        || access.index != 0
         || access.binding != "script::hash"
         || access.provenance.source.resolved_source != "Script"
         || access.provenance.source.origin != "constructed-script"
@@ -703,7 +699,6 @@ pub(super) fn validate_ckb_signing_message_domain_metadata(metadata: &CompileMet
 pub(super) fn validate_ckb_runtime_access_provenance(
     prefix: &str,
     declared_source: &str,
-    compatibility_index: Option<usize>,
     provenance: &CkbRuntimeAccessProvenanceMetadata,
 ) -> Result<()> {
     if provenance.contract != CKB_RUNTIME_ACCESS_PROVENANCE_CONTRACT {
@@ -762,15 +757,6 @@ pub(super) fn validate_ckb_runtime_access_provenance(
             "{}.provenance.index must bind a static or dynamic 32-bit source-view index",
             prefix
         )));
-    }
-    if let Some(compatibility_index) = compatibility_index {
-        let expected = provenance.index.value.and_then(|value| usize::try_from(value).ok()).unwrap_or_default();
-        if compatibility_index != expected {
-            return Err(CompileError::without_span(format!(
-                "{}.index {} does not match the structured provenance compatibility projection {}",
-                prefix, compatibility_index, expected
-            )));
-        }
     }
     validate_ckb_runtime_range_provenance(&format!("{}.provenance.range", prefix), &provenance.range)?;
     if declared_source == "SourceView"

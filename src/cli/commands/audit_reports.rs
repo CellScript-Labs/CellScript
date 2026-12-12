@@ -53,7 +53,6 @@ pub(super) fn audit_bundle_json(metadata: &CompileMetadata) -> serde_json::Value
                 "runtime_accesses": action.ckb_runtime_accesses.iter().map(|access| serde_json::json!({
                     "source": access.source,
                     "operation": access.operation,
-                    "index": access.index,
                     "binding": access.binding,
                     "provenance": access.provenance,
                 })).collect::<Vec<_>>(),
@@ -78,7 +77,6 @@ pub(super) fn audit_bundle_json(metadata: &CompileMetadata) -> serde_json::Value
                 "runtime_accesses": lock.ckb_runtime_accesses.iter().map(|access| serde_json::json!({
                     "source": access.source,
                     "operation": access.operation,
-                    "index": access.index,
                     "binding": access.binding,
                     "provenance": access.provenance,
                 })).collect::<Vec<_>>(),
