@@ -616,6 +616,13 @@ action ping() -> u64 {
     }
 
     #[test]
+    fn manifest_input_directory_handles_bare_and_nested_names() {
+        for (name, directory) in [("Cell.toml", "."), ("./Cell.toml", "."), ("sub/Cell.toml", "sub"), ("../Cell.toml", "..")] {
+            assert_eq!(super::manifest_input_directory(Utf8Path::new(name)).unwrap(), Utf8Path::new(directory));
+        }
+    }
+
+    #[test]
     fn default_output_path_for_package_input_uses_build_dir() {
         let temp = tempdir().unwrap();
         let root = Utf8Path::from_path(temp.path()).unwrap();

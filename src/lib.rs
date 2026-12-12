@@ -3689,17 +3689,23 @@ fn local_dependency_roots(package_root: &Utf8Path, scope: crate::package::Depend
     Ok(roots)
 }
 
+fn manifest_input_directory(input: &Utf8Path) -> Result<&Utf8Path> {
+    // A bare Cell.toml has an empty parent, which cannot be canonicalized.
+    match input.parent() {
+        Some(parent) if parent.as_str().is_empty() => Ok(Utf8Path::new(".")),
+        Some(parent) => Ok(parent),
+        None => Err(CompileError::new("Cell.toml must live inside a package directory", error::Span::default())
+            .with_category(error::CompileErrorCategory::Usage)),
+    }
+}
+
 fn resolve_input_file(input: &Utf8Path) -> Result<Utf8PathBuf> {
     if input.is_dir() {
         return resolve_package_entry(input);
     }
 
     if input.file_name() == Some("Cell.toml") {
-        let Some(parent) = input.parent() else {
-            return Err(CompileError::new("Cell.toml must live inside a package directory", error::Span::default())
-                .with_category(error::CompileErrorCategory::Usage));
-        };
-        return resolve_package_entry(parent);
+        return resolve_package_entry(manifest_input_directory(input)?);
     }
 
     if input.extension() == Some("cell") {
@@ -3748,14 +3754,8 @@ fn default_output_path_from_input(
     artifact_format: ArtifactFormat,
 ) -> Result<Utf8PathBuf> {
     if input.is_dir() || input.file_name() == Some("Cell.toml") {
-        let package_root = if input.is_dir() {
-            canonical_utf8_path(input)?
-        } else {
-            let Some(parent) = input.parent() else {
-                return Err(CompileError::new("Cell.toml must live inside a package directory", error::Span::default()));
-            };
-            canonical_utf8_path(parent)?
-        };
+        let package_root =
+            if input.is_dir() { canonical_utf8_path(input)? } else { canonical_utf8_path(manifest_input_directory(input)?)? };
         let stem = resolved_input.file_stem().ok_or_else(|| {
             CompileError::new(format!("cannot derive output filename from '{}'", resolved_input), error::Span::default())
         })?;
