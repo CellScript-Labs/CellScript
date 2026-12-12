@@ -57,7 +57,7 @@
       "measured": {
         "cycles": 1373883,
         "elf_bytes": 10208,
-        "max_stack_frame_bytes": 1312,
+        "max_stack_frame_bytes": 400,
         "witness_bytes": 65556,
         "transaction_bytes": 65896,
         "dependency_bytes": 0
@@ -234,8 +234,8 @@
         "tests/support/cryptographic_resource_budgets.rs"
       ],
       "measured": {
-        "cycles": 6282178,
-        "elf_bytes": 8160,
+        "cycles": 6295186,
+        "elf_bytes": 8136,
         "max_stack_frame_bytes": 4192,
         "witness_bytes": 590,
         "transaction_bytes": 1293,
