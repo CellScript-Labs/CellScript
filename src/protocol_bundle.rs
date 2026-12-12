@@ -1907,6 +1907,31 @@ fn detect_closed_role_conflicts(bundle: &ResolvedProtocolBundle, conflicts: &mut
     }
 }
 
+// Full deployment profiles remain bound to each exact handle. When two
+// different CKB profiles meet, reconstruct both canonical ELF profiles first.
+// Only their selectors and permitted deployment hash types are local to each
+// script. Every remaining execution field, including future fields, must agree.
+fn execution_profile(artifact: &ProtocolArtifactIdentity) -> Option<serde_json::Value> {
+    let profile = crate::TargetProfile::from_name(&artifact.target_profile).ok()?;
+    let mut metadata = profile.metadata(crate::ArtifactFormat::RiscvElf);
+    if metadata.name != artifact.target_profile
+        || artifact.deployment.script.hash_type != profile.deployment_hash_type()
+        || canonical_hash("cellscript-target-profile", &metadata).ok()? != artifact.target_profile_hash
+    {
+        return None;
+    }
+    metadata.name.clear();
+    metadata.deployment_hash_types.clear();
+    serde_json::to_value(metadata).ok()
+}
+
+fn compatible_profiles(left: &ProtocolArtifactIdentity, right: &ProtocolArtifactIdentity) -> bool {
+    if left.target_profile == right.target_profile {
+        return left.target_profile_hash == right.target_profile_hash;
+    }
+    matches!((execution_profile(left), execution_profile(right)), (Some(a), Some(b)) if a == b)
+}
+
 fn detect_artifact_conflicts(bundle: &ResolvedProtocolBundle, conflicts: &mut Vec<ProtocolBundleConflict>) {
     let Some(first) = bundle.artifacts.first() else { return };
     for artifact in &bundle.artifacts {
@@ -1920,7 +1945,7 @@ fn detect_artifact_conflicts(bundle: &ResolvedProtocolBundle, conflicts: &mut Ve
                 "artifact deployment network differs from the ProtocolBundle network",
             );
         }
-        if artifact.target_profile_hash != first.target_profile_hash {
+        if !compatible_profiles(first, artifact) {
             push_conflict(
                 conflicts,
                 "PB209",
@@ -2637,6 +2662,49 @@ mod tests {
         transaction.bounded_output_plan_evidence[0].group_output_indexes = vec![0, 0];
         assert!(validate_transaction(&transaction).unwrap_err().message.contains("strictly ordered"));
         assert_ne!(serde_json::to_value(&transaction).unwrap(), original);
+    }
+
+    #[test]
+    fn profile_conflict_checks_exact_elf_profiles_before_comparing_execution_requirements() {
+        use crate::{ArtifactFormat, TargetProfile};
+        let mut pair = bundle();
+        let profile_hash =
+            |p: TargetProfile| canonical_hash("cellscript-target-profile", &p.metadata(ArtifactFormat::RiscvElf)).unwrap();
+        for (artifact, profile) in pair.artifacts.iter_mut().zip([TargetProfile::Ckb, TargetProfile::CkbTypeHash]) {
+            artifact.target_profile = profile.name().into();
+            artifact.target_profile_hash = profile_hash(profile);
+            artifact.deployment.script.hash_type = profile.deployment_hash_type().into();
+        }
+        // Unit test for the PB209 phase. File admission separately verifies
+        // the exact artifact and requires active deployment-line evidence.
+        let conflict = |bundle: &ResolvedProtocolBundle| {
+            let mut conflicts = Vec::new();
+            detect_artifact_conflicts(bundle, &mut conflicts);
+            conflicts.iter().any(|c| c.code == "PB209")
+        };
+        assert_ne!(pair.artifacts[0].target_profile_hash, pair.artifacts[1].target_profile_hash);
+        assert!(!conflict(&pair));
+        pair.artifacts.reverse();
+        assert!(!conflict(&pair));
+        for i in 0..2 {
+            let mut changed = pair.clone();
+            changed.artifacts[i].deployment.script.hash_type = pair.artifacts[1 - i].deployment.script.hash_type.clone();
+            assert!(conflict(&changed));
+            let mut changed = pair.clone();
+            changed.artifacts[i].target_profile_hash = pair.artifacts[1 - i].target_profile_hash.clone();
+            assert!(conflict(&changed));
+            let mut changed = pair.clone();
+            changed.artifacts[i].target_profile = "unknown".into();
+            assert!(conflict(&changed));
+            let profile = TargetProfile::from_name(&pair.artifacts[i].target_profile).unwrap();
+            for field in ["minimum_vm_version", "witness_abi", "riscv_isa", "source_encoding", "artifact_packaging", "syscall_set"] {
+                let mut altered = serde_json::to_value(profile.metadata(ArtifactFormat::RiscvElf)).unwrap();
+                altered[field] = if field == "minimum_vm_version" { serde_json::json!(3) } else { serde_json::json!("different") };
+                let mut changed = pair.clone();
+                changed.artifacts[i].target_profile_hash = canonical_hash("cellscript-target-profile", &altered).unwrap();
+                assert!(conflict(&changed), "{field}");
+            }
+        }
     }
 
     #[test]

@@ -305,6 +305,20 @@ post-v1 work in [#29](https://github.com/CellScript-Labs/CellScript/issues/29),
 dependent on [#28](https://github.com/CellScript-Labs/CellScript/issues/28)'s
 separately versioned compatible-open Script-handle contract.
 
+## Combining CKB deployment profiles
+
+Architect bundles may contain both Data2 and Type-hash deployments. The
+checker separately binds each artifact to its full target profile and script
+hash type. Each Type-hash artifact still needs its own verified deployment
+line. Developer compiled-source admission remains Data2 only.
+
+Within a profile, the complete profile hashes must match. Across profiles,
+the checker reconstructs both canonical ELF profiles and checks each original
+digest. Only the profile name and permitted deployment hash types are omitted
+from the subsequent comparison. VM version, ISA, syscall set, encoding,
+witness and other ABI fields must agree. Recipe role, witness, network and
+dependency checks continue to apply to the shared transaction.
+
 ## Conflict codes
 
 The checker returns conflicts in stable code/key/artifact order and never
@@ -321,7 +335,7 @@ chooses a winner:
 | `PB206` | capacity | Exact or minimum capacity is not satisfied |
 | `PB207` | fee/change | Fee/change policy identity or exclusive ownership disagrees |
 | `PB208` | network/deployment | An artifact deployment uses another chain identity |
-| `PB209` | profile/version | Target, VM, source encoding, or ABI profile hashes disagree |
+| `PB209` | profile/version | Incompatible execution requirements or unrecognised deployment-profile differences |
 | `PB210` | signature policy | Signing domains disagree for one witness field |
 | `PB211` | skeleton binding | A claimed global index does not exist |
 | `PB212` | builder validation | The shared transaction skeleton or supplied evidence violates an artifact's metadata builder assumptions |
