@@ -731,6 +731,56 @@ fn signed_multisig_v2_lock_and_cellscript_type_execute_in_ckb_vm() -> Result<(),
 }
 
 #[test]
+fn native_entry_limits_the_packed_slot_and_streams_a_separate_raw_witness() {
+    let extra = vec![0x7b; 8193];
+    let digest: String = blake2b_256(&extra).iter().map(|byte| format!("\\x{byte:02x}")).collect();
+    let source = format!(
+        r#"module entry_witness_stream;
+action verify(witness expected: u64) -> u64 {{
+    require expected == 42;
+    let inputs = ckb::cell_count(source::input(0));
+    require witness::count() == inputs + 1;
+    let material = witness::bounded_raw(source::input(inputs), 8193);
+    require witness::blake2b(material) == Hash::from_bytes(b"{digest}");
+    return 0;
+}}
+"#
+    );
+    let elf = compile_cellscript_source_to_elf(&source, "verify", None);
+    let payload = raw_entry_payload(42);
+    let run = |witness: Bytes, data: Vec<u8>| {
+        let mut fixture = build_simple_fixture(Bytes::default(), 1, 1);
+        fixture.witnesses = vec![witness, Bytes::from(data)];
+        execute_cellscript_script(&elf, &fixture).exit_code
+    };
+    for size in [4095, 4096, 4097] {
+        // Three present Bytes fields, their length prefixes and the table header.
+        let base = packed::WitnessArgs::new_builder()
+            .lock(Some(Bytes::from(vec![0; 65])).pack())
+            .output_type(Some(Bytes::from(vec![0x5a; size - 16 - 12 - 65 - payload.len()])).pack())
+            .build();
+        let placed =
+            place_entry_witness_payload_before_signing(&base, EntryWitnessPlacementAbi::WitnessArgsInputTypeV2, payload.clone());
+        // Construct independently so the VM also sees the out-of-budget envelope.
+        let slot = base.as_builder().input_type(Some(payload.clone()).pack()).build().as_bytes();
+        assert_eq!(slot.len(), size);
+        if size > 4096 {
+            assert!(placed.is_err());
+            assert_eq!(run(slot, extra.clone()), 25);
+            continue;
+        }
+        assert_eq!(placed.unwrap().as_bytes(), slot);
+        assert_eq!(run(slot.clone(), extra.clone()), 0);
+        let mut edited = extra.clone();
+        edited[8192] ^= 1;
+        assert_eq!(run(slot.clone(), edited), 5);
+        let mut oversized = extra.clone();
+        oversized.push(0);
+        assert_eq!(run(slot, oversized), 68);
+    }
+}
+
+#[test]
 fn raw_v1_group_input_payload_is_rejected_by_placement_abi_v2() {
     let result = execute_on_second_group_input(raw_entry_payload(42));
     assert_eq!(

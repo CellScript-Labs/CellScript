@@ -1157,6 +1157,24 @@ fn one_shared_witness_slot_dispatches_two_script_args_groups_independently() {
             .build(),
     );
     context.verify_tx(&transaction, 30_000_000).expect("burn GroupInput[0] and mint GroupOutput[0] both map to witnesses[1]");
+    // Keep both canonical records identical. Only the unrelated output field grows.
+    let payload = Bytes::from(encode_policy_witness_bundle(&records).unwrap());
+    assert!(payload.starts_with(b"CSPOLv1\0"));
+    for size in [4095, 4096, 4097] {
+        let slot = packed::WitnessArgs::new_builder()
+            .lock(Some(Bytes::from(vec![0; 65])).pack())
+            .input_type(Some(payload.clone()).pack())
+            .output_type(Some(Bytes::from(vec![0x5a; size - 16 - 12 - 65 - payload.len()])).pack())
+            .build();
+        assert_eq!(slot.as_slice().len(), size);
+        let tx = transaction.as_advanced_builder().set_witnesses(vec![Bytes::new().pack(), slot.as_bytes().pack()]).build();
+        let result = context.verify_tx(&tx, 30_000_000);
+        if size > 4096 {
+            assert_exit(format!("{:?}", result.expect_err("oversized policy slot must reject")), 25);
+        } else {
+            result.expect("both groups must accept a policy slot within budget");
+        }
+    }
     let missing = encode_policy_witness_bundle(&records[..1]).unwrap();
     let missing_tx = transaction.as_advanced_builder().set_witnesses(vec![Bytes::new().pack(), witness(missing).pack()]).build();
     assert!(context.verify_tx(&missing_tx, 30_000_000).is_err(), "one policy record cannot authorize the other Script args group");

@@ -10,6 +10,28 @@ script's `Script.args` bytes. The compiler-generated `_cellscript_entry` wrapper
 loads the required source(s), validates the envelope or script-args layout,
 decodes positional arguments, and then tail-calls the selected action or lock.
 
+## 0.40 compatibility baseline
+
+Keep the positional `CSARGv1\0` bytes and the keyed
+[policy envelope](CELLSCRIPT_POLICY_WITNESS_ABI.md) stable. Treat encoding,
+placement and the signing transcript as separate contracts. A different
+placement needs an explicit reader in the deployed program. A builder cannot
+redirect the current wrapper by adding another witness.
+
+Before issuing a Cell intended for independent spending, construct its future
+spend with only the required owners. Resolve the actual group heads and check
+every writer and reader at each physical index. A second owner's input can
+make one transaction work while leaving the original owner unable to spend
+alone. If a legacy Lock owns the entire slot, choose a compatible reader at
+deployment or reject the plan. Never silently add a participant, search for
+another slot or split the transaction.
+
+The magic identifies an envelope. It cannot distinguish reordered parameters
+of equal width. Verify the selected entry, interface and runtime ABI hashes
+against the [exact handle and deployment receipt](CELLSCRIPT_PROTOCOL_BUNDLE.md)
+when pairing a builder with a deployment. Rebuild and rebind after a layout
+change, even if the bytes still parse.
+
 ## Placement ABI v2
 
 The current CKB placement contract is
@@ -40,14 +62,16 @@ This split lets canonical lock scripts, including multisig-v2, retain exclusive
 ownership of `WitnessArgs.lock`. Builders must preserve an existing lock field
 and fail rather than overwrite an existing `input_type` field.
 
-Builders must place the CellScript payload before lock-script signing. CKB
-signers commit to the complete serialized `WitnessArgs` while replacing only
-the `lock` signature bytes with their zero placeholder; consequently,
-`input_type` and `output_type` are part of the signed message. Any change to
-those fields after signing invalidates the signature. The adapter helper is
-therefore named `place_entry_witness_payload_before_signing`, accepts a lock
-placeholder, validates the `CSARGv1\0` payload magic, and must run before the
-SDK unlock/sign step.
+Use `place_entry_witness_payload_before_signing` on the unsigned draft.
+It checks the `CSARGv1\0` magic and preserves the lock placeholder.
+The [standard secp256k1 sighash-all Lock](https://github.com/nervosnetwork/ckb-system-scripts/blob/master/c/secp256k1_blake160_sighash_all.c)
+hashes the transaction hash, its first group witness with a zeroed seal,
+remaining group witnesses and extra witnesses in order. Witnesses are
+length-prefixed. Editing `input_type` or `output_type` in that first witness
+invalidates this signature. Another group's input witness can fall outside
+its coverage. For each external Lock, check the domain, framing, ordering,
+seal normalization and exact bytes covered. A raw slot commitment alone
+provides no evidence that the signer authorized a given action.
 
 Placement ABI `cellscript-witnessargs-input-type-v2` has no raw-payload
 compatibility path. The selected group-relative witness must be a canonical
@@ -131,6 +155,18 @@ requires a witness keeps the 5,376-byte frame with disjoint Script and
 4,096-byte witness buffers. The wrapper rejects an oversized load. These local
 limits are specific to the compiler. The CKB witness vector can also contain
 unrelated bytes consumed by other scripts.
+
+The 4,096 bytes cover one complete serialized `WitnessArgs`. With a 65-byte
+lock placeholder and absent `output_type`, the table header costs 16 bytes
+and the two present fields cost 4 length bytes each. That leaves 4,007 bytes
+for `input_type`, including the eight-byte magic. A present empty
+`output_type` costs another four bytes. Check the final serialized size.
+
+Keep large proofs and signatures in separately addressed raw witnesses when
+the participating protocols permit it. Specify the slot and bounds, check
+which signer covers it and use bounded reads or streaming hashes. Individual
+Locks can impose smaller limits. The entry VM regression streams an 8,193-byte
+extra alongside a full entry and checks both the last byte and the view bound.
 
 Both frames retain the size and cursor slots, 208 reserved bytes and the
 saved return address. The frame size determines the return-address offset.

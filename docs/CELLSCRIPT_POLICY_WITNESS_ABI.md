@@ -10,6 +10,15 @@ This ABI carries requests for several Script groups in one
 `cellscript-witnessargs-input-type-v2` placement path. Existing single-entry
 `--entry-action` and `--entry-lock` builds retain their current bytes and behavior.
 
+## 0.40 compatibility baseline
+
+Preserve the v1 magic, canonical record order, full group keys and inner
+argument encoding. Apply the [entry compatibility checks](CELLSCRIPT_ENTRY_WITNESS_ABI.md#040-compatibility-baseline)
+to the selected deployment and each signer's coverage. A shared slot can carry
+one request per distinct key. Each group must independently resolve that
+physical index. Changing a tag's parameter layout requires checking the new
+interface and runtime ABI even when the tag and envelope version are unchanged.
+
 ## Explicit package selection
 
 Declare the exported actions and stable numeric tags in the entry package's
