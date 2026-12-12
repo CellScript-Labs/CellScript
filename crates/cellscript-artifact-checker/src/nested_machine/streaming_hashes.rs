@@ -5,6 +5,10 @@
 //! retains the independently pinned complete-body contract used by instances.
 use super::*;
 
+mod gather;
+pub(super) const GATHER: &str = "runtime:__ckb_transaction_blake2b_gather";
+const SEGMENTS: &str = "runtime:__cellscript_blake2b_segments";
+
 const CORE: &str = "runtime:__cellscript_blake2b_transaction_span";
 const COMPRESS: &str = "runtime:__cellscript_blake2b_compress";
 const BOUNDED_WITNESS: &str = "runtime:__ckb_witness_bounded_blake2b";
@@ -18,22 +22,25 @@ pub(super) fn syscall(owner: &str) -> Option<u64> {
 }
 
 pub(super) fn validate(record: &VerifiedLoweringRecord, elf: &ParsedElf, owner: &str) -> Result<(), CheckerError> {
-    let syscall = syscall(owner).ok_or_else(|| invalid("unknown streaming hash wrapper"))?;
+    let segmented = owner == GATHER;
     let words = elf.instructions.iter().map(|word| (word.address, word.word)).collect();
     let targets = elf.control_flow.iter().map(|edge| (edge.address, edge.target)).collect();
     let (start, end) = extent(record, elf, owner)?;
     let mut c = Decoder { pc: start, words: &words, targets: &targets, labels: BTreeMap::new(), branches: Vec::new() };
-    if owner == BOUNDED_WITNESS {
+    if segmented {
+        gather::wrapper(&mut c, record)?;
+    } else if owner == BOUNDED_WITNESS {
         if end - start == 8 {
             c.li(10, 1)?;
             return c.exact(0x8067);
         }
         bounded_witness_wrapper(&mut c, record)?;
     } else {
+        let syscall = syscall(owner).ok_or_else(|| invalid("unknown streaming hash wrapper"))?;
         span_wrapper(&mut c, record, syscall)?;
     }
     finish(&c, end)?;
-    validate_core(record, elf, &words, &targets)?;
+    validate_core(record, elf, &words, &targets, segmented)?;
     crate::instance_machine::validate_compression(record, elf)
 }
 
@@ -172,14 +179,24 @@ fn validate_core(
     elf: &ParsedElf,
     words: &BTreeMap<u64, u32>,
     targets: &BTreeMap<u64, u64>,
+    segmented: bool,
 ) -> Result<(), CheckerError> {
     use Label::*;
-    let (start, end) = extent(record, elf, CORE)?;
+    let (start, end) = extent(record, elf, if segmented { SEGMENTS } else { CORE })?;
     let mut c = Decoder { pc: start, words, targets, labels: BTreeMap::new(), branches: Vec::new() };
-    c.addi(2, 2, -400)?;
-    c.hash_store(1, 2, 392, false)?;
-    for (register, offset) in [(10, 360), (11, 368), (12, 320), (13, 328), (14, 336), (15, 384)] {
-        c.hash_store(register, 2, offset, false)?;
+    let frame = if segmented { 448 } else { 400 };
+    c.addi(2, 2, -frame)?;
+    c.hash_store(1, 2, (frame - 8) as u32, false)?;
+    if segmented {
+        for (register, offset) in [(10, 320), (11, 416), (12, 360), (13, 368), (14, 384), (15, 336), (16, 328)] {
+            c.hash_store(register, 2, offset, false)?;
+        }
+        c.hash_store(0, 2, 392, false)?;
+        c.hash_store(0, 2, 400, false)?;
+    } else {
+        for (register, offset) in [(10, 360), (11, 368), (12, 320), (13, 328), (14, 336), (15, 384)] {
+            c.hash_store(register, 2, offset, false)?;
+        }
     }
     c.hash_store(0, 2, 344, false)?;
     // RFC BLAKE2b IV, digest size 32, fanout/depth 1, CKB personalization.
@@ -223,29 +240,11 @@ fn validate_core(
     c.hash_store(0, 5, 0, false)?;
     c.addi(5, 5, 8)?;
     c.branch(1, 5, 6, Cache(4))?;
-    c.immediate(3, 3, 5, 2, 352)?;
-    c.branch(0, 5, 0, Ready)?;
-    c.hash_store(5, 2, 376, false)?;
-    c.addi(10, 2, 192)?;
-    c.addi(11, 2, 376)?;
-    c.immediate(3, 3, 12, 2, 320)?;
-    c.immediate(3, 3, 5, 2, 344)?;
-    c.add(12, 12, 5)?;
-    for (register, offset) in [(13, 360), (14, 368), (17, 384)] {
-        c.immediate(3, 3, register, 2, offset)?;
+    if segmented {
+        gather::fill_block(&mut c)?;
+    } else {
+        fill_span_block(&mut c)?;
     }
-    c.exact(0x73)?;
-    c.branch(1, 10, 0, HashFailed)?;
-    c.immediate(3, 3, 5, 2, 376)?;
-    c.immediate(3, 3, 6, 2, 352)?;
-    c.branch(6, 5, 6, HashFailed)?;
-    c.hash_jump(Ready)?;
-    c.label(HashFailed);
-    c.immediate(3, 3, 1, 2, 392)?;
-    c.addi(2, 2, 400)?;
-    c.li(10, 1)?;
-    c.exact(0x8067)?;
-    c.label(Ready);
     for index in 0..8 {
         c.immediate(3, 3, 5, 2, index * 8)?;
         c.hash_store(5, 2, (64 + index * 8) as u32, false)?;
@@ -283,9 +282,37 @@ fn validate_core(
         c.immediate(3, 3, 5, 2, index * 8)?;
         c.hash_store(5, 31, (index * 8) as u32, false)?;
     }
-    c.immediate(3, 3, 1, 2, 392)?;
-    c.addi(2, 2, 400)?;
+    c.immediate(3, 3, 1, 2, frame - 8)?;
+    c.addi(2, 2, frame)?;
     c.li(10, 0)?;
     c.exact(0x8067)?;
     finish(&c, end)
+}
+
+fn fill_span_block(c: &mut Decoder<'_>) -> Result<(), CheckerError> {
+    use Label::*;
+    c.immediate(3, 3, 5, 2, 352)?;
+    c.branch(0, 5, 0, Ready)?;
+    c.hash_store(5, 2, 376, false)?;
+    c.addi(10, 2, 192)?;
+    c.addi(11, 2, 376)?;
+    c.immediate(3, 3, 12, 2, 320)?;
+    c.immediate(3, 3, 5, 2, 344)?;
+    c.add(12, 12, 5)?;
+    for (register, offset) in [(13, 360), (14, 368), (17, 384)] {
+        c.immediate(3, 3, register, 2, offset)?;
+    }
+    c.exact(0x73)?;
+    c.branch(1, 10, 0, HashFailed)?;
+    c.immediate(3, 3, 5, 2, 376)?;
+    c.immediate(3, 3, 6, 2, 352)?;
+    c.branch(6, 5, 6, HashFailed)?;
+    c.hash_jump(Ready)?;
+    c.label(HashFailed);
+    c.immediate(3, 3, 1, 2, 392)?;
+    c.addi(2, 2, 400)?;
+    c.li(10, 1)?;
+    c.exact(0x8067)?;
+    c.label(Ready);
+    Ok(())
 }

@@ -1272,6 +1272,25 @@ impl Proof<'_> {
                         } else if callee == witness_bytes::OWNER {
                             let buffer = write(state.registers[13], 32, 0, frame - 16, &protected, pc)?;
                             state.forget(buffer, 32);
+                        } else if callee == streaming_hashes::GATHER {
+                            if !self.done.contains(&callee) {
+                                streaming_hashes::validate(self.record, self.elf, &callee)?;
+                                self.done.insert(callee.clone());
+                            }
+                            let buffer = write(state.registers[14], 32, 0, frame - 16, &protected, pc)?;
+                            // The descriptor builder bounds each vector payload to 256 bytes,
+                            // with the length word immediately preceding the payload. Inputs
+                            // can alias each other, but the result must be private.
+                            for &pointer in &state.registers[10..14] {
+                                let Value::Stack(start) = pointer else {
+                                    return Err(invalid("gather requires caller-owned vector storage"));
+                                };
+                                self.hash_read(owner, pointer.add(Value::Constant(-8)), 264, frame, pc)?;
+                                if buffer < start + 256 && start - 8 < buffer + 32 {
+                                    return Err(invalid("gather output overlaps a vector"));
+                                }
+                            }
+                            state.forget(buffer, 32);
                         } else if streaming_hashes::syscall(&callee).is_some() {
                             if !self.done.contains(&callee) {
                                 streaming_hashes::validate(self.record, self.elf, &callee)?;

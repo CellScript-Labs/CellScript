@@ -460,6 +460,12 @@ enum Label {
     HashFailed,
     HashCopy,
     HashCopied,
+    GatherAmount,
+    GatherMemory,
+    GatherTransaction,
+    GatherZero,
+    GatherWitness,
+    GatherSource,
     Cache(u8),
 }
 

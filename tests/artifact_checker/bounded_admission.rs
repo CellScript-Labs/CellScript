@@ -459,6 +459,71 @@ fn scalar_getter_status_and_caller_guards_reject_rebound_mutations() {
 }
 
 #[test]
+fn transaction_gather_binds_descriptor_extents_reads_and_private_output_in_a_header_caller() {
+    let source = r#"
+module hash_proof;
+resource Record has store { payload: Hash, }
+fn digest() -> Hash {
+    let offsets: Vec<u64> = [ckb::cell_count(source::input(0)), 8];
+    let sizes: Vec<u64> = [ckb::cell_count(source::input(0)), 4];
+    let empty: Vec<u8> = [];
+    return ckb::transaction_blake2b_gather(offsets, sizes, empty, empty);
+}
+action inspect() -> u64 {
+    let item = ckb::input::<Record>(0);
+    let header = ckb::header_dep(0);
+    require item.creation_header_hash == header.hash;
+    require digest() == ckb::current_script_hash();
+    return 0;
+}
+"#;
+    let wrapper = "runtime:__ckb_transaction_blake2b_gather";
+    let core = "runtime:__cellscript_blake2b_segments";
+    for diagnostics in [cellscript::CompilerDiagnostics::default(), cellscript::CompilerDiagnostics::without_optimizations()] {
+        let valid = Fixture::from_result(
+            compile(
+                source,
+                CompileOptions {
+                    diagnostics,
+                    target: Some("riscv64-elf".into()),
+                    target_profile: Some("ckb".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        );
+        valid.check().unwrap();
+        let elf = parse_elf(&valid.artifact, CheckerBudgets::default().instructions).unwrap();
+        for (owner, expected, mask, flip) in [
+            (wrapper, 0x10200e93, u32::MAX, 1 << 20),    // descriptor count bound
+            (wrapper, 0x01800e93, u32::MAX, 1 << 20),    // descriptor stride
+            (wrapper, 0x02000393, u32::MAX, 1 << 20),    // word vector maximum
+            (wrapper, 0x0063e063, 0x01ff_f07f, 1 << 12), // length check
+            (wrapper, 0x02013783, u32::MAX, 8 << 20),    // caller output pointer
+            (wrapper, 0x03813083, u32::MAX, 8 << 20),    // saved return address
+            (core, 0x08000e13, u32::MAX, 1 << 20),       // block bound
+            (core, 0x1a013e03, u32::MAX, 8 << 20),       // segment count
+            (core, 0x1a813303, u32::MAX, 8 << 20),       // requested length after syscall
+            (core, 0x0062e063, 0x01ff_f07f, 1 << 12),    // reject short read
+            (core, 0x01d38023, u32::MAX, 1 << 15),       // block byte destination
+            (core, 0x005fb023, u32::MAX, 1 << 15),       // digest destination
+            (core, 0x1b813083, u32::MAX, 8 << 20),       // failure restores ra
+        ] {
+            let ranges =
+                valid.record.blocks.iter().filter(|block| block.owner_entry == owner).map(|block| block.range).collect::<Vec<_>>();
+            let instruction = elf
+                .instructions
+                .iter()
+                .find(|word| ranges.iter().any(|range| range.contains(word.address)) && word.word & mask == expected & mask)
+                .unwrap_or_else(|| panic!("missing {expected:#x} in {owner}"));
+            let mut changed = valid.clone();
+            changed.replace_machine_word(instruction.address, instruction.word ^ flip);
+            assert_code(&changed, CheckerRejectionCode::V2420TypedMachineBindingInvalid);
+        }
+    }
+}
+
+#[test]
 fn streaming_hashes_reject_rebound_bounds_source_capacity_output_and_restore_mutations() {
     for source_kind in ["cell_data", "witness"] {
         let source = format!("module streaming_hash_proof;\naction inspect() -> u64 {{ \nlet value = {namespace}::{source_kind}_blake2b_span(source::input(0), 0, 600);\nrequire value == value; return 0; }}", namespace = "ckb");
