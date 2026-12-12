@@ -75,21 +75,21 @@
         "generated entry witness builders"
       ],
       "identities": {
-        "artifact_hash": "0x009d26dc981c88c68131f789dcf172ef86103639d284e703a6619cf0d4455eb6",
-        "cancel_raw_transaction_hash": "0x88b165152c744696420e1c03b1e1e14886f25601029b25b23d5f4f6cf43a7567",
-        "cancel_serialized_transaction_hash": "0x7c1082076cbd50d52b4102952cd5356f35782f78101072247dbaeae3dfd4ba54",
-        "lowering_record_hash": "0x965bac4d04887a282c5f1b8cc07687499f4bea72310291b47b353517bb1b437a",
-        "partial_fill_raw_transaction_hash": "0xa24bee218aa567aee9e9f1b089638ed6d923db089d3c08c9cd652ea2ea56ba80",
-        "partial_fill_serialized_transaction_hash": "0xb4080c2040a1629f53e3020fe2c2587e6fd5856c089438db95bf7ddb3ee66f45",
-        "settle_raw_transaction_hash": "0xd3988eb5850865882f0aa99ae742bc867c2ba3674ffb4ddc7efc4f21b88b8750",
-        "settle_serialized_transaction_hash": "0x95f4c873d641810af45a43c716d0c73cb08c9643a729c3bbd486e5e0dd1edbd3",
-        "source_map_hash": "0x711e3f0a4832a49aa19c1886b5947443154ae40ec5e6b1e966622d0268a8b735",
-        "verified_bundle_id": "0x5e26f6653c552660b873f3166452d49c4ca9a7a660a55a30378ac54ba24a1017"
+        "artifact_hash": "0x49ba55f92f2a5815f42f64ce1ed9cc51c4ae159593fa9ae2b7e5e3751242a0fb",
+        "cancel_raw_transaction_hash": "0xfd9a7ef442329815dde986df8bc28dc3ceb3f9540f81b39f55c32279b7d5c897",
+        "cancel_serialized_transaction_hash": "0x9d6635c524e518ee18781716c34f1e12413b5598f7b21869acb7836ca1f0ba7d",
+        "lowering_record_hash": "0xdeba99e0945f5013d6b69b88898ff893ed012eb73a7c47dbb3264d0b671bcb86",
+        "partial_fill_raw_transaction_hash": "0x28d474669c982c83807e57e3eb05e4b628eeb88ea892e1ffb4d8ad8cd6083421",
+        "partial_fill_serialized_transaction_hash": "0x47f4a7114371ba2ab35512ff9d23e30e21610274536d65a6df6829f04363c37b",
+        "settle_raw_transaction_hash": "0xe27e50a347790ac5843b8ab4f837d83b1c0032a7f67d02b4f70ab013be19dc68",
+        "settle_serialized_transaction_hash": "0x41d9222579508eb57a70769e387c3d7024286a960c3b580bf3967f54487dddfe",
+        "source_map_hash": "0x317f34dc8d4cc6018bf5dc27bc6ff8a83239d7e14a56d538c6686c6d97d264d2",
+        "verified_bundle_id": "0xd4672f85011442e9ab4975e6a5aea698c4c2321807814ee371ae93c9c41565c6"
       },
       "measured": {
-        "cycles": 16867,
-        "dependency_bytes": 12976,
-        "elf_bytes": 5792,
+        "cycles": 16862,
+        "dependency_bytes": 12952,
+        "elf_bytes": 5768,
         "max_stack_frame_bytes": 4192,
         "transaction_bytes": 493,
         "witness_bytes": 145
