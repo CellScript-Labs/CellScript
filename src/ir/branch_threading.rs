@@ -27,7 +27,7 @@ pub(super) fn thread_known_branches(body: &mut IrBody, params: &[IrParam], lifec
     let mut redirects = edges.clone();
     for (index, outcomes) in assignments.into_iter().enumerate() {
         let block = &body.blocks[index];
-        if protected.contains(&block.id) || block.runtime_error.is_some() {
+        if protected.contains(&block.id) || block.failure.is_some() {
             continue;
         }
         for (edge, target) in edges[index].into_iter().enumerate() {
@@ -217,7 +217,7 @@ struct Decisions<'a> {
 impl Decisions<'_> {
     fn transparent(&self, index: usize) -> bool {
         let block = &self.blocks[index];
-        block.instructions.is_empty() && block.runtime_error.is_none() && !self.protected.contains(&block.id)
+        block.instructions.is_empty() && block.failure.is_none() && !self.protected.contains(&block.id)
     }
 
     fn destination(&self, index: usize, possible: u32, edges: &[[Option<usize>; 2]], budget: &mut usize) -> usize {
@@ -298,7 +298,7 @@ mod tests {
             then_block: BlockId(then_block),
             else_block: BlockId(else_block),
         };
-        let block = |index, instructions, terminator| IrBlock { id: BlockId(index), instructions, terminator, runtime_error: None };
+        let block = |index, instructions, terminator| IrBlock { id: BlockId(index), instructions, terminator, failure: None };
         let blocks = [
             block(0, vec![], branch(1, 3)),
             block(1, vec![], branch(2, 3)),

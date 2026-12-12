@@ -2119,7 +2119,7 @@ mod verifier_failure_tests {
                 id: BlockId(3),
                 instructions: Vec::new(),
                 terminator: IrTerminator::Return(Some(operand)),
-                runtime_error: Some(CellScriptRuntimeError::AssertionFailed),
+                failure: Some(CellScriptRuntimeError::AssertionFailed.into()),
             };
             codegen.generate_block(&block, None, true).unwrap();
             let assembly = codegen.assembly.join("\n");

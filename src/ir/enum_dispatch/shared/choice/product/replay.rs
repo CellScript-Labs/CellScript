@@ -124,7 +124,7 @@ impl Replay {
                         head.terminator = terminator;
                     } else {
                         route.insertions.entry(anchor).or_default().push(id);
-                        route.replacements.insert(id, IrBlock { id, instructions: Vec::new(), terminator, runtime_error: None });
+                        route.replacements.insert(id, IrBlock { id, instructions: Vec::new(), terminator, failure: None });
                     }
                 }
             }

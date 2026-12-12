@@ -1063,10 +1063,9 @@ pub(super) fn validate_claim_execution(
     };
     if success_block.id == failure_block.id
         || failure_block.terminator != "verifier-failure"
-        || failure_block
-            .runtime_error
-            .as_ref()
-            .is_none_or(|error| error.code != execution.failure_error_code || error.name != "assertion-failed")
+        || failure_block.runtime_error.as_ref().is_none_or(|error| {
+            error.code != execution.failure_error_code || (error.protocol.is_none() && error.name != "assertion-failed")
+        })
         || execution.failure_error_code == 0
         || !claim_condition_matches(condition_block, &execution.condition_node_id, &claim.entry_id, foundation)
     {

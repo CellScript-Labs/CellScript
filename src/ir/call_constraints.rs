@@ -260,7 +260,7 @@ fn propagate(
     while let Some(index) = work.pop() {
         let block = &body.blocks[index];
         *budget = budget.checked_sub(block.instructions.len() + 1)?;
-        if block.runtime_error.is_some() {
+        if block.failure.is_some() {
             continue;
         }
         let mut facts = incoming[index].clone()?;
@@ -367,7 +367,7 @@ pub(crate) fn specialize_direct_branches(module: &mut IrModule) -> bool {
         let numeric_failures = body
             .blocks
             .iter()
-            .filter(|block| block.runtime_error == Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid))
+            .filter(|block| block.failure == Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid.into()))
             .map(|block| block.id)
             .collect::<HashSet<_>>();
         let mut candidate = body.clone();
@@ -387,7 +387,7 @@ pub(crate) fn specialize_direct_branches(module: &mut IrModule) -> bool {
         if next != previous && protected.iter().all(|id| next.contains(id)) {
             candidate.blocks.retain(|block| next.contains(&block.id));
             for block in &mut candidate.blocks {
-                if block.runtime_error.is_some() {
+                if block.failure.is_some() {
                     block.terminator = IrTerminator::Return(None);
                 } else if let IrTerminator::Branch { cond: IrOperand::Const(IrConst::Bool(value)), then_block, else_block } =
                     block.terminator

@@ -442,7 +442,7 @@ impl<'a> ConstructorTrace<'a, '_> {
             };
             if !self.visited.insert(producer)
                 || pinned
-                || block.runtime_error.is_some()
+                || block.failure.is_some()
                 || !matches!(block.terminator, IrTerminator::Jump(target) if target == destination)
             {
                 return None;
@@ -771,10 +771,10 @@ impl<'a> Dispatch<'a> {
             {
                 return None;
             }
-            if block.runtime_error == Some(CellScriptRuntimeError::FlowNewStateInvalid) && block.instructions.is_empty() {
+            if block.failure == Some(CellScriptRuntimeError::FlowNewStateInvalid.into()) && block.instructions.is_empty() {
                 break;
             }
-            if block.runtime_error.is_some() {
+            if block.failure.is_some() {
                 return None;
             }
             let checks = if cursor == self.head.id { self.checks } else { &block.instructions };
@@ -845,7 +845,7 @@ fn route_dispatch<'a>(
     for MatchArm { body: arm, .. } in arms {
         let Some(mut paths) = incoming_arms.remove(&arm) else { continue };
         let mut replacement = (*analysis.blocks.get(&arm)?).clone();
-        if replacement.runtime_error.is_some() {
+        if replacement.failure.is_some() {
             return None;
         }
         let (prefix, first) = projected_payloads(&replacement, root, &paths.first()?.value, layouts)?;
@@ -869,7 +869,7 @@ fn route_dispatch<'a>(
                     return None;
                 }
                 let mut producer =
-                    IrBlock { id: path.exit, instructions: path.prefix, terminator: IrTerminator::Jump(arm), runtime_error: None };
+                    IrBlock { id: path.exit, instructions: path.prefix, terminator: IrTerminator::Jump(arm), failure: None };
                 producer.instructions.extend(fields.into_iter().map(|(dest, src)| IrInstruction::Move { dest, src }));
                 plan.replacements.insert(producer.id, producer);
             }

@@ -208,7 +208,7 @@ fn scope_ir_to_fungible_type_group_v1(ir: &ir::IrModule, selected_type: Option<&
                     args: Vec::new(),
                 }],
                 terminator: ir::IrTerminator::Return(None),
-                runtime_error: None,
+                failure: None,
             }],
         },
         effects: ir::EffectFacts::empty(),

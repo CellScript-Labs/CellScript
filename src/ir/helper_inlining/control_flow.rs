@@ -314,7 +314,7 @@ impl<'a> StorageFlow<'_, 'a> {
         while let Some(id) = pending.pop_front() {
             queued.remove(&id);
             let block = blocks[&id];
-            if block.runtime_error.is_some() {
+            if block.failure.is_some() {
                 continue;
             }
             let mut output = inputs[&id].clone();
@@ -392,7 +392,7 @@ fn compact_scalar_body<'a>(
         return None;
     }
     if let [block] = body.blocks.as_slice()
-        && block.runtime_error.is_none()
+        && block.failure.is_none()
         && let IrTerminator::Return(returned) = &block.terminator
         && let Some((_, IrCallTarget::Function(name), args)) = forwarding_call(block, returned.as_ref())
         && forwarding_arguments(&function.params, args).is_some()
@@ -408,7 +408,7 @@ fn compact_scalar_body<'a>(
     let mut uses_wide = function.return_type == Some(IrType::U128) || function.params.iter().any(|param| param.ty == IrType::U128);
     for block in body.blocks.iter().filter(|block| reachable.contains(&block.id)) {
         steps += block.instructions.len() + 1;
-        if steps > MAX_SHARED_SCALAR_STEPS || (block.runtime_error.is_some() && !block.instructions.is_empty()) {
+        if steps > MAX_SHARED_SCALAR_STEPS || (block.failure.is_some() && !block.instructions.is_empty()) {
             return None;
         }
         for instruction in &block.instructions {
@@ -602,7 +602,7 @@ impl InlineControlFlow {
                 visit_instruction_variables(instruction, |var| visit(var, &mut locals)).ok()?;
             }
             let mut block = block.clone();
-            if block.runtime_error.is_some() {
+            if block.failure.is_some() {
                 block.terminator = IrTerminator::Return(None);
             } else {
                 if let IrTerminator::Branch { cond: IrOperand::Const(IrConst::Bool(value)), then_block, else_block } =
@@ -828,8 +828,8 @@ impl ControlFlowReplay {
                     _ => generator.block_mut(blocks, *active).instructions.push(remap(instruction, &self.locals, &bind)),
                 }
             }
-            generator.block_mut(blocks, *active).runtime_error = original.runtime_error;
-            if original.runtime_error.is_none() {
+            generator.block_mut(blocks, *active).failure = original.failure.clone();
+            if original.failure.is_none() {
                 self.exits.push((*active, self.block_index));
             }
             self.block_index += 1;

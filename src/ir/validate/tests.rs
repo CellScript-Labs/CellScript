@@ -42,7 +42,7 @@ fn parameter(id: usize, ty: IrType) -> IrParam {
 }
 
 fn block(id: usize, instructions: Vec<IrInstruction>, terminator: IrTerminator) -> IrBlock {
-    IrBlock { id: BlockId(id), instructions, terminator, runtime_error: None }
+    IrBlock { id: BlockId(id), instructions, terminator, failure: None }
 }
 
 fn rejects(module: &IrModule, detail: &str) {

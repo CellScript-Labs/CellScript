@@ -100,7 +100,7 @@ impl DeferredFeature {
             Self::CkbSinceConstraints => (86, "since-constraints-unsupported"),
             Self::CkbOccupiedCapacityFloor => (87, "occupied-capacity-unsupported"),
         };
-        crate::TypedSemanticRuntimeError { code, name: name.into() }
+        crate::TypedSemanticRuntimeError { protocol: None, code, name: name.into() }
     }
 }
 
@@ -120,7 +120,7 @@ impl KnownRuntimeFailure {
     pub fn failure(self) -> crate::TypedSemanticRuntimeError {
         match self {
             Self::CollectionRuntimeUnsupported => {
-                crate::TypedSemanticRuntimeError { code: 24, name: "collection-runtime-unsupported".into() }
+                crate::TypedSemanticRuntimeError { protocol: None, code: 24, name: "collection-runtime-unsupported".into() }
             }
         }
     }

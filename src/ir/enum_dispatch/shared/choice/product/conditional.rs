@@ -408,7 +408,7 @@ impl<'a> Trace<'a, '_> {
             && !self.blocks.contains(&id)
             && !self.preserved_exits.contains(&id)
             && !self.analysis.lifecycle_blocks.contains(&id)
-            && block.runtime_error.is_none())
+            && block.failure.is_none())
         .then_some(block)
     }
 

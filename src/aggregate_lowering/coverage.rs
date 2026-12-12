@@ -24,7 +24,7 @@ fn body_checks_helper(body: &IrBody, required_helper: &str, checked: &HashSet<&s
             continue;
         }
         let Some(block) = blocks.get(&id) else { return false };
-        if block.runtime_error.is_some() {
+        if block.failure.is_some() {
             continue;
         }
         for instruction in &block.instructions {

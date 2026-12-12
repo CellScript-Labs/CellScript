@@ -496,6 +496,7 @@ impl Optimizer {
                 span: assert.span,
             })),
             Expr::Require(require) => Ok(Expr::Require(RequireExpr {
+                failure: require.failure.clone(),
                 condition: Box::new(self.optimize_expr(&require.condition)?),
                 message: require.message.as_ref().map(|message| self.optimize_expr(message)).transpose()?.map(Box::new),
                 span: require.span,
@@ -1446,6 +1447,7 @@ fn substitute_expr(expr: &Expr, substitutions: &HashMap<String, Expr>) -> Expr {
             span: match_expr.span,
         }),
         Expr::Require(require) => Expr::Require(RequireExpr {
+            failure: require.failure.clone(),
             condition: Box::new(substitute_expr(&require.condition, substitutions)),
             message: require.message.as_ref().map(|message| Box::new(substitute_expr(message, substitutions))),
             span: require.span,
@@ -1579,6 +1581,7 @@ mod tests {
     fn retains_literal_if_statement_scope_and_cell_operations() {
         let mut module = Module {
             name: "test".to_string(),
+            failure_abi: Vec::new(),
             interface_templates: Vec::new(),
             specializations: Default::default(),
             visibilities: Default::default(),
@@ -1623,6 +1626,7 @@ mod tests {
     fn propagates_constants_inlines_small_functions_and_removes_dead_code() {
         let mut module = Module {
             name: "test".to_string(),
+            failure_abi: Vec::new(),
             interface_templates: Vec::new(),
             specializations: Default::default(),
             visibilities: Default::default(),

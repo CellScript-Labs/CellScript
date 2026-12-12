@@ -374,7 +374,7 @@ fn validate_fixed_role_paths(action: &IrAction) -> Result<()> {
                 continue;
             }
             let block = blocks.get(&id).ok_or_else(|| policy_error(format!("action '{name}' has a missing lifecycle successor")))?;
-            if block.runtime_error.is_some() {
+            if block.failure.is_some() {
                 continue;
             }
             let count = usize::from(accounted) + sites.get(&id).copied().unwrap_or_default();
@@ -602,12 +602,15 @@ fn validate_bounded_body(
         return Err(policy_error(format!("callee '{name}' may repeat without a bounded counter")));
     }
     for block in &body.blocks {
-        if let Some(error) = block.runtime_error
+        if let Some(error) = &block.failure
             && (!matches!(
                 error,
-                CellScriptRuntimeError::AssertionFailed
-                    | CellScriptRuntimeError::NumericOrDiscriminantInvalid
-                    | CellScriptRuntimeError::ShiftAmountInvalid
+                super::IrFailure::Protocol(_)
+                    | super::IrFailure::Runtime(
+                        CellScriptRuntimeError::AssertionFailed
+                            | CellScriptRuntimeError::NumericOrDiscriminantInvalid
+                            | CellScriptRuntimeError::ShiftAmountInvalid
+                    )
             ) || !matches!(block.terminator, IrTerminator::Return(_)))
         {
             return Err(policy_error(format!("callee '{name}' has a runtime failure outside the bounded verifier contract")));
@@ -980,7 +983,7 @@ action common_graph() {
                 assert!(body
                     .blocks
                     .iter()
-                    .any(|block| block.runtime_error == Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid)));
+                    .any(|block| block.failure == Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid.into())));
                 assert!(body
                     .blocks
                     .iter()
@@ -988,7 +991,7 @@ action common_graph() {
                     .any(|instruction| matches!(instruction, IrInstruction::Move { dest, .. } if dest.ty == IrType::U8)));
             }
             if callee.ends_with("action") {
-                assert!(body.blocks.iter().any(|block| block.runtime_error == Some(CellScriptRuntimeError::AssertionFailed)));
+                assert!(body.blocks.iter().any(|block| block.failure == Some(CellScriptRuntimeError::AssertionFailed.into())));
             }
         }
     }
@@ -1160,7 +1163,7 @@ action common_graph() {
                     "may repeat"
                 }
                 "unsupported-error" => {
-                    helper.body.blocks[0].runtime_error = Some(CellScriptRuntimeError::SighashAllUnsupported);
+                    helper.body.blocks[0].failure = Some(CellScriptRuntimeError::SighashAllUnsupported.into());
                     "outside the bounded verifier contract"
                 }
                 _ => unreachable!(),
@@ -1279,13 +1282,13 @@ action common_graph() {
                     then_block: BlockId(1),
                     else_block: BlockId(2),
                 },
-                runtime_error: None,
+                failure: None,
             },
-            IrBlock { id: BlockId(1), instructions: vec![consume], terminator: IrTerminator::Return(None), runtime_error: None },
-            IrBlock { id: BlockId(2), instructions: Vec::new(), terminator: IrTerminator::Return(None), runtime_error: None },
+            IrBlock { id: BlockId(1), instructions: vec![consume], terminator: IrTerminator::Return(None), failure: None },
+            IrBlock { id: BlockId(2), instructions: Vec::new(), terminator: IrTerminator::Return(None), failure: None },
         ];
         assert!(bind_artifact_policy(&mut module, &declaration(&["main"])).unwrap_err().to_string().contains("branch-varying"));
-        action_mut(&mut module, "main").body.blocks[2].runtime_error = Some(CellScriptRuntimeError::AssertionFailed);
+        action_mut(&mut module, "main").body.blocks[2].failure = Some(CellScriptRuntimeError::AssertionFailed.into());
         bind_artifact_policy(&mut module, &declaration(&["main"])).unwrap();
         action_mut(&mut module, "main").body.blocks[1].terminator = IrTerminator::Jump(BlockId(1));
         assert!(bind_artifact_policy(&mut module, &declaration(&["main"])).unwrap_err().to_string().contains("repeated"));

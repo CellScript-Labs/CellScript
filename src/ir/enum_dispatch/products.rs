@@ -361,7 +361,7 @@ impl<'a> Choice<'a> {
                         return None;
                     }
                 } else if visited.insert(*parent) {
-                    if blocks.len() == MAX_DUPLICATED_STEPS || analysis.protected.contains(parent) || block.runtime_error.is_some() {
+                    if blocks.len() == MAX_DUPLICATED_STEPS || analysis.protected.contains(parent) || block.failure.is_some() {
                         return None;
                     }
                     blocks.push(block);

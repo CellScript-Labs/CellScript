@@ -60,7 +60,7 @@ fn open_verifier_delegation_evidence_uses_the_structured_handle_class() {
                 },
             ],
             terminator: IrTerminator::Return(None),
-            runtime_error: None,
+            failure: None,
         }];
         assert_eq!(crate::verifier_obligations::body_open_verifier_spawn_is_bound(&body), expected);
     }
@@ -90,7 +90,7 @@ fn ordinary_function_labels_cannot_acquire_runtime_hash_storage_evidence() {
                     id: BlockId(0),
                     instructions: vec![IrInstruction::Call { dest: Some(destination.clone()), func: target, args: vec![] }],
                     terminator: IrTerminator::Return(None),
-                    runtime_error: None,
+                    failure: None,
                 }],
             };
             let availability = crate::runtime_availability::metadata_prelude_availability(

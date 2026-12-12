@@ -154,7 +154,7 @@ fn validate_checked_casts(callable: &str, body: &IrBody) -> Result<()> {
         };
         let failure = &body.blocks[graph.indices[else_block]];
         if *then_block != body.blocks[block].id
-            || failure.runtime_error != Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid)
+            || failure.failure != Some(CellScriptRuntimeError::NumericOrDiscriminantInvalid.into())
             || !matches!(&failure.terminator, IrTerminator::Return(_))
         {
             return Err(fail());

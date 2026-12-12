@@ -29,6 +29,7 @@ use std::fmt;
 
 #[derive(Debug, Clone)]
 pub struct Module {
+    pub failure_abi: Vec<FailureDeclaration>,
     pub name: String,
     pub items: Vec<Item>,
     /// Generic source declarations retained by monomorphization for public
@@ -1672,9 +1673,34 @@ pub struct AssertExpr {
     pub span: Span,
 }
 
+/// One typed, nonzero signed exit in an explicitly declared failure ABI.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProtocolFailure {
+    pub module: String,
+    pub name: String,
+    pub variant: String,
+    pub exit: i8,
+}
+
+impl ProtocolFailure {
+    pub fn qualified_name(&self) -> String {
+        format!("{}::{}::{}", self.module, self.name, self.variant)
+    }
+    pub fn code(&self) -> u64 {
+        u64::from(self.exit as u8)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailureDeclaration {
+    pub name: String,
+    pub variants: Vec<ProtocolFailure>,
+}
+
 /// Lock/action failure requirement expression.
 #[derive(Debug, Clone)]
 pub struct RequireExpr {
+    pub failure: Option<ProtocolFailure>,
     pub condition: Box<Expr>,
     pub message: Option<Box<Expr>>,
     pub span: Span,

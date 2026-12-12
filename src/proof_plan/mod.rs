@@ -185,7 +185,50 @@ pub fn build_for_body(
     plans.extend(zk::plans(scope_kind, name, body));
     plans.extend(deployment_line_handle_plans(scope_kind, name, body));
     plans.extend(committed_state_plans(scope_kind, name, body));
+    let failures = body
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.failure {
+            Some(ir::IrFailure::Protocol(failure)) => Some((block.id.0, failure)),
+            _ => None,
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
     for (index, claim) in body.enforced_claims.iter().enumerate() {
+        if let Some(failure) = failures.get(&claim.failure_block.0) {
+            let identity = failure.qualified_name();
+            let site = claim.failure_block.0;
+            plans.push(ProofPlanMetadata {
+                name: format!("{name}#failure-{site}-{identity}={}",failure.exit),
+                origin: format!("{origin}#require-{index}"),
+                category: "failure-abi".into(),
+                feature: identity.clone(),
+                evidence_tier: EvidenceTier::CheckedRuntime,
+                source_span: Some(ProofPlanSourceSpanMetadata {
+                start: claim.span.start,
+                end: claim.span.end,
+                line: claim.span.line,
+                column: claim.span.column}),
+                trigger: trigger_for_scope_kind(scope_kind).to_string(),
+                scope: "entry-condition".into(),
+                // This obligation reads the branch result. Transaction reads
+                // used to compute it have their own cell-access proofs.
+                reads: vec![format!("branch-condition:{}", claim.condition_block.0)],
+                coverage: vec![format!("branch-condition:{}",claim.condition_block.0),format!("failure-block:{site}")],
+                input_output_relation_checks: vec![claim.statement.clone()],
+                group_cardinality: "entry".into(),
+                identity_lifecycle_policy: "none".into(),
+                preserved_fields: Vec::new(),
+                witness_fields: Vec::new(),
+                lock_args_fields: Vec::new(),
+                on_chain_checked: true,
+                on_chain_checked_obligations: vec![format!("failure-abi:{identity}=checked"),format!("nonzero-terminal-exit:{}",failure.exit)],
+                builder_assumptions: Vec::new(),
+                codegen_coverage_status: "covered".into(),
+                status: "checked".into(),
+                detail: "A false condition terminates the current VM process with the declared rejection. Evaluation failures retain their own cause.".into(),
+                diagnostics: Vec::new(),
+            });
+        }
         let Some(field) = &claim.preserved_record_field else { continue };
         plans.push(ProofPlanMetadata {
             name: format!("{name}#record-preservation-{index}"),

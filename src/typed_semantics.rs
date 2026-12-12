@@ -1235,9 +1235,11 @@ fn append_dispositions(
     let entry_id = typed_entry.id.as_str();
     let entry_kind = typed_entry.kind.as_str();
     let reachable = ir::effective_reachable_blocks(body);
-    if !body.blocks.iter().any(|block| {
-        reachable.contains(&block.id) && block.runtime_error.is_none() && matches!(block.terminator, IrTerminator::Return(_))
-    }) {
+    if !body
+        .blocks
+        .iter()
+        .any(|block| reachable.contains(&block.id) && block.failure.is_none() && matches!(block.terminator, IrTerminator::Return(_)))
+    {
         return;
     }
     if entry_kind == "lock" {
@@ -1906,7 +1908,7 @@ fn build_entry(
         .map(|block| {
             let mut operations =
                 block.instructions.iter().map(|instruction| operation(instruction, &mut locals, signatures)).collect::<Vec<_>>();
-            if let Some(error) = block.runtime_error {
+            if let Some(error) = &block.failure {
                 operations.push(TypedSemanticOperation {
                     index: 0,
                     opcode: "verifier-failure".to_string(),
@@ -1939,7 +1941,7 @@ fn build_entry(
                 operation.index = u32::try_from(index).unwrap_or(u32::MAX);
             }
             let (terminator, successors) = match &block.terminator {
-                _ if block.runtime_error.is_some() => ("verifier-failure", Vec::new()),
+                _ if block.failure.is_some() => ("verifier-failure", Vec::new()),
                 IrTerminator::Return(_) => ("return", Vec::new()),
                 IrTerminator::Jump(target) => ("jump", vec![u32::try_from(target.0).unwrap_or(u32::MAX)]),
                 IrTerminator::Branch { then_block, else_block, .. } => {
@@ -1951,9 +1953,21 @@ fn build_entry(
                 operations,
                 successors,
                 terminator: terminator.to_string(),
-                runtime_error: block
-                    .runtime_error
-                    .map(|error| TypedSemanticRuntimeError { code: error.code(), name: error.name().to_string() }),
+                runtime_error: block.failure.as_ref().map(|error| match error {
+                    ir::IrFailure::Runtime(value) => {
+                        TypedSemanticRuntimeError { code: value.code(), name: value.name().to_string(), protocol: None }
+                    }
+                    ir::IrFailure::Protocol(value) => TypedSemanticRuntimeError {
+                        code: value.code(),
+                        name: value.qualified_name(),
+                        protocol: Some(cellscript_artifact_checker::ProtocolFailureIdentity {
+                            module: value.module.clone(),
+                            declaration: value.name.clone(),
+                            variant: value.variant.clone(),
+                            exit: value.exit,
+                        }),
+                    },
+                }),
             }
         })
         .collect::<Vec<_>>();

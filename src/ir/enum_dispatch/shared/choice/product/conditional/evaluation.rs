@@ -518,7 +518,7 @@ impl Producer<'_, '_> {
             id
         };
         if target == id {
-            self.replacements.insert(id, IrBlock { id, instructions, terminator, runtime_error: None });
+            self.replacements.insert(id, IrBlock { id, instructions, terminator, failure: None });
         }
         self.destinations.insert(id, target);
         Some(target)

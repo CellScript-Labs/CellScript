@@ -9,6 +9,7 @@ use cellscript::{
 };
 use cellscript_artifact_checker::{CellBindingMembership, CellBindingRole, CellBindingSource};
 use ckb_testtool::{
+    ckb_script::{ScriptError, TransactionScriptError},
     ckb_types::{bytes::Bytes, core::TransactionBuilder, packed, prelude::*},
     context::Context,
 };
@@ -155,6 +156,10 @@ fn execute(value: u64, claimed: u64, limit: u64, payload: bool) -> Result<u64, S
 }
 
 fn execute_source(source: &str, value: u64, claimed: u64, limit: u64, payload: bool) -> Result<u64, String> {
+    execute_code(source, value, claimed, limit, payload).map_err(|code| format!("Lock exit {code}"))
+}
+
+fn execute_code(source: &str, value: u64, claimed: u64, limit: u64, payload: bool) -> Result<u64, i8> {
     let native = compile_artifact(
         source,
         options(),
@@ -183,7 +188,13 @@ fn execute_source(source: &str, value: u64, claimed: u64, limit: u64, payload: b
         builder = builder.witnesses([Bytes::new(), witness].pack());
     }
     let transaction = context.complete_tx(builder.build());
-    context.verify_tx(&transaction, 10_000_000).map_err(|error| format!("{error:?}"))
+    context.verify_tx(&transaction, 10_000_000).map_err(|error| {
+        let Some(cause) = error.root_cause().downcast_ref::<TransactionScriptError>() else {
+            panic!("expected script failure: {error}")
+        };
+        let ScriptError::ValidationFailure(_, code) = cause.script_error() else { panic!("expected validation failure: {error}") };
+        *code
+    })
 }
 
 #[test]
@@ -203,4 +214,40 @@ fn selected_lock_artifact_executes_protected_group_input_args_and_witness_in_ckb
     assert!(execute(7, 8, 7, true).is_err());
     assert!(execute(7, 99, 99, true).is_err(), "transaction Input[0] must not supply the protected Cell value");
     assert!(execute(7, 7, 7, false).is_err());
+}
+
+const TYPED_LOCK: &str = r#"module vault;
+error SpendError {
+    WrongClaim = 7,
+    WrongValue = -128,
+}
+resource Vault has store { value: u64, }
+
+lock unlock(protected vault: Vault, lock_args limit: u64, witness claimed: u64) {
+    require claimed == limit else SpendError::WrongClaim;
+    require vault.value == limit else SpendError::WrongValue;
+    true
+}
+"#;
+
+#[test]
+fn failure_abi_keeps_first_failed_condition_and_signed_lock_exits() {
+    for (value, claimed, expected) in [(7, 7, 0), (7, 6, 7), (5, 7, -128), (5, 6, 7)] {
+        let result = execute_code(TYPED_LOCK, value, claimed, 7, true);
+        if expected == 0 {
+            assert!(result.unwrap() > 0);
+        } else {
+            assert_eq!(result.unwrap_err(), expected);
+        }
+    }
+}
+
+#[test]
+fn failure_abi_rejects_invalid_declarations_and_unresolved_variants() {
+    for invalid in ["0", "-129", "128", "999", "-128", "not_a_code"] {
+        assert!(cellscript::compile(&TYPED_LOCK.replace("WrongClaim = 7", &format!("WrongClaim = {invalid}")), options()).is_err());
+    }
+    for (from, to) in [("::WrongValue", "::Unknown"), ("SpendError::", "Unbound::"), ("WrongValue =", "WrongClaim =")] {
+        assert!(cellscript::compile(&TYPED_LOCK.replace(from, to), options()).is_err());
+    }
 }

@@ -810,7 +810,7 @@ action main() -> u64 {
         .unwrap(),
     );
     for failure in
-        [None, Some(cellscript_artifact_checker::TypedSemanticRuntimeError { code: 86, name: "since-constraints-unsupported".into() })]
+        [None, Some(cellscript_artifact_checker::TypedSemanticRuntimeError { protocol:None,code: 86, name: "since-constraints-unsupported".into() })]
     {
         let mut changed = fixture.clone();
         let call = changed

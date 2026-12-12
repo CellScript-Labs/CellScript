@@ -38,7 +38,7 @@ impl CodeGenerator {
                     || index.ty != IrType::U64
                     || dest.ty != IrType::U128
                     || !(1..=2047).contains(length)
-                    || head.runtime_error.is_some()
+                    || head.failure.is_some()
                     || !witness_arrays.contains(&array.id)
                     || !self.fixed_byte_param_size_offsets.contains_key(&array.id)
                     || [array, index, dest].into_iter().any(|var| var.id > 255 || self.scalar_slot_offset(var.id) != var.id * 8)
@@ -46,7 +46,7 @@ impl CodeGenerator {
                     return None;
                 }
                 let all_bounded = predecessors.get(&head.id)?.iter().all(|source| {
-                    if source.runtime_error.is_some() {
+                    if source.failure.is_some() {
                         return false;
                     }
                     match (source.instructions.last(), &source.terminator) {

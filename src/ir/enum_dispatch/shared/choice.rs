@@ -14,7 +14,7 @@ pub(super) fn plan<'a>(
     root: Site<'a>,
 ) -> Option<Rewrite> {
     let join = *analysis.blocks.get(&root.block)?;
-    if analysis.pinned(join.id) || join.runtime_error.is_some() || analysis.predecessors(join.id).len() < 2 {
+    if analysis.pinned(join.id) || join.failure.is_some() || analysis.predecessors(join.id).len() < 2 {
         return None;
     }
     let group = follow_copies(sites, root);
@@ -93,7 +93,7 @@ pub(super) fn plan<'a>(
             changed.insert(head.block);
         } else {
             let replay =
-                IrBlock { id: head.block, instructions: prefix.to_vec(), terminator: block.terminator.clone(), runtime_error: None };
+                IrBlock { id: head.block, instructions: prefix.to_vec(), terminator: block.terminator.clone(), failure: None };
             tree.replay(replay, &destinations, &conditions, ids, &mut route)?;
         }
         rewrite.merge(route, &mut changed)?;
@@ -305,7 +305,7 @@ where
             return None;
         }
         let original = analysis.blocks[&arm];
-        if original.runtime_error.is_some() {
+        if original.failure.is_some() {
             return None;
         }
         let fields = projected_payloads(original, site.value, value, layouts)?;
@@ -391,8 +391,7 @@ fn install_choice(
     }
     for path in paths {
         let target = first_arms.as_ref().map_or(join.id, |arms| arms[&path.exit]);
-        let mut leaf =
-            IrBlock { id: path.exit, instructions: path.prefix, terminator: IrTerminator::Jump(target), runtime_error: None };
+        let mut leaf = IrBlock { id: path.exit, instructions: path.prefix, terminator: IrTerminator::Jump(target), failure: None };
         if arm_counts.get(&target) == Some(&1) {
             let arm = rewrite.replacements.remove(&target)?;
             rewrite.remove_blocks.insert(target);

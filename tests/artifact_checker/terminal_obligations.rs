@@ -259,7 +259,7 @@ action burn(input token: Token) {  consume token; }
                     }
                     "unsupported-error" => {
                         callee.blocks[0].runtime_error =
-                            Some(cellscript_artifact_checker::TypedSemanticRuntimeError { code: 1, name: "syscall-failed".into() });
+                            Some(cellscript_artifact_checker::TypedSemanticRuntimeError { protocol:None,code: 1, name: "syscall-failed".into() });
                         callee.blocks[0].terminator = "verifier-failure".into();
                     }
                     _ => unreachable!(),

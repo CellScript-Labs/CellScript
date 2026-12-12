@@ -94,6 +94,7 @@ impl IrGenerator<'_> {
             let mut validity_vars = vars.clone();
             validity_vars.extend(field_vars.iter().map(|(name, var)| (name.clone(), var.clone())));
             let require = RequireExpr {
+                failure: None,
                 condition: Box::new(predicate.expression),
                 message: predicate
                     .message

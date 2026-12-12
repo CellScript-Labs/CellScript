@@ -43,8 +43,16 @@ impl Parser<'_> {
         } else {
             None
         };
+        self.skip_newlines();
+        let failure = if message.is_none() && self.check(&TokenKind::Else) {
+            self.advance();
+            Some(self.parse_failure_reference()?)
+        } else {
+            None
+        };
         let end_span = self.previous_non_newline().span;
         Ok(Expr::Require(RequireExpr {
+            failure,
             condition: Box::new(condition),
             message,
             span: Span::new(start_span.start, end_span.end, start_span.line, start_span.column),

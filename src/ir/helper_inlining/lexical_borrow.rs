@@ -118,7 +118,7 @@ fn region_paths(start: BlockId, end: Option<BlockId>, blocks: &HashMap<BlockId, 
             continue;
         }
         let block = blocks.get(&id)?;
-        if block.runtime_error.is_some() {
+        if block.failure.is_some() {
             continue;
         }
         match &block.terminator {

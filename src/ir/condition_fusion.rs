@@ -147,10 +147,7 @@ fn evaluation_region(blocks: &HashMap<BlockId, &IrBlock>, value: IrMaterializedB
             region.insert(id);
         } else {
             let block = blocks.get(&id)?;
-            if id == value.join
-                || block.runtime_error.is_some()
-                || !active.insert(id)
-                || matches!(block.terminator, IrTerminator::Return(_))
+            if id == value.join || block.failure.is_some() || !active.insert(id) || matches!(block.terminator, IrTerminator::Return(_))
             {
                 return None;
             }

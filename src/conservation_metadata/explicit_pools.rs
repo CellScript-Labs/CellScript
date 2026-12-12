@@ -96,7 +96,7 @@ pub(super) fn checked_detail(
                 };
                 if !blocks
                     .get(&else_block.0)
-                    .is_some_and(|failure| failure.runtime_error == Some(CellScriptRuntimeError::AssertionFailed))
+                    .is_some_and(|failure| failure.failure == Some(CellScriptRuntimeError::AssertionFailed.into()))
                     || !events.iter().all(|event| dominates(body, &blocks, then_block.0, event.operation_block.0))
                 {
                     return false;
@@ -135,7 +135,7 @@ fn operand_type(value: &IrOperand) -> Option<&IrType> {
 }
 
 fn successors(block: &IrBlock) -> Vec<usize> {
-    if block.runtime_error.is_some() {
+    if block.failure.is_some() {
         return Vec::new();
     }
     match &block.terminator {

@@ -145,17 +145,48 @@ pub(crate) fn validate_verifier_failures<'a>(
             typed_bindings.entry((block.owner_entry.as_str(), id)).or_insert(block.range.start);
         }
     }
+    let mut identities = BTreeMap::new();
+    let mut codes = BTreeMap::new();
+    let mut obligations = BTreeSet::new();
     // Every explicit IR/typed failure must reach a registered terminal site.
     // Follow only tail jumps, not claimed CFG edges, calls or arbitrary operations.
     for entry in &record.typed_semantics.entries {
         for typed in entry.blocks.iter().filter(|block| block.runtime_error.is_some()) {
             let error = typed.runtime_error.as_ref().expect("filtered runtime error");
+            if let Some(identity) = &error.protocol {
+                let name = format!("{}::{}::{}", identity.module, identity.declaration, identity.variant);
+                if identity.exit == 0
+                    || u64::from(identity.exit as u8) != error.code
+                    || error.name != name
+                    || identity.module.split("::").chain([identity.declaration.as_str(), identity.variant.as_str()]).any(str::is_empty)
+                    || identity.declaration.contains(':')
+                    || identity.variant.contains(':')
+                    || identities.insert(&error.name, error.code).is_some_and(|old| old != error.code)
+                    || codes.insert(error.code, &error.name).is_some_and(|old| old != &error.name)
+                {
+                    return Err(invalid("inconsistent or conflicting protocol failure identity"));
+                }
+                let claims = record.typed_semantics.foundation.claims.iter().filter(|claim| {
+                    claim.entry_id == entry.id
+                        && claim
+                            .execution
+                            .as_ref()
+                            .is_some_and(|edge| edge.failure_block == typed.id && edge.failure_error_code == error.code)
+                });
+                if claims.count() != 1 {
+                    return Err(invalid("protocol failure needs exactly one enforced failure edge"));
+                }
+                obligations.insert((
+                    entry.id.as_str(),
+                    format!("{}#failure-{}-{}={}:failure-abi:checked", entry.name, typed.id, name, identity.exit),
+                ));
+            }
             let mut address = *typed_bindings
                 .get(&(entry.id.as_str(), typed.id))
                 .ok_or_else(|| invalid("typed verifier failure has no machine binding"))?;
             let mut matched = false;
             for _ in 0..4 {
-                if exits.get(&address).is_some_and(|exit| exit.code as u64 == error.code) {
+                if exits.get(&address).is_some_and(|exit| exit.code as u64 == error.code && exit.name == error.name) {
                     matched = true;
                     break;
                 }
@@ -169,6 +200,16 @@ pub(crate) fn validate_verifier_failures<'a>(
                 )));
             }
         }
+    }
+    for proof in &record.proof_records {
+        if proof.obligation.contains(":failure-abi:")
+            && (proof.evidence_tier != "checked-runtime" || !obligations.remove(&(proof.entry_id.as_str(), proof.obligation.clone())))
+        {
+            return Err(invalid("unbound or duplicated failure ABI proof"));
+        }
+    }
+    if !obligations.is_empty() {
+        return Err(invalid("missing failure ABI proof"));
     }
     Ok(sink.map(|block| block.id.as_str()))
 }

@@ -1022,7 +1022,18 @@ pub struct TypedSemanticBlock {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ProtocolFailureIdentity {
+    pub module: String,
+    pub declaration: String,
+    pub variant: String,
+    pub exit: i8,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TypedSemanticRuntimeError {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<ProtocolFailureIdentity>,
     pub code: u64,
     pub name: String,
 }

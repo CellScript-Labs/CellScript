@@ -60,9 +60,10 @@ impl<T: SemanticEq, const N: usize> SemanticEq for [T; N] {
 
 impl SemanticEq for Module {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { name: _, items: _, interface_templates: _, specializations: _, visibilities: _, span: _ } = self;
+        let Self { name: _, items: _, failure_abi: _, interface_templates: _, specializations: _, visibilities: _, span: _ } = self;
         self.name.same_semantics(&other.name)
             && self.items.same_semantics(&other.items)
+            && self.failure_abi == other.failure_abi
             && self.interface_templates.same_semantics(&other.interface_templates)
             && self.specializations.same_semantics(&other.specializations)
             && self.visibilities.same_semantics(&other.visibilities)
@@ -1650,8 +1651,9 @@ impl SemanticEq for AssertExpr {
 
 impl SemanticEq for RequireExpr {
     fn same_semantics(&self, other: &Self) -> bool {
-        let Self { condition: _, message: _, span: _ } = self;
-        self.condition.same_semantics(&other.condition)
+        let Self { condition: _, message: _, failure: _, span: _ } = self;
+        self.failure == other.failure
+            && self.condition.same_semantics(&other.condition)
             && self.message.same_semantics(&other.message)
             && self.span.same_semantics(&other.span)
     }

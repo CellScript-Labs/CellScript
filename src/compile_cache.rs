@@ -134,6 +134,7 @@ pub(super) fn incremental_cache_result(
         ast: ast::Module {
             name: String::new(),
             items: Vec::new(),
+            failure_abi: Vec::new(),
             interface_templates: Vec::new(),
             specializations: Default::default(),
             visibilities: BTreeMap::new(),

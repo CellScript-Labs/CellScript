@@ -55,7 +55,7 @@ pub(in crate::ir::enum_dispatch::shared) fn plan<'a>(
         };
         let alternatives = values.iter().map(|(key, value)| (*key, value));
         let (mut route, selected) = route_match(analysis, layouts, head, alternatives, &anchors, &mut discarded)?;
-        let head = IrBlock { id: block.id, instructions, terminator: block.terminator.clone(), runtime_error: None };
+        let head = IrBlock { id: block.id, instructions, terminator: block.terminator.clone(), failure: None };
         Replay::best(&inputs, &strides, &selected)?.emit(head, analysis, ids, &mut route)?;
         rewrite.merge(route, &mut changed)?;
         matches += 1;
@@ -152,7 +152,7 @@ fn trace_inputs<'a>(
     let mut combinations = 1usize;
     for (id, value) in wrapper.value.collect_inputs().into_iter().rev() {
         let end = *analysis.blocks.get(&join)?;
-        if analysis.pinned(join) || end.runtime_error.is_some() {
+        if analysis.pinned(join) || end.failure.is_some() {
             return None;
         }
         let mut trace = ConstructorTrace {
