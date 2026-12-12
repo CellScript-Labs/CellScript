@@ -170,6 +170,15 @@ fn cache_forwarders_reject_rebound_parameter_result_frame_and_call_mutations() {
         let mut replacements = Vec::new();
         for adjustment in adjustments {
             let adjusted = adjustment.delta + if adjustment.delta < 0 { -16 } else { 16 };
+            // Compact frames use addi sp, sp, imm. Enlarge both ends of
+            // the frame in the encoding the compiler actually selected.
+            let word = elf.instructions.iter().find(|word| word.address == adjustment.address).unwrap().word;
+            if word & 0x000f_ffff == (2 << 15 | 2 << 7 | 0x13) {
+                assert_eq!(i64::from((word as i32) >> 20), adjustment.delta);
+                assert!((-2048..2048).contains(&adjusted));
+                replacements.push((adjustment.address, (word & 0x000f_ffff) | ((adjusted as u32 & 4095) << 20)));
+                continue;
+            }
             let upper = (adjusted + 0x800) >> 12;
             let lower = adjusted - (upper << 12);
             for address in [adjustment.address - 8, adjustment.address - 4] {
