@@ -896,8 +896,8 @@ checker reads that order from the signed receipt. The Type and exact-child
 deployments use the same composition for the generated campaign.
 
 The Developer and Architect runs used CellScript
-`7dff15783da85e7d642bf5ae498538161875013d` and compared against the earlier fixture at
-`e7c75e4add1c0c5c34aea7488676d901243ff05a` with CKB 0.207.0 at
+`7dff15783da85e7d642bf5ae498538161875013d` and compared against the fixture
+at `e7c75e4add1c0c5c34aea7488676d901243ff05a` with CKB 0.207.0 at
 `f7fa4436737756f97a24e254f22c13a36316ecea` and CKB SDK Rust v5.1.0 at
 `1fbf3d4c9b35ef90bdb9e6621a8d26edde6325ce`. Each mode matched the earlier
 builder's 298 signed commitments and 99 dry-run rejections across 15
@@ -910,6 +910,13 @@ These also matched the earlier builder. The paired checkers reconcile
 the signed fee and campaign ledgers and verify Recipe slots and entries
 against the admitted ProtocolBundles.
 
+Across these runs and the two native fee lanes, 19 pairs replayed 332
+frozen Developer bundles and independently verified 181 Architect ELF
+instances. The custody checker reconciled 12 wallet-payout checkpoints and
+20 Claim-payout checkpoints across the in-pool and independent vault
+designs. The generated campaign matched the leg order, wallet and Claim
+liabilities, and extension balances in both deployments at each seed.
+
 | Recipe operation | Peak pool cycles | Peak signed bytes | Peak witness bytes | Fixture ceilings in the same order |
 | --- | ---: | ---: | ---: | --- |
 | Governed pool creation | 2,054,053 | 4,070 | 301 | 5,000,000 / 4,096 / 512 |
@@ -917,6 +924,13 @@ against the admitted ProtocolBundles.
 | Protocol fee collection | 3,054,103 | 4,794 | 445 | 6,000,000 / 8,192 / 4,096 |
 | Two-wallet extension pair | 8,204,530 | 9,831 | 4,991 | 12,000,000 / 12,288 / 8,192 |
 | Mixed wallet and Claim pair | 8,796,490 | 10,958 | 5,159 | 12,000,000 / 12,288 / 8,192 |
+
+| Comparison report | SHA-256 |
+| --- | --- |
+| Wallet payout custody | `e99c554dfce92491d3b3769b2f213d1528217ab0a3842d4b76fd5e80571d19fe` |
+| Claim payout custody | `4010abc74b61ee29015a6a39c43c77c25f30bd9cf2c67abae12dab03250303e4` |
+| Extension campaign, seed 8231 | `41de74239bb451a71e8d5c6ab358103995139d4299f3e76de2c46a5ff095b412` |
+| Extension campaign, seed 4410178 | `b45ac0a32d8d6625dec17e02e28caa4c57bcfa9291cd3197616b349b0c16aed4` |
 
 [Range fee Recipe](../examples/ckb-sdk-builder/examples/finance_node/concentrated_fee_recipe.rs) · [Paired custody commands](../examples/ckb-sdk-builder/README.md#governed-concentrated-fees) · [Extension campaign commands](../examples/ckb-sdk-builder/README.md#replay-a-generated-mixed-extension-campaign)
 
